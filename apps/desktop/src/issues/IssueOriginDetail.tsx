@@ -14,13 +14,17 @@ interface Props {
   origin: IssueOriginRequest;
   onWork: (action: WorkAction, ref: IssueRef, origin: IssueOriginRequest) => Promise<void>;
   close: () => void;
+  /** Label for the empty-state close control; the Issues screen keeps "Back to Issues". */
+  closeLabel?: string;
+  /** Stage 2 item modal: IssueDetail draws without its side-panel chrome. */
+  embedded?: boolean;
   onAccessDenied?: () => void;
   request?: typeof requestIssues;
 }
 interface Result { viewer: IssueViewer; issue: Detail | null }
 
 /** Deep link independently of the current board's source, filters, and paginated window. */
-export function IssueOriginDetail({ cwd, login, origin, close, onWork, onAccessDenied, request = requestIssues }: Props) {
+export function IssueOriginDetail({ cwd, login, origin, close, closeLabel = "Back to Issues", embedded, onWork, onAccessDenied, request = requestIssues }: Props) {
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState("");
   const [workError, setWorkError] = useState("");
@@ -63,7 +67,7 @@ export function IssueOriginDetail({ cwd, login, origin, close, onWork, onAccessD
     {workError && <p role="alert">{workError}</p>}
     {error && <p role="alert">{error} <Button size="sm" onClick={() => retry(n => n + 1)}>Retry</Button></p>}
     {row && result && <IssueDetail cwd={cwd} login={login} viewer={result.viewer} row={row} request={request}
-      close={close} onAccessLost={loseAccess} mobile={false} verifiedDetail={row} actions={<>
+      close={close} onAccessLost={loseAccess} mobile={false} embedded={embedded} verifiedDetail={row} actions={<>
         <Button size="sm" disabled={busy} onClick={() => void work("open-session")}>Open session</Button>
         {"flowDir" in origin || (row.work && row.work.stage !== "none")
           ? <Button size="sm" disabled={busy} onClick={() => void work("open-flow")}>Open Flow</Button>
@@ -73,7 +77,7 @@ export function IssueOriginDetail({ cwd, login, origin, close, onWork, onAccessD
       </>} />}
     {!row && <div className="issues-notice">
       {!error && <p role="status">{result ? "No linked issue was found." : "Loading source issue…"}</p>}
-      <Button size="sm" onClick={close}>Back to Issues</Button>
+      <Button size="sm" onClick={close}>{closeLabel}</Button>
     </div>}
   </div>;
 }

@@ -709,25 +709,38 @@ test("SSH with the host account as source: both logins are the host's, and both 
   });
 });
 
-test("open and openBoard reach the window's navigation", async () => {
+test("open sets the item modal target; openBoard still reaches the window's navigation", async () => {
   const calls: unknown[] = [];
   const navigation: { current: GitHubNavigation | null } = { current: {
-    openPullRequest: (repo, number) => { calls.push(["pr", repo, number]); },
-    openIssue: ref => { calls.push(["issue", ref]); },
-    openIssueOrigin: origin => { calls.push(["issue-origin", origin]); },
     openBoard: kind => { calls.push(["board", kind]); },
     openLocalIntegrations: () => { calls.push(["integrations"]); },
   } };
   await mount(backend().deps, { navigation });
   const ref: IssueRef = { host: "github.com", nodeId: "I_a", repositoryId: "R_a", owner: "org", repo: "repo", number: 3, url: "https://github.com/org/repo/issues/3" };
-  layer().open({ kind: "pr", repo: "org/repo", number: 12 });
-  layer().open({ kind: "issue", ref });
-  layer().open({ kind: "issue-origin", origin: { sessionId: "session-1" } });
-  layer().open({ kind: "issue-origin", origin: { flowDir: "505-review" } });
+  const opener = document.createElement("button");
+  document.body.append(opener);
+  opener.focus();
+  await act(() => { layer().open({ kind: "pr", repo: "org/repo", number: 12 }); });
+  expect(layer().opened).toMatchObject({ item: { kind: "pr", repo: "org/repo", number: 12 }, opener });
+  await act(() => { layer().open({ kind: "issue", ref }); });
+  expect(layer().opened?.item).toEqual({ kind: "issue", ref });
+  await act(() => { layer().open({ kind: "issue-origin", origin: { sessionId: "session-1" } }); });
+  expect(layer().opened?.item).toEqual({ kind: "issue-origin", origin: { sessionId: "session-1" } });
+  await act(() => { layer().closeItem(); });
+  expect(layer().opened).toBeNull();
   layer().openBoard("pulls");
   layer().openBoard("issues");
-  expect(calls).toEqual([
-    ["pr", "org/repo", 12], ["issue", ref], ["issue-origin", { sessionId: "session-1" }], ["issue-origin", { flowDir: "505-review" }],
-    ["board", "pulls"], ["board", "issues"],
-  ]);
+  expect(calls).toEqual([["board", "pulls"], ["board", "issues"]]);
+  opener.remove();
+});
+
+test("a change of the board account closes the item modal (AC15)", async () => {
+  const github = backend();
+  await mount(github.deps);
+  await waitFor("ann's snapshot", readyForAnn);
+  await act(() => { layer().open({ kind: "pr", repo: "org/repo", number: 101 }); });
+  expect(layer().opened?.item).toMatchObject({ kind: "pr", number: 101 });
+  github.state.project = { eligible: true, configured: true, login: "bob" };
+  await act(async () => { layer().account.reload(); });
+  await waitFor("bob's account and a closed modal", () => layer().viewers.board === "bob" && layer().opened === null);
 });
