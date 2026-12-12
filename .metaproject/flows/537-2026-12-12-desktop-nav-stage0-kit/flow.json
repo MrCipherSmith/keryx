@@ -11,7 +11,7 @@
   "title": "Desktop navigation stage 0: Tabs component and Dialog wide/full kit variants",
   "status": "in-progress",
   "createdAt": "2026-12-12T08:08:19.943Z",
-  "updatedAt": "2026-12-12T08:11:09.271Z",
+  "updatedAt": "2026-12-12T08:25:56.421Z",
   "source": {
     "type": "description",
     "ref": null
@@ -45,15 +45,22 @@
       "title": "Implement per plan",
       "kind": "implement",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T08:12:04.463Z",
+            "outcome": "started",
+            "detail": "537-T2"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T3",
@@ -153,6 +160,16 @@
       "at": "2026-12-12T08:11:09.271Z",
       "event": "task-done",
       "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-12T08:12:04.463Z",
+      "event": "task-attempt",
+      "detail": "T2: started (attempt 1) — 537-T2"
+    },
+    {
+      "at": "2026-12-12T08:25:56.421Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
     }
   ],
   "acKinds": {

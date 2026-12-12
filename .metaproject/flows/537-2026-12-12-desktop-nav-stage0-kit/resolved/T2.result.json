@@ -1,0 +1,89 @@
+{
+  "status": "DONE_WITH_CONCERNS",
+  "task_id": "T2",
+  "changed_files": [
+    "apps/desktop/src/components/Tabs.tsx",
+    "apps/desktop/src/components/Tabs.dom.test.tsx",
+    "apps/desktop/src/styles/components.css"
+  ],
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "followed",
+      "summary": "Read every named file first, write the test from the acceptance criteria before the component, keep the edit inside the three task files, and report out-of-scope problems instead of fixing them. The red and green runs themselves were not executed here (project rule: CI runs the tests)."
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "followed",
+      "summary": "Strict TypeScript with no any and no non-null assertions (the test's lookup helpers throw a contextual Error instead of using a bang), type-only imports, named exports, relative imports, node: prefixed built-ins in the test."
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "followed",
+      "summary": "Test colocated beside the component, one test at least per acceptance criterion, the only mocks are boundaries (ResizeObserver, layout geometry, scrollIntoView), no timers, sleeps or wall clock anywhere; nothing was skipped or weakened."
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "followed",
+      "summary": "The component has no catch blocks and swallows nothing; test helpers fail loudly with a message naming the missing tab or row. The -1 returned by the internal index helpers means 'no enabled tab' (an anticipated absence) and its single caller checks it."
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "followed",
+      "summary": "Kept functions small and single-purpose: pure helpers for tab stop, next enabled tab and key mapping, a separate hook for keeping the chosen tab in view, a small count component; no function over 40 lines, no boolean flag or four-plus positional parameters."
+    },
+    {
+      "path": ".metaproject/rules/core/frontend-assistant.mdc",
+      "sha256": "cf42583b76a6ee51efe1f863dbce64e5f5648fa503da06a2a17728e0a1ab36af",
+      "how": "read",
+      "summary": "Keep the change to what was asked and put TypeScript standards where the rule points. Its Ant Design, Tailwind and MobX stack does not describe the desktop kit, so apps/desktop/DESIGN.md and the existing kit files (Button, Status, RoundButton) set the conventions instead."
+    }
+  ],
+  "verification": {
+    "ran": [
+      "cd apps/desktop && bunx tsc --noEmit: exit 0, no output (run twice, the second time after the final edit)"
+    ],
+    "not_run": [
+      "bun test src/components/Tabs.dom.test.tsx and any other test: forbidden by the project rule (CI is the signal). The red state was never observed and the green state is unproven.",
+      "No browser or gallery rendering: the CSS is checked only by the CSS-source assertions in the test."
+    ]
+  },
+  "behavior_changes": [
+    {
+      "description": "A chosen tab that is disabled stays aria-selected but is not the tab stop: Tab lands on the first enabled tab instead, and the arrow keys then move on from there.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": [
+        "Give the disabled chosen tab tabIndex 0: a disabled button cannot take focus, so the row would have no tab stop",
+        "Make no tab a tab stop while the chosen one is disabled"
+      ]
+    },
+    {
+      "description": "Arrow, Home and End keys pressed with Shift, Ctrl, Alt or Meta are ignored by Tabs and left to the browser and the OS; handled keys call preventDefault.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": [
+        "Handle the keys whatever the modifiers",
+        "Ignore only Ctrl, Alt and Meta and allow Shift"
+      ]
+    },
+    {
+      "description": "A chosen tab wider than the row is aligned to the row's left edge and then left alone; for tabs that fit, the row moves by exactly the clipped amount.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": [
+        "Always align the right edge when the tab is clipped on the right"
+      ]
+    }
+  ],
+  "skill_drift": "none (no project skill covers apps/desktop)",
+  "notes": [
+    "tabs identity: the reveal re-runs whenever the tabs array identity changes; a parent that builds a new array on every render will pull the row back to the chosen tab on each render. The prop's JSDoc says to keep the array stable; stage 3 must memoise or the dependency becomes a content signature.",
+    "Noticed, not touched: components.css lines 79-80 write the .field-error rule twice."
+  ]
+}
