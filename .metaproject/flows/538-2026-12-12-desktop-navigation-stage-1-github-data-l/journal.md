@@ -47,6 +47,14 @@
   - logic: 1 minor (`watcher.request` without an observer drops failures) and 3 infos.
   - The 2 security, highload and ui-ux infos are stage-2/4 notes, recorded in the shared hand-over note.
   - The security info about an absolute home path in `resolved/T2.dispatch.json` was fixed by the orchestrator: the path is replaced with `<project-root>`.
+  - regression and pr-contract: no findings.
+  - degradation: 2 infos.
+    - Accepted deviation (8): the board's saved-review fallback after a failed origin-session open now checks the layer's shared identity, which resets on a repository or account switch. A switch while the open is pending therefore shows only the toast, without the stale redirect to Reviews.
+    - Cross-PR conflict: MrCipherSmith/keryx#1486 (`feat-pr-follow-mode`, open into main) edits the RepositoryBoard code this PR moved, and reads the removed `watchingTarget`. When the two meet, resolve with `!watcher.watching` from the layer. Keeping a `watchingTarget` state would compile, but nothing sets it any more, so the "Turn on PR watcher" toast would show on every Follow.
 - 2026-12-12T08:57:40.531Z - task-done: T2: Implement per plan
 - 2026-12-12T09:21:20.600Z - task-added: T7: Fix round 1: review round 1 findings on PR #1492
 - 2026-12-12T09:21:20.835Z - task-attempt: T7: started (attempt 1) — 538-T7 fix round 1 (resume of 538-T2 worker)
+- 2026-12-12T09:35:27.686Z - task-added: T8: Fix round 1b: review round 1 wave-2 findings
+- 2026-12-12T09:35:27.948Z - task-done: T7: Fix round 1: review round 1 findings on PR #1492
+- 2026-12-12T09:35:28.209Z - task-attempt: T8: started (attempt 1) — 538-T8 (resume of the T2 worker)
+- 2026-12-12T09:40:23.170Z - task-done: T8: Fix round 1b: review round 1 wave-2 findings

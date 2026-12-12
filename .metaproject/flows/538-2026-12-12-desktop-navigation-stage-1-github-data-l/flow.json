@@ -11,7 +11,7 @@
   "title": "Desktop navigation stage 1: GitHub data layer (R12)",
   "status": "in-progress",
   "createdAt": "2026-12-12T08:12:27.270Z",
-  "updatedAt": "2026-12-12T09:21:20.835Z",
+  "updatedAt": "2026-12-12T09:40:23.170Z",
   "source": {
     "type": "description",
     "ref": null
@@ -131,7 +131,7 @@
       "id": "T7",
       "title": "Fix round 1: review round 1 findings on PR #1492",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -145,7 +145,29 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Fix round 1b: review round 1 wave-2 findings",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T09:35:28.208Z",
+            "outcome": "started",
+            "detail": "538-T8 (resume of the T2 worker)"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -201,6 +223,26 @@
       "at": "2026-12-12T09:21:20.835Z",
       "event": "task-attempt",
       "detail": "T7: started (attempt 1) — 538-T7 fix round 1 (resume of 538-T2 worker)"
+    },
+    {
+      "at": "2026-12-12T09:35:27.686Z",
+      "event": "task-added",
+      "detail": "T8: Fix round 1b: review round 1 wave-2 findings"
+    },
+    {
+      "at": "2026-12-12T09:35:27.948Z",
+      "event": "task-done",
+      "detail": "T7: Fix round 1: review round 1 findings on PR #1492"
+    },
+    {
+      "at": "2026-12-12T09:35:28.209Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 538-T8 (resume of the T2 worker)"
+    },
+    {
+      "at": "2026-12-12T09:40:23.170Z",
+      "event": "task-done",
+      "detail": "T8: Fix round 1b: review round 1 wave-2 findings"
     }
   ],
   "acKinds": {
