@@ -1,19 +1,32 @@
 // Runs a project command as its own terminal tab: the process is the window's keryx with `args`, in the
-// project folder, so its output streams in the side panel and the tab shows its exit code.
+// project folder, so its output streams in the side panel and the tab shows its exit code. A Setup entry
+// runs the same way, as one `/bin/sh` script over its scenario's steps (setupRun.ts).
 
 import { useCallback, useEffect, useRef } from "react";
+import type { SetupScenario } from "../../../../src/commands/setup-scenarios";
 import { useToast } from "../components/Toasts";
 import { isTauri } from "../platform/backend";
 import { onPtyExit, ptyList, ptyOpenRun } from "../platform/panels";
 import { showTerminalTab } from "../panels/panelBus";
 import { commandLine } from "./projectCommands";
+import { setupRunArgv, setupTitle } from "./setupRun";
 
 type ExitCallback = (code: number | null) => void;
 export type RunProjectCommand = (args: readonly string[], title: string, onExit?: ExitCallback) => Promise<boolean>;
+export type RunSetupScenario = (scenario: SetupScenario) => Promise<boolean>;
 
-export function useProjectRunner(cwd: string, keryxPath: string | null): RunProjectCommand {
+/** One terminal run: its argv from the window's keryx, the tab title, and the command an error toast shows. */
+interface TabRun {
+  argv: (keryxPath: string) => readonly string[];
+  title: string;
+  line: string;
+  onExit?: ExitCallback;
+}
+
+/** Opens runs as terminal tabs and reports each one's exit as a toast. */
+function useTerminalRuns(cwd: string, keryxPath: string | null): (run: TabRun) => Promise<boolean> {
   const toast = useToast();
-  // Tabs this window started for project commands: their exit is reported as a toast.
+  // Tabs this hook started: their exit is reported as a toast.
   const tabs = useRef(new Map<number, { title: string; onExit?: ExitCallback }>());
   const complete = useCallback((id: number, code: number | null) => {
     const task = tabs.current.get(id);
@@ -35,8 +48,7 @@ export function useProjectRunner(cwd: string, keryxPath: string | null): RunProj
   }, [complete]);
 
   return useCallback(
-    async (args, title, onExit) => {
-      const line = commandLine(args);
+    async ({ argv, title, line, onExit }) => {
       if (!isTauri()) {
         toast({ level: "error", title: "Needs the Keryx app", body: "Project commands run in the app's terminal; browser dev mode has none.", detail: line });
         return false;
@@ -46,7 +58,7 @@ export function useProjectRunner(cwd: string, keryxPath: string | null): RunProj
         return false;
       }
       try {
-        const tab = await ptyOpenRun(cwd, [keryxPath, ...args], title, 100, 30);
+        const tab = await ptyOpenRun(cwd, argv(keryxPath), title, 100, 30);
         tabs.current.set(tab.id, onExit ? { title, onExit } : { title });
         showTerminalTab(tab);
         if (!tab.running) complete(tab.id, tab.exitCode);
@@ -64,5 +76,28 @@ export function useProjectRunner(cwd: string, keryxPath: string | null): RunProj
       }
     },
     [cwd, keryxPath, toast, complete],
+  );
+}
+
+export function useProjectRunner(cwd: string, keryxPath: string | null): RunProjectCommand {
+  const open = useTerminalRuns(cwd, keryxPath);
+  return useCallback(
+    (args, title, onExit) => open({ argv: (keryx) => [keryx, ...args], title, line: commandLine(args), onExit }),
+    [open],
+  );
+}
+
+/** Runs a setup scenario's required steps in one tab, `Setup · <Tab>`, under the same guards and toasts. */
+export function useSetupRunner(cwd: string, keryxPath: string | null): RunSetupScenario {
+  const open = useTerminalRuns(cwd, keryxPath);
+  return useCallback(
+    (scenario) =>
+      open({
+        argv: (keryx) => setupRunArgv(scenario, keryx),
+        title: setupTitle(scenario),
+        // What the tab would run, one command per line; display only.
+        line: scenario.steps.filter((step) => step.required).map((step) => step.cli).join("\n"),
+      }),
+    [open],
   );
 }

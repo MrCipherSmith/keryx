@@ -1,10 +1,12 @@
-// Project commands the title bar's Project menu runs in a terminal tab: `keryx init`, `keryx update`,
-// the wiki maintenance commands, and `keryx wiki enrich` built from its settings dialog. No React.
+// Project commands the title bar's Run menu runs in a terminal tab: `keryx init`, `keryx update`, the graph
+// build and sync, the read-only checks (status, doctor, standard doctor), the wiki maintenance commands, and
+// `keryx wiki enrich` built from its settings dialog. The menu's Setup entries are scenarios, not single
+// commands (setupRun.ts). No React.
 
 /** One menu entry: the keryx arguments it runs (the program itself is the app's keryx). */
 export interface ProjectCommand {
   id: string;
-  group: "Project" | "Wiki";
+  group: "Project" | "Check" | "Wiki";
   label: string;
   description: string;
   args: readonly string[];
@@ -13,6 +15,11 @@ export interface ProjectCommand {
 export const PROJECT_COMMANDS: readonly ProjectCommand[] = [
   { id: "init", group: "Project", label: "Init", description: "Set up Keryx in this project", args: ["init"] },
   { id: "update", group: "Project", label: "Update", description: "Refresh the managed Keryx files", args: ["update"] },
+  { id: "graph-build", group: "Project", label: "Graph build", description: "Rebuild the code graph from the working tree", args: ["gdgraph", "build"] },
+  { id: "sync", group: "Project", label: "Sync", description: "Rebuild the graph, wiki and memory layers that drifted", args: ["sync", "--apply"] },
+  { id: "status", group: "Check", label: "Status", description: "The manifest and the state of each layer", args: ["status"] },
+  { id: "doctor", group: "Check", label: "Doctor", description: "Version, tools, providers, integrations and freshness", args: ["doctor"] },
+  { id: "standard-doctor", group: "Check", label: "Standard doctor", description: "What the Metaproject Standard finds missing or stale", args: ["standard", "doctor"] },
   { id: "wiki-status", group: "Wiki", label: "Wiki status", description: "Pages, drafts and what needs work", args: ["wiki", "status"] },
   { id: "wiki-collect", group: "Wiki", label: "Wiki collect", description: "Draft pages from graph, health and test data", args: ["wiki", "collect"] },
   { id: "wiki-index", group: "Wiki", label: "Wiki index", description: "Rebuild the wiki index", args: ["wiki", "index"] },

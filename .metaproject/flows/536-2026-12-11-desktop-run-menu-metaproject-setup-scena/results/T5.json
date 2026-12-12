@@ -1,0 +1,116 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "536",
+  "dispatch_id": "536-T5",
+  "status": "DONE_WITH_CONCERNS",
+  "summary": "Red tests written for the Desktop Run menu Setup scenarios, the new Project and Check commands, and the setup runner: apps/desktop/src/project/setupRun.test.ts (new, 18 tests), apps/desktop/src/project/ProjectMenu.dom.test.tsx (new, 9 tests), apps/desktop/src/project/projectCommands.test.ts (coverage test replaced by 4 AC8 tests, the other 9 tests kept). Each file imports the pinned API exactly. Type-checked against the current tree, the only errors are the missing modules (setup-scenarios, setupRun), the missing useSetupRunner export and the missing runSetup prop. Type-checked against stubs of the pinned API in a scratch copy, the three files have no errors. No test was run locally (operator rule).",
+  "acceptance": [
+    { "criterion": "AC1", "status": "met", "evidence": "ProjectMenu.dom.test.tsx: 'AC1, AC8: the Run menu lists Setup (Init, Refresh, Repair) first, then Project, Check and Wiki'; 'AC1: each Setup entry shows its scenario title and its number of required steps'" },
+    { "criterion": "AC2", "status": "met", "evidence": "setupRun.test.ts: steps per scenario in order with argv and line; placeholder, quote and every listed shell character refused; a non-keryx command refused; optional steps skipped; setupRunArgv throws for a scenario with a refused required step. ProjectMenu.dom.test.tsx: clicking Refresh calls runSetup with the refresh scenario" },
+    { "criterion": "AC3", "status": "met", "evidence": "setupRun.test.ts: argv shape, keryx path absent from the script text and passed as $1, titles, real /bin/sh run of Refresh with a fake keryx (headers before each step, all six argv logged, ✓ line, exit 0). ProjectMenu.dom.test.tsx: real useSetupRunner calls ptyOpenRun(cwd, setupRunArgv(refresh, keryxPath), 'Setup · Refresh', 100, 30) and shows the tab; Init and Repair likewise" },
+    { "criterion": "AC4", "status": "met", "evidence": "setupRun.test.ts: wiki check-links exit 3 stops at 4/6 with exit 3 and no later step; first-step and last-step failures; a non-diagnostic Repair step still stops. ProjectMenu.dom.test.tsx: exit 3 toasts 'Setup · Refresh failed', exit 0 toasts 'Setup · Repair finished'" },
+    { "criterion": "AC5", "status": "met", "evidence": "setupRun.test.ts: diagnostic flags only on Repair's three reads; standard doctor exit 1 continues and ends '✓ Repair: 11 steps done (1 diagnostics reported findings)' with exit 0; two failing diagnostics counted; a clean run has no findings note" },
+    { "criterion": "AC6", "status": "met", "evidence": "setupRun.test.ts: Init with .metaproject/index.md prints 'rewrites the scaffold' and 'Refresh or Repair', exits 2, empty log; Init without it runs its four steps" },
+    { "criterion": "AC7", "status": "met", "evidence": "ProjectMenu.dom.test.tsx: no Tauri gives no ptyOpenRun and 'Needs the Keryx app', the same toast Project > Init shows; a null keryx path gives no ptyOpenRun and 'keryx has not started', the same as Project > Init" },
+    { "criterion": "AC8", "status": "met", "evidence": "projectCommands.test.ts: groups are Project/Check/Wiki with unique ids; Project = init, update, graph-build [gdgraph build], sync [sync --apply]; Check = status, doctor, standard-doctor; the 8 existing entries are unchanged field by field. ProjectMenu.dom.test.tsx: menu order, and the new entries run their args" }
+  ],
+  "artifacts": [
+    { "path": "apps/desktop/src/project/setupRun.test.ts", "kind": "custom", "exists": true, "summary": "Red tests: setupRunSteps, setupScript, setupRunArgv, setupTitle, and real /bin/sh runs of the generated script with a fake keryx" },
+    { "path": "apps/desktop/src/project/ProjectMenu.dom.test.tsx", "kind": "custom", "exists": true, "summary": "Red DOM tests: Run menu sections and entries, Setup clicks, real useSetupRunner with mocked ../platform/panels" },
+    { "path": "apps/desktop/src/project/projectCommands.test.ts", "kind": "custom", "exists": true, "summary": "Coverage test replaced by AC8 tests for the new entries, the groups, unique ids and unchanged existing entries" }
+  ],
+  "changed_files": [
+    { "path": "apps/desktop/src/project/setupRun.test.ts", "change": "added" },
+    { "path": "apps/desktop/src/project/ProjectMenu.dom.test.tsx", "change": "added" },
+    { "path": "apps/desktop/src/project/projectCommands.test.ts", "change": "modified: the old 'menu covers init, update and the wiki commands' test is replaced by four AC8 tests; every other test is unchanged" }
+  ],
+  "findings": [],
+  "questions": [],
+  "errors": [],
+  "metrics": {
+    "duration_ms": null,
+    "prompt_tokens": null,
+    "output_tokens": null,
+    "retries": 0,
+    "tests_written": 31,
+    "local_test_runs": 0
+  },
+  "timestamp_utc": "2026-12-11T21:29:39Z",
+  "test_case_specs": {
+    "framework": "bun:test",
+    "test_files": [
+      {
+        "path": "apps/desktop/src/project/setupRun.test.ts",
+        "target_module": "apps/desktop/src/project/setupRun.ts; src/commands/setup-scenarios.ts",
+        "test_count": 18,
+        "tests": [
+          { "id": "test-1", "description": "AC2: setupRunSteps is each scenario's required steps, in order, as argv without the leading keryx", "criterion": "AC2", "type": "happy_path", "status": "written" },
+          { "id": "test-2", "description": "AC2: each step's args are separate words and its line is the command as shown", "criterion": "AC2", "type": "happy_path", "status": "written" },
+          { "id": "test-3", "description": "AC5: only Repair's standard doctor, status and modules status are diagnostic", "criterion": "AC5", "type": "happy_path", "status": "written" },
+          { "id": "test-4", "description": "AC2: a required step with a placeholder, a quote or shell syntax is refused", "criterion": "AC2", "type": "error_path", "status": "written" },
+          { "id": "test-5", "description": "AC2: a required step that is not a keryx command is refused", "criterion": "AC2", "type": "error_path", "status": "written" },
+          { "id": "test-6", "description": "AC2: an optional step is neither run nor checked", "criterion": "AC2", "type": "edge_case", "status": "written" },
+          { "id": "test-7", "description": "AC2: a scenario with a refused required step gets no script, so it never runs", "criterion": "AC2", "type": "error_path", "status": "written" },
+          { "id": "test-8", "description": "AC3: setupRunArgv is /bin/sh -c <script> keryx-setup <keryx path>", "criterion": "AC3", "type": "happy_path", "status": "written" },
+          { "id": "test-9", "description": "AC3: the keryx path reaches the script only as $1, never in its text", "criterion": "AC3", "type": "edge_case", "status": "written" },
+          { "id": "test-10", "description": "AC3: the tab title is Setup · <Tab>", "criterion": "AC3", "type": "happy_path", "status": "written" },
+          { "id": "test-11", "description": "AC3: Refresh with every step passing prints each header before its step, runs all six in order and ends ✓ with exit 0", "criterion": "AC3", "type": "happy_path", "status": "written" },
+          { "id": "test-12", "description": "AC4: Refresh stops at a failing wiki check-links: the stop line, its exit code, and no later step", "criterion": "AC4", "type": "error_path", "status": "written" },
+          { "id": "test-13", "description": "AC4: a failing first step runs nothing after it; a failing last step ends the run with its code", "criterion": "AC4", "type": "edge_case", "status": "written" },
+          { "id": "test-14", "description": "AC5: Repair goes on past a failing standard doctor and reports one diagnostic with findings, exit 0", "criterion": "AC5", "type": "error_path", "status": "written" },
+          { "id": "test-15", "description": "AC5: every failing diagnostic is counted, and with none failing the summary has no findings note", "criterion": "AC5", "type": "edge_case", "status": "written" },
+          { "id": "test-16", "description": "AC4, AC5: a failing non-diagnostic Repair step still stops the run after a diagnostic reported findings", "criterion": "AC4, AC5", "type": "error_path", "status": "written" },
+          { "id": "test-17", "description": "AC6: Init in a project that has .metaproject/index.md refuses, runs no keryx step and exits 2", "criterion": "AC6", "type": "error_path", "status": "written" },
+          { "id": "test-18", "description": "AC6: Init in a project without .metaproject/index.md runs its four steps", "criterion": "AC6", "type": "happy_path", "status": "written" }
+        ]
+      },
+      {
+        "path": "apps/desktop/src/project/ProjectMenu.dom.test.tsx",
+        "target_module": "apps/desktop/src/project/ProjectMenu.tsx; apps/desktop/src/project/useProjectRunner.ts (useSetupRunner)",
+        "test_count": 9,
+        "tests": [
+          { "id": "test-19", "description": "AC1, AC8: the Run menu lists Setup (Init, Refresh, Repair) first, then Project, Check and Wiki", "criterion": "AC1, AC8", "type": "happy_path", "status": "written" },
+          { "id": "test-20", "description": "AC1: each Setup entry shows its scenario title and its number of required steps", "criterion": "AC1", "type": "happy_path", "status": "written" },
+          { "id": "test-21", "description": "AC2: clicking Refresh calls runSetup with the refresh scenario and runs no project command", "criterion": "AC2", "type": "happy_path", "status": "written" },
+          { "id": "test-22", "description": "AC8: Graph build, Sync, Status, Doctor and Standard doctor run their keryx commands", "criterion": "AC8", "type": "happy_path", "status": "written" },
+          { "id": "test-23", "description": "AC3: Refresh opens one tab, Setup · Refresh, running /bin/sh -c <script> keryx-setup <the window's keryx>", "criterion": "AC3", "type": "happy_path", "status": "written" },
+          { "id": "test-24", "description": "AC3: Init and Repair each open their own tab, titled Setup · Init and Setup · Repair", "criterion": "AC3", "type": "happy_path", "status": "written" },
+          { "id": "test-25", "description": "AC4: a Setup run that exits non-zero is reported as Setup · <Tab> failed, one that exits 0 as finished", "criterion": "AC4", "type": "error_path", "status": "written" },
+          { "id": "test-26", "description": "AC7: in browser dev mode a Setup entry opens no tab and shows the project commands' error toast", "criterion": "AC7", "type": "error_path", "status": "written" },
+          { "id": "test-27", "description": "AC7: before the window's keryx has started a Setup entry opens no tab and shows the project commands' error toast", "criterion": "AC7", "type": "error_path", "status": "written" }
+        ]
+      },
+      {
+        "path": "apps/desktop/src/project/projectCommands.test.ts",
+        "target_module": "apps/desktop/src/project/projectCommands.ts",
+        "test_count": 4,
+        "tests": [
+          { "id": "test-28", "description": "AC8: the menu commands fall in the Project, Check and Wiki groups, each with a unique id", "criterion": "AC8", "type": "happy_path", "status": "written" },
+          { "id": "test-29", "description": "AC8: Project adds Graph build (gdgraph build) and Sync (sync --apply) after Init and Update", "criterion": "AC8", "type": "happy_path", "status": "written" },
+          { "id": "test-30", "description": "AC8: the Check group holds Status, Doctor and Standard doctor", "criterion": "AC8", "type": "happy_path", "status": "written" },
+          { "id": "test-31", "description": "AC8: Init, Update and the six Wiki entries are unchanged", "criterion": "AC8", "type": "edge_case", "status": "written" }
+        ]
+      }
+    ],
+    "run_command": "cd apps/desktop && bun test src/project/setupRun.test.ts src/project/ProjectMenu.dom.test.tsx src/project/projectCommands.test.ts",
+    "expected_result": "all failing (RED phase): setupRun.test.ts and ProjectMenu.dom.test.tsx fail to load (src/commands/setup-scenarios.ts and apps/desktop/src/project/setupRun.ts do not exist); in projectCommands.test.ts tests 28-30 fail, test 31 (existing entries unchanged) is a regression guard that passes before and after, and the 9 kept tests pass",
+    "notes": "1) ../platform/backend is NOT module-mocked. No other DOM test mocks it, and a bun module mock lasts for the whole run, so it would replace invoke/listen for every other test file. isTauri() is the real one, driven by setting/deleting window.__TAURI_INTERNALS__ in the test (reset in beforeEach and afterAll). ../platform/panels is mocked with every export, like RunButton.dom.test.tsx; its onPtyExit keeps the handlers so the test can deliver an exit. 2) The script is spawned with node:child_process spawnSync, not Bun.spawnSync: the desktop tsconfig loads only vite/client types, so a Bun global would fail tsc. The spawn goes through an outer `/bin/sh -c 'exec 2>&1; exec /bin/sh -c \"$1\" keryx-setup \"$2\"'`, which only joins stderr to stdout so that header, step and stop lines keep their order; the process that runs is exactly /bin/sh -c <script> keryx-setup <fake>. The fake keryx sits in a folder whose name has a space and an apostrophe. A second keryx placed first on PATH logs and exits 97, so a script that calls keryx by name instead of $1 fails the test, and no real keryx can run in CI. 3) Beyond the literal pin: setupRunArgv must throw for a scenario with a refused required step (from AC2's 'refused, never run'); the script text must contain $1 or ${1 (/\\$\\{?1\\}?/); 'keryx' with nothing after it and 'keryxx status' count as not starting with 'keryx '. 4) The exit toast is asserted by title only ('Setup · Refresh failed' / 'Setup · Repair finished'), and AC7 compares the Setup toast with the toast Project > Init shows in the same state. 5) T6 must also pass runSetup to ProjectMenu in App.tsx: against stubs of the pinned API, tsc flags App.tsx(1018) for the missing prop."
+  },
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/test.mdc", "sha256": "6d9a4b902bbf4b19310710f9090854e8548db4d0fde4c16d204a137d5f8a6cb7", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "read" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "read" }
+  ],
+  "status_report": {
+    "status": "DONE_WITH_CONCERNS",
+    "tests_written": 31,
+    "test_files_committed": [],
+    "all_criteria_covered": true,
+    "uncovered_criteria": [],
+    "red_verified": false,
+    "concerns": "Not run locally (operator rule): RED is shown only by the type-check, and runtime behaviour waits for CI (Desktop Check, macOS). This worktree has no node_modules, so `cd apps/desktop && bunx tsc --noEmit` here stops at 'Cannot find type definition file for vite/client' with or without these tests. I type-checked through a scratch tsconfig that extends apps/desktop/tsconfig.json and resolves packages from the main checkout's node_modules: the baseline is clean, and with the tests only the missing modules/exports/prop fail. T7 needs dependencies installed in the worktree, or the same workaround. Not committed (auto_commit off)."
+  }
+}

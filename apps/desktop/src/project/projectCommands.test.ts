@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { buildEnrichArgs, commandLine, DEFAULT_ENRICH, previewGroupsArgs, PROJECT_COMMANDS, type EnrichSettings } from "./projectCommands";
+import { buildEnrichArgs, commandLine, DEFAULT_ENRICH, previewGroupsArgs, PROJECT_COMMANDS, type EnrichSettings, type ProjectCommand } from "./projectCommands";
 
 const s = (over: Partial<EnrichSettings> = {}): EnrichSettings => ({ ...DEFAULT_ENRICH, ...over });
 
@@ -73,11 +73,49 @@ test("commandLine shows the argv as a shell would read it", () => {
   expect(commandLine(["a b", "it's"])).toBe(`keryx 'a b' 'it'\\''s'`);
 });
 
-test("the menu covers init, update and the wiki commands, each with unique ids", () => {
+// The entries the menu had before the Check group and the Setup section: they stay exactly as they were.
+const EXISTING: ProjectCommand[] = [
+  { id: "init", group: "Project", label: "Init", description: "Set up Keryx in this project", args: ["init"] },
+  { id: "update", group: "Project", label: "Update", description: "Refresh the managed Keryx files", args: ["update"] },
+  { id: "wiki-status", group: "Wiki", label: "Wiki status", description: "Pages, drafts and what needs work", args: ["wiki", "status"] },
+  { id: "wiki-collect", group: "Wiki", label: "Wiki collect", description: "Draft pages from graph, health and test data", args: ["wiki", "collect"] },
+  { id: "wiki-index", group: "Wiki", label: "Wiki index", description: "Rebuild the wiki index", args: ["wiki", "index"] },
+  { id: "wiki-validate", group: "Wiki", label: "Wiki validate", description: "Metadata, links and index checks", args: ["wiki", "validate"] },
+  { id: "wiki-freshness", group: "Wiki", label: "Wiki freshness", description: "Pages the code has moved under", args: ["wiki", "freshness"] },
+  { id: "wiki-refresh", group: "Wiki", label: "Wiki refresh", description: "Regenerate Reference blocks from the graph", args: ["wiki", "refresh"] },
+];
+
+/** One group's entries in menu order, without the free-text description. */
+const inGroup = (group: string) =>
+  PROJECT_COMMANDS.filter((c) => c.group === group).map((c) => ({ id: c.id, label: c.label, args: [...c.args] }));
+
+test("AC8: the menu commands fall in the Project, Check and Wiki groups, each with a unique id", () => {
   const ids = PROJECT_COMMANDS.map((c) => c.id);
   expect(new Set(ids).size).toBe(ids.length);
-  const lines = PROJECT_COMMANDS.map((c) => c.args.join(" "));
-  for (const want of ["init", "update", "wiki status", "wiki validate", "wiki index"]) expect(lines.includes(want)).toBe(true);
+  expect([...new Set(PROJECT_COMMANDS.map((c) => c.group))].sort()).toEqual(["Check", "Project", "Wiki"]);
+  for (const c of PROJECT_COMMANDS) expect(c.description.trim().length).toBeGreaterThan(0);
   // Enrich has its own dialog, not a bare menu entry.
   expect(PROJECT_COMMANDS.some((c) => c.args.includes("enrich"))).toBe(false);
+});
+
+test("AC8: Project adds Graph build (gdgraph build) and Sync (sync --apply) after Init and Update", () => {
+  expect(inGroup("Project")).toEqual([
+    { id: "init", label: "Init", args: ["init"] },
+    { id: "update", label: "Update", args: ["update"] },
+    { id: "graph-build", label: "Graph build", args: ["gdgraph", "build"] },
+    { id: "sync", label: "Sync", args: ["sync", "--apply"] },
+  ]);
+});
+
+test("AC8: the Check group holds Status, Doctor and Standard doctor", () => {
+  expect(inGroup("Check")).toEqual([
+    { id: "status", label: "Status", args: ["status"] },
+    { id: "doctor", label: "Doctor", args: ["doctor"] },
+    { id: "standard-doctor", label: "Standard doctor", args: ["standard", "doctor"] },
+  ]);
+});
+
+test("AC8: Init, Update and the six Wiki entries are unchanged", () => {
+  for (const want of EXISTING) expect(PROJECT_COMMANDS.find((c) => c.id === want.id)).toEqual(want);
+  expect(inGroup("Wiki").map((c) => c.id)).toEqual(["wiki-status", "wiki-collect", "wiki-index", "wiki-validate", "wiki-freshness", "wiki-refresh"]);
 });

@@ -1,0 +1,485 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "536",
+  "slug": "desktop-run-menu-metaproject-setup-scena",
+  "title": "Desktop Run menu: Metaproject setup scenarios (Init, Refresh, Repair) and frequent setup commands",
+  "status": "in-progress",
+  "createdAt": "2026-12-11T21:03:58.259Z",
+  "updatedAt": "2026-12-12T07:21:41.819Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:4c4eb47819ba0c7de85b9e79059f18ea573418daeb5999400da9015d8527b563",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "context collected inline by the orchestrator; findings in context.md"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by T6, the scoped implementation task"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by T5 (red tests) and T8 (CI green)"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by T9 (review-orchestrator rounds on the PR)"
+    },
+    {
+      "id": "T5",
+      "title": "Red tests: setupRun steps/argv/script and a /bin/sh run with a fake keryx (pass, stop on failure, diagnostic continue, Init guard); ProjectMenu DOM; projectCommands entries",
+      "kind": "test",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-11T21:12:42.618Z",
+            "outcome": "started",
+            "detail": "536-T5"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1",
+        "AC2",
+        "AC3",
+        "AC4",
+        "AC5",
+        "AC6",
+        "AC7",
+        "AC8"
+      ],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Implement: setup-scenarios.ts split with diagnostic flag; desktop setupRun.ts; runner argv path; menu Setup/Project/Check sections; desktop-check paths; docs section",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-11T21:32:03.397Z",
+            "outcome": "started",
+            "detail": "536-T6"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1",
+        "AC2",
+        "AC3",
+        "AC4",
+        "AC5",
+        "AC6",
+        "AC7",
+        "AC8",
+        "AC9",
+        "AC10",
+        "AC11"
+      ],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Quick check: bunx tsc --noEmit in apps/desktop",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [
+        "T6"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-11T22:56:15.886Z",
+            "outcome": "started",
+            "detail": "orchestrator re-runs the desktop type-check"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "desktop tsc exit 0 via scratch tsconfig resolving packages from the main checkout (worktree has no node_modules); the T6 worker's root tsc over src/scripts/bench also exit 0"
+    },
+    {
+      "id": "T8",
+      "title": "CI green on the PR: Desktop Check and CI",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [
+        "T6",
+        "T12"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T9",
+      "title": "review-orchestrator rounds on the PR until clean",
+      "kind": "review",
+      "status": "todo",
+      "dependsOn": [
+        "T8"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T10",
+      "title": "Operator check in Keryx Desktop: Run -> Refresh to the end, Run -> Init refuses (AC12)",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [
+        "T6"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T11",
+      "title": "Red tests: TUI /setup Run continues past a failing diagnostic step and names it in the finished line (src/tui/setup-run.test.ts)",
+      "kind": "test",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T07:11:31.170Z",
+            "outcome": "started",
+            "detail": "536-T11"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC13"
+      ],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T12",
+      "title": "Implement: TUI runSetupSteps honours SetupStep.diagnostic; fix the stale setup-guide header comment",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T11"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T07:16:01.490Z",
+            "outcome": "started",
+            "detail": "536-T12"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC9",
+        "AC13"
+      ],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-11T21:03:58.259Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-11T21:09:19.538Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-11T21:09:19.822Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-11T21:09:20.093Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-11T21:09:20.363Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-11T21:09:20.641Z",
+      "event": "task-added",
+      "detail": "T5: Red tests: setupRun steps/argv/script and a /bin/sh run with a fake keryx (pass, stop on failure, diagnostic continue, Init guard); ProjectMenu DOM; projectCommands entries"
+    },
+    {
+      "at": "2026-12-11T21:09:20.911Z",
+      "event": "task-added",
+      "detail": "T6: Implement: setup-scenarios.ts split with diagnostic flag; desktop setupRun.ts; runner argv path; menu Setup/Project/Check sections; desktop-check paths; docs section"
+    },
+    {
+      "at": "2026-12-11T21:09:21.173Z",
+      "event": "task-added",
+      "detail": "T7: Quick check: bunx tsc --noEmit in apps/desktop"
+    },
+    {
+      "at": "2026-12-11T21:09:21.429Z",
+      "event": "task-added",
+      "detail": "T8: CI green on the PR: Desktop Check and CI"
+    },
+    {
+      "at": "2026-12-11T21:09:21.687Z",
+      "event": "task-added",
+      "detail": "T9: review-orchestrator rounds on the PR until clean"
+    },
+    {
+      "at": "2026-12-11T21:09:21.962Z",
+      "event": "task-added",
+      "detail": "T10: Operator check in Keryx Desktop: Run -> Refresh to the end, Run -> Init refuses (AC12)"
+    },
+    {
+      "at": "2026-12-11T21:09:39.567Z",
+      "event": "origin-set",
+      "detail": "unknown -> human-request; quote: \"найди сессию или фло где мы работали над кнопкой run в которую хотели занести команды cli для настройки metaproject\"; source: claude-code desktop session local_da95c797, 2026-12-11 (operator asked to continue the Desktop Run menu work and chose the scope and a flow on 2026-12-11)"
+    },
+    {
+      "at": "2026-12-11T21:12:22.643Z",
+      "event": "frozen",
+      "detail": "12 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-11T21:12:22.876Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-11T21:12:42.618Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 536-T5"
+    },
+    {
+      "at": "2026-12-11T21:31:40.988Z",
+      "event": "task-done",
+      "detail": "T5: Red tests: setupRun steps/argv/script and a /bin/sh run with a fake keryx (pass, stop on failure, diagnostic continue, Init guard); ProjectMenu DOM; projectCommands entries"
+    },
+    {
+      "at": "2026-12-11T21:32:03.397Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 536-T6"
+    },
+    {
+      "at": "2026-12-11T22:56:15.651Z",
+      "event": "task-done",
+      "detail": "T6: Implement: setup-scenarios.ts split with diagnostic flag; desktop setupRun.ts; runner argv path; menu Setup/Project/Check sections; desktop-check paths; docs section"
+    },
+    {
+      "at": "2026-12-11T22:56:15.886Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — orchestrator re-runs the desktop type-check"
+    },
+    {
+      "at": "2026-12-11T22:56:38.341Z",
+      "event": "task-done",
+      "detail": "T7: Quick check: bunx tsc --noEmit in apps/desktop"
+    },
+    {
+      "at": "2026-12-12T07:11:15.949Z",
+      "event": "ac-updated",
+      "detail": "AC13: \"(new)\" -> \"In keryx shell, `/setup` Run treats a diagnostic step that exits non-zero like a failed optional step: when Repair's `keryx standard doctor`, `keryx status` or `keryx modules status` exits non-zero, the transcript prints `✗ <step> (exit c…)` and the run goes on to the next step, and the finished line names the diagnostics that reported findings. A diagnostic step that cannot start, or whose job is killed, still stops or cancels the run as before. [verify: exec `bun test src/tui/setup-run.test.ts` · sensitive: failure-scenario]\" (operator chose to include the TUI /setup Run diagnostic handling in flow 536 at the first-green gate (question tool, 2026-12-12: «Да, в этот flow»))"
+    },
+    {
+      "at": "2026-12-12T07:11:16.179Z",
+      "event": "task-added",
+      "detail": "T11: Red tests: TUI /setup Run continues past a failing diagnostic step and names it in the finished line (src/tui/setup-run.test.ts)"
+    },
+    {
+      "at": "2026-12-12T07:11:16.414Z",
+      "event": "task-added",
+      "detail": "T12: Implement: TUI runSetupSteps honours SetupStep.diagnostic; fix the stale setup-guide header comment"
+    },
+    {
+      "at": "2026-12-12T07:11:16.654Z",
+      "event": "task-depends-set",
+      "detail": "T8: dependsOn T6, T12 (was T6) — CI on the PR must cover the TUI change added at the first-green gate"
+    },
+    {
+      "at": "2026-12-12T07:11:31.170Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — 536-T11"
+    },
+    {
+      "at": "2026-12-12T07:16:01.258Z",
+      "event": "task-done",
+      "detail": "T11: Red tests: TUI /setup Run continues past a failing diagnostic step and names it in the finished line (src/tui/setup-run.test.ts)"
+    },
+    {
+      "at": "2026-12-12T07:16:01.490Z",
+      "event": "task-attempt",
+      "detail": "T12: started (attempt 1) — 536-T12"
+    },
+    {
+      "at": "2026-12-12T07:21:41.819Z",
+      "event": "task-done",
+      "detail": "T12: Implement: TUI runSetupSteps honours SetupStep.diagnostic; fix the stale setup-guide header comment"
+    }
+  ],
+  "origin": {
+    "kind": "human-request",
+    "quote": "найди сессию или фло где мы работали над кнопкой run в которую хотели занести команды cli для настройки metaproject",
+    "source": "claude-code desktop session local_da95c797, 2026-12-11"
+  },
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/project/ProjectMenu.dom.test.tsx"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/project/setupRun.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/project/setupRun.test.ts src/project/ProjectMenu.dom.test.tsx"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/project/setupRun.test.ts",
+      "sensitivity": "failure-scenario"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/project/setupRun.test.ts",
+      "sensitivity": "failure-scenario"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/project/setupRun.test.ts",
+      "sensitivity": "failure-scenario"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/project/ProjectMenu.dom.test.tsx"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/project/projectCommands.test.ts src/project/ProjectMenu.dom.test.tsx"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun test src/commands/setup-guide.test.ts src/tui/setup-modal.test.ts src/session/commands/project-inspection.test.ts"
+    },
+    "AC10": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bunx tsc --noEmit"
+    },
+    "AC11": {
+      "kind": "invariant",
+      "check": "test \"$(grep -c 'src/commands/setup-scenarios.ts' .github/workflows/desktop-check.yml)\" -eq 2"
+    },
+    "AC12": {
+      "kind": "judged"
+    },
+    "AC13": {
+      "kind": "exec",
+      "check": "bun test src/tui/setup-run.test.ts",
+      "sensitivity": "failure-scenario"
+    }
+  }
+}
