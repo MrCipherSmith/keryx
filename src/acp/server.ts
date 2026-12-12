@@ -2550,7 +2550,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.delegateResult, { sessionId, ...result, text: capResultText(result.text) }));
     // A model-started run returns its text as the `spawn_subagent` result: no history note on top of it.
     if (result.autoClose === true) return;
-    const note = delegateResultNote({ ...result, nonce: randomBytes(6).toString("hex") });
+    // The same letter-first nonce as a terminal note: the stored history is redacted whole, and an all-digit nonce
+    // reads as a phone number there, so `parseDelegateNote` could no longer read the note back.
+    const note = delegateResultNote({ ...result, nonce: terminalResultNonce(randomBytes(6)) });
     if (activeTurns.has(sessionId)) {
       pendingDelegateNotes.set(sessionId, [...(pendingDelegateNotes.get(sessionId) ?? []), note]);
       return;
