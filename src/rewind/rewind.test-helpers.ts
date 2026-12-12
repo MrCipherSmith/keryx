@@ -39,6 +39,10 @@ export function makeProject(): TestProject {
   runGit(root, ["init", "-q", "-b", "main"]);
   runGit(root, ["config", "user.email", "test@example.com"]);
   runGit(root, ["config", "user.name", "Test"]);
+  // `git commit` starts auto maintenance, detached since git 2.47. That background process
+  // creates and removes `.git/objects/maintenance.lock` while a test fingerprints `.git`.
+  runGit(root, ["config", "maintenance.auto", "false"]);
+  runGit(root, ["config", "gc.auto", "0"]);
   write(root, "a.txt", "alpha\n");
   write(root, "src/b.ts", "export const b = 1;\n");
   write(root, ".gitignore", "ignored.log\nbuild/\n");

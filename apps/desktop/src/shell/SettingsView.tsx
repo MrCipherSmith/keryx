@@ -1,3 +1,4 @@
+import { VoiceIntegration } from "./VoiceIntegration";
 import { Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -406,6 +407,7 @@ export function SettingsView({ onBack, agentVersion, integrations, projects, rou
             <h2 className="settings-panel-title">Integrations</h2>
             {integrations}
             {tab === "integrations" ? telegramIntegration : null}
+            {tab === "integrations" ? <VoiceIntegration /> : null}
           </div>
 
           <div {...panel("desktop")}>

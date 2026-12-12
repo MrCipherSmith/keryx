@@ -18,8 +18,14 @@ interface ReviewActions {
   onReview: (card: ReviewCard, trigger: HTMLButtonElement) => void;
   onSubscribe?: (card: ReviewCard) => void;
   subscriptions?: ReadonlySet<number>;
+  /** Follow mode: the watcher keeps the viewer's Keryx review current with every new commit. */
+  onFollow?: (card: ReviewCard, follow: boolean) => void;
+  followed?: ReadonlySet<number>;
+  followPending?: ReadonlySet<number>;
   work: PrWork;
 }
+
+type CardActions = Pick<ReviewActions, "onSubscribe" | "subscriptions" | "onFollow" | "followed" | "followPending">;
 
 function ReviewTags({ card }: { card: ReviewCard }) {
   return <span className="review-tags">
@@ -49,12 +55,15 @@ function KeryxReviewTag({ card }: { card: ReviewCard }) {
 }
 
 /** The card's own actions, each with visible text; the Keryx work (review, Flow, session) is the work row. */
-function ReviewAction({ card, onSubscribe, subscriptions }: Pick<ReviewActions, "onSubscribe" | "subscriptions"> & { card: ReviewCard }) {
+function ReviewAction({ card, viewer, onSubscribe, subscriptions, onFollow, followed, followPending }: CardActions & { card: ReviewCard; viewer: string }) {
   const toast = useToast();
   const href = reviewUrl(card.url);
   const following = subscriptions?.has(card.number) ?? false;
   const watchText = following ? "Following" : "Subscribe";
   const watchTitle = `${following ? "Edit subscription for" : "Subscribe to"} PR #${card.number}`;
+  // Only PRs the viewer reviews: their own PRs have automatic repairs in the subscription instead.
+  const canFollow = !!onFollow && card.state === "open" && card.author.toLowerCase() !== viewer.toLowerCase();
+  const followOn = followed?.has(card.number) ?? false;
   return <div className="card-actions">
     {href && <a className="btn btn-sm" href={href} rel="noreferrer" title={`Open PR #${card.number} on GitHub`}
       aria-label={`Open on GitHub: PR #${card.number}`}
@@ -65,6 +74,12 @@ function ReviewAction({ card, onSubscribe, subscriptions }: Pick<ReviewActions, 
     {onSubscribe && <Button type="button" size="sm" className={following ? "is-following" : undefined} aria-haspopup="dialog"
       aria-label={`${watchText}: PR #${card.number}`} title={watchTitle} onClick={() => onSubscribe(card)}>
       <Icon name="bell" size={13} />{watchText}</Button>}
+    {canFollow && <Button type="button" size="sm" className={followOn ? "is-following" : undefined} aria-pressed={followOn}
+      disabled={followPending?.has(card.number) ?? false} aria-label={`Follow review: PR #${card.number}`}
+      title={followOn ? `Stop updating your review of PR #${card.number} on new commits`
+        : `Update your Keryx review of PR #${card.number} on every new commit. Publishing stays manual.`}
+      onClick={() => onFollow!(card, !followOn)}>
+      <Icon name="refresh" size={13} />{followOn ? "Following review" : "Follow review"}</Button>}
   </div>;
 }
 
@@ -78,7 +93,7 @@ function PrSavedOutcome({ card, work }: { card: ReviewCard; work: PrWork }) {
   </div>;
 }
 
-function ReviewTile({ card, onOpen, onReview, work, ...actions }: ReviewActions & { card: ReviewCard }) {
+function ReviewTile({ card, viewer, onOpen, onReview, work, ...actions }: ReviewActions & { card: ReviewCard; viewer: string }) {
   return <article className="flow-card">
     <button className="review-card" onClick={() => onOpen(card.number)}>
       <span className="flow-card-top">
@@ -97,11 +112,11 @@ function ReviewTile({ card, onOpen, onReview, work, ...actions }: ReviewActions 
     </button>
     <PrWorkRow card={card} work={work} onReview={onReview} />
     <PrSavedOutcome card={card} work={work} />
-    <ReviewAction card={card} {...actions} />
+    <ReviewAction card={card} viewer={viewer} {...actions} />
   </article>;
 }
 
-function ReviewLane({ lane, cards, ...actions }: ReviewActions & { lane: Lane; cards: ReviewCard[] }) {
+function ReviewLane({ lane, cards, ...actions }: ReviewActions & { lane: Lane; cards: ReviewCard[]; viewer: string }) {
   const [limit, setLimit] = useState(30);
   return <section className="lane" aria-label={LANES[lane]}>
     <header className="lane-head"><span className={'lane-dot review-lane-' + lane} /><h2>{LANES[lane]}</h2><span className="lane-count">{cards.length}</span></header>
@@ -136,7 +151,7 @@ export const ReviewResults = memo(function ReviewResults({ cards, view, grouping
     const possible = new Set(drawnLanes(grouping, filters, viewer));
     const drawn = (Object.keys(LANES) as Lane[]).filter((lane) => possible.has(lane) || lanes.has(lane));
     return <div className="board review-lanes">{drawn.map((lane) =>
-      <ReviewLane key={lane} lane={lane} cards={lanes.get(lane) ?? []} onOpen={onOpen} onReview={onReview} work={work} {...actions} />)}</div>;
+      <ReviewLane key={lane} lane={lane} cards={lanes.get(lane) ?? []} viewer={viewer} onOpen={onOpen} onReview={onReview} work={work} {...actions} />)}</div>;
   }
   return <div className="flow-list-wrap">
     <table className="flow-list review-table"><thead><tr>
@@ -148,7 +163,7 @@ export const ReviewResults = memo(function ReviewResults({ cards, view, grouping
         <td>{c.author || "Unknown author"}</td><td><ReviewTags card={c} /></td><td title={reason}><span>{reason}</span></td>
         <td><span className={'review-ci ci-' + c.ci}>{CI_LABEL[c.ci]}</span></td>
         <td><PrWorkRow card={c} work={work} onReview={onReview} /><PrSavedOutcome card={c} work={work} /></td>
-        <td><ReviewAction card={c} {...actions} /></td>
+        <td><ReviewAction card={c} viewer={viewer} {...actions} /></td>
       </tr>;
     })}</tbody></table>
     {ordered.length > limit && <button className="lane-more" onClick={() => setLimit(limit + 150)}>Show more ({ordered.length - limit})</button>}

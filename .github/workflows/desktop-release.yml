@@ -250,7 +250,10 @@ jobs:
             exit 1
           fi
           # COPYFILE_DISABLE: no AppleDouble ._ files in the archive.
-          COPYFILE_DISABLE=1 tar -C "$BUNDLE/macos" -czf "$OUT/$ARCHIVE" Keryx.app
+          # root:wheel, not the runner's uid 501: tar run as root (a sudo
+          # install) restores the recorded owner, and uid 501 is some other
+          # account on the user's Mac.
+          COPYFILE_DISABLE=1 tar --uid 0 --gid 0 --uname root --gname wheel -C "$BUNDLE/macos" -czf "$OUT/$ARCHIVE" Keryx.app
           cp "$DMG" "$OUT/"
           (cd "$OUT" && shasum -a 256 "$ARCHIVE" "$(basename "$DMG")" > SHA256SUMS)
           cat "$OUT/SHA256SUMS"

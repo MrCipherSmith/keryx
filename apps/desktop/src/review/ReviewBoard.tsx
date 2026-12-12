@@ -14,6 +14,7 @@ import { sameRange } from "./useReviewRuns";
 import { reviewRun, subscribeSessionReview } from "../platform/reviewRuns";
 import { reviewWatcher } from "../platform/reviewWatcher";
 import { reviewRules } from "../platform/reviewRules";
+import type { PrSubscription } from "../../../../src/review/watcher-types";
 import { PrSubscriptionDialog } from "./PrSubscriptionDialog";
 import { ReviewWatcher } from "./ReviewWatcher";
 import { ReviewDetail, type ReviewIntent } from "./ReviewDetail";
@@ -156,6 +157,11 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
   const projectIdentity = useProjectLocation().identity ?? cwd;
   const [subscriptionNumber, setSubscriptionNumber] = useState<number | null>(null);
   const [subscriptions, setSubscriptions] = useState<ReadonlySet<number>>(new Set());
+  const [followed, setFollowed] = useState<ReadonlySet<number>>(new Set());
+  const applySubscriptions = useCallback((items: readonly PrSubscription[] | undefined) => {
+    setSubscriptions(new Set(items?.map(item => item.number)));
+    setFollowed(new Set(items?.filter(item => item.follow).map(item => item.number)));
+  }, []);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [query, setQuery] = useState("");
   const [filtering, setFiltering] = useState(false);
@@ -179,6 +185,7 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
 
   const clearPrivateView = useCallback((resetState = false) => {
     setSubscriptions(new Set());
+    setFollowed(new Set());
     setSubscriptionNumber(null);
     restoreFocus.current = inBoardOverlay(document.activeElement);
     setQuery("");
@@ -331,10 +338,10 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
     }
     let current = true;
     void rulesCommand(cwd, watcherTarget, { kind: "status" }).then(result => {
-      if (current) setSubscriptions(new Set(result.subscriptions?.map(item => item.number)));
+      if (current) applySubscriptions(result.subscriptions);
     }).catch(() => {});
     return () => { current = false; };
-  }, [cwd, rulesCommand, tabActive, watcherTarget]);
+  }, [cwd, rulesCommand, tabActive, watcherTarget, applySubscriptions]);
 
   useEffect(() => { onIndicatorChange?.(indicator, viewer); }, [indicator, viewer, onIndicatorChange]);
   useEffect(() => () => onIndicatorChange?.(null), [onIndicatorChange]);
@@ -440,6 +447,17 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
     flowOffer, onLinkFlowOffer, onDismissFlowOffer, savedForCard }),
     [workRepo, repositoryId, viewOnly, index, onOpenFlow, onCreateFlow, onOpenSubjectSession, onOpenReviewSession, flowOffer, onLinkFlowOffer, onDismissFlowOffer, savedForCard]);
   const subscribe = useCallback((item: ReviewCard) => setSubscriptionNumber(item.number), []);
+  const [followPending, setFollowPending] = useState<ReadonlySet<number>>(new Set());
+  const follow = useCallback((item: ReviewCard, on: boolean) => {
+    if (!watcherTarget) return;
+    setFollowPending(pending => new Set(pending).add(item.number));
+    void rulesCommand(cwd, watcherTarget, { kind: "follow", number: item.number, follow: on }).then(result => {
+      applySubscriptions(result.subscriptions);
+      if (on && !watcher.watching) toast({ level: "info", title: `Following PR #${item.number}`,
+        body: "Turn on PR watcher for this repository so new commits open an update round." });
+    }).catch(error => toast({ level: "error", title: on ? "Could not follow pull request" : "Could not stop following", body: errMessage(error) }))
+      .finally(() => setFollowPending(pending => { const next = new Set(pending); next.delete(item.number); return next; }));
+  }, [cwd, rulesCommand, watcherTarget, watcher.watching, toast, applySubscriptions]);
   const openPanelSession = (item: ReviewCard) => onOpenSubjectSession
     && (() => onOpenSubjectSession(item, "latest", prSubject(item, workRepo, repositoryId)));
   const panelFlow = (item: ReviewCard) => index.flows(item, index.sessions(prSubject(item, workRepo, repositoryId)))[0];
@@ -527,7 +545,7 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
     </Banner>}
     {!snapshot && loading && <div className="review-loading" role="status"><Spinner /> Loading pull requests…</div>}
     {tabActive && snapshot && (visible.length ? <ReviewResults view={view} cards={visible} grouping={grouping} filters={filters} viewer={snapshot.viewer} onOpen={openDetails} onReview={openReview} work={work}
-        {...(watcherTarget && { onSubscribe: subscribe, subscriptions })} /> :
+        {...(watcherTarget && { onSubscribe: subscribe, subscriptions, onFollow: follow, followed, followPending })} /> :
       <EmptyState icon={q || active.length ? "search" : "pr"}
         title={q || active.length ? "No matching pull requests" : snapshot.warnings.length ? "No pull requests in the available data" : "No open pull requests"}
         actions={q || active.length ? <Button onClick={reset}>Reset search and filters</Button> : undefined}>
@@ -540,7 +558,10 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
         item.author.toLowerCase() === watcherTarget.viewer.toLowerCase()) ?? false}
       models={reviewModels} currentModel={currentRepairModel}
       watching={watcher.watching} onAccessLost={accessLost}
-      onSaved={numbers => setSubscriptions(new Set(numbers))} onClose={() => setSubscriptionNumber(null)} />}
+      onSaved={numbers => {
+        setSubscriptions(new Set(numbers));
+        setFollowed(old => new Set([...old].filter(number => numbers.includes(number))));
+      }} onClose={() => setSubscriptionNumber(null)} />}
     {tabActive && filtering && <ReviewFilters cards={snapshot?.cards ?? []} filters={filters} onClose={() => setFiltering(false)}
       onApply={(next) => { applyFilters(next); setFiltering(false); setSelected(null); }} />}
     {tabActive && card && snapshot && <ReviewDetail key={JSON.stringify([snapshot.repositoryId, snapshot.viewer, card.number])}
