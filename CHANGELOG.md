@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-12
+
+**Keryx Desktop 0.3.1** bundles Keryx CLI 0.5.2.
+
 ### Fixed
 
 - A delegate result note (the answer of an external CLI agent run from the Desktop terminal) could no longer be read back from the stored history about once in 275 notes: its envelope nonce was plain random hex, and an all-digit one reads as a phone number to the history's redaction, which then masked the tag. It now takes the letter-first nonce a terminal result note already uses.
