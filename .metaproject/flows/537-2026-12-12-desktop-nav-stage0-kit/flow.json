@@ -1,0 +1,205 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "537",
+  "slug": "desktop-nav-stage0-kit",
+  "title": "Desktop navigation stage 0: Tabs component and Dialog wide/full kit variants",
+  "status": "in-progress",
+  "createdAt": "2026-12-12T08:08:19.943Z",
+  "updatedAt": "2026-12-12T08:11:09.271Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:511d392dc15b43a905c3b3a7fde1aa57f6009d0928b2d1c40dad456cec2f2fc7",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "fix-/keryx-desktop-architecture-ux-91cce8",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "Tests are written test-first inside each implement task (T2: Tabs.dom.test.tsx; T5: Dialog.dom.test.tsx, kit.gallery.test.tsx); a separate test task would only restate them"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T5",
+      "title": "Implement Dialog sizes wide/full, gallery sections, dev/kit stage CSS, DESIGN.md",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T2"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T6",
+      "title": "Verify: typecheck and look at the rendered gallery in both themes",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-12T08:08:19.943Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-12T08:11:04.072Z",
+      "event": "task-added",
+      "detail": "T5: Implement Dialog sizes wide/full, gallery sections, dev/kit stage CSS, DESIGN.md"
+    },
+    {
+      "at": "2026-12-12T08:11:04.316Z",
+      "event": "task-added",
+      "detail": "T6: Verify: typecheck and look at the rendered gallery in both themes"
+    },
+    {
+      "at": "2026-12-12T08:11:08.539Z",
+      "event": "frozen",
+      "detail": "12 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-12T08:11:08.773Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-12T08:11:09.011Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-12T08:11:09.271Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/components/Tabs.dom.test.tsx"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/components/Tabs.dom.test.tsx"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/components/Tabs.dom.test.tsx"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/components/Tabs.dom.test.tsx"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/components/Tabs.dom.test.tsx"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/components/Dialog.dom.test.tsx"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/components/Dialog.dom.test.tsx"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/components/kit.gallery.test.tsx"
+    },
+    "AC9": {
+      "kind": "judged"
+    },
+    "AC10": {
+      "kind": "judged"
+    },
+    "AC11": {
+      "kind": "judged"
+    },
+    "AC12": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bunx tsc --noEmit"
+    }
+  }
+}
