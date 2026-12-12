@@ -31,7 +31,7 @@ export function tabPanelProps(idBase: string, id: string): { id; role: "tabpanel
 - Markup: `div[role=tablist][aria-label][aria-orientation=horizontal].tabstrip` with `button[type=button][role=tab].tabstrip-tab`. The new class family `tabstrip*` is distinct from the legacy `.tab`/`.tabs`/`.tab-count`, so no existing screen changes look.
 - Keyboard (WAI-ARIA tabs, automatic activation): roving tabindex (chosen tab 0, others −1; first enabled when `value` matches none); ←/→ move to the previous/next enabled tab, wrapping; Home/End to the first/last enabled; the move focuses the tab and calls `onChange`. Enter/Space are the native button click.
 - Never wraps: `flex-wrap: nowrap`, tabs `flex: none`, `white-space: nowrap`. Scrolls: `overflow-x: auto`, thin scrollbar.
-- Chosen tab stays visible: on `value`/`tabs` change and on row resize (`ResizeObserver` when present) the row's own `scrollLeft` is adjusted from the rects of the row and the chosen tab. Only the row scrolls (no `scrollIntoView`, which would move ancestors). A layout effect that falls back to `useEffect` where there is no `document` (the gallery renders on the server).
+- Chosen tab stays visible: on a `value` change, on a change of the tabs' *content* and on row resize (`ResizeObserver` when present) the row's own `scrollLeft` is adjusted from the rects of the row and the chosen tab. Only the row scrolls (no `scrollIntoView`, which would move ancestors). A layout effect that falls back to `useEffect` where there is no `document` (the gallery renders on the server), chosen on every call. *Review round 1 revised two points:* "content" is a signature (id, count, disabled, icon, string label) computed inside the component, so a parent that builds the `tabs` array inline each render does not re-reveal; and after an arrow-key move the focused tab is revealed too, so a parent that ignores `onChange` leaves no focus on a clipped tab. A click also focuses the tab (WebKit does not focus a button on click).
 - Look: row `border-bottom: 1px solid var(--border)`; tab 32px high, `--fs-md` 500, `--fg-muted`; hover `--fg`; chosen `--fg` with a 2px `--accent` underline, kept under hover (rule 5); disabled `opacity: 0.4` and `not-allowed`; focus ring inset (the row clips an outset ring).
 
 ### Dialog sizes (`src/components/ui.tsx`)
@@ -73,6 +73,8 @@ export function tabPanelProps(idBase: string, id: string): { id; role: "tabpanel
 | `value` matches no tab (null) | first enabled tab is the tab stop; nothing has `aria-selected="true"` | same | no scroll | — |
 | the chosen tab is disabled | stays `aria-selected`; arrow keys still leave it | stays | — | — |
 | all tabs disabled | no tab stop (all `tabIndex -1`); arrow keys do nothing | — | — | — |
+| parent ignores `onChange` (`value` does not move) | the key moves focus; the row scrolls to the focused tab so the ring stays visible; `aria-selected` stays on the old tab | — | — | — |
+| new `tabs` array, same content | no scroll write (the user's scroll is kept) | no scroll write | — | — |
 
 `Dialog` holds no state beyond today's; `size` only changes the markup and CSS.
 

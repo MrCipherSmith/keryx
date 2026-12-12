@@ -11,7 +11,7 @@
   "title": "Desktop navigation stage 0: Tabs component and Dialog wide/full kit variants",
   "status": "in-progress",
   "createdAt": "2026-12-12T08:08:19.943Z",
-  "updatedAt": "2026-12-12T08:42:30.794Z",
+  "updatedAt": "2026-12-12T19:36:49.937Z",
   "source": {
     "type": "description",
     "ref": null
@@ -133,6 +133,27 @@
       "evidenceRefs": [],
       "budget": {},
       "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Fix round 1: findings of the PR 1491 review (layout major, focus trap, reveal contract, tests, docs)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T19:23:45.584Z",
+            "outcome": "started",
+            "detail": "fix round 1 (same T5 worker, continuation message)"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -193,6 +214,21 @@
       "at": "2026-12-12T08:42:30.794Z",
       "event": "task-done",
       "detail": "T6: Verify: typecheck and look at the rendered gallery in both themes"
+    },
+    {
+      "at": "2026-12-12T19:23:15.913Z",
+      "event": "task-added",
+      "detail": "T7: Fix round 1: findings of the PR 1491 review (layout major, focus trap, reveal contract, tests, docs)"
+    },
+    {
+      "at": "2026-12-12T19:23:45.584Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — fix round 1 (same T5 worker, continuation message)"
+    },
+    {
+      "at": "2026-12-12T19:36:49.937Z",
+      "event": "task-done",
+      "detail": "T7: Fix round 1: findings of the PR 1491 review (layout major, focus trap, reveal contract, tests, docs)"
     }
   ],
   "acKinds": {
