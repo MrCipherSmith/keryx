@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { IssueRef } from "../../../../src/integrations/issues-contract";
 import type { IssueOriginRequest } from "../issues/IssueOriginDetail";
 import {
@@ -27,12 +27,20 @@ export type GitHubItemRef =
   | { kind: "issue-origin"; origin: IssueOriginRequest };
 
 /**
- * The list an item was opened from, for ↑/↓ in the item modal. The spec names it without a shape; this is stage 1's,
- * and `open` does not read it yet (the modal comes with stage 2).
+ * The list an item was opened from, for ↑/↓ in the item modal (spec §7.7). Stage 2's session and Flow call sites omit
+ * it; a list row (stage 4) passes it.
  */
 export interface GitHubListContext {
   kind: "pulls" | "issues";
   items: readonly GitHubItemRef[];
+}
+
+/** What `open` left on the layer for the item modal (extra beyond §7.3). */
+export interface GitHubOpenedItem {
+  item: GitHubItemRef;
+  list?: GitHubListContext;
+  /** The control that opened the modal; Esc restores focus here when it is still connected. */
+  opener: HTMLElement | null;
 }
 
 /** The project's GitHub account (spec §7.3 `account`), as `ProjectWindow` held it, with extras for today's callers. */
@@ -71,7 +79,11 @@ export interface GitHubWorkspace {
   pullsIndicator: ReviewTabIndicator | null;
   /** Extra beyond §7.3: `issues.board`, the Issues board's handle. */
   issues: GitHubIssues;
+  /** Extra beyond §7.3: the item modal's current target, or null when it is closed. */
+  opened: GitHubOpenedItem | null;
   open(item: GitHubItemRef, list?: GitHubListContext): void;
+  /** Extra beyond §7.3: closes the item modal and restores focus to its opener when still connected. */
+  closeItem(): void;
   openBoard(kind: "pulls" | "issues"): void;
 }
 
@@ -92,11 +104,11 @@ export const GITHUB_WORKSPACE_DEPS: GitHubWorkspaceDeps = {
   fetchReviewBoard, fetchReviewDetail, fetchReviewRepositories, reviewWatcher, subscribeSessionReview,
 };
 
-/** The window's navigation, for `open`, `openBoard` and Project Settings' link to this computer's accounts. */
+/**
+ * The window's navigation for `openBoard` and Project Settings' link to this computer's accounts. Stage 2's `open` owns
+ * the item modal on the layer; the board screens stay reachable through `openBoard` until stage 4.
+ */
 export interface GitHubNavigation {
-  openPullRequest(repo: string, number: number): void;
-  openIssue(ref: IssueRef): void;
-  openIssueOrigin(origin: IssueOriginRequest): void;
   openBoard(kind: "pulls" | "issues"): void;
   openLocalIntegrations(): void;
 }
@@ -155,13 +167,22 @@ export function useGitHubWorkspaceState({ identity, cwd, host, deps = GITHUB_WOR
     watcherCommand: deps.reviewWatcher, subscribeSessionReview: deps.subscribeSessionReview,
   });
   // Keyed like the pull request store: a change of account or of the repository read through this computer drops it.
-  const issues = useIssuesStore(JSON.stringify([cwd, board, localGitHub ?? null]));
-  const open = useCallback((item: GitHubItemRef) => {
-    const handlers = routes.current?.current;
-    if (!handlers) return;
-    if (item.kind === "pr") handlers.openPullRequest(item.repo, item.number);
-    else if (item.kind === "issue") handlers.openIssue(item.ref);
-    else handlers.openIssueOrigin(item.origin);
+  const accountKey = JSON.stringify([cwd, board, localGitHub ?? null]);
+  const issues = useIssuesStore(accountKey);
+  const [opened, setOpened] = useState<GitHubOpenedItem | null>(null);
+  // Spec AC15: a change of the project's account closes the item modal (and the stores already drop their snapshots).
+  useEffect(() => { setOpened(null); }, [accountKey]);
+  const closeItem = useCallback(() => {
+    setOpened(current => {
+      const opener = current?.opener;
+      queueMicrotask(() => { if (opener?.isConnected) opener.focus(); });
+      return null;
+    });
+  }, []);
+  const open = useCallback((item: GitHubItemRef, list?: GitHubListContext) => {
+    const active = document.activeElement;
+    const opener = active instanceof HTMLElement ? active : null;
+    setOpened({ item, ...(list ? { list } : {}), opener });
   }, []);
   const openBoard = useCallback((kind: "pulls" | "issues") => routes.current?.current?.openBoard(kind), []);
 
@@ -171,8 +192,10 @@ export function useGitHubWorkspaceState({ identity, cwd, host, deps = GITHUB_WOR
   }), [state, project, error, ssh, browsing, reload, applySaved, localBrowsing, localGitHub, desktopLogin, ghError]);
   const { pulls, watcher, pullsIndicator } = layer;
   return useMemo<GitHubWorkspace>(() => ({
-    connected, reason, reviewConnected, reviewReason, account: accountValue, viewers, source, pulls, watcher, pullsIndicator, issues, open, openBoard,
-  }), [connected, reason, reviewConnected, reviewReason, accountValue, viewers, source, pulls, watcher, pullsIndicator, issues, open, openBoard]);
+    connected, reason, reviewConnected, reviewReason, account: accountValue, viewers, source, pulls, watcher, pullsIndicator, issues,
+    opened, open, closeItem, openBoard,
+  }), [connected, reason, reviewConnected, reviewReason, accountValue, viewers, source, pulls, watcher, pullsIndicator, issues,
+    opened, open, closeItem, openBoard]);
 }
 
 /** Provides one window's layer to `children`. `ProjectWindow` calls the hook itself, as it reads the account too. */

@@ -66,6 +66,7 @@ import { ProjectMenu } from "./project/ProjectMenu";
 import { GitHubIntegrations, ProjectGitHubAccountButton, ProjectGitHubSettings, SshGitHubBrowsingUnavailable, SshGitHubUnavailable } from "./project/GitHubSettings";
 import { TelegramServeSettings } from "./project/TelegramServeSettings";
 import { TelegramBotSettings } from "./project/TelegramBotSettings";
+import { GitHubItemModal } from "./github/GitHubItemModal";
 import { GitHubWorkspaceContext, useGitHubWorkspaceState, type GitHubNavigation } from "./github/workspace";
 import { requestIssues } from "./platform/issues";
 import { PROJECT_COMMANDS } from "./project/projectCommands";
@@ -298,8 +299,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const [verifiedReviewList, setVerifiedReviewList] = useState<ReviewsSnapshot | null>(null);
   const [projectSettings, setProjectSettings] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  // Stage 2 opens issue-origin in the item modal; the Issues screen still accepts an in-view origin until stage 5.
   const [issueOrigin, setIssueOrigin] = useState<IssueOriginRequest | null>(null);
-  const openIssueOrigin = (origin: IssueOriginRequest) => { setIssueOrigin(origin); setView("issues"); };
   const [linkedFlow, setLinkedFlow] = useState<string | null>(null);
   const [flowFilters, setFlowFilters] = useState<FlowFilters>({ query: "", owner: "" });
   const [palette, setPalette] = useState<string | null>(null);
@@ -496,10 +497,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const linkFlowOffer = useCallback((offer: PrFlowOffer) => void flowLinkActions.accept(offer.sessionId), [flowLinkActions]);
   const dismissFlowOffer = useCallback((offer: PrFlowOffer) => flowLinkActions.dismiss(offer.sessionId), [flowLinkActions]);
 
-  const [reviewFocus, setReviewFocus] = useState<{ repo: string; number: number; nonce: number } | null>(null);
-  // Never reused, also after a handled request is cleared: the board opens each nonce once.
-  const focusNonce = useRef(0);
-  const reviewFocusHandled = useCallback((nonce: number) => setReviewFocus(old => old?.nonce === nonce ? null : old), []);
+  // Stage 2 opens PRs in the item modal; the Pull requests board still accepts focus for in-board opens until stage 5.
   const openPrFromBoard = useCallback((card: ReviewCard, target: SubjectSessionTarget, subject: SessionSubject) =>
     void openPrSession(card, target, subject, card.url), [openPrSession]);
   const createFlowFromBoard = useCallback((card: ReviewCard, subject: SessionSubject) => void createPrFlow(card, subject), [createPrFlow]);
@@ -860,13 +858,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const sshGitHubBlocked = sshGitHub && !reviewViewer
     ? <SshGitHubUnavailable ssh={sshGitHub} account={githubAccount} onSettings={openProjectSettings} /> : null;
   // The layer reaches the window's navigation through this ref (read when called, so defined here, after the layer).
+  // Stage 2: `open` owns the item modal on the layer; boards stay on today's screens via `openBoard` until stage 4.
   githubNavigation.current = {
-    openPullRequest: (repo, number) => {
-      go("review");
-      setReviewFocus({ repo, number, nonce: ++focusNonce.current });
-    },
-    openIssue: () => go("issues"),
-    openIssueOrigin,
     openBoard: kind => go(kind === "pulls" ? "review" : "issues"),
     openLocalIntegrations: () => { settingsProjectReturn.current = true; setProjectSettings(false); openSettings("integrations", true); },
   };
@@ -898,15 +891,14 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         : view === "session" && <SessionSubjectLinks subject={shownSubject} flow={shownFlow}
         onOpenSubject={subject => {
           if (subject.kind === "issue") {
-            if (state.sessionId) openIssueOrigin({ sessionId: state.sessionId });
+            if (state.sessionId) github.open({ kind: "issue-origin", origin: { sessionId: state.sessionId } });
             return;
           }
-          go("review");
-          setReviewFocus({ repo: subject.repo, number: subject.number, nonce: ++focusNonce.current });
+          github.open({ kind: "pr", repo: subject.repo, number: subject.number });
         }}
         onOpenFlow={dir => { setLinkedFlow(dir); setView("flows"); }} />}
       onOpenSourceIssue={sessionFlow && sessionFlags(sessionFlow).hasIssue
-        ? () => openIssueOrigin({sessionId: sessionFlow.sessionId}) : undefined}
+        ? () => github.open({ kind: "issue-origin", origin: { sessionId: sessionFlow.sessionId } }) : undefined}
       hasSession={state.sessionId !== null}
       status={status}
       flowsActive={flowsActive}
@@ -933,7 +925,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       </div>
       {workView === "flows" ? (
         <div className="view" hidden={view !== "flows"}>
-          <FlowsBoard onOpenIssue={dir => openIssueOrigin({flowDir:dir})} initialOpenDir={linkedFlow} cwd={cwd} flows={flows}
+          <FlowsBoard onOpenIssue={dir => github.open({ kind: "issue-origin", origin: { flowDir: dir } })} initialOpenDir={linkedFlow} cwd={cwd} flows={flows}
             filters={flowFilters} onFiltersChange={setFlowFilters} linkedSessions={linkedSessions}
             onOpenSession={(card) => void openSessionWith(card.prUrl ?? `.metaproject/flows/${card.dir}`, card)} onWorkOn={(c, target) => void workOn(c, target)} />
         </div>
@@ -981,7 +973,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
           </EmptyState>
         ) : (
           <ProjectReviewBoard key={JSON.stringify([boardViewer, localGitHub])} active={workView === "review"} cwd={cwd} flows={flows.cards} reviewModels={reviewModels} currentRepairModel={currentReviewModel} runCommand={boardReviewRun} onOpenReviewSession={openOriginReviewSession} onOpenInReviews={localBrowsing ? undefined : openInReviews}
-            sessions={subjectSessions} sessionMarks={s.marks} reviewList={localBrowsing ? null : verifiedReviewList} focus={reviewFocus} onFocusHandled={reviewFocusHandled}
+            sessions={subjectSessions} sessionMarks={s.marks} reviewList={localBrowsing ? null : verifiedReviewList}
             onOpenSubjectSession={openPrFromBoard} onCreateFlow={createFlowFromBoard} onOpenFlow={openFlowFromBoard}
             flowOffers={flowOffers} onLinkFlowOffer={linkFlowOffer} onDismissFlowOffer={dismissFlowOffer} />
         ))}
@@ -1030,6 +1022,35 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       {providers.request ? <ProvidersDialog request={providers.request} api={providersApi} onClose={providers.close} /> : null}
       {enrich ? <WikiEnrichDialog listProviders={listProviders} onRun={(args, title) => void runProject(args, title)} onClose={() => setEnrich(false)} /> : null}
       {palette !== null ? <CommandPalette items={paletteItems} initialQuery={palette} onClose={() => setPalette(null)} /> : null}
+
+      {/* Item modal under PermissionDialog / AskUserDialog so those keep focus when they open (§7.7). */}
+      <GitHubItemModal
+        cwd={cwd}
+        hasSession={state.sessionId !== null}
+        onMention={url => composer.current?.insertText(url)}
+        onChooseAccount={openProjectSettings}
+        onOpenInReviews={localBrowsing ? undefined : openInReviews}
+        onOpenSession={card => {
+          const subject = prSubject(card, github.pulls.snapshot?.repo ?? "", github.pulls.snapshot?.repositoryId ?? "");
+          void openPrSession(card, "latest", subject, card.url);
+        }}
+        onOpenFlow={dir => { setLinkedFlow(dir); setView("flows"); }}
+        flows={flows.cards}
+        reviewModels={reviewModels}
+        sessionMarks={s.marks}
+        onOpenReviewSession={openOriginReviewSession}
+        runCommand={boardReviewRun}
+        requestIssues={localBrowsing ? issueRequest : undefined}
+        onIssueWork={(action, ref, origin, flowDir) => issueWork.run({
+          login: (origin && reviewViewer) || boardViewer || reviewViewer || "",
+          action, ref, flowDir, origin,
+        })}
+        issueLogin={(hostIssueOrigin ? reviewViewer : boardViewer) ?? reviewViewer ?? null}
+        viewOnly={localBrowsing}
+        ssh={sshGitHub}
+        browsing={browsing}
+        githubAccount={githubAccount}
+      />
 
       {s.fatal && !(s.fatalHidden && (s.fatal.kind === "incompatible" || s.fatal.kind === "noShell")) ? (
         <FatalDialog

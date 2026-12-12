@@ -18,11 +18,16 @@ export interface WorkProps {
 interface Props {
   cwd: string; login: string; viewer: IssueViewer; row: IssueSummary; request: typeof requestIssues;
   close: () => void; onAccessLost: (reason: string) => void; mobile: boolean;
+  /**
+   * Stage 2 item modal: no side-panel frame, width resizer, prev/next or close control (the Dialog owns those). The
+   * board keeps today's framed panel when this is omitted.
+   */
+  embedded?: boolean;
   verifiedDetail?: Detail;
   actions: ReactNode; onPrevious?: () => void; onNext?: () => void;
 }
 
-export function IssueDetail({ cwd, login, viewer, row, request, close, onAccessLost, mobile, actions, verifiedDetail, onPrevious, onNext }: Props) {
+export function IssueDetail({ cwd, login, viewer, row, request, close, onAccessLost, mobile, embedded, actions, verifiedDetail, onPrevious, onNext }: Props) {
   const panel = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(550);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -37,9 +42,9 @@ export function IssueDetail({ cwd, login, viewer, row, request, close, onAccessL
   const identity = issueViewerKey(viewer);
   const issue = row.ref;
   const active = useRef<HTMLButtonElement>(null);
-  useFocusTrap(panel, mobile);
-  useEscape(close);
-  useLayoutEffect(() => { active.current?.focus(); }, [issue.nodeId]);
+  useFocusTrap(panel, mobile && !embedded);
+  useEscape(embedded ? null : close);
+  useLayoutEffect(() => { if (!embedded) active.current?.focus(); }, [issue.nodeId, embedded]);
 
   const readComments = useCallback(async (next: string | null, gen: number) => {
     if (busy.current) return;
@@ -84,15 +89,17 @@ export function IssueDetail({ cwd, login, viewer, row, request, close, onAccessL
   const current = detail ?? row;
   const clamp = (v: number) => Math.max(360, Math.min(Math.max(360, (panel.current?.parentElement?.clientWidth ?? 1300) - 280), v));
   const drag = useRef<{ x: number; width: number } | null>(null);
-  return <aside ref={panel} className="issue-detail side-panel" role={mobile ? "dialog" : "region"} aria-modal={mobile || undefined}
-    aria-label={"Issue " + issueName(row)} style={mobile || verifiedDetail ? undefined : { width }} onClick={e => {
+  const framed = !embedded;
+  return <aside ref={panel} className={embedded ? "issue-detail issue-detail-embedded" : "issue-detail side-panel"}
+    role={mobile && framed ? "dialog" : "region"} aria-modal={(mobile && framed) || undefined}
+    aria-label={"Issue " + issueName(row)} style={embedded || mobile || verifiedDetail ? undefined : { width }} onClick={e => {
       const link = (e.target as Element).closest("a");
       if (!link) return;
       e.preventDefault();
       const url = webUrl(link.getAttribute("href"));
       if (url) void openExternal(url).catch(cause => setError(errMessage(cause)));
     }}>
-    {!mobile && !verifiedDetail && <div className="side-resize issue-resize" role="separator" aria-label="Issue details width" aria-orientation="vertical"
+    {framed && !mobile && !verifiedDetail && <div className="side-resize issue-resize" role="separator" aria-label="Issue details width" aria-orientation="vertical"
       aria-valuemin={360} aria-valuemax={clamp(Infinity)} aria-valuenow={clamp(width)} tabIndex={0}
       onKeyDown={e => {
         if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setWidth(clamp(width + (e.key === "ArrowLeft" ? 24 : -24))); }
@@ -101,13 +108,14 @@ export function IssueDetail({ cwd, login, viewer, row, request, close, onAccessL
       onPointerMove={e => { if (drag.current) setWidth(clamp(drag.current.width + drag.current.x - e.clientX)); }}
       onLostPointerCapture={() => { drag.current = null; }} />}
     <header className="sheet-head">
-      <div className="sheet-head-row"><span className="flow-id">{issueName(row)}</span><span className="spacer" />
+      {framed && <div className="sheet-head-row"><span className="flow-id">{issueName(row)}</span><span className="spacer" />
         {!verifiedDetail && <><IconButton label="Previous issue" disabled={!onPrevious} onClick={onPrevious}><Icon name="arrowLeft" /></IconButton>
         <IconButton label="Next issue" disabled={!onNext} onClick={onNext}><Icon name="arrowRight" /></IconButton></>}
         <IconButton ref={active} label="Close issue" onClick={close}><Icon name="x" /></IconButton>
-      </div>
-      <h2>{current.title}</h2><div className="issue-detail-actions">{actions}
-        <a className="btn btn-sm" href={issue.url}>Open in GitHub <Icon name="external" size={14} /></a>
+      </div>}
+      <h2>{current.title}</h2>
+      <div className="issue-detail-actions">{actions}
+        {!embedded && <a className="btn btn-sm" href={issue.url}>Open in GitHub <Icon name="external" size={14} /></a>}
       </div>
     </header>
     <div className="issue-detail-scroll">
