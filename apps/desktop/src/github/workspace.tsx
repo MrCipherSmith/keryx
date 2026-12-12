@@ -6,7 +6,7 @@ import {
   type LocalGitHubRead, type ProjectGitHubAccount, type SshGitHubAccounts,
 } from "../platform/githubAccounts";
 import { projectRegister } from "../platform/projects";
-import { fetchReviewBoard } from "../platform/review";
+import { fetchReviewBoard, fetchReviewDetail, fetchReviewRepositories } from "../platform/review";
 import { subscribeSessionReview } from "../platform/reviewRuns";
 import { reviewWatcher, type ReviewWatcherSnapshot } from "../platform/reviewWatcher";
 import type { SshGitHubBrowsing } from "../project/GitHubSettings";
@@ -81,13 +81,15 @@ export interface GitHubWorkspace {
  */
 export interface GitHubWorkspaceDeps extends GitHubAccountDeps {
   fetchReviewBoard: typeof fetchReviewBoard;
+  fetchReviewDetail: typeof fetchReviewDetail;
+  fetchReviewRepositories: typeof fetchReviewRepositories;
   reviewWatcher: typeof reviewWatcher;
   subscribeSessionReview: typeof subscribeSessionReview;
 }
 
 export const GITHUB_WORKSPACE_DEPS: GitHubWorkspaceDeps = {
   projectRegister, getProjectGitHubAccount, listGitHubAccounts, readGitHubAccounts, listSshGitHubAccounts, discoverSshGitHubRepositories,
-  fetchReviewBoard, reviewWatcher, subscribeSessionReview,
+  fetchReviewBoard, fetchReviewDetail, fetchReviewRepositories, reviewWatcher, subscribeSessionReview,
 };
 
 /** The window's navigation, for `open`, `openBoard` and Project Settings' link to this computer's accounts. */
@@ -140,11 +142,16 @@ export function useGitHubWorkspaceState({ identity, cwd, host, deps = GITHUB_WOR
   });
   // Where the Pull requests board is mounted today (App.tsx:1070–1082 at 925cff9fa), and so reads.
   const pullsEnabled = localBrowsing ? !!localGitHub : host ? !!account.reviewViewer : !(project?.configured && !project.login);
-  const { fetchReviewBoard: readBoard } = deps;
+  // Reading through this computer: the list, the detail and the repositories all go through its account and repository.
+  const { fetchReviewBoard: readBoard, fetchReviewDetail: readDetail, fetchReviewRepositories: readRepositories } = deps;
   const load = useCallback<typeof fetchReviewBoard>((cwd, state, repo, signal, viewer, period) =>
     readBoard(cwd, state, repo, signal, viewer, period, localGitHub), [readBoard, localGitHub]);
+  const loadDetail = useCallback<typeof fetchReviewDetail>((cwd, repo, number, viewer) =>
+    readDetail(cwd, repo, number, viewer, localGitHub), [readDetail, localGitHub]);
+  const listRepositories = useCallback<typeof fetchReviewRepositories>(async cwd => localBrowsing
+    ? localGitHub ? [localGitHub.repository] : [] : readRepositories(cwd), [localBrowsing, localGitHub, readRepositories]);
   const layer = usePullRequestsLayer({
-    cwd, expectedViewer: account.boardViewer, localGitHub, load, viewOnly: localBrowsing, enabled: pullsEnabled,
+    cwd, expectedViewer: account.boardViewer, localGitHub, load, loadDetail, listRepositories, viewOnly: localBrowsing, enabled: pullsEnabled,
     watcherCommand: deps.reviewWatcher, subscribeSessionReview: deps.subscribeSessionReview,
   });
   // Keyed like the pull request store: a change of account or of the repository read through this computer drops it.

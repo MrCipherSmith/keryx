@@ -7,7 +7,7 @@ import { Icon } from "../components/Icon";
 import { EmptyState, overlayOpen, Spinner } from "../components/ui";
 import { absoluteTime, errMessage } from "../lib/format";
 import type { FlowCard } from "../platform/commands";
-import { fetchReviewBadges, fetchReviewBoard, fetchReviewRepositories, type fetchReviewDetail } from "../platform/review";
+import { fetchReviewBadges, fetchReviewBoard, fetchReviewDetail, fetchReviewRepositories } from "../platform/review";
 import { withRunBackoff } from "./runPolling";
 import type { ReviewAttemptSummary, ReviewSummary, ReviewsSnapshot } from "../../../../src/review/review-entity";
 import { sameRange } from "./useReviewRuns";
@@ -36,10 +36,12 @@ import { DEFAULT_SCOPE, unreadIds, usePullRequestsLayer, type PullRequestsLayer,
 
 export { badgesEqual, type ReviewTabIndicator } from "../github/pulls";
 
-interface Props {
-  viewOnly?: boolean;
+/**
+ * What a caller inside a project window passes. The window's GitHub layer supplies the account, the pull request, detail
+ * and repository reads, the read-only mode and the PR watcher.
+ */
+export interface ReviewBoardProps {
   cwd: string;
-  expectedViewer?: string;
   active?: boolean;
   onIndicatorChange?: (indicator: ReviewTabIndicator, viewer?: string) => void;
   flows: FlowCard[];
@@ -69,17 +71,29 @@ interface Props {
    * The target names this board's repository: the Reviews tab chooses its own. */
   onOpenReviewSession?: ((sessionId: string) => Promise<void>) | undefined;
   onOpenInReviews?: ((target: { repo: string; repositoryId: string; viewer: string; number: number }, intent?: ReviewIntent) => void) | undefined;
-  /** A background PR watcher poll completed (the Reviews tab re-reads its list on it). */
-  onWatcherPoll?: (() => void) | undefined;
   /** The board's verified repository and account, or null before a read (the Reviews tab offers Review rules from it). */
   onIdentityChange?: ((target: { repo: string; repositoryId: string; viewer: string } | null) => void) | undefined;
-  load?: typeof fetchReviewBoard;
   loadBadges?: typeof fetchReviewBadges;
-  listRepositories?: typeof fetchReviewRepositories;
-  loadDetail?: typeof fetchReviewDetail;
   runCommand?: typeof reviewRun;
-  watcherCommand?: typeof reviewWatcher;
   rulesCommand?: typeof reviewRules;
+}
+
+/**
+ * Standalone only: outside a project window (the board's own tests) the board builds its pull request layer from these.
+ * Inside a window they are ignored, as the window's GitHub layer supplies each of them; window callers render
+ * `ProjectReviewBoard`, whose type does not take them.
+ */
+interface StandaloneProps extends ReviewBoardProps {
+  /** Read-only: no watcher, no session review badges, no local reviews. */
+  viewOnly?: boolean;
+  /** The account the reads must come from. */
+  expectedViewer?: string;
+  load?: typeof fetchReviewBoard;
+  loadDetail?: typeof fetchReviewDetail;
+  listRepositories?: typeof fetchReviewRepositories;
+  watcherCommand?: typeof reviewWatcher;
+  /** A background PR watcher poll completed. */
+  onWatcherPoll?: (() => void) | undefined;
 }
 
 const PORTALED_DIALOG_CONTENT = "[data-review-board-dialog]";
@@ -109,30 +123,34 @@ function withSavedReviewBadge(card: ReviewCard, attempt: ReviewAttemptSummary | 
  * The Pull requests board. Inside a project window it shows the GitHub layer's snapshot and reads through it; outside
  * one (its own tests) it runs the same pull request layer itself from its props.
  */
-export function ReviewBoard(props: Props) {
+export function ReviewBoard(props: StandaloneProps) {
   const workspace = useOptionalGitHubWorkspace();
   return workspace ? <LayerBoard {...props} layer={workspace} /> : <StandaloneBoard {...props} />;
 }
 
-function StandaloneBoard(props: Props) {
+/** The board as a project window renders it: the standalone-only props are not part of its type. */
+export const ProjectReviewBoard: (props: ReviewBoardProps) => ReturnType<typeof ReviewBoard> = ReviewBoard;
+
+function StandaloneBoard(props: StandaloneProps) {
   const layer = usePullRequestsLayer({
     cwd: props.cwd, expectedViewer: props.expectedViewer, load: props.load ?? fetchReviewBoard, viewOnly: !!props.viewOnly, enabled: true,
+    loadDetail: props.loadDetail ?? fetchReviewDetail, listRepositories: props.listRepositories ?? fetchReviewRepositories,
     watcherCommand: props.watcherCommand ?? reviewWatcher, subscribeSessionReview, onWatcherPoll: props.onWatcherPoll,
   });
   return <LayerBoard {...props} layer={layer} />;
 }
 
 // Remounts on the layer's key, as the board did on its project, account and repository.
-function LayerBoard(props: Props & { layer: PullRequestsLayer }) {
+function LayerBoard(props: ReviewBoardProps & { layer: PullRequestsLayer }) {
   return <RepositoryBoard key={props.layer.pulls.board.key} {...props} />;
 }
 
-function RepositoryBoard({ layer, active: tabActive = true, viewOnly, onIndicatorChange, cwd, flows, reviewModels, currentRepairModel, onOpenFlow, onOpenInReviews, onOpenReviewSession, onIdentityChange, sessions = NO_SESSIONS, sessionMarks, reviewList, onOpenSubjectSession, onCreateFlow, flowOffers = NO_OFFERS, onLinkFlowOffer, onDismissFlowOffer, focus, onFocusHandled, loadDetail, rulesCommand = reviewRules, runCommand = reviewRun, loadBadges = fetchReviewBadges, listRepositories = fetchReviewRepositories }: Props & {
+function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, cwd, flows, reviewModels, currentRepairModel, onOpenFlow, onOpenInReviews, onOpenReviewSession, onIdentityChange, sessions = NO_SESSIONS, sessionMarks, reviewList, onOpenSubjectSession, onCreateFlow, flowOffers = NO_OFFERS, onLinkFlowOffer, onDismissFlowOffer, focus, onFocusHandled, rulesCommand = reviewRules, runCommand = reviewRun, loadBadges = fetchReviewBadges }: ReviewBoardProps & {
   layer: PullRequestsLayer;
 }) {
   const { pulls, watcher } = layer;
   const { read, stale, repo, selectRepo, setScope, attachView, attention: attentionPrs, receiptVersion, target: watcherTarget,
-    indicator, accessLost, mergeBadges, identityIs } = pulls.board;
+    indicator, accessLost, mergeBadges, identityIs, viewOnly, loadDetail, listRepositories } = pulls.board;
   const { refresh } = pulls;
   const toast = useToast();
   const projectIdentity = useProjectLocation().identity ?? cwd;
@@ -150,6 +168,9 @@ function RepositoryBoard({ layer, active: tabActive = true, viewOnly, onIndicato
   const [alternatives, setAlternatives] = useState<string[]>([]);
   const search = useRef<HTMLInputElement>(null);
   const filterKey = useRef<string>();
+  // The filter key as render reads it (Filters and the quick filters are enabled once it is known); the ref serves the
+  // handlers. Kept apart so a key found without any other state change (nothing saved for it) still renders.
+  const [filterKeyShown, setFilterKeyShown] = useState<string>();
   const restoreFocus = useRef(false);
   const state = stateQuery(filters.state);
   const period = filters.updatedWithin;
@@ -177,6 +198,7 @@ function RepositoryBoard({ layer, active: tabActive = true, viewOnly, onIndicato
       const nextFilterKey = reviewFilterKey(projectIdentity, loaded.repositoryId, loaded.viewer);
       if (filterKey.current !== nextFilterKey) {
         filterKey.current = nextFilterKey;
+        setFilterKeyShown(nextFilterKey);
         nextFilters = readReviewFilters(nextFilterKey);
         setFilters(nextFilters);
         setGrouping(readReviewGrouping(nextFilterKey));
@@ -187,6 +209,7 @@ function RepositoryBoard({ layer, active: tabActive = true, viewOnly, onIndicato
     },
     accessLost() {
       filterKey.current = undefined;
+      setFilterKeyShown(undefined);
       clearPrivateView();
     },
   }), [projectIdentity, clearPrivateView]);
@@ -435,7 +458,7 @@ function RepositoryBoard({ layer, active: tabActive = true, viewOnly, onIndicato
         <input ref={search} type="search" aria-label="Search pull requests" placeholder="Search by title or #number"
           value={query} onChange={(e) => setQuery(e.target.value)} />
       </label>
-      <Button size="sm" disabled={!filterKey.current} onClick={() => setFiltering(true)} aria-haspopup="dialog"
+      <Button size="sm" disabled={!filterKeyShown} onClick={() => setFiltering(true)} aria-haspopup="dialog"
         aria-label={"Filters" + (active.length ? " (" + active.length + ")" : "")} title={"Filters" + (active.length ? " (" + active.length + ")" : "")}>
         <Icon name="checklist" size={14} /> <span className="toolbar-label">Filters</span>{active.length > 0 && <span className="filter-count">({active.length})</span>}
       </Button>
@@ -458,7 +481,7 @@ function RepositoryBoard({ layer, active: tabActive = true, viewOnly, onIndicato
           : <strong>{snapshot.repo}</strong>}
         <span>Signed in as {snapshot.viewer}</span>
         <div className="review-quick-filters" role="group" aria-label="Quick filters">
-          {(Object.keys(QUICK_FILTERS) as QuickFilter[]).map(quick => <Button key={quick} type="button" size="sm" aria-pressed={!!filters[quick]} disabled={!filterKey.current} onClick={() => toggleQuick(quick)}>{QUICK_FILTERS[quick]}</Button>)}
+          {(Object.keys(QUICK_FILTERS) as QuickFilter[]).map(quick => <Button key={quick} type="button" size="sm" aria-pressed={!!filters[quick]} disabled={!filterKeyShown} onClick={() => toggleQuick(quick)}>{QUICK_FILTERS[quick]}</Button>)}
         </div>
         {view === "board" && <label className="review-grouping">Group by
           <select className="select-compact" value={grouping} onChange={(e) => chooseGrouping(e.target.value === "role" ? "role" : "status")}>

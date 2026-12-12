@@ -78,6 +78,8 @@ function backend() {
     cards: [pr] as ReviewCard[],
     watcher: watcherOff,
     watcherFailure: "",
+    /** The failure refuses only reads for a target; a target-less read is local and answers, as on a real host. */
+    watcherFailureTargetsOnly: false,
   };
   const calls = {
     board: [] as Array<{ state: string; viewer: string | undefined }>,
@@ -85,6 +87,8 @@ function backend() {
     projectReads: 0,
     ghLists: 0,
     ghReads: 0,
+    details: [] as Array<{ repo: string; number: number; viewer: string | undefined; localGitHub: unknown }>,
+    repositoryLists: 0,
   };
   // Held calls wait here until the test releases them.
   const holds = { gh: gate(), sharedList: gate(), discovery: gate(), actions: gate() };
@@ -116,10 +120,19 @@ function backend() {
       if (state.boardFailure) throw new Error(state.boardFailure);
       return board(viewer ?? "ann", state.cards);
     },
+    fetchReviewDetail: async (_cwd, repo, number, viewer, localGitHub) => {
+      calls.details.push({ repo, number, viewer, localGitHub: localGitHub ?? null });
+      return { version: 1, repositoryId: "repo1", viewer: viewer ?? "ann", number, headSha: pr.headSha, fetchedAt: pr.updatedAt,
+        threads: [], reviews: [], comments: [], checks: [], warnings: [] };
+    },
+    fetchReviewRepositories: async () => {
+      calls.repositoryLists++;
+      return ["org/repo", "org/fork"];
+    },
     reviewWatcher: async (_cwd, target, action) => {
       calls.watcher.push({ target, action: action.kind });
       if (action.kind !== "status") await holds.actions.wait();
-      if (state.watcherFailure) throw new Error(state.watcherFailure);
+      if (state.watcherFailure && (target !== null || !state.watcherFailureTargetsOnly)) throw new Error(state.watcherFailure);
       return state.watcher;
     },
     subscribeSessionReview: () => () => {},
@@ -321,19 +334,25 @@ test("marking the addressed replies read clears the attention indicator with no 
   expect(layer().pulls.snapshot?.cards).toHaveLength(1);
 });
 
-test("a watcher read refused with access: clears the PR snapshot and the indicator", async () => {
+test("a watcher read refused with access: clears the PR snapshot and the indicator; the target-less read that follows answers", async () => {
   const github = backend();
   github.state.cards = [requested("ann")];
   github.state.watcher = watching;
   await mount(github.deps);
   await waitFor("the attention", () => readyForAnn() && layer().pullsIndicator === "attention");
+  const before = github.calls.watcher.length;
+  // The host refuses the revoked account's target. Its target-less read lists the local schedule and is not refused.
   github.state.watcherFailure = "access: Grant revoked";
+  github.state.watcherFailureTargetsOnly = true;
   await focusWindow();
-  await waitFor("access lost", () => layer().pulls.snapshot === null && layer().watcher.error !== null);
-  expect(layer().pullsIndicator).toBeNull();
+  await waitFor("access lost", () => layer().pulls.snapshot === null);
   expect(layer().pulls.error).toBe("access: Grant revoked");
-  expect(layer().watcher.error).toBe("access: Grant revoked");
-  expect(layer().watcher.status).toBeNull();
+  expect(layer().pullsIndicator).toBeNull();
+  expect(layer().watcher.error).toBeNull();
+  expect(github.calls.watcher.slice(before)).toContainEqual({ target: null, action: "status" });
+  await settle();
+  expect(layer().watcher.error).toBeNull();
+  expect(layer().pullsIndicator).toBeNull();
 });
 
 test("a watcher read failing without access: keeps the PR snapshot and shows the read error on the watcher", async () => {
@@ -627,6 +646,27 @@ test("SSH through this computer: account.state waits for this computer's account
   });
   expect(layer().account.localGitHub).toEqual({ login: "mac", repository: "remote/project" });
   expect(github.calls.ghReads).toBe(0);
+
+  // The board reads through this computer: read-only, its one repository, and PR details with its account.
+  const board = layer().pulls.board;
+  expect(board.viewOnly).toBe(true);
+  expect(await board.listRepositories("/srv/project")).toEqual(["remote/project"]);
+  expect(github.calls.repositoryLists).toBe(0);
+  await board.loadDetail("/srv/project", "remote/project", 7, "mac");
+  expect(github.calls.details.at(-1)).toEqual({ repo: "remote/project", number: 7, viewer: "mac",
+    localGitHub: { login: "mac", repository: "remote/project" } });
+});
+
+test("a local project's board reads PR details and repositories as before the layer, with no this-computer account", async () => {
+  const github = backend();
+  await mount(github.deps);
+  await waitFor("ann's snapshot", readyForAnn);
+  const board = layer().pulls.board;
+  expect(board.viewOnly).toBe(false);
+  expect(await board.listRepositories("/layer")).toEqual(["org/repo", "org/fork"]);
+  expect(github.calls.repositoryLists).toBe(1);
+  await board.loadDetail("/layer", "org/repo", 7, "ann");
+  expect(github.calls.details.at(-1)).toEqual({ repo: "org/repo", number: 7, viewer: "ann", localGitHub: null });
 });
 
 test("SSH through this computer: the two gates differ without the host account or without this computer's repository", async () => {

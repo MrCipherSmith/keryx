@@ -24,7 +24,7 @@ import { Welcome } from "./shell/Welcome";
 import { AddProject } from "./shell/AddProject";
 import { projectConfigs, projectTarget, rememberProject, showRecentProject, watchProjectConfigs, type ProjectConfig } from "./shell/projectConfig";
 import { UpdateBanner } from "./shell/UpdateBanner";
-import { ReviewBoard } from "./review/ReviewBoard";
+import { ProjectReviewBoard } from "./review/ReviewBoard";
 import type { ReviewIntent } from "./review/ReviewWorkspace";
 import type { FixFindingsFlow } from "./reviews/model";
 import { ReviewsView, type ReviewsFocus, type ReviewsTabIndicator } from "./reviews/ReviewsView";
@@ -68,7 +68,6 @@ import { TelegramServeSettings } from "./project/TelegramServeSettings";
 import { TelegramBotSettings } from "./project/TelegramBotSettings";
 import { GitHubWorkspaceContext, useGitHubWorkspaceState, type GitHubNavigation } from "./github/workspace";
 import { requestIssues } from "./platform/issues";
-import { fetchReviewDetail } from "./platform/review";
 import { PROJECT_COMMANDS } from "./project/projectCommands";
 import { useProjectRunner } from "./project/useProjectRunner";
 import { providersLister, WikiEnrichDialog } from "./project/WikiEnrichDialog";
@@ -876,10 +875,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     if (!localGitHub) return requestIssues(cwd, login, action, input);
     return requestIssues(cwd, login, action, input, localGitHub);
   }, [localGitHub]);
-  const loadLocalDetail = useCallback<typeof fetchReviewDetail>((cwd, repo, number, viewer) =>
-    fetchReviewDetail(cwd, repo, number, viewer, localGitHub), [localGitHub]);
   useEffect(() => isTauri() ? watchNativeProjectSettings(openProjectSettings) : watchProjectSettings(identity, openProjectSettings), [identity, openProjectSettings]);
-  const localBoardRepositories = useCallback(async () => localGitHub ? [localGitHub.repository] : [], [localGitHub]);
   const showSshGitHub = host && (view === "issues" || view === "review" || view === "reviews");
   const browserAccount = localBrowsing && (view === "review" || (view === "issues" && !hostIssueOrigin));
 
@@ -984,8 +980,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
             <Button onClick={openProjectSettings}>Choose an account</Button>
           </EmptyState>
         ) : (
-          <ReviewBoard key={JSON.stringify([boardViewer, localGitHub])} active={workView === "review"} cwd={cwd} flows={flows.cards} reviewModels={reviewModels} currentRepairModel={currentReviewModel} runCommand={boardReviewRun} onOpenReviewSession={openOriginReviewSession} onOpenInReviews={localBrowsing ? undefined : openInReviews}
-            {...(localBrowsing && { viewOnly: true, loadDetail: loadLocalDetail, listRepositories: localBoardRepositories })}
+          <ProjectReviewBoard key={JSON.stringify([boardViewer, localGitHub])} active={workView === "review"} cwd={cwd} flows={flows.cards} reviewModels={reviewModels} currentRepairModel={currentReviewModel} runCommand={boardReviewRun} onOpenReviewSession={openOriginReviewSession} onOpenInReviews={localBrowsing ? undefined : openInReviews}
             sessions={subjectSessions} sessionMarks={s.marks} reviewList={localBrowsing ? null : verifiedReviewList} focus={reviewFocus} onFocusHandled={reviewFocusHandled}
             onOpenSubjectSession={openPrFromBoard} onCreateFlow={createFlowFromBoard} onOpenFlow={openFlowFromBoard}
             flowOffers={flowOffers} onLinkFlowOffer={linkFlowOffer} onDismissFlowOffer={dismissFlowOffer} />

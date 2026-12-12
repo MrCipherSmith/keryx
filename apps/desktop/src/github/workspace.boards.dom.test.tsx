@@ -92,6 +92,9 @@ function backend() {
       return { version: 1, repo: "org/repo", repositories: ["org/repo"], repositoryId: "repo1", viewer: viewer ?? "ann",
         fetchedAt: pr.updatedAt, cards: [pr, bobs], warnings: [] };
     },
+    fetchReviewDetail: async (_cwd, _repo, number, viewer) => ({ version: 1, repositoryId: "repo1", viewer: viewer ?? "ann", number,
+      headSha: pr.headSha, fetchedAt: pr.updatedAt, threads: [], reviews: [], comments: [], checks: [], warnings: [] }),
+    fetchReviewRepositories: async () => [],
     reviewWatcher: async () => watcherOff,
     subscribeSessionReview: () => () => {},
   };
@@ -155,6 +158,18 @@ test("a Pull requests board attached after the layer loaded takes the loaded ste
   expect(filters?.disabled).toBe(false);
   await settle();
   expect(github.boardReads.length).toBe(reads);
+});
+
+test("a board attached after the layer loaded, with nothing saved for its key, has Filters and the quick filters enabled at once", async () => {
+  const github = backend();
+  await render(github.deps, {});
+  await waitFor("the layer's snapshot", layerReady);
+
+  await render(github.deps, { review: true });
+  const buttons = [...document.body.querySelectorAll("button")];
+  expect(buttons.find(button => button.getAttribute("aria-label") === "Filters")?.disabled).toBe(false);
+  expect(buttons.find(button => button.textContent === "Mine")?.disabled).toBe(false);
+  expect(text()).toContain(bobs.title);
 });
 
 test("a board that leaves a closed-only scope behind returns the layer to the default scope when it detaches", async () => {

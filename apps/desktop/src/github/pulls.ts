@@ -3,7 +3,7 @@ import { mentionsViewer } from "../../../../src/review/board-addressed-replies";
 import type { DeskRevision, DeskRunKey, DeskRunSnapshot } from "../../../../src/review/desk-run-types";
 import { localBadge, type BadgeCard, type LocalBadge } from "../../../../src/review/board-badges";
 import { errMessage } from "../lib/format";
-import type { fetchReviewBoard } from "../platform/review";
+import type { fetchReviewBoard, fetchReviewDetail, fetchReviewRepositories } from "../platform/review";
 import type { subscribeSessionReview } from "../platform/reviewRuns";
 import type { reviewWatcher, ReviewWatcherAction, ReviewWatcherKey, ReviewWatcherSnapshot } from "../platform/reviewWatcher";
 import type { LocalGitHubRead } from "../platform/githubAccounts";
@@ -512,6 +512,12 @@ export interface PullsBoardHandle {
   indicator: ReviewTabIndicator;
   /** Extra: the store reads pull requests (where the board is mounted today); disabled, it reads and holds nothing. */
   enabled: boolean;
+  /** Extra: reading through this computer: no PR watcher, no session review badges, no local reviews on the board. */
+  viewOnly: boolean;
+  /** Extra: the PR detail read, through this computer's account when the window reads through it. */
+  loadDetail: typeof fetchReviewDetail;
+  /** Extra: the repositories the board offers when its default one cannot be read. */
+  listRepositories: typeof fetchReviewRepositories;
   accessLost(message: string): void;
   mergeBadges(shown: ReviewBoardSnapshot, cards: readonly BadgeCard[]): void;
   identityIs(repositoryId: string | undefined, viewer: string | undefined): boolean;
@@ -542,8 +548,11 @@ export interface GitHubWatcher {
   watching: boolean;
   /** Extra: background polls seen so far; the Reviews tab re-reads its list on each. */
   polls: number;
-  /** Extra: the dialog's actions, through the same request as the status reads. */
-  request(action: ReviewWatcherAction, observer?: WatcherActionObserver): Promise<void>;
+  /**
+   * Extra: the dialog's actions, through the same request as the status reads. The observer is required: an action that
+   * fails without `access:` is reported only to it.
+   */
+  request(action: ReviewWatcherAction, observer: WatcherActionObserver): Promise<void>;
 }
 
 export interface PullRequestsLayer {
@@ -553,6 +562,9 @@ export interface PullRequestsLayer {
 }
 
 export interface PullRequestsLayerOptions extends Omit<PullsStoreOptions, "subscribeSessionReview"> {
+  /** Handed to the board as they are: the detail and repository reads that go with `load`. */
+  loadDetail: typeof fetchReviewDetail;
+  listRepositories: typeof fetchReviewRepositories;
   watcherCommand: typeof reviewWatcher;
   subscribeSessionReview: typeof subscribeSessionReview;
   /** A background watcher poll completed (the standalone board's `onWatcherPoll`). */
@@ -560,7 +572,7 @@ export interface PullRequestsLayerOptions extends Omit<PullsStoreOptions, "subsc
 }
 
 /** The pull request store, the watcher state read and the tab indicator, composed (`ReviewBoard.tsx:538–540`). */
-export function usePullRequestsLayer({ watcherCommand, onWatcherPoll, ...options }: PullRequestsLayerOptions): PullRequestsLayer {
+export function usePullRequestsLayer({ watcherCommand, onWatcherPoll, loadDetail, listRepositories, ...options }: PullRequestsLayerOptions): PullRequestsLayer {
   const store = usePullsStore(options);
   const [polls, setPolls] = useState(0);
   const pollListener = useRef(onWatcherPoll);
@@ -575,16 +587,17 @@ export function usePullRequestsLayer({ watcherCommand, onWatcherPoll, ...options
     cwd: options.cwd, target: store.target, command: watcherCommand, enabled: options.enabled && !options.viewOnly,
     onPoll: watcherPolled, onAccessLost: accessLost,
   });
-  const { enabled } = options;
+  const { enabled, viewOnly } = options;
   const { key, read, scope, stale, repo, selectRepo, setScope, attachView, attention, receiptVersion, target, mergeBadges, identityIs,
     snapshot, noteDiscussion, noteRunSnapshot } = store;
   const indicator: ReviewTabIndicator = attention.size ? "attention" : watcher.watching && target ? "watching" : null;
   const loading = enabled && (read.scope !== scope || read.loading);
   const error = (read.scope === scope ? read.error : "") || null;
   const board = useMemo<PullsBoardHandle>(() => ({
-    key, read, stale, repo, selectRepo, setScope, attachView, attention, receiptVersion, target, indicator, enabled, accessLost, mergeBadges, identityIs,
-  }), [key, read, stale, repo, selectRepo, setScope, attachView, attention, receiptVersion, target, indicator, enabled, accessLost, mergeBadges,
-    identityIs]);
+    key, read, stale, repo, selectRepo, setScope, attachView, attention, receiptVersion, target, indicator, enabled, viewOnly, loadDetail,
+    listRepositories, accessLost, mergeBadges, identityIs,
+  }), [key, read, stale, repo, selectRepo, setScope, attachView, attention, receiptVersion, target, indicator, enabled, viewOnly, loadDetail,
+    listRepositories, accessLost, mergeBadges, identityIs]);
   const pulls = useMemo<GitHubPulls>(() => ({ snapshot, loading, error, refresh, noteDiscussion, noteRunSnapshot, board }),
     [snapshot, loading, error, refresh, noteDiscussion, noteRunSnapshot, board]);
   const { status, reload, setDialogOpen, applyResult, watching, request } = watcher;
