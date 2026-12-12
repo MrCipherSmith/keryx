@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
-import type { PrRepairSettings, PrRepairSource, PrSubscription, PrWatchTopic, WatcherEvent } from "./watcher-types";
+import { PR_WATCH_TOPICS, type PrRepairSettings, type PrRepairSource, type PrSubscription, type PrWatchTopic, type WatcherEvent } from "./watcher-types";
 
 const historyLimit = 30;
 const topics: Partial<Record<WatcherEvent["kind"], PrWatchTopic>> = {
@@ -25,6 +25,7 @@ export function savePrSubscription(db: Database, scope: string, number: number, 
   } else {
     db.run("DELETE FROM review_pr_repairs WHERE watcher=? AND number=?", [scope, number]);
   }
+  // The upsert leaves `follow` (the card's toggle) alone; unsubscribing removes the row, following included.
   if (selected.length || rebase || repair) {
     const encoded = JSON.stringify([...new Set(selected)].sort());
     db.run(`INSERT INTO review_pr_subscriptions(watcher,number,topics,rebase) VALUES(?,?,?,?)
@@ -33,19 +34,38 @@ export function savePrSubscription(db: Database, scope: string, number: number, 
   } else {
     db.run("DELETE FROM review_pr_subscriptions WHERE watcher=? AND number=?", [scope, number]);
     db.run("DELETE FROM review_pr_rebase_attempts WHERE watcher=? AND number=?", [scope, number]);
+    db.run("DELETE FROM review_pr_follow_attempts WHERE watcher=? AND number=?", [scope, number]);
     db.run("DELETE FROM review_pr_subscription_events WHERE watcher=? AND number=?", [scope, number]);
   }
 }
 
+/** Following subscribes to every topic when the PR has no subscription yet; turning it off keeps the topics. */
+export function setPrFollow(db: Database, scope: string, number: number, follow: boolean) {
+  if (follow) {
+    db.run(`INSERT INTO review_pr_subscriptions(watcher,number,topics,rebase,follow) VALUES(?,?,?,0,1)
+      ON CONFLICT(watcher,number) DO UPDATE SET follow=1`, [scope, number, JSON.stringify([...PR_WATCH_TOPICS].sort())]);
+  } else {
+    db.run("UPDATE review_pr_subscriptions SET follow=0 WHERE watcher=? AND number=?", [scope, number]);
+    db.run("DELETE FROM review_pr_follow_attempts WHERE watcher=? AND number=?", [scope, number]);
+  }
+}
+
+/** The PR numbers whose Keryx review the watcher keeps current. */
+export function followedPullRequests(db: Database, scope: string): Set<number> {
+  return new Set(db.query<{ number: number }, [string]>(
+    "SELECT number FROM review_pr_subscriptions WHERE watcher=? AND follow=1").all(scope).map(row => row.number));
+}
+
 export function readPrSubscriptions(db: Database, scope: string, number: number | null): PrSubscription[] {
-  const rows = db.query<{number: number; topics: string; rebase: number; settings: string | null}, [string]>(
-    `SELECT s.number,s.topics,s.rebase,r.settings FROM review_pr_subscriptions s
+  const rows = db.query<{number: number; topics: string; rebase: number; follow: number; settings: string | null}, [string]>(
+    `SELECT s.number,s.topics,s.rebase,s.follow,r.settings FROM review_pr_subscriptions s
       LEFT JOIN review_pr_repairs r ON r.watcher=s.watcher AND r.number=s.number WHERE s.watcher=? ORDER BY s.number`,
   ).all(scope);
   return rows.map(row => ({
     number: row.number,
     topics: JSON.parse(row.topics) as PrWatchTopic[],
     ...(row.rebase && { rebase: true as const }),
+    ...(row.follow && { follow: true as const }),
     ...(row.settings && { repair: JSON.parse(row.settings) as PrRepairSettings }),
     ...(number === row.number && {
       activity: db.query<{event: string}, [string, number, number]>(

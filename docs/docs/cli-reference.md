@@ -926,14 +926,14 @@ opens without the `xattr` step a browser download needs.
 
 ```
 keryx app status [--json] [--pre] [--dir <folder>]
-keryx app install [--pre] [--dir <folder>] [--force] [--wait-pid <pid>] [--relaunch]
-keryx app update  [--pre] [--dir <folder>] [--wait-pid <pid>] [--relaunch]
+keryx app install [--pre] [--dir <folder>] [--force] [--wait-pid <pid>] [--relaunch] [--elevate] [--ready-file <path>]
+keryx app update  [--pre] [--dir <folder>] [--wait-pid <pid>] [--relaunch] [--elevate] [--ready-file <path>]
 keryx app build
 ```
 
 | Subcommand | What it does |
 |---|---|
-| `status` | The installed `Keryx.app` version, the newest release, whether an update exists, this keryx's version and the oldest app it works with (`minDesktopVersion`). `--json` prints one object: `appPath`, `installedVersion`, `latest`, `updateAvailable`, `keryxVersion`, `minDesktopVersion`, `appTooOld`, `error`. An unreachable GitHub is reported in `error`, not as a failure. |
+| `status` | The installed `Keryx.app` version, the newest release, whether an update exists, this keryx's version and the oldest app it works with (`minDesktopVersion`). `--json` prints one object: `appPath`, `installedVersion`, `latest`, `updateAvailable`, `keryxVersion`, `minDesktopVersion`, `appTooOld`, `updateProtocol`, `error`. An unreachable GitHub is reported in `error`, not as a failure. `updateProtocol` tells the app which `update` flags this keryx takes: 2 adds `--elevate` and `--ready-file`. |
 | `install` | Download the newest release and install it as `<folder>/Keryx.app`. Does nothing when that version is already installed, unless `--force`. |
 | `update` | The same, only when the release is newer than the installed app. |
 | `build` | Run `scripts/desktop/build.sh` from the keryx repository checkout that holds the current folder; refuses anywhere else. For development, like `bun run desktop:build`. |
@@ -943,8 +943,10 @@ keryx app build
 | `--pre` | Consider pre-releases too. |
 | `--dir <folder>` | Install folder instead of `/Applications`. |
 | `--force` | `install` reinstalls the same version. |
-| `--wait-pid <pid>` | Wait (up to 60 s) for that process, the running app, to exit before replacing it. Without it, a running app is refused. |
+| `--wait-pid <pid>` | Wait (up to 60 s) for that process, the running app, to exit before replacing it, then up to 10 s for the app's helper processes. Without it, a running app is refused. Implies `--elevate`. |
 | `--relaunch` | Open the app afterwards — after a failed update too, so the old app comes back. |
+| `--elevate` | When the install folder is not writable (`/Applications` for an account outside the admin group), ask for your password in a dialog and run the same install through `sudo`. Without it such a folder is refused with a `sudo keryx app update` hint. |
+| `--ready-file <path>` | Create `<path>` once the new app is downloaded, verified and unpacked, right before the old one is replaced. The app waits for it before it quits. |
 
 How an install works: the release's `Keryx_<version>_<arch>.app.tar.gz` for
 this Mac (`aarch64` or `x64`, else `universal`) is downloaded, its SHA-256 is
@@ -953,12 +955,20 @@ it is unpacked next to the target and must hold `Keryx.app` of exactly that
 version, and it is swapped in by rename: the old app moves aside, the new one
 moves in, the old one is deleted; if the move fails the old app is put back.
 The checksum proves the download is intact, not who built it: it comes from the
-same release. `KERYX_APP_RELEASES_API` points the release lookup at another
-repository API base (tests use a local fake).
+same release. Unpacking never keeps the archive's file owners, so an install
+through `sudo` leaves the app owned by root. `KERYX_APP_RELEASES_API` points
+the release lookup at another repository API base (tests use a local fake).
+
+A folder you cannot write is installed through `sudo`: `sudo keryx app update`
+in a terminal, or `--elevate`, which asks for the password in a dialog
+(sudo's `SUDO_ASKPASS`) and runs `keryx app <same request>` as root with
+root's `HOME`. That run gets no `--relaunch`; the unprivileged keryx reopens
+the app afterwards, so the app never runs as root.
 
 The desktop app runs `keryx app status --json` at startup for its update
 banner, and `keryx app update --wait-pid <its pid> --relaunch` when you press
-**Update and relaunch**. `app` is not in `keryx commands`: it changes the
+**Update and relaunch** (plus `--elevate --ready-file <file>` when the status
+reports `updateProtocol` 2). `app` is not in `keryx commands`: it changes the
 machine, not the project.
 
 ## bus

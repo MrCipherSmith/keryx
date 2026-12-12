@@ -833,7 +833,7 @@ impl WatcherTarget {
 }
 
 fn rule_args(target: WatcherTarget, action: Value) -> Result<Vec<String>, String> {
-    if !matches!(action["kind"].as_str(), Some("status" | "save" | "delete" | "mode" | "subscription")) {
+    if !matches!(action["kind"].as_str(), Some("status" | "save" | "delete" | "mode" | "subscription" | "follow")) {
         return Err("Unknown review rule operation.".into());
     }
     let request = action.to_string();
@@ -1134,6 +1134,8 @@ fi
         assert_eq!(&args[..5], ["review","rules","--json","--repo","org/repo"]);
         assert_eq!(args[9], "--request");
         assert_eq!(serde_json::from_str::<Value>(&args[10]).unwrap()["choice"]["mode"], "manual");
+        let args = rule_args(key(), serde_json::json!({"kind":"follow", "number":1, "follow":true})).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&args[10]).unwrap()["follow"], true);
     }
 
     #[test]

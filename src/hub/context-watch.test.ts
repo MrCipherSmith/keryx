@@ -375,6 +375,10 @@ test("stopped revision reflects atomic cache commit when cancellation interrupts
             if (++indexCalls === 2) controller.abort();
             return Reflect.apply(original, connector, args);
         } });
+        // The cancelled index write and the sync after it each back up the changed index. On a fast runner both land in
+        // one millisecond; a frozen clock makes that collision certain rather than an occasional CI failure.
+        const realNow = Date.now;
+        Date.now = () => 1_700_000_000_000;
         try {
             await watch({ connector, signal: controller.signal, onEvent: event => events.push(event), sleep: async () => {
                 await writeFile(join(cwd, ".metaproject", "index.md"), "# Changed local routing\n");
@@ -385,6 +389,6 @@ test("stopped revision reflects atomic cache commit when cancellation interrupts
             expect(await readFile(join(cwd, ".metaproject", "index.md"), "utf8")).toBe("# Changed local routing\n");
             // Owned lock was released even though post-commit index maintenance was cancelled.
             expect((await connector.sync()).revision).toBe(3);
-        } finally { Reflect.deleteProperty(connector, "updateContextIndex"); controller.abort(); }
+        } finally { Date.now = realNow; Reflect.deleteProperty(connector, "updateContextIndex"); controller.abort(); }
     });
 }, 5000);

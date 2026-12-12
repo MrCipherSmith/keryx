@@ -7,12 +7,15 @@ import {
   delegateResultNote,
   delegateRunFile,
   lastAssistantTextFromTranscript,
+  parseDelegateNote,
   prepareDelegateRunFile,
   turnHookArgs,
   turnTextFromPayload,
   watchDelegateRun,
   type DelegateTurn,
 } from "./delegate-turn-hook";
+import { terminalResultNonce } from "./terminal-result";
+import { redactSensitiveText } from "../security/redact";
 
 const tmp = (): string => mkdtempSync(path.join(tmpdir(), "keryx-delegate-hook-"));
 
@@ -132,4 +135,14 @@ test("note: labelled, marked untrusted, the text cannot forge or close the envel
   expect(note.split(`</delegate-result-${nonce}>`).length).toBe(2);
   expect(note.endsWith(`</delegate-result-${nonce}>`)).toBe(true);
   expect(note).not.toContain("sk-ant-api03-aaaa");
+});
+
+test("a delegate note survives the stored history's redaction with the nonce the server makes, even from all-digit bytes", () => {
+  const input = { agentId: "codex", runId: "ext_1", turn: 2, text: "Two files changed." };
+  // Bytes whose plain hex is all digits: that nonce reads as a phone number to the history's redaction.
+  const digits = new Uint8Array([0x12, 0x34, 0x56, 0x78, 0x90, 0x12]);
+  const plain = delegateResultNote({ ...input, nonce: Buffer.from(digits).toString("hex") });
+  expect(parseDelegateNote(redactSensitiveText(plain))).toBeUndefined();
+  const stored = redactSensitiveText(delegateResultNote({ ...input, nonce: terminalResultNonce(digits) }));
+  expect(parseDelegateNote(stored)).toEqual(input);
 });

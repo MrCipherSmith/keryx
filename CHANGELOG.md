@@ -5,6 +5,21 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Desktop: Settings → Integrations → Voice shows which parts of Kesha Voice Kit are installed on this Mac (the kesha command, the speech models and voices, pause detection) and installs a missing part with one button, showing the installer's output as it runs; a running step can be cancelled. Keryx runs Kesha's own installer and bundles nothing. The voices can be chosen for any of the nine languages Kesha speaks, not only the app's own two. On a network that inspects secure connections (Zscaler and the like), whose certificate Kesha's own downloader refuses, the download runs again through a mirror Keryx starts on 127.0.0.1 for that download: it fetches the same files from huggingface.co with macOS's `curl`, which trusts the system's certificates, and Kesha still checks each file against its pinned hash. Pause detection, which Kesha fetches from github.com, is placed in Kesha's cache the same way and checked against that hash. `kesha` is also found in Bun's own folder (`~/.bun/bin`) when the login shell's PATH does not name it, and the composer's voice buttons appear as soon as an installation ends. Not yet tried in the running application.
+
+## [0.5.2] - 2026-12-12
+
+**Keryx Desktop 0.3.1** bundles Keryx CLI 0.5.2.
+
+### Fixed
+
+- A Team Hub sync could fail with `index-update-failed` when it ran in the same millisecond as an earlier sync whose index write was cancelled: both kept the old `.metaproject/index.md` under one `index.md.pre-hub-<ms>` name, and the second backup refused to overwrite the first. A taken name now moves to the next suffix.
+- A delegate result note (the answer of an external CLI agent run from the Desktop terminal) could no longer be read back from the stored history about once in 275 notes: its envelope nonce was plain random hex, and an all-digit one reads as a phone number to the history's redaction, which then masked the tag. It now takes the letter-first nonce a terminal result note already uses.
+- **Update and relaunch** in Keryx Desktop now works for an account outside the admin group, which cannot write `/Applications`. Before, `keryx app update` failed with `EACCES` after the app had already quit, and the old app came back with the error only in `app-update.log`. When the install folder is not writable, the update now asks for your password in a dialog and installs through `sudo` (`--elevate`, implied by the app's `--wait-pid`), and the app reopens as you, not as root. A Desktop app with this fix stays open until the download is verified and the password given, and shows a failure in its card instead of relaunching (`--ready-file`, `updateProtocol` 2 in `keryx app status --json`). After the app quits, the update now also waits up to 10 s for the app's helper processes to exit. A terminal `keryx app update` into such a folder now says to use `sudo` instead of failing with `EACCES`. (#1485)
+- A `sudo keryx app install`/`update` no longer leaves `Keryx.app` owned by uid 501, which is some other account on many Macs. Unpacking drops the owner recorded in the archive, and release archives now record `root:wheel`. (#1485)
+
 ## [0.5.1] - 2026-12-11
 
 ### Changed

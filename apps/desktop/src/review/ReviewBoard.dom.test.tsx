@@ -239,6 +239,28 @@ test("a changed GitHub account returns focus to search from the portaled PR watc
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Search pull requests");
 });
 
+test("Follow review toggles follow mode on a PR the viewer reviews and is absent on the viewer's own PR", async () => {
+  const own: ReviewCard = { ...pr, number: 102, author: "Ann", title: "My change" };
+  const actions: ReviewRuleAction[] = [];
+  let followed = false;
+  const rules = (async (_cwd: string, _target: unknown, action: ReviewRuleAction) => {
+    actions.push(action);
+    if (action.kind === "follow") followed = action.follow;
+    return { version: 1, rules: [], choice: { mode: "project" }, activity: [],
+      subscriptions: followed ? [{ number: 101, topics: ["checks", "requests", "reviews", "status"], follow: true }] : [] };
+  }) as unknown as typeof reviewRules;
+  await render(async () => snapshot([pr, own]), "/project", ++renderKey, async () => [], undefined, undefined, watcherDisabled, rules);
+  expect(() => button("Follow review: PR #102")).toThrow();
+  await click(button("Follow review: PR #101"));
+  expect(actions.at(-1)).toEqual({ kind: "follow", number: 101, follow: true });
+  expect(button("Follow review: PR #101").textContent).toBe("Following review");
+  expect(button("Follow review: PR #101").getAttribute("aria-pressed")).toBe("true");
+  expect(button("Following: PR #101").textContent).toBe("Following");
+  await click(button("Follow review: PR #101"));
+  expect(actions.at(-1)).toEqual({ kind: "follow", number: 101, follow: false });
+  expect(button("Follow review: PR #101").textContent).toBe("Follow review");
+});
+
 test("historical states are requested lazily and a merged pull request appears in Merged", async () => {
   const scopes: string[] = [];
   const merged: ReviewCard = { ...pr, number: 301, state: "merged", title: "Merged colleague PR" };

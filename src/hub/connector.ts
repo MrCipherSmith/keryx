@@ -89,6 +89,22 @@ async function exists(path: string) {
         throw e;
     }
 }
+/**
+ * Keep the operator's index before the first Hub block goes in. Two syncs in one millisecond (a cancelled index write
+ * followed by the next sync) name the same backup, so a taken name moves to the next suffix instead of failing the sync.
+ */
+async function writePreHubBackup(index: string, text: string) {
+    const stamp = Date.now();
+    for (let n = 0; ; n++) {
+        try {
+            return await writeFile(`${index}.pre-hub-${stamp}${n ? `-${n}` : ""}`, text, { flag: "wx", mode: 0o600 });
+        }
+        catch (e) {
+            if ((e as NodeJS.ErrnoException).code !== "EEXIST" || n >= 99)
+                throw e;
+        }
+    }
+}
 export async function snapshotTrackedFiles(cwd: string): Promise<RevisionFile[]> {
     const entries = String(await hubGit(cwd, ["ls-files", "--stage", "-z"])).split("\0").filter(Boolean);
     const files: RevisionFile[] = [];
@@ -512,7 +528,7 @@ export class HubConnector {
         else {
             text = `${before}\n${block}\n`;
             if (await exists(index))
-                await writeFile(`${index}.pre-hub-${Date.now()}`, before, { flag: "wx", mode: 0o600 });
+                await writePreHubBackup(index, before);
         }
         if (text === before) return;
         await mkdir(dirname(index), { recursive: true });
