@@ -292,6 +292,35 @@ test("AC5: Repair goes on past a failing standard doctor and reports one diagnos
   expect(run.code).toBe(0);
 });
 
+test("AC15: Repair stops when standard doctor exits 127; exit 1 still continues past that step", () => {
+  const missing = runSetupScript(scenario("repair"), { metaproject: true, exits: { standard_doctor: 127 } });
+  expectInOrder(missing.out, [
+    header(1, 11, "standard doctor"),
+    "fake keryx standard doctor",
+    "✗ Repair stopped at step 1/11: keryx standard doctor (exit 127)",
+  ]);
+  expect(missing.code).toBe(127);
+  expect(missing.log).toEqual(REPAIR.slice(0, 1));
+  expect(missing.out).not.toContain("▶ [2/11]");
+  expect(missing.out).not.toContain("(diagnostic, continuing)");
+  expect(missing.out).not.toContain("✓ Repair");
+
+  const findings = runSetupScript(scenario("repair"), { metaproject: true, exits: { standard_doctor: 1 } });
+  expect(findings.out).toContain("exit 1 (diagnostic, continuing)");
+  expect(findings.out).toContain("▶ [2/11]");
+  expect(findings.code).toBe(0);
+  expect(findings.log).toEqual(REPAIR);
+});
+
+test("quote escape: a tab with an apostrophe still finishes as one shell word", () => {
+  const refresh = scenario("refresh");
+  const crafted: SetupScenario = { ...refresh, tab: "Owner's refresh" };
+  const run = runSetupScript(crafted, { metaproject: true });
+  expect(run.out).toContain("✓ Owner's refresh: 6 steps done");
+  expect(run.code).toBe(0);
+  expect(run.log).toEqual(REFRESH);
+});
+
 test("AC5: every failing diagnostic is counted, and with none failing the summary has no findings note", () => {
   const two = runSetupScript(scenario("repair"), { metaproject: true, exits: { status: 2, modules_status: 1 } });
   expect(two.out).toContain("exit 2 (diagnostic, continuing)");

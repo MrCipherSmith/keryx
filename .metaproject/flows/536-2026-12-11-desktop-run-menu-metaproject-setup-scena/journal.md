@@ -131,3 +131,12 @@
 - 2026-12-12T20:51:46.456Z - task-attempt: T13: started (attempt 1) — 536-T13
 
 - 2026-12-13: session stopped at the operator's request (limits). T13 was dispatched but stopped before editing any source file. State and next steps: HANDOFF.md in this folder.
+- 2026-12-12T21:27:25.968Z - task-attempt: T13: failed (attempt 2) — stopped before editing, operator limit
+- 2026-12-12T21:27:26.489Z - task-attempt: T13: started (attempt 3) — 536-T13 resume: six review fixes
+- 2026-12-12T21:27:27.016Z - task-done: T13: Fix round 1 of review PR 1489: exit-before-reply toast, 126/127 stop, stale stop-rule text, SEC-002, shared keryx path, tests
+
+### T13 results (2026-12-13)
+
+- Six review fixes landed; result `results/T13.json` validates as `task-implementer-output` against `resolved/T13.implement.json`.
+- Allowed checks only: desktop + root tsc pass; `bun run src/cli.ts setup` stdout sha256 unchanged (`62160b57…ffffe`, AC9). No local `bun test` (operator rule).
+- Next: push, fix PR body overclaim if still present, delta review round 2, review tail, Desktop AC12, merge only on operator ok.

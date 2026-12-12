@@ -12,14 +12,17 @@ export type SetupScenarioId = (typeof SETUP_SCENARIO_IDS)[number];
 
 export interface SetupStep {
   readonly title: string;
-  /** Exactly one keryx command (no chain, pipe or sequence). A runner splits a required one on spaces into argv. */
+  /**
+   * Exactly one keryx command (no chain, pipe or sequence). The Desktop Run menu splits a required
+   * one on spaces into argv; the shell `/setup` Run quotes each word and passes the text to a shell.
+   */
   readonly cli: string;
-  /** A required step must pass; an optional one is skipped unless the operator asks for it. */
+  /** A required step must pass, except a step marked `diagnostic`; an optional one is skipped unless the operator asks for it. */
   readonly required: boolean;
   /** One sentence: why this step is in the plan. */
   readonly why: string;
   readonly note: string;
-  /** A read whose non-zero exit reports findings, not a failure, so a runner continues past it. */
+  /** A read whose exit 1..125 reports findings, not a failure, so a runner continues past it. */
   readonly diagnostic?: true;
 }
 

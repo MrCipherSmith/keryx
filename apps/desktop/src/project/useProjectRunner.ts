@@ -62,8 +62,10 @@ function useTerminalRuns(cwd: string, keryxPath: string | null): (run: TabRun) =
         tabs.current.set(tab.id, onExit ? { title, onExit } : { title });
         showTerminalTab(tab);
         if (!tab.running) complete(tab.id, tab.exitCode);
-        else if (onExit) {
-          // A short command can exit before its initial IPC reply arrives.
+        else {
+          // A short command can exit before its initial IPC reply arrives; re-check every
+          // still-running tab so Setup and Project toasts still fire when the exit event
+          // already ran before the tab id was recorded.
           void ptyList().then(current => {
             const latest = current.find(item => item.id === tab.id);
             if (latest && !latest.running) complete(tab.id, latest.exitCode);

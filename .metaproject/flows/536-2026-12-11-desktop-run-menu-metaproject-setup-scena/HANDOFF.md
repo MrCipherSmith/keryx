@@ -5,7 +5,7 @@ Read first: `.metaproject/index.md`, then this file, then `journal.md` of this f
 ## What this is
 
 Desktop **Run** menu gets Setup (Init, Refresh, Repair), Graph build, Sync and a Check group. The shell `/setup` Run also learns the `diagnostic` flag. PR: https://github.com/MrCipherSmith/keryx/pull/1489 (branch `feat/flow-536-desktop-run-setup`, base `main`).
-Pushed head: `c8c4cc720`. CI on that head: 30/30 green (one `ops-sidebar` timeout on darwin-x64 passed on rerun).
+Pushed head before T13: `c8c4cc720` (CI green). Review-round/handoff commit: `915bec4f6`. T13 fix commit follows on the same PR branch.
 
 ## Rules from the operator (do not break)
 
@@ -16,11 +16,10 @@ Pushed head: `c8c4cc720`. CI on that head: 30/30 green (one `ops-sidebar` timeou
 
 ## Flow state (`keryx flow status 536`)
 
-Done: T1-T12 (context, red tests, implementation, TUI diagnostic, CI green, tsc).
+Done: T1-T13 (context, red tests, implementation, TUI diagnostic, CI green, tsc, review fix round 1).
 Open:
-- **T13** fix round 1 of the review: NOT started in code. A worker was stopped before editing any source file. Dispatch is ready and validated: `dispatch/T13.json`, resolved context `resolved/T13.implement.json`. Attempt 1 is recorded as `started`; record it as failed/closed (`keryx flow task attempt 536 T13 --outcome failed --detail "stopped before editing, operator limit"`) before re-dispatching, or just resume it as attempt 2.
-- T9 review rounds (round 1 done, see below), T10 operator live check (AC12).
-Acceptance criteria: 15, frozen. AC14 (exit-before-reply toast) and AC15 (exit 126/127 stops) were added for the fix round; AC12 is judged and waits for the operator.
+- T9 review rounds (round 1 done; **delta review round 2** next after the T13 push), T10 operator live check (AC12).
+Acceptance criteria: 15, frozen. AC14 and AC15 were added for the fix round; AC12 is judged and waits for the operator.
 
 ## Review round 1 (PR 1489, head c8c4cc72): result
 
@@ -30,18 +29,11 @@ The tail is NOT done: no `ledger build`, no `ingest`, no report, no `readiness`.
 
 ## Next steps, in order
 
-1. Dispatch T13 (`task-implementer`, see `dispatch/T13.json`: six fixes):
-   1. exit-before-reply toast: in `apps/desktop/src/project/useProjectRunner.ts` run the `ptyList()` re-check for every tab still running at the reply, not only with `onExit`; DOM tests in `ProjectMenu.dom.test.tsx`;
-   2. exit 126/127 stop the run in both runners (`apps/desktop/src/project/setupRun.ts` script, `src/tui/setup-run.ts`), diagnostic continues only on exit 1..125; tests;
-   3. stale stop-rule text: `docs/docs/cli-reference.md` ~l.262, the `required` doc in `src/commands/setup-scenarios.ts`, the count sentence in `docs/docs/desktop-app.md` ~l.627 (`keryx setup` output must stay byte-identical, AC9);
-   4. SEC-002: quote each word in `stepCommand` of `src/tui/setup-run.ts`, plus test;
-   5. one `windowKeryx` const in `apps/desktop/src/App.tsx`;
-   6. test for the `'` escape in `setupRun.test.ts`.
-2. Validate the result (`keryx skills contracts validate results/T13.json --schema task-implementer-output --resolved resolved/T13.implement.json`), boundary commit of its `changed_files` only, `keryx flow task done 536 T13`.
-3. Fix the PR body: the claim "`standard doctor` exits 1 exactly when Repair is needed" is an overstatement (it exits 1 on any Standard error, including a project with no `.metaproject`). Edit the PR description with `gh pr edit` (per-command token).
-4. Push, read CI (`gh pr checks 1489 --repo MrCipherSmith/keryx`), then a **delta review round**: `keryx review plan --target https://github.com/MrCipherSmith/keryx/pull/1489 --head <new sha> --host claude-code` and follow `.metaproject/skills/gdskills/review/review-orchestrator/SKILL.md` (round 2 of 5). Pass the prior findings; the verifier is optional (no blocker/major).
-5. Then the tail (ledger, ingest with `--premises`, report with the `keryx:findings` block, readiness) and hand `review complete` and publishing to the operator.
-6. T10: the operator checks Run > Refresh and Run > Init in Keryx Desktop (AC12). Then `keryx flow ac confirm`, `flow implemented --pr`, `flow complete`, only after the operator says merge.
+1. ~~T13 fix round~~ **done** (result `results/T13.json`, validated).
+2. Fix the PR body if still present: the claim "`standard doctor` exits 1 exactly when Repair is needed" is an overstatement (it exits 1 on any Standard error, including a project with no `.metaproject`).
+3. Push T13, read CI (`gh pr checks 1489 --repo MrCipherSmith/keryx`), then a **delta review round**: `keryx review plan --target https://github.com/MrCipherSmith/keryx/pull/1489 --head <new sha> --host claude-code` and follow `.metaproject/skills/gdskills/review/review-orchestrator/SKILL.md` (round 2 of 5). Pass the prior findings; the verifier is optional (no blocker/major).
+4. Then the tail (ledger, ingest with `--premises`, report with the `keryx:findings` block, readiness) and hand `review complete` and publishing to the operator.
+5. T10: the operator checks Run > Refresh and Run > Init in Keryx Desktop (AC12). Then `keryx flow ac confirm`, `flow implemented --pr`, `flow complete`, only after the operator says merge.
 
 ## Left for issues (not in the fix round)
 

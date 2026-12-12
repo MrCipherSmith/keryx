@@ -624,10 +624,12 @@ one tab named `Setup · Init`, `Setup · Refresh` or `Setup · Repair`:
 
 Each step prints a `▶ [i/n]` line before it runs. A failing step stops the
 run, and the tab names that step and its exit code. Repair's first three steps
-are diagnostics: when one exits non-zero, the run goes on, and the last line
-says how many reported findings. Init refuses to run when the project already
-has `.metaproject/index.md`, because it rewrites the scaffold; use Refresh or
-Repair there. Optional steps never run; `keryx setup <scenario>` lists them.
+are diagnostics: when one exits 1..125, the run goes on, and a run that reaches
+the end names how many reported findings on its final line; a run stopped by a
+later failing step ends on its stop line instead. Init refuses to run when the
+project already has `.metaproject/index.md`, because it rewrites the scaffold;
+use Refresh or Repair there. Optional steps never run; `keryx setup <scenario>`
+lists them.
 
 The other entries run one command each:
 

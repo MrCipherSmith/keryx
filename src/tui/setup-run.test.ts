@@ -11,8 +11,8 @@
 // unedited (flow 536 AC9). This copy adds one option: a command whose `start` fails.
 
 import { expect, test } from "bun:test";
-import { setupScenario } from "../commands/setup-guide";
-import { runSetupSteps, selectSetupSteps, type SetupRunRequest } from "./setup-run";
+import { SETUP_SCENARIOS, setupScenario } from "../commands/setup-guide";
+import { runSetupSteps, selectSetupSteps, stepCommand, type SetupRunRequest } from "./setup-run";
 
 const ROOT = "/work/demo";
 
@@ -175,4 +175,33 @@ test("flow 536 AC13: a clean Repair run names no diagnostics in its finished lin
   const last = lines.at(-1) ?? "";
   expect(last).toContain("finished");
   expect(last).not.toContain(DIAGNOSTICS_LINE);
+});
+
+test("flow 536 AC15: a diagnostic that exits 127 stops Repair; exit 1 still continues", async () => {
+  const request = repairRequest();
+  const stop = await runWith(request, fakeJobs({ "keryx standard doctor": { status: "failed", exitCode: 127 } }));
+  expect(stop.outcome).toMatchObject({
+    status: "stopped",
+    step: { cli: "keryx standard doctor" },
+    reason: expect.stringContaining("exit 127"),
+  });
+  expect(stop.lines.at(-1)).toContain("stopped at required step keryx standard doctor");
+  expect(stop.lines.some((line) => line.includes("finished"))).toBe(false);
+
+  const continueRun = await runWith(
+    request,
+    fakeJobs({ "keryx standard doctor": { status: "failed", exitCode: 1, output: "2 error(s)\n" } }),
+  );
+  expect(continueRun.outcome.status).toBe("done");
+  expect(continueRun.outcome.ran).toBe(request.steps.length);
+  expect(continueRun.lines.at(-1)).toContain(`${DIAGNOSTICS_LINE}: keryx standard doctor`);
+});
+
+test("SEC-002: stepCommand quotes shell syntax after keryx; real scenario commands stay plain", () => {
+  expect(stepCommand("keryx status $(id)", "KERYX")).toBe("KERYX status '$(id)'");
+  for (const scenario of SETUP_SCENARIOS) {
+    for (const step of scenario.steps) {
+      expect(stepCommand(step.cli, "KERYX")).toBe(`KERYX${step.cli.replace(/^keryx/, "")}`);
+    }
+  }
 });

@@ -317,8 +317,9 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const [flowFilters, setFlowFilters] = useState<FlowFilters>({ query: "", owner: "" });
   const [palette, setPalette] = useState<string | null>(null);
   const [enrich, setEnrich] = useState(false);
-  const runProject = useProjectRunner(cwd, host && s.keryxPath ? "keryx" : s.keryxPath);
-  const runSetup = useSetupRunner(cwd, host && s.keryxPath ? "keryx" : s.keryxPath);
+  const windowKeryx = host && s.keryxPath ? "keryx" : s.keryxPath;
+  const runProject = useProjectRunner(cwd, windowKeryx);
+  const runSetup = useSetupRunner(cwd, windowKeryx);
   const rebuildGraph = useCallback(() => new Promise<boolean>(resolve => {
     void runProject(["gdgraph", "build"], "Build Metaproject graph", code => resolve(code === 0))
       .then(started => { if (!started) resolve(false); });

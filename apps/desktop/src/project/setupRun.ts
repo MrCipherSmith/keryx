@@ -46,7 +46,8 @@ export function setupTitle(scenario: Pick<SetupScenario, "tab">): string {
 /**
  * A POSIX sh script that runs the scenario's required steps with the keryx program given as `$1`. It prints a
  * `▶ [i/n] keryx …` header before each step. A failing step stops the run with that step's exit code, except a
- * diagnostic, whose findings are counted and the run goes on. Init refuses to run over an existing
+ * diagnostic that exits 1..125, whose findings are counted and the run goes on. Exit 126 or 127 on a diagnostic
+ * (command not executable / not found) still stops the run. Init refuses to run over an existing
  * `.metaproject/index.md`, because it rewrites the scaffold.
  */
 export function setupScript(scenario: SetupScenario): string {
@@ -74,7 +75,7 @@ export function setupScript(scenario: SetupScenario): string {
     `  "$k" "$@"`,
     "  code=$?",
     `  if [ "$code" -eq 0 ]; then return 0; fi`,
-    `  if [ "$diagnostic" = 1 ]; then`,
+    `  if [ "$diagnostic" = 1 ] && [ "$code" -lt 126 ]; then`,
     "    found=$((found + 1))",
     `    printf '%s: exit %s (diagnostic, continuing)\\n' "$line" "$code"`,
     "    return 0",

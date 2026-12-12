@@ -14,6 +14,8 @@ const calls: Array<[string, ...unknown[]]> = [];
 let tabs: PtyTab[] = [];
 let nextId = 1;
 const exitHandlers = new Set<(e: { id: number; code: number | null }) => void>();
+/** When set, ptyOpenRun fires this exit before resolving, while the reply still says the tab is running. */
+let exitBeforeReply: { code: number | null } | null = null;
 const tab = (id: number, title = "zsh", cwd = "/proj"): PtyTab => ({ id, title, owner: "user", cwd, running: true, exitCode: null });
 
 mock.module("../platform/panels", () => ({
@@ -27,6 +29,13 @@ mock.module("../platform/panels", () => ({
   ptyOpenRun: async (cwd: string, argv: readonly string[], title: string, cols: number, rows: number) => {
     calls.push(["openrun", cwd, [...argv], title, cols, rows]);
     const t = tab(nextId++, title, cwd);
+    if (exitBeforeReply) {
+      const code = exitBeforeReply.code;
+      // List already shows the exited tab; the IPC reply still claims it is running.
+      tabs = [...tabs, { ...t, running: false, exitCode: code }];
+      for (const handler of [...exitHandlers]) handler({ id: t.id, code });
+      return t;
+    }
     tabs = [...tabs, t];
     return t;
   },
@@ -117,6 +126,7 @@ beforeEach(async () => {
   calls.length = 0;
   tabs = [];
   nextId = 1;
+  exitBeforeReply = null;
   exitHandlers.clear();
   shown.length = 0;
   setTauri(true);
@@ -321,4 +331,48 @@ test("AC7: before the window's keryx has started a Setup entry opens no tab and 
   await choose("Project", "Init");
   expect(toastTitles("error")).toEqual(["keryx has not started", "keryx has not started"]);
   expect(openRuns()).toEqual([]);
+});
+
+test("AC14: Setup · Init still toasts when the process exits before the tab-open reply", async () => {
+  exitBeforeReply = { code: 2 };
+  await mountHarness(KERYX);
+  await choose("Setup", "Init");
+  await flush();
+  expect(openRuns()).toHaveLength(1);
+  expect(toastTitles("error")).toEqual(["Setup · Init failed"]);
+});
+
+test("AC14: a Project entry still toasts when the process exits before the tab-open reply", async () => {
+  exitBeforeReply = { code: 1 };
+  await mountHarness(KERYX);
+  await choose("Project", "Init");
+  await flush();
+  expect(openRuns()).toEqual([["openrun", CWD, [KERYX, "init"], "keryx init", 100, 30]]);
+  expect(toastTitles("error")).toEqual(["keryx init failed"]);
+});
+
+test("AC8: Graph build opens keryx gdgraph build and toasts finished on exit 0", async () => {
+  await mountHarness(KERYX);
+  await choose("Project", "Graph build");
+  expect(openRuns()).toEqual([["openrun", CWD, [KERYX, "gdgraph", "build"], "keryx gdgraph build", 100, 30]]);
+  await exitTab(lastTab().id, 0);
+  expect(toastTitles("ok")).toEqual(["keryx gdgraph build finished"]);
+});
+
+test("AC14: useProjectRunner passes onExit the exit code", async () => {
+  const codes: Array<number | null> = [];
+  function OnExitHarness() {
+    const run = runner.useProjectRunner(CWD, KERYX);
+    return createElement("button", {
+      type: "button",
+      onClick: () => void run(["status"], "keryx status", (code) => void codes.push(code)),
+    }, "go");
+  }
+  await act(async () => root.render(createElement(ToastProvider, null, createElement(OnExitHarness))));
+  await flush();
+  await act(async () => host.querySelector("button")!.click());
+  await flush();
+  await exitTab(lastTab().id, 7);
+  expect(codes).toEqual([7]);
+  expect(toastTitles("error")).toEqual(["keryx status failed"]);
 });
