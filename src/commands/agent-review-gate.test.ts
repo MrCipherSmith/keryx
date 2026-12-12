@@ -329,7 +329,7 @@ async function scripted(rounds: Partial<NormalizedEvent>[][], line: string, over
 }
 
 test("a review round cut off at the output limit is said so and told the one small step, not repeated blind", async () => {
-  const { history, system } = await scripted([[{ kind: "model_end", stopReason: "max_tokens" }], [{ kind: "text_delta", text: "ok" }, { kind: "model_end" }]], "hello");
+  const { history, system } = await scripted([[{ kind: "model_end", outputLimitReached: true }], [{ kind: "text_delta", text: "ok" }, { kind: "model_end" }]], "hello");
   const note = history.find((m) => m.provenance === "harness" && m.content.includes("cut off at the output limit"));
   expect(note?.content).toContain("keryx review consolidate --package .metaproject/reviews/pr-1-all");
   expect(note?.content).toContain("ONE small tool call");
@@ -356,7 +356,7 @@ test("a tool call cut off at the output limit is not run in a managed review: th
   const cutCall: Partial<NormalizedEvent>[] = [
     { kind: "tool_call_start", toolCallId: "c1", toolName: "probe" },
     { kind: "tool_call_end", toolCallId: "c1", input: '{"value":"never closed' },
-    { kind: "model_end", stopReason: "max_tokens" },
+    { kind: "model_end", outputLimitReached: true },
   ];
   const { history } = await scripted([cutCall, [{ kind: "text_delta", text: "ok" }, { kind: "model_end" }]], "hello");
   expect(history.some((m) => m.role === "tool" && m.content.includes("probe failure"))).toBe(false);

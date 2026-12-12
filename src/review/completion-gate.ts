@@ -619,7 +619,7 @@ export function keryxReviewInvocations(line: string, cwd: string): ReviewInvocat
     }
     const keryx = keryxArgs(command, dir);
     if (keryx !== undefined && keryx[0] === "review") {
-      found.push({ cwd: dir, subcommand: keryx[1] ?? "", args: keryx.slice(2).map(expand), alone: false });
+      found.push({ cwd: dir, subcommand: keryx[1] ?? "", args: keryx.slice(2), alone: false });
       // A keryx fed by a pipe ran, but what the tool printed may still be the left command's.
       if (piped) pipedKeryx = true;
       continue;
