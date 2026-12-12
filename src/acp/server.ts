@@ -402,14 +402,21 @@ export function acpPlanEntries(plan: ExecutionPlan): AcpPlanEntry[] {
   }));
 }
 
+/** Token sums for `usage_update`. The cache counts are SUBSETS of `inputTokens` (see `NormalizedUsage`), never added to it. */
 interface TokenTally {
   inputTokens: number;
   outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
 }
+
+const NO_TOKENS: TokenTally = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
 const addUsage = (tally: TokenTally, usage: NormalizedUsage): TokenTally => ({
   inputTokens: tally.inputTokens + (usage.inputTokens ?? 0),
   outputTokens: tally.outputTokens + (usage.outputTokens ?? 0),
+  cacheReadTokens: tally.cacheReadTokens + (usage.cacheReadTokens ?? 0),
+  cacheWriteTokens: tally.cacheWriteTokens + (usage.cacheWriteTokens ?? 0),
 });
 
 const DEFAULT_AGENT_INFO: AcpImplementation = { name: "keryx", version: "0" };
@@ -3287,11 +3294,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             _meta: { keryx: { selfAnsweredQuestion: true } },
           });
         };
-        let turnUsage: TokenTally = { inputTokens: 0, outputTokens: 0 };
+        let turnUsage: TokenTally = NO_TOKENS;
         const contextWindow = agentContextWindow(deps) ?? 0;
         io.onUsage = (usage) => {
           turnUsage = addUsage(turnUsage, usage);
-          const session = addUsage(sessionUsage.get(sessionId) ?? { inputTokens: 0, outputTokens: 0 }, usage);
+          const session = addUsage(sessionUsage.get(sessionId) ?? NO_TOKENS, usage);
           sessionUsage.set(sessionId, session);
           sendUpdate(sessionId, {
             sessionUpdate: "usage_update",
@@ -3300,7 +3307,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             size: contextWindow,
             _meta: {
               keryx: {
-                call: { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0 },
+                call: addUsage(NO_TOKENS, usage),
                 turn: { ...turnUsage },
                 session: { ...session },
               },
@@ -4103,7 +4110,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
                 work: withSessionWork,
                 // Outside any turn: the session's total grows, and no turn's tally is touched.
                 onUsage: (sessionId, usage) => {
-                  sessionUsage.set(sessionId, addUsage(sessionUsage.get(sessionId) ?? { inputTokens: 0, outputTokens: 0 }, usage));
+                  sessionUsage.set(sessionId, addUsage(sessionUsage.get(sessionId) ?? NO_TOKENS, usage));
                 },
                 ...(options.voiceRecapTimeoutMs === undefined ? {} : { timeoutMs: options.voiceRecapTimeoutMs }),
               }).requests,

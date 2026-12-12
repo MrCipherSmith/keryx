@@ -180,7 +180,7 @@ describe("AC4 — plan, usage_update, session_info_update, current_mode_update",
           },
           { inputTokens: 100, outputTokens: 10 },
         ),
-        textRound("planned", { inputTokens: 150, outputTokens: 5 }),
+        textRound("planned", { inputTokens: 150, outputTokens: 5, cacheReadTokens: 120, cacheWriteTokens: 20 }),
       ],
     });
     try {
@@ -202,9 +202,10 @@ describe("AC4 — plan, usage_update, session_info_update, current_mode_update",
       expect(usage[0]?.["used"]).toBe(110);
       expect(typeof usage[0]?.["size"]).toBe("number");
       expect(usage[1]?._meta?.keryx).toEqual({
-        call: { inputTokens: 150, outputTokens: 5 },
-        turn: { inputTokens: 250, outputTokens: 15 },
-        session: { inputTokens: 250, outputTokens: 15 },
+        // The cache counts are parts of the input, as the provider reported them; the first call reported none.
+        call: { inputTokens: 150, outputTokens: 5, cacheReadTokens: 120, cacheWriteTokens: 20 },
+        turn: { inputTokens: 250, outputTokens: 15, cacheReadTokens: 120, cacheWriteTokens: 20 },
+        session: { inputTokens: 250, outputTokens: 15, cacheReadTokens: 120, cacheWriteTokens: 20 },
       });
 
       const titles = updates(h.frames, "session_info_update").map((u) => u["title"]);
@@ -235,7 +236,7 @@ describe("AC4 — plan, usage_update, session_info_update, current_mode_update",
       const { sessionId } = await h.newSession();
       await driveTurn(h, sessionId, "first");
       await driveTurn(h, sessionId, "second");
-      expect(updates(h.frames, "usage_update").at(-1)?._meta?.keryx?.["session"]).toEqual({ inputTokens: 60, outputTokens: 6 });
+      expect(updates(h.frames, "usage_update").at(-1)?._meta?.keryx?.["session"]).toEqual({ inputTokens: 60, outputTokens: 6, cacheReadTokens: 0, cacheWriteTokens: 0 });
 
       const before = updates(h.frames, "plan").length;
       const loadId = h.request("session/load", { sessionId, cwd: h.projectDir, mcpServers: [] });

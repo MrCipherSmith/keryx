@@ -316,6 +316,57 @@ function toBlocks(items: Item[]): Block[] {
   return out;
 }
 
+/** A finished agent turn, for the row under it: what it answered and what it ended on. */
+export interface TurnEnd {
+  /** Stable for the turn: its first item's id. */
+  key: number;
+  /** The user message it answers (`turnOpenerId`); null for a turn nobody's message opened. */
+  openerId: number | null;
+  /** The messages it ended on, after its last tool call; null when it ended on a tool call or a card. */
+  reply: string | null;
+}
+
+const AGENT_SIDE = new Set(["agent", "thought", "tools", "agentBlock"]);
+
+/**
+ * The finished turns, by the index of the block each ends on. A turn is the agent's blocks between two user
+ * messages (or a delivered Run result, which starts a new turn as `first` marks); cards and notes between them
+ * neither end nor belong to it. The last turn is left out while `busy`: it is still being written.
+ */
+export function turnEnds(blocks: ReadonlyArray<{ type: string; first?: boolean; item?: unknown; items?: readonly unknown[] }>, busy: boolean): Map<number, TurnEnd> {
+  const ends = new Map<number, TurnEnd>();
+  let opener: number | null = null;
+  let turn: { key: number; opener: number | null; last: number; parts: string[] } | null = null;
+  const close = () => {
+    if (!turn) return;
+    const text = turn.parts.join("\n\n").trim();
+    ends.set(turn.last, { key: turn.key, openerId: turn.opener, reply: text === "" ? null : text });
+    turn = null;
+  };
+  blocks.forEach((block, index) => {
+    if (block.type === "user" || block.type === "userBlock") {
+      close();
+      opener = blockItemId(block) ?? null;
+      return;
+    }
+    if (!AGENT_SIDE.has(block.type)) return;
+    if (block.first && turn) close();
+    turn ??= { key: blockItemId(block) ?? index, opener, last: index, parts: [] };
+    turn.last = index;
+    if (block.type === "tools") turn.parts = [];
+    else if (block.type === "agent") turn.parts.push(String((block.item as { text?: unknown }).text ?? ""));
+  });
+  if (!busy) close();
+  return ends;
+}
+
+/** The newest finished turn of `items`, as its footer sees it. */
+export function lastTurn(items: Item[]): TurnEnd | null {
+  let last: TurnEnd | null = null;
+  for (const end of turnEnds(toBlocks(items), false).values()) last = end;
+  return last;
+}
+
 /**
  * A finished review round's card in the timeline. It sits right after the user message its round started from: the first
  * message containing one of `anchors` (tried in order: the round's head commit, the typed request, the pull request URL).
@@ -399,6 +450,8 @@ interface Props {
   onShowSubagent?: (id: string) => void;
   /** The session shown: a Run clicked in this transcript is its run, and its result goes back to it (flow 523). */
   sessionId?: string | null;
+  /** The row under each finished turn (its actions and tokens). */
+  renderTurnEnd?: (turn: TurnEnd) => ReactNode;
 }
 
 const NO_CARDS: readonly ReviewCardSlot[] = [];
@@ -412,7 +465,7 @@ export function Transcript(props: Props) {
   );
 }
 
-function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, reviewCards = NO_CARDS, pinnedReviewKeys = NO_KEYS, onRunCommand, onEditMessage, editBlocked, prLinks, subagents, onShowSubagent }: Props) {
+function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, reviewCards = NO_CARDS, pinnedReviewKeys = NO_KEYS, onRunCommand, onEditMessage, editBlocked, prLinks, subagents, onShowSubagent, renderTurnEnd }: Props) {
   const spawned = useMemo(() => {
     const m = new Map<string, string>();
     for (const a of subagents ?? []) if (a.parentToolCallId && !m.has(a.parentToolCallId)) m.set(a.parentToolCallId, a.id);
@@ -425,6 +478,7 @@ function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, r
   /** The user just opened or closed something: the growth that follows is theirs, not the stream's. */
   const userGrew = useRef(false);
   const blocks = useMemo(() => toBlocks(items), [items]);
+  const ends = useMemo(() => (renderTurnEnd && !replaying ? turnEnds(blocks, busy) : null), [blocks, busy, replaying, !renderTurnEnd]);
   const [places, setPlaces] = useState(readReviewCardPlaces);
   const placement = useMemo(() => reviewCardPlacement(blocks, reviewCards, places), [blocks, reviewCards, places]);
   // A round first seen (pinned or already finished) takes its place after the newest item; later items go below it.
@@ -557,6 +611,7 @@ function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, r
           {blocks.map((b, i) => (
             <Fragment key={b.type === "tools" ? `t-${b.items[0]!.id}` : `b-${b.item.id}`}>
               {renderBlock(b)}
+              {ends?.has(i) && renderTurnEnd ? renderTurnEnd(ends.get(i)!) : null}
               {cardsAfter(i)}
             </Fragment>
           ))}

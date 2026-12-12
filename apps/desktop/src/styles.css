@@ -342,6 +342,19 @@ button { font: inherit; }
 /* The Keryx mark (the app icon; its rounded corners are already transparent). */
 .agent-mark, .session-empty-mark, .brand-mark { display: block; flex: none; width: 18px; height: 18px; object-fit: contain; user-select: none; }
 .turn-agent > .md { font-size: calc(13.5px * var(--text-scale)); line-height: 1.6; overflow-wrap: anywhere; }
+/* The row under a finished turn: copy, read aloud, and its tokens; quiet until the turn is hovered. */
+.turn-footer { display: grid; gap: 4px; margin-top: -2px; }
+.turn-footer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-2); min-height: 24px; color: var(--fg-subtle); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.turn-footer-row .icon-btn { color: var(--fg-subtle); }
+.turn-footer-row .icon-btn:hover, .turn-footer-row .icon-btn.is-active { color: var(--fg); }
+.turn-footer-meta { display: inline-flex; flex-wrap: wrap; gap: 2px var(--sp-2); margin-left: var(--sp-1); opacity: .75; transition: opacity .15s; }
+.turn-footer:hover .turn-footer-meta, .turn-footer:focus-within .turn-footer-meta { opacity: 1; }
+.turn-tokens { cursor: default; }
+.turn-recap { font-size: var(--fs-sm); color: var(--fg-muted); border-left: 2px solid var(--border); padding-left: var(--sp-2); }
+.turn-recap > summary { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: var(--fs-xs); color: var(--fg-subtle); list-style: none; }
+.turn-recap > summary::-webkit-details-marker { display: none; }
+.turn-recap > p { margin: 4px 0 0; line-height: 1.55; white-space: pre-wrap; }
+@media (prefers-reduced-motion: reduce) { .turn-footer-meta { transition: none; } }
 .md.is-streaming > :is(p, h1, h2, h3, h4):last-child::after,
 .md.is-streaming > :is(ul, ol):last-child > li:last-child::after {
   content: ""; display: inline-block; width: 7px; height: 1.05em; margin-left: 2px; vertical-align: text-bottom;
