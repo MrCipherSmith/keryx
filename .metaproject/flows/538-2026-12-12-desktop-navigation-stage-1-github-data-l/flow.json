@@ -11,7 +11,7 @@
   "title": "Desktop navigation stage 1: GitHub data layer (R12)",
   "status": "in-progress",
   "createdAt": "2026-12-12T08:12:27.270Z",
-  "updatedAt": "2026-12-12T08:57:40.531Z",
+  "updatedAt": "2026-12-12T09:21:20.835Z",
   "source": {
     "type": "description",
     "ref": null
@@ -126,6 +126,26 @@
       "acRefs": [],
       "evidenceRefs": [],
       "budget": {}
+    },
+    {
+      "id": "T7",
+      "title": "Fix round 1: review round 1 findings on PR #1492",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T09:21:20.835Z",
+            "outcome": "started",
+            "detail": "538-T7 fix round 1 (resume of 538-T2 worker)"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
     }
   ],
   "history": [
@@ -171,6 +191,16 @@
       "at": "2026-12-12T08:57:40.531Z",
       "event": "task-done",
       "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-12T09:21:20.600Z",
+      "event": "task-added",
+      "detail": "T7: Fix round 1: review round 1 findings on PR #1492"
+    },
+    {
+      "at": "2026-12-12T09:21:20.835Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 538-T7 fix round 1 (resume of 538-T2 worker)"
     }
   ],
   "acKinds": {

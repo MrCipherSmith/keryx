@@ -53,11 +53,23 @@ All platform calls the layer makes go through an injectable `deps` object (defau
 
 Navigation handlers from `ProjectWindow` through a ref: `open({kind:"pr"})` = today's PR-link path (`go("review")` + `setReviewFocus`, `App.tsx:997–998`); `open({kind:"issue"})` = go to Issues; `open({kind:"issue-origin"})` = `openIssueOrigin`; `openBoard("pulls"|"issues")` = `go("review"|"issues")`. Call sites are not moved (stage 2).
 
+### Amendments after review round 1 (2026-12-12)
+
+- **Issues hand-over API:** the plan's single `issues.board.attach` became `show` (first hand-over when a board is shown), `take` (params changed while shown) and `setDenied` (the shown board's refusal handler). See journal deviation (7).
+- **Reset key:** an account change is a change of `viewers.board` or `localGitHub`. Spec §7.3 names `accountRevision`, but it only orders reads: it bumps on every refresh, including window focus and Project Settings `onSaved`. Keying on it would reset pulls and issues on every focus and break AC7's read counts. A re-bind to the same login does not reset, as on base, where the board did not remount either. The issues store is keyed `[cwd, viewers.board, localGitHub]`, like pulls.
+- **D7 read:**
+  - It uses its own request, never `listGitHubAccounts`' shared in-flight one.
+  - It is read on the first account read that needs it, on `account.reload()` / `applySaved`, and when the project enters the `eligible && !configured` case, not on window focus while a value is held.
+  - A failed re-read keeps the previous value. Its error goes to an extra field, never to `account.error`, which today's Project Settings shows.
+  - A failed first read with no value held gives `account.state: error`, so both gates are closed with null reasons. This is our reading of §7.2 (it has no row for "could not tell") and is pending the owner's confirmation.
+- **Standalone-only `ReviewBoard` props:** inside a project window, `expectedViewer`, `load`, `watcherCommand` and `onWatcherPoll` are not read, because the window's layer owns them. They work only in the standalone board used by `ReviewBoard`'s own tests. This corrects the line above that says `onWatcherPoll` "keeps working in both modes". `onIndicatorChange` and `onIdentityChange` do work in both modes.
+- **Matrix cell "pulls loading × new lastSuccessAt":** a new `lastSuccessAt` aborts the load in flight and reads again, as base did through the `attempt` dependency. It does not wait for the current load.
+
 ## State × event matrix
 
 | state \ event | account change (`expectedViewer`, `localGitHub`, re-bind) | board mounts / unmounts | watcher read: new `lastSuccessAt` | watcher read fails | Mark N as read | issues shown again |
 |---|---|---|---|---|---|---|
-| pulls loading | drop the response (key), reset, read for the new account | mount: view attached before the first load; unmount: store keeps reading (stage 1: unmount only on account/enable change) | refresh after the current load | `access:` → access lost; other → status error only | — | — |
+| pulls loading | drop the response (key), reset, read for the new account | mount: view attached before the first load; unmount: store keeps reading (stage 1: unmount only on account/enable change) | abort the current load and read again | `access:` → access lost; other → status error only | — | — |
 | pulls loaded | reset snapshot, carried set, seed; read again (AC4) | view gets the loaded step on attach | refetch; indicator follows the new snapshot (AC3) | `access:` → snapshot cleared, indicator off (AC9); other → snapshot kept | indicator recomputed from receipts (AC5) | — |
 | pulls refresh failed (`unavailable:`) | reset | — | refetch | as above | recomputed | — |
 | issues loaded | params and snapshot cleared (AC4) | unmount keeps snapshot | — | — | — | snapshot kept, refetched (AC6) |

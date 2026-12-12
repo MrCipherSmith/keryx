@@ -25,4 +25,28 @@
 - behavior_changes `needs_operator` — "Reviews' fallback rules target" (SSH reading through this computer without a usable local account): decided by the dispatch constraint "the UI must not change" (no operator question needed): fix round restored today's behaviour — App keeps the last target reported while the layer reads PRs (`pulls.board.enabled`). The other three entries are not user-visible (fewer watcher re-reads on callback identity changes in the standalone board; `useIssueCollection` returns the reset state for the one render between a params change and its reset effect; the D7 `gh` list read).
 - Not verified by the worker: any `bun test` run (rule), the `setInterval` spy and `document.hidden` override under happy-dom, `vite build`, a built app, a real SSH host and `gh`. Tests were written after the code.
 - Orchestrator check: `bunx tsc --noEmit` exit 0 after the fix round.
+- Deviation (7), recorded after review round 1 (pr-contract PC-001): the plan's single `issues.board.attach` became `show`, `take` and `setDenied`; see plan.md "Amendments after review round 1".
+
+## Review round 1 (PR #1492 @ da55e2936)
+
+- First-green gate: this run was dispatched by the parent session, which set the completion outcome (A). The standard review was taken without an operator question.
+- `keryx review plan`: 12 reviewers (incl. pr-contract), 3 slices, 23 dispatches, under the threshold, so the plan was authorized without confirmation. Round cap: round 1 of 5.
+- Not run: tests-to-run (project rule: no local test runs; CI `Desktop check` runs `bun test src` on the PR head). Not run: mutation pass over the 75 mutants written to `research-evidence/mutants.json`, for the same rule. Both are reported in the completion report.
+- Wave 1: 0 blocker, 3 major, 18 minor, about 15 info.
+  - Majors: the D7 re-read failure silently closes the gates (logic F-001); the D7 read shares an in-flight list with Connect account (regression RR-001); the Issues filter save waits for the next read (frontend F-001).
+  - These went to fix round 1 (T7) together with every minor. The flow-record minors (pr-contract PC-001, logic F-003) and logic F-005 were fixed by the orchestrator in plan.md and journal.md.
+- Questions for the owner before stage 4, not blocking this stage:
+  - SSH rows of §7.2 ignore `eligible`; the reading is supported by spec :223, but row 1 is not marked local-only (pr-contract PC-002, logic F-006).
+  - `account.state: error` for an SSH project reading through this computer hides the group although `localGitHub` would work (logic F-007).
+  - For a local `!eligible && configured && !login` project, the row order says `no-repository` while the card rule (§7.2 :209) keeps today's `reviewDisconnected`, which is true (logic F-008).
+  - Stage 2 needs to decide whether a side-panel Issues list reads without an IssuesBoard; this needs layer-owned params and request (architecture F-002).
+  - D7 counts an active `gh` account whose `state` is `error`/`timeout` as connected, while the SSH helpers treat such an account as unusable (wave 2 logic F-202).
+  - On SSH, a failed re-read of the project account, host list, desktop list or repository discovery flips the gates. This is today's behaviour, moved verbatim, but §7.2 :228 says a failed re-read must not hide the group, and :223 says the SSH rows match today (wave 2 logic F-203).
+- Wave 2 so far:
+  - architecture: 2 minors (the this-computer read config is split between App and the layer; the standalone-only `ReviewBoard` props are undocumented, and plan.md has been corrected) and 1 info.
+  - logic: 1 minor (`watcher.request` without an observer drops failures) and 3 infos.
+  - The 2 security, highload and ui-ux infos are stage-2/4 notes, recorded in the shared hand-over note.
+  - The security info about an absolute home path in `resolved/T2.dispatch.json` was fixed by the orchestrator: the path is replaced with `<project-root>`.
 - 2026-12-12T08:57:40.531Z - task-done: T2: Implement per plan
+- 2026-12-12T09:21:20.600Z - task-added: T7: Fix round 1: review round 1 findings on PR #1492
+- 2026-12-12T09:21:20.835Z - task-attempt: T7: started (attempt 1) — 538-T7 fix round 1 (resume of 538-T2 worker)
