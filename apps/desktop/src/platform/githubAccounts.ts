@@ -96,6 +96,15 @@ export function listGitHubAccounts(): Promise<AccountList> {
   return pendingList;
 }
 
+/**
+ * The same list as `listGitHubAccounts`, read on its own: it never joins a read already in flight, and no later caller
+ * joins it. For a reader that runs unprompted (the GitHub layer's D7 check), so a list started before `gh auth login`
+ * cannot answer a refresh made after it.
+ */
+export function readGitHubAccounts(): Promise<AccountList> {
+  return requestAccounts({ action: "list" }, isAccountList);
+}
+
 export function listSshGitHubAccounts(identity: string, boundLogin: string | null): Promise<AccountList> {
   return requestAccounts({ action: "list", cwd: identity, boundLogin }, isAccountList, "Update Keryx on the SSH host to use GitHub accounts.");
 }
