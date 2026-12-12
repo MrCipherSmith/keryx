@@ -5433,6 +5433,10 @@ Inspect the same rule configuration and activity as Desktop with
 Pass `--request '{"kind":"status","number":42}'` to include that PR’s saved mode and
 recent activity. A card override can also be set with
 `--request '{"kind":"mode","number":42,"choice":{"mode":"manual"}}'`.
+`--request '{"kind":"follow","number":42,"follow":true}'` follows that PR's review
+(`"follow":false` stops): the watcher then keeps your existing Keryx review of the PR
+current with update rounds that do not publish
+([Keep your review of a PR current](./desktop-app.md#keep-your-review-of-a-pr-current)).
 Rule settings are local to the project, repository and verified GitHub account.
 
 Create and manage durable review packages. Managed reviews preserve target
