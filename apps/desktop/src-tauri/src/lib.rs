@@ -36,6 +36,7 @@ mod ssh;
 mod ssh_workspace;
 pub mod version;
 pub mod voice;
+mod voice_mirror;
 pub mod webkit;
 
 use tauri::menu::{Menu, MenuItem, Submenu};
@@ -239,6 +240,9 @@ pub fn run() {
             voice::voice_dictate_stop,
             voice::voice_speak,
             voice::voice_speak_stop,
+            voice::voice_install_status,
+            voice::voice_install,
+            voice::voice_install_cancel,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the Keryx app");

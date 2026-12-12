@@ -27,6 +27,8 @@ Install Python 3 on the remote SSH PATH and Keryx on the remote login shell’s 
 
 Voice runs through [Kesha Voice Kit](https://github.com/drakulavich/kesha-voice-kit), on this Mac, with nothing sent anywhere. Keryx does not bundle or download it: the two buttons appear in the composer only when `kesha` is on your login shell's PATH.
 
+The easiest way to set it up is **Settings → Integrations → Voice**: it shows what is installed and installs each missing part with one button. The commands below do the same from a terminal.
+
 ```bash
 bun add -g kesha-cli
 kesha install --tts en ru
