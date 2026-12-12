@@ -2,7 +2,10 @@
 // (`keryx app status --json`) at startup and every 6 hours; a newer
 // `desktop-v*` release, or a keryx that needs a newer app, shows this card.
 // "Update and relaunch" hands over to `keryx app update --wait-pid --relaunch`
-// and the app quits, so the CLI can swap the bundle.
+// and the app quits, so the CLI can swap the bundle. With a keryx that
+// signals readiness the app quits only once the download is verified (and,
+// for a folder that needs root, the password given); a failure before that
+// comes back here as the error line.
 
 import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useState } from "react";
@@ -40,7 +43,7 @@ export function bannerModel(check: UpdateCheck | null, dismissed: string | null)
   if (!check.available || !check.latest || check.latest === dismissed) return null;
   return {
     title: `Keryx ${check.latest} is available`,
-    body: `You have ${check.current}. The update downloads the release and relaunches the app.`,
+    body: `You have ${check.current}. The update downloads the release and relaunches the app; when the app's folder needs administrator rights, it asks for your password first.`,
     canUpdate: true,
     required: false,
   };

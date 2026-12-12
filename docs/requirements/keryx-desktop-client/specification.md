@@ -1151,6 +1151,7 @@ version checks and the flows parsers and argv builder.
 |---|---|
 | Settings | `settings.json` in the Tauri app config dir (`~/Library/Application Support/dev.keryx.desktop/`): `keryxSource` (`auto`, `bundled`, `path`, `custom`), `customPath`, `recentProjects`, `settingsVersion` (1 since D-15; a file without it holding `bundled` is read as `auto`) |
 | Update log | `app-update.log` in the app log dir: the output of the last `keryx app update` the banner started |
+| Update ready signal | `app-update.ready` in the app log dir: created by `keryx app update --ready-file` (updateProtocol 2) once only the swap is left; the app quits when it appears and clears it before the next update |
 | keryx stderr log | the Tauri app log dir (`~/Library/Logs/dev.keryx.desktop/`), one file per window process |
 | Sessions, flows | keryx's own stores; the app keeps no copy |
 

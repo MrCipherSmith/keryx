@@ -7,6 +7,11 @@
 // against the release's `SHA256SUMS` → unpacked next to the target → swapped
 // into place by rename, with the old app restored if the swap fails. A file
 // fetched here carries no quarantine attribute, so the ad-hoc signed app opens.
+// An install folder this user cannot write (`/Applications` for an account
+// outside the admin group) is refused with a sudo hint; with `--elevate` (and
+// for the app's own `--wait-pid` handover) the same request runs again through
+// `sudo`, its password asked in a macOS dialog, and this unprivileged process
+// reopens the app afterwards.
 //
 // build: development only — runs `scripts/desktop/build.sh` in a keryx checkout.
 // status: what is installed, what is released, and whether this keryx needs a
@@ -14,17 +19,18 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import packageJson from "../../package.json" with { type: "json" };
 import { MIN_DESKTOP_VERSION } from "../acp/profile";
+import { invocationArgv, resolveKeryxInvocation } from "../trigger/schedule";
 
 export const APP_USAGE = `Usage:
   keryx app status [--json] [--pre] [--dir <folder>]
-  keryx app install [--pre] [--dir <folder>] [--force] [--wait-pid <pid>] [--relaunch]
-  keryx app update  [--pre] [--dir <folder>] [--wait-pid <pid>] [--relaunch]
+  keryx app install [--pre] [--dir <folder>] [--force] [--wait-pid <pid>] [--relaunch] [--elevate] [--ready-file <path>]
+  keryx app update  [--pre] [--dir <folder>] [--wait-pid <pid>] [--relaunch] [--elevate] [--ready-file <path>]
   keryx app build
 
   status    Installed Keryx.app version, newest desktop release, and whether this keryx needs a newer app
@@ -32,17 +38,40 @@ export const APP_USAGE = `Usage:
   update    Same as install, but only when the release is newer than the installed app
   build     Build the app from this keryx repository checkout (scripts/desktop/build.sh), for development
 
-  --pre             Include pre-releases
-  --dir <folder>    Install folder instead of /Applications
-  --force           install: reinstall even when the same version is installed
-  --wait-pid <pid>  Wait for that process (the running app) to exit before replacing it
-  --relaunch        Open the app afterwards (also after a failed update, so the old app comes back)`;
+  --pre                Include pre-releases
+  --dir <folder>       Install folder instead of /Applications
+  --force              install: reinstall even when the same version is installed
+  --wait-pid <pid>     Wait for that process (the running app) to exit before replacing it; implies --elevate
+  --relaunch           Open the app afterwards (also after a failed update, so the old app comes back)
+  --elevate            When the install folder is not writable, ask for your password in a dialog and install through sudo
+  --ready-file <path>  Create <path> once the new app is downloaded, verified and unpacked, right before replacing the old one`;
 
 export const APP_NAME = "Keryx.app";
 export const DEFAULT_RELEASES_API = "https://api.github.com/repos/MrCipherSmith/keryx";
+/**
+ * `updateProtocol` in `keryx app status --json`, so the app knows which flags
+ * this keryx's `app update` takes: 1 is `--wait-pid`/`--relaunch` (D-15, and
+ * what a keryx without the field has); 2 adds `--elevate` and `--ready-file`.
+ */
+export const APP_UPDATE_PROTOCOL = 2;
 const TAG_PREFIX = "desktop-v";
 const MAX_ASSET_BYTES = 1024 * 1024 * 1024;
 const WAIT_PID_TIMEOUT_MS = 60_000;
+const APP_HELPERS_TIMEOUT_MS = 10_000;
+
+// sudo's SUDO_ASKPASS helper. sudo runs it as the calling user with the
+// prompt as its one argument and reads the password from its stdout; Cancel
+// exits non-zero and sudo gives up without running anything. The app starts
+// `keryx app update` with no terminal, so a dialog is the only way to ask.
+const ASKPASS_SCRIPT = `#!/bin/sh
+exec /usr/bin/osascript \\
+  -e 'on run argv' \\
+  -e 'activate' \\
+  -e 'set reply to display dialog (item 1 of argv) default answer "" with hidden answer with title "Keryx update" with icon caution buttons {"Cancel", "OK"} default button "OK" cancel button "Cancel"' \\
+  -e 'return text returned of reply' \\
+  -e 'end run' \\
+  "$1"
+`;
 
 export interface ReleaseAsset {
   readonly name: string;
@@ -66,14 +95,20 @@ export interface AppCommandDeps {
   readonly platform?: string;
   readonly keryxVersion?: string;
   readonly cwd?: string;
-  /** Is any process running from inside this app bundle? */
-  readonly isAppRunning?: (appPath: string) => boolean;
+  /** Is any process running from inside this app bundle, other than the `ignore` ones (this update's own)? */
+  readonly isAppRunning?: (appPath: string, ignore: ReadonlySet<number>) => boolean;
   readonly isPidAlive?: (pid: number) => boolean;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly openApp?: (appPath: string) => void;
   readonly runBuild?: (script: string, cwd: string) => Promise<number>;
   readonly untar?: (archive: string, into: string) => void;
   readonly waitPidTimeoutMs?: number;
+  /** Can this process create entries in the install folder? */
+  readonly canWrite?: (dir: string) => boolean;
+  readonly isRoot?: () => boolean;
+  /** Run `keryx app <args>` as root through sudo, the password asked with `prompt`; resolves to its exit code. */
+  readonly runElevated?: (args: readonly string[], prompt: string) => Promise<number>;
+  readonly parentPid?: (pid: number) => number | undefined;
 }
 
 interface Flags {
@@ -81,14 +116,28 @@ interface Flags {
   pre: boolean;
   force: boolean;
   relaunch: boolean;
+  elevate: boolean;
   dir?: string;
   waitPid?: number;
+  readyFile?: string;
+  /**
+   * Internal, set only on the sudo run `--elevate` starts: the unprivileged
+   * updater that started it. That run never asks for elevation again, and
+   * does not count the updater (or sudo between them) as the app running.
+   */
+  updaterPid?: number;
+}
+
+function pidArg(flag: string, raw: string | undefined): number {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) throw new AppCommandError(`${flag} needs a process id`);
+  return value;
 }
 
 class AppCommandError extends Error {}
 
 function parseFlags(args: readonly string[]): Flags {
-  const flags: Flags = { json: false, pre: false, force: false, relaunch: false };
+  const flags: Flags = { json: false, pre: false, force: false, relaunch: false, elevate: false };
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     switch (arg) {
@@ -96,6 +145,7 @@ function parseFlags(args: readonly string[]): Flags {
       case "--pre": flags.pre = true; break;
       case "--force": flags.force = true; break;
       case "--relaunch": flags.relaunch = true; break;
+      case "--elevate": flags.elevate = true; break;
       case "--dir": {
         const value = args[i + 1];
         if (!value) throw new AppCommandError("--dir needs a folder");
@@ -103,13 +153,21 @@ function parseFlags(args: readonly string[]): Flags {
         i += 1;
         break;
       }
-      case "--wait-pid": {
-        const value = Number(args[i + 1]);
-        if (!Number.isInteger(value) || value <= 0) throw new AppCommandError("--wait-pid needs a process id");
-        flags.waitPid = value;
+      case "--ready-file": {
+        const value = args[i + 1];
+        if (!value) throw new AppCommandError("--ready-file needs a path");
+        flags.readyFile = path.resolve(value);
         i += 1;
         break;
       }
+      case "--wait-pid":
+        flags.waitPid = pidArg(arg, args[i + 1]);
+        i += 1;
+        break;
+      case "--updater-pid":
+        flags.updaterPid = pidArg(arg, args[i + 1]);
+        i += 1;
+        break;
       default:
         throw new AppCommandError(`Unknown argument: ${arg}`);
     }
@@ -218,7 +276,7 @@ async function download(deps: AppCommandDeps, asset: ReleaseAsset, to: string): 
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-function defaultIsAppRunning(appPath: string): boolean {
+function defaultIsAppRunning(appPath: string, ignore: ReadonlySet<number>): boolean {
   // `pgrep -f` matches the full command line; every process of the app runs
   // from inside the bundle (the main binary and the keryx sidecar).
   // This keryx may itself be the bundled sidecar; it does not count.
@@ -226,7 +284,79 @@ function defaultIsAppRunning(appPath: string): boolean {
   if (result.status !== 0) return false;
   return result.stdout
     .split(/\s+/)
-    .some((pid) => pid !== "" && Number(pid) !== process.pid);
+    .some((pid) => pid !== "" && !ignore.has(Number(pid)));
+}
+
+function defaultParentPid(pid: number): number | undefined {
+  const result = spawnSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" });
+  const parent = Number(result.stdout?.trim());
+  return result.status === 0 && Number.isInteger(parent) && parent > 0 ? parent : undefined;
+}
+
+/**
+ * The processes that are this update, not the app: this one and, on the sudo
+ * run, the chain up to the unprivileged updater that started it — sudo and
+ * that updater name the bundle on their command lines when the keryx running
+ * is the app's own sidecar. Only a chain that reaches the updater counts.
+ */
+export function updatePids(
+  updaterPid: number | undefined,
+  parentOf: (pid: number) => number | undefined,
+  self: number = process.pid,
+  parent: number = process.ppid,
+): Set<number> {
+  const own = new Set([self]);
+  if (updaterPid === undefined) return own;
+  const chain: number[] = [];
+  let pid: number | undefined = parent;
+  for (let hops = 0; hops < 3 && pid !== undefined && pid > 1; hops += 1) {
+    chain.push(pid);
+    if (pid === updaterPid) return new Set([self, ...chain]);
+    pid = parentOf(pid);
+  }
+  return own;
+}
+
+/** Can this process create entries in `dir`, or in its nearest existing parent when `dir` does not exist yet? */
+function defaultCanWrite(dir: string): boolean {
+  let probe = path.resolve(dir);
+  while (!existsSync(probe)) {
+    const up = path.dirname(probe);
+    if (up === probe) return false;
+    probe = up;
+  }
+  try {
+    accessSync(probe, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function defaultIsRoot(): boolean {
+  return process.getuid?.() === 0;
+}
+
+async function defaultRunElevated(args: readonly string[], prompt: string): Promise<number> {
+  const work = await mkdtemp(path.join(tmpdir(), "keryx-askpass-"));
+  try {
+    const askpass = path.join(work, "askpass");
+    await writeFile(askpass, ASKPASS_SCRIPT, { mode: 0o700 });
+    // -A: the password comes from the dialog, not a terminal.
+    // -H: HOME is root's, so nothing keryx writes as root lands in the user's home.
+    // -p: sudo expands `%` escapes in the prompt, so a literal one is doubled.
+    const argv = ["-A", "-H", "-p", prompt.replaceAll("%", "%%"), "--", ...invocationArgv(resolveKeryxInvocation()), "app", ...args];
+    return await new Promise<number>((resolve, reject) => {
+      const child = spawn("/usr/bin/sudo", argv, {
+        stdio: ["ignore", "inherit", "inherit"],
+        env: { ...process.env, SUDO_ASKPASS: askpass },
+      });
+      child.on("error", reject);
+      child.on("exit", (code) => resolve(code ?? 1));
+    });
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
 }
 
 function defaultIsPidAlive(pid: number): boolean {
@@ -244,7 +374,10 @@ function defaultOpenApp(appPath: string): void {
 }
 
 function defaultUntar(archive: string, into: string): void {
-  const result = spawnSync("tar", ["-xzf", archive, "-C", into], { encoding: "utf8" });
+  // --no-same-owner: as root (a sudo install), tar would otherwise hand the
+  // files to the owner recorded in the archive — the release runner's uid,
+  // which on this Mac is some other account (or none).
+  const result = spawnSync("tar", ["--no-same-owner", "-xzf", archive, "-C", into], { encoding: "utf8" });
   if (result.status !== 0) throw new AppCommandError(`Unpacking failed: ${result.stderr.trim() || `tar exited ${result.status}`}`);
 }
 
@@ -258,12 +391,20 @@ async function defaultRunBuild(script: string, cwd: string): Promise<number> {
 
 async function waitForExit(deps: AppCommandDeps, pid: number): Promise<void> {
   const alive = deps.isPidAlive ?? defaultIsPidAlive;
+  if (!(await waitWhile(deps, () => alive(pid), WAIT_PID_TIMEOUT_MS))) {
+    throw new AppCommandError(`Process ${pid} did not exit; the app was not replaced.`);
+  }
+}
+
+/** Poll until `busy()` is false; false when the time ran out first. */
+async function waitWhile(deps: AppCommandDeps, busy: () => boolean, timeoutMs: number): Promise<boolean> {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const deadline = Date.now() + (deps.waitPidTimeoutMs ?? WAIT_PID_TIMEOUT_MS);
-  while (alive(pid)) {
-    if (Date.now() > deadline) throw new AppCommandError(`Process ${pid} did not exit; the app was not replaced.`);
+  const deadline = Date.now() + (deps.waitPidTimeoutMs ?? timeoutMs);
+  while (busy()) {
+    if (Date.now() > deadline) return false;
     await sleep(200);
   }
+  return true;
 }
 
 export interface AppStatus {
@@ -275,6 +416,8 @@ export interface AppStatus {
   readonly minDesktopVersion: string;
   /** The installed app is older than this keryx supports. */
   readonly appTooOld: boolean;
+  /** Which `app update` flags this keryx takes (`APP_UPDATE_PROTOCOL`). */
+  readonly updateProtocol: number;
   readonly error: string | null;
 }
 
@@ -298,6 +441,7 @@ export async function appStatus(deps: AppCommandDeps, flags: Pick<Flags, "pre" |
     keryxVersion: deps.keryxVersion ?? packageJson.version,
     minDesktopVersion: MIN_DESKTOP_VERSION,
     appTooOld: installedVersion !== null && compareVersions(installedVersion, MIN_DESKTOP_VERSION) < 0,
+    updateProtocol: APP_UPDATE_PROTOCOL,
     error,
   };
 }
@@ -316,6 +460,43 @@ export async function swapInto(staged: string, target: string): Promise<void> {
   if (hadOld) await rm(backup, { recursive: true, force: true });
 }
 
+/**
+ * The install folder is not writable by this user — `/Applications` for an
+ * account outside the admin group. Run the same request again through sudo,
+ * as such a user does in a terminal, with the password asked in a dialog
+ * because the app starts this without a terminal. The sudo run gets no
+ * `--relaunch`: this unprivileged process reopens the app, so the app runs as
+ * the user, not as root. `--wait-pid` implies `--elevate`: only the app
+ * passes it, and an app built before `--elevate` existed passes nothing else.
+ */
+async function installThroughSudo(deps: AppCommandDeps, flags: Flags, sub: "install" | "update", version: string, dir: string): Promise<void> {
+  if (flags.updaterPid !== undefined || (deps.isRoot ?? defaultIsRoot)()) {
+    throw new AppCommandError(`${dir} is not writable, even as root.`);
+  }
+  if (!flags.elevate && flags.waitPid === undefined) {
+    throw new AppCommandError(
+      `No write access to ${dir}. Run \`sudo keryx app ${sub}\`, or install into a folder you own with --dir (for example ~/Applications).`,
+    );
+  }
+  console.log(`No write access to ${dir}; asking for your password to install Keryx ${version} through sudo.`);
+  const args = [
+    sub,
+    "--dir", dir,
+    ...(flags.pre ? ["--pre"] : []),
+    ...(flags.force ? ["--force"] : []),
+    ...(flags.waitPid !== undefined ? ["--wait-pid", String(flags.waitPid)] : []),
+    ...(flags.readyFile ? ["--ready-file", flags.readyFile] : []),
+    "--updater-pid", String(process.pid),
+  ];
+  const prompt = `Keryx needs your password to install version ${version} into ${dir}.`;
+  const code = await (deps.runElevated ?? defaultRunElevated)(args, prompt);
+  if (code !== 0) {
+    throw new AppCommandError(
+      `The install through sudo did not finish (exit ${code}): the password was cancelled or refused, or the install itself failed (see the lines above).`,
+    );
+  }
+}
+
 async function installRelease(deps: AppCommandDeps, flags: Flags, onlyIfNewer: boolean): Promise<void> {
   const platform = deps.platform ?? process.platform;
   if (platform !== "darwin") throw new AppCommandError("The Keryx desktop app is macOS only.");
@@ -326,6 +507,10 @@ async function installRelease(deps: AppCommandDeps, flags: Flags, onlyIfNewer: b
   const installed = readBundleVersion(target);
   if (installed && compareVersions(release.version, installed) <= 0 && (onlyIfNewer || !flags.force)) {
     console.log(`Keryx.app ${installed} is up to date (newest release ${release.version}).`);
+    return;
+  }
+  if (!(deps.canWrite ?? defaultCanWrite)(dir)) {
+    await installThroughSudo(deps, flags, onlyIfNewer ? "update" : "install", release.version, dir);
     return;
   }
   const arch = deps.arch ?? process.arch;
@@ -362,8 +547,17 @@ async function installRelease(deps: AppCommandDeps, flags: Flags, onlyIfNewer: b
       throw new AppCommandError(`The archive holds version ${stagedVersion ?? "unknown"}, not ${release.version}.`);
     }
 
-    if (flags.waitPid !== undefined) await waitForExit(deps, flags.waitPid);
-    if ((deps.isAppRunning ?? defaultIsAppRunning)(target)) {
+    // Everything that can fail without touching the installed app is done; the
+    // app, which waits for this file, quits now so the bundle can be replaced.
+    if (flags.readyFile) await writeFile(flags.readyFile, `${release.version}\n`, { flag: "wx" });
+    const ignore = updatePids(flags.updaterPid, deps.parentPid ?? defaultParentPid);
+    const running = () => (deps.isAppRunning ?? defaultIsAppRunning)(target, ignore);
+    if (flags.waitPid !== undefined) {
+      await waitForExit(deps, flags.waitPid);
+      // The app's helpers (its keryx sidecar, `--panel-mcp`) follow it out a moment later.
+      await waitWhile(deps, running, APP_HELPERS_TIMEOUT_MS);
+    }
+    if (running()) {
       throw new AppCommandError("Keryx.app is running. Quit it first (or use the app's Update button).");
     }
     await swapInto(staged, target);
