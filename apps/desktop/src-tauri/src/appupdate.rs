@@ -7,6 +7,13 @@
 //! --wait-pid <this pid> --relaunch` detached, then quits the app so the CLI
 //! can swap the bundle and open the new one.
 //!
+//! A keryx whose status reports `updateProtocol` 2 or more also gets
+//! `--elevate --ready-file <file>`, and the app stays open until that file
+//! appears: the download, the checksum and, when the install folder needs
+//! root (`/Applications` for an account outside the admin group), the sudo
+//! password dialog all happen while the app is still up, and a failure there
+//! comes back to the banner instead of a silent relaunch of the old app.
+//!
 //! A keryx without `app status` (older than D-15) makes the check return
 //! `None`, and the app shows no banner. So does a dev build that does not run
 //! from a `Keryx.app` bundle: there is nothing for the CLI to replace.
@@ -26,7 +33,16 @@ use tauri::{AppHandle, Manager};
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(30);
 const STATUS_CAP: usize = 64 * 1024;
+const READY_POLL: Duration = Duration::from_millis(250);
+const FAILURE_CAP: usize = 600;
+const UPDATE_LOG: &str = "app-update.log";
+const READY_FILE: &str = "app-update.ready";
 pub const BUNDLE_NAME: &str = "Keryx.app";
+/// The `updateProtocol` from which `keryx app update` takes `--elevate` and `--ready-file`.
+pub const READY_PROTOCOL: u32 = 2;
+
+/// `updateProtocol` of the keryx the last status check ran.
+static UPDATE_PROTOCOL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// The part of `keryx app status --json` the banner reads.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
@@ -35,6 +51,9 @@ pub struct CliStatus {
     pub latest: Option<CliRelease>,
     pub keryx_version: String,
     pub min_desktop_version: String,
+    /// Which `app update` flags this keryx takes; absent before protocol 2.
+    #[serde(default)]
+    pub update_protocol: u32,
 }
 
 #[derive(Deserialize, Debug, Clone, PartialEq)]
@@ -101,8 +120,9 @@ pub fn status_args(dir: &Path) -> Vec<String> {
     vec!["app".into(), "status".into(), "--json".into(), "--dir".into(), dir.display().to_string()]
 }
 
-pub fn update_args(dir: &Path, pid: u32) -> Vec<String> {
-    vec![
+/// `ready` only for a keryx at `READY_PROTOCOL` or later; an older one refuses the extra flags.
+pub fn update_args(dir: &Path, pid: u32, ready: Option<&Path>) -> Vec<String> {
+    let mut args: Vec<String> = vec![
         "app".into(),
         "update".into(),
         "--dir".into(),
@@ -110,7 +130,51 @@ pub fn update_args(dir: &Path, pid: u32) -> Vec<String> {
         "--wait-pid".into(),
         pid.to_string(),
         "--relaunch".into(),
-    ]
+    ];
+    if let Some(ready) = ready {
+        args.push("--elevate".to_string());
+        args.push("--ready-file".to_string());
+        args.push(ready.display().to_string());
+    }
+    args
+}
+
+/// What the banner says when `keryx app update` ended before it was ready to
+/// replace the app: the last lines it wrote, else its exit status.
+pub fn failure_message(log: &str, status: &str) -> String {
+    let lines: Vec<&str> = log.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    let tail = lines[lines.len().saturating_sub(3)..].join(" ");
+    if tail.is_empty() {
+        return format!("`keryx app update` stopped ({status}) before it could replace the app.");
+    }
+    tail.chars().take(FAILURE_CAP).collect()
+}
+
+fn remove_stale(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Could not clear {}: {e}", path.display())),
+    }
+}
+
+/// Stay open while keryx downloads, verifies and (behind the password
+/// dialog, when the folder needs root) gets ready; `Ok` once it signals that
+/// only the swap is left, `Err` with its last words when it stops first.
+fn wait_until_ready(child: &mut std::process::Child, ready: &Path, log: &Path) -> Result<(), String> {
+    loop {
+        if ready.exists() {
+            return Ok(());
+        }
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            if ready.exists() {
+                return Ok(());
+            }
+            let text = std::fs::read_to_string(log).unwrap_or_default();
+            return Err(failure_message(&text, &status.to_string()));
+        }
+        std::thread::sleep(READY_POLL);
+    }
 }
 
 fn locate_keryx(app: &AppHandle, env: &HashMap<String, String>) -> Result<PathBuf, String> {
@@ -147,7 +211,11 @@ pub async fn app_update_check(app: AppHandle) -> Result<Option<UpdateCheck>, Str
         let env = app.state::<AppState>().environment().clone();
         let keryx = locate_keryx(&app, &env)?;
         let current = app.package_info().version.to_string();
-        Ok(run_status(&keryx, &dir, &env).map(|s| decide(&current, &s)))
+        let status = run_status(&keryx, &dir, &env);
+        if let Some(status) = &status {
+            UPDATE_PROTOCOL.store(status.update_protocol, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(status.map(|s| decide(&current, &s)))
     })
     .await
     .map_err(|e| format!("update check failed: {e}"))?;
@@ -169,10 +237,15 @@ pub async fn app_update_run(app: AppHandle) -> Result<(), String> {
         let keryx = locate_keryx(&handle, &env)?;
         let log_dir = handle.path().app_log_dir().map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&log_dir).map_err(|e| e.to_string())?;
-        let log = std::fs::File::create(log_dir.join("app-update.log")).map_err(|e| e.to_string())?;
+        let log_path = log_dir.join(UPDATE_LOG);
+        let log = std::fs::File::create(&log_path).map_err(|e| e.to_string())?;
         let log_err = log.try_clone().map_err(|e| e.to_string())?;
+        let ready = (UPDATE_PROTOCOL.load(Ordering::Relaxed) >= READY_PROTOCOL).then(|| log_dir.join(READY_FILE));
+        if let Some(ready) = &ready {
+            remove_stale(ready)?;
+        }
         let mut cmd = Command::new(&keryx);
-        cmd.args(update_args(&dir, std::process::id()))
+        cmd.args(update_args(&dir, std::process::id(), ready.as_deref()))
             .env_clear()
             .envs(&env)
             .stdin(Stdio::null())
@@ -184,8 +257,11 @@ pub async fn app_update_run(app: AppHandle) -> Result<(), String> {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
-        cmd.spawn().map_err(|e| format!("Could not start `keryx app update`: {e}"))?;
-        Ok(())
+        let mut child = cmd.spawn().map_err(|e| format!("Could not start `keryx app update`: {e}"))?;
+        match ready {
+            Some(ready) => wait_until_ready(&mut child, &ready, &log_path),
+            None => Ok(()),
+        }
     })
     .await
     .map_err(|e| format!("update failed: {e}"))
@@ -207,6 +283,7 @@ mod tests {
             latest: latest.map(|v| CliRelease { version: v.into(), url: Some(format!("https://example.test/{v}")) }),
             keryx_version: "0.5.0".into(),
             min_desktop_version: min.into(),
+            update_protocol: READY_PROTOCOL,
         }
     }
 
@@ -218,8 +295,11 @@ mod tests {
         let s = parse_status(raw).unwrap();
         assert_eq!(s.latest.unwrap().version, "0.2.0");
         assert_eq!(s.min_desktop_version, "0.1.0");
-        let offline = parse_status(r#"{"latest":null,"keryxVersion":"0.4.36","minDesktopVersion":"0.1.0"}"#).unwrap();
+        // A keryx from before --ready-file reports no protocol.
+        assert_eq!(s.update_protocol, 0);
+        let offline = parse_status(r#"{"latest":null,"keryxVersion":"0.4.36","minDesktopVersion":"0.1.0","updateProtocol":2}"#).unwrap();
         assert!(offline.latest.is_none());
+        assert_eq!(offline.update_protocol, READY_PROTOCOL);
         assert!(parse_status("Unknown command: app").is_none());
         assert!(parse_status("").is_none());
     }
@@ -258,9 +338,63 @@ mod tests {
         let dir = Path::new("/Users/me/My Apps");
         assert_eq!(status_args(dir), ["app", "status", "--json", "--dir", "/Users/me/My Apps"]);
         assert_eq!(
-            update_args(dir, 42),
+            update_args(dir, 42, None),
             ["app", "update", "--dir", "/Users/me/My Apps", "--wait-pid", "42", "--relaunch"]
         );
+        let ready = Path::new("/Users/me/Library/Logs/dev.keryx.desktop/app-update.ready");
+        assert_eq!(
+            update_args(dir, 42, Some(ready)),
+            [
+                "app",
+                "update",
+                "--dir",
+                "/Users/me/My Apps",
+                "--wait-pid",
+                "42",
+                "--relaunch",
+                "--elevate",
+                "--ready-file",
+                "/Users/me/Library/Logs/dev.keryx.desktop/app-update.ready"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failure_reads_the_last_log_lines_or_the_exit_status() {
+        let log = "No write access to /Applications; asking for your password to install Keryx 0.3.0 through sudo.\n\
+                   sudo: no password was provided\n\n\
+                   The install through sudo did not finish (exit 1).\n";
+        assert_eq!(
+            failure_message(log, "exit status: 1"),
+            "No write access to /Applications; asking for your password to install Keryx 0.3.0 through sudo. \
+             sudo: no password was provided The install through sudo did not finish (exit 1)."
+        );
+        assert_eq!(
+            failure_message(" \n", "exit status: 1"),
+            "`keryx app update` stopped (exit status: 1) before it could replace the app."
+        );
+        assert_eq!(failure_message(&"x".repeat(2000), "").chars().count(), FAILURE_CAP);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn waits_for_the_ready_file_or_reports_an_early_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let ready = dir.path().join(READY_FILE);
+        let log = dir.path().join(UPDATE_LOG);
+
+        let mut quits = Command::new("/bin/sh").args(["-c", "echo 'Keryx.app 0.3.0 is up to date.' >&2; exit 0"]).stderr(Stdio::from(std::fs::File::create(&log).unwrap())).spawn().unwrap();
+        assert_eq!(wait_until_ready(&mut quits, &ready, &log), Err("Keryx.app 0.3.0 is up to date.".to_string()));
+
+        let mut signals = Command::new("/bin/sh").args(["-c", "sleep 0.3; : > \"$0\"; sleep 5", ready.to_str().unwrap()]).spawn().unwrap();
+        assert_eq!(wait_until_ready(&mut signals, &ready, &log), Ok(()));
+        let _ = signals.kill();
+        let _ = signals.wait();
+
+        std::fs::write(&ready, "").unwrap();
+        remove_stale(&ready).unwrap();
+        assert!(!ready.exists());
+        remove_stale(&ready).unwrap();
     }
 
     #[cfg(unix)]
