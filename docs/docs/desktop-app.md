@@ -313,6 +313,12 @@ On a PR card, open **Automation**, select a mode and choose **Save mode**.
 
 The Automation tab of the PR panel shows why a rule is waiting, started or skipped. In the Review's panel in the **Reviews** tab, a scheduled attempt records the rule and revision alongside its report. Matching triggers can share an attempt with another rule or with a manual start. The rule or manual action that starts an attempt sets its time and token limits. Later matches keep those limits. Keryx uses the token usage reported by the provider to decide when to stop. The watcher reserves up to four scheduled workers per local Keryx data directory and rechecks eligible rules on its next poll when all four are occupied.
 
+### Keep your review of a PR current
+
+On the card of an open PR you review (not one you wrote), **Follow review** keeps your Keryx review of it up to date; the button then reads **Following review**. It runs through the **PR watcher**, so enable that first. On each poll, a followed PR whose base or head has moved past the review's latest round gets one update round of that review, once no attempt of the review is queued, running or being cancelled. Each range gets one attempt, and the watcher starts at most three update rounds per poll. Update rounds never publish: publish from the review as before.
+
+Follow keeps an existing review current; it does not start one, so a PR you have not reviewed with Keryx yet is left alone. Following a PR you have no subscription for subscribes it to every topic. Turning following off keeps the topics, and unsubscribing turns following off. When the round cannot start for a temporary reason (`unavailable`), the next poll tries again; any other refusal waits for the next head commit. Each attempt is recorded in the PR's activity.
+
 ## Install
 
 Requirements: macOS 12 or newer (the release is a universal build for Apple
