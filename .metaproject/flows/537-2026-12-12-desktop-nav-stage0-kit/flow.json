@@ -11,7 +11,7 @@
   "title": "Desktop navigation stage 0: Tabs component and Dialog wide/full kit variants",
   "status": "in-progress",
   "createdAt": "2026-12-12T08:08:19.943Z",
-  "updatedAt": "2026-12-12T19:36:49.937Z",
+  "updatedAt": "2026-12-12T19:58:26.615Z",
   "source": {
     "type": "description",
     "ref": null
@@ -154,6 +154,27 @@
       "evidenceRefs": [],
       "budget": {},
       "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Fix round 2: gallery Dialog tone stages and FULL selectors pinned against the DOM (review round 2 minors)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T19:56:00.615Z",
+            "outcome": "started",
+            "detail": "fix round 2 (same worker, continuation message)"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -229,6 +250,21 @@
       "at": "2026-12-12T19:36:49.937Z",
       "event": "task-done",
       "detail": "T7: Fix round 1: findings of the PR 1491 review (layout major, focus trap, reveal contract, tests, docs)"
+    },
+    {
+      "at": "2026-12-12T19:56:00.371Z",
+      "event": "task-added",
+      "detail": "T8: Fix round 2: gallery Dialog tone stages and FULL selectors pinned against the DOM (review round 2 minors)"
+    },
+    {
+      "at": "2026-12-12T19:56:00.615Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — fix round 2 (same worker, continuation message)"
+    },
+    {
+      "at": "2026-12-12T19:58:26.615Z",
+      "event": "task-done",
+      "detail": "T8: Fix round 2: gallery Dialog tone stages and FULL selectors pinned against the DOM (review round 2 minors)"
     }
   ],
   "acKinds": {
