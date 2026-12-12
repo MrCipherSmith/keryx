@@ -1040,13 +1040,16 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         sessionMarks={s.marks}
         onOpenReviewSession={openOriginReviewSession}
         runCommand={boardReviewRun}
-        requestIssues={localBrowsing ? issueRequest : undefined}
+        // issue-origin on SSH-through-this-computer reads the host account (§7.4), not the local browsing login.
+        requestIssues={localBrowsing && github.opened?.item.kind !== "issue-origin" ? issueRequest : undefined}
         onIssueWork={(action, ref, origin, flowDir) => issueWork.run({
           login: (origin && reviewViewer) || boardViewer || reviewViewer || "",
           action, ref, flowDir, origin,
         })}
-        issueLogin={(hostIssueOrigin ? reviewViewer : boardViewer) ?? reviewViewer ?? null}
-        viewOnly={localBrowsing}
+        issueLogin={(github.opened?.item.kind === "issue-origin" || hostIssueOrigin
+          ? reviewViewer
+          : boardViewer) ?? reviewViewer ?? null}
+        viewOnly={localBrowsing && github.opened?.item.kind !== "issue-origin"}
         ssh={sshGitHub}
         browsing={browsing}
         githubAccount={githubAccount}

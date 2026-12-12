@@ -219,8 +219,18 @@ try {
   await React.act(() => views[1]!.click());
   await click('.flow-card-main[title="SSH workspace flow"]');
   await clickNamed("Open source issue");
+  // Stage 2: issue-origin opens in the item modal with the host account (not the local browsing login).
+  const endOrigin = Date.now() + 1500;
+  while (!githubReads.some(read => read.surface === "issue origin" && read.login === "remote-reader") && Date.now() < endOrigin) {
+    await React.act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  }
   assert.ok(githubReads.some(read => read.surface === "issue origin" && read.login === "remote-reader"));
-  await clickNamed("Back to Issues");
+  assert.ok(host.querySelector('.overlay[data-size="wide"]'), "the item modal stays over Flows");
+  const closeModal = host.querySelector<HTMLButtonElement>('.overlay[data-size="wide"] button[aria-label="Close"]');
+  assert.ok(closeModal);
+  await React.act(() => closeModal.click());
+  // Account button is only in the title on Reviews / Pull requests / Issues, not on Flows.
+  await React.act(() => views[3]!.click());
   await clickNamed("GitHub · @mac-second on this computer");
   const location = host.querySelector<HTMLSelectElement>('[role="dialog"] select');
   assert.ok(location);
@@ -228,6 +238,7 @@ try {
   await clickNamed("Save GitHub connection", '[role="dialog"] button');
   await clickNamed("Close", '[role="dialog"] button');
   discoverable = true;
+  await React.act(() => views[4]!.click());
   await React.act(async () => { window.dispatchEvent(new Event("focus")); });
   assert.ok(githubReads.some(read => read.surface === "issues" && read.login === "remote-reader"));
   await clickNamed("GitHub · @remote-reader on qa-host");
