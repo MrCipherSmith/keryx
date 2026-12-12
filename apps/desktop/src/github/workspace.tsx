@@ -1,0 +1,182 @@
+import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import type { IssueRef } from "../../../../src/integrations/issues-contract";
+import type { IssueOriginRequest } from "../issues/IssueOriginDetail";
+import {
+  discoverSshGitHubRepositories, getProjectGitHubAccount, listGitHubAccounts, listSshGitHubAccounts, readGitHubAccounts,
+  type LocalGitHubRead, type ProjectGitHubAccount, type SshGitHubAccounts,
+} from "../platform/githubAccounts";
+import { projectRegister } from "../platform/projects";
+import { fetchReviewBoard, fetchReviewDetail, fetchReviewRepositories } from "../platform/review";
+import { subscribeSessionReview } from "../platform/reviewRuns";
+import { reviewWatcher, type ReviewWatcherSnapshot } from "../platform/reviewWatcher";
+import type { SshGitHubBrowsing } from "../project/GitHubSettings";
+import { useGitHubAccountState, type GitHubAccountDeps } from "./account";
+import { githubGates, type GitHubAccountState, type GitHubReason, type GitHubSource } from "./gates";
+import { useIssuesStore, type GitHubIssues } from "./issues";
+import { usePullRequestsLayer, type GitHubPulls, type GitHubWatcher, type ReviewTabIndicator } from "./pulls";
+
+export type { GitHubReason } from "./gates";
+export type { IssuesSnapshot } from "../issues/useIssueCollection";
+export type { ReviewTabIndicator } from "./pulls";
+/** The watcher state Desktop reads from the project host (`reviewWatcher` `status`). */
+export type WatcherStatus = ReviewWatcherSnapshot;
+
+export type GitHubItemRef =
+  | { kind: "pr"; repo: string; number: number }
+  | { kind: "issue"; ref: IssueRef }
+  | { kind: "issue-origin"; origin: IssueOriginRequest };
+
+/**
+ * The list an item was opened from, for ↑/↓ in the item modal. The spec names it without a shape; this is stage 1's,
+ * and `open` does not read it yet (the modal comes with stage 2).
+ */
+export interface GitHubListContext {
+  kind: "pulls" | "issues";
+  items: readonly GitHubItemRef[];
+}
+
+/** The project's GitHub account (spec §7.3 `account`), as `ProjectWindow` held it, with extras for today's callers. */
+export interface GitHubAccount {
+  state: GitHubAccountState;
+  project: ProjectGitHubAccount | null;
+  error: string;
+  ssh?: SshGitHubAccounts;
+  browsing?: SshGitHubBrowsing;
+  reload(): void;
+  /** Extra: Project Settings saved a binding (`onSaved`); it replaces the read in flight. */
+  applySaved(account: ProjectGitHubAccount): void;
+  /** Extra: an SSH project reads PRs and issues through this computer. */
+  localBrowsing: boolean;
+  /** Extra: this computer's login and repository when reading through it (`localGitHub`). */
+  localGitHub?: LocalGitHubRead;
+  /** Extra: this computer's login for an SSH project (the title's account button). */
+  desktopLogin?: string;
+  /** Extra: why the last D7 read of `gh`'s accounts failed ("" when it did not). Never shown as `error`. */
+  ghError: string;
+}
+
+/** Spec §7.3. Fields marked "Extra" in the nested types are beyond the spec, for today's screens. */
+export interface GitHubWorkspace {
+  connected: boolean;
+  reason: GitHubReason | null;
+  reviewConnected: boolean;
+  reviewReason: GitHubReason | null;
+  account: GitHubAccount;
+  viewers: { board: string | null; review: string | null };
+  source: GitHubSource;
+  /** Extra beyond §7.3: `pulls.board`, the Pull requests board's handle. */
+  pulls: GitHubPulls;
+  /** Extra beyond §7.3: `error`, `watching`, `polls`, `request` (see `GitHubWatcher`). */
+  watcher: GitHubWatcher;
+  pullsIndicator: ReviewTabIndicator | null;
+  /** Extra beyond §7.3: `issues.board`, the Issues board's handle. */
+  issues: GitHubIssues;
+  open(item: GitHubItemRef, list?: GitHubListContext): void;
+  openBoard(kind: "pulls" | "issues"): void;
+}
+
+/**
+ * The platform calls the layer makes itself; tests inject fakes (bun module mocks would outlive a test file). The issue
+ * reads are not here: the Issues board hands the layer the request it reads with (`IssueCollectionParams.request`).
+ */
+export interface GitHubWorkspaceDeps extends GitHubAccountDeps {
+  fetchReviewBoard: typeof fetchReviewBoard;
+  fetchReviewDetail: typeof fetchReviewDetail;
+  fetchReviewRepositories: typeof fetchReviewRepositories;
+  reviewWatcher: typeof reviewWatcher;
+  subscribeSessionReview: typeof subscribeSessionReview;
+}
+
+export const GITHUB_WORKSPACE_DEPS: GitHubWorkspaceDeps = {
+  projectRegister, getProjectGitHubAccount, listGitHubAccounts, readGitHubAccounts, listSshGitHubAccounts, discoverSshGitHubRepositories,
+  fetchReviewBoard, fetchReviewDetail, fetchReviewRepositories, reviewWatcher, subscribeSessionReview,
+};
+
+/** The window's navigation, for `open`, `openBoard` and Project Settings' link to this computer's accounts. */
+export interface GitHubNavigation {
+  openPullRequest(repo: string, number: number): void;
+  openIssue(ref: IssueRef): void;
+  openIssueOrigin(origin: IssueOriginRequest): void;
+  openBoard(kind: "pulls" | "issues"): void;
+  openLocalIntegrations(): void;
+}
+
+export interface GitHubWorkspaceOptions {
+  identity: string;
+  cwd: string;
+  host?: string | undefined;
+  /** Stable across renders: a new object reads everything again. */
+  deps?: GitHubWorkspaceDeps;
+  /** Read at call time, so the window can define its handlers after the layer. */
+  navigation?: RefObject<GitHubNavigation | null>;
+}
+
+export const GitHubWorkspaceContext = createContext<GitHubWorkspace | null>(null);
+
+export function useGitHubWorkspace(): GitHubWorkspace {
+  const workspace = useContext(GitHubWorkspaceContext);
+  if (!workspace) throw new Error("useGitHubWorkspace is called outside a GitHubWorkspaceProvider (a project window).");
+  return workspace;
+}
+
+/** The layer when inside a project window; the boards fall back to their own reads outside one (their tests). */
+export function useOptionalGitHubWorkspace(): GitHubWorkspace | null {
+  return useContext(GitHubWorkspaceContext);
+}
+
+/**
+ * The GitHub data layer of one project window (spec §7.3): the account state moved from `ProjectWindow`, the §7.2
+ * gates, the pull request snapshot with the watcher state read and the indicator, and the issue collection.
+ */
+export function useGitHubWorkspaceState({ identity, cwd, host, deps = GITHUB_WORKSPACE_DEPS, navigation }: GitHubWorkspaceOptions): GitHubWorkspace {
+  const routes = useRef(navigation);
+  routes.current = navigation;
+  const openLocalIntegrations = useCallback(() => routes.current?.current?.openLocalIntegrations(), []);
+  const account = useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegrations: openLocalIntegrations });
+  const { localGitHub, localBrowsing, project } = account;
+  const board = account.boardViewer ?? null;
+  const review = account.reviewViewer ?? null;
+  const viewers = useMemo(() => ({ board, review }), [board, review]);
+  const { connected, reason, reviewConnected, reviewReason } = githubGates({
+    state: account.state, source: account.source, project, ghActive: account.ghActive, reviewViewer: review, localGitHub: !!localGitHub,
+  });
+  // Where the Pull requests board is mounted today (App.tsx:1070–1082 at 925cff9fa), and so reads.
+  const pullsEnabled = localBrowsing ? !!localGitHub : host ? !!account.reviewViewer : !(project?.configured && !project.login);
+  // Reading through this computer: the list, the detail and the repositories all go through its account and repository.
+  const { fetchReviewBoard: readBoard, fetchReviewDetail: readDetail, fetchReviewRepositories: readRepositories } = deps;
+  const load = useCallback<typeof fetchReviewBoard>((cwd, state, repo, signal, viewer, period) =>
+    readBoard(cwd, state, repo, signal, viewer, period, localGitHub), [readBoard, localGitHub]);
+  const loadDetail = useCallback<typeof fetchReviewDetail>((cwd, repo, number, viewer) =>
+    readDetail(cwd, repo, number, viewer, localGitHub), [readDetail, localGitHub]);
+  const listRepositories = useCallback<typeof fetchReviewRepositories>(async cwd => localBrowsing
+    ? localGitHub ? [localGitHub.repository] : [] : readRepositories(cwd), [localBrowsing, localGitHub, readRepositories]);
+  const layer = usePullRequestsLayer({
+    cwd, expectedViewer: account.boardViewer, localGitHub, load, loadDetail, listRepositories, viewOnly: localBrowsing, enabled: pullsEnabled,
+    watcherCommand: deps.reviewWatcher, subscribeSessionReview: deps.subscribeSessionReview,
+  });
+  // Keyed like the pull request store: a change of account or of the repository read through this computer drops it.
+  const issues = useIssuesStore(JSON.stringify([cwd, board, localGitHub ?? null]));
+  const open = useCallback((item: GitHubItemRef) => {
+    const handlers = routes.current?.current;
+    if (!handlers) return;
+    if (item.kind === "pr") handlers.openPullRequest(item.repo, item.number);
+    else if (item.kind === "issue") handlers.openIssue(item.ref);
+    else handlers.openIssueOrigin(item.origin);
+  }, []);
+  const openBoard = useCallback((kind: "pulls" | "issues") => routes.current?.current?.openBoard(kind), []);
+
+  const { state, error, ssh, browsing, reload, applySaved, desktopLogin, ghError, source } = account;
+  const accountValue = useMemo<GitHubAccount>(() => ({
+    state, project, error, ssh, browsing, reload, applySaved, localBrowsing, localGitHub, desktopLogin, ghError,
+  }), [state, project, error, ssh, browsing, reload, applySaved, localBrowsing, localGitHub, desktopLogin, ghError]);
+  const { pulls, watcher, pullsIndicator } = layer;
+  return useMemo<GitHubWorkspace>(() => ({
+    connected, reason, reviewConnected, reviewReason, account: accountValue, viewers, source, pulls, watcher, pullsIndicator, issues, open, openBoard,
+  }), [connected, reason, reviewConnected, reviewReason, accountValue, viewers, source, pulls, watcher, pullsIndicator, issues, open, openBoard]);
+}
+
+/** Provides one window's layer to `children`. `ProjectWindow` calls the hook itself, as it reads the account too. */
+export function GitHubWorkspaceProvider({ children, ...options }: GitHubWorkspaceOptions & { children: ReactNode }) {
+  const workspace = useGitHubWorkspaceState(options);
+  return <GitHubWorkspaceContext.Provider value={workspace}>{children}</GitHubWorkspaceContext.Provider>;
+}
