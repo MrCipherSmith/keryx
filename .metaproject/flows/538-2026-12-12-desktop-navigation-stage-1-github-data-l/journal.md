@@ -66,3 +66,7 @@
 - Not done for round 1: the managed review tail (canonical findings and `keryx:findings` report, verifier wave C, premise wave D, `review ingest`, ledger dispositions for 55 obligations, readiness, the operator's `review_complete` card). Also not done: the mutation pass over 75 mutants (project rule: no local test runs), and 5 escalation dispatches that `ledger build` wants on slice-01 and slice-03, where its driver records do not match the dispatched payloads.
 - Round 2: `keryx review start --prior` refuses a delta round because round 1 has no completion evidence, so round 2 would be a full review: 22 dispatches.
 - `keryx review budget --spent 7` printed STOP: an estimated 7 USD spent against the 3 USD ceiling. Per flow-orchestrator Phase 3 step 5, no further fan-out was dispatched. The operator was asked (through the parent session) to raise the ceiling or to end the review.
+- 2026-12-12, the owner's decision, relayed by the parent session: «Без 2-го круга, проверю сам». The formal review ends after round 1; no round 2 runs and the ceiling is not raised. The parent session re-checks the three major fixes itself instead of a review round 2:
+  - logic F-001 and regression RR-001: 72d7f191f, account.ts and githubAccounts.ts;
+  - frontend F-001: 72d7f191f, IssuesBoard.tsx.
+- The merge waits for the parent session's "merge", which it sends once it has confirmed the fixes and CI is green on 216ddc19e or a later head.
