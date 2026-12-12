@@ -9,17 +9,58 @@
   "id": "538",
   "slug": "desktop-navigation-stage-1-github-data-l",
   "title": "Desktop navigation stage 1: GitHub data layer (R12)",
-  "status": "in-progress",
+  "status": "implemented",
   "createdAt": "2026-12-12T08:12:27.270Z",
-  "updatedAt": "2026-12-12T09:40:23.170Z",
+  "updatedAt": "2026-12-12T19:21:22.068Z",
   "source": {
     "type": "description",
     "ref": null
   },
   "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba",
-  "acConfirmed": {},
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-12T19:21:19.839Z",
+      "note": "evidence: CI run 49013753008 (Lint and typecheck; Issues board and Desktop Metaproject acceptance legs, bun run build in apps/desktop) passed on PR head 95c984f74; type-level contract check in src/github/workspace.test.ts"
+    },
+    "AC2": {
+      "at": "2026-12-12T19:21:20.098Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx"
+    },
+    "AC3": {
+      "at": "2026-12-12T19:21:20.363Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx"
+    },
+    "AC4": {
+      "at": "2026-12-12T19:21:20.607Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx"
+    },
+    "AC5": {
+      "at": "2026-12-12T19:21:20.849Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx"
+    },
+    "AC9": {
+      "at": "2026-12-12T19:21:21.082Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx"
+    },
+    "AC6": {
+      "at": "2026-12-12T19:21:21.321Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; src/review, src/issues, src/github suites incl. workspace.boards.dom.test.tsx (boards inside the provider)"
+    },
+    "AC7": {
+      "at": "2026-12-12T19:21:21.570Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; whole-app fixtures (app-navigation, ssh-project, window-title, app-work-row, app-fix-findings) unchanged and passing"
+    },
+    "AC8": {
+      "at": "2026-12-12T19:21:21.824Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; ssh-project fixture (src/shell/ProjectNavigation.dom.test.tsx) and SSH layer tests"
+    },
+    "AC10": {
+      "at": "2026-12-12T19:21:22.068Z",
+      "note": "judged: PR #1492 body lists Spec AC prepared (AC14, AC15, AC20 -> stages 4, 2, 4) and Not verified (built app, real SSH host, real gh); evidence: PR #1492 description"
+    }
+  },
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1492"
   },
   "baseBranch": "fix-/keryx-desktop-architecture-ux-91cce8",
   "owner": {
@@ -89,7 +130,7 @@
       "title": "Self-review and prepare draft PR",
       "kind": "review",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -97,13 +138,14 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T5",
       "title": "CI green on the PR head: Desktop check (bun test src) and CI (bun run build)",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -111,13 +153,14 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T6",
       "title": "Before merge: update from the feature branch (stage 0 lane) and resolve conflicts",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -125,7 +168,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T7",
@@ -243,6 +287,76 @@
       "at": "2026-12-12T09:40:23.170Z",
       "event": "task-done",
       "detail": "T8: Fix round 1b: review round 1 wave-2 findings"
+    },
+    {
+      "at": "2026-12-12T19:21:03.531Z",
+      "event": "task-done",
+      "detail": "T5: CI green on the PR head: Desktop check (bun test src) and CI (bun run build)"
+    },
+    {
+      "at": "2026-12-12T19:21:03.764Z",
+      "event": "task-done",
+      "detail": "T6: Before merge: update from the feature branch (stage 0 lane) and resolve conflicts"
+    },
+    {
+      "at": "2026-12-12T19:21:03.992Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-12T19:21:07.179Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1492 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-12T19:21:19.839Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: evidence: CI run 49013753008 (Lint and typecheck; Issues board and Desktop Metaproject acceptance legs, bun run build in apps/desktop) passed on PR head 95c984f74; type-level contract check in src/github/workspace.test.ts (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:20.098Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:20.363Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:20.607Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:20.849Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:21.082Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:21.321Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; src/review, src/issues, src/github suites incl. workspace.boards.dom.test.tsx (boards inside the provider) (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:21.570Z",
+      "event": "ac-confirmed",
+      "detail": "AC7: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; whole-app fixtures (app-navigation, ssh-project, window-title, app-work-row, app-fix-findings) unchanged and passing (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:21.824Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; ssh-project fixture (src/shell/ProjectNavigation.dom.test.tsx) and SSH layer tests (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:22.068Z",
+      "event": "ac-confirmed",
+      "detail": "AC10: judged: PR #1492 body lists Spec AC prepared (AC14, AC15, AC20 -> stages 4, 2, 4) and Not verified (built app, real SSH host, real gh); evidence: PR #1492 description (signed: flow-orchestrator (agent session) [stated])"
     }
   ],
   "acKinds": {
@@ -285,5 +399,117 @@
     "AC10": {
       "kind": "judged"
     }
-  }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-12T19:21:19.839Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:20.098Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:20.363Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:20.607Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:20.849Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:21.082Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:21.321Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:21.570Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC7",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:21.824Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:22.068Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC10",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    }
+  ]
 }

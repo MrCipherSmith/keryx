@@ -70,3 +70,28 @@
   - logic F-001 and regression RR-001: 72d7f191f, account.ts and githubAccounts.ts;
   - frontend F-001: 72d7f191f, IssuesBoard.tsx.
 - The merge waits for the parent session's "merge", which it sends once it has confirmed the fixes and CI is green on 216ddc19e or a later head.
+- 2026-12-12: the user approved the merge in this session («End review, merge»). The parent session re-checked the three majors in 72d7f191f, found that they hold, and sent "merge" on one condition: every check on the PR head must have finished green, and a failing check is fixed and reported instead of merged.
+- Left open for stage 4 at the parent session's request: a failed D7 first read gives `account.state = "error"` with no reasons. It stays in the owner questions.
+
+## Merge and completion (2026-12-12)
+
+- CI on 95c984f74: 29 pass, 1 skipping (Pages deploy), 0 failing. The parent session re-ran `opentui native (darwin-x64)` once after a runner network error in "Set up Bun"; it passed.
+- PR #1492 merged into `fix-/keryx-desktop-architecture-ux-91cce8` at 2026-12-12T19:20:56Z, merge commit 5cf46fd60b26e64926ae2b37d49a12f4a7ab91d3. `keryx flow implemented 538 --pr …` recorded; AC1–AC10 confirmed with the CI evidence of runs 49013752931 and 49013753008 (signed as the agent session, stated).
+- `keryx flow check-complete 538` refuses two gates, so the flow stays `implemented`, not `done`:
+  - review: no ingested managed round. The owner ended the review after round 1, before the ingest/ledger tail ran.
+  - health: no `keryx health run` report. It was not run, because it can run test suites locally, which the project rule forbids.
+- Closing the flow needs the operator: either an explicit `flow complete --accept-gate review --reason …` with fresh operator words for that exception, plus a health report, or a managed review ingest.
+- 2026-12-12T19:21:03.531Z - task-done: T5: CI green on the PR head: Desktop check (bun test src) and CI (bun run build)
+- 2026-12-12T19:21:03.764Z - task-done: T6: Before merge: update from the feature branch (stage 0 lane) and resolve conflicts
+- 2026-12-12T19:21:03.992Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-12T19:21:07.179Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1492 (warning: PR is not a draft)
+- 2026-12-12T19:21:19.839Z - ac-confirmed: AC1: evidence: CI run 49013753008 (Lint and typecheck; Issues board and Desktop Metaproject acceptance legs, bun run build in apps/desktop) passed on PR head 95c984f74; type-level contract check in src/github/workspace.test.ts (signed: flow-orchestrator (agent session) [stated])
+- 2026-12-12T19:21:20.098Z - ac-confirmed: AC2: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx (signed: flow-orchestrator (agent session) [stated])
+- 2026-12-12T19:21:20.363Z - ac-confirmed: AC3: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx (signed: flow-orchestrator (agent session) [stated])
+- 2026-12-12T19:21:20.607Z - ac-confirmed: AC4: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx (signed: flow-orchestrator (agent session) [stated])
+- 2026-12-12T19:21:20.849Z - ac-confirmed: AC5: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx (signed: flow-orchestrator (agent session) [stated])
+- 2026-12-12T19:21:21.082Z - ac-confirmed: AC9: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx (signed: flow-orchestrator (agent session) [stated])
+- 2026-12-12T19:21:21.321Z - ac-confirmed: AC6: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; src/review, src/issues, src/github suites incl. workspace.boards.dom.test.tsx (boards inside the provider) (signed: flow-orchestrator (agent session) [stated])
+- 2026-12-12T19:21:21.570Z - ac-confirmed: AC7: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; whole-app fixtures (app-navigation, ssh-project, window-title, app-work-row, app-fix-findings) unchanged and passing (signed: flow-orchestrator (agent session) [stated])
+- 2026-12-12T19:21:21.824Z - ac-confirmed: AC8: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; ssh-project fixture (src/shell/ProjectNavigation.dom.test.tsx) and SSH layer tests (signed: flow-orchestrator (agent session) [stated])
+- 2026-12-12T19:21:22.068Z - ac-confirmed: AC10: judged: PR #1492 body lists Spec AC prepared (AC14, AC15, AC20 -> stages 4, 2, 4) and Not verified (built app, real SSH host, real gh); evidence: PR #1492 description (signed: flow-orchestrator (agent session) [stated])
