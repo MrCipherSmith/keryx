@@ -58,3 +58,11 @@
 - 2026-12-12T09:35:27.948Z - task-done: T7: Fix round 1: review round 1 findings on PR #1492
 - 2026-12-12T09:35:28.209Z - task-attempt: T8: started (attempt 1) — 538-T8 (resume of the T2 worker)
 - 2026-12-12T09:40:23.170Z - task-done: T8: Fix round 1b: review round 1 wave-2 findings
+
+## Review round 1 closed; round 2 held on the spend ceiling (2026-12-12)
+
+- Round 1 coverage: 25 dispatches over all 3 slices, 0 blocker, 3 major, about 25 minor (wave 1 and wave 2). Every major and minor was fixed in 72d7f191f (fix round 1) and 4302432d8 (fix round 1b). CI `desktop check` and `Lint and typecheck` passed on da55e2936 and on f598f4ae8; 216ddc19e (the batch 1b head) is pending.
+- Infos are recorded in this journal and in the shared stage-2/4 hand-over note, as owner questions or later-stage notes.
+- Not done for round 1: the managed review tail (canonical findings and `keryx:findings` report, verifier wave C, premise wave D, `review ingest`, ledger dispositions for 55 obligations, readiness, the operator's `review_complete` card). Also not done: the mutation pass over 75 mutants (project rule: no local test runs), and 5 escalation dispatches that `ledger build` wants on slice-01 and slice-03, where its driver records do not match the dispatched payloads.
+- Round 2: `keryx review start --prior` refuses a delta round because round 1 has no completion evidence, so round 2 would be a full review: 22 dispatches.
+- `keryx review budget --spent 7` printed STOP: an estimated 7 USD spent against the 3 USD ceiling. Per flow-orchestrator Phase 3 step 5, no further fan-out was dispatched. The operator was asked (through the parent session) to raise the ceiling or to end the review.
