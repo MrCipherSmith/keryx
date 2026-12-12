@@ -7,7 +7,7 @@
 // focus and choose in one step, so the panel never lags behind the focused tab. The row never wraps; it
 // scrolls sideways and keeps the chosen tab in view by moving its own scrollLeft, never an ancestor's.
 
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type DependencyList, type EffectCallback, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Icon, type IconName } from "./Icon";
 import { Badge } from "./Status";
 
@@ -49,8 +49,13 @@ export function tabPanelProps(idBase: string, id: string): { id: string; role: "
   return { id: `${idBase}-panel-${id}`, role: "tabpanel", "aria-labelledby": `${idBase}-tab-${id}` };
 }
 
-// The gallery renders on the server, where a layout effect only prints a warning.
-const useIsomorphicLayoutEffect = typeof document === "undefined" ? useEffect : useLayoutEffect;
+// The gallery renders on the server, where a layout effect only prints a warning. The choice is made on every call,
+// not once when the module loads: a process that loads this module with a document and renders it later without one
+// (a test run) must still get the plain effect. It is constant within one environment, so the order of hooks is stable.
+function useIsomorphicLayoutEffect(effect: EffectCallback, deps: DependencyList): void {
+  const useChosenEffect = typeof document === "undefined" ? useEffect : useLayoutEffect;
+  useChosenEffect(effect, deps);
+}
 
 /**
  * Scrolls the row, and only the row, by as much as it takes to show the chosen tab; a tab already in view moves nothing.
