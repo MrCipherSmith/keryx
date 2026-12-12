@@ -37,6 +37,10 @@ terminal one by one, or asks the agent to.
 - The menu also gets the frequent single commands: **Graph build** and **Sync**
   in the Project group, and a new **Check** group with **Status**, **Doctor** and
   **Standard doctor**.
+- Added at the first-green gate (operator, 2026-12-12): the shell's `/setup` Run
+  (`src/tui/setup-run.ts`) uses the same `diagnostic` flag, so a Repair run in
+  keryx shell no longer stops at `keryx standard doctor` when doctor finds
+  something (AC13).
 
 ## Outcome criteria
 

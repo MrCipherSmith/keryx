@@ -15,6 +15,10 @@ only via `keryx flow task done <id> <taskId>`.
 | T8 | verify | CI green on the PR (Desktop Check, CI) | T6 |
 | T9 | review | `review-orchestrator` rounds on the PR until clean | T8 |
 | T10 | verify | Operator check in Keryx Desktop (AC12) | T6 |
+| T11 | test | Red tests for the shell `/setup` Run diagnostic handling (`src/tui/setup-run.test.ts`) | — |
+| T12 | implement | `runSetupSteps` reads `diagnostic`; setup-guide header comment | T11 |
+
+T8 now depends on T6 and T12.
 
 ## T5 — red tests (tests-creator)
 

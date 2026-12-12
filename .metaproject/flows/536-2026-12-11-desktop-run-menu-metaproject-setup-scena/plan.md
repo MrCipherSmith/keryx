@@ -65,6 +65,21 @@ Status: ready for freeze (2026-12-11)
   would always end at step 1.
 - **A `/setup`-style dialog.** The operator chose menu entries (2026-12-11).
 
+6. **Shell `/setup` Run (AC13, added at the first-green gate on 2026-12-12).**
+   `runSetupSteps` in `src/tui/setup-run.ts` treats a step with
+   `diagnostic: true` that exits non-zero (job `failed`) the way it treats a
+   failed optional step: it prints `✗ <cli> (…)` and the run goes on. The
+   finished line adds `diagnostics that reported findings: <cli, …>`. Three
+   cases are unchanged:
+   - a diagnostic step that cannot start still stops the run;
+   - a killed diagnostic step still cancels it;
+   - every non-diagnostic required step still stops it.
+
+   New tests go in a new file, `src/tui/setup-run.test.ts`, so that
+   `src/tui/setup-modal.test.ts` stays unedited (AC9). The stale header comment
+   of `src/commands/setup-guide.ts` ("never runs a command", "hands the prompt to
+   an external agent") is corrected in the same task.
+
 ## Steps
 
 1. Red tests (T5): `setupRun.test.ts` covers steps, argv, script text and a run of

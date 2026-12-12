@@ -77,3 +77,32 @@
 - 2026-12-11T22:56:15.651Z - task-done: T6: Implement: setup-scenarios.ts split with diagnostic flag; desktop setupRun.ts; runner argv path; menu Setup/Project/Check sections; desktop-check paths; docs section
 - 2026-12-11T22:56:15.886Z - task-attempt: T7: started (attempt 1) — orchestrator re-runs the desktop type-check
 - 2026-12-11T22:56:38.341Z - task-done: T7: Quick check: bunx tsc --noEmit in apps/desktop
+- 2026-12-12T07:11:15.949Z - ac-updated: AC13: "(new)" -> "In keryx shell, `/setup` Run treats a diagnostic step that exits non-zero like a failed optional step: when Repair's `keryx standard doctor`, `keryx status` or `keryx modules status` exits non-zero, the transcript prints `✗ <step> (exit c…)` and the run goes on to the next step, and the finished line names the diagnostics that reported findings. A diagnostic step that cannot start, or whose job is killed, still stops or cancels the run as before. [verify: exec `bun test src/tui/setup-run.test.ts` · sensitive: failure-scenario]" (operator chose to include the TUI /setup Run diagnostic handling in flow 536 at the first-green gate (question tool, 2026-12-12: «Да, в этот flow»))
+- 2026-12-12T07:11:16.179Z - task-added: T11: Red tests: TUI /setup Run continues past a failing diagnostic step and names it in the finished line (src/tui/setup-run.test.ts)
+- 2026-12-12T07:11:16.414Z - task-added: T12: Implement: TUI runSetupSteps honours SetupStep.diagnostic; fix the stale setup-guide header comment
+- 2026-12-12T07:11:16.654Z - task-depends-set: T8: dependsOn T6, T12 (was T6) — CI on the PR must cover the TUI change added at the first-green gate
+- 2026-12-12T07:11:31.170Z - task-attempt: T11: started (attempt 1) — 536-T11
+
+### First-green gate and completion choice (2026-12-12)
+
+- Phase 3 steps 1–3 (focused tests, `code-verifier`, `keryx health run`) did not run locally. `code-verifier` and the test steps would run tests, which the operator rule forbids (memory `ci-over-local-tests`). CI on the PR stands in for them (T8).
+- Operator answers (question tool):
+  - completion: «PR, CI, ревью, merge — после ок (Recommended)»: push, open the PR against main, read CI and run review rounds until clean, then merge only after a separate operator ok;
+  - harden first: «Да, в этот flow»: the shell `/setup` Run honours `diagnostic` (AC13, tasks T11 and T12).
+
+### T11 and T12 results
+
+- T11 (DONE): `src/tui/setup-run.test.ts`, 6 tests prefixed `flow 536 AC13:`. By reading the code, tests 1 and 2 are red and 3–6 green against the old runner. The result validates and every must_read entry is cited.
+- T12 (DONE_WITH_CONCERNS):
+  - `runSetupSteps` reports a diagnostic step whose job ended `failed` like a failed optional step, and the finished line adds `diagnostics that reported findings: …`. A start failure, a lost job or a killed job follows the old rules.
+  - The `setup-guide.ts` header comment is corrected; the file is otherwise identical.
+  - Root tsc passes. `bun run src/cli.ts setup`, including `init`, `refresh`, `repair` and `--help`, is byte-identical.
+  - No tests were run (operator rule).
+- T12 result validation, under `warn`: extra top-level keys (`questions`, `errors`, `metrics`, `timestamp_utc`, `routing_audit`) are rejected. Accepted and journaled.
+- Follow-ups noticed and not done:
+  - `renderSetupUsage()` (`keryx setup -h`) still says the modal's `r` runs the prompt through an external agent. Fixing it changes `keryx setup` output, which AC9 pins.
+  - `src/commands/setup.ts` lines 3–4 say the scenarios live in `./setup-guide`; they now live in `setup-scenarios.ts`.
+  - No step today is both optional and diagnostic. If one is added and fails to start, it follows the optional rule.
+- 2026-12-12T07:16:01.258Z - task-done: T11: Red tests: TUI /setup Run continues past a failing diagnostic step and names it in the finished line (src/tui/setup-run.test.ts)
+- 2026-12-12T07:16:01.490Z - task-attempt: T12: started (attempt 1) — 536-T12
+- 2026-12-12T07:21:41.819Z - task-done: T12: Implement: TUI runSetupSteps honours SetupStep.diagnostic; fix the stale setup-guide header comment

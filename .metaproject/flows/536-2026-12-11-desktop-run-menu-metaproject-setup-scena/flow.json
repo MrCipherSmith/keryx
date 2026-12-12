@@ -11,12 +11,12 @@
   "title": "Desktop Run menu: Metaproject setup scenarios (Init, Refresh, Repair) and frequent setup commands",
   "status": "in-progress",
   "createdAt": "2026-12-11T21:03:58.259Z",
-  "updatedAt": "2026-12-11T22:56:38.341Z",
+  "updatedAt": "2026-12-12T07:21:41.819Z",
   "source": {
     "type": "description",
     "ref": null
   },
-  "acChecksum": "sha256:fa6d9e160a341654d044cbad87926cea4ffcb3b6ebcb34aeb5ce6b32b00ec981",
+  "acChecksum": "sha256:4c4eb47819ba0c7de85b9e79059f18ea573418daeb5999400da9015d8527b563",
   "acConfirmed": {},
   "pr": {
     "url": null
@@ -187,7 +187,8 @@
       "kind": "verify",
       "status": "todo",
       "dependsOn": [
-        "T6"
+        "T6",
+        "T12"
       ],
       "attempts": {
         "count": 0,
@@ -228,6 +229,55 @@
       "acRefs": [],
       "evidenceRefs": [],
       "budget": {}
+    },
+    {
+      "id": "T11",
+      "title": "Red tests: TUI /setup Run continues past a failing diagnostic step and names it in the finished line (src/tui/setup-run.test.ts)",
+      "kind": "test",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T07:11:31.170Z",
+            "outcome": "started",
+            "detail": "536-T11"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC13"
+      ],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T12",
+      "title": "Implement: TUI runSetupSteps honours SetupStep.diagnostic; fix the stale setup-guide header comment",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T11"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T07:16:01.490Z",
+            "outcome": "started",
+            "detail": "536-T12"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC9",
+        "AC13"
+      ],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -328,6 +378,46 @@
       "at": "2026-12-11T22:56:38.341Z",
       "event": "task-done",
       "detail": "T7: Quick check: bunx tsc --noEmit in apps/desktop"
+    },
+    {
+      "at": "2026-12-12T07:11:15.949Z",
+      "event": "ac-updated",
+      "detail": "AC13: \"(new)\" -> \"In keryx shell, `/setup` Run treats a diagnostic step that exits non-zero like a failed optional step: when Repair's `keryx standard doctor`, `keryx status` or `keryx modules status` exits non-zero, the transcript prints `✗ <step> (exit c…)` and the run goes on to the next step, and the finished line names the diagnostics that reported findings. A diagnostic step that cannot start, or whose job is killed, still stops or cancels the run as before. [verify: exec `bun test src/tui/setup-run.test.ts` · sensitive: failure-scenario]\" (operator chose to include the TUI /setup Run diagnostic handling in flow 536 at the first-green gate (question tool, 2026-12-12: «Да, в этот flow»))"
+    },
+    {
+      "at": "2026-12-12T07:11:16.179Z",
+      "event": "task-added",
+      "detail": "T11: Red tests: TUI /setup Run continues past a failing diagnostic step and names it in the finished line (src/tui/setup-run.test.ts)"
+    },
+    {
+      "at": "2026-12-12T07:11:16.414Z",
+      "event": "task-added",
+      "detail": "T12: Implement: TUI runSetupSteps honours SetupStep.diagnostic; fix the stale setup-guide header comment"
+    },
+    {
+      "at": "2026-12-12T07:11:16.654Z",
+      "event": "task-depends-set",
+      "detail": "T8: dependsOn T6, T12 (was T6) — CI on the PR must cover the TUI change added at the first-green gate"
+    },
+    {
+      "at": "2026-12-12T07:11:31.170Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — 536-T11"
+    },
+    {
+      "at": "2026-12-12T07:16:01.258Z",
+      "event": "task-done",
+      "detail": "T11: Red tests: TUI /setup Run continues past a failing diagnostic step and names it in the finished line (src/tui/setup-run.test.ts)"
+    },
+    {
+      "at": "2026-12-12T07:16:01.490Z",
+      "event": "task-attempt",
+      "detail": "T12: started (attempt 1) — 536-T12"
+    },
+    {
+      "at": "2026-12-12T07:21:41.819Z",
+      "event": "task-done",
+      "detail": "T12: Implement: TUI runSetupSteps honours SetupStep.diagnostic; fix the stale setup-guide header comment"
     }
   ],
   "origin": {
@@ -385,6 +475,11 @@
     },
     "AC12": {
       "kind": "judged"
+    },
+    "AC13": {
+      "kind": "exec",
+      "check": "bun test src/tui/setup-run.test.ts",
+      "sensitivity": "failure-scenario"
     }
   }
 }
