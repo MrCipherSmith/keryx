@@ -401,6 +401,46 @@ test("AC7: on a real nested DOM the size selectors reach the sized dialog and no
   expect(dialogs.map((dialog) => dialog.matches(`${WIDE} .dialog`))).toEqual([true, true]);
 });
 
+/** The element of a dialog that carries the body class: the first one inside it, which is its own (a nested dialog's comes later). */
+function bodyOf(dialog: HTMLElement): HTMLElement {
+  const body = dialog.querySelector<HTMLElement>(".dialog-body");
+  if (!body) throw new Error("a dialog without a .dialog-body");
+  return body;
+}
+
+test("AC7: on a real full dialog the size selectors reach its dialog and its body, and not the dialog and body of a default Dialog nested in it", async () => {
+  await mount({
+    size: "full",
+    children: createElement(Dialog, { title: "Nested", onClose: null, children: "form", footer: createElement("button", { type: "button" }, "Save") }),
+  });
+  expect(Array.from(document.querySelectorAll<HTMLElement>(".overlay")).map((overlay) => overlay.getAttribute("data-size"))).toEqual(["full", null]);
+  const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'));
+  const [outer, nested] = dialogs;
+  if (dialogs.length !== 2 || !outer || !nested) throw new Error(`expected an outer and a nested dialog, found ${dialogs.length}`);
+  // The outer dialog is a child of its overlay and its body a child of the dialog: a wrapper added around either turns these red.
+  expect(outer.matches(FULL_DIALOG)).toBe(true);
+  expect(bodyOf(outer).matches(FULL_BODY)).toBe(true);
+  // The nested default Dialog keeps the default look: its overlay has no data-size, so no size rule starts there.
+  expect(nested.matches(FULL_DIALOG)).toBe(false);
+  expect(bodyOf(nested).matches(FULL_BODY)).toBe(false);
+  // What the descendant forms would have done: the nested dialog and its body are below a full overlay too.
+  expect(nested.matches(`${FULL} .dialog`)).toBe(true);
+  expect(bodyOf(nested).matches(`${FULL} .dialog-body`)).toBe(true);
+});
+
+test("AC7: a wide dialog and its body are reached by the wide selector and never by the full ones", async () => {
+  await mount({ size: "wide" });
+  const dialog = dialogEl();
+  expect(dialog.matches(WIDE_DIALOG)).toBe(true);
+  expect(dialog.matches(FULL_DIALOG)).toBe(false);
+  expect(bodyOf(dialog).matches(FULL_BODY)).toBe(false);
+  // and the body of a default dialog is reached by neither
+  await mount({});
+  expect(dialogEl().matches(WIDE_DIALOG)).toBe(false);
+  expect(dialogEl().matches(FULL_DIALOG)).toBe(false);
+  expect(bodyOf(dialogEl()).matches(FULL_BODY)).toBe(false);
+});
+
 test("AC7: the rules of the default dialog are untouched by the sizes", () => {
   const rules = parseRules(componentsCss());
   const overlay = declarationsOf(rules, ".overlay");

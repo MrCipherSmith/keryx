@@ -50,19 +50,25 @@ test("AC8: the gallery has a Tabs section whose rows are tab lists, each with on
   expect(/<button[^>]*aria-selected="true"[^>]*disabled=""/.test(html)).toBe(true);
 });
 
-test("AC8: the gallery has a Dialog section that draws the default, a long and a short wide, and the full dialog, each in its own kit-stage frame", () => {
+test("AC8: the gallery has a Dialog section that draws the default, the danger and warn tones, a long and a short wide, and the full dialog, each in its own kit-stage frame", () => {
   expect(html).toContain("<h2>Dialog</h2>");
   expect(html).toContain('data-size="wide"');
   expect(html).toContain('data-size="full"');
   const frames = Array.from(html.matchAll(/<span class="kit-label">([^<]*)<\/span><div class="kit-stage"><div class="overlay"(?: data-size="(\w+)")?>/g), (match) => [match[1], match[2] ?? "default"]);
   expect(frames).toEqual([
     ["default", "default"],
+    ["danger", "default"],
+    ["warn", "default"],
     ["wide, long", "wide"],
     ["wide, short", "wide"],
     ["full", "full"],
   ]);
-  expect(count(html, 'role="dialog"')).toBe(4);
-  expect(count(html, 'aria-modal="true"')).toBe(4);
+  expect(count(html, 'role="dialog"')).toBe(6);
+  expect(count(html, 'aria-modal="true"')).toBe(6);
+  // the tones: the dialog that carries one says so in its class, and the other four are the default tone
+  expect(count(html, 'class="dialog tone-danger"')).toBe(1);
+  expect(count(html, 'class="dialog tone-warn"')).toBe(1);
+  expect(count(html, 'class="dialog tone-default"')).toBe(4);
 });
 
 test("AC8: rendering the gallery prints no React warning", () => {
