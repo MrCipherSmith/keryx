@@ -11,7 +11,7 @@
   "title": "Desktop navigation stage 0: Tabs component and Dialog wide/full kit variants",
   "status": "in-progress",
   "createdAt": "2026-12-12T08:08:19.943Z",
-  "updatedAt": "2026-12-12T08:40:41.099Z",
+  "updatedAt": "2026-12-12T08:42:30.794Z",
   "source": {
     "type": "description",
     "ref": null
@@ -121,7 +121,7 @@
       "id": "T6",
       "title": "Verify: typecheck and look at the rendered gallery in both themes",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T5"
       ],
@@ -131,7 +131,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -187,6 +188,11 @@
       "at": "2026-12-12T08:40:41.099Z",
       "event": "task-done",
       "detail": "T5: Implement Dialog sizes wide/full, gallery sections, dev/kit stage CSS, DESIGN.md"
+    },
+    {
+      "at": "2026-12-12T08:42:30.794Z",
+      "event": "task-done",
+      "detail": "T6: Verify: typecheck and look at the rendered gallery in both themes"
     }
   ],
   "acKinds": {
