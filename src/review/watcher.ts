@@ -1,4 +1,5 @@
 import type { RunPrRepair } from "./watcher-repair";
+import type { AdvanceFollowedReview } from "./watcher-follow";
 import { scheduledRunOutcomes } from "./desk-run-store";
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
@@ -207,10 +208,13 @@ export async function pollWatcher(
     fetch = fetchOpenCards,
     dispatch,
     runPrRepair,
+    advanceFollowed,
     outcomes = scheduledRunOutcomes,
   }: {
     dispatch?: DispatchReviewRule;
     runPrRepair?: RunPrRepair;
+    /** Opens the update round of a followed PR's review; follow mode is off without it. */
+    advanceFollowed?: AdvanceFollowedReview;
     outcomes?: typeof scheduledRunOutcomes;
     fetch?: (cwd: string, key: WatcherKey) => Promise<ReviewBoardSnapshot>;
   } = {},
@@ -301,6 +305,15 @@ export async function pollWatcher(
     const branchUpdates = openCards.filter(card => card.watcherMergeState === "BEHIND" || card.watcherMergeState === "DIRTY");
     if (branchUpdates.length) await rebaseWatchedPullRequests(cwd, key, branchUpdates);
     await dispatchReadyRules(cwd, key, dispatch);
+    // After the rules: a scheduled review a rule just queued for this head shows as in flight, so follow waits for it.
+    if (advanceFollowed) {
+      try {
+        const { followWatchedPullRequests } = await import("./watcher-follow");
+        await followWatchedPullRequests(cwd, key, openCards, advanceFollowed);
+      } catch {
+        // A follow failure never fails the poll; the next poll retries what was not claimed.
+      }
+    }
     if (runPrRepair) {
       const { repairWatchedPullRequests } = await import("./watcher-repair");
       await repairWatchedPullRequests(cwd, key, openCards, runPrRepair);

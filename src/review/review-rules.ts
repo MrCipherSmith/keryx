@@ -7,7 +7,7 @@ import type {
   ReviewRuleActivity,
   ReviewRuleSnapshot,
 } from "./review-rule-types";
-import { readPrSubscriptions, savePrSubscription } from "./watcher-subscriptions";
+import { readPrSubscriptions, savePrSubscription, setPrFollow } from "./watcher-subscriptions";
 import type { PrRepairSource, WatcherKey } from "./watcher-types";
 import { watcherScope, watcherTransaction } from "./watcher-db";
 
@@ -95,6 +95,8 @@ export function applyReviewRuleAction(
       }
     } else if (action.kind === "subscription") {
       savePrSubscription(db, scope, action.number, action.topics, action.rebase, action.repair, source);
+    } else if (action.kind === "follow") {
+      setPrFollow(db, scope, action.number, action.follow);
     } else if (action.kind === "mode") {
       if (action.choice.mode === "auto") {
         const rule = db
