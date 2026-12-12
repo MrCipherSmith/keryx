@@ -1,0 +1,97 @@
+{
+  "task_id": "task-5",
+  "task_name": "Implement Dialog size wide/full, the Tabs and Dialog gallery sections, the gallery stage CSS and the DESIGN.md update",
+  "task_type": "ui_component",
+  "status": "success",
+  "description": "Dialog (ui.tsx) takes size default|wide|full: wide and full put data-size on the overlay, set no inline width and ignore width; the default dialog renders as before. The two sizes are styled in the overlays block of components.css (wide: --sp-6 padding, min(1120px, 100%) wide, max-height 100%; full: --sp-5 padding, 100% by 100%, body flex 1 / min-height 0; both: one minmax(0, 1fr) grid row). kit.gallery.tsx gets a Tabs section (seven rows) and a Dialog section (default, wide, full, each in a .kit-stage frame) and its header comment is corrected; dev/kit.tsx GALLERY_CSS gets .kit-stage. DESIGN.md: Tabs row, size on the Dialog row, 'Not yet in the kit' now segmented switches only, a Choosing bullet. Fix round: Tabs.tsx chooses useEffect or useLayoutEffect on every call instead of once at module load, so rendering the gallery on the server prints no React warning whatever test file loaded the module before; kit.gallery.test.tsx spies on console.error around renderToStaticMarkup in-process; src/test/bun-test.d.ts is back at HEAD. Two test files written before the code and not run: Dialog.dom.test.tsx (AC6, AC7) and kit.gallery.test.tsx (AC8).",
+  "files_modified": [
+    "apps/desktop/src/components/ui.tsx",
+    "apps/desktop/src/components/Tabs.tsx",
+    "apps/desktop/src/styles/components.css",
+    "apps/desktop/src/components/kit.gallery.tsx",
+    "apps/desktop/dev/kit.tsx",
+    "apps/desktop/DESIGN.md"
+  ],
+  "files_created": [
+    "apps/desktop/src/components/Dialog.dom.test.tsx",
+    "apps/desktop/src/components/kit.gallery.test.tsx"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "not applicable: apps/desktop has no lint script; tsc --noEmit is its static check",
+  "type_check_result": "pass: cd apps/desktop && bunx tsc --noEmit exit 0, no output (run after the last edit of the fix round)",
+  "test_result": "skipped: bun test is forbidden by the project rule (CI is the signal), so the new tests were written test-first but never run, red or green",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all implemented; AC6, AC7 and AC8 are proven only by bun test, which was not run, so they are unproven here; AC10 is judged by reading DESIGN.md",
+  "skill_drift": "none (no project skill covers apps/desktop)",
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "followed",
+      "summary": "Read every named file before writing, wrote both test files before the code from the acceptance criteria, kept the change to the dispatch's files plus the one Tabs.tsx line the fix round asked for, and reported out-of-scope findings instead of folding them in. Red and green runs were not executed (project rule)."
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "followed",
+      "summary": "Strict TypeScript with no any and no non-null assertions (test helpers throw a contextual Error when an element is missing), type-only imports, node: prefixed built-ins in the tests, relative imports, named exports."
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "followed",
+      "summary": "Tests colocated beside the code, at least one test per acceptance criterion, no sleeps or wall clock, the only boundary touched is console.error, swapped and restored in a finally; nothing skipped or weakened. The Tab, Escape and backdrop tests pin behaviour that was already there."
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "followed",
+      "summary": "No catch blocks in the new code; the test helpers fail loudly naming the missing element, and the gallery test's try/finally only restores console.error and lets any failure propagate."
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "followed",
+      "summary": "Dialog gains one prop and one derived boolean, with no new function over the length threshold, no boolean flag parameter and no branch chain; the gallery pulls its tab fixtures into named constants and one Stage helper instead of repeating markup; the Tabs hook wrapper is a four-line function with one job."
+    },
+    {
+      "path": ".metaproject/rules/core/frontend-assistant.mdc",
+      "sha256": "cf42583b76a6ee51efe1f863dbce64e5f5648fa503da06a2a17728e0a1ab36af",
+      "how": "read",
+      "summary": "Keep the change to what was asked. Its Ant Design, Tailwind and MobX stack does not describe the desktop kit, so apps/desktop/DESIGN.md and the existing kit files set the conventions instead."
+    },
+    {
+      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
+      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
+      "how": "read",
+      "summary": "Promoted because the dispatch names dev/kit.tsx, which writes its page with one writeFileSync to a path the caller names. That is not a shared state file, lock or log; the change only adds a CSS rule to a string in that file, and the fix round removed the only child process the work had introduced, so no rule here applies."
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "Screen-scoped overlay rules with the same specificity (0,2,0) as the new .overlay[data-size] rules set padding on .overlay: a wide or full Dialog opened inside one of these containers would take that padding instead of --sp-6 / --sp-5 if its sheet is loaded after components.css. No sized Dialog is used there today.",
+      "where": "apps/desktop/src/review/ReviewLaunchDialog.css:52, apps/desktop/src/review/ReviewDetail.css:147, apps/desktop/src/session/SubagentArchive.css:1"
+    },
+    {
+      "what": "parseRules and declarationsOf (a small CSS-source reader) now exist in both Tabs.dom.test.tsx and Dialog.dom.test.tsx; a third user would justify a shared helper in src/test.",
+      "where": "apps/desktop/src/components/Tabs.dom.test.tsx, apps/desktop/src/components/Dialog.dom.test.tsx"
+    },
+    {
+      "what": "The hand-kept slice of bun:test types lacks matchers and arguments the real module has (toBeGreaterThanOrEqual, the timeout argument of test()); the new tests work around it (toBeGreaterThan, no timeout) because editing that file is outside AC11.",
+      "where": "apps/desktop/src/test/bun-test.d.ts"
+    }
+  ],
+  "assumptions": [
+    "bun test shares one module registry across test files, so kit.gallery.test.tsx can run after a file that loaded Tabs under happy-dom. Tabs.tsx now chooses its layout effect on every call, so the in-process console.error spy is safe in either order; the assumption is not verified because the tests were not run.",
+    "happy-dom's HTMLElement defines no offsetParent (searched its lib), so the focus trap's visibility filter keeps every control and the Tab-wrap tests are meaningful in happy-dom. If a happy-dom update added an offsetParent that returns null, those tests would fail without a defect in Dialog.",
+    "The new 'Choosing' bullet and the segmented-switch row of DESIGN.md say segmented switches are not Tabs and are still hand-written, which is what the existing 'Not yet in the kit' table already said."
+  ],
+  "not_touched": [
+    {
+      "path": "apps/desktop/src/components/Tabs.dom.test.tsx",
+      "reason": "read as the pattern for the CSS-source tests; it has no assertion about which layout-effect hook Tabs picks, so the hook change needs no edit there"
+    }
+  ],
+  "notes": "NOT VERIFIED: the two new test files were never run (project rule), so the red state was not observed and the green state is unproven. The layout (wide at min(1120px, 100%), full at 100% by 100%, the body scrolling or filling, the .kit-stage frame holding the fixed overlay) was not looked at in a browser: the browser pane refuses scripts and screenshots on a local file and no dev server was started; T6 is where the rendered gallery is looked at in both themes. RAN (fix round): cd apps/desktop && bunx tsc --noEmit (exit 0); bun run dev/kit.tsx --out <scratchpad file> (exit 0, stdout 'wrote <file>', stderr empty, i.e. no React warning). Two one-off probes in the scratchpad (not part of the repo): (a) KitGallery rendered with console.error captured: 7 tablists, 7 aria-selected=true, 3 dialogs in kit-stage frames in the order default, wide, full, no warning; (b) the pollution case: happy-dom registered, KitGallery (and Tabs) imported, happy-dom unregistered, then the render with console.error captured: no warning with the new Tabs.tsx; the same probe against the HEAD copy of Tabs.tsx printed seven 'useLayoutEffect does nothing on the server' warnings, so the per-call choice is what removes the order dependence. FIX ROUND CHANGES: src/test/bun-test.d.ts restored to HEAD (AC11); kit.gallery.test.tsx no longer spawns a child process or passes a timeout, it spies on console.error around renderToStaticMarkup(createElement(KitGallery)) and asserts no call, next to the marker assertions; Tabs.tsx: the module-level `const useIsomorphicLayoutEffect = typeof document === ... ? useEffect : useLayoutEffect` became a function that picks on every call (imports DependencyList and EffectCallback added, its comment updated), nothing else in the file changed. Other choices the plan leaves open: the gallery's wide dialog gets bodyLabel (so its scrolling body is a named focusable region); the full dialog keeps the base .dialog max-height (calc(100vh - 48px)), which equals 100% of the overlay in the app because the padding is 24px; the overflow row is a plain 240px-wide wrapper div with an inline style in the gallery; the Dialog section's dialogs are given onClose null because the page is static."
+}

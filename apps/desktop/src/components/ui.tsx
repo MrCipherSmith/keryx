@@ -89,7 +89,14 @@ interface DialogProps {
   onClose: (() => void) | null;
   children: ReactNode;
   footer?: ReactNode;
+  /** Pixels across, for the `default` size. `wide` and `full` set their own size in the stylesheet and ignore it. */
   width?: number;
+  /**
+   * How much of the window the dialog takes. `default` is a question or a short form, `width` pixels across and as tall
+   * as its content. `wide` is a working surface: up to 1120px across and as tall as the window leaves room for, its body
+   * scrolling past that. `full` fills the window less a margin, and its body takes all the room between header and footer.
+   */
+  size?: "default" | "wide" | "full";
   overlayClassName?: string;
   /** Name and focus target for a dialog's scrollable details. */
   bodyLabel?: string;
@@ -101,14 +108,20 @@ interface DialogProps {
   onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
 }
 
-export function Dialog({ title, icon, tone = "default", onClose, children, footer, width = 460, overlayClassName, bodyLabel, ownEscape, focusRoot, onKeyDown }: DialogProps) {
+export function Dialog({ title, icon, tone = "default", onClose, children, footer, width = 460, size = "default", overlayClassName, bodyLabel, ownEscape, focusRoot, onKeyDown }: DialogProps) {
   const ref = useRef<HTMLDivElement>(null);
   const id = useId();
   useFocusTrap(ref, true, focusRoot);
   useEscape(ownEscape ? null : onClose);
+  // `wide` and `full` are sized by styles/components.css from `data-size` on the overlay: no inline width, and `width` is ignored.
+  const sized = size !== "default";
   return (
     // The backdrop never dismisses (an accidental click must not decline a request) and never steals focus.
-    <div className={overlayClassName ? `overlay ${overlayClassName}` : "overlay"} onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
+    <div
+      className={overlayClassName ? `overlay ${overlayClassName}` : "overlay"}
+      data-size={sized ? size : undefined}
+      onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}
+    >
       <div
         ref={ref}
         className={`dialog tone-${tone}`}
@@ -116,7 +129,7 @@ export function Dialog({ title, icon, tone = "default", onClose, children, foote
         aria-modal="true"
         aria-labelledby={id}
         tabIndex={-1}
-        style={{ width }}
+        style={sized ? undefined : { width }}
         onKeyDown={onKeyDown}
       >
         <header className="dialog-head">

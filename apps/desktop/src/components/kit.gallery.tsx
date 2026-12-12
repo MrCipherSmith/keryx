@@ -2,15 +2,18 @@
 // renders it with the real stylesheets (dev/kit.ts), so a change to a kit component or to a token is
 // looked at here, in both themes, before it is looked for across forty screens.
 //
-// A component belongs here when it is in DESIGN.md. Overlays that need a live document (Dialog, Sheet,
-// Menu, Toasts) are listed there and not drawn here.
+// A component belongs here when it is in DESIGN.md. Dialog is drawn, by the real component inside a frame
+// (`.kit-stage` in dev/kit.tsx) that makes its fixed overlay fill the frame instead of the page; the page is
+// static markup, so no effect runs and the dialog has no focus trap or Esc layer here. The other overlays that
+// need a live document (Sheet, Menu, Toasts) are listed there and not drawn here.
 
 import type { ReactNode } from "react";
 import { Button, IconButton } from "./Button";
 import { Icon } from "./Icon";
 import { RoundButton } from "./RoundButton";
 import { Badge, Banner, type Tone } from "./Status";
-import { EmptyState, Kbd, Spinner } from "./ui";
+import { Tabs, type TabItem } from "./Tabs";
+import { Dialog, EmptyState, Kbd, Spinner } from "./ui";
 
 const TONES: Tone[] = ["neutral", "info", "ok", "warn", "danger"];
 const SURFACES = ["bg-canvas", "bg-surface", "bg-sunken", "bg-selected", "accent", "accent-soft", "danger", "danger-soft", "warn", "warn-soft", "ok", "ok-soft", "info", "info-soft"];
@@ -18,6 +21,31 @@ const TEXTS = ["fg", "fg-muted", "fg-subtle", "accent-text", "danger", "warn", "
 const SPACES = ["sp-1", "sp-2", "sp-3", "sp-4", "sp-5", "sp-6", "sp-7"];
 const RADII = ["r-sm", "r-md", "r-lg", "r-xl", "r-pill"];
 const SIZES = ["fs-xs", "fs-sm", "fs-md", "fs-lg", "fs-xl"];
+
+const noop = () => {};
+const SECTIONS: TabItem[] = [
+  { id: "overview", label: "Overview" },
+  { id: "tasks", label: "Tasks" },
+  { id: "journal", label: "Journal" },
+];
+const WITH_ICONS: TabItem[] = [
+  { id: "chat", label: "Chat", icon: "chat" },
+  { id: "files", label: "Files", icon: "folder" },
+  { id: "terminal", label: "Terminal", icon: "terminal" },
+];
+const WITH_COUNTS: TabItem[] = [
+  { id: "running", label: "Running", count: 3, countLabel: "running" },
+  { id: "queued", label: "Queued", count: 0, countLabel: "queued" },
+  { id: "done", label: "Done", count: 12 },
+];
+const WITH_DISABLED: TabItem[] = [
+  { id: "plan", label: "Plan" },
+  { id: "diff", label: "Diff", disabled: true },
+  { id: "results", label: "Results" },
+];
+const MORE_THAN_FIT: TabItem[] = ["Overview", "Tasks", "Journal", "Plan", "Context", "Acceptance", "Results", "History"].map((label) => ({ id: label.toLowerCase(), label }));
+/** Fills the body of the full dialog, so the frame shows how far the body reaches. */
+const FILL = { boxSizing: "border-box", height: "100%", display: "grid", placeItems: "center", color: "var(--fg-muted)", background: "var(--bg-sunken)", border: "1px solid var(--border)", borderRadius: "var(--r-md)" } as const;
 
 function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
   return (
@@ -33,6 +61,14 @@ const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="kit-row">
     <span className="kit-label">{label}</span>
     <div className="kit-items">{children}</div>
+  </div>
+);
+
+/** A frame for one dialog: its fixed overlay fills the frame (`.kit-stage`), not the page. */
+const Stage = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div className="kit-stack">
+    <span className="kit-label">{label}</span>
+    <div className="kit-stage">{children}</div>
   </div>
 );
 
@@ -113,6 +149,32 @@ export function KitGallery() {
         </Row>
       </Section>
 
+      <Section title="Tabs" note="A row of views of the same thing, one shown. The chosen tab is aria-selected and the one the Tab key lands on; the arrow keys, Home and End move between the enabled tabs. A tab takes an icon or a count: with a countLabel a screen reader hears “3 running”, not a bare 3. The row never wraps; tabs that do not fit scroll sideways and the chosen one stays in view.">
+        <Row label="first">
+          <Tabs label="First tab chosen" tabs={SECTIONS} value="overview" onChange={noop} />
+        </Row>
+        <Row label="middle">
+          <Tabs label="Middle tab chosen" tabs={SECTIONS} value="tasks" onChange={noop} />
+        </Row>
+        <Row label="last">
+          <Tabs label="Last tab chosen" tabs={SECTIONS} value="journal" onChange={noop} />
+        </Row>
+        <Row label="icon">
+          <Tabs label="Tabs with an icon" tabs={WITH_ICONS} value="files" onChange={noop} />
+        </Row>
+        <Row label="counts">
+          <Tabs label="Tabs with a count" tabs={WITH_COUNTS} value="running" onChange={noop} />
+        </Row>
+        <Row label="disabled">
+          <Tabs label="Tabs with one disabled" tabs={WITH_DISABLED} value="plan" onChange={noop} />
+        </Row>
+        <Row label="overflow">
+          <div style={{ width: 240 }}>
+            <Tabs label="More tabs than fit" tabs={MORE_THAN_FIT} value="overview" onChange={noop} />
+          </div>
+        </Row>
+      </Section>
+
       <Section title="Banner" note="A line that explains a condition where it applies. role=alert for a failure that just happened, role=status for a state that may change.">
         <div className="kit-stack">
           <Banner tone="neutral"><Icon name="info" size={14} /><span>Neutral: a note about what you are looking at.</span></Banner>
@@ -143,6 +205,44 @@ export function KitGallery() {
       <Section title="EmptyState" note="What a surface shows when it has nothing: what would be here, and the one thing to do about it.">
         <div className="kit-frame">
           <EmptyState icon="folder" title="No projects yet" actions={<Button variant="primary">Open a folder</Button>}>Open a folder to start a session in it.</EmptyState>
+        </div>
+      </Section>
+
+      <Section title="Dialog" note="A modal question or form, drawn by the real component inside a frame so its overlay fills the frame, not the page. default is a question or a short form: 460px across, or the width it is given. wide is a working surface: up to 1120px across, as tall as the window leaves room for, its body scrolling past that. full fills the window less a margin and its body takes all the room between header and footer. wide and full ignore width.">
+        <div className="kit-stack" style={{ gap: "var(--sp-4)" }}>
+          <Stage label="default">
+            <Dialog
+              title="Rename session"
+              icon="pencil"
+              onClose={null}
+              footer={<><Button variant="ghost">Cancel</Button><Button variant="primary">Rename</Button></>}
+            >
+              <p>A question or a short form. It is as tall as its content, whatever the window.</p>
+            </Dialog>
+          </Stage>
+          <Stage label="wide">
+            <Dialog
+              size="wide"
+              title="Review #18"
+              icon="file"
+              bodyLabel="Review details"
+              onClose={null}
+              footer={<Button variant="primary">Done</Button>}
+            >
+              {Array.from({ length: 14 }, (_, i) => <p key={i}>{`Line ${i + 1} of a body taller than the frame: the dialog stops at the window and the body scrolls.`}</p>)}
+            </Dialog>
+          </Stage>
+          <Stage label="full">
+            <Dialog
+              size="full"
+              title="Board"
+              icon="board"
+              onClose={null}
+              footer={<Button>Close</Button>}
+            >
+              <div style={FILL}>The body fills what the header and footer leave.</div>
+            </Dialog>
+          </Stage>
         </div>
       </Section>
     </main>

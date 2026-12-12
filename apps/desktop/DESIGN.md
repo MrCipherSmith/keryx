@@ -41,13 +41,14 @@ Everything in `src/components/` that draws interface. Heights are fixed per comp
 | `Button` | `Button.tsx` | A labelled action | `size` sm 24 · md 28 · lg 34; `variant` default, primary, danger, ghost |
 | `IconButton` | `Button.tsx` | An icon alone, square | `size` sm 22 · md 28; `label` required |
 | `RoundButton` | `RoundButton.tsx` | An icon alone, round, 30 | `tone` plain, outline, accent, inverse, danger; `pressed`; `glyph` is an icon name, the stop square or `busy` |
+| `Tabs` | `Tabs.tsx` | A row of tabs: several views of the same thing, one shown | 32 high, never wraps, scrolls; `tabs` with `icon`, `count` and `countLabel`, `disabled`; `value`, `onChange`; `label` required; `idBase` and `tabPanelProps` tie a tab to its panel |
 | `Banner` | `Status.tsx` | A line or block that explains a condition | `tone` neutral, info, warn, danger; `as` div or p |
 | `Badge` | `Status.tsx` | A word beside what it describes, 18 high | `tone` neutral, info, ok, warn, danger |
 | `Icon` | `Icon.tsx` | The offline 24-grid icon set | `size` in px, usually 12–16; `label` when it is the only content |
 | `Spinner` | `ui.tsx` | Something is in progress | `size` |
 | `Kbd` | `ui.tsx` | A key or a shortcut | |
 | `EmptyState` | `ui.tsx` | What a surface shows when it has nothing | `icon`, `title`, body, `actions` |
-| `Dialog` | `ui.tsx` | A modal question or form | `tone`, `width`, `footer` |
+| `Dialog` | `ui.tsx` | A modal question or form | `size` default (`width` px, 460 unless given), wide (up to 1120, the body scrolls), full (the window less a margin, the body fills it); `tone`, `footer` |
 | `Sheet` | `ui.tsx` | A wide modal surface | `width` |
 | `Menu` | `Menu.tsx` | A popover of actions or choices | `placement`, `width`, items with headers, separators, checks |
 | `Toasts` | `Toasts.tsx` | A message that needs no place on screen | `level` ok, info, error (an error stays until dismissed) |
@@ -61,6 +62,7 @@ Everything in `src/components/` that draws interface. Heights are fixed per comp
 - **How many primaries.** One per dialog or panel: the action the surface exists for. Everything beside it is `default` or `ghost`.
 - **Banner, badge or toast.** A condition of what is on screen, shown where it applies: `Banner`. A property of one row or card, one or two words: `Badge`. The result of something the user just did, with no place of its own: a toast.
 - **Which tone.** `danger` only for a failure or for something that destroys; `warn` for what needs a decision; `info` for what is worth knowing; `neutral` for a note. A success is `ok` on a badge or a toast, and has no banner.
+- **Tabs or a segmented switch.** Several views of the same thing, each with its own content, perhaps more than fit, perhaps with an icon or a count: `Tabs`. Two or three modes of one view that change how the same content is shown (a sort order, a layout), with no content of their own: a segmented switch, never `Tabs`.
 
 ### Adding to the kit
 
@@ -75,7 +77,7 @@ Counted on 2026-12-11. These are written by hand on every screen today and are t
 | Form fields | `field`, `field-label`, `field-hint`, `field-error` in 170 places across 18 files, on `label`, `fieldset`, `div`, `span`, `p` and `small` | The label, hint and error of a field are tied to its input by hand, and half are not tied at all. A `Field` component would own the ids and `aria-describedby`. |
 | Text inputs and selects | 81 `input`, 30 `select` (`select-compact` in 16, unstyled in 13), 14 `textarea` | Two looks for a select and three for a text input, chosen per screen. |
 | Checkbox and radio rows | 21 checkboxes, 8 radios, each with its own label markup | |
-| Tabs and segmented switches | `tab` in 5 files, `segmented` in 7, with per-screen rules for the chosen state | The chosen look is restated in `review.css`, `metaproject.css` and `styles.css`. |
+| Segmented switches | `segmented` in 7 files, with per-screen rules for the chosen state. The `tab` rows in 5 files are not moved to `Tabs` by the work that added it; they keep their own rules until a screen moves | The chosen look is restated in `review.css`, `metaproject.css` and `styles.css`. |
 | Loading rows | `loading-row` in 8 files | A `Spinner` and a sentence, written out each time. |
 | One-off buttons | 122 raw `<button>`: links, chips, list rows, cards | Most are rows and cards that happen to be buttons and should stay their own components; `link-btn` (15) and `chip-btn` are candidates for the kit. |
 

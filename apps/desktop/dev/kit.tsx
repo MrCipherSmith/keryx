@@ -34,6 +34,9 @@ body { margin: 0; background: var(--bg-canvas); color: var(--fg); font: var(--fs
 .kit-space b { display: block; height: 12px; background: var(--accent); border-radius: 2px; }
 .kit-radius { display: inline-grid; place-items: center; width: 64px; height: 40px; background: var(--bg-sunken); border: 1px solid var(--border-strong); }
 .kit-frame { border: 1px dashed var(--border-strong); border-radius: var(--r-md); }
+/* A window for one Dialog. contain: layout makes this box the containing block of the dialog's fixed overlay, so the
+   overlay fills the frame and not the page; paint clips it to the frame. */
+.kit-stage { position: relative; height: 420px; contain: layout paint; background: var(--bg-canvas); border: 1px solid var(--border-strong); border-radius: var(--r-md); }
 `;
 
 function page(): string {

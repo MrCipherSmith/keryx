@@ -116,6 +116,28 @@ input, select, textarea { font: inherit; color: var(--fg); }
 .segmented button:hover { color: var(--fg); }
 .segmented button[aria-checked="true"] { background: var(--bg-surface); color: var(--fg); box-shadow: var(--shadow-1); }
 
+/* The tab row (components/Tabs.tsx). The row never wraps: it scrolls sideways when its tabs do not fit, and
+   each tab is one unbreakable item. A separate family from the legacy `.tab` / `.tabs` rules of the flow,
+   review and metaproject screens, which keep their own look until a screen moves to the component. */
+.tabstrip {
+  display: flex; flex-wrap: nowrap; align-items: stretch; gap: var(--sp-1); min-width: 0;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
+  border-bottom: 1px solid var(--border);
+}
+.tabstrip-tab {
+  position: relative; display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; box-sizing: border-box;
+  height: 32px; padding: 0 var(--sp-3);
+  font: 500 var(--fs-md)/1 var(--font); color: var(--fg-muted); white-space: nowrap;
+  background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; cursor: default;
+  transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+.tabstrip-tab:hover:not(:disabled) { color: var(--fg); }
+.tabstrip-tab:disabled { opacity: 0.4; cursor: not-allowed; }
+/* The chosen tab keeps its look under the pointer (DESIGN.md rule 5). */
+.tabstrip-tab[aria-selected="true"], .tabstrip-tab[aria-selected="true"]:hover:not(:disabled) { color: var(--fg); border-bottom-color: var(--accent); }
+/* The ring sits inside the tab: the row clips whatever is drawn outside its box. */
+.tabstrip-tab:focus-visible { outline-offset: -2px; }
+
 .kbd {
   display: inline-block; min-width: 18px; padding: 1px 4px; font: 500 10px/14px var(--font); color: var(--fg-subtle);
   text-align: center; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--r-sm);
@@ -204,6 +226,18 @@ input, select, textarea { font: inherit; color: var(--fg); }
 .dialog-body p { margin: 0 0 var(--sp-3); }
 .dialog-sub { color: var(--fg-muted); }
 .dialog-foot { display: flex; justify-content: flex-end; gap: var(--sp-2); padding: var(--sp-3) var(--sp-5) var(--sp-4); flex-wrap: wrap; }
+
+/* Dialog sizes (components/ui.tsx sets data-size on the overlay for wide and full; the default dialog has none and is
+   the rules above). Both sizes give the overlay one grid row of minmax(0, 1fr), so a percentage on the dialog resolves
+   against the overlay's content box: the window less the padding in the app, the frame in the gallery's stage.
+   wide is a working surface: capped at 1120px (spec 7.7), as tall as its content up to that box, the body scrolling past it.
+   full fills the box (spec 7.8) and its body takes whatever the header and footer leave, so a board can fill it. */
+.overlay[data-size="wide"], .overlay[data-size="full"] { grid-template-rows: minmax(0, 1fr); }
+.overlay[data-size="wide"] { padding: var(--sp-6); }
+.overlay[data-size="wide"] .dialog { width: min(1120px, 100%); max-height: 100%; }
+.overlay[data-size="full"] { padding: var(--sp-5); }
+.overlay[data-size="full"] .dialog { width: 100%; height: 100%; }
+.overlay[data-size="full"] .dialog-body { flex: 1; min-height: 0; }
 
 .sheet-scrim { position: fixed; inset: 0; z-index: 40; background: color-mix(in srgb, var(--bg-overlay) 50%, transparent); animation: fade-in var(--dur) ease-out; }
 .sheet {

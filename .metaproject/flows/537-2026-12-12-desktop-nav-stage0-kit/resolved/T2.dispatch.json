@@ -1,0 +1,53 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "537",
+  "dispatch_id": "537-T2",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Implement the Tabs kit component with its CSS block and DOM test",
+    "description": "In apps/desktop (Keryx Desktop, React 18 + TypeScript, Tauri web view) add the kit component `Tabs` in src/components/Tabs.tsx, its block in src/styles/components.css and its test src/components/Tabs.dom.test.tsx. The API, markup, keyboard model, scroll/visibility behaviour, look, class names (the new `tabstrip*` family; never touch the legacy .tab/.tabs/.tab-count/.segmented/side-switch rules) and the state x event matrix are fixed in the flow's plan.md, sections 'Tabs' and 'State x event matrix' — implement exactly that, do not widen the API (no wheel mapping, no extra props). Write the test first (red), then the component and CSS (green). Follow DESIGN.md rules 1-5 (tokens only, state by aria-selected, selected look also under :hover, tab box set only in components.css, class names appear only in src/components and components.css). Use the kit's own Badge (components/Status.tsx) for the count and Icon (components/Icon.tsx) for the icon. Document each prop with a short JSDoc comment: the gallery and stage 3 (which builds the side panel header on this) read the types, not the implementation. The test file covers AC1-AC5 below, using the registerDom/unregisterDom + dynamic-import pattern of src/components/Menu.dom.test.tsx; for AC3 it reads src/styles/components.css as text and asserts the declarations of the .tabstrip and .tabstrip-tab blocks (and that no other stylesheet under src/ mentions `tabstrip`); for AC4 it stubs getBoundingClientRect on the row and the tabs and asserts scrollLeft arithmetic and that Element.prototype.scrollIntoView is never called. Do NOT run bun test (project rule: CI is the test signal; tests are written here and run in CI). A type check is allowed and expected before you report: `cd apps/desktop && bunx tsc --noEmit` (dependencies are installed). Do not edit ui.tsx, kit.gallery.tsx, dev/kit.tsx or DESIGN.md (the next task owns them). Do not commit.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC1: `Tabs` (`apps/desktop/src/components/Tabs.tsx`) renders one `role=\"tablist\"` named by its `label`, one `button[role=\"tab\"]` per item in order, exactly the item whose id equals `value` has `aria-selected=\"true\"` and no other state class or attribute marks it, `onChange` fires with the clicked id and not for the already-chosen tab, and with `idBase` the chosen tab carries `aria-controls` equal to the id `tabPanelProps(idBase, id)` gives the panel while every tab gets `id=\"<idBase>-tab-<id>\"` [verify: exec `cd apps/desktop && bun test src/components/Tabs.dom.test.tsx`]",
+    "AC2: Keyboard on `Tabs`: the chosen tab is the only tab stop (`tabIndex` 0, the others −1; the first enabled tab when `value` matches none), ArrowRight/ArrowLeft move focus to the next/previous enabled tab with wrap-around and call `onChange` with it, Home/End go to the first/last enabled tab, a disabled tab is never focused or chosen by key and cannot be clicked [verify: exec `cd apps/desktop && bun test src/components/Tabs.dom.test.tsx`]",
+    "AC3: The tab row never wraps and scrolls horizontally: in `styles/components.css` the `.tabstrip` block sets `flex-wrap: nowrap` and `overflow-x: auto`, and the tab sets `flex: none` and `white-space: nowrap`; the chosen look (`.tabstrip-tab[aria-selected=\"true\"]`) is also set for `:hover` (DESIGN.md rule 5), and no rule outside `components.css` and `src/components/` names a `tabstrip` class [verify: exec `cd apps/desktop && bun test src/components/Tabs.dom.test.tsx`]",
+    "AC4: The chosen tab stays visible: when `value` changes, when `tabs` changes and when the row is resized so the chosen tab is clipped on the left or the right, the row's `scrollLeft` moves by exactly the clipped amount and the ancestors do not scroll (no `scrollIntoView`); a chosen tab already visible causes no scroll [verify: exec `cd apps/desktop && bun test src/components/Tabs.dom.test.tsx`]",
+    "AC5: Failure scenarios of `Tabs`: `value={null}`, an empty `tabs`, all tabs disabled and an environment without `ResizeObserver` each render without throwing; with all tabs disabled no tab is a tab stop and arrow keys do nothing; after unmount the resize observer is disconnected and a later resize writes nothing [verify: exec `cd apps/desktop && bun test src/components/Tabs.dom.test.tsx`]"
+  ],
+  "context_refs": [
+    { "path": ".metaproject/flows/537-2026-12-12-desktop-nav-stage0-kit/context.md", "kind": "context", "exists": true },
+    { "path": ".metaproject/flows/537-2026-12-12-desktop-nav-stage0-kit/plan.md", "kind": "plan", "exists": true },
+    { "path": ".metaproject/flows/537-2026-12-12-desktop-nav-stage0-kit/acceptance-criteria.md", "kind": "custom", "exists": true },
+    { "path": ".metaproject/flows/537-2026-12-12-desktop-nav-stage0-kit/resolved/T2.implement.json", "kind": "custom", "exists": true }
+  ],
+  "files_to_read": [
+    "apps/desktop/DESIGN.md",
+    "apps/desktop/src/components/Button.tsx",
+    "apps/desktop/src/components/Status.tsx",
+    "apps/desktop/src/components/RoundButton.tsx",
+    "apps/desktop/src/components/Icon.tsx",
+    "apps/desktop/src/components/Menu.dom.test.tsx",
+    "apps/desktop/src/test/dom.ts",
+    "apps/desktop/src/styles/components.css",
+    "apps/desktop/src/styles/flows.css",
+    "apps/desktop/src/styles/tokens.css"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/537-2026-12-12-desktop-nav-stage0-kit/resolved/T2.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/nav-stage0-kit-572457. Before the first write run `cd /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/nav-stage0-kit-572457 && pwd && git branch --show-current`; run every git command as `git -C /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/nav-stage0-kit-572457`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Project rule: do not run test suites (`bun test`) — CI is the test signal. `cd apps/desktop && bunx tsc --noEmit` is allowed and expected. Read code with `keryx ctx read`/`keryx ctx rg`, never bare cat/grep/rg.",
+    "Search: any text/symbol search over project code goes through `keryx ctx rg`; do not dispatch further subagents."
+  ],
+  "allowed_actions": ["read", "write", "run-command", "git"],
+  "output_contract": { "schema": "subagent-result", "artifact_path": ".metaproject/flows/537-2026-12-12-desktop-nav-stage0-kit/journal.md" },
+  "budget": { "max_output_tokens": null },
+  "provenance": { "created_at": "2026-12-12T08:20:00Z", "created_by": "flow-orchestrator" }
+}
