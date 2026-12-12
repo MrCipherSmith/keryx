@@ -1,12 +1,17 @@
 import { Button } from "../components/Button";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Dialog, Spinner } from "../components/ui";
 import { Icon } from "../components/Icon";
-import { absoluteTime, errMessage } from "../lib/format";
-import { reviewWatcher, type ReviewWatcherAction, type ReviewWatcherKey, type ReviewWatcherSnapshot } from "../platform/reviewWatcher";
+import { absoluteTime } from "../lib/format";
+import type { ReviewWatcherAction, ReviewWatcherKey, ReviewWatcherSnapshot } from "../platform/reviewWatcher";
+import type { GitHubWatcher, WatcherActionObserver } from "../github/pulls";
 
-type Props = { cwd: string; target: ReviewWatcherKey | null; command?: typeof reviewWatcher; active?: boolean; onPollCompleted?: () => void; onWatchingChange?: (target: ReviewWatcherKey | null) => void; onAccessLost?: ((reason: string) => void) | undefined };
+/**
+ * The PR watcher's toolbar button and dialog. The state read (and its cadence) is the GitHub layer's `watcher`, keyed
+ * by `target`; this component keeps the dialog, the interval draft and its own actions' progress and errors.
+ */
+type Props = { target: ReviewWatcherKey | null; watcher: GitHubWatcher; active?: boolean };
 
 function watcherState(snapshot: ReviewWatcherSnapshot | null, error: string) {
   if (error) return "Status unavailable";
@@ -22,66 +27,27 @@ function Timestamp({ value }: { value: string | null }) {
   return value ? <time dateTime={value}>{absoluteTime(value)}</time> : <>Never</>;
 }
 
-export function ReviewWatcher({ cwd, target, command = reviewWatcher, active = true, onPollCompleted, onWatchingChange, onAccessLost }: Props) {
+export function ReviewWatcher({ target, watcher, active = true }: Props) {
   const [open, setOpen] = useState(false);
-  const [snapshot, setSnapshot] = useState<ReviewWatcherSnapshot | null>(null);
-  const [readError, setReadError] = useState("");
+  const snapshot = watcher.status;
+  const readError = watcher.error ?? "";
   const [actionError, setActionError] = useState("");
   const [draftMinutes, setDraftMinutes] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
-  const pending = useRef<ReviewWatcherAction["kind"] | null>(null);
-  const sequence = useRef(0);
-  const previousPoll = useRef<string | null | undefined>(undefined);
+  const { request: send, reload, setDialogOpen } = watcher;
 
   useEffect(() => { if (!active) setOpen(false); }, [active]);
+  // The open dialog has the layer read the state every 15 s instead of 60 s.
+  useEffect(() => { setDialogOpen(open && active); }, [open, active, setDialogOpen]);
+  useEffect(() => () => setDialogOpen(false), [setDialogOpen]);
 
-  const request = useCallback(async (action: ReviewWatcherAction) => {
-    const mutation = action.kind !== "status";
-    if (pending.current && (!mutation || pending.current !== "status")) return;
-    const id = ++sequence.current;
-    pending.current = action.kind;
-    if (mutation) { setWorking(true); setActionError(""); }
-    try {
-      const result = await command(cwd, target, action);
-      if (sequence.current !== id) return;
-      const last = previousPoll.current;
-      previousPoll.current = result.lastSuccessAt;
-      if (target && result.state === "enabled" && result.installed && result.lastSuccessAt && last !== undefined && last !== result.lastSuccessAt) {
-        onPollCompleted?.();
-      }
-      setSnapshot(result);
-      setReadError("");
-      if (mutation) setDraftMinutes(null);
-    } catch (cause) {
-      if (sequence.current !== id) return;
-      const message = errMessage(cause);
-      if (/^access:/i.test(message)) {
-        setSnapshot(null);
-        setReadError(message);
-        onAccessLost?.(message);
-      } else if (mutation) setActionError(message);
-      else { setReadError(message); setSnapshot(null); }
-    } finally {
-      if (sequence.current === id) { pending.current = null; setWorking(false); }
-    }
-  }, [command, cwd, target, onAccessLost, onPollCompleted]);
-
-  useEffect(() => {
-    void request({ kind: "status" });
-    return () => { sequence.current++; pending.current = null; };
-  }, [request]);
-
-  useEffect(() => {
-    const refresh = () => { if (!document.hidden) void request({ kind: "status" }); };
-    const timer = window.setInterval(refresh, open ? 15000 : 60000);
-    document.addEventListener("visibilitychange", refresh);
-    window.addEventListener("focus", refresh);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-      window.removeEventListener("focus", refresh);
-    };
-  }, [open, request]);
+  const actions = useMemo<WatcherActionObserver>(() => ({
+    started: () => { setWorking(true); setActionError(""); },
+    succeeded: () => setDraftMinutes(null),
+    failed: setActionError,
+    settled: () => setWorking(false),
+  }), []);
+  const request = useCallback((action: ReviewWatcherAction) => send(action, actions), [send, actions]);
 
   const label = watcherState(snapshot, readError);
   const configured = snapshot && snapshot.state !== "disabled";
@@ -91,13 +57,9 @@ export function ReviewWatcher({ cwd, target, command = reviewWatcher, active = t
   const canConfigure = !!target && !!snapshot;
   const applyInterval = () => void request({ kind: "enable", intervalMinutes: value });
   const running = snapshot?.state === "enabled";
-  const watching = running && snapshot.installed;
-  useEffect(() => {
-    onWatchingChange?.(watching ? target : null);
-  }, [onWatchingChange, watching, target]);
   return <>
     <Button size="sm" aria-haspopup="dialog" aria-label={'PR watcher · ' + label} title={'PR watcher · ' + label} onClick={() => {
-      setOpen(true); void request({ kind: "status" });
+      setOpen(true); reload();
     }}><Icon name="clock" size={14} /> <span className="toolbar-label">PR watcher</span> <span className="watcher-indicator">{label}</span></Button>
     {active && open && createPortal(<Dialog title="PR watcher" icon="clock" width={500} onClose={() => setOpen(false)} focusRoot
       footer={<Button onClick={() => setOpen(false)}>Close</Button>}>
@@ -105,7 +67,7 @@ export function ReviewWatcher({ cwd, target, command = reviewWatcher, active = t
         <p>{target ? <><strong>{target.repo}</strong> · {target.viewer}</> : "Local schedule for this project"}</p>
         {(!snapshot && !readError) && <span role="status"><Spinner /> Checking schedule…</span>}
         {readError && <div className="watcher-notice" role="alert">{readError} <button className="link-btn"
-          onClick={() => void request({ kind: "status" })}>Retry status</button></div>}
+          onClick={reload}>Retry status</button></div>}
         {snapshot && <>
           <dl className="watcher-facts">
             <dt>Status</dt><dd>{label}</dd>

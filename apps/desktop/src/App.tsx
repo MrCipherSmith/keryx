@@ -24,7 +24,7 @@ import { Welcome } from "./shell/Welcome";
 import { AddProject } from "./shell/AddProject";
 import { projectConfigs, projectTarget, rememberProject, showRecentProject, watchProjectConfigs, type ProjectConfig } from "./shell/projectConfig";
 import { UpdateBanner } from "./shell/UpdateBanner";
-import { ReviewBoard, type ReviewTabIndicator } from "./review/ReviewBoard";
+import { ProjectReviewBoard } from "./review/ReviewBoard";
 import type { ReviewIntent } from "./review/ReviewWorkspace";
 import type { FixFindingsFlow } from "./reviews/model";
 import { ReviewsView, type ReviewsFocus, type ReviewsTabIndicator } from "./reviews/ReviewsView";
@@ -63,12 +63,11 @@ import { ProjectLocationProvider } from "./project/ProjectLocation";
 import { showTerminalTab } from "./panels/panelBus";
 import { ptyOpenRun } from "./platform/panels";
 import { ProjectMenu } from "./project/ProjectMenu";
-import { GitHubIntegrations, ProjectGitHubAccountButton, ProjectGitHubSettings, SshGitHubBrowsingUnavailable, SshGitHubUnavailable, type SshGitHubBrowsing } from "./project/GitHubSettings";
+import { GitHubIntegrations, ProjectGitHubAccountButton, ProjectGitHubSettings, SshGitHubBrowsingUnavailable, SshGitHubUnavailable } from "./project/GitHubSettings";
 import { TelegramServeSettings } from "./project/TelegramServeSettings";
 import { TelegramBotSettings } from "./project/TelegramBotSettings";
-import { browseGitHubLogin, discoverSshGitHubRepositories, getProjectGitHubAccount, listGitHubAccounts, listSshGitHubAccounts, readSshGitHubPreference, saveSshGitHubPreference, sshGitHubLogin, type AccountList, type LocalGitHubRead, type ProjectGitHubAccount, type SshGitHubAccounts } from "./platform/githubAccounts";
+import { GitHubWorkspaceContext, useGitHubWorkspaceState, type GitHubNavigation } from "./github/workspace";
 import { requestIssues } from "./platform/issues";
-import { fetchReviewBoard, fetchReviewDetail } from "./platform/review";
 import { PROJECT_COMMANDS } from "./project/projectCommands";
 import { useProjectRunner } from "./project/useProjectRunner";
 import { providersLister, WikiEnrichDialog } from "./project/WikiEnrichDialog";
@@ -268,25 +267,14 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const settingsProjectReturn = useRef(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [localIntegrations, setLocalIntegrations] = useState(false);
-  const [githubAccount, setGitHubAccount] = useState<ProjectGitHubAccount | null>(null);
-  const [sshAccountList, setSshAccountList] = useState<AccountList | null>(null);
-  const [sshAccountError, setSshAccountError] = useState("");
-  const reviewViewer = host ? sshGitHubLogin(githubAccount, sshAccountList) : githubAccount?.login ?? undefined;
-  const [sshPreference, setSshPreference] = useState(() => readSshGitHubPreference(identity));
-  const [desktopAccounts, setDesktopAccounts] = useState<AccountList | null>(null);
-  const [desktopAccountError, setDesktopAccountError] = useState("");
-  const [sshRepositories, setSshRepositories] = useState<string[] | null>(null);
-  const [sshRepositoryError, setSshRepositoryError] = useState("");
-  const localBrowsing = !!host && sshPreference.source === "local";
-  const desktopLogin = browseGitHubLogin(desktopAccounts?.accounts ?? null, sshPreference.login);
-  const browseRepository = sshPreference.repository ?? sshRepositories?.[0];
-  const localGitHub = useMemo<LocalGitHubRead | undefined>(() => localBrowsing && desktopLogin && browseRepository
-    ? { login: desktopLogin, repository: browseRepository } : undefined, [localBrowsing, desktopLogin, browseRepository]);
-  const boardViewer = localBrowsing ? desktopLogin : reviewViewer;
-  const [reviewNotice, setReviewNotice] = useState<{ binding?: string; viewer?: string; indicator: ReviewTabIndicator }>();
-  const updateReviewNotice = useCallback((indicator: ReviewTabIndicator, viewer?: string) => {
-    setReviewNotice({ binding: boardViewer, viewer, indicator });
-  }, [boardViewer]);
+  // The window's GitHub data layer: the project account, the PR snapshot with its indicator and the issue collection.
+  const githubNavigation = useRef<GitHubNavigation | null>(null);
+  const github = useGitHubWorkspaceState({ identity, cwd, host, navigation: githubNavigation });
+  const githubAccount = github.account.project;
+  const githubAccountError = github.account.error;
+  const reviewViewer = github.viewers.review ?? undefined;
+  const boardViewer = github.viewers.board ?? undefined;
+  const { localBrowsing, localGitHub, desktopLogin, ssh: sshGitHub, browsing, reload: refreshGitHubAccount } = github.account;
   const [reviewsNotice, setReviewsNotice] = useState<{ binding?: string; indicator: ReviewsTabIndicator }>();
   const updateReviewsNotice = useCallback((indicator: ReviewsTabIndicator) => {
     setReviewsNotice({ binding: reviewViewer, indicator });
@@ -301,16 +289,15 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const reviewsFocusHandled = useCallback((nonce: number) => {
     setReviewsFocus(old => old?.nonce === nonce ? null : old);
   }, []);
-  // The PR watcher's background polls and the board's identity reach the Reviews tab.
-  const [watcherPolls, setWatcherPolls] = useState(0);
-  const noteWatcherPoll = useCallback(() => setWatcherPolls(n => n + 1), []);
+  // The PR watcher's background polls reach the Reviews tab through the GitHub layer. The board's identity is taken
+  // from the layer while it reads pull requests; while it does not, the last one stays, as the unmounted board left it.
   const [boardIdentity, setBoardIdentity] = useState<{ repo: string; repositoryId: string; viewer: string } | null>(null);
+  const pullsTarget = github.pulls.board.target;
+  const pullsReading = github.pulls.board.enabled;
+  useEffect(() => { if (pullsReading) setBoardIdentity(pullsTarget); }, [pullsReading, pullsTarget]);
   const [verifiedReviewList, setVerifiedReviewList] = useState<ReviewsSnapshot | null>(null);
-  const [githubAccountError, setGitHubAccountError] = useState("");
   const [projectSettings, setProjectSettings] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
-  const accountRevision = useRef(0);
-  const registration = useRef<Promise<void> | null>(null);
   const [issueOrigin, setIssueOrigin] = useState<IssueOriginRequest | null>(null);
   const openIssueOrigin = (origin: IssueOriginRequest) => { setIssueOrigin(origin); setView("issues"); };
   const [linkedFlow, setLinkedFlow] = useState<string | null>(null);
@@ -328,89 +315,6 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   paletteOpen.current = palette !== null;
   const narrow = useNarrow(1000);
   const { state } = s;
-
-  const refreshGitHubAccount = useCallback(async () => {
-    const revision = ++accountRevision.current;
-    try {
-      registration.current ??= projectRegister(identity).catch((failure: unknown) => {
-        registration.current = null;
-        throw failure;
-      });
-      await registration.current;
-      const account = await getProjectGitHubAccount(host ? identity : cwd);
-      let list: AccountList | null = null;
-      let accountListError = "";
-      if (host) {
-        try { list = await listSshGitHubAccounts(identity, account.login); }
-        catch (failure) { accountListError = errMessage(failure); }
-      }
-      if (revision !== accountRevision.current) return;
-      setGitHubAccount(account);
-      setGitHubAccountError("");
-      setSshAccountList(list);
-      setSshAccountError(accountListError);
-    } catch (failure) {
-      if (revision !== accountRevision.current) return;
-      setGitHubAccountError(errMessage(failure));
-      if (host) setSshAccountList(null);
-    }
-  }, [cwd, host, identity]);
-  const localGitHubRevision = useRef(0);
-  const refreshSshBrowsing = useCallback(() => {
-    if (!host) return;
-    const revision = ++localGitHubRevision.current;
-    const register = registration.current ??= projectRegister(identity).catch((failure: unknown) => {
-      registration.current = null;
-      throw failure;
-    });
-    void listGitHubAccounts().then(result => {
-      if (localGitHubRevision.current !== revision) return;
-      setDesktopAccounts(result);
-      setDesktopAccountError("");
-    }, error => {
-      if (localGitHubRevision.current !== revision) return;
-      setDesktopAccounts(null);
-      setDesktopAccountError(errMessage(error));
-    });
-    void register.then(() => discoverSshGitHubRepositories(identity)).then(result => {
-      if (localGitHubRevision.current !== revision) return;
-      setSshRepositories(result);
-      setSshRepositoryError("");
-    }, error => {
-      if (localGitHubRevision.current !== revision) return;
-      setSshRepositories(null);
-      setSshRepositoryError(errMessage(error));
-    });
-  }, [host, identity]);
-  useEffect(() => {
-    refreshSshBrowsing();
-    window.addEventListener("focus", refreshSshBrowsing);
-    return () => {
-      localGitHubRevision.current++;
-      window.removeEventListener("focus", refreshSshBrowsing);
-    };
-  }, [refreshSshBrowsing]);
-  useEffect(() => {
-    if (!host) return;
-    const reloadPreference = (event: StorageEvent) => {
-      if (event.key === null || event.key === `keryx.desktop.sshGitHub.${identity}`) setSshPreference(readSshGitHubPreference(identity));
-    };
-    window.addEventListener("storage", reloadPreference);
-    return () => window.removeEventListener("storage", reloadPreference);
-  }, [host, identity]);
-  const sshGitHub: SshGitHubAccounts | undefined = host ? {
-    host, identity, list: sshAccountList, error: githubAccountError || sshAccountError, reload: () => void refreshGitHubAccount(),
-  } : undefined;
-
-  useEffect(() => {
-    const refresh = () => void refreshGitHubAccount();
-    refresh();
-    window.addEventListener("focus", refresh);
-    return () => {
-      accountRevision.current += 1;
-      window.removeEventListener("focus", refresh);
-    };
-  }, [refreshGitHubAccount]);
 
   const activity = useMemo(() => projectActivity(s.marks), [s.marks]);
   const menuIndex = useMemo(() => isTauri() ? new Map(state.sessions.map(session => [session.sessionId, session])) : null, [state.sessions]);
@@ -753,7 +657,9 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     if (host) issueWork.setViewer(issueViewer ?? "");
   }, [host, issueViewer, localGitHub, hostIssueOrigin, issueWork.setViewer]);
 
-  const currentNotice = (localBrowsing ? !!localGitHub : !reviewDisconnected) && reviewNotice?.binding === boardViewer ? reviewNotice : undefined;
+  // The Pull requests indicator while the board is mounted (the layer gates it the same way), and the board's account.
+  const pullsIndicator = github.pullsIndicator;
+  const pullsViewer = github.pulls.snapshot?.viewer;
   const reviewsIndicator = !reviewDisconnected && reviewsNotice?.binding === reviewViewer ? reviewsNotice?.indicator ?? null : null;
   const sessionModel = modelOption(state.configOptions);
   const reviewModels = useMemo(() => modelChoices(sessionModel).flatMap(option => {
@@ -891,7 +797,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const shownFlowDir = sessionFlow && sessionFlags(sessionFlow).flow;
   const shownFlow = shownFlowDir ? flows.cards.find(card => card.dir === shownFlowDir) : undefined;
   const flowId = reviewFlowId(flows.cards, sessionFlow && sessionFlags(sessionFlow).flow, draftReview?.flowId);
-  const viewer = reviewViewer ?? currentNotice?.viewer;
+  const viewer = reviewViewer ?? pullsViewer;
   const [durableReviewLinks, setDurableReviewLinks] = useState<{ sessionId: string; viewer: string | undefined; links: SessionReviewSummary[] }>();
   const reviewSessionId = state.sessionId;
   const canReadSessionReviews = state.held && s.extensions.includes(SESSION_REVIEWS_METHOD);
@@ -953,27 +859,28 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   }, [cwd, reviewViewer, reviewDisconnected]);
   const sshGitHubBlocked = sshGitHub && !reviewViewer
     ? <SshGitHubUnavailable ssh={sshGitHub} account={githubAccount} onSettings={openProjectSettings} /> : null;
-  const browsing: SshGitHubBrowsing | undefined = host ? {
-    accounts: desktopAccounts?.accounts ?? null, accountError: desktopAccountError, repositories: sshRepositories,
-    repositoryError: sshRepositoryError, preference: sshPreference, reload: refreshSshBrowsing,
-    save: choice => { saveSshGitHubPreference(identity, choice); setSshPreference(choice); },
-    onLocalIntegrations: () => { settingsProjectReturn.current = true; setProjectSettings(false); openSettings("integrations", true); },
-  } : undefined;
+  // The layer reaches the window's navigation through this ref (read when called, so defined here, after the layer).
+  githubNavigation.current = {
+    openPullRequest: (repo, number) => {
+      go("review");
+      setReviewFocus({ repo, number, nonce: ++focusNonce.current });
+    },
+    openIssue: () => go("issues"),
+    openIssueOrigin,
+    openBoard: kind => go(kind === "pulls" ? "review" : "issues"),
+    openLocalIntegrations: () => { settingsProjectReturn.current = true; setProjectSettings(false); openSettings("integrations", true); },
+  };
   const browseBlocked = localBrowsing && browsing ? (!localGitHub && <SshGitHubBrowsingUnavailable browsing={browsing} onSettings={openProjectSettings} />) : sshGitHubBlocked;
   const issueRequest = useCallback<typeof requestIssues>(async (cwd, login, action, input) => {
     if (!localGitHub) return requestIssues(cwd, login, action, input);
     return requestIssues(cwd, login, action, input, localGitHub);
   }, [localGitHub]);
-  const loadLocalBoard = useCallback<typeof fetchReviewBoard>((cwd, state, repo, signal, viewer, period) =>
-    fetchReviewBoard(cwd, state, repo, signal, viewer, period, localGitHub), [localGitHub]);
-  const loadLocalDetail = useCallback<typeof fetchReviewDetail>((cwd, repo, number, viewer) =>
-    fetchReviewDetail(cwd, repo, number, viewer, localGitHub), [localGitHub]);
   useEffect(() => isTauri() ? watchNativeProjectSettings(openProjectSettings) : watchProjectSettings(identity, openProjectSettings), [identity, openProjectSettings]);
-  const localBoardRepositories = useCallback(async () => localGitHub ? [localGitHub.repository] : [], [localGitHub]);
   const showSshGitHub = host && (view === "issues" || view === "review" || view === "reviews");
   const browserAccount = localBrowsing && (view === "review" || (view === "issues" && !hostIssueOrigin));
 
   return (
+    <GitHubWorkspaceContext.Provider value={github}>
     <SessionReviewDeadlineSupport.Provider value={s.supportsReviewDeadline}>
     <AppShell
       cwd={cwd}
@@ -1003,7 +910,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       hasSession={state.sessionId !== null}
       status={status}
       flowsActive={flowsActive}
-      reviewIndicator={currentNotice?.indicator}
+      reviewIndicator={pullsIndicator}
       reviewsIndicator={reviewsIndicator}
       projects={projects.filter(project => !removedProjects?.includes(project))}
       activity={activity}
@@ -1058,7 +965,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
           </EmptyState>
         ) : (githubAccount || githubAccountError) ? (
           <ReviewsView key={reviewViewer ?? "active-gh"} expectedViewer={reviewViewer} active={workView === "reviews"} cwd={cwd}
-            focus={reviewsFocus} onFocusHandled={reviewsFocusHandled} reloadSignal={watcherPolls}
+            focus={reviewsFocus} onFocusHandled={reviewsFocusHandled} reloadSignal={github.watcher.polls}
             rulesTarget={boardIdentity} onIndicatorChange={updateReviewsNotice} onVerifiedList={setVerifiedReviewList} flows={flows.cards} reviewModels={reviewModels}
             onChoosePullRequest={() => go("review")} onCheckReviewRouting={checkReviewRouting}
             sessionMarks={s.marks} onResumeReview={resumeInterruptedReview} runCommand={boardReviewRun} onOpenOriginSession={openOriginReviewSession} onOpenReviewSession={openReviewWorkspace} onFixFindings={fixFindingsFromReviews} onOpenFlow={(dir) => {
@@ -1068,13 +975,12 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         ) : null)}
       </div>
       <div className="view" hidden={view !== "review"}>
-        {browseBlocked || (!localBrowsing && reviewDisconnected ? (
+        {browseBlocked || (!github.pulls.board.enabled ? (
           <EmptyState title="GitHub is not connected" icon="pr">
             <Button onClick={openProjectSettings}>Choose an account</Button>
           </EmptyState>
         ) : (
-          <ReviewBoard key={JSON.stringify([boardViewer, localGitHub])} expectedViewer={boardViewer} onIndicatorChange={updateReviewNotice} active={workView === "review"} cwd={cwd} flows={flows.cards} reviewModels={reviewModels} currentRepairModel={currentReviewModel} runCommand={boardReviewRun} onOpenReviewSession={openOriginReviewSession} onOpenInReviews={localBrowsing ? undefined : openInReviews} onWatcherPoll={noteWatcherPoll} onIdentityChange={setBoardIdentity}
-            {...(localBrowsing && { viewOnly: true, load: loadLocalBoard, loadDetail: loadLocalDetail, listRepositories: localBoardRepositories })}
+          <ProjectReviewBoard key={JSON.stringify([boardViewer, localGitHub])} active={workView === "review"} cwd={cwd} flows={flows.cards} reviewModels={reviewModels} currentRepairModel={currentReviewModel} runCommand={boardReviewRun} onOpenReviewSession={openOriginReviewSession} onOpenInReviews={localBrowsing ? undefined : openInReviews}
             sessions={subjectSessions} sessionMarks={s.marks} reviewList={localBrowsing ? null : verifiedReviewList} focus={reviewFocus} onFocusHandled={reviewFocusHandled}
             onOpenSubjectSession={openPrFromBoard} onCreateFlow={createFlowFromBoard} onOpenFlow={openFlowFromBoard}
             flowOffers={flowOffers} onLinkFlowOffer={linkFlowOffer} onDismissFlowOffer={dismissFlowOffer} />
@@ -1101,11 +1007,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
           accountError={githubAccountError} onRetryAccount={() => void refreshGitHubAccount()}
           onboarding={!projectSettings}
           onSaved={(account) => {
-            accountRevision.current += 1;
-            setGitHubAccount(account);
-            setGitHubAccountError("");
+            github.account.applySaved(account);
             setProjectSettings(false);
-            if (host) void refreshGitHubAccount();
           }}
           onClose={() => {
             setOnboardingDismissed(true);
@@ -1159,5 +1062,6 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       {!s.fatal && !topPermission && topAsk ? <AskUserDialog key={topAsk.id} pending={topAsk} onAnswer={s.answerAsk} onSendToTelegram={s.projectTelegramQuestion} /> : null}
     </AppShell>
     </SessionReviewDeadlineSupport.Provider>
+    </GitHubWorkspaceContext.Provider>
   );
 }
