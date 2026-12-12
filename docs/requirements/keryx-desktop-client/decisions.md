@@ -1,5 +1,5 @@
 # Keryx Desktop Client — Decisions
-Version: 0.2.0
+Version: 0.2.1
 
 All decisions below were taken by the owner on 2026-11-17 in the session
 that produced this package.
@@ -226,6 +226,12 @@ Rejected: ACP v1 `terminal/*` (one command per terminal; removed in ACP v2);
 Chromium or a system Chrome over CDP (owner chose WKWebView now; 150–300 MB,
 or a dependency on an installed Chrome); importing Chrome cookies; per-site
 approval rules; raising the minimum macOS to 14.
+
+Revised 2026-12-12 (owner, [Keryx Desktop navigation](../keryx-desktop-navigation/specification.md#10-решения) D6):
+the title-bar panel toggles go. The panel opens from a vertical rail of
+groups at the window's right edge, and Terminal and Browser become two of its
+groups. `Ctrl+\``, `Cmd+Shift+B`, the native menu and the panel opening on
+agent tools stay. Specified, not implemented.
 
 ## D-14 `/delegate` runs interactively in the built-in terminal — decided 2026-11-18
 

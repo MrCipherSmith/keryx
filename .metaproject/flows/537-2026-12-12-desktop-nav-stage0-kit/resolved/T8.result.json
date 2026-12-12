@@ -1,0 +1,65 @@
+{
+  "task_id": "task-8",
+  "task_name": "Fix round 2 for flow 537: gallery Dialog tone stages (architecture F-101) and nested-DOM selector tests for full and wide (testing F-009)",
+  "task_type": "fix",
+  "status": "success",
+  "description": "kit.gallery.tsx: two default-size Dialog stages after the default one, labelled danger and warn, each a real Dialog with its tone, an icon, a sentence of body text and a footer in the matching spirit (Cancel and a danger Delete branch; Cancel and a primary Go on anyway); the Dialog note gains one clause saying a tone tints the icon at any size. kit.gallery.test.tsx: the frame and dialog counts go from 4 to 6, the frame labels and sizes are asserted in order (default, danger, warn, wide long, wide short, full), and the tone classes are counted (one danger, one warn, four default). Dialog.dom.test.tsx: a new test mounts a real size full Dialog with a default Dialog nested in it and asserts that the outer dialog matches FULL_DIALOG and its body matches FULL_BODY, that the nested dialog and its body match neither, and (as the hazard a descendant combinator would have) that both match the descendant forms; a second new test shows a wide dialog matches WIDE_DIALOG and never the full selectors, and a default dialog matches none. A wrapper added around .dialog or .dialog-body in ui.tsx turns the first test red.",
+  "files_modified": [
+    "apps/desktop/src/components/kit.gallery.tsx",
+    "apps/desktop/src/components/kit.gallery.test.tsx",
+    "apps/desktop/src/components/Dialog.dom.test.tsx"
+  ],
+  "files_created": [],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "not applicable: apps/desktop has no lint script; tsc --noEmit is its static check",
+  "type_check_result": "pass: cd apps/desktop && bunx tsc --noEmit exit 0, no output (run after the last edit)",
+  "test_result": "skipped: bun test is forbidden by the project rule (CI is the signal), so the new and changed tests were written but never run, red or green",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "both items of the brief implemented; the tests that pin them are unproven here (not run); frozen AC1 to AC12 are untouched and the diff stays inside AC11's paths",
+  "skill_drift": "none (no project skill covers apps/desktop)",
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "followed",
+      "summary": "Read the brief and the files before writing, wrote the assertions for each finding beside its change, and kept to the two items: nothing else in the gallery, the stylesheet or the components was touched. Red and green runs were not executed (project rule)."
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "followed",
+      "summary": "Strict TypeScript, no any and no non-null assertions (the new helper throws a contextual Error when a dialog has no body, and the nested test throws naming how many dialogs it found), named helpers, relative imports and type-only imports as before."
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "followed",
+      "summary": "New behaviour gets a test beside the code: each finding has an assertion that can fail (a wrapper around the dialog or its body turns the full test red), nothing is skipped or weakened, no sleeps or wall clock, no mock beyond what the file already uses."
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "followed",
+      "summary": "No catch blocks added; the test helpers fail loudly with a message naming what is missing instead of returning a value a caller could read as success."
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "followed",
+      "summary": "One small helper (bodyOf) with one job, no function over the length threshold, no boolean flag parameter; the gallery stages repeat the existing Stage and Dialog pattern, three copies of a short stage, below any duplication threshold that matters for markup."
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "read",
+      "summary": "Rules on parallel awaits, timeouts on external calls, bounded fan-out and blocking the serving thread; the new tests await one act() per step in order, call nothing external, fan out nothing and wait on no timer, so no rule applies."
+    }
+  ],
+  "assumptions": [
+    "happy-dom's matches() answers the three-part child selector `.overlay[data-size=\"full\"] > .dialog > .dialog-body` against a real rendered dialog; checked with a one-off probe, not with bun test.",
+    "icon names `trash` and `alert` exist in the kit's icon set (both are already used in the gallery); tsc accepts them."
+  ],
+  "not_touched": [],
+  "notes": "NOT RUN: bun test (project rule), so the new and changed tests are unproven; no browser look at the two new stages (the icon tint of .tone-danger and .tone-warn is read from the stylesheet, not seen). RAN: cd apps/desktop && bunx tsc --noEmit exit 0; bun run dev/kit.tsx --out <scratchpad file> exit 0 with stderr empty (0 bytes); the page holds one `dialog tone-danger`, one `dialog tone-warn` and four `dialog tone-default`. One-off probes in the scratchpad, outside the repo and not the test suite: (a) the gallery test's own setup and inputs: 9 tablists, 8 aria-selected=true, frames in the order default, danger, warn, wide long, wide short, full, 6 dialogs and 6 aria-modal, no gallery warning, the control keyless list reported a key warning; (b) the real Dialog under happy-dom: on a full dialog with a default one nested, outer dialog and body match the full child selectors (true, true), the nested dialog and body do not (false, false) while the descendant forms match them (true, true); a wide dialog matches the wide selector and neither full one; a default dialog matches none; with a wrapper hand-built around the dialog both answers are false, with a wrapper around the body the dialog answer stays true and the body answer is false, so the full test goes red in each case. CHOICES THE BRIEF DOES NOT DECIDE: (1) the danger stage asks 'Delete this branch?' with a ghost Cancel and a danger Delete branch button, the warn stage asks 'Go on without a review?' with a ghost Cancel and a primary Go on anyway button, with the icons trash and alert; the wording is mine and is one line each to change. (2) The Dialog note clause is 'A tone, danger or warn, tints its icon at any size', placed after the sentence on the default size; it describes the tone's one visible effect in components.css (the icon's colours). (3) The tone-class counts in kit.gallery.test.tsx (1, 1, 4) pin that the two new stages really carry a tone; they would need updating by whoever adds another toned stage. (4) The second new Dialog test (a wide dialog and a default one against the full selectors) goes beyond the 'plus the negatives that matter' list only by the default-size case, which is the same three lines."
+}
