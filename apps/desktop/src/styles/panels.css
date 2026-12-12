@@ -115,6 +115,8 @@
 }
 .browser-address:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .browser-error { display: flex; align-items: center; gap: 6px; padding: 6px var(--sp-2); font-size: var(--fs-sm); color: var(--danger); border-bottom: 1px solid var(--border); flex: none; }
+/* A line under the address bar: Chrome's sign-in on offer, an import done, Chrome failing to start. */
+.browser-note.inline-banner { flex: none; margin: 0; padding: 4px var(--sp-2); gap: 6px; font-size: var(--fs-sm); border-radius: 0; border-width: 0 0 1px; }
 .browser-body { position: relative; flex: 1; min-height: 0; display: flex; background: var(--bg-surface); }
 /* The Chromium engine's page: a screencast canvas the size of the panel body (the page's viewport). */
 .chrome-view { position: absolute; inset: 0; overflow: hidden; background: #fff; outline: none; }

@@ -5,9 +5,20 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Keryx Desktop's browser panel keeps one browser storage for every local project by default, so a sign-in made in one project holds in all of them. **Settings → Browser panel → Sign-ins** brings back a storage per project; an SSH project always keeps its own. With the Chromium engine one Chrome serves every project on the same storage and stops when the last of them closes. Sign-ins made before this change are not carried over to the shared storage; they stay on disk, and choosing **Per project** brings them back unchanged.
+
 ### Added
 
 - Desktop: Settings → Integrations → Voice shows which parts of Kesha Voice Kit are installed on this Mac (the kesha command, the speech models and voices, pause detection) and installs a missing part with one button, showing the installer's output as it runs; a running step can be cancelled. Keryx runs Kesha's own installer and bundles nothing. The voices can be chosen for any of the nine languages Kesha speaks, not only the app's own two. On a network that inspects secure connections (Zscaler and the like), whose certificate Kesha's own downloader refuses, the download runs again through a mirror Keryx starts on 127.0.0.1 for that download: it fetches the same files from huggingface.co with macOS's `curl`, which trusts the system's certificates, and Kesha still checks each file against its pinned hash. Pause detection, which Kesha fetches from github.com, is placed in Kesha's cache the same way and checked against that hash. `kesha` is also found in Bun's own folder (`~/.bun/bin`) when the login shell's PATH does not name it, and the composer's voice buttons appear as soon as an installation ends. Not yet tried in the running application.
+- The browser panel offers Chrome's sign-in when the open page's site is signed in in Google Chrome but not in the panel: **Use Chrome's sign-in** copies that site's cookies and reloads the page. Deciding whether to offer reads only cookie names and hosts from Chrome, never values, and asks for no Keychain access; the copy itself asks as the cookie import does.
+- An **Open in Chrome** button in the browser panel's address bar opens the page in Google Chrome, where the user's own sign-ins are.
+
+### Fixed
+
+- Sites no longer see the browser panel's Chromium as a bot: it sends an ordinary Chrome user agent instead of `HeadlessChrome/…`, and `navigator.webdriver` is false. Sign-in pages and bot checks refused it before.
+- When Chrome cannot start, the browser panel now says why and offers **Try Chrome again**. Before, the project silently switched to WebKit until the app quit.
 
 ## [0.5.2] - 2026-12-12
 

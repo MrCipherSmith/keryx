@@ -1,5 +1,6 @@
-//! Import cookies from the installed Google Chrome into the current project's
-//! Chromium profile (browser panel, Chromium engine only).
+//! Import cookies from the installed Google Chrome into the browser panel's
+//! Chromium profile (Chromium engine only): the one local projects share, or the
+//! project's own (`browserProfile`, see `browser::browser_storage_key`).
 //!
 //! - It is a one-time copy of the domains the user picks, not a sync: later
 //!   changes in Chrome stay there until the next import.
@@ -203,6 +204,135 @@ pub fn selected(host_key: &str, picked: &[String]) -> bool {
     picked.iter().any(|p| normalize_host(p) == h)
 }
 
+// ---- the sign-in offer: Chrome is signed in to the page's site, this browser is not ----
+
+/// A cookie of a Chrome profile without its value: enough to tell where it belongs and whether it
+/// is a sign-in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NameRow {
+    pub host_key: String,
+    pub name: String,
+    pub expires_utc: i64,
+    pub partitioned: bool,
+}
+
+/// What the panel offers when the page's site has a sign-in in Chrome that this browser lacks.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignInHint {
+    /// The Chrome profile to import from (its folder name).
+    pub profile: String,
+    pub profile_name: String,
+    /// The domains to import (as the picker lists them): every cookie the site gets, not only the
+    /// sign-in ones, so the session works as it does in Chrome.
+    pub domains: Vec<String>,
+    /// Sign-in cookies Chrome has for the site that this browser lacks.
+    pub missing: u64,
+}
+
+/// The host a page's address offers a sign-in for: a named http(s) site, never a local one.
+pub fn hint_host(url: &str) -> Option<String> {
+    let u = tauri::Url::parse(url).ok()?;
+    if !matches!(u.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = u.host_str()?.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    // Addresses (192.168.…, ::1) are local servers, not sites anyone signs in to in Chrome.
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return None;
+    }
+    let local = host == "localhost" || [".localhost", ".test", ".local", ".internal"].iter().any(|s| host.ends_with(s));
+    (!local && host.contains('.')).then_some(host)
+}
+
+/// Whether a cookie name usually carries a sign-in (a session id or an auth token) rather than a
+/// preference or analytics: `user_session`, `SAPISID`, `connect.sid`, `PHPSESSID`, `auth_token`.
+pub fn looks_like_sign_in(name: &str) -> bool {
+    name.split(|c: char| !c.is_ascii_alphanumeric()).map(|t| t.to_ascii_lowercase()).any(|t| {
+        t.ends_with("sid")
+            || t.contains("sess")
+            || t.contains("auth")
+            || t.contains("token")
+            || t.contains("login")
+            || t.contains("jwt")
+            || t.contains("remember")
+            || t.starts_with("user")
+            || t.ends_with("user")
+    })
+}
+
+/// Whether a cookie stored under `host_key` is sent to `host` (a domain cookie, with a leading dot,
+/// also to its subdomains).
+pub fn applies(host_key: &str, host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    match host_key.strip_prefix('.') {
+        Some(domain) => {
+            let d = domain.to_ascii_lowercase();
+            host == d || host.ends_with(&format!(".{d}"))
+        }
+        None => host_key.eq_ignore_ascii_case(&host),
+    }
+}
+
+fn expired(expires_utc: i64, now_unix: f64) -> bool {
+    expires_utc > 0 && expires_utc as f64 / 1_000_000.0 - WINDOWS_TO_UNIX <= now_unix
+}
+
+/// For `host`: the domains to import and how many live sign-in cookies `rows` (a Chrome profile)
+/// has there that this browser lacks (`have`: its cookies as (shown host, name)). `None` when it
+/// lacks none, so a site this browser is already signed in to is not offered.
+pub fn missing_sign_in(rows: &[NameRow], have: &std::collections::HashSet<(String, String)>, host: &str, now_unix: f64) -> Option<(Vec<String>, u64)> {
+    let live: Vec<&NameRow> = rows.iter().filter(|r| !r.partitioned && applies(&r.host_key, host) && !expired(r.expires_utc, now_unix)).collect();
+    let missing = live
+        .iter()
+        .filter(|r| looks_like_sign_in(&r.name) && !have.contains(&(normalize_host(&r.host_key), r.name.clone())))
+        .count() as u64;
+    if missing == 0 {
+        return None;
+    }
+    let mut domains: Vec<String> = live.iter().map(|r| normalize_host(&r.host_key)).collect();
+    domains.sort();
+    domains.dedup();
+    Some((domains, missing))
+}
+
+/// One Chrome profile's cookies without values.
+type NameRows = std::sync::Arc<Vec<NameRow>>;
+/// A profile folder, when its cookies were read, and what was read.
+type CachedNames = (String, std::time::Instant, NameRows);
+
+/// Cookie names and hosts of a Chrome profile, kept a few minutes: the offer is asked on every page
+/// the user opens, and each read copies Chrome's database.
+static NAME_CACHE: std::sync::Mutex<Vec<CachedNames>> = std::sync::Mutex::new(Vec::new());
+const NAMES_FRESH: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn name_rows(root: &Path, dir: &str) -> Result<NameRows, String> {
+    {
+        let cache = NAME_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache.iter().find(|e| e.0 == dir && e.1.elapsed() < NAMES_FRESH) {
+            return Ok(entry.2.clone());
+        }
+    }
+    let copy = TempCopy::of(&cookies_file(root, dir)?)?;
+    let columns: Vec<String> = query(&copy.db, "PRAGMA table_info(cookies)")?.iter().filter_map(|c| c.get("name").and_then(|n| n.as_str()).map(String::from)).collect();
+    let partition = if columns.iter().any(|c| c == "top_frame_site_key") { "top_frame_site_key" } else { "'' AS top_frame_site_key" };
+    // Names, hosts and expiry only: no value, encrypted or not, is read.
+    let rows: Vec<NameRow> = query(&copy.db, &format!("SELECT host_key, name, expires_utc, {partition} FROM cookies"))?
+        .iter()
+        .map(|v| NameRow {
+            host_key: v.get("host_key").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            name: v.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            expires_utc: v.get("expires_utc").and_then(|x| x.as_i64()).unwrap_or(0),
+            partitioned: !v.get("top_frame_site_key").and_then(|x| x.as_str()).unwrap_or("").is_empty(),
+        })
+        .collect();
+    let rows = std::sync::Arc::new(rows);
+    let mut cache = NAME_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.retain(|e| e.0 != dir);
+    cache.push((dir.to_string(), std::time::Instant::now(), rows.clone()));
+    Ok(rows)
+}
+
 fn hex_decode(s: &str) -> Option<Vec<u8>> {
     if s.len() % 2 != 0 {
         return None;
@@ -394,7 +524,8 @@ pub async fn cookie_scan(app: AppHandle, view: Webview, profile: String) -> Resu
     .map_err(|e| e.to_string())?
 }
 
-/// Copy the picked domains' cookies from Chrome profile `profile` into this project's browser.
+/// Copy the picked domains' cookies from Chrome profile `profile` into this project's browser
+/// (its profile, which other local projects may share).
 #[tauri::command]
 pub async fn cookie_import(app: AppHandle, view: Webview, profile: String, domains: Vec<String>) -> Result<ImportResult, String> {
     is_project_view(&app, &view)?;
@@ -433,6 +564,50 @@ pub async fn cookie_import(app: AppHandle, view: Webview, profile: String, domai
             }
         }
         Ok(result)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Whether a Chrome profile is signed in to `url`'s site where this project's browser is not: the
+/// profile with the most such sign-in cookies and the domains to import, for the panel to offer.
+/// Reads cookie names and hosts only (nothing is decrypted, the Keychain is not touched). `None`
+/// for a local page, the WebKit engine, a browser that is not running, or nothing to offer.
+#[tauri::command]
+pub async fn cookie_hint(app: AppHandle, view: Webview, url: String) -> Result<Option<SignInHint>, String> {
+    is_project_view(&app, &view)?;
+    let label = view.label().to_string();
+    let Some(host) = hint_host(&url) else { return Ok(None) };
+    if !engine::is_chromium(&app, &label) {
+        return Ok(None);
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(root) = chrome_root().filter(|r| r.is_dir()) else { return Ok(None) };
+        // Never starts a browser: the offer is about a page that is open.
+        let Some(cdp) = engine::running_cdp(&app, &label) else { return Ok(None) };
+        let ours = cdp.call(None, "Storage.getCookies", json!({}))?;
+        let have: std::collections::HashSet<(String, String)> = ours
+            .get("cookies")
+            .and_then(|c| c.as_array())
+            .into_iter()
+            .flatten()
+            .map(|c| {
+                let s = |k: &str| c.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                (normalize_host(&s("domain")), s("name"))
+            })
+            .collect();
+        drop(ours);
+        let now = now_unix();
+        let mut best: Option<SignInHint> = None;
+        for p in profiles(&root) {
+            let Ok(rows) = name_rows(&root, &p.dir) else { continue };
+            let Some((domains, missing)) = missing_sign_in(&rows, &have, &host, now) else { continue };
+            if best.as_ref().is_some_and(|b| b.missing >= missing) {
+                continue;
+            }
+            best = Some(SignInHint { profile: p.dir, profile_name: p.name, domains, missing });
+        }
+        Ok(best)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -635,5 +810,59 @@ mod tests {
         let scan = query(&db, "SELECT host_key, COUNT(*) AS n FROM cookies GROUP BY host_key").unwrap();
         let grouped = group_domains(scan.iter().map(|r| (r["host_key"].as_str().unwrap().to_string(), r["n"].as_u64().unwrap())));
         assert_eq!(grouped.len(), 3);
+    }
+
+    #[test]
+    fn only_named_sites_get_a_sign_in_offer() {
+        assert_eq!(hint_host("https://github.com/login").as_deref(), Some("github.com"));
+        assert_eq!(hint_host("https://Gist.GitHub.com/x").as_deref(), Some("gist.github.com"));
+        for local in ["http://localhost:5173/", "http://app.localhost/", "http://127.0.0.1:3000/", "http://[::1]:8080/", "http://192.168.1.4/",
+            "http://dev.test/", "http://printer.local/", "about:blank", "file:///tmp/a.html", "not a url"] {
+            assert_eq!(hint_host(local), None, "{local}");
+        }
+    }
+
+    #[test]
+    fn sign_in_cookies_are_told_from_preferences_and_analytics() {
+        for name in ["user_session", "__Host-user_session_same_site", "dotcom_user", "SAPISID", "__Secure-1PSID", "connect.sid", "PHPSESSID", "_gitlab_session", "auth_token", "remember_user_token"] {
+            assert!(looks_like_sign_in(name), "{name}");
+        }
+        for name in ["_ga", "_gid", "_octo", "tz", "logged_in", "preferred_color_mode", "sidebar_state", "cpu_bucket", "_device_id"] {
+            assert!(!looks_like_sign_in(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn domain_cookies_reach_subdomains_and_host_cookies_do_not() {
+        assert!(applies(".github.com", "github.com"));
+        assert!(applies(".github.com", "gist.github.com"));
+        assert!(!applies(".github.com", "notgithub.com"));
+        assert!(applies("github.com", "GitHub.com"));
+        assert!(!applies("github.com", "gist.github.com"));
+    }
+
+    #[test]
+    fn a_site_is_offered_only_while_this_browser_lacks_a_sign_in_that_chrome_has() {
+        let row = |host: &str, name: &str| NameRow { host_key: host.into(), name: name.into(), expires_utc: 0, partitioned: false };
+        let chrome = vec![
+            row(".github.com", "user_session"),
+            row(".github.com", "_octo"),
+            row("github.com", "_gh_sess"),
+            row(".example.org", "user_session"),
+            NameRow { partitioned: true, ..row(".github.com", "dotcom_user") },
+            // Expired long ago (Chrome time: microseconds since 1601).
+            NameRow { expires_utc: 1, ..row(".github.com", "auth_token") },
+        ];
+        let now = 1_800_000_000.0;
+        let pair = |h: &str, n: &str| (h.to_string(), n.to_string());
+
+        // A first anonymous visit here set `_octo` and `_gh_sess`, not the sign-in.
+        let anonymous: std::collections::HashSet<(String, String)> = [pair("github.com", "_octo"), pair("github.com", "_gh_sess")].into_iter().collect();
+        assert_eq!(missing_sign_in(&chrome, &anonymous, "github.com", now), Some((vec!["github.com".to_string()], 1)));
+
+        let mut signed_in = anonymous.clone();
+        signed_in.insert(pair("github.com", "user_session"));
+        assert_eq!(missing_sign_in(&chrome, &signed_in, "github.com", now), None);
+        assert_eq!(missing_sign_in(&chrome, &anonymous, "gitlab.com", now), None);
     }
 }

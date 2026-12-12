@@ -200,9 +200,11 @@ impl Browser {
         Browser { cdp }
     }
 
-    /// Open a new tab (on `about:blank`; navigate it afterwards).
+    /// Open a new tab (on `about:blank`; navigate it afterwards), in a window of its own: a headless
+    /// window draws only its front tab, so the tabs that project views sharing this browser show at
+    /// the same time must not share one.
     pub fn open_page(&self) -> Result<Arc<Page>, String> {
-        let target = self.cdp.call(None, "Target.createTarget", json!({ "url": "about:blank" }))?;
+        let target = self.cdp.call(None, "Target.createTarget", json!({ "url": "about:blank", "newWindow": true }))?;
         let target_id = target.get("targetId").and_then(|t| t.as_str()).ok_or("No target id")?.to_string();
         Page::attach(self.cdp.clone(), target_id)
     }

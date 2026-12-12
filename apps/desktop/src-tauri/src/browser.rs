@@ -10,7 +10,10 @@
 //! The dev server's origin is the one `http` origin Tauri treats as the app's
 //! own, so a debug build refuses it here.
 //!
-//! Storage is per project on macOS 14+ (`data_store_identifier`); below that
+//! Storage (`browser_storage_key`) is one store every local project shares, so a
+//! sign-in made in one project holds in all of them; the `browserProfile`
+//! setting `project` gives each project its own, and an SSH project always has
+//! its own. WebKit keeps it on macOS 14+ (`data_store_identifier`); below that
 //! the only alternative is the app's own default store, so tabs run
 //! non-persistent there.
 
@@ -59,8 +62,13 @@ pub enum BrowserEvent {
     Closed { id: u64 },
     /// The agent acted on the browser: show the panel on this tab.
     Show { id: u64 },
-    /// The view's engine changed (Chromium could not start: WebKit from now on).
-    Engine { engine: String },
+    /// The view's engine changed: Chromium could not start (`reason` says why), so WebKit runs the
+    /// view's tabs until the user asks to try Chrome again (`browser_engine_retry`).
+    Engine {
+        engine: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
 }
 
 #[derive(Default)]
@@ -137,12 +145,43 @@ pub fn page_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
     allowed_scheme(url) && !dev_url.is_some_and(|d| d.origin() == url.origin())
 }
 
-/// Only used for hashing per-project browser storage, never as a local filesystem root.
+/// Whose sign-ins and site data a project's browser panel keeps (the `browserProfile` setting).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ProfileSetting {
+    /// One storage for every local project: sign in once, signed in everywhere.
+    #[default]
+    Shared,
+    /// Each project its own storage.
+    Project,
+}
+
+/// The storage key all local projects share. No project has it: a project's key is an absolute
+/// path or an `ssh:` address.
+pub const SHARED_STORAGE: &str = "<shared>";
+
+/// The storage key of a local project (`project`: its folder) under `setting`.
+pub fn local_storage_key(setting: ProfileSetting, project: std::path::PathBuf) -> std::path::PathBuf {
+    match setting {
+        ProfileSetting::Shared => SHARED_STORAGE.into(),
+        ProfileSetting::Project => project,
+    }
+}
+
+/// Whether project view `label` is an SSH project (its pages reach the remote through forwards).
+pub(crate) fn is_remote_view(app: &AppHandle, label: &str) -> bool {
+    app.state::<ProjectWindows>().cwd_for(label).is_some_and(|cwd| cwd.starts_with("ssh:"))
+}
+
+/// The browser storage project view `label` uses, as a key for hashing (never a local filesystem
+/// root): an SSH project's own, otherwise per `browserProfile` (see `local_storage_key`). `None` for
+/// a view that is not a project.
 pub(crate) fn browser_storage_key(app: &AppHandle, label: &str) -> Option<std::path::PathBuf> {
     if let Some(remote) = app.state::<ProjectWindows>().cwd_for(label).filter(|s| s.starts_with("ssh:")) {
         return Some(remote.into());
     }
-    app.state::<PanelRoots>().get(label)
+    let root = app.state::<PanelRoots>().get(label)?;
+    Some(local_storage_key(crate::settings::load_settings(app).browser_profile, root))
 }
 
 /// Subrequests to a loopback origin in a remote Chromium view must use its own
@@ -783,6 +822,18 @@ pub fn browser_engine(app: AppHandle, view: Webview) -> engine::Kind {
     engine::kind(&app, view.label())
 }
 
+/// Try Chrome again after it could not start: the view's engine is decided anew (from the setting)
+/// and returned. Its WebKit tabs must be closed first, since a view runs one engine at a time.
+#[tauri::command]
+pub fn browser_engine_retry(app: AppHandle, view: Webview) -> Result<engine::Kind, String> {
+    let label = view.label();
+    if !app.state::<Browsers>().list(label).is_empty() {
+        return Err("Close this project's browser tabs first, then try Chrome again".into());
+    }
+    engine::forget_kind(&app, label);
+    Ok(engine::kind(&app, label))
+}
+
 /// The Chromium engine's screencast of the active tab, for the panel's canvas.
 #[tauri::command]
 pub async fn browser_frames(app: AppHandle, view: Webview, on_frame: tauri::ipc::Channel<engine::Frame>) -> Result<(), String> {
@@ -838,6 +889,16 @@ mod tests {
         let a = store_id(Path::new("/Users/me/a"));
         assert_eq!(a, store_id(Path::new("/Users/me/a")));
         assert_ne!(a, store_id(Path::new("/Users/me/b")));
+    }
+
+    #[test]
+    fn local_projects_share_one_storage_unless_each_keeps_its_own() {
+        let (a, b) = (std::path::PathBuf::from("/Users/me/a"), std::path::PathBuf::from("/Users/me/b"));
+        let shared = local_storage_key(ProfileSetting::Shared, a.clone());
+        assert_eq!(shared, local_storage_key(ProfileSetting::Shared, b.clone()));
+        assert_ne!(store_id(&shared), store_id(&a));
+        assert_eq!(local_storage_key(ProfileSetting::Project, a.clone()), a);
+        assert_ne!(local_storage_key(ProfileSetting::Project, a), local_storage_key(ProfileSetting::Project, b));
     }
 
     #[test]

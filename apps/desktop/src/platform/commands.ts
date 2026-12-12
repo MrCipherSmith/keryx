@@ -9,12 +9,16 @@ export type KeryxSource = "auto" | "bundled" | "path" | "custom";
 /** The browser panel's engine: `auto` is Chromium when a Chrome is installed, else WebKit. */
 export type BrowserEngineSetting = "auto" | "chromium" | "webkit";
 
+/** Whose sign-ins the browser panel keeps: `shared` by every local project, or each `project` its own. */
+export type BrowserProfileSetting = "shared" | "project";
+
 export interface Settings {
   keryxSource: KeryxSource;
   customPath: string | null;
   recentProjects: string[];
   removedProjects?: string[];
   browserEngine?: BrowserEngineSetting;
+  browserProfile?: BrowserProfileSetting;
 }
 
 export interface StartInfo {
@@ -157,12 +161,17 @@ export async function openExternal(url: string, browser?: string): Promise<void>
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
-export async function openPullRequest(url: string): Promise<void> {
+/** Open an http(s) URL in Google Chrome, where the user's own sign-ins are; the system browser when Chrome is not there. */
+export async function openInChrome(url: string): Promise<void> {
   try {
     await openExternal(url, "Google Chrome");
   } catch {
     await openExternal(url);
   }
+}
+
+export async function openPullRequest(url: string): Promise<void> {
+  await openInChrome(url);
 }
 
 type FolderPrompter =(title: string) => Promise<string | null>;

@@ -1,10 +1,13 @@
-import { IconButton } from "../components/Button";
+import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
-import { onOverlayChange, overlayOpen } from "../components/ui";
+import { Banner } from "../components/Status";
+import { onOverlayChange, overlayOpen, Spinner } from "../components/ui";
+import { openInChrome } from "../platform/commands";
 import {
   browserClose,
   browserEngine,
+  browserEngineRetry,
   browserGo,
   browserLayout,
   browserList,
@@ -13,16 +16,49 @@ import {
   browserPick,
   browserPickCancel,
   browserSelect,
+  cookieHint,
+  cookieImport,
   isPicked,
   onBrowserEvent,
   type BrowserEngine,
   type BrowserTab,
+  type SignInHint,
 } from "../platform/panels";
 import { ChromeView } from "./ChromeView";
 import { CookieImportDialog } from "./CookieImportDialog";
 import { addPick } from "./elementPicks";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/**
+ * The site a page may have a Chrome sign-in for: a named http(s) host, never a local server (the
+ * host decides the same way; this only spares it the question).
+ */
+export function hintSite(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    const h = u.hostname.toLowerCase();
+    if (!h.includes(".") || h.startsWith("[") || /^[\d.]+$/.test(h)) return null;
+    if (h === "localhost" || [".localhost", ".test", ".local", ".internal"].some((s) => h.endsWith(s))) return null;
+    return h;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a page is served on loopback (in an SSH project: the remote's, which this Mac cannot open). */
+export function isLoopback(url: string): boolean {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return h === "localhost" || h.endsWith(".localhost") || h.startsWith("127.") || h === "[::1]" || h === "0.0.0.0";
+  } catch {
+    return false;
+  }
+}
+
+/** Sites whose sign-in offer the user turned down, for the rest of the app run. */
+const declinedSites = new Set<string>();
 
 export function tabLabel(t: BrowserTab): string {
   if (t.title.trim()) return t.title.trim();
@@ -65,6 +101,12 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
   const activeTab = tabs.find((t) => t.id === active) ?? null;
   const [engine, setEngine] = useState<BrowserEngine | null>(null);
   const [cookiesOpen, setCookiesOpen] = useState(false);
+  // Why Chrome could not start (the project's browser fell back to WebKit), until dismissed or retried.
+  const [engineNote, setEngineNote] = useState<string | null>(null);
+  // Chrome is signed in to the active page's site and this browser is not.
+  const [hint, setHint] = useState<{ site: string; tab: number; offer: SignInHint } | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -92,6 +134,7 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
         if (e.tab.active) setActive(e.tab.id);
       } else if (e.kind === "engine") {
         setEngine(e.engine);
+        setEngineNote(e.reason ?? null);
       } else if (e.kind === "closed") {
         setTabs((t) => t.filter((x) => x.id !== e.id));
         setActive((a) => (a === e.id ? null : a));
@@ -108,6 +151,64 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
   useEffect(() => {
     if (!editing) setAddress(shownUrl);
   }, [shownUrl, editing]);
+
+  // Offer Chrome's sign-in for the active page's site once it has loaded (Chromium only: the import
+  // goes into its profile). The host reads cookie names, never values, and asks for no Keychain.
+  const hintUrl = engine === "chromium" && activeTab && !activeTab.loading ? activeTab.url : "";
+  const hintTab = activeTab?.id ?? null;
+  useEffect(() => {
+    const site = hintSite(hintUrl);
+    if (!site || hintTab === null || declinedSites.has(site)) {
+      setHint(null);
+      return;
+    }
+    let live = true;
+    const timer = setTimeout(() => {
+      cookieHint(hintUrl)
+        .then((offer) => live && setHint(offer ? { site, tab: hintTab, offer } : null))
+        .catch(() => live && setHint(null));
+    }, 400);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [hintUrl, hintTab]);
+
+  // A note about one tab's import does not follow the user to another tab.
+  useEffect(() => setNotice(null), [active]);
+
+  const copyChromeSignIn = async () => {
+    if (!hint) return;
+    const { offer, tab, site } = hint;
+    setImporting(true);
+    setError(null);
+    try {
+      const r = await cookieImport(offer.profile, offer.domains);
+      setHint(null);
+      setNotice(`Copied Chrome's sign-in to ${site} (${offer.profileName}): ${r.imported} cookies.`);
+      void browserGo(tab, "reload").catch(() => {});
+    } catch (e) {
+      setError(`Could not copy the sign-in from Chrome: ${errText(e)}`);
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const retryChrome = async () => {
+    setError(null);
+    try {
+      const next = await browserEngineRetry();
+      setEngine(next);
+      setEngineNote(null);
+      if (next !== "chromium") setError("Chrome is not available, so this project's browser keeps using WebKit (see Settings → Browser panel).");
+    } catch (e) {
+      setError(errText(e));
+    }
+  };
+
+  // Opening the page in Chrome: an SSH project's loopback pages are the remote's, which this Mac cannot reach.
+  const outsideUrl = activeTab && /^https?:\/\//i.test(activeTab.url) ? activeTab.url : null;
+  const remoteOnly = outsideUrl !== null && remoteHost !== undefined && isLoopback(outsideUrl);
 
   // Tell the host where the page goes; hide it when the panel or tab is hidden, or an overlay is up.
   const layout = useCallback(() => {
@@ -309,6 +410,16 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
 >
           <Icon name="lock" size={13} />
         </IconButton>
+        <IconButton
+          type="button"
+          size="sm"
+          disabled={outsideUrl === null || remoteOnly}
+          onClick={() => outsideUrl && void openInChrome(outsideUrl).catch((e) => setError(errText(e)))}
+          label="Open in Chrome"
+          title={remoteOnly ? `This page is served on ${remoteHost}; open it from there` : "Open in Chrome, with your own sign-ins"}
+        >
+          <Icon name="external" size={13} />
+        </IconButton>
       </form>
       {cookiesOpen ? <CookieImportDialog cwd={cwd} engine={engine} onClose={() => setCookiesOpen(false)} /> : null}
       {error ? (
@@ -317,11 +428,61 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
           <span>{error}</span>
         </div>
       ) : null}
+      {engineNote ? (
+        <Banner tone="warn" className="browser-note" role="status">
+          <Icon name="alert" size={13} />
+          <span>{engineNote}. This project's browser uses WebKit for now.</span>
+          <Button
+            type="button"
+            size="sm"
+            disabled={tabs.length > 0}
+            title={tabs.length > 0 ? "Close this project's browser tabs first" : undefined}
+            onClick={() => void retryChrome()}
+          >
+            Try Chrome again
+          </Button>
+          <IconButton type="button" size="sm" label="Dismiss" title="Dismiss" onClick={() => setEngineNote(null)}>
+            <Icon name="x" size={11} />
+          </IconButton>
+        </Banner>
+      ) : null}
+      {hint && hint.tab === active ? (
+        <Banner tone="info" className="browser-note" role="status">
+          <Icon name="user" size={13} />
+          <span>
+            Chrome ({hint.offer.profileName}) is signed in to {hint.site}; this browser is not.
+          </span>
+          <Button type="button" size="sm" variant="primary" disabled={importing} onClick={() => void copyChromeSignIn()}>
+            {importing ? <Spinner /> : null} Use Chrome's sign-in
+          </Button>
+          <IconButton
+            type="button"
+            size="sm"
+            label={`Not now for ${hint.site}`}
+            title="Not now"
+            onClick={() => {
+              declinedSites.add(hint.site);
+              setHint(null);
+            }}
+          >
+            <Icon name="x" size={11} />
+          </IconButton>
+        </Banner>
+      ) : null}
+      {notice ? (
+        <Banner tone="neutral" className="browser-note" role="status">
+          <Icon name="check" size={13} />
+          <span>{notice}</span>
+          <IconButton type="button" size="sm" label="Dismiss" title="Dismiss" onClick={() => setNotice(null)}>
+            <Icon name="x" size={11} />
+          </IconButton>
+        </Banner>
+      ) : null}
       <div ref={body} className="browser-body" data-testid="browser-body">
         {engine === "chromium" && activeTab ? <ChromeView tab={activeTab.id} /> : null}
         {!activeTab ? (
           <div className="panel-empty">
-            <span>{remoteHost ? `Open a development server on ${remoteHost} using localhost:5173, or enter a web address.` : "Type a local dev server address (localhost:5173) or any http(s) address. Pages here keep their own storage for this project."}</span>
+            <span>{remoteHost ? `Open a development server on ${remoteHost} using localhost:5173, or enter a web address.` : "Type a local dev server address (localhost:5173) or any http(s) address. Sign-ins made here stay in this browser; the ↗ button opens a page in Chrome with your own."}</span>
           </div>
         ) : null}
       </div>

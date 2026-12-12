@@ -75,8 +75,8 @@ export type BrowserEvent =
   | { kind: "tab"; tab: BrowserTab }
   | { kind: "closed"; id: number }
   | { kind: "show"; id: number }
-  /** The project's browser engine changed (Chromium could not start: WebKit from now on). */
-  | { kind: "engine"; engine: "webkit" | "chromium" };
+  /** The project's browser engine changed: Chromium could not start (`reason`), so WebKit runs until the user tries Chrome again. */
+  | { kind: "engine"; engine: "webkit" | "chromium"; reason?: string };
 
 export const browserList = () => invoke<BrowserTab[]>("browser_list");
 export const browserOpen = (cwd: string, url: string) => invoke<BrowserTab>("browser_open", { cwd, url });
@@ -93,6 +93,8 @@ export const browserLayout = (bounds: Bounds | null, visible: boolean) =>
 /** Which engine this project's browser runs on (decided by the host on first use). */
 export type BrowserEngine = "webkit" | "chromium";
 export const browserEngine = () => invoke<BrowserEngine>("browser_engine");
+/** Try Chrome again after it could not start (the project's browser tabs must be closed); resolves to the engine decided now. */
+export const browserEngineRetry = () => invoke<BrowserEngine>("browser_engine_retry");
 
 /**
  * A notice of a new Chromium screencast frame of `tab`, showing `width`×`height` CSS pixels of the
@@ -144,8 +146,21 @@ export interface CookieImportResult {
 export const cookieProfiles = () => invoke<ChromeProfile[]>("cookie_profiles");
 /** The domains in a Chrome profile with cookie counts (nothing is decrypted, no Keychain prompt). */
 export const cookieScan = (profile: string) => invoke<CookieDomain[]>("cookie_scan", { profile });
-/** Copy the picked domains' cookies into this project's Chromium profile (macOS asks for Keychain access). */
+/** Copy the picked domains' cookies into the browser panel's Chromium profile (macOS asks for Keychain access). */
 export const cookieImport = (profile: string, domains: string[]) => invoke<CookieImportResult>("cookie_import", { profile, domains });
+
+/** A Chrome profile is signed in to a page's site where the panel's browser is not. */
+export interface SignInHint {
+  /** The Chrome profile's folder, for `cookieImport`. */
+  profile: string;
+  profileName: string;
+  /** The domains to import for the site. */
+  domains: string[];
+  /** Sign-in cookies Chrome has there that the panel's browser lacks. */
+  missing: number;
+}
+/** Whether to offer `url`'s site sign-in from Chrome; `null` when there is nothing to offer (reads cookie names only, no Keychain). */
+export const cookieHint = (url: string) => invoke<SignInHint | null>("cookie_hint", { url });
 
 /** The host asks before the agent acts on a site that is not local. */
 export interface ConsentRequest {

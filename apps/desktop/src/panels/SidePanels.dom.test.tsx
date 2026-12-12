@@ -11,6 +11,9 @@ let nextId = 1;
 // The browser panel's event handler, to send it page events; and a gate holding a new tab's open.
 let browserEvent: ((e: unknown) => void) | null = null;
 let openGate: Promise<void> | null = null;
+// The engine the next browser panel starts on, and Chrome's sign-in the host offers for a page.
+let engineNow = "webkit";
+let hintOffer: unknown = null;
 const tab = (id: number, running = true): PtyTab => ({ id, title: "zsh", owner: "user", cwd: "/p", running, exitCode: null });
 
 mock.module("../platform/panels", () => ({
@@ -41,7 +44,7 @@ mock.module("../platform/panels", () => ({
   ptyAttach: async () => tab(0),
   onAgentTerminal: async () => () => {},
   onBrowserEvent: async (h: (e: unknown) => void) => ((browserEvent = h), () => {}),
-  browserEngine: async () => "webkit",
+  browserEngine: async () => engineNow,
   onConsent: async () => () => {},
   onConsentClosed: async () => () => {},
   browserConsentAnswer: async () => {},
@@ -52,7 +55,7 @@ mock.module("../platform/panels", () => ({
     return { id: 9, url: "http://localhost:3000/", title: "", loading: true, active: true };
   },
   browserNavigate: async (id: number, url: string) => void calls.push(["bnav", id, url]),
-  browserGo: async () => {},
+  browserGo: async (id: number, action: string) => void calls.push(["bgo", id, action]),
   browserClose: async () => {},
   browserSelect: async () => {},
   browserLayout: async () => {},
@@ -64,7 +67,9 @@ mock.module("../platform/panels", () => ({
   isPicked: (r: unknown) => typeof r === "object" && r !== null,
   cookieProfiles: async () => [],
   cookieScan: async () => [],
-  cookieImport: async () => ({ imported: 0, skipped: 0 }),
+  cookieImport: async (profile: string, domains: string[]) => (calls.push(["import", profile, domains]), { imported: 3, skipped: 0 }),
+  cookieHint: async (url: string) => (calls.push(["hint", url]), hintOffer),
+  browserEngineRetry: async () => (calls.push(["retry"]), "chromium"),
   panelMcpServers: async () => [],
 }));
 mock.module("./TermView", () => ({
@@ -245,6 +250,74 @@ test("browser tab labels and updates", () => {
   expect(list).toHaveLength(1);
   expect(list[0]!.title).toBe("Loaded");
   expect(browser.applyBrowserTab(list, { ...t, id: 2 })).toHaveLength(2);
+});
+
+test("only named sites are asked about a Chrome sign-in, and only loopback pages are a remote's own", () => {
+  expect(browser.hintSite("https://github.com/login")).toBe("github.com");
+  expect(browser.hintSite("https://Gist.GitHub.com/x")).toBe("gist.github.com");
+  for (const local of ["http://localhost:5173/", "http://app.localhost/", "http://127.0.0.1:3000/", "http://[::1]:8080/", "http://192.168.1.4/", "http://dev.test/", "about:blank", "nonsense"]) {
+    expect(browser.hintSite(local)).toBeNull();
+  }
+  expect(browser.isLoopback("http://localhost:5173/")).toBe(true);
+  expect(browser.isLoopback("http://127.0.0.1:3000/")).toBe(true);
+  expect(browser.isLoopback("http://[::1]:3000/")).toBe(true);
+  expect(browser.isLoopback("https://github.com/")).toBe(false);
+});
+
+const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(text) || b.getAttribute("aria-label") === text);
+const page = (url: string) => ({ kind: "tab", tab: { id: 9, url, title: "", loading: false, active: true } });
+// Past the panel's short wait before it asks the host about a page.
+const settle = () => act(() => new Promise((r) => setTimeout(r, 450)));
+
+test("Chrome's sign-in for a page's site is offered once it loads, copied on request, and not offered again once declined", async () => {
+  engineNow = "chromium";
+  hintOffer = { profile: "Default", profileName: "Personal", domains: ["github.com"], missing: 1 };
+  try {
+    await renderBrowser();
+    await act(async () => browserEvent!(page("https://github.com/login")));
+    await settle();
+    expect(calls).toContainEqual(["hint", "https://github.com/login"]);
+    expect(host.querySelector(".browser-note")!.textContent).toContain("Chrome (Personal) is signed in to github.com");
+
+    await act(async () => button("Use Chrome's sign-in")!.click());
+    await flush();
+    expect(calls).toContainEqual(["import", "Default", ["github.com"]]);
+    expect(calls).toContainEqual(["bgo", 9, "reload"]);
+    expect(host.querySelector(".browser-note")!.textContent).toContain("Copied Chrome's sign-in to github.com (Personal): 3 cookies");
+    await act(async () => button("Dismiss")!.click());
+    expect(host.querySelector(".browser-note")).toBeNull();
+
+    // A local page is never asked about.
+    calls.length = 0;
+    await act(async () => browserEvent!(page("http://localhost:5173/")));
+    await settle();
+    expect(calls.some((c) => c[0] === "hint")).toBe(false);
+
+    // Declined: the site is not asked about again for the rest of the run.
+    await act(async () => browserEvent!(page("https://github.com/")));
+    await settle();
+    await act(async () => button("Not now for github.com")!.click());
+    expect(host.querySelector(".browser-note")).toBeNull();
+    calls.length = 0;
+    await act(async () => browserEvent!(page("http://localhost:5173/")));
+    await act(async () => browserEvent!(page("https://github.com/login")));
+    await settle();
+    expect(calls.some((c) => c[0] === "hint")).toBe(false);
+  } finally {
+    engineNow = "webkit";
+    hintOffer = null;
+  }
+});
+
+test("when Chrome cannot start the panel says why, and Try Chrome again decides the engine anew", async () => {
+  await renderBrowser();
+  await act(async () => browserEvent!({ kind: "engine", engine: "webkit", reason: "Chrome could not start: No Chrome is installed" }));
+  await flush();
+  expect(host.querySelector(".browser-note")!.textContent).toContain("Chrome could not start: No Chrome is installed");
+  await act(async () => button("Try Chrome again")!.click());
+  await flush();
+  expect(calls).toContainEqual(["retry"]);
+  expect(host.querySelector(".browser-note")).toBeNull();
 });
 
 test("a tab the app opens (/delegate) is added and focused, the panel opens on Terminal, and closing it is announced", async () => {

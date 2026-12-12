@@ -48,7 +48,8 @@ export function filterDomains(domains: readonly CookieDomain[], filter: string):
 }
 
 /**
- * Copy cookies of chosen domains from the installed Chrome into this project's Chromium profile.
+ * Copy cookies of chosen domains from the installed Chrome into the browser panel's Chromium profile
+ * (shared by local projects unless Settings → Browser panel keeps one per project).
  * Nothing is picked by default; it is a one-time copy, not a sync.
  */
 export function CookieImportDialog({
@@ -151,7 +152,7 @@ export function CookieImportDialog({
       ) : (
         <>
           <p className="cookie-note">
-            A one-time copy of the sites you pick into this project's browser, not a sync: later changes in Chrome stay there until you import
+            A one-time copy of the sites you pick into the panel's browser, not a sync: later changes in Chrome stay there until you import
             again. macOS will ask to let Keryx read Chrome's key in the Keychain.
           </p>
           {last ? (

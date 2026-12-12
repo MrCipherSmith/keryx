@@ -1,6 +1,12 @@
-//! The Chromium engine behind the browser panel: one Chrome per project view
-//! (keyed by the view's label, like the WebKit tabs in `browser`), its tabs as
-//! CDP page targets, and what the panel needs to show and drive them.
+//! The Chromium engine behind the browser panel: its tabs as CDP page targets,
+//! kept per project view (keyed by the view's label, like the WebKit tabs in
+//! `browser`), and what the panel needs to show and drive them.
+//!
+//! - One Chrome runs per browser profile and serves every project view on it
+//!   (`Proc`): all local projects share one unless `browserProfile` is
+//!   `project`, and an SSH project's view always has its own. It stops when the
+//!   last of its views closes. Each tab opens in its own headless window, so
+//!   the tabs two views show at once both draw.
 //!
 //! - Tab changes (URL, title, loading, popups, closes) go to the view as the same
 //!   `panel://browser` events the WebKit engine sends, so the panel's chrome
@@ -24,7 +30,7 @@ use crate::browser::{self, BrowserEvent, BrowserTabInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::ipc::Channel;
@@ -251,10 +257,27 @@ impl ViewState {
     }
 }
 
+/// A running Chrome and the project views whose tabs run in it (see the module notes).
+struct Proc {
+    cdp: Arc<super::cdp::Cdp>,
+    process: Mutex<Option<Chromium>>,
+}
+
+/// Which running browser a project view uses: the one of its storage (`browser_storage_key`),
+/// except that an SSH project's view gets its own, because its pages' requests are routed through
+/// that view's forwards.
+pub fn proc_key(storage: &Path, remote_view: Option<&str>) -> String {
+    match remote_view {
+        Some(label) => format!("view:{label}"),
+        None => format!("profile:{}", storage.display()),
+    }
+}
+
 pub struct View {
     label: String,
     browser: Browser,
-    process: Mutex<Option<Chromium>>,
+    /// The Chrome this view's tabs run in, shared with the other views on the same profile.
+    chrome: Arc<Proc>,
     state: Mutex<ViewState>,
     /// Tab → the isolated world a picker runs in, for cancelling it.
     pickers: Mutex<HashMap<u64, i64>>,
@@ -268,7 +291,9 @@ pub struct View {
 pub struct Engines {
     kinds: Mutex<HashMap<String, Kind>>,
     views: Mutex<HashMap<String, Arc<View>>>,
-    /// Serialises the launch of a view's browser.
+    /// Running browsers by `proc_key`.
+    procs: Mutex<HashMap<String, Arc<Proc>>>,
+    /// Serialises starting a browser and letting one go, so a view never joins one that is stopping.
     launching: Mutex<()>,
     /// Browsers being stopped, joined when the app quits so the SIGKILL fallback still runs.
     stopping: Mutex<Vec<std::thread::JoinHandle<()>>>,
@@ -310,6 +335,22 @@ fn existing(app: &AppHandle, label: &str) -> Option<Arc<View>> {
     (!v.browser.cdp.is_closed()).then_some(v)
 }
 
+/// Let `chrome` go once no project view uses it: it is forgotten and its process stopped. The stop
+/// happens before any other browser may start, because a new one on the same profile would find the
+/// profile still held and exit at once. `false` while another view still runs its tabs there.
+fn release(engines: &Engines, chrome: &Arc<Proc>) -> bool {
+    let _launch = engines.launching.lock().unwrap();
+    if engines.views.lock().unwrap().values().any(|v| Arc::ptr_eq(&v.chrome, chrome)) {
+        return false;
+    }
+    engines.procs.lock().unwrap().retain(|_, p| !Arc::ptr_eq(p, chrome));
+    let process = chrome.process.lock().unwrap().take();
+    if let Some(mut p) = process {
+        p.stop();
+    }
+    true
+}
+
 /// Forget a view whose browser died: its tabs close in the panel and the process is reaped.
 fn drop_dead(app: &AppHandle, v: &Arc<View>) {
     let engines = app.state::<Engines>();
@@ -325,9 +366,8 @@ fn drop_dead(app: &AppHandle, v: &Arc<View>) {
     for id in ids {
         browser::emit_event(app, &v.label, BrowserEvent::Closed { id });
     }
-    if let Some(mut p) = v.process.lock().unwrap().take() {
-        engines.stopping.lock().unwrap().push(std::thread::spawn(move || p.stop()));
-    }
+    // On this thread: a `view` call that follows starts the next browser only once this one is gone.
+    release(&engines, &v.chrome);
 }
 
 /// The view's browser, started on first use and started again when it died.
@@ -347,21 +387,27 @@ fn view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
     match launch_view(app, label) {
         Ok(v) => Ok(v),
         Err(e) => {
-            // No Chromium tab exists for this view: it falls back to WebKit for the rest of the run.
+            // No Chromium tab exists for this view: it falls back to WebKit until the user asks to
+            // try Chrome again (`browser_engine_retry`), and the panel says why.
             engines.kinds.lock().unwrap().insert(label.to_string(), Kind::Webkit);
-            browser::emit_event(app, label, BrowserEvent::Engine { engine: "webkit".into() });
-            Err(format!("Chrome could not start ({e}); this project's browser uses WebKit from now on"))
+            let reason = format!("Chrome could not start: {e}");
+            browser::emit_event(app, label, BrowserEvent::Engine { engine: "webkit".into(), reason: Some(reason.clone()) });
+            Err(format!("{reason}. This project's browser uses WebKit until you try Chrome again"))
         }
     }
 }
 
-fn launch_view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
-    let engines = app.state::<Engines>();
-    let root = browser::browser_storage_key(app, label).ok_or("This project has no folder registered for the browser")?;
+/// Decide the view's engine again on its next browser call (the user asks to try Chrome again
+/// after it could not start). Only a view without Chromium tabs has anything to decide.
+pub fn forget_kind(app: &AppHandle, label: &str) {
+    app.state::<Engines>().kinds.lock().unwrap().remove(label);
+}
+
+/// Start a Chrome on `storage`'s profile, ready for project views to open tabs in.
+fn start_proc(app: &AppHandle, storage: &Path, remote: bool) -> Result<Arc<Proc>, String> {
     let chrome = find_chrome(home().as_deref(), &app_chrome_dirs(app)).ok_or("No Chrome is installed")?;
     let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let (process, cdp) = Chromium::launch(&chrome, &profile_dir(&data, &root), true, LAUNCH_TIMEOUT)?;
-    let browser = Browser::new(cdp.clone());
+    let (process, cdp) = Chromium::launch(&chrome, &profile_dir(&data, storage), true, LAUNCH_TIMEOUT)?;
     // The startup tab is not one of ours.
     if let Ok(t) = cdp.call(None, "Target.getTargets", json!({})) {
         for info in t.get("targetInfos").and_then(|x| x.as_array()).into_iter().flatten() {
@@ -370,9 +416,8 @@ fn launch_view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
             }
         }
     }
-    let events = cdp.subscribe();
     cdp.call(None, "Target.setDiscoverTargets", json!({ "discover": true }))?;
-    if app.state::<crate::projects::ProjectWindows>().cwd_for(label).is_some_and(|cwd| cwd.starts_with("ssh:")) {
+    if remote {
         // Attach before navigation, including a popup's first request. The app's
         // existing driver session still owns each tab and its input / screencast.
         cdp.call(None, "Target.setAutoAttach", json!({
@@ -381,11 +426,30 @@ fn launch_view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
         }))?;
     }
     let _ = cdp.call(None, "Browser.setDownloadBehavior", json!({ "behavior": "deny" }));
+    Ok(Arc::new(Proc { cdp, process: Mutex::new(Some(process)) }))
+}
+
+fn launch_view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
+    let engines = app.state::<Engines>();
+    let storage = browser::browser_storage_key(app, label).ok_or("This project has no folder registered for the browser")?;
+    let remote = browser::is_remote_view(app, label);
+    let key = proc_key(&storage, remote.then_some(label));
+    let running = engines.procs.lock().unwrap().get(&key).filter(|p| !p.cdp.is_closed()).cloned();
+    let chrome = match running {
+        Some(p) => p,
+        None => {
+            let p = start_proc(app, &storage, remote)?;
+            // A dead one under the same key is reaped when its last view lets it go.
+            engines.procs.lock().unwrap().insert(key, p.clone());
+            p
+        }
+    };
+    let events = chrome.cdp.subscribe();
     let (input_tx, input_rx) = std::sync::mpsc::channel::<(u64, InputEvent)>();
     let v = Arc::new(View {
         label: label.to_string(),
-        browser,
-        process: Mutex::new(Some(process)),
+        browser: Browser::new(chrome.cdp.clone()),
+        chrome,
         state: Mutex::default(),
         pickers: Mutex::default(),
         cast: Mutex::default(),
@@ -528,7 +592,7 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
         "Page.screencastFrame" => {
             let ack = p.get("sessionId").cloned().unwrap_or(Value::Null);
             let Some(session) = session else { return };
-            {
+            let ours = {
                 let mut s = v.state.lock().unwrap();
                 let tab = s.tabs.iter().find(|t| t.page.session == session).map(|t| t.id);
                 if let (true, Some(tab)) = (s.casting.as_deref() == Some(session), tab) {
@@ -542,6 +606,11 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
                         }
                     }
                 }
+                tab.is_some()
+            };
+            // Another view's tab in the same browser: that view acknowledges its own frames.
+            if !ours {
+                return;
             }
             // Acknowledged once handed to the panel: the browser sends the next frame only then.
             let _ = v.browser.cdp.call_within(Some(session), "Page.screencastFrameAck", json!({ "sessionId": ack }), Duration::from_secs(5));
@@ -601,6 +670,15 @@ fn adopt(app: &AppHandle, v: &Arc<View>, page: Arc<Page>, reveal: bool, opener_u
     apply_viewport(&page, viewport);
     let (url, title) = page.url_and_title();
     {
+        // Under the views lock: a view that is closing meanwhile (`close_view`) either drains this
+        // tab with its others or is gone already, and then the tab is not left in a shared browser.
+        let engines = app.state::<Engines>();
+        let views = engines.views.lock().unwrap();
+        if !views.get(&v.label).is_some_and(|cur| Arc::ptr_eq(cur, v)) {
+            drop(views);
+            page.close();
+            return Err("This project's browser closed".into());
+        }
         let mut s = v.state.lock().unwrap();
         s.tabs.push(Tab { id, page, url, title, loading: false, opener_url });
         s.active = Some(id);
@@ -617,6 +695,11 @@ fn adopt(app: &AppHandle, v: &Arc<View>, page: Arc<Page>, reveal: bool, opener_u
 /// The CDP connection of the view's browser (started if needed), for browser-wide calls.
 pub fn browser_cdp(app: &AppHandle, label: &str) -> Result<Arc<super::cdp::Cdp>, String> {
     Ok(view(app, label)?.browser.cdp.clone())
+}
+
+/// The CDP connection of the view's browser if it runs (never starts one).
+pub fn running_cdp(app: &AppHandle, label: &str) -> Option<Arc<super::cdp::Cdp>> {
+    existing(app, label).map(|v| v.browser.cdp.clone())
 }
 
 /// Open a tab on `url` (already normalised and allowed).
@@ -812,16 +895,25 @@ pub fn pick_cancel(app: &AppHandle, label: &str, id: u64, cancel_body: &str) -> 
     Ok(())
 }
 
-/// Stop the view's browser (the project view is closing).
+/// The project view is closing: its tabs close, and its browser stops unless another project view
+/// still uses it.
 pub fn close_view(app: &AppHandle, label: &str) {
     let engines = app.state::<Engines>();
     engines.kinds.lock().unwrap().remove(label);
     let v = engines.views.lock().unwrap().remove(label);
     if let Some(v) = v {
         v.input.lock().unwrap().take();
-        if let Some(mut p) = v.process.lock().unwrap().take() {
-            engines.stopping.lock().unwrap().push(std::thread::spawn(move || p.stop()));
-        }
+        let pages: Vec<Arc<Page>> = v.state.lock().unwrap().tabs.drain(..).map(|t| t.page).collect();
+        let app = app.clone();
+        // Off the caller's thread: letting the browser go waits for any launch in progress and for the
+        // stop itself. While another project view keeps the browser, only this view's tabs close.
+        engines.stopping.lock().unwrap().push(std::thread::spawn(move || {
+            if !release(&app.state::<Engines>(), &v.chrome) {
+                for page in pages {
+                    page.close();
+                }
+            }
+        }));
     }
 }
 
@@ -835,6 +927,13 @@ pub fn close_all(app: &AppHandle) {
     let threads: Vec<_> = app.state::<Engines>().stopping.lock().unwrap().drain(..).collect();
     for t in threads {
         let _ = t.join();
+    }
+    // A browser no view holds any more (a view that failed half-way through opening) stops too.
+    let left: Vec<Arc<Proc>> = app.state::<Engines>().procs.lock().unwrap().drain().map(|(_, p)| p).collect();
+    for p in left {
+        if let Some(mut c) = p.process.lock().unwrap().take() {
+            c.stop();
+        }
     }
 }
 
@@ -860,6 +959,16 @@ mod tests {
 
         assert!(s.keep_frame(8, "not base64!", 10.0, 10.0).is_none());
         assert_eq!(s.frame_of(8).unwrap().as_slice(), &[1, 2, 3], "a bad frame leaves the last good one");
+    }
+
+    #[test]
+    fn local_projects_on_one_profile_share_a_browser_and_ssh_views_get_their_own() {
+        let shared = Path::new(crate::browser::SHARED_STORAGE);
+        assert_eq!(proc_key(shared, None), proc_key(shared, None));
+        assert_ne!(proc_key(Path::new("/a"), None), proc_key(Path::new("/b"), None));
+        let remote = Path::new("ssh:host:/srv/app");
+        assert_ne!(proc_key(remote, Some("project-1")), proc_key(remote, Some("project-2")));
+        assert_ne!(proc_key(remote, Some("project-1")), proc_key(remote, None));
     }
 
     #[test]

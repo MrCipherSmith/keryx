@@ -41,6 +41,8 @@ mock.module("../platform/panels", () => ({
   cookieProfiles: async () => [],
   cookieScan: async () => [],
   cookieImport: async () => ({ imported: 0, skipped: 0 }),
+  cookieHint: async () => null,
+  browserEngineRetry: async () => "webkit",
   panelMcpServers: async () => [],
 }));
 mock.module("./TermView", () => ({

@@ -22,6 +22,8 @@ pub struct Settings {
     pub removed_projects: Vec<String>,
     /// The browser panel's engine (`auto`: Chromium when a Chrome is installed).
     pub browser_engine: crate::chromium::engine::EngineSetting,
+    /// Whose sign-ins a project's browser panel keeps (`shared`: one storage for every local project).
+    pub browser_profile: crate::browser::ProfileSetting,
     /// Absent (0) in files written before D-15.
     pub settings_version: u32,
 }
@@ -186,13 +188,23 @@ mod tests {
             recent_projects: vec!["/p".into()],
             removed_projects: vec!["/removed".into()],
             browser_engine: crate::chromium::engine::EngineSetting::Webkit,
+            browser_profile: crate::browser::ProfileSetting::Project,
             settings_version: SETTINGS_VERSION,
         };
         s.save(&path).unwrap();
         let raw = std::fs::read_to_string(&path).unwrap();
         assert!(raw.contains("\"keryxSource\": \"custom\""));
         assert!(raw.contains("\"browserEngine\": \"webkit\""));
+        assert!(raw.contains("\"browserProfile\": \"project\""));
         assert_eq!(Settings::load(&path), s);
+    }
+
+    #[test]
+    fn browser_storage_is_shared_unless_chosen_per_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        std::fs::write(&path, "{\"browserEngine\":\"chromium\"}").unwrap();
+        assert_eq!(Settings::load(&path).browser_profile, crate::browser::ProfileSetting::Shared);
     }
 
     #[test]
