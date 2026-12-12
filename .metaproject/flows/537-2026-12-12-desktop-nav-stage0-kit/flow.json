@@ -11,7 +11,7 @@
   "title": "Desktop navigation stage 0: Tabs component and Dialog wide/full kit variants",
   "status": "in-progress",
   "createdAt": "2026-12-12T08:08:19.943Z",
-  "updatedAt": "2026-12-12T08:25:56.421Z",
+  "updatedAt": "2026-12-12T08:40:41.099Z",
   "source": {
     "type": "description",
     "ref": null
@@ -98,17 +98,24 @@
       "id": "T5",
       "title": "Implement Dialog sizes wide/full, gallery sections, dev/kit stage CSS, DESIGN.md",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T2"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T08:25:57.470Z",
+            "outcome": "started",
+            "detail": "537-T5"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T6",
@@ -170,6 +177,16 @@
       "at": "2026-12-12T08:25:56.421Z",
       "event": "task-done",
       "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-12T08:25:57.470Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 537-T5"
+    },
+    {
+      "at": "2026-12-12T08:40:41.099Z",
+      "event": "task-done",
+      "detail": "T5: Implement Dialog sizes wide/full, gallery sections, dev/kit stage CSS, DESIGN.md"
     }
   ],
   "acKinds": {
