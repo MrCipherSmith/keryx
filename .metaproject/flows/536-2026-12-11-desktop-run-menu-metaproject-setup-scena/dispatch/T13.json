@@ -1,0 +1,53 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "536",
+  "dispatch_id": "536-T13",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Fix round 1 of the review of PR 1489",
+    "description": "Fix exactly the upheld review findings below and nothing else (scope freeze). Evidence: each result is in .metaproject/reviews/2026-12-12-review-flow-mrciphersmith-keryx-pr-1489/raw/<reviewer>-w<n>.txt, premise verdicts in research-evidence/premises.json. Treat each `suggested_fix` as a hypothesis: reproduce (red) by reading the code, then fix.\n\n1. EXIT-BEFORE-REPLY TOAST (AC14; review-frontend-w1:F-001, highload F-001, logic-w2:F-001's sibling, degradation DEG-3, testing-practices F-001). In apps/desktop/src/project/useProjectRunner.ts `useTerminalRuns`, the ptyList() re-check after `await ptyOpenRun` runs only when `onExit` is set. Make it run for every tab that is still running at the reply, so a process that ended before the tab id was recorded still gets its toast and its map entry is released. Add DOM tests in ProjectMenu.dom.test.tsx: (a) Setup > Init where the exit event is delivered before the mocked ptyOpenRun resolves, then expect the `Setup · Init failed` toast; (b) the same for a Project entry; (c) with Tauri on and KERYX set, Project > Graph build opens `[KERYX, \"gdgraph\", \"build\"]` with title `keryx gdgraph build` at 100x30 and the exit gives `keryx gdgraph build finished`; (d) useProjectRunner(CWD, KERYX) passes its onExit callback the exit code (pins rebuildGraph's contract).\n2. EXIT 126/127 (AC15; review-logic-w2:F-001, review-logic-w3:F-001). Desktop: in the generated script in setupRun.ts a diagnostic step counts as findings only for exit 1..125 (`[ \"$code\" -lt 126 ]`); 126 and 127 take the stop path with that exit code. Shell: in src/tui/setup-run.ts a diagnostic step with status `failed` continues only when its exitCode is 1..125; any other exitCode, or none, follows the old required-step stop. Update the header comments. Tests: setupRun.test.ts (fake keryx exit 127 for `standard doctor` in Repair: stop at step 1/11 with exit 127, no later step in the log; exit 1 still continues), and src/tui/setup-run.test.ts (failed with exitCode 127 stops; exitCode 1 continues).\n3. STALE STOP RULE TEXT (review-degradation-w2:DEG-W2-1, pr-contract PC-001, PC-003, architecture-w3:F-006). docs/docs/cli-reference.md ~l.262: add that Repair's required diagnostic steps (standard doctor, status, modules status) go on after a non-zero exit and the finished line names them. src/commands/setup-scenarios.ts: reword the `required` doc (a required step must pass, except a step marked `diagnostic`). docs/docs/desktop-app.md ~l.627: the count is on the final line of a run that reaches the end; a run stopped by a later failing step ends on its stop line instead. Comment-only or doc-only: `keryx setup` output must stay byte-identical (AC9). If you touch the `cli` doc comment in setup-scenarios.ts (SEC-002), say that the Desktop runner splits on spaces and the shell runner passes the text to a shell.\n4. SEC-002 (review-security-code-w2). In src/tui/setup-run.ts `stepCommand`, single-quote each word after `keryx` with the existing `quote()` of that file (plain words stay unchanged), so a step with shell syntax is not interpreted by `sh -c`. Add a test in src/tui/setup-run.test.ts: a crafted step `keryx status $(id)` is passed to jobs.start with the `$(id)` word quoted, and every real scenario's commands are unchanged from today.\n5. ONE KERYX PATH (review-frontend-w1:F-003, testing-practices F-002). In apps/desktop/src/App.tsx compute `const windowKeryx = host && s.keryxPath ? \"keryx\" : s.keryxPath;` once and pass it to useProjectRunner and useSetupRunner.\n6. QUOTE ESCAPE TEST (review-testing-practices-w1:F-003). In setupRun.test.ts add a run of the refresh script with a scenario copy whose `tab` is `Owner's refresh`: expect `✓ Owner's refresh: 6 steps done` and exit 0.\n\nOut of scope, do not touch: Menu.tsx headers, the desktop-check paths list, the three copies of the required-step selection, the agent prompt text, `keryx setup -h`, the Init guard in the shell runner, the PR body. Do not edit src/tui/setup-modal.test.ts, src/commands/setup-guide.test.ts or src/session/commands/project-inspection.test.ts (AC9). Existing tests of setupRun.test.ts that pin the old 126/127 behaviour, if any, are updated and named in your result.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC9: `keryx setup` output, the `/setup` modal and the generated agent prompt are unchanged, and the existing tests that import `setup-guide` pass without edits.",
+    "AC13: In keryx shell, `/setup` Run treats a diagnostic step that exits non-zero like a failed optional step: when Repair's `keryx standard doctor`, `keryx status` or `keryx modules status` exits non-zero, the transcript prints `✗ <step> (exit c…)` and the run goes on to the next step, and the finished line names the diagnostics that reported findings. A diagnostic step that cannot start, or whose job is killed, still stops or cancels the run as before.",
+    "AC14: A Run menu or Setup command whose process exits before the terminal tab-open reply reaches the web view still gets its exit toast (`<title> finished` or `<title> failed`), and the tab entry is released.",
+    "AC15: A diagnostic step whose process cannot be started or run (exit 126 or 127) stops the run in both the Desktop script and the shell /setup Run, like any other failed required step; a diagnostic step that exits 1 to 125 still reports findings and the run goes on."
+  ],
+  "context_refs": [
+    { "path": ".metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/context.md", "kind": "context", "exists": true },
+    { "path": ".metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/plan.md", "kind": "plan", "exists": true },
+    { "path": ".metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/acceptance-criteria.md", "kind": "custom", "exists": true },
+    { "path": ".metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/resolved/T13.implement.json", "kind": "custom", "exists": true },
+    { "path": ".metaproject/reviews/2026-12-12-review-flow-mrciphersmith-keryx-pr-1489/research-evidence/premises.json", "kind": "custom", "exists": true }
+  ],
+  "files_to_read": [
+    "apps/desktop/src/project/useProjectRunner.ts",
+    "apps/desktop/src/project/setupRun.ts",
+    "apps/desktop/src/project/setupRun.test.ts",
+    "apps/desktop/src/project/ProjectMenu.dom.test.tsx",
+    "apps/desktop/src/App.tsx",
+    "src/tui/setup-run.ts",
+    "src/tui/setup-run.test.ts",
+    "src/commands/setup-scenarios.ts",
+    "docs/docs/cli-reference.md",
+    "docs/docs/desktop-app.md"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/resolved/T13.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/run-button-cli-commands-63cf5b. Before the first write run `cd /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/run-button-cli-commands-63cf5b && pwd && git branch --show-current`; run every git command as `git -C /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/run-button-cli-commands-63cf5b`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Operator rule for this repository: do not run tests locally (no `bun test` of any kind); CI on the pull request is the test signal. Allowed quick checks: the Desktop type-check through a scratch tsconfig outside the worktree that resolves packages from the main checkout (reuse /private/tmp/claude-502/-Users-tsaitler-aleksandr-work-sandbox-keryx--claude-worktrees-run-button-cli-commands-63cf5b/b19c7bba-334a-4196-8461-0a720ae81b5e/scratchpad/tsconfig.desktop.json and tsconfig.root-full.json), and `bun run src/cli.ts setup` before and after to show its output is byte-identical.",
+    "Code search goes through `keryx ctx rg \"<pattern>\" [path]`, never bare rg or grep."
+  ],
+  "allowed_actions": ["read", "write", "run-command"],
+  "output_contract": { "schema": "subagent-result", "artifact_path": ".metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/journal.md" },
+  "budget": { "max_output_tokens": null },
+  "provenance": { "created_at": "2026-12-13T09:00:00Z", "created_by": "flow-orchestrator" }
+}

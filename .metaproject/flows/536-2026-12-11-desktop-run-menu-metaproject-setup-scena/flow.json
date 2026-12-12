@@ -11,12 +11,12 @@
   "title": "Desktop Run menu: Metaproject setup scenarios (Init, Refresh, Repair) and frequent setup commands",
   "status": "in-progress",
   "createdAt": "2026-12-11T21:03:58.259Z",
-  "updatedAt": "2026-12-12T07:21:41.819Z",
+  "updatedAt": "2026-12-12T20:51:46.456Z",
   "source": {
     "type": "description",
     "ref": null
   },
-  "acChecksum": "sha256:4c4eb47819ba0c7de85b9e79059f18ea573418daeb5999400da9015d8527b563",
+  "acChecksum": "sha256:733a1820df8ddb0936cae9f91a1e569a8b1557f62ab57085af4626335215a84c",
   "acConfirmed": {},
   "pr": {
     "url": null
@@ -185,18 +185,26 @@
       "id": "T8",
       "title": "CI green on the PR: Desktop Check and CI",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T6",
         "T12"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T07:51:26.236Z",
+            "outcome": "started",
+            "detail": "PR https://github.com/MrCipherSmith/keryx/pull/1489 opened 2026-12-12; CI running"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "PR 1489 CI green: 30 pass, 1 skipped (deploy pages); the darwin-x64 opentui leg passed on rerun of run 48946579481 after a 5 s timeout in src/tui/ops-sidebar.test.ts (untouched by this PR)"
     },
     {
       "id": "T9",
@@ -278,6 +286,26 @@
       "evidenceRefs": [],
       "budget": {},
       "disposition": "completed"
+    },
+    {
+      "id": "T13",
+      "title": "Fix round 1 of review PR 1489: exit-before-reply toast, 126/127 stop, stale stop-rule text, SEC-002, shared keryx path, tests",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T20:51:46.456Z",
+            "outcome": "started",
+            "detail": "536-T13"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
     }
   ],
   "history": [
@@ -418,6 +446,36 @@
       "at": "2026-12-12T07:21:41.819Z",
       "event": "task-done",
       "detail": "T12: Implement: TUI runSetupSteps honours SetupStep.diagnostic; fix the stale setup-guide header comment"
+    },
+    {
+      "at": "2026-12-12T07:51:26.236Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — PR https://github.com/MrCipherSmith/keryx/pull/1489 opened 2026-12-12; CI running"
+    },
+    {
+      "at": "2026-12-12T19:40:06.079Z",
+      "event": "task-done",
+      "detail": "T8: CI green on the PR: Desktop Check and CI"
+    },
+    {
+      "at": "2026-12-12T20:51:38.651Z",
+      "event": "ac-updated",
+      "detail": "AC14: \"(new)\" -> \"A Run menu or Setup command whose process exits before the terminal tab-open reply reaches the web view still gets its exit toast (`<title> finished` or `<title> failed`), and the tab entry is released. [verify: exec `cd apps/desktop && bun test src/project/ProjectMenu.dom.test.tsx` · sensitive: failure-scenario]\" (review round 1 on PR 1489: six reviewers found the exit-before-reply race in useProjectRunner; review-logic-w2 showed nothing orders the exit event after the open reply; operator chose one fix round (2026-12-13))"
+    },
+    {
+      "at": "2026-12-12T20:51:38.900Z",
+      "event": "ac-updated",
+      "detail": "AC15: \"(new)\" -> \"A diagnostic step whose process cannot be started or run (exit 126 or 127) stops the run in both the Desktop script and the shell /setup Run, like any other failed required step; a diagnostic step that exits 1 to 125 still reports findings and the run goes on. [verify: exec `cd apps/desktop && bun test src/project/setupRun.test.ts && cd .. && bun test src/tui/setup-run.test.ts` · sensitive: failure-scenario]\" (review round 1: review-logic-w2 F-001 and review-logic-w3 F-001 (exit 126/127 counted as findings); AC13 says a diagnostic step that cannot start still stops the run; operator chose one fix round (2026-12-13))"
+    },
+    {
+      "at": "2026-12-12T20:51:39.133Z",
+      "event": "task-added",
+      "detail": "T13: Fix round 1 of review PR 1489: exit-before-reply toast, 126/127 stop, stale stop-rule text, SEC-002, shared keryx path, tests"
+    },
+    {
+      "at": "2026-12-12T20:51:46.456Z",
+      "event": "task-attempt",
+      "detail": "T13: started (attempt 1) — 536-T13"
     }
   ],
   "origin": {
@@ -479,6 +537,16 @@
     "AC13": {
       "kind": "exec",
       "check": "bun test src/tui/setup-run.test.ts",
+      "sensitivity": "failure-scenario"
+    },
+    "AC14": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/project/ProjectMenu.dom.test.tsx",
+      "sensitivity": "failure-scenario"
+    },
+    "AC15": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/project/setupRun.test.ts && cd .. && bun test src/tui/setup-run.test.ts",
       "sensitivity": "failure-scenario"
     }
   }

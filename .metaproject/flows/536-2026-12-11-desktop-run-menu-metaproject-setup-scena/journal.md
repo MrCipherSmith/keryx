@@ -106,3 +106,28 @@
 - 2026-12-12T07:16:01.258Z - task-done: T11: Red tests: TUI /setup Run continues past a failing diagnostic step and names it in the finished line (src/tui/setup-run.test.ts)
 - 2026-12-12T07:16:01.490Z - task-attempt: T12: started (attempt 1) — 536-T12
 - 2026-12-12T07:21:41.819Z - task-done: T12: Implement: TUI runSetupSteps honours SetupStep.diagnostic; fix the stale setup-guide header comment
+- 2026-12-12T07:51:26.236Z - task-attempt: T8: started (attempt 1) — PR https://github.com/MrCipherSmith/keryx/pull/1489 opened 2026-12-12; CI running
+
+### CI, first run on PR #1489 (2026-12-12)
+
+- Result: 29 pass, 1 fail, 1 skipped (deploy pages). Desktop check, Lint and typecheck, Core tests 1–4 and typecheck-and-tests are green. All six `flow 536 AC13` tests pass on every opentui leg, darwin-x64 included.
+- The failure is `opentui native (darwin-x64)`, run 48946579481, job 150543712957. One test of 2700 failed: `AC7: another process's record and report reach both sections…` in `src/tui/ops-sidebar.test.ts`, which timed out at 5000 ms, plus an unhandled error from a child `governance report --json`. This PR touches neither that file nor governance, and the same suite is green on darwin-arm64, linux-x64 and linux-arm64.
+- Triage: probably a flaky timeout on the slower Intel runner. `review.jev.ci_triage` is not configured (no `tasks.config.json`), so the call is by hand. With the operator's ok («Перезапустить»), the failed job was rerun once (`gh run rerun 48946579481 --failed`). A second failure is to be treated as a real regression.
+- 2026-12-12T19:40:06.079Z - task-done: T8: CI green on the PR: Desktop Check and CI
+
+### Review round 1 on PR #1489 (2026-12-13)
+
+- Round: head c8c4cc72, 3 waves, 12 reviewers, 24 results. Roster: architecture, degradation, frontend, highload, layout, logic, performance, pr-contract, regression, security-code, testing-practices, ui-ux. Round cap check: round 1 of 5. Tests-to-run: Not run (operator rule); CI green 30/30 at the head stands in.
+- Result: 0 blocker, 0 major, 21 minor, ~26 info. Premise judge (`research-evidence/premises.json`): 20 upheld, 1 owner-decision.
+- Operator answers (question tool, 2026-12-13), all as recommended:
+  - held finding review-logic-w2:F-002 (Check > Standard doctor toasts `failed` on exit 1): dismiss, keep the uniform `failed` toast for every non-zero exit;
+  - the upheld minors: one fix round (list in T13);
+  - mutation pass (69 candidates in `research-evidence/mutants.json`): waived for this round, the operator rule forbids local test runs; the report says `Not run: mutation pass` and relies on CI.
+- Fix round scope (T13), from the upheld findings: the lost exit toast (frontend F-001 and 5 more); stale stop-rule text in cli-reference.md, the `required` doc and the desktop-app.md count sentence; exit 126/127 counted as findings in both runners; SEC-002 (shell runner passes the step text to `sh -c`); one keryx path expression in App.tsx; tests for the project-command path and the quote escape; the PR body claim about `standard doctor`.
+- Not in the fix round, to go to issues or the report: Menu headers not grouped (pre-existing, Menu.tsx), desktop-check `paths` list, Init guard missing in the shell runner, the three copies of the required-step selection, the agent prompt wording, `keryx setup -h` text, mixed-build `update` overlap, home path in dispatch records, the Run menu height.
+- 2026-12-12T20:51:38.651Z - ac-updated: AC14: "(new)" -> "A Run menu or Setup command whose process exits before the terminal tab-open reply reaches the web view still gets its exit toast (`<title> finished` or `<title> failed`), and the tab entry is released. [verify: exec `cd apps/desktop && bun test src/project/ProjectMenu.dom.test.tsx` · sensitive: failure-scenario]" (review round 1 on PR 1489: six reviewers found the exit-before-reply race in useProjectRunner; review-logic-w2 showed nothing orders the exit event after the open reply; operator chose one fix round (2026-12-13))
+- 2026-12-12T20:51:38.900Z - ac-updated: AC15: "(new)" -> "A diagnostic step whose process cannot be started or run (exit 126 or 127) stops the run in both the Desktop script and the shell /setup Run, like any other failed required step; a diagnostic step that exits 1 to 125 still reports findings and the run goes on. [verify: exec `cd apps/desktop && bun test src/project/setupRun.test.ts && cd .. && bun test src/tui/setup-run.test.ts` · sensitive: failure-scenario]" (review round 1: review-logic-w2 F-001 and review-logic-w3 F-001 (exit 126/127 counted as findings); AC13 says a diagnostic step that cannot start still stops the run; operator chose one fix round (2026-12-13))
+- 2026-12-12T20:51:39.133Z - task-added: T13: Fix round 1 of review PR 1489: exit-before-reply toast, 126/127 stop, stale stop-rule text, SEC-002, shared keryx path, tests
+- 2026-12-12T20:51:46.456Z - task-attempt: T13: started (attempt 1) — 536-T13
+
+- 2026-12-13: session stopped at the operator's request (limits). T13 was dispatched but stopped before editing any source file. State and next steps: HANDOFF.md in this folder.
