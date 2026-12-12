@@ -214,7 +214,7 @@ export function KitGallery() {
         </div>
       </Section>
 
-      <Section title="Dialog" note="A modal question or form, drawn by the real component inside a frame so its overlay fills the frame, not the page. default is a question or a short form: 460px across, or the width it is given; only default takes a width. A tone, danger or warn, tints its icon at any size. wide is a working surface: up to 1120px across and as tall as its content, up to the window less a margin; its body scrolls past that, and a body that must fill the window wants full. full fills the window less a margin and its body takes all the room between header and footer.">
+      <Section title="Dialog" note="A modal question or form, drawn by the real component inside a frame so its overlay fills the frame, not the page. default is a question or a short form: 460px across, or the width it is given; only default takes a width. A tone, danger or warn, tints the icon at any size, and danger also draws the title and text in the danger colour. wide is a working surface: up to 1120px across and as tall as its content, up to the window less a margin; its body scrolls past that, and a body that must fill the window wants full. full fills the window less a margin and its body takes all the room between header and footer.">
         <div className="kit-stack" style={{ gap: "var(--sp-4)" }}>
           <Stage label="default">
             <Dialog
