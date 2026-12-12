@@ -21,7 +21,10 @@ const g = globalThis as { ResizeObserver?: unknown };
 let nativeResizeObserver: unknown;
 let nativeRect: typeof Element.prototype.getBoundingClientRect;
 let nativeScrollIntoView: typeof Element.prototype.scrollIntoView;
+let nativeFocus: typeof HTMLElement.prototype.focus;
 let scrollIntoViewCalls = 0;
+/** Every focus() call, with the options it was given: happy-dom ignores them, so this is the only way to see `preventScroll`. */
+const focusCalls: Array<{ el: HTMLElement; options: FocusOptions | undefined }> = [];
 
 /** The browser's ResizeObserver, replaced by one the test can fire and inspect. */
 class FakeResizeObserver {
@@ -83,6 +86,11 @@ beforeAll(async () => {
   Element.prototype.scrollIntoView = function (): void {
     scrollIntoViewCalls += 1;
   };
+  nativeFocus = HTMLElement.prototype.focus;
+  HTMLElement.prototype.focus = function (this: HTMLElement, options?: FocusOptions): void {
+    focusCalls.push({ el: this, options });
+    nativeFocus.call(this, options);
+  };
 });
 
 beforeEach(async () => {
@@ -92,6 +100,7 @@ beforeEach(async () => {
   layout.tabWidth = 100;
   layout.widths = [];
   scrollIntoViewCalls = 0;
+  focusCalls.length = 0;
   FakeResizeObserver.instances = [];
   g.ResizeObserver = FakeResizeObserver;
 });
@@ -100,6 +109,7 @@ afterAll(async () => {
   await act(() => root.unmount());
   Element.prototype.getBoundingClientRect = nativeRect;
   Element.prototype.scrollIntoView = nativeScrollIntoView;
+  HTMLElement.prototype.focus = nativeFocus;
   g.ResizeObserver = nativeResizeObserver;
   await unregisterDom();
 });
@@ -149,6 +159,8 @@ function focusTab(index: number): void {
   tabAt(index).focus();
   expect(document.activeElement).toBe(tabAt(index));
 }
+/** The focus() calls made since focusCalls was last cleared, as [index of the tab, options]. */
+const focusedTabs = () => focusCalls.map((call) => [tabEls().indexOf(call.el as HTMLButtonElement), call.options]);
 async function pressOn(target: Element, key: string, init: KeyboardEventInit = {}): Promise<KeyboardEvent> {
   const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
   await act(async () => {
@@ -184,6 +196,14 @@ test("AC1: one tablist named by its label holds one button[role=tab] per item, i
   expect(tabEls().map((t) => `${t.tagName}:${t.getAttribute("type")}`)).toEqual(["BUTTON:button", "BUTTON:button", "BUTTON:button"]);
   expect(tabEls().map((t) => t.textContent)).toEqual(["A", "B", "C"]);
   expect(tabEls().every((t) => t.parentElement === rowEl())).toBe(true);
+});
+
+test("AC1: the className prop is added to the row after tabstrip and nowhere else; without it the row's class is exactly tabstrip", async () => {
+  await mount({ className: "place-me" });
+  expect(rowEl().className).toBe("tabstrip place-me");
+  expect(tabEls().map((t) => t.className)).toEqual(["tabstrip-tab", "tabstrip-tab", "tabstrip-tab"]);
+  await mount();
+  expect(rowEl().className).toBe("tabstrip");
 });
 
 test("AC1: exactly the item whose id equals value is aria-selected, and no other class or attribute marks it", async () => {
@@ -281,6 +301,53 @@ test("AC2: ArrowRight and ArrowLeft move focus to the neighbouring tab, wrap aro
   expect(parent.calls).toEqual(["c", "a", "c"]);
 });
 
+test("AC2: moving focus by key asks the browser not to scroll the page: focus({ preventScroll: true }) on the tab at the target index", async () => {
+  const parent = controlled(ABC, "b");
+  await parent.show();
+  focusTab(1);
+  focusCalls.length = 0;
+  await press("ArrowRight");
+  await press("Home");
+  expect(focusedTabs()).toEqual([
+    [2, { preventScroll: true }],
+    [0, { preventScroll: true }],
+  ]);
+});
+
+test("AC2: clicking a tab focuses it without scrolling the page, so the arrow keys work after a click (WebKit does not focus a button on click)", async () => {
+  const parent = controlled(ABC, "a");
+  await parent.show();
+  focusCalls.length = 0;
+  await act(async () => {
+    tabAt(2).click();
+  });
+  expect(document.activeElement).toBe(tabAt(2));
+  expect(focusedTabs()).toEqual([[2, { preventScroll: true }]]);
+  expect(parent.calls).toEqual(["c"]);
+  await press("ArrowLeft");
+  expect(document.activeElement).toBe(tabAt(1));
+  expect(parent.calls).toEqual(["c", "b"]);
+});
+
+test("AC2: clicking the chosen tab focuses it and does not call onChange; clicking a disabled tab does nothing at all", async () => {
+  const calls: string[] = [];
+  await mount({ tabs: [item("a"), item("b", { disabled: true }), item("c")], value: "a", onChange: (id) => calls.push(id) });
+  focusTab(2);
+  focusCalls.length = 0;
+  await act(async () => {
+    tabAt(0).click();
+  });
+  expect(document.activeElement).toBe(tabAt(0));
+  expect(focusedTabs()).toEqual([[0, { preventScroll: true }]]);
+  focusCalls.length = 0;
+  await act(async () => {
+    tabAt(1).click();
+  });
+  expect(document.activeElement).toBe(tabAt(0));
+  expect(focusCalls).toEqual([]);
+  expect(calls).toEqual([]);
+});
+
 test("AC2: a disabled tab is skipped by the arrow keys, never focused and never chosen by key", async () => {
   const parent = controlled([item("a"), item("b", { disabled: true }), item("c")], "a");
   await parent.show();
@@ -292,6 +359,19 @@ test("AC2: a disabled tab is skipped by the arrow keys, never focused and never 
   await press("ArrowLeft");
   expect(document.activeElement).toBe(tabAt(2));
   expect(parent.calls).toEqual(["c", "a", "c"]);
+});
+
+test("AC2: Home and End go to the first and last tab of a row where every tab is enabled, and call onChange with them", async () => {
+  const parent = controlled(ABC, "b");
+  await parent.show();
+  focusTab(1);
+  await press("Home");
+  expect(document.activeElement).toBe(tabAt(0));
+  expect(tabEls().map((t) => t.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
+  await press("End");
+  expect(document.activeElement).toBe(tabAt(2));
+  expect(tabEls().map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "false", "true"]);
+  expect(parent.calls).toEqual(["a", "c"]);
 });
 
 test("AC2: Home and End go to the first and last enabled tab", async () => {
@@ -409,12 +489,20 @@ test("AC3: the chosen look is set by aria-selected and is restated under :hover 
   for (const [prop, value] of chosen) expect(`${prop}: ${underHover.get(prop)}`).toBe(`${prop}: ${value}`);
 });
 
-test("AC3: the rules for tabstrip use tokens only, select state by attribute, and keep the focus ring inside the row", () => {
+/** The pixel sizes the tabstrip block may spell out, all of them the kit box's own (DESIGN.md rule 3): the tab's 32px height, the row's 33px floor (32 and the 1px hairline), the 1px and 2px lines, the -2px inset ring. */
+const KIT_BOX_PX = ["1px", "2px", "-2px", "32px", "33px"];
+
+test("AC3: the rules for tabstrip hold no colour literal and no pixel size but the kit box's own, select state by attribute, and keep the focus ring inside the row", () => {
   const rules = parseRules(componentsCss()).filter((rule) => rule.selectors.some((s) => s.includes("tabstrip")));
   expect(rules.length).toBeGreaterThan(0);
   for (const rule of rules) {
-    for (const [prop, value] of rule.declarations) expect(`${prop}: ${/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i.test(value)}`).toBe(`${prop}: false`);
+    for (const [prop, value] of rule.declarations) {
+      expect(`${prop}: ${/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i.test(value)}`).toBe(`${prop}: false`);
+      const pixels = value.match(/-?\d+(?:\.\d+)?px/g) ?? [];
+      expect(`${prop}: ${pixels.filter((px) => !KIT_BOX_PX.includes(px))}`).toBe(`${prop}: `);
+    }
   }
+  expect(declarationsOf(parseRules(componentsCss()), ".tabstrip").get("min-height")).toBe("33px");
   const selectors = rules.flatMap((rule) => rule.selectors);
   expect(selectors.filter((s) => /\.(is-[\w-]+|selected|active|on)\b/.test(s))).toEqual([]);
   const all = parseRules(componentsCss());
@@ -465,7 +553,7 @@ test("AC4: a chosen tab clipped when the row first appears is brought into view"
   expect(scrollIntoViewCalls).toBe(0);
 });
 
-test("AC4: when tabs changes the chosen tab is kept in view, and a tab already in view causes no write", async () => {
+test("AC4: when tabs are added the chosen tab is kept in view, and a tab already in view causes no write", async () => {
   await mount({ tabs: many(10), value: "t5" });
   const writes = watchScroll(rowEl());
   await mount({ tabs: [item("x0"), item("x1"), ...many(10)], value: "t5" }); // t5 moves from 500..600 to 700..800
@@ -474,6 +562,54 @@ test("AC4: when tabs changes the chosen tab is kept in view, and a tab already i
   await mount({ tabs: [item("x0"), item("x1"), ...many(10)], value: "t5" });
   expect(writes).toEqual([500]);
   expect(scrollIntoViewCalls).toBe(0);
+});
+
+/** A change of what the row shows, each applied to the tab at the start of `many(10)`; the chosen tab stays t5. */
+const CONTENT_CHANGES: Array<[string, () => TabItem[]]> = [
+  ["a count", () => many(10).map((t, i) => (i === 0 ? { ...t, count: 3 } : t))],
+  ["a count going to 0", () => many(10).map((t, i) => (i === 0 ? { ...t, count: 0 } : t))],
+  ["a label", () => many(10).map((t, i) => (i === 0 ? { ...t, label: "Zero" } : t))],
+  ["an id", () => many(10).map((t, i) => (i === 0 ? { ...t, id: "z0" } : t))],
+  ["a disabled tab", () => many(10).map((t, i) => (i === 0 ? { ...t, disabled: true } : t))],
+  ["an icon", () => many(10).map((t, i) => (i === 0 ? { ...t, icon: "chat" as const } : t))],
+  ["a tab added", () => [item("x"), ...many(10)]],
+  ["a tab removed", () => many(10).slice(1)],
+  ["tabs reordered", () => [...many(10).slice(1), item("t0")]],
+];
+
+test("AC4: a new array with the same content does not pull a row the user scrolled away back to the chosen tab", async () => {
+  await mount({ tabs: many(10), value: "t5" });
+  expect(rowEl().scrollLeft).toBe(300);
+  rowEl().scrollLeft = 0; // the user scrolls away from t5 (500..600): clipped on the right
+  const writes = watchScroll(rowEl());
+  await mount({ tabs: many(10), value: "t5" });
+  await mount({ tabs: many(10), value: "t5" });
+  expect(writes).toEqual([]);
+  expect(rowEl().scrollLeft).toBe(0);
+  expect(scrollIntoViewCalls).toBe(0);
+});
+
+for (const [what, change] of CONTENT_CHANGES) {
+  test(`AC4: ${what} in the tabs brings the chosen tab back into view`, async () => {
+    await mount({ tabs: many(10), value: "t5" });
+    rowEl().scrollLeft = 0;
+    const writes = watchScroll(rowEl());
+    await mount({ tabs: many(10), value: "t5" });
+    expect(writes).toEqual([]);
+    await mount({ tabs: change(), value: "t5" });
+    expect(writes.length).toBe(1);
+    expect(rowEl().scrollLeft).toBeGreaterThan(0);
+  });
+}
+
+test("AC4: a label that is not a string adds nothing to what the row compares", async () => {
+  const withLabel = (label: TabItem["label"]) => [item("a", { label }), ...many(9)];
+  await mount({ tabs: withLabel(createElement("b", null, "One")), value: "t5" });
+  rowEl().scrollLeft = 0;
+  const writes = watchScroll(rowEl());
+  await mount({ tabs: withLabel(createElement("i", null, "Other")), value: "t5" });
+  expect(writes).toEqual([]);
+  expect(rowEl().scrollLeft).toBe(0);
 });
 
 test("AC4: when the row is resized the chosen tab is kept in view, on the right and on the left", async () => {
@@ -511,6 +647,28 @@ test("AC4: a tab wider than the row is aligned to the left edge and then stays p
   observer.fire();
   expect(writes).toEqual([]);
   expect(rowEl().scrollLeft).toBe(100);
+});
+
+test("AC4: the tab an arrow key focuses is scrolled into view even when the parent ignores onChange, and nothing else scrolls", async () => {
+  const calls: string[] = [];
+  const tabs = many(10);
+  await mount({ tabs, value: "t0", onChange: (id) => calls.push(id) }); // a parent that never applies the change: value stays t0
+  const writes = watchScroll(rowEl());
+  focusTab(2); // 200..300 of a row showing 0..300: in view
+  await press("ArrowRight"); // t3 is 300..400: clipped on the right by 100
+  expect(document.activeElement).toBe(tabAt(3));
+  expect(rowEl().scrollLeft).toBe(100);
+  expect(writes).toEqual([100]);
+  await press("End"); // t9 is 900..1000 of a row showing 100..400: clipped on the right by 600
+  expect(document.activeElement).toBe(tabAt(9));
+  expect(rowEl().scrollLeft).toBe(700);
+  await press("Home"); // t0 is 0..100 of a row showing 700..1000: clipped on the left by 700; it is the value, so no onChange
+  expect(document.activeElement).toBe(tabAt(0));
+  expect(rowEl().scrollLeft).toBe(0);
+  expect(writes).toEqual([100, 700, 0]);
+  expect(calls).toEqual(["t3", "t9"]);
+  expect(tabAt(0).getAttribute("aria-selected")).toBe("true");
+  expect(scrollIntoViewCalls).toBe(0);
 });
 
 // ---- AC5: failure scenarios ----

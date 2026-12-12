@@ -149,7 +149,7 @@ export function KitGallery() {
         </Row>
       </Section>
 
-      <Section title="Tabs" note="A row of views of the same thing, one shown. The chosen tab is aria-selected and the one the Tab key lands on; the arrow keys, Home and End move between the enabled tabs. A tab takes an icon or a count: with a countLabel a screen reader hears “3 running”, not a bare 3. The row never wraps; tabs that do not fit scroll sideways and the chosen one stays in view.">
+      <Section title="Tabs" note="A row of views of the same thing, one shown. The chosen tab is aria-selected and the one the Tab key lands on; a value that matches no tab is the same as null, none chosen, and Tab then lands on the first enabled tab. The arrow keys, Home and End move between the enabled tabs. A tab takes an icon or a count: with a countLabel a screen reader hears “3 running”, not a bare 3. idBase, unique in the document, and tabPanelProps tie each tab to its panel. The row never wraps; tabs that do not fit scroll sideways and the chosen one stays in view. This page is static markup, so the keyboard and the scrolling are not live here: Tabs.dom.test.tsx shows them.">
         <Row label="first">
           <Tabs label="First tab chosen" tabs={SECTIONS} value="overview" onChange={noop} />
         </Row>
@@ -167,6 +167,12 @@ export function KitGallery() {
         </Row>
         <Row label="disabled">
           <Tabs label="Tabs with one disabled" tabs={WITH_DISABLED} value="plan" onChange={noop} />
+        </Row>
+        <Row label="none">
+          <Tabs label="No tab chosen" tabs={SECTIONS} value={null} onChange={noop} />
+        </Row>
+        <Row label="chosen off">
+          <Tabs label="Tabs with the chosen tab disabled" tabs={WITH_DISABLED} value="diff" onChange={noop} />
         </Row>
         <Row label="overflow">
           <div style={{ width: 240 }}>
@@ -208,7 +214,7 @@ export function KitGallery() {
         </div>
       </Section>
 
-      <Section title="Dialog" note="A modal question or form, drawn by the real component inside a frame so its overlay fills the frame, not the page. default is a question or a short form: 460px across, or the width it is given. wide is a working surface: up to 1120px across, as tall as the window leaves room for, its body scrolling past that. full fills the window less a margin and its body takes all the room between header and footer. wide and full ignore width.">
+      <Section title="Dialog" note="A modal question or form, drawn by the real component inside a frame so its overlay fills the frame, not the page. default is a question or a short form: 460px across, or the width it is given; only default takes a width. wide is a working surface: up to 1120px across and as tall as its content, up to the window less a margin; its body scrolls past that, and a body that must fill the window wants full. full fills the window less a margin and its body takes all the room between header and footer.">
         <div className="kit-stack" style={{ gap: "var(--sp-4)" }}>
           <Stage label="default">
             <Dialog
@@ -220,7 +226,7 @@ export function KitGallery() {
               <p>A question or a short form. It is as tall as its content, whatever the window.</p>
             </Dialog>
           </Stage>
-          <Stage label="wide">
+          <Stage label="wide, long">
             <Dialog
               size="wide"
               title="Review #18"
@@ -230,6 +236,17 @@ export function KitGallery() {
               footer={<Button variant="primary">Done</Button>}
             >
               {Array.from({ length: 14 }, (_, i) => <p key={i}>{`Line ${i + 1} of a body taller than the frame: the dialog stops at the window and the body scrolls.`}</p>)}
+            </Dialog>
+          </Stage>
+          <Stage label="wide, short">
+            <Dialog
+              size="wide"
+              title="Review #19"
+              icon="file"
+              onClose={null}
+              footer={<Button variant="primary">Done</Button>}
+            >
+              <p>A body shorter than the frame: the dialog is as tall as its content and sits in the middle, not stretched to the window.</p>
             </Dialog>
           </Stage>
           <Stage label="full">

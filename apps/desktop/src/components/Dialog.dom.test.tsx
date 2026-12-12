@@ -4,6 +4,7 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
+import type { TabItem, TabsProps } from "./Tabs";
 
 // Dialog sizes: what each size puts in the markup (`data-size` on the overlay, an inline width only for the
 // default), what stays the same for all of them (the dialog role and its labels, the focus trap, the Esc layer,
@@ -16,6 +17,7 @@ let act: (fn: () => void | Promise<void>) => Promise<void>;
 let createElement: typeof import("react").createElement;
 let Fragment: typeof import("react").Fragment;
 let Dialog: typeof import("./ui").Dialog;
+let Tabs: (props: TabsProps) => import("react").ReactElement;
 type DialogProps = Parameters<typeof import("./ui").Dialog>[0];
 
 beforeAll(async () => {
@@ -26,6 +28,7 @@ beforeAll(async () => {
   createElement = React.createElement;
   Fragment = React.Fragment;
   Dialog = (await import("./ui")).Dialog;
+  Tabs = (await import("./Tabs")).Tabs;
   host = document.createElement("div");
   document.body.append(host);
   root = client.createRoot(host);
@@ -45,8 +48,11 @@ const ALL: Array<DialogProps["size"]> = [undefined, "default", "wide", "full"];
 const SIZED = ["wide", "full"] as const;
 const label = (size: DialogProps["size"]): string => (size === undefined ? "no size" : `size="${size}"`);
 
+/** What a test may ask for: size and width apart from each other. The real type refuses a width with a sized dialog; the runtime must still drop it. */
+type MountProps = Partial<Omit<DialogProps, "size" | "width">> & { size?: "default" | "wide" | "full"; width?: number };
+
 /** A dialog with one field in the body and one button in the footer: the first and the last control of the focus trap. */
-const mount = (over: Partial<DialogProps> = {}) =>
+const mount = (over: MountProps = {}) =>
   act(() =>
     root.render(
       createElement(Dialog, {
@@ -55,7 +61,7 @@ const mount = (over: Partial<DialogProps> = {}) =>
         children: createElement("input", { "aria-label": "Name" }),
         footer: createElement("button", { type: "button" }, "Save"),
         ...over,
-      }),
+      } as DialogProps),
     ),
   );
 
@@ -114,6 +120,16 @@ for (const size of SIZED) {
   });
 }
 
+test("AC6: a width is a type error with a wide or full dialog, and fine with the default size", () => {
+  // @ts-expect-error `width` is only for the default size: tsc fails here if a sized dialog ever accepts it again
+  const wide: DialogProps = { title: "Review", onClose: null, children: null, size: "wide", width: 700 };
+  // @ts-expect-error likewise for full
+  const full: DialogProps = { title: "Board", onClose: null, children: null, size: "full", width: 700 };
+  const narrow: DialogProps = { title: "Rename", onClose: null, children: null, width: 380 };
+  const stated: DialogProps = { title: "Rename", onClose: null, children: null, size: "default", width: 380 };
+  expect([wide.size, full.size, narrow.width, stated.width]).toEqual(["wide", "full", 380, 380]);
+});
+
 test("AC6: overlayClassName and tone still apply to a sized dialog", async () => {
   await mount({ size: "wide", tone: "danger", overlayClassName: "permission-overlay" });
   expect(overlayEl().className).toBe("overlay permission-overlay");
@@ -166,6 +182,10 @@ test("AC6: focusRoot puts the focus on the dialog itself, whatever its size", as
   expect(document.activeElement).toBe(dialogEl());
 });
 
+// The wrap tests below lean on happy-dom 21 having no `offsetParent`: useFocusTrap keeps only the controls with
+// `el.offsetParent !== null`, and `undefined !== null` keeps them all. A happy-dom that answered null for an element
+// it never laid out would empty that list, the trap would move nothing, and these tests (and the ReviewsView one that
+// shares the assumption) would go red with no defect in Dialog.
 for (const size of ALL) {
   test(`AC6: ${label(size)}: Tab on the last control wraps to the first, Shift+Tab on the first wraps to the last`, async () => {
     await mount({ size });
@@ -176,6 +196,56 @@ for (const size of ALL) {
     expect(forward.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(first);
     const backward = await press(first, "Tab", { shiftKey: true });
+    expect(backward.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(last);
+  });
+}
+
+const SECTIONS: TabItem[] = [
+  { id: "a", label: "Overview" },
+  { id: "b", label: "Tasks" },
+  { id: "c", label: "Journal" },
+];
+
+for (const size of ALL) {
+  test(`AC6: ${label(size)}: a Tabs row first in the dialog: focus opens on the chosen tab, Shift+Tab on it wraps to the last control, Tab on the last control wraps back to it`, async () => {
+    await mount({
+      size,
+      children: createElement(Tabs, { label: "Sections", tabs: SECTIONS, value: "b", onChange: () => {} }),
+      footer: createElement("button", { type: "button" }, "Done"),
+    });
+    const tabs = Array.from(dialogEl().querySelectorAll<HTMLElement>('[role="tab"]'));
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0, -1]);
+    const chosen = tabs[1];
+    if (!chosen) throw new Error("the Tabs row did not render three tabs");
+    const last = inDialog<HTMLElement>("footer button");
+    expect(document.activeElement).toBe(chosen);
+    const backward = await press(chosen, "Tab", { shiftKey: true });
+    expect(backward.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(last);
+    const forward = await press(last, "Tab");
+    expect(forward.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(chosen);
+  });
+}
+
+/** A control of each kind the focus trap looks for, taken out of the Tab order with tabindex -1. */
+const SKIPPED_BY_TAB: Array<[string, () => import("react").ReactElement]> = [
+  ["button", () => createElement("button", { type: "button", tabIndex: -1 }, "Retry")],
+  ["input", () => createElement("input", { tabIndex: -1, "aria-label": "Skipped" })],
+  ["select", () => createElement("select", { tabIndex: -1, "aria-label": "Skipped" })],
+  ["textarea", () => createElement("textarea", { tabIndex: -1, "aria-label": "Skipped" })],
+  ["link", () => createElement("a", { href: "#skipped", tabIndex: -1 }, "Link")],
+  ["summary", () => createElement("details", null, createElement("summary", { tabIndex: -1 }, "More"))],
+];
+
+for (const [kind, skipped] of SKIPPED_BY_TAB) {
+  test(`AC6: a ${kind} with tabindex -1 is not where focus opens, and not the first control of the trap`, async () => {
+    await mount({ children: createElement(Fragment, null, skipped(), createElement("input", { "aria-label": "Name" })) });
+    const name = inDialog<HTMLElement>('input[aria-label="Name"]');
+    const last = inDialog<HTMLElement>("footer button");
+    expect(document.activeElement).toBe(name);
+    const backward = await press(name, "Tab", { shiftKey: true });
     expect(backward.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(last);
   });
@@ -224,7 +294,9 @@ test("AC6: Esc closes only the topmost dialog, whatever the sizes stacked", asyn
 
 // ---- AC6: the backdrop ----
 
-test("AC6: a mouse press on the backdrop never closes the dialog and does not move focus; a press inside is left alone", async () => {
+// happy-dom never moves focus on a mouse press, so what can be asserted is the mechanism that keeps it: the
+// press on the backdrop is default-prevented (a browser then leaves focus where it is), and nothing closes.
+test("AC6: a mouse press on the backdrop is default-prevented and a click on it closes nothing; a press inside the dialog is not prevented", async () => {
   const closed: string[] = [];
   for (const size of ALL) {
     await mount({ size, onClose: () => closed.push(label(size)) });
@@ -276,30 +348,57 @@ const componentsCss = () => readFileSync(new URL("../styles/components.css", imp
 
 const WIDE = '.overlay[data-size="wide"]';
 const FULL = '.overlay[data-size="full"]';
+// The dialog and its body are children of the sized overlay, never descendants (see the last test of this block).
+const WIDE_DIALOG = `${WIDE} > .dialog`;
+const FULL_DIALOG = `${FULL} > .dialog`;
+const FULL_BODY = `${FULL_DIALOG} > .dialog-body`;
 
 test("AC7: wide pads the overlay var(--sp-6); its dialog is min(1120px, 100%) wide and at most as tall as the overlay's content", () => {
   const rules = parseRules(componentsCss());
   expect(declarationsOf(rules, WIDE).get("padding")).toBe("var(--sp-6)");
-  const dialog = declarationsOf(rules, `${WIDE} .dialog`);
+  const dialog = declarationsOf(rules, WIDE_DIALOG);
   expect(dialog.get("width")).toBe("min(1120px, 100%)");
   expect(dialog.get("max-height")).toBe("100%");
 });
 
-test("AC7: full pads the overlay var(--sp-5); its dialog is 100% wide and 100% tall, and its body takes what the header and footer leave", () => {
+test("AC7: full pads the overlay var(--sp-5); its dialog is 100% wide, 100% tall and capped at 100% by the overlay's content, not by the viewport, and its body takes what the header and footer leave", () => {
   const rules = parseRules(componentsCss());
   expect(declarationsOf(rules, FULL).get("padding")).toBe("var(--sp-5)");
-  const dialog = declarationsOf(rules, `${FULL} .dialog`);
+  const dialog = declarationsOf(rules, FULL_DIALOG);
   expect(dialog.get("width")).toBe("100%");
   expect(dialog.get("height")).toBe("100%");
-  const body = declarationsOf(rules, `${FULL} .dialog-body`);
+  expect(dialog.get("max-height")).toBe("100%");
+  const body = declarationsOf(rules, FULL_BODY);
   expect(body.get("flex")).toBe("1");
   expect(body.get("min-height")).toBe("0");
+});
+
+test("AC7: the dialog and its body are matched as children of the sized overlay, so a default Dialog rendered inside a sized one keeps the default look", () => {
+  const selectors = parseRules(componentsCss()).flatMap((rule) => rule.selectors).filter((s) => s.includes("[data-size="));
+  expect(selectors).toContain(WIDE_DIALOG);
+  expect(selectors).toContain(FULL_DIALOG);
+  expect(selectors).toContain(FULL_BODY);
+  // A descendant combinator (`.overlay[data-size="wide"] .dialog`) would also match the dialog of a nested, default-size overlay.
+  expect(selectors.filter((s) => /^\.overlay\[data-size="\w+"\] (?!>)/.test(s))).toEqual([]);
 });
 
 test("AC7: both sizes give the overlay one grid row of minmax(0, 1fr), so a percentage on the dialog resolves against the overlay's content box", () => {
   const rules = parseRules(componentsCss());
   expect(declarationsOf(rules, WIDE).get("grid-template-rows")).toBe("minmax(0, 1fr)");
   expect(declarationsOf(rules, FULL).get("grid-template-rows")).toBe("minmax(0, 1fr)");
+});
+
+test("AC7: on a real nested DOM the size selectors reach the sized dialog and not the default Dialog rendered inside it", async () => {
+  await mount({
+    size: "wide",
+    children: createElement(Dialog, { title: "Nested", onClose: null, children: "form", footer: createElement("button", { type: "button" }, "Save") }),
+  });
+  expect(Array.from(document.querySelectorAll<HTMLElement>(".overlay")).map((overlay) => overlay.getAttribute("data-size"))).toEqual(["wide", null]);
+  const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'));
+  expect(dialogs.length).toBe(2);
+  expect(dialogs.map((dialog) => dialog.matches(WIDE_DIALOG))).toEqual([true, false]);
+  // What a descendant combinator would have done: the nested dialog is below a sized overlay too.
+  expect(dialogs.map((dialog) => dialog.matches(`${WIDE} .dialog`))).toEqual([true, true]);
 });
 
 test("AC7: the rules of the default dialog are untouched by the sizes", () => {

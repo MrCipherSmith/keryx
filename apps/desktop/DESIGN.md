@@ -48,8 +48,8 @@ Everything in `src/components/` that draws interface. Heights are fixed per comp
 | `Spinner` | `ui.tsx` | Something is in progress | `size` |
 | `Kbd` | `ui.tsx` | A key or a shortcut | |
 | `EmptyState` | `ui.tsx` | What a surface shows when it has nothing | `icon`, `title`, body, `actions` |
-| `Dialog` | `ui.tsx` | A modal question or form | `size` default (`width` px, 460 unless given), wide (up to 1120, the body scrolls), full (the window less a margin, the body fills it); `tone`, `footer` |
-| `Sheet` | `ui.tsx` | A wide modal surface | `width` |
+| `Dialog` | `ui.tsx` | A modal question or form | `size` default (`width` px, 460 unless given; only default takes a width), wide (up to 1120 across and as tall as its content, up to the window less a margin; the body scrolls past that), full (the window less a margin, the body fills it); `tone`, `footer` |
+| `Sheet` | `ui.tsx` | A panel that slides in over the right edge; the scrim and Esc close it | `width` |
 | `Menu` | `Menu.tsx` | A popover of actions or choices | `placement`, `width`, items with headers, separators, checks |
 | `Toasts` | `Toasts.tsx` | A message that needs no place on screen | `level` ok, info, error (an error stays until dismissed) |
 | `WidthResizer` | `WidthResizer.tsx` | The drag handle between two columns | |
@@ -63,6 +63,7 @@ Everything in `src/components/` that draws interface. Heights are fixed per comp
 - **Banner, badge or toast.** A condition of what is on screen, shown where it applies: `Banner`. A property of one row or card, one or two words: `Badge`. The result of something the user just did, with no place of its own: a toast.
 - **Which tone.** `danger` only for a failure or for something that destroys; `warn` for what needs a decision; `info` for what is worth knowing; `neutral` for a note. A success is `ok` on a badge or a toast, and has no banner.
 - **Tabs or a segmented switch.** Several views of the same thing, each with its own content, perhaps more than fit, perhaps with an icon or a count: `Tabs`. Two or three modes of one view that change how the same content is shown (a sort order, a layout), with no content of their own: a segmented switch, never `Tabs`.
+- **Dialog or Sheet.** A question, a form or a self-contained working surface that interrupts the page: `Dialog`, with `size` wide or full for a working surface; a body that must fill the window wants `full`. The detail of something in a list, with the page still visible behind it: `Sheet`.
 
 ### Adding to the kit
 

@@ -5,7 +5,8 @@
 //
 // Controlled (`value` / `onChange`) and WAI-ARIA tabs with automatic activation: the arrow keys move
 // focus and choose in one step, so the panel never lags behind the focused tab. The row never wraps; it
-// scrolls sideways and keeps the chosen tab in view by moving its own scrollLeft, never an ancestor's.
+// scrolls sideways and keeps the chosen tab, and the one the arrow keys just focused, in view by moving its own
+// scrollLeft, never an ancestor's.
 
 import { useEffect, useLayoutEffect, useRef, type DependencyList, type EffectCallback, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Icon, type IconName } from "./Icon";
@@ -29,7 +30,11 @@ export interface TabItem<Id extends string = string> {
 export interface TabsProps<Id extends string = string> {
   /** Names the tab list for a screen reader ("Flow sections"): a row of tabs has no heading of its own. */
   label: string;
-  /** The tabs, left to right. Keep the array stable between renders: a new array brings the chosen tab back into view, even if the user scrolled it away. */
+  /**
+   * The tabs, left to right. A new array on every render is fine: the row looks at the chosen tab again only when `value`
+   * changes, or when a tab's `id`, `count`, `disabled`, `icon` or `label` (when it is a string) changes, or a tab is added,
+   * removed or moved. A label that is not a string is not compared. Otherwise a row the user scrolled away stays where it is.
+   */
   tabs: readonly TabItem<Id>[];
   /** The id of the chosen tab, or `null` when none is chosen yet (Tab then lands on the first enabled tab). */
   value: Id | null;
@@ -44,7 +49,10 @@ export interface TabsProps<Id extends string = string> {
   className?: string;
 }
 
-/** The props the panel of tab `id` needs, so that its tab names it and the tab points at it. Spread them on the element that holds the chosen tab's content. */
+/**
+ * The props the panel of tab `id` needs, so that its tab names it and the tab points at it. Spread them on the element that holds the chosen tab's content.
+ * A panel with no focusable content of its own needs `tabIndex={0}` from the caller, so a keyboard user can reach it (and scroll it) after the tab row; the helper does not add it.
+ */
 export function tabPanelProps(idBase: string, id: string): { id: string; role: "tabpanel"; "aria-labelledby": string } {
   return { id: `${idBase}-panel-${id}`, role: "tabpanel", "aria-labelledby": `${idBase}-tab-${id}` };
 }
@@ -58,14 +66,12 @@ function useIsomorphicLayoutEffect(effect: EffectCallback, deps: DependencyList)
 }
 
 /**
- * Scrolls the row, and only the row, by as much as it takes to show the chosen tab; a tab already in view moves nothing.
+ * Scrolls the row, and only the row, by as much as it takes to show `tab`; a tab already in view moves nothing.
  * Not `scrollIntoView`: that scrolls every ancestor too, the page included.
  */
-function revealChosen(row: HTMLElement): void {
-  const chosen = row.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-  if (!chosen) return;
+function revealTab(row: HTMLElement, tab: HTMLElement): void {
   const rowBox = row.getBoundingClientRect();
-  const tabBox = chosen.getBoundingClientRect();
+  const tabBox = tab.getBoundingClientRect();
   const clippedLeft = rowBox.left - tabBox.left;
   const clippedRight = tabBox.right - rowBox.right;
   // Clipped on the right: only as far as the tab's own left edge, so a tab wider than the row shows its start and stays there.
@@ -73,6 +79,20 @@ function revealChosen(row: HTMLElement): void {
   if (clippedLeft > 0) by = -clippedLeft;
   else if (clippedRight > 0) by = Math.min(clippedRight, -clippedLeft);
   if (by !== 0) row.scrollLeft += by;
+}
+
+/** Brings the chosen tab into view (see `revealTab`); nothing when no tab is chosen. */
+function revealChosen(row: HTMLElement): void {
+  const chosen = row.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+  if (chosen) revealTab(row, chosen);
+}
+
+/**
+ * What decides whether the chosen tab may have moved: for each tab its id, count, disabled, icon and, when the label is a
+ * string, the label (any other label adds nothing). A JSON encoding, so that no id or label can run into its neighbour.
+ */
+function tabsSignature(tabs: readonly TabItem[]): string {
+  return JSON.stringify(tabs.map((tab) => [tab.id, tab.count ?? null, tab.disabled === true, tab.icon ?? null, typeof tab.label === "string" ? tab.label : null]));
 }
 
 /** Where the Tab key lands: the chosen tab, else the first enabled one (none chosen, or the chosen one is disabled). -1 when every tab is disabled. */
@@ -119,13 +139,14 @@ function TabCount({ count, label }: { count: number; label: string | undefined }
 }
 
 /**
- * Keeps the chosen tab in view: when the choice changes, when the set of tabs changes (a count grows, tabs come and go)
- * and, where the browser has ResizeObserver, when the row is resized (a narrower panel). Without it the first two remain.
+ * Keeps the chosen tab in view: when the choice changes, when the tabs change in a way that can move it (see
+ * `tabsSignature`: a count grows, tabs come and go; a new array with the same content changes nothing) and, where the
+ * browser has ResizeObserver, when the row is resized (a narrower panel). Without it the first two remain.
  */
-function useKeepChosenInView(rowRef: RefObject<HTMLElement>, value: string | null, tabs: readonly unknown[]): void {
+function useKeepChosenInView(rowRef: RefObject<HTMLElement>, value: string | null, signature: string): void {
   useIsomorphicLayoutEffect(() => {
     if (rowRef.current) revealChosen(rowRef.current);
-  }, [rowRef, value, tabs]);
+  }, [rowRef, value, signature]);
 
   useEffect(() => {
     const row = rowRef.current;
@@ -146,7 +167,7 @@ function useKeepChosenInView(rowRef: RefObject<HTMLElement>, value: string | nul
 export function Tabs<Id extends string>({ label, tabs, value, onChange, idBase, className }: TabsProps<Id>) {
   const rowRef = useRef<HTMLDivElement>(null);
   const tabStop = tabStopIndex(tabs, value);
-  useKeepChosenInView(rowRef, value, tabs);
+  useKeepChosenInView(rowRef, value, tabsSignature(tabs));
 
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, from: number): void {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -156,8 +177,14 @@ export function Tabs<Id extends string>({ label, tabs, value, onChange, idBase, 
     event.preventDefault();
     const next = to >= 0 ? tabs[to] : undefined;
     if (!next) return;
-    // The focus move must not scroll anything: when the choice changes, the row brings the tab into view itself.
-    rowRef.current?.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus({ preventScroll: true });
+    const row = rowRef.current;
+    const target = row?.querySelectorAll<HTMLElement>('[role="tab"]')[to];
+    if (row && target) {
+      // The focus move must not scroll the page: the row shows the focused tab itself, so a parent that does not follow
+      // with a new `value` (it ignores or delays `onChange`) still leaves the focus ring in view.
+      target.focus({ preventScroll: true });
+      revealTab(row, target);
+    }
     if (next.id !== value) onChange(next.id);
   }
 
@@ -176,7 +203,9 @@ export function Tabs<Id extends string>({ label, tabs, value, onChange, idBase, 
             aria-controls={chosen && idBase !== undefined ? tabPanelProps(idBase, tab.id).id : undefined}
             tabIndex={index === tabStop ? 0 : -1}
             disabled={tab.disabled}
-            onClick={() => {
+            onClick={(event) => {
+              // WebKit does not focus a button on click; the arrow keys need the focus on the tab that was clicked.
+              event.currentTarget.focus({ preventScroll: true });
               if (!chosen) onChange(tab.id);
             }}
             onKeyDown={(event) => onKeyDown(event, index)}

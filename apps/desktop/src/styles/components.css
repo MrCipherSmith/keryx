@@ -121,6 +121,8 @@ input, select, textarea { font: inherit; color: var(--fg); }
    review and metaproject screens, which keep their own look until a screen moves to the component. */
 .tabstrip {
   display: flex; flex-wrap: nowrap; align-items: stretch; gap: var(--sp-1); min-width: 0;
+  /* A scroll container can be squeezed to nothing in a column flex host: the floor is the tab (32px) plus the hairline (1px); not flex: none, the row must shrink in a flex row. */
+  min-height: 33px;
   overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
   border-bottom: 1px solid var(--border);
 }
@@ -231,13 +233,16 @@ input, select, textarea { font: inherit; color: var(--fg); }
    the rules above). Both sizes give the overlay one grid row of minmax(0, 1fr), so a percentage on the dialog resolves
    against the overlay's content box: the window less the padding in the app, the frame in the gallery's stage.
    wide is a working surface: capped at 1120px (spec 7.7), as tall as its content up to that box, the body scrolling past it.
-   full fills the box (spec 7.8) and its body takes whatever the header and footer leave, so a board can fill it. */
+   full fills the box (spec 7.8) and its body takes whatever the header and footer leave, so a board can fill it. Both set
+   their own max-height against that box, not against the viewport, so the base cap above does not decide their size.
+   The dialog and its body are matched as children: a default Dialog rendered inside a sized one is a descendant of the
+   sized overlay and must keep the default look. */
 .overlay[data-size="wide"], .overlay[data-size="full"] { grid-template-rows: minmax(0, 1fr); }
 .overlay[data-size="wide"] { padding: var(--sp-6); }
-.overlay[data-size="wide"] .dialog { width: min(1120px, 100%); max-height: 100%; }
+.overlay[data-size="wide"] > .dialog { width: min(1120px, 100%); max-height: 100%; }
 .overlay[data-size="full"] { padding: var(--sp-5); }
-.overlay[data-size="full"] .dialog { width: 100%; height: 100%; }
-.overlay[data-size="full"] .dialog-body { flex: 1; min-height: 0; }
+.overlay[data-size="full"] > .dialog { width: 100%; height: 100%; max-height: 100%; }
+.overlay[data-size="full"] > .dialog > .dialog-body { flex: 1; min-height: 0; }
 
 .sheet-scrim { position: fixed; inset: 0; z-index: 40; background: color-mix(in srgb, var(--bg-overlay) 50%, transparent); animation: fade-in var(--dur) ease-out; }
 .sheet {
