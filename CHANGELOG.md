@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Desktop: Settings → Integrations → Voice shows which parts of Kesha Voice Kit are installed on this Mac (the kesha command, the speech models and voices, pause detection) and installs a missing part with one button, showing the installer's output as it runs; a running step can be cancelled. Keryx runs Kesha's own installer and bundles nothing. The voices can be chosen for any of the nine languages Kesha speaks, not only the app's own two. On a network that inspects secure connections (Zscaler and the like), whose certificate Kesha's own downloader refuses, the download runs again through a mirror Keryx starts on 127.0.0.1 for that download: it fetches the same files from huggingface.co with macOS's `curl`, which trusts the system's certificates, and Kesha still checks each file against its pinned hash. Pause detection, which Kesha fetches from github.com, is placed in Kesha's cache the same way and checked against that hash. `kesha` is also found in Bun's own folder (`~/.bun/bin`) when the login shell's PATH does not name it, and the composer's voice buttons appear as soon as an installation ends. Not yet tried in the running application.
+
 ## [0.5.1] - 2026-12-11
 
 ### Changed

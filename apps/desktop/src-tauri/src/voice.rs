@@ -17,6 +17,7 @@
 //! current one plays.
 
 use crate::bridge::AppState;
+use crate::voice_mirror;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -81,6 +82,10 @@ struct Inner {
     dictation: Mutex<Option<Dictation>>,
     /// The cancel flag of the reply being read aloud.
     speech: Mutex<Option<Arc<AtomicBool>>>,
+    /// The cancel flag of the installation step that is running; one at a time.
+    install: Mutex<Option<Arc<AtomicBool>>>,
+    /// This network refused Kesha's own downloads once, so the next ones go through the local mirror.
+    through_mirror: AtomicBool,
 }
 
 /// One per app: a single microphone and a single pair of speakers.
@@ -92,6 +97,7 @@ impl Voice {
     pub fn shutdown(&self) {
         stop_dictation(&self.0);
         stop_speech(&self.0);
+        cancel_install(&self.0);
     }
 }
 
@@ -107,16 +113,37 @@ fn status_for(kesha: bool) -> VoiceStatus {
     VoiceStatus { kesha, dictation: kesha && LIVE_DICTATION, speech: kesha && PLAYBACK }
 }
 
-/// The first `kesha` on `PATH` (already reduced to absolute entries by `shellenv`).
+/// Where `bun add -g` puts the commands it installs. A login shell has it on `PATH` only when the user
+/// added it to their profile, which the Bun and Kesha installers merely suggest.
+fn bun_bin(env: &HashMap<String, String>) -> Option<PathBuf> {
+    env.get("HOME").filter(|home| home.starts_with('/')).map(|home| Path::new(home).join(".bun").join("bin"))
+}
+
+/// The first `name` on `PATH` (already reduced to absolute entries by `shellenv`), else Bun's own bin folder.
+fn find_tool(env: &HashMap<String, String>, name: &str) -> Option<PathBuf> {
+    let on_path = env.get("PATH").into_iter().flat_map(|path| path.split(':')).filter(|dir| dir.starts_with('/')).map(PathBuf::from);
+    on_path.chain(bun_bin(env)).map(|dir| dir.join(name)).find(|p| p.is_file())
+}
+
 pub fn find_kesha(env: &HashMap<String, String>) -> Option<PathBuf> {
-    env.get("PATH")?.split(':').filter(|dir| dir.starts_with('/')).map(|dir| Path::new(dir).join("kesha")).find(|p| p.is_file())
+    find_tool(env, "kesha")
+}
+
+/// The environment a Bun-run tool starts in: the login-shell one, with Bun's bin folder on `PATH` so
+/// `#!/usr/bin/env bun` resolves even when the user's profile does not name that folder.
+fn tool_command(program: &Path, env: &HashMap<String, String>) -> Command {
+    let mut command = Command::new(program);
+    command.env_clear().envs(env).env("NO_COLOR", "1");
+    if let Some(bin) = bun_bin(env) {
+        let path = env.get("PATH").map(String::as_str).unwrap_or("");
+        command.env("PATH", format!("{}:{path}", bin.display()));
+    }
+    command
 }
 
 /// `kesha` is a script run by `bun`, so it needs the login-shell environment to start at all.
 fn kesha_command(kesha: &Path, env: &HashMap<String, String>) -> Command {
-    let mut command = Command::new(kesha);
-    command.env_clear().envs(env).env("NO_COLOR", "1");
-    command
+    tool_command(kesha, env)
 }
 
 /// What to tell the user when `kesha` failed: its own `error [CODE]: …` line when it printed one.
@@ -401,6 +428,321 @@ fn bounded(chunks: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+// ---- installing Kesha from Settings ----
+
+/// Sent to the view that started an installation step: one line of the installer's output.
+const INSTALL_EVENT: &str = "voice://install";
+/// The languages `kesha install --tts` accepts (docs/languages.md of Kesha Voice Kit).
+const TTS_LANGUAGES: [&str; 9] = ["en", "ru", "es", "fr", "it", "pt", "hi", "ja", "zh"];
+const INSTALL_TAIL_LINES: usize = 60;
+
+/// Silero VAD, as Kesha pins it (rust/src/models/manifest.rs `VAD_FILES` of Kesha Voice Kit). Kesha fetches
+/// it from github.com, which `KESHA_MODEL_MIRROR` does not rewrite; Kesha reuses a file already in its cache
+/// whose SHA-256 matches. Should Kesha move the pin, `kesha install --vad` downloads its own again.
+const VAD_FILE: &str = "models/silero-vad/silero_vad.onnx";
+const VAD_URL: &str = "https://github.com/snakers4/silero-vad/raw/7e30209a3e901f9842f81b225f3e93d8199902b1/src/silero_vad/data/silero_vad.onnx";
+const VAD_SHA256: &str = "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3";
+
+/// What the installer said when a download was refused over the network's certificate.
+const CERTIFICATE_MARKS: [&str; 5] = [
+    "UnknownIssuer",
+    "invalid peer certificate",
+    "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+    "SELF_SIGNED_CERT_IN_CHAIN",
+    "unable to get local issuer certificate",
+];
+const CERTIFICATE_REFUSED: &str = "The download was refused: this network inspects secure connections and Kesha does not trust its certificate.";
+const RETRYING_THROUGH_MIRROR: &str = "This network inspects secure connections and Kesha does not trust its certificate. \
+     Downloading again through a mirror on this Mac that uses the system's certificates…";
+const MIRROR_REFUSED: &str = "The download was refused even through the local mirror: a part Kesha downloads by itself does not trust this \
+     network's certificate. Try another network, or see docs/model-mirror.md of Kesha Voice Kit.";
+
+/// What of Kesha is on this machine, for the Integrations settings.
+#[derive(Serialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct KeshaInstall {
+    /// Bun runs the `kesha` command; without it nothing can be installed from here.
+    bun: bool,
+    /// The version of the `kesha` command, when it is installed.
+    cli_version: Option<String>,
+    /// The engine and the speech-recognition models (`kesha install`).
+    engine: bool,
+    /// Languages a voice is installed for.
+    tts_languages: Vec<String>,
+    /// The pause-detection model (`kesha install --vad`).
+    vad: bool,
+    /// This machine can transcribe the microphone (Apple Silicon).
+    dictation_supported: bool,
+    /// This machine can play a reply (macOS).
+    speech_supported: bool,
+    /// Downloads go through the local mirror, because this network refused Kesha's own.
+    through_mirror: bool,
+}
+
+/// What `kesha status --json` says is installed. Voices are named `<lang>-<voice>`; the system's own
+/// `macos-*` voices need no download and are not a language the user installed.
+fn install_from_status(json: &serde_json::Value) -> KeshaInstall {
+    let mut languages: Vec<String> = json["voices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str()?.split('-').next().map(str::to_string))
+        .filter(|lang| TTS_LANGUAGES.contains(&lang.as_str()))
+        .collect();
+    languages.sort();
+    languages.dedup();
+    let cache = cache_of(json);
+    KeshaInstall {
+        bun: true,
+        cli_version: json["cliVersion"].as_str().map(str::to_string),
+        engine: json["engine"]["installed"].as_bool().unwrap_or(false),
+        tts_languages: languages,
+        vad: cache.is_some_and(|dir| dir.join(VAD_FILE).is_file()),
+        dictation_supported: LIVE_DICTATION,
+        speech_supported: PLAYBACK,
+        through_mirror: false,
+    }
+}
+
+/// Kesha's model cache, from `kesha status --json`.
+fn cache_of(json: &serde_json::Value) -> Option<PathBuf> {
+    json["paths"]["cache"]["path"].as_str().filter(|path| path.starts_with('/')).map(PathBuf::from)
+}
+
+fn status_json(env: &HashMap<String, String>) -> Option<serde_json::Value> {
+    let kesha = find_kesha(env)?;
+    let output = kesha_command(&kesha, env).args(["status", "--json"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+fn install_status(env: &HashMap<String, String>) -> KeshaInstall {
+    let bare = KeshaInstall { bun: find_tool(env, "bun").is_some(), dictation_supported: LIVE_DICTATION, speech_supported: PLAYBACK, ..KeshaInstall::default() };
+    if find_kesha(env).is_none() {
+        return bare;
+    }
+    match status_json(env) {
+        Some(json) => install_from_status(&json),
+        // The command is there and did not answer: it is installed, and nothing more is known.
+        None => KeshaInstall { cli_version: Some(String::new()), ..bare },
+    }
+}
+
+/// The command of one installation step. Every argument is fixed or checked against a list: nothing
+/// the view sends reaches a shell.
+fn install_command(step: &str, languages: &[String], env: &HashMap<String, String>) -> Result<Command, String> {
+    let kesha = || find_kesha(env).ok_or_else(|| "Install the kesha command first.".to_string());
+    match step {
+        "cli" => {
+            let bun = find_tool(env, "bun").ok_or("Bun is not installed. Install it from https://bun.sh, then try again.")?;
+            let mut command = tool_command(&bun, env);
+            command.args(["add", "-g", "kesha-cli"]);
+            Ok(command)
+        }
+        "models" => {
+            if let Some(bad) = languages.iter().find(|lang| !TTS_LANGUAGES.contains(&lang.as_str())) {
+                return Err(format!("Kesha has no voice for \"{bad}\"."));
+            }
+            let mut command = kesha_command(&kesha()?, env);
+            command.arg("install");
+            if !languages.is_empty() {
+                command.arg("--tts").args(languages);
+            }
+            Ok(command)
+        }
+        "vad" => {
+            let mut command = kesha_command(&kesha()?, env);
+            command.args(["install", "--vad"]);
+            Ok(command)
+        }
+        other => Err(format!("Unknown installation step \"{other}\".")),
+    }
+}
+
+/// An installer's output as lines. A progress bar redraws itself with carriage returns, so a line ends at
+/// either; a redraw is passed on at most a few times a second.
+fn pump(stream: impl Read, sink: &(dyn Fn(String) + Sync)) {
+    let mut reader = BufReader::new(stream);
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    let mut last = std::time::Instant::now() - Duration::from_secs(1);
+    let mut flush = |line: &mut Vec<u8>, redraw: bool| {
+        let text = String::from_utf8_lossy(line).trim().to_string();
+        line.clear();
+        if text.is_empty() || (redraw && last.elapsed() < Duration::from_millis(200)) {
+            return;
+        }
+        last = std::time::Instant::now();
+        sink(text);
+    };
+    while let Ok(1) = reader.read(&mut byte) {
+        match byte[0] {
+            b'\n' => flush(&mut line, false),
+            b'\r' => flush(&mut line, true),
+            b => line.push(b),
+        }
+    }
+    flush(&mut line, false);
+}
+
+/// Why an installation failed, in words the user can act on.
+fn install_failure(tail: &[String], code: Option<i32>) -> String {
+    if tail.iter().any(|line| CERTIFICATE_MARKS.iter().any(|mark| line.contains(mark))) {
+        return CERTIFICATE_REFUSED.to_string();
+    }
+    failure(&tail.join("\n"), code)
+}
+
+/// Run one step to its end, passing its output on. `Err("Cancelled.")` when it was cancelled.
+fn run_install(mut command: Command, cancel: &AtomicBool, sink: &(dyn Fn(String) + Sync)) -> Result<(), String> {
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Its own process group: the installer starts children of its own, and a cancel must reach them too.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn().map_err(|e| format!("Could not start the installer: {e}"))?;
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    let tail: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let keep = |line: String| {
+        {
+            let mut tail = tail.lock().unwrap();
+            if tail.len() >= INSTALL_TAIL_LINES {
+                tail.remove(0);
+            }
+            tail.push(line.clone());
+        }
+        sink(line);
+    };
+    let keep: &(dyn Fn(String) + Sync) = &keep;
+    let status = std::thread::scope(|scope| {
+        if let Some(out) = out {
+            scope.spawn(move || pump(out, keep));
+        }
+        if let Some(err) = err {
+            scope.spawn(move || pump(err, keep));
+        }
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                // SAFETY: kill takes two integers; a negative pid names the process group started above.
+                #[cfg(unix)]
+                unsafe {
+                    libc::kill(-(child.id() as libc::pid_t), libc::SIGTERM);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => return Some(Ok(status)),
+                Ok(None) => std::thread::sleep(POLL),
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Some(Err(e));
+                }
+            }
+        }
+    });
+    match status {
+        None => Err("Cancelled.".to_string()),
+        Some(Ok(status)) if status.success() => Ok(()),
+        Some(Ok(status)) => Err(install_failure(&tail.lock().unwrap(), status.code())),
+        Some(Err(e)) => Err(format!("The installer did not finish: {e}")),
+    }
+}
+
+/// One installation step at a time: two would write the same cache.
+fn exclusively(inner: &Inner, work: impl FnOnce(&AtomicBool) -> Result<(), String>) -> Result<(), String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut slot = inner.install.lock().unwrap();
+        if slot.is_some() {
+            return Err("An installation is already running.".to_string());
+        }
+        *slot = Some(cancel.clone());
+    }
+    let result = work(&cancel);
+    *inner.install.lock().unwrap() = None;
+    result
+}
+
+#[cfg(test)]
+fn install(inner: &Inner, command: Command, sink: &(dyn Fn(String) + Sync)) -> Result<(), String> {
+    exclusively(inner, |cancel| run_install(command, cancel, sink))
+}
+
+/// Runs one step. When this network refuses a download over its certificate, the step runs again through
+/// the local mirror, and so do the later ones. The kesha command itself comes from npm through Bun and is
+/// not retried.
+fn install_step(inner: &Inner, step: &str, languages: &[String], env: &HashMap<String, String>, sink: &(dyn Fn(String) + Sync)) -> Result<(), String> {
+    let command = install_command(step, languages, env)?;
+    let mirrorable = step != "cli";
+    exclusively(inner, |cancel| {
+        if !(mirrorable && inner.through_mirror.load(Ordering::Relaxed)) {
+            match run_install(command, cancel, sink) {
+                Err(e) if mirrorable && e == CERTIFICATE_REFUSED => {
+                    inner.through_mirror.store(true, Ordering::Relaxed);
+                    sink(RETRYING_THROUGH_MIRROR.to_string());
+                }
+                result => return result,
+            }
+        }
+        match through_mirror(step, languages, env, cancel, sink) {
+            Err(e) if e == CERTIFICATE_REFUSED => Err(MIRROR_REFUSED.to_string()),
+            result => result,
+        }
+    })
+}
+
+fn through_mirror(step: &str, languages: &[String], env: &HashMap<String, String>, cancel: &AtomicBool, sink: &(dyn Fn(String) + Sync)) -> Result<(), String> {
+    let mut command = install_command(step, languages, env)?;
+    // Bun fetches the engine binary itself; this makes it trust the system's certificates as curl does.
+    command.env("NODE_USE_SYSTEM_CA", "1");
+    match step {
+        "models" => {
+            let mirror = voice_mirror::Mirror::start(voice_mirror::HUGGING_FACE, voice_mirror::system_curl(), env.clone())
+                .map_err(|e| format!("Could not start the local mirror: {e}"))?;
+            command.env("KESHA_MODEL_MIRROR", mirror.url());
+            let result = run_install(command, cancel, sink);
+            drop(mirror);
+            result
+        }
+        "vad" => {
+            let cache = status_json(env).as_ref().and_then(cache_of).ok_or("Kesha did not say where its models are kept.")?;
+            stage(&cache.join(VAD_FILE), VAD_URL, VAD_SHA256, env, cancel, sink)?;
+            run_install(command, cancel, sink)
+        }
+        other => Err(format!("The step \"{other}\" cannot go through the mirror.")),
+    }
+}
+
+/// Puts a file Kesha downloads from outside huggingface.co where Kesha looks for it, fetched with the
+/// system's `curl` and checked against the hash Kesha pins. A file that does not match is not kept.
+fn stage(target: &Path, url: &str, sha256: &str, env: &HashMap<String, String>, cancel: &AtomicBool, sink: &(dyn Fn(String) + Sync)) -> Result<(), String> {
+    let dir = target.parent().ok_or("The model has no folder.")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    let part = target.with_extension("keryx-part");
+    let mut curl = Command::new(voice_mirror::system_curl());
+    curl.env_clear().envs(env).args(["-fSL", "--progress-bar", "--connect-timeout", "30", "-o"]).arg(&part).arg("--").arg(url);
+    sink(format!("GET {url}"));
+    let fetched = run_install(curl, cancel, sink).and_then(|()| {
+        let output = Command::new("/usr/bin/shasum").args(["-a", "256"]).arg(&part).output().map_err(|e| format!("Could not check the download: {e}"))?;
+        let got = String::from_utf8_lossy(&output.stdout).split_whitespace().next().unwrap_or("").to_string();
+        if got != sha256 {
+            return Err(format!("The downloaded {} does not match the hash Kesha expects.", target.display()));
+        }
+        std::fs::rename(&part, target).map_err(|e| format!("Could not put the model in place: {e}"))
+    });
+    if fetched.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    fetched
+}
+
+fn cancel_install(inner: &Inner) {
+    if let Some(cancel) = inner.install.lock().unwrap().as_ref() {
+        cancel.store(true, Ordering::Relaxed);
+    }
+}
+
 fn located(app: &AppHandle) -> Result<(PathBuf, HashMap<String, String>), String> {
     let env = app.state::<AppState>().environment().clone();
     let kesha = find_kesha(&env).ok_or("kesha was not found on your PATH. Install Kesha Voice Kit and restart Keryx.")?;
@@ -464,6 +806,38 @@ pub fn voice_speak_stop(voice: State<'_, Voice>) {
     stop_speech(&voice.0);
 }
 
+/// What of Kesha is installed here, for the Integrations settings.
+#[tauri::command]
+pub async fn voice_install_status(app: AppHandle, voice: State<'_, Voice>) -> Result<KeshaInstall, String> {
+    let inner = voice.0.clone();
+    blocking(move || {
+        let status = install_status(app.state::<AppState>().environment());
+        Ok(KeshaInstall { through_mirror: inner.through_mirror.load(Ordering::Relaxed), ..status })
+    })
+    .await
+}
+
+/// Runs one installation step (`cli`, `models` with the voices' languages, `vad`). Its output reaches the
+/// calling view as `voice://install` lines; this resolves when the step is over.
+#[tauri::command]
+pub async fn voice_install(app: AppHandle, webview: Webview, voice: State<'_, Voice>, step: String, languages: Vec<String>) -> Result<(), String> {
+    let inner = voice.0.clone();
+    let label = webview.label().to_string();
+    blocking(move || {
+        let env = app.state::<AppState>().environment().clone();
+        let sink = |line: String| {
+            let _ = app.emit_to(label.as_str(), INSTALL_EVENT, line);
+        };
+        install_step(&inner, &step, &languages, &env, &sink)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn voice_install_cancel(voice: State<'_, Voice>) {
+    cancel_install(&voice.0);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -510,6 +884,158 @@ mod tests {
         std::fs::set_permissions(&kesha, std::fs::Permissions::from_mode(0o755)).unwrap();
         let env: HashMap<String, String> = [("PATH".to_string(), format!("{}:/usr/bin:/bin", dir.display()))].into();
         (kesha, env)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kesha_is_found_in_buns_bin_folder_when_the_path_does_not_name_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".bun").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let kesha = bin.join("kesha");
+        std::fs::write(&kesha, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&kesha, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let env: HashMap<String, String> =
+            [("PATH".to_string(), "/usr/bin:/bin".to_string()), ("HOME".to_string(), home.path().display().to_string())].into();
+        assert_eq!(find_kesha(&env), Some(kesha.clone()));
+        // A tool started from there gets that folder on PATH, so its `#!/usr/bin/env bun` resolves.
+        let command = tool_command(&kesha, &env);
+        let path = command.get_envs().find(|(k, _)| *k == "PATH").and_then(|(_, v)| v).unwrap().to_string_lossy().to_string();
+        assert!(path.starts_with(&format!("{}:", bin.display())), "{path}");
+    }
+
+    #[test]
+    fn the_status_json_says_what_is_installed() {
+        let json = serde_json::json!({
+            "cliVersion": "2.8.0",
+            "engine": { "installed": true },
+            "voices": ["en-af_alloy", "en-am_adam", "ru-vosk-m02", "macos-com.apple.voice.compact.en-US.Samantha", "xx-unknown"],
+            "paths": { "cache": { "path": "/nonexistent/kesha" } }
+        });
+        let got = install_from_status(&json);
+        assert_eq!(got.cli_version.as_deref(), Some("2.8.0"));
+        assert!(got.engine && got.bun);
+        assert_eq!(got.tts_languages, ["en", "ru"]);
+        assert!(!got.vad);
+        // Nothing installed yet: the command answers, the engine does not exist.
+        let empty = install_from_status(&serde_json::json!({ "cliVersion": "2.8.0", "engine": { "installed": false }, "voices": [] }));
+        assert!(!empty.engine && empty.tts_languages.is_empty() && !empty.vad);
+        assert_eq!(serde_json::to_value(&empty).unwrap()["cliVersion"], "2.8.0");
+        assert_eq!(serde_json::to_value(&empty).unwrap()["ttsLanguages"], serde_json::json!([]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_installation_step_is_a_fixed_command_with_checked_languages() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kesha, mut env) = fake_kesha(dir.path(), "exit 0\n");
+        let args = |command: &Command| command.get_args().map(|a| a.to_string_lossy().to_string()).collect::<Vec<_>>();
+        let models = install_command("models", &["en".to_string(), "ru".to_string()], &env).unwrap();
+        assert_eq!(models.get_program(), kesha.as_os_str());
+        assert_eq!(args(&models), ["install", "--tts", "en", "ru"]);
+        assert_eq!(args(&install_command("models", &[], &env).unwrap()), ["install"]);
+        assert_eq!(args(&install_command("vad", &[], &env).unwrap()), ["install", "--vad"]);
+        assert!(install_command("models", &["en; rm -rf ~".to_string()], &env).is_err());
+        assert!(install_command("models", &["--no-cache".to_string()], &env).is_err());
+        assert!(install_command("format-disk", &[], &env).is_err());
+        // Without Bun the command itself cannot be installed, and the refusal says what to do.
+        assert!(install_command("cli", &[], &env).unwrap_err().contains("bun.sh"));
+        env.insert("PATH".to_string(), "/usr/bin:/bin".to_string());
+        assert!(install_command("vad", &[], &env).unwrap_err().contains("kesha command first"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_installation_passes_its_output_on_and_reports_how_it_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let lines: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let sink = |line: String| lines.lock().unwrap().push(line);
+        let (ok, env) = fake_kesha(dir.path(), "printf 'Downloading\\r 50%%\\r100%%\\n'\necho 'Install complete.'\necho 'note' >&2\n");
+        let inner = Inner::default();
+        assert_eq!(install(&inner, kesha_command(&ok, &env), &sink), Ok(()));
+        let seen = lines.lock().unwrap().clone();
+        assert!(seen.contains(&"Downloading".to_string()) && seen.contains(&"Install complete.".to_string()) && seen.contains(&"note".to_string()), "{seen:?}");
+        assert!(inner.install.lock().unwrap().is_none());
+
+        let (tls, env) = fake_kesha(dir.path(), "echo 'retrying (io: invalid peer certificate: UnknownIssuer)' >&2\necho 'error [E_MODEL_DOWNLOAD]: 2 of 3 model downloads failed' >&2\nexit 1\n");
+        assert_eq!(install(&inner, kesha_command(&tls, &env), &sink), Err(CERTIFICATE_REFUSED.to_string()));
+
+        let (broken, env) = fake_kesha(dir.path(), "echo 'error [E_DISK_FULL]: no space left' >&2\nexit 1\n");
+        assert_eq!(install(&inner, kesha_command(&broken, &env), &sink), Err("error [E_DISK_FULL]: no space left".to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_download_this_network_refuses_runs_again_through_the_local_mirror() {
+        let dir = tempfile::tempdir().unwrap();
+        let lines: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let sink = |line: String| lines.lock().unwrap().push(line);
+        // Kesha's own TLS refuses the network's certificate; with a mirror it succeeds.
+        let (_, env) = fake_kesha(
+            dir.path(),
+            "if [ -n \"$KESHA_MODEL_MIRROR\" ]; then echo \"via $KESHA_MODEL_MIRROR ca=$NODE_USE_SYSTEM_CA\"; exit 0; fi\n\
+             echo 'retrying (io: invalid peer certificate: UnknownIssuer)' >&2\nexit 1\n",
+        );
+        let inner = Inner::default();
+        assert_eq!(install_step(&inner, "models", &["en".to_string()], &env, &sink), Ok(()));
+        let seen = lines.lock().unwrap().clone();
+        assert!(seen.contains(&RETRYING_THROUGH_MIRROR.to_string()), "{seen:?}");
+        assert!(seen.iter().any(|l| l.starts_with("via http://127.0.0.1:") && l.ends_with("ca=1")), "{seen:?}");
+        assert!(inner.through_mirror.load(Ordering::Relaxed));
+
+        // The next download goes through the mirror straight away.
+        lines.lock().unwrap().clear();
+        assert_eq!(install_step(&inner, "models", &[], &env, &sink), Ok(()));
+        let seen = lines.lock().unwrap().clone();
+        assert!(!seen.contains(&RETRYING_THROUGH_MIRROR.to_string()) && seen.iter().any(|l| l.starts_with("via ")), "{seen:?}");
+
+        // A part the mirror cannot carry is still refused, and the message says the mirror was tried.
+        let (_, env) = fake_kesha(dir.path(), "echo 'invalid peer certificate: UnknownIssuer' >&2\nexit 1\n");
+        assert_eq!(install_step(&Inner::default(), "models", &[], &env, &sink), Err(MIRROR_REFUSED.to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_staged_model_is_kept_only_when_its_hash_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.onnx");
+        std::fs::write(&source, b"vad").unwrap();
+        let hash = "0".repeat(64);
+        let real = String::from_utf8(Command::new("/usr/bin/shasum").args(["-a", "256"]).arg(&source).output().unwrap().stdout).unwrap();
+        let real = real.split_whitespace().next().unwrap().to_string();
+        assert_ne!(real, hash, "the made-up hash must not match");
+        let url = format!("file://{}", source.display());
+        let env: HashMap<String, String> = [("PATH".to_string(), "/usr/bin:/bin".to_string())].into();
+        let cancel = AtomicBool::new(false);
+        let target = dir.path().join("cache").join(VAD_FILE);
+
+        assert!(stage(&target, &url, &hash, &env, &cancel, &|_: String| {}).unwrap_err().contains("does not match"));
+        assert!(!target.exists() && !target.with_extension("keryx-part").exists());
+
+        assert_eq!(stage(&target, &url, &real, &env, &cancel, &|_: String| {}), Ok(()));
+        assert_eq!(std::fs::read(&target).unwrap(), b"vad");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_installation_stops_with_its_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kesha, env) = fake_kesha(dir.path(), "/bin/sleep 30 &\nwait\n");
+        let inner = Arc::new(Inner::default());
+        let worker = {
+            let (inner, command) = (inner.clone(), kesha_command(&kesha, &env));
+            std::thread::spawn(move || install(&inner, command, &|_line: String| {}))
+        };
+        while inner.install.lock().unwrap().is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // A second step is refused while one runs.
+        assert!(install(&inner, kesha_command(&kesha, &env), &|_line: String| {}).is_err());
+        let started = std::time::Instant::now();
+        cancel_install(&inner);
+        assert_eq!(worker.join().unwrap(), Err("Cancelled.".to_string()));
+        assert!(started.elapsed() < Duration::from_secs(5), "the background child kept the pipes open");
     }
 
     #[cfg(unix)]
