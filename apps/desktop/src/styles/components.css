@@ -116,6 +116,28 @@ input, select, textarea { font: inherit; color: var(--fg); }
 .segmented button:hover { color: var(--fg); }
 .segmented button[aria-checked="true"] { background: var(--bg-surface); color: var(--fg); box-shadow: var(--shadow-1); }
 
+/* The tab row (components/Tabs.tsx). The row never wraps: it scrolls sideways when its tabs do not fit, and
+   each tab is one unbreakable item. A separate family from the legacy `.tab` / `.tabs` rules of the flow,
+   review and metaproject screens, which keep their own look until a screen moves to the component. */
+.tabstrip {
+  display: flex; flex-wrap: nowrap; align-items: stretch; gap: var(--sp-1); min-width: 0;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
+  border-bottom: 1px solid var(--border);
+}
+.tabstrip-tab {
+  position: relative; display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; box-sizing: border-box;
+  height: 32px; padding: 0 var(--sp-3);
+  font: 500 var(--fs-md)/1 var(--font); color: var(--fg-muted); white-space: nowrap;
+  background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; cursor: default;
+  transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+.tabstrip-tab:hover:not(:disabled) { color: var(--fg); }
+.tabstrip-tab:disabled { opacity: 0.4; cursor: not-allowed; }
+/* The chosen tab keeps its look under the pointer (DESIGN.md rule 5). */
+.tabstrip-tab[aria-selected="true"], .tabstrip-tab[aria-selected="true"]:hover:not(:disabled) { color: var(--fg); border-bottom-color: var(--accent); }
+/* The ring sits inside the tab: the row clips whatever is drawn outside its box. */
+.tabstrip-tab:focus-visible { outline-offset: -2px; }
+
 .kbd {
   display: inline-block; min-width: 18px; padding: 1px 4px; font: 500 10px/14px var(--font); color: var(--fg-subtle);
   text-align: center; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--r-sm);
