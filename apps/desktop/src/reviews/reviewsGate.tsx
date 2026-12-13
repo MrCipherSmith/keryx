@@ -6,8 +6,8 @@ import { Button } from "../components/Button";
 import { EmptyState } from "../components/ui";
 import type { GitHubAccountState, GitHubReason } from "../github/gates";
 import { openSideGroup } from "../panels/sideGroups";
-import type { ProjectGitHubAccount, SshGitHubAccounts } from "../platform/githubAccounts";
-import { SshGitHubUnavailable } from "../project/GitHubSettings";
+import { browseGitHubLogin, type ProjectGitHubAccount, type SshGitHubAccounts } from "../platform/githubAccounts";
+import { SshGitHubUnavailable, type SshGitHubBrowsing } from "../project/GitHubSettings";
 import type { PullRequestsUnavailable } from "./ReviewsView";
 
 export type ReviewsScreen =
@@ -51,24 +51,48 @@ export interface PullRequestsUnavailableInput {
   reason: GitHubReason | null;
   /** Why the first account read failed: the project account's read error, else the D7 read's (`ghError`). */
   error: string;
+  /** This computer's accounts and repositories for an SSH project (`account.browsing`), which say why it gives no read. */
+  browsing?: SshGitHubBrowsing | undefined;
   /** Opens Project Settings. */
   onAction(): void;
 }
 
 /**
+ * Why this computer gives the project no GitHub read when a read failed or its chosen account is unusable, or "" when it
+ * simply has no account or repository. A failure counts only for what is missing: the account list or the chosen
+ * account while there is no login, the repository discovery while no repository is saved or found.
+ */
+function browsingFailure(browsing: SshGitHubBrowsing | undefined): string {
+  if (!browsing) return "";
+  const { accounts, accountError, repositories, repositoryError, preference } = browsing;
+  if (!browseGitHubLogin(accounts, preference.login)) {
+    // The account `browseGitHubLogin` chose, which it refuses while GitHub reports it in error or timed out.
+    const preferred = preference.login?.toLowerCase();
+    const chosen = accounts?.find(account => preferred ? account.login.toLowerCase() === preferred : account.active);
+    if (chosen?.state === "error") return `@${chosen.login} needs to sign in again.`;
+    if (chosen?.state === "timeout") return `verifying @${chosen.login} timed out.`;
+    if (accountError) return accountError;
+  }
+  if (!preference.repository && !repositories?.length && repositoryError) return repositoryError;
+  return "";
+}
+
+/**
  * Why Reviews' empty list has no "Choose a pull request" while the Reviews list is drawn and GitHub is not connected
  * (the GitHub group, its palette items and the boards are all absent then):
- * - an SSH project reading through this computer, which has no account or repository for it, while Reviews works with
- *   the host account;
+ * - an SSH project reading through this computer, which has no account or repository for it (or whose read of them
+ *   failed, or whose chosen account is unusable: the text names that), while Reviews works with the host account;
  * - the first account read failed (the D7 case, owner decision 2026-12-13: Reviews renders as before Stage 4).
  * Every other closed gate draws `ReviewsEmpty` instead of the list, so it needs no reason here.
  */
-export function pullRequestsUnavailable({ state, connected, reason, error, onAction }: PullRequestsUnavailableInput): PullRequestsUnavailable | undefined {
+export function pullRequestsUnavailable({ state, connected, reason, error, browsing, onAction }: PullRequestsUnavailableInput): PullRequestsUnavailable | undefined {
   if (connected) return undefined;
   if (state === "error") return { text: `GitHub could not be read for this project: ${error}`, actionLabel: "Choose an account", onAction };
   if (state === "ready" && reason === "ssh-browsing-unavailable") {
+    const failure = browsingFailure(browsing);
     return {
-      text: "Pull requests are read through this computer, which has no GitHub account or repository for this project yet.",
+      text: failure ? `GitHub could not be read through this computer: ${failure}`
+        : "Pull requests are read through this computer, which has no GitHub account or repository for this project yet.",
       actionLabel: "Project Settings",
       onAction,
     };

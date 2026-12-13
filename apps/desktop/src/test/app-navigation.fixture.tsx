@@ -502,6 +502,56 @@ try {
   assert.notEqual(document.activeElement, composer, "Back does not move focus to the composer under the board modal");
   assert.ok(boardModal()?.contains(document.activeElement), "Focus stays in the board modal");
   await closeBoard();
+  // F-001: a palette command that leaves Settings for a panel or a board goes there, not back: the board kept under Settings
+  // is dropped, not drawn again over the panel, and the board asked for is the one shown.
+  const keepIssuesBoardUnderSettings = async () => {
+    issuesUnavailable = true;
+    await runPalette("Open issue board");
+    await waitFor("the Issues board offers its GitHub accounts link", () => !!findBoardButton("GitHub accounts"));
+    await React.act(() => boardButton("GitHub accounts").click());
+    assert.equal(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent, "Integrations");
+    assert.equal(boardModal(), null, "The kept board is not drawn over Settings");
+    issuesUnavailable = false;
+  };
+  await keepIssuesBoardUnderSettings();
+  await runPalette("Show session panel");
+  assert.equal(currentView(), "Sessions", "Show session panel leaves Settings");
+  assert.equal(boardModal(), null, "The board kept under Settings does not come back over the session panel");
+  assert.equal(host.querySelector(".side-panel .side-group-title")?.textContent, "Session");
+  await keepIssuesBoardUnderSettings();
+  await runPalette("Open pull request board");
+  assert.equal(boardModal()?.querySelector("h2")?.textContent, "Pull requests", "The board asked for is shown, not the kept one");
+  await closeBoard();
+  // F-001: Settings opened from Project Settings (its Manage GitHub accounts link) returns there on Back. A palette command
+  // that leaves Settings for a panel or a board does not reopen Project Settings over it.
+  const projectSettingsDialog = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')]
+    .find(dialog => dialog.querySelector("h2")?.textContent === "Project Settings");
+  const integrationsFromProjectSettings = async () => {
+    await React.act(() => host.querySelector<HTMLButtonElement>(".project-switcher")!.click());
+    const menuItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === "Project Settings");
+    assert.ok(menuItem, "The project menu offers Project Settings");
+    await React.act(() => menuItem.click());
+    const manage = [...(projectSettingsDialog()?.querySelectorAll("button") ?? [])].find(button => button.textContent?.trim() === "Manage GitHub accounts");
+    assert.ok(manage, "Project Settings offers Manage GitHub accounts");
+    await React.act(() => manage.click());
+    assert.equal(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent, "Integrations");
+    assert.equal(projectSettingsDialog(), undefined, "Project Settings is closed while Settings is shown");
+  };
+  await integrationsFromProjectSettings();
+  await React.act(() => namedButton("Close Settings").click());
+  const reopened = projectSettingsDialog();
+  assert.ok(reopened, "Back returns to Project Settings");
+  await React.act(() => [...reopened.querySelectorAll("button")].find(button => button.textContent?.trim() === "Close")!.click());
+  assert.equal(projectSettingsDialog(), undefined);
+  await integrationsFromProjectSettings();
+  await runPalette("Open pull requests");
+  assert.equal(projectSettingsDialog(), undefined, "Project Settings does not reopen over the GitHub group");
+  assert.equal(host.querySelector(".side-panel .side-group-title")?.textContent, "GitHub");
+  await integrationsFromProjectSettings();
+  await runPalette("Open pull request board");
+  assert.equal(projectSettingsDialog(), undefined, "Project Settings does not reopen over the board");
+  assert.equal(boardModal()?.querySelector("h2")?.textContent, "Pull requests", "The board asked for is shown");
+  await closeBoard();
   // R1-M3: Settings has no rail, no side panel and no board modal. The palette's side-panel and board commands leave it
   // first, as Back does, so the group or the board they open is shown.
   await React.act(() => namedButton("Settings").click());

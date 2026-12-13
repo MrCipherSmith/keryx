@@ -764,6 +764,29 @@ describe("AC12: SSH account re-read failures while connected keep the group (spe
     await waitFor("the next good read", () => !panel().querySelector('[role="alert"]'));
   });
 
+  test("through this computer with a saved repository, a failing repository discovery is not the group's error: no banner", async () => {
+    // The group reads the repository typed in Project Settings; discovery (which fails on every read here, as on a host
+    // without python3) still runs on mount and focus, but nothing the group reads depends on it.
+    localStorage.setItem("keryx.desktop.sshGitHub./p", JSON.stringify({ source: "local", repository: "org/repo" }));
+    const github = sshBackend([pr(103, { author: "mac" })]);
+    github.state.discoveryFailure = "unavailable: python3 is not installed on qa-host";
+    await mount(github.deps, { host: "qa-host", rail: true });
+    await waitFor("the rows", () => inSection("pulls:yours").length === 1);
+    expect(layer()).toMatchObject({ source: "this-computer", connected: true,
+      account: { browsing: { preference: { repository: "org/repo" }, repositoryError: "unavailable: python3 is not installed on qa-host" } } });
+    const banner = () => panel().querySelector('[role="alert"]')?.textContent;
+    expect(banner()).toBeUndefined();
+    await focusWindow();
+    await settle();
+    expect(banner()).toBeUndefined();
+    expect(buttons("Choose an account")).toHaveLength(0);
+    // This computer's account read is still the group's: its failure is shown.
+    github.state.desktopFailure = "unavailable: gh on this computer did not answer";
+    await focusWindow();
+    await waitFor("the accounts error", () => banner()?.includes("gh on this computer did not answer") === true);
+    expect(banner()).not.toContain("python3");
+  });
+
   test("through this computer, the host account's errors are left to Reviews: the group reads without it", async () => {
     const github = sshBackend([pr(103, { author: "mac" })]);
     github.state.hostFailure = "unavailable: qa-host did not answer";

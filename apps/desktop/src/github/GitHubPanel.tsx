@@ -72,13 +72,18 @@ export function GitHubPanelHead({ onChooseAccount }: GitHubPanelHeadProps) {
 /**
  * The account read's failure while GitHub is connected (§7.2 :228), for the reads the group depends on: the project's
  * account and D7's `gh` read for a local project; the host's account list for one read with the host's account; this
- * computer's accounts and the repository discovery for one read through this computer (Reviews reports the host's).
+ * computer's accounts, and the repository discovery unless a saved repository replaces it, for one read through this
+ * computer (Reviews reports the host's).
  */
 function accountReadError({ source, account }: GitHubWorkspace): string {
   switch (source) {
     case "project": return account.error || account.ghError;
     case "ssh-host": return account.ssh?.error || account.error;
-    case "this-computer": return account.error || account.browsing?.accountError || account.browsing?.repositoryError || "";
+    case "this-computer": {
+      const browsing = account.browsing;
+      const discoveryError = browsing?.preference.repository ? "" : browsing?.repositoryError;
+      return account.error || browsing?.accountError || discoveryError || "";
+    }
   }
 }
 

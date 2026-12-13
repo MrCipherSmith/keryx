@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import type { GitHubAccountState, GitHubReason } from "../github/gates";
 import type { SshGitHubAccounts } from "../platform/githubAccounts";
+import type { SshGitHubBrowsing } from "../project/GitHubSettings";
 import { registerDom, unregisterDom } from "../test/dom";
 
 // Spec §3.2 / AC3: what the Reviews module draws from the account read state and the review gate (§7.2).
@@ -149,6 +150,53 @@ describe("R1-M4: why no pull request can be chosen while the Reviews list is dra
     acted = 0;
     shown!.onAction();
     expect(acted).toBe(1);
+  });
+
+  describe("(a) when this computer's read failed or its chosen account is unusable, the text names that failure", () => {
+    const browsing = (over: Partial<SshGitHubBrowsing> = {}): SshGitHubBrowsing => ({
+      accounts: [{ login: "mac", active: true, state: "success" }], accountError: "", repositories: ["org/repo"], repositoryError: "",
+      preference: { source: "local" }, reload: () => {}, save: () => {}, onLocalIntegrations: () => {}, ...over,
+    });
+    const shown = (over: Partial<SshGitHubBrowsing>) => {
+      // Reviews works with the host account while this computer gives the GitHub group no read.
+      const gates = githubGates({ state: "ready", source: "this-computer", project: null, ghActive: false, reviewViewer: "remote-reader", localGitHub: false });
+      const unavailable = reason({ state: "ready", connected: gates.connected, reason: gates.reason, error: "", browsing: browsing(over) });
+      // Every case leads to Project Settings, which shows this computer's accounts and repository.
+      expect(unavailable?.actionLabel).toBe("Project Settings");
+      return unavailable?.text;
+    };
+    const none = "Pull requests are read through this computer, which has no GitHub account or repository for this project yet.";
+
+    test("the first account-list read failed", () => {
+      expect(shown({ accounts: null, accountError: "gh: command not found" }))
+        .toBe("GitHub could not be read through this computer: gh: command not found");
+    });
+
+    test("the repository discovery failed and no repository is saved", () => {
+      expect(shown({ repositories: null, repositoryError: "unavailable: python3 is not installed on qa-host" }))
+        .toBe("GitHub could not be read through this computer: unavailable: python3 is not installed on qa-host");
+    });
+
+    test("the chosen account needs a new sign-in, or its verification timed out", () => {
+      expect(shown({ accounts: [{ login: "mac", active: true, state: "error" }] }))
+        .toBe("GitHub could not be read through this computer: @mac needs to sign in again.");
+      expect(shown({ accounts: [{ login: "mac", active: false, state: "success" }, { login: "work", active: true, state: "timeout" }], preference: { source: "local", login: "Work" } }))
+        .toBe("GitHub could not be read through this computer: verifying @work timed out.");
+    });
+
+    test("a failure in a read nothing depends on is not named: a saved repository makes discovery unused, a login makes a list error moot", () => {
+      expect(shown({ accounts: [], repositories: null, repositoryError: "unavailable: python3 is not installed on qa-host", preference: { source: "local", repository: "org/repo" } }))
+        .toBe(none);
+      expect(shown({ accountError: "gh: command not found", repositories: [] })).toBe(none);
+    });
+
+    test("genuinely none: no account or no repository on this computer keeps the plain sentence", () => {
+      expect(shown({ accounts: [] })).toBe(none);
+      expect(shown({ repositories: [] })).toBe(none);
+      expect(shown({ preference: { source: "local", login: "gone" } })).toBe(none);
+      // No browsing passed (a project that does not read through this computer) also keeps it.
+      expect(reason({ state: "ready", connected: false, reason: "ssh-browsing-unavailable", error: "" })?.text).toBe(none);
+    });
   });
 
   test("(b) the first account read failed (the D7 case): the read's error and Choose an account", () => {

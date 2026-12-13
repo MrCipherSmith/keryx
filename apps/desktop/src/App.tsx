@@ -399,13 +399,21 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     });
   }, []);
 
+  /**
+   * Leaves Settings for somewhere else rather than going back: the board modal kept under Settings and a Project Settings
+   * return are dropped, since either would be drawn over the destination.
+   */
+  const leaveSettings = useCallback(() => {
+    settingsProjectReturn.current = false;
+    setBoard(null);
+    closeSettings();
+  }, [closeSettings]);
+
   const remoteLogin = host ? async () => {
     const login = ["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"];
     const tab = await ptyOpenRun(cwd, login, `GitHub sign-in · ${host}`, 100, 30);
-    settingsProjectReturn.current = false;
-    // The sign-in runs in a terminal tab: a board modal kept under Settings would cover it.
-    setBoard(null);
-    closeSettings();
+    // The sign-in runs in a terminal tab, which a kept board modal or Project Settings would cover.
+    leaveSettings();
     showTerminalTab(tab);
   } : undefined;
 
@@ -595,15 +603,16 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   }, [state.phase, state.busy, state.agentVersion, state.profile, s.fatal, host]);
 
   // The palette's side-panel and board commands. Settings has no rail or panel and hides the board modal, so they leave
-  // Settings first, as Back does; anywhere else they only open the group or the board.
+  // Settings first for the module it was opened from, without the board or Project Settings that Back would bring back
+  // over the group or the board asked for; anywhere else they only open the group or the board.
   const paletteSideGroup = useCallback<NavigationPaletteInput["openSideGroup"]>((group, sub) => {
-    if (view === "settings") closeSettings();
+    if (view === "settings") leaveSettings();
     openSideGroup(group, sub);
-  }, [view, closeSettings]);
+  }, [view, leaveSettings]);
   const paletteBoard = useCallback((kind: BoardKind) => {
-    if (view === "settings") closeSettings();
+    if (view === "settings") leaveSettings();
     openBoard(kind);
-  }, [view, closeSettings, openBoard]);
+  }, [view, leaveSettings, openBoard]);
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [
@@ -918,8 +927,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const accountReason = github.reason;
   const accountReadError = github.account.error || github.account.ghError;
   const noPullRequests = useMemo(() => pullRequestsUnavailable({
-    state: accountState, connected: githubConnected, reason: accountReason, error: accountReadError, onAction: openProjectSettings,
-  }), [accountState, githubConnected, accountReason, accountReadError, openProjectSettings]);
+    state: accountState, connected: githubConnected, reason: accountReason, error: accountReadError, browsing, onAction: openProjectSettings,
+  }), [accountState, githubConnected, accountReason, accountReadError, browsing, openProjectSettings]);
   const reviewsList = (
     <ReviewsView key={reviewViewer ?? "active-gh"} expectedViewer={reviewViewer} active={workView === "reviews"} cwd={cwd}
       focus={reviewsFocus} onFocusHandled={reviewsFocusHandled} reloadSignal={github.watcher.polls}
