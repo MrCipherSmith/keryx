@@ -64,6 +64,7 @@ mock.module("../platform/panels", () => ({
   browserInput: async () => {},
   browserDialogAnswer: async (id: number, accept: boolean, text?: string) => void calls.push(["answer", id, accept, text]),
   browserSelectPick: async (id: number, index: number | null) => void calls.push(["pick", id, index]),
+  browserShowDownload: async (path: string) => void calls.push(["reveal", path]),
   browserPick: async () => null,
   browserPickCancel: async () => {},
   isPicked: (r: unknown) => typeof r === "object" && r !== null,
@@ -352,6 +353,50 @@ test("a page's prompt is asked in the app under its tab's site; a select's menu 
     await act(async () => browserEvent!({ kind: "cursor", id: 9, cursor: "pointer" }));
     await flush();
     expect(host.querySelector<HTMLCanvasElement>("canvas")!.style.cursor).toBe("pointer");
+  } finally {
+    engineNow = "webkit";
+  }
+});
+
+test("the context menu lists what is under the pointer: a link's actions, the selection's, then the page's", () => {
+  const labels = (at: { link: string | null; selection: boolean; editable: boolean }) => browser.contextMenuItems(at).map((i) => i.label);
+  expect(labels({ link: null, selection: false, editable: false })).toEqual(["Back", "Forward", "Reload", "Pick element for the chat"]);
+  expect(labels({ link: "https://example.com/", selection: true, editable: false }).slice(0, 4)).toEqual([
+    "Open link in new tab",
+    "Open link in Chrome",
+    "Copy link address",
+    "Copy",
+  ]);
+  expect(labels({ link: null, selection: true, editable: true }).slice(0, 2)).toEqual(["Cut", "Copy"]);
+  // Nothing to cut without a selection.
+  expect(labels({ link: null, selection: false, editable: true })).not.toContain("Cut");
+});
+
+test("the page's context menu runs its action on the tab, and a finished download can be shown in the Finder", async () => {
+  engineNow = "chromium";
+  try {
+    await renderBrowser();
+    await act(async () => browserEvent!(page("https://example.com/docs")));
+    await flush();
+    await act(async () => browserEvent!({ kind: "contextMenu", id: 9, link: null, selection: false, editable: false }));
+    await flush();
+    const items = [...host.querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(items.map((o) => o.textContent)).toEqual(["Back", "Forward", "Reload", "Pick element for the chat"]);
+    calls.length = 0;
+    await act(async () => items[2]!.click());
+    await flush();
+    expect(calls).toContainEqual(["bgo", 9, "reload"]);
+    expect(host.querySelector('[role="listbox"]')).toBeNull();
+
+    await act(async () => browserEvent!({ kind: "download", id: 9, file: "report.pdf", state: "started", path: null }));
+    await flush();
+    expect(host.querySelector(".browser-note")!.textContent).toContain("Downloading report.pdf");
+    await act(async () => browserEvent!({ kind: "download", id: 9, file: "report.pdf", state: "completed", path: "/Users/me/Downloads/report.pdf" }));
+    await flush();
+    expect(host.querySelector(".browser-note")!.textContent).toContain("Saved report.pdf to Downloads.");
+    await act(async () => button("Show in Finder")!.click());
+    await flush();
+    expect(calls).toContainEqual(["reveal", "/Users/me/Downloads/report.pdf"]);
   } finally {
     engineNow = "webkit";
   }

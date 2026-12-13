@@ -19,6 +19,11 @@ All notable changes to `keryx` are documented here. The format follows
   - A file input opens the system's file picker.
   - An alert, confirm or prompt that the user's own action opened is asked in the app; unanswered, it is dismissed after two minutes. Dialogs opened by the agent's actions are still dismissed at once and logged for the agent.
 - Cmd+C and Cmd+X on a page in the browser panel put the selection on the Mac's clipboard. Before, the text stayed inside the panel's Chrome.
+- A right click on a page in the browser panel opens a context menu, unless the page has a menu of its own. It offers, depending on what is under the pointer:
+  - for a link: open it in a new tab or in Chrome, or copy its address;
+  - for selected text: copy it, or cut it in a text field;
+  - always: back, forward, reload, and picking an element for the chat.
+- The browser panel saves a file to the Downloads folder when the user's own action on that tab, or on the tab that opened it, started the download. A line under the address bar then offers **Show in Finder**. Chrome first writes every download into a private folder of the panel's browser profile. A download started by the agent's actions, or by the page on its own, never leaves that folder, which is removed when the browser stops. Before, every download was refused.
 
 ### Fixed
 

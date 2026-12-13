@@ -5,7 +5,9 @@
 //! front of its window, and sit above it (added after it).
 //!
 //! Pages are untrusted. They load only over `http`/`https`, open no windows,
-//! download nothing, and reach no app command: Tauri refuses every custom
+//! download nothing here (the Chromium engine saves only the downloads the
+//! user's own action starts, see `chromium::engine`), and reach no app
+//! command: Tauri refuses every custom
 //! command to a remote origin unless a capability names it, and ours name none.
 //! The dev server's origin is the one `http` origin Tauri treats as the app's
 //! own, so a debug build refuses it here.
@@ -84,6 +86,12 @@ pub enum BrowserEvent {
     Select { id: u64, options: Vec<SelectOption>, selected: i64 },
     /// The cursor the page shows under the pointer on tab `id` (a CSS cursor keyword).
     Cursor { id: u64, cursor: String },
+    /// The user opened the context menu on tab `id` where the page has none of its own: what is
+    /// under the pointer (an http(s) link, a selection, a text field) decides the panel's items.
+    ContextMenu { id: u64, link: Option<String>, selection: bool, editable: bool },
+    /// A download of tab `id` (the user's own: others are stopped): `started`, then `completed`
+    /// (saved at `path`) or `canceled`.
+    Download { id: u64, file: String, state: String, path: Option<String> },
 }
 
 /// One option of a page's select, as the panel's menu lists it (text only; the page's own).
@@ -873,6 +881,13 @@ pub async fn browser_dialog_answer(app: AppHandle, view: Webview, id: u64, accep
 pub async fn browser_select_pick(app: AppHandle, view: Webview, id: u64, index: Option<u32>) -> Result<(), String> {
     let label = view.label().to_string();
     blocking(move || engine::pick_option(&app, &label, id, index)).await
+}
+
+/// Show a file the panel's browser downloaded in the Finder (no other file).
+#[tauri::command]
+pub async fn browser_show_download(app: AppHandle, view: Webview, path: String) -> Result<(), String> {
+    let label = view.label().to_string();
+    blocking(move || engine::show_download(&app, &label, &path)).await
 }
 
 /// The Chromium engine's screencast of the active tab, for the panel's canvas.

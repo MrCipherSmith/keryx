@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Icon } from "../components/Icon";
 import { Banner } from "../components/Status";
 import { onOverlayChange, overlayOpen, Spinner } from "../components/ui";
+import { copyText } from "../lib/format";
 import { openInChrome } from "../platform/commands";
 import {
   browserClose,
@@ -10,6 +11,7 @@ import {
   browserEngine,
   browserEngineRetry,
   browserGo,
+  browserInput,
   browserLayout,
   browserList,
   browserNavigate,
@@ -18,6 +20,7 @@ import {
   browserPickCancel,
   browserSelect,
   browserSelectPick,
+  browserShowDownload,
   cookieHint,
   cookieImport,
   isPicked,
@@ -68,6 +71,33 @@ function hostOf(url: string): string {
   } catch {
     return "";
   }
+}
+
+/** What the panel's context menu can do on a page. */
+export type PageAction = "openLinkTab" | "openLinkChrome" | "copyLink" | "cut" | "copy" | "back" | "forward" | "reload" | "pick";
+
+/**
+ * The context menu's items for what is under the pointer: the link's actions first, then the
+ * selection's (Cut only in a text field), then the page's.
+ */
+export function contextMenuItems(at: { link: string | null; selection: boolean; editable: boolean }): { label: string; action: PageAction }[] {
+  const items: { label: string; action: PageAction }[] = [];
+  if (at.link) {
+    items.push(
+      { label: "Open link in new tab", action: "openLinkTab" },
+      { label: "Open link in Chrome", action: "openLinkChrome" },
+      { label: "Copy link address", action: "copyLink" },
+    );
+  }
+  if (at.selection && at.editable) items.push({ label: "Cut", action: "cut" });
+  if (at.selection) items.push({ label: "Copy", action: "copy" });
+  items.push(
+    { label: "Back", action: "back" },
+    { label: "Forward", action: "forward" },
+    { label: "Reload", action: "reload" },
+    { label: "Pick element for the chat", action: "pick" },
+  );
+  return items;
 }
 
 /** Sites whose sign-in offer the user turned down, for the rest of the app run. */
@@ -126,6 +156,9 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
   const [pageDialogs, setPageDialogs] = useState<Extract<BrowserEvent, { kind: "dialog" }>[]>([]);
   const [menu, setMenu] = useState<Extract<BrowserEvent, { kind: "select" }> | null>(null);
   const [cursor, setCursor] = useState<Extract<BrowserEvent, { kind: "cursor" }> | null>(null);
+  const [contextMenu, setContextMenu] = useState<Extract<BrowserEvent, { kind: "contextMenu" }> | null>(null);
+  // The newest download the user started, until dismissed.
+  const [download, setDownload] = useState<Extract<BrowserEvent, { kind: "download" }> | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -163,6 +196,8 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
       else if (e.kind === "dialogClosed") setPageDialogs((list) => list.filter((d) => d.id !== e.id));
       else if (e.kind === "select") setMenu(e);
       else if (e.kind === "cursor") setCursor(e);
+      else if (e.kind === "contextMenu") setContextMenu(e);
+      else if (e.kind === "download") setDownload(e);
       else setActive(e.id);
     }).then((u) => (live ? (off = u) : u()));
     return () => {
@@ -347,6 +382,48 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
       setPicking((p) => (p === id ? null : p));
     }
   }, [active, cwd]);
+
+  // The context menu belongs to the tab it opened on, like a select's.
+  useEffect(() => {
+    if (contextMenu && contextMenu.id !== active) setContextMenu(null);
+  }, [contextMenu, active]);
+  const contextItems = contextMenu ? contextMenuItems(contextMenu) : [];
+  const runContextAction = (index: number | null) => {
+    const at = contextMenu;
+    setContextMenu(null);
+    const item = index === null ? undefined : contextItems[index];
+    if (!at || !item) return;
+    const fail = (e: unknown) => setError(errText(e));
+    switch (item.action) {
+      case "openLinkTab":
+        if (at.link)
+          void browserOpen(cwd, at.link)
+            .then((t) => {
+              setTabs((list) => applyBrowserTab(list, t));
+              setActive(t.id);
+            })
+            .catch(fail);
+        break;
+      case "openLinkChrome":
+        if (at.link) void openInChrome(at.link).catch(fail);
+        break;
+      case "copyLink":
+        if (at.link) void copyText(at.link).then((ok) => ok || setError("Could not copy the link."));
+        break;
+      case "cut":
+      case "copy":
+        void browserInput(at.id, { kind: "copy", cut: item.action === "cut" }).catch(fail);
+        break;
+      case "back":
+      case "forward":
+      case "reload":
+        void browserGo(at.id, item.action).catch(fail);
+        break;
+      case "pick":
+        void togglePick();
+        break;
+    }
+  };
   useEffect(() => {
     if (picking === null || (visible && active === picking)) return;
     void browserPickCancel(picking).catch(() => {});
@@ -520,6 +597,26 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
           </IconButton>
         </Banner>
       ) : null}
+      {download ? (
+        <Banner tone="neutral" className="browser-note" role="status">
+          <Icon name={download.state === "canceled" ? "alert" : download.state === "completed" ? "check" : "loader"} size={13} />
+          <span>
+            {download.state === "started"
+              ? `Downloading ${download.file}…`
+              : download.state === "completed"
+                ? `Saved ${download.file} to Downloads.`
+                : `The download of ${download.file} stopped.`}
+          </span>
+          {download.state === "completed" && download.path ? (
+            <Button type="button" size="sm" onClick={() => download.path && void browserShowDownload(download.path).catch((e) => setError(errText(e)))}>
+              Show in Finder
+            </Button>
+          ) : null}
+          <IconButton type="button" size="sm" label="Dismiss download" title="Dismiss" onClick={() => setDownload(null)}>
+            <Icon name="x" size={11} />
+          </IconButton>
+        </Banner>
+      ) : null}
       {notice ? (
         <Banner tone="neutral" className="browser-note" role="status">
           <Icon name="check" size={13} />
@@ -534,8 +631,14 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
           <ChromeView
             tab={activeTab.id}
             cursor={cursor?.id === activeTab.id ? cursor.cursor : undefined}
-            menu={menu?.id === activeTab.id ? menu : null}
-            onMenuPick={pickOption}
+            menu={
+              menu?.id === activeTab.id
+                ? menu
+                : contextMenu?.id === activeTab.id
+                  ? { options: contextItems.map((i) => ({ label: i.label, disabled: false, group: "" })), selected: -1 }
+                  : null
+            }
+            onMenuPick={menu?.id === activeTab.id ? pickOption : runContextAction}
           />
         ) : null}
         {!activeTab ? (

@@ -268,6 +268,8 @@ struct Tab {
     loading: bool,
     /// For a popup: the address of the page that opened it, which its empty first page belongs to.
     opener_url: Option<String>,
+    /// For a popup: the tab that opened it (the user's action there counts for it too).
+    opener_tab: Option<u64>,
 }
 
 #[derive(Default)]
@@ -283,12 +285,16 @@ struct ViewState {
     latest: Option<Latest>,
     frame_seq: u64,
     /// When the user last acted on the page from the panel (`InputEvent::is_intent`).
-    last_input: Option<Instant>,
+    last_input: Option<(u64, Instant)>,
     /// Dialogs shown to the user: tab → the dialog's number (a timeout answers only its own).
     dialogs: HashMap<u64, u64>,
     dialog_seq: u64,
     /// Tab → the context of the panel script whose select menu is open (`pick_option`).
     menus: HashMap<u64, i64>,
+    /// Downloads the user started, by guid: their tab and file name.
+    downloads: HashMap<String, (u64, String)>,
+    /// Files those downloads saved, the only ones `show_download` reveals.
+    saved: Vec<PathBuf>,
 }
 
 impl ViewState {
@@ -311,6 +317,9 @@ impl ViewState {
 struct Proc {
     cdp: Arc<super::cdp::Cdp>,
     process: Mutex<Option<Chromium>>,
+    /// Where this browser writes every download, under guid names, in its private profile: only the
+    /// user's own move on to the Downloads folder (`deliver_download`).
+    staging: PathBuf,
 }
 
 /// Which running browser a project view uses: the one of its storage (`browser_storage_key`),
@@ -398,6 +407,8 @@ fn release(engines: &Engines, chrome: &Arc<Proc>) -> bool {
     if let Some(mut p) = process {
         p.stop();
     }
+    // Downloads nobody took (the agent's, a page's own) go with the browser.
+    let _ = std::fs::remove_dir_all(&chrome.staging);
     true
 }
 
@@ -457,7 +468,8 @@ pub fn forget_kind(app: &AppHandle, label: &str) {
 fn start_proc(app: &AppHandle, storage: &Path, remote: bool) -> Result<Arc<Proc>, String> {
     let chrome = find_chrome(home().as_deref(), &app_chrome_dirs(app)).ok_or("No Chrome is installed")?;
     let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let (process, cdp) = Chromium::launch(&chrome, &profile_dir(&data, storage), true, LAUNCH_TIMEOUT)?;
+    let profile = profile_dir(&data, storage);
+    let (process, cdp) = Chromium::launch(&chrome, &profile, true, LAUNCH_TIMEOUT)?;
     // The startup tab is not one of ours.
     if let Ok(t) = cdp.call(None, "Target.getTargets", json!({})) {
         for info in t.get("targetInfos").and_then(|x| x.as_array()).into_iter().flatten() {
@@ -475,8 +487,23 @@ fn start_proc(app: &AppHandle, storage: &Path, remote: bool) -> Result<Arc<Proc>
             "filter": [{"type":"page","exclude":false},{"exclude":true}]
         }))?;
     }
-    let _ = cdp.call(None, "Browser.setDownloadBehavior", json!({ "behavior": "deny" }));
-    Ok(Arc::new(Proc { cdp, process: Mutex::new(Some(process)) }))
+    // Every download is written under its guid into a folder of the private profile, and only one the
+    // user's own action started is moved on to the Downloads folder (`on_event`). Cancelling the rest
+    // would come too late for a small file, and a popup's download may come before the popup is a
+    // tab: anything not claimed simply never leaves this folder, which goes with the browser.
+    let staging = profile.join("keryx-downloads");
+    let _ = std::fs::remove_dir_all(&staging);
+    let created = std::fs::create_dir_all(&staging).is_ok();
+    // As the file system names it: the browser reports its files under the path it was given, and
+    // `on_event` checks them against this one.
+    let staging = std::fs::canonicalize(&staging).unwrap_or(staging);
+    let behavior = if created {
+        json!({ "behavior": "allowAndName", "downloadPath": &staging, "eventsEnabled": true })
+    } else {
+        json!({ "behavior": "deny" })
+    };
+    let _ = cdp.call(None, "Browser.setDownloadBehavior", behavior);
+    Ok(Arc::new(Proc { cdp, process: Mutex::new(Some(process)), staging }))
 }
 
 fn launch_view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
@@ -604,12 +631,13 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
             let ours = !opener.is_empty() && v.state.lock().unwrap().tabs.iter().any(|t| t.page.target_id == opener);
             if ours && info.get("type").and_then(|t| t.as_str()) == Some("page") {
                 if let Some(target) = target_of(p) {
-                    let opener_page = v.state.lock().unwrap().tabs.iter().find(|t| t.page.target_id == opener).map(|t| t.page.clone());
-                    let opener_url = opener_page.map(|p| p.url());
+                    let opener_tab = v.state.lock().unwrap().tabs.iter().find(|t| t.page.target_id == opener).map(|t| (t.id, t.page.clone()));
+                    let opener_url = opener_tab.as_ref().map(|(_, page)| page.url());
+                    let opener_id = opener_tab.map(|(id, _)| id);
                     let (app, v) = (app.clone(), v.clone());
                     std::thread::spawn(move || {
                         if let Ok(page) = Page::attach(v.browser.cdp.clone(), target) {
-                            let _ = adopt(&app, &v, page, true, opener_url);
+                            let _ = adopt(&app, &v, page, true, opener_url, opener_id);
                         }
                     });
                 }
@@ -676,7 +704,7 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
         "Page.javascriptDialogOpening" => {
             let Some((id, page)) = own_tab(v, session) else { return };
             let kind = p.get("type").and_then(Value::as_str).unwrap_or("alert").to_string();
-            if kind == "beforeunload" || !user_recent(v, DIALOG_WINDOW) {
+            if kind == "beforeunload" || !user_recent(v, id, DIALOG_WINDOW) {
                 // Leaving a page is allowed; a dialog the agent's action opened is dismissed (the page
                 // logs it for the agent), as the page would without the panel.
                 let accept = super::page::dialog_accepts(p);
@@ -718,9 +746,9 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
             browser::emit_event(app, &v.label, BrowserEvent::DialogClosed { id });
         }
         "Page.fileChooserOpened" => {
-            let Some((_, page)) = own_tab(v, session) else { return };
+            let Some((id, page)) = own_tab(v, session) else { return };
             // Only the user's own click picks files; a chooser the agent's click opened stays unanswered.
-            if !user_recent(v, MENU_WINDOW) {
+            if !user_recent(v, id, MENU_WINDOW) {
                 return;
             }
             let Some(node) = p.get("backendNodeId").and_then(Value::as_i64) else { return };
@@ -730,7 +758,7 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
                 let files = choose_files(&app, multiple);
                 // What the page does with the files (an alert, say) answers the user, however long
                 // they spent in the picker.
-                v.state.lock().unwrap().last_input = Some(Instant::now());
+                v.state.lock().unwrap().last_input = Some((id, Instant::now()));
                 if !files.is_empty() {
                     let _ = page.call("DOM.setFileInputFiles", json!({ "files": files, "backendNodeId": node }));
                 }
@@ -745,7 +773,7 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
                     browser::emit_event(app, &v.label, BrowserEvent::Cursor { id, cursor });
                 }
                 // A select the agent's click opened gets no menu: the agent does not read the panel.
-                Some("select") if user_recent(v, MENU_WINDOW) => {
+                Some("select") if user_recent(v, id, MENU_WINDOW) => {
                     let Some(context) = p.get("executionContextId").and_then(Value::as_i64) else { return };
                     let options: Vec<browser::SelectOption> =
                         message.get("options").cloned().and_then(|o| serde_json::from_value(o).ok()).unwrap_or_default();
@@ -754,8 +782,59 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
                     v.state.lock().unwrap().menus.insert(id, context);
                     browser::emit_event(app, &v.label, BrowserEvent::Select { id, options, selected });
                 }
+                Some("contextmenu") if user_recent(v, id, MENU_WINDOW) => {
+                    let link = context_link(message.get("link").and_then(Value::as_str));
+                    let flag = |k: &str| message.get(k).and_then(Value::as_bool).unwrap_or(false);
+                    browser::emit_event(app, &v.label, BrowserEvent::ContextMenu { id, link, selection: flag("selection"), editable: flag("editable") });
+                }
                 _ => {}
             }
+        }
+        // Reported on the session of the tab, also for a download from a frame in it.
+        "Page.downloadWillBegin" => {
+            let Some((id, _)) = own_tab(v, session) else { return };
+            let Some(guid) = p.get("guid").and_then(Value::as_str).map(String::from) else { return };
+            if !user_recent(v, id, DIALOG_WINDOW) {
+                // Only the user's own action saves a file. A download the agent's action (or the page
+                // on its own) started is stopped where it still can be, and otherwise never leaves the
+                // staging folder, since no view claims it.
+                let cdp = v.browser.cdp.clone();
+                std::thread::spawn(move || {
+                    let _ = cdp.call(None, "Browser.cancelDownload", json!({ "guid": guid }));
+                });
+                return;
+            }
+            let file: String = p.get("suggestedFilename").and_then(Value::as_str).unwrap_or("download").chars().take(200).collect();
+            v.state.lock().unwrap().downloads.insert(guid, (id, file.clone()));
+            browser::emit_event(app, &v.label, BrowserEvent::Download { id, file, state: "started".into(), path: None });
+        }
+        // Browser-wide, with the saved file's path: each view answers only for its own downloads.
+        "Browser.downloadProgress" => {
+            let state = p.get("state").and_then(Value::as_str).unwrap_or("");
+            if state != "completed" && state != "canceled" {
+                return;
+            }
+            let Some(guid) = p.get("guid").and_then(Value::as_str) else { return };
+            let mine = v.state.lock().unwrap().downloads.remove(guid);
+            let Some((id, file)) = mine else { return };
+            // The staged file, which must be in this browser's staging folder.
+            let staged = p.get("filePath").and_then(Value::as_str).map(PathBuf::from).filter(|f| f.starts_with(&v.chrome.staging));
+            let saved = match (state, staged) {
+                ("completed", Some(staged)) => deliver_download(app, &staged, &file).ok(),
+                _ => None,
+            };
+            if let Some(path) = &saved {
+                let mut s = v.state.lock().unwrap();
+                s.saved.push(path.clone());
+                if s.saved.len() > MAX_SAVED {
+                    let extra = s.saved.len() - MAX_SAVED;
+                    s.saved = s.saved.split_off(extra);
+                }
+            }
+            // A download that could not be moved into Downloads is reported as stopped.
+            let state = if saved.is_some() { "completed" } else { "canceled" };
+            let path = saved.map(|p| p.to_string_lossy().into_owned());
+            browser::emit_event(app, &v.label, BrowserEvent::Download { id, file, state: state.to_string(), path });
         }
         _ => {}
     }
@@ -768,10 +847,58 @@ const MENU_WINDOW: Duration = Duration::from_secs(3);
 /// How long a dialog shown to the user waits for an answer before it is dismissed.
 const DIALOG_WAIT: Duration = Duration::from_secs(120);
 const MAX_OPTIONS: usize = 500;
+/// How many downloaded files the panel can still show in the Finder.
+const MAX_SAVED: usize = 100;
 
-/// Whether the user acted on the view's page from the panel within `within`.
-fn user_recent(v: &View, within: Duration) -> bool {
-    v.state.lock().unwrap().last_input.is_some_and(|t| t.elapsed() <= within)
+/// A link the context menu may offer: an http(s) address of sane length, nothing else.
+pub fn context_link(raw: Option<&str>) -> Option<String> {
+    let link = raw?.trim();
+    let web = link.starts_with("http://") || link.starts_with("https://");
+    (web && link.len() <= 2000).then(|| link.to_string())
+}
+
+/// Whether the user acted from the panel within `within` on tab `tab`, or on the tab that opened it
+/// (a popup their click opened).
+fn user_recent(v: &View, tab: u64, within: Duration) -> bool {
+    let s = v.state.lock().unwrap();
+    let Some((acted_on, at)) = s.last_input else { return false };
+    at.elapsed() <= within && (acted_on == tab || s.tabs.iter().any(|t| t.id == tab && t.opener_tab == Some(acted_on)))
+}
+
+/// A file name for a download: the page's suggestion without any folder part, never hidden or empty.
+pub fn download_name(suggested: &str) -> String {
+    let base = suggested.rsplit(['/', '\\']).next().unwrap_or("").trim().trim_start_matches('.');
+    let name: String = base.chars().filter(|c| !c.is_control() && *c != ':').take(200).collect();
+    if name.trim().is_empty() {
+        "download".into()
+    } else {
+        name
+    }
+}
+
+/// `name` in `dir`, or `name (1)`, `name (2)`… before its extension when it is taken.
+pub fn unique_in(dir: &Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
+        _ => (name, String::new()),
+    };
+    (1..10_000).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).unwrap_or(first)
+}
+
+/// Move a staged download into the Downloads folder under the page's name for it.
+fn deliver_download(app: &AppHandle, staged: &Path, file: &str) -> Result<PathBuf, String> {
+    let dir = app.path().download_dir().map_err(|e| e.to_string())?;
+    let dest = unique_in(&dir, &download_name(file));
+    if std::fs::rename(staged, &dest).is_err() {
+        // Another volume: copy, then drop the staged file.
+        std::fs::copy(staged, &dest).map_err(|e| format!("Could not save the download: {e}"))?;
+        let _ = std::fs::remove_file(staged);
+    }
+    Ok(dest)
 }
 
 /// The view's tab whose CDP session is `session`.
@@ -881,7 +1008,7 @@ fn refresh_screencast_locked(v: &View) {
 }
 
 /// Add an attached page as the view's new active tab.
-fn adopt(app: &AppHandle, v: &Arc<View>, page: Arc<Page>, reveal: bool, opener_url: Option<String>) -> Result<BrowserTabInfo, String> {
+fn adopt(app: &AppHandle, v: &Arc<View>, page: Arc<Page>, reveal: bool, opener_url: Option<String>, opener_tab: Option<u64>) -> Result<BrowserTabInfo, String> {
     let id = browser::next_tab_id(app);
     let viewport = v.state.lock().unwrap().viewport;
     apply_viewport(&page, viewport);
@@ -898,7 +1025,7 @@ fn adopt(app: &AppHandle, v: &Arc<View>, page: Arc<Page>, reveal: bool, opener_u
             return Err("This project's browser closed".into());
         }
         let mut s = v.state.lock().unwrap();
-        s.tabs.push(Tab { id, page, url, title, loading: false, opener_url });
+        s.tabs.push(Tab { id, page, url, title, loading: false, opener_url, opener_tab });
         s.active = Some(id);
     }
     // Once the tab is the view's, so its dialogs (no longer answered by the page) reach `on_event`.
@@ -926,7 +1053,7 @@ pub fn running_cdp(app: &AppHandle, label: &str) -> Option<Arc<super::cdp::Cdp>>
 pub fn open_tab(app: &AppHandle, label: &str, url: &str) -> Result<BrowserTabInfo, String> {
     let v = view(app, label)?;
     let page = v.browser.open_page()?;
-    let info = adopt(app, &v, page.clone(), false, None)?;
+    let info = adopt(app, &v, page.clone(), false, None, None)?;
     if let Err(e) = page.navigate(url) {
         // No blank tab is left behind.
         page.close();
@@ -1064,7 +1191,7 @@ pub fn frame(app: &AppHandle, label: &str, tab: u64) -> Arc<Vec<u8>> {
 pub fn input(app: &AppHandle, label: &str, id: u64, ev: InputEvent) -> Result<(), String> {
     let v = existing(app, label).ok_or("The browser is not running")?;
     if ev.is_intent() {
-        v.state.lock().unwrap().last_input = Some(Instant::now());
+        v.state.lock().unwrap().last_input = Some((id, Instant::now()));
     }
     let tx = v.input.lock().unwrap().clone().ok_or("The browser is closing")?;
     tx.send((id, ev)).map_err(|_| "The browser is closing".to_string())
@@ -1079,11 +1206,26 @@ pub fn answer_dialog(app: &AppHandle, label: &str, id: u64, accept: bool, text: 
         params["promptText"] = json!(t);
     }
     // A dialog the page opens next (a confirm after a confirm) is still the user's to answer.
-    v.state.lock().unwrap().last_input = Some(Instant::now());
+    v.state.lock().unwrap().last_input = Some((id, Instant::now()));
     page.call_within("Page.handleJavaScriptDialog", params, Duration::from_secs(5))?;
     // Only an answered dialog loses its timeout: one the answer did not reach still closes in time.
     v.state.lock().unwrap().dialogs.remove(&id);
     Ok(())
+}
+
+/// Show a file this view's browser downloaded in the Finder.
+pub fn show_download(app: &AppHandle, label: &str, path: &str) -> Result<(), String> {
+    let v = existing(app, label).ok_or("The browser is not running")?;
+    let path = PathBuf::from(path);
+    if !v.state.lock().unwrap().saved.contains(&path) {
+        return Err("This is not a file the browser panel downloaded".into());
+    }
+    let status = std::process::Command::new("/usr/bin/open").arg("-R").arg(&path).status().map_err(|e| format!("Could not show the file: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Could not show the file (it may have been moved)".into())
+    }
 }
 
 /// Apply the user's choice (`None`: no change) in tab `id`'s open select menu.
@@ -1092,7 +1234,7 @@ pub fn pick_option(app: &AppHandle, label: &str, id: u64, index: Option<u32>) ->
     let context = {
         let mut s = v.state.lock().unwrap();
         // What the page does on the change (an alert, say) answers the user.
-        s.last_input = Some(Instant::now());
+        s.last_input = Some((id, Instant::now()));
         s.menus.remove(&id).ok_or("No select menu is open on this tab")?
     };
     let (_, page) = page(app, label, Some(id))?;
@@ -1273,6 +1415,38 @@ mod tests {
         assert!(!ev(json!({ "kind": "wheel", "x": 1.0, "y": 1.0, "dx": 0.0, "dy": 5.0 })).is_intent());
         assert!(ev(json!({ "kind": "text", "text": "hi" })).is_intent());
         assert!(ev(json!({ "kind": "copy" })).is_intent());
+    }
+
+    #[test]
+    fn a_download_gets_a_plain_free_name_in_the_folder() {
+        assert_eq!(download_name("report.pdf"), "report.pdf");
+        assert_eq!(download_name("../../.ssh/authorized_keys"), "authorized_keys");
+        assert_eq!(download_name("C:\\x\\evil.exe"), "evil.exe");
+        assert_eq!(download_name(".bashrc"), "bashrc");
+        assert_eq!(download_name("a:b\u{7}.txt"), "ab.txt");
+        assert_eq!(download_name(""), "download");
+        assert_eq!(download_name("..."), "download");
+
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(unique_in(dir.path(), "a.txt"), dir.path().join("a.txt"));
+        std::fs::write(dir.path().join("a.txt"), "x").unwrap();
+        assert_eq!(unique_in(dir.path(), "a.txt"), dir.path().join("a (1).txt"));
+        std::fs::write(dir.path().join("a (1).txt"), "x").unwrap();
+        assert_eq!(unique_in(dir.path(), "a.txt"), dir.path().join("a (2).txt"));
+        std::fs::write(dir.path().join("notes"), "x").unwrap();
+        assert_eq!(unique_in(dir.path(), "notes"), dir.path().join("notes (1)"));
+    }
+
+    #[test]
+    fn the_context_menu_offers_web_links_only() {
+        assert_eq!(context_link(Some("https://github.com/a")).as_deref(), Some("https://github.com/a"));
+        assert_eq!(context_link(Some(" http://localhost:5173/x ")).as_deref(), Some("http://localhost:5173/x"));
+        assert_eq!(context_link(Some("javascript:alert(1)")), None);
+        assert_eq!(context_link(Some("file:///etc/passwd")), None);
+        assert_eq!(context_link(Some("")), None);
+        assert_eq!(context_link(None), None);
+        let long = format!("https://x/{}", "a".repeat(2100));
+        assert_eq!(context_link(Some(long.as_str())), None);
     }
 
     #[test]

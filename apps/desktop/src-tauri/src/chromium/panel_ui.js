@@ -3,7 +3,9 @@
 // world can call. A screencast shows the page itself and nothing Chrome draws outside it, so what
 // the user would see there comes to the panel instead:
 // - a select's option list (the native popup is kept closed; `__kxUiPick` applies the choice);
-// - the cursor under the pointer.
+// - the cursor under the pointer;
+// - the context menu, where the page has none of its own (what is under the pointer: a link, a
+//   selection, a text field).
 (() => {
   // A symbol, not a name: an element with id "…" shows up as a window property in every world, so a
   // page could otherwise switch this script off.
@@ -80,4 +82,23 @@
     },
     true,
   );
+
+  // ---- the context menu ----
+  // Decided once the event has been through every handler, the page's included (its window
+  // listeners may run after this one): a page with a menu of its own has called preventDefault by
+  // then, and the panel shows none.
+  addEventListener("contextmenu", (e) => {
+    if (!e.isTrusted) return;
+    const t = e.target instanceof Element ? e.target : null;
+    const a = t ? t.closest("a[href]") : null;
+    // A link longer than the panel takes is left out rather than offered cut short.
+    const link = a && /^https?:/i.test(a.href) && a.href.length <= 2000 ? a.href : "";
+    const f = document.activeElement;
+    const inField = (f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement) && f.type !== "password" && typeof f.selectionStart === "number";
+    const selection = inField ? f.selectionEnd > f.selectionStart : String(getSelection() || "").length > 0;
+    const editable = Boolean(t && t.closest(EDITABLE));
+    setTimeout(() => {
+      if (!e.defaultPrevented) report({ kind: "contextmenu", link, selection, editable });
+    }, 0);
+  });
 })();
