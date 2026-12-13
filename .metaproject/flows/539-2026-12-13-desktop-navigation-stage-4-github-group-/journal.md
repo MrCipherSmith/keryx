@@ -105,3 +105,133 @@
   - the chooser drawing over the board.
 - Noticed, not touched (stage 2): `issueWork.chooser` renders before `GitHubItemModal`, so a chooser opened from the item modal's issue work draws under it.
 - 2026-12-13T09:29:19.183Z - task-attempt: T4: started (attempt 1) — review round 1
+- 2026-12-13T09:52:01.939Z - task-added: T8: Fix round 1 FA: layer, GitHub panel, kit and board tests (R1-M1,M5-M8; m4-m8,m10,m13-m16)
+- 2026-12-13T09:52:02.170Z - task-added: T9: Fix round 1 FB: App, Reviews, palette and fixtures (R1-M2-M4; m1-m3,m9,m11,m12)
+- 2026-12-13T09:52:02.762Z - task-attempt: T8: started (attempt 1) — 539-T8
+- 2026-12-13T09:52:02.992Z - task-attempt: T9: started (attempt 1) — 539-T9
+
+## Review round 1 (branch @ 00130ceed, base c581cada3)
+
+- Package: `.metaproject/reviews/2026-12-13-review-flow-fix-nav-stage4-github-group-aa3cd8-r02`.
+  - The first package, without `-r02`, was planned with a mistyped base ref (`c581cada3e`). The scope fell back to a wider range that included stage 3.
+  - It was not dispatched, and is left in place: packages are never deleted.
+- Preflight:
+  - `keryx review budget`: under the 3 USD ceiling.
+  - Memory search (one call, accepted only): no entry intersects the change.
+  - `review plan --unattended` is refused for an agent, so the round ran attended.
+- Roster: `review required --depth auto` printed 11 reviewers. The caller's brief narrowed the round to logic, frontend, ui-ux, testing practices and regression. It is not recorded as an operator override, because `override-reviewers` accepts only a plain-yes answer to a question the operator was asked.
+  - Not run: architecture, degradation, highload, layout, performance, security-code.
+- Dispatches not run:
+  - logic over slice-01 (flow package and CHANGELOG);
+  - logic and frontend over slice-05 (fixtures; testing practices covered it).
+- Not run:
+  - tests-to-run (project rule: CI runs the suites);
+  - the mutation pass (same rule; the testing reviewers left 53 candidates in their raw results);
+  - the verifier (Wave C);
+  - the premise judge (Wave D). This is the proportional round the caller asked for.
+- Results: 10 of 10 dispatches returned results, each written to `raw/`.
+  - After deduplication: 8 major, 16 minor and 7 info.
+  - Consolidated in `<package>/fix-round-1.md`.
+  - Majors:
+    - a failed SSH re-read closes the group and the board for good;
+    - Settings discards the board;
+    - palette side-panel commands do nothing on Settings;
+    - Reviews dead end while not connected;
+    - Flows ⌘F under the board modal;
+    - stale Watching marks;
+    - a `gh` error banner that sticks after binding;
+    - the panel's Issues list hanging after an SSH repository switch.
+- Merge: `origin/main` (#1501 merged as 2e4ace18d, plus #1504 docs and #1505 release notes) was merged as ea77fcc5d, with no conflicts, before the fix round.
+- Fix round 1 is split into two parallel workers with disjoint files:
+  - T8 (FA): layer, panel, kit and board tests;
+  - T9 (FB): App, Reviews, palette and fixtures.
+- 2026-12-13T10:07:26.605Z - task-done: T9: Fix round 1 FB: App, Reviews, palette and fixtures (R1-M2-M4; m1-m3,m9,m11,m12)
+- 2026-12-13T10:14:34.287Z - task-done: T8: Fix round 1 FA: layer, GitHub panel, kit and board tests (R1-M1,M5-M8; m4-m8,m10,m13-m16)
+
+## Fix round 1 results
+
+- **T9 (FB), commit ed5412b1b, DONE_WITH_CONCERNS:**
+  - Items fixed: R1-M2, M3, M4, m1, m2, m3, m9, m11, m12. Each was seen red without its fix except m2, which keeps the same render.
+  - New fixture `reviews-account-error.fixture.tsx` (the owner-decision D7 case), registered in `ProjectNavigation.dom.test.tsx`.
+  - `suggested_fix` diverged on R1-M3: the palette's board commands also leave Settings first, because the board is hidden there since R1-M2.
+  - Behaviour choices, kept by the orchestrator:
+    - `remoteLogin` closes a board kept under Settings, so the sign-in terminal is not covered;
+    - `closeSettings` skips its focus restore while any overlay is open, the same pattern as `revealSession`.
+  - Known limit, reported and not fixed: after a Settings round trip the remounted board records the Settings Back button as its opener, so closing it afterwards does not return focus to Expand.
+- **T8 (FA), commit a7b07162d, DONE_WITH_CONCERNS:**
+  - Items fixed: R1-M1, M5, M6, M7, M8, m4–m8, m10, m13–m16.
+  - New `FlowsBoard.dom.test.tsx`, plus tests in ReviewBoard/ReviewDetail for the overlay and Esc gates inside a Dialog.
+  - Red checks mostly used temporary mutant files.
+  - `suggested_fix` diverged on R1-M1: the banner is scoped by source.
+    - ssh-host shows `ssh.error`;
+    - this-computer shows `account.error`, then `browsing.accountError` / `repositoryError`.
+    - The host list's error is not shown in a this-computer group, which reads with a different account.
+  - Kept: the repository sits before the account in the head; the state badge is on row line 1.
+  - Concern: FA briefly swapped HEAD versions of `account.ts` / `GitHubPanel.*` into the shared worktree for red checks, and FB's fixture runs may have overlapped. The orchestrator therefore re-ran everything after both finished (below).
+- Orchestrator verification on the final tree:
+  - `bun run build` exit 0;
+  - `bun test src/shell/ProjectNavigation.dom.test.tsx src/App.dom.test.tsx`: 17 pass, 0 fail (it runs every whole-app fixture in its own process);
+  - app-navigation, ssh-project, reviews-account-error and app-work-row through a wrapper that prints a marker after the fixture's top-level await: all completed, exit 0.
+- Privacy: the committed `resolved/T2.dispatch.json` and `T5.dispatch.json` carried the absolute worktree path, which contains the local username. It is replaced with `<project-root>`.
+- Narrow re-check:
+  - The `review plan` for round 2 did not find round 1: the round 1 package is not committed, so local-package lookup said none. It planned a fresh full round as `-r03`; that package is left undispatched.
+  - Instead one `review-logic` dispatch re-checks the two fix commits (ed5412b1b, a7b07162d). It returns a disposition for every R1-* id and any regressions the fixes introduced. Result: `r02/raw/review-logic-recheck.txt`.
+- 2026-12-13T10:27:26.550Z - task-added: T10: Fix round 2: palette leaves Settings without restoring the board (F-001), repository error with a saved repository (F-002), Reviews unavailable text names read failures (F-003)
+- 2026-12-13T10:27:26.784Z - task-attempt: T10: started (attempt 1) — 539-T10
+- 2026-12-13T10:27:27.018Z - task-attempt: T4: started (attempt 2) — re-check of fix round 1: 21 closed, 3 regressed (F-001, F-002 major; F-003 minor)
+
+## Re-check of fix round 1 (review-logic, head a7b07162d)
+
+- Dispositions: 21 closed. Three regressed: the original defect is gone, but the fix introduced a new one.
+  - R1-M3 → F-001 (major): palette commands leave Settings through `closeSettings()`, which restores the kept board or Project Settings over the requested panel.
+  - R1-M1 → F-002 (major): the this-computer banner shows the repository discovery error even when a saved repository makes discovery unused. On a host where discovery always fails, the banner never goes away.
+  - R1-M4 → F-003 (minor): the Reviews unavailable text says "no account or repository" even when the reads failed.
+- F-004 (info): the known limit, focus after a Settings round trip, is confirmed. Not fixed.
+- The reviewer's answers on the orchestrator's questions, all clean:
+  - keep-last-good never keeps another project's list (`ProjectWindow` is keyed by cwd);
+  - a successful read always applies, so an account that is gone, in error or timed out still disconnects;
+  - Esc on the Settings round trip;
+  - a dropped connection clears the board;
+  - the subscriptions re-read;
+  - the Issues key matches the store key.
+- Fix round 2: T10, one worker for F-001, F-002 and F-003.
+- 2026-12-13T10:38:36.150Z - task-done: T10: Fix round 2: palette leaves Settings without restoring the board (F-001), repository error with a saved repository (F-002), Reviews unavailable text names read failures (F-003)
+- 2026-12-13T10:46:53.161Z - task-added: T11: Fix round 3: shared account/repository helpers (F-005), clear the Project Settings return on any exit from Settings (F-006, pre-existing), displayReason in Reviews text (F-007)
+- 2026-12-13T10:46:53.405Z - task-attempt: T11: started (attempt 1) — 539-T11
+- 2026-12-13T10:46:53.645Z - task-attempt: T4: started (attempt 3) — re-check 2: F-001..F-003 closed; F-005 minor, F-006 major pre-existing, F-007 info
+- 2026-12-13T10:52:50.677Z - task-done: T11: Fix round 3: shared account/repository helpers (F-005), clear the Project Settings return on any exit from Settings (F-006, pre-existing), displayReason in Reviews text (F-007)
+
+## Fix round 2 and 3 results, review loop closed
+
+- **T10 (a42da1b3c): F-001, F-002 and F-003 fixed.** Each assertion was seen red. The worker ran:
+  - `reviewsGate.dom` 17 / `GitHubPanel.dom` 33;
+  - `ProjectNavigation` + `App.dom` 17/17;
+  - app-navigation and ssh-project through the wrapper.
+- **Re-check 2 (review-logic, `r02/raw/review-logic-recheck-2.txt`):** F-001, F-002 and F-003 are closed, and a42da1b3c introduced no behavioural regression. It raised:
+  - F-005 (minor): the Reviews helper duplicated the account and repository choice;
+  - F-006 (major, pre-existing on main 2e4ace18d): `settingsProjectReturn` stays armed when Settings is left by any route but Back;
+  - F-007 (info): the Reviews text kept the CLI's category prefix.
+- **T11 (1db84b46f): F-005, F-006 and F-007 fixed.**
+  - F-006 and F-007 were seen red; F-005 is behaviour-neutral.
+  - F-006 uses `useLayoutEffect` rather than the suggested `useEffect`, so a pending disarm cannot run after an arming handler.
+  - Kept (F-007): `displayReason` strips any leading `word:`, as in the GitHub panel banner.
+- **Orchestrator check:**
+  - I read the T11 diff in full;
+  - `bun run build` exit 0;
+  - `bun test` ProjectNavigation + App.dom + reviewsGate.dom: 34/34.
+- **No reviewer re-checked T11.** The diff is small and the round is proportional, as the caller asked. Stated in the PR.
+- **Review loop:**
+  - No open finding at minor or above from round 1, re-check 1 or re-check 2.
+  - Info items are left as owner questions: UX-005 latency, shortcuts in the board modal, Esc in board search, PR-detail Esc focus, the always-true dot check, the duplicated §7.2 table, and `--fg-subtle` contrast.
+  - F-004 (known limit): after a Settings round trip, closing the re-shown board does not return focus to Expand.
+- **Follow-ups seen during the work, not in scope:**
+  - `ChangesPanel.tsx:92` throws when the changes command answers null.
+  - `onMenuPanel` / Ctrl+\` / ⌘⇧B on Settings only change the pref (pre-existing).
+  - The stage 2 `issueWork.chooser` draws under the item modal.
+- **Review packages:**
+  - `-r02` is round 1 and holds both re-checks.
+  - `-r03` was planned and never dispatched.
+  - The first package, without a suffix, had the wrong base.
+  - None is committed: their payloads and raw results hold absolute local paths. They stay in the worktree.
+- 2026-12-13T10:53:16.993Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-13T10:53:17.227Z - task-done: T7: Before opening the PR into main: #1501 merged, origin/main merged in

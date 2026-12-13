@@ -11,7 +11,7 @@
   "title": "Desktop navigation stage 4: GitHub group and four main modules (R1, R2, R8, R9, R11)",
   "status": "in-progress",
   "createdAt": "2026-12-13T08:26:38.788Z",
-  "updatedAt": "2026-12-13T09:29:19.183Z",
+  "updatedAt": "2026-12-13T10:53:17.227Z",
   "source": {
     "type": "description",
     "ref": null
@@ -84,21 +84,32 @@
       "title": "Self-review and prepare draft PR",
       "kind": "review",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 1,
+        "count": 3,
         "log": [
           {
             "at": "2026-12-13T09:29:19.183Z",
             "outcome": "started",
             "detail": "review round 1"
+          },
+          {
+            "at": "2026-12-13T10:27:27.018Z",
+            "outcome": "started",
+            "detail": "re-check of fix round 1: 21 closed, 3 regressed (F-001, F-002 major; F-003 minor)"
+          },
+          {
+            "at": "2026-12-13T10:46:53.645Z",
+            "outcome": "started",
+            "detail": "re-check 2: F-001..F-003 closed; F-005 minor, F-006 major pre-existing, F-007 info"
           }
         ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T5",
@@ -139,7 +150,7 @@
       "id": "T7",
       "title": "Before opening the PR into main: #1501 merged, origin/main merged in",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -147,7 +158,92 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Fix round 1 FA: layer, GitHub panel, kit and board tests (R1-M1,M5-M8; m4-m8,m10,m13-m16)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-13T09:52:02.762Z",
+            "outcome": "started",
+            "detail": "539-T8"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "Fix round 1 FB: App, Reviews, palette and fixtures (R1-M2-M4; m1-m3,m9,m11,m12)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-13T09:52:02.992Z",
+            "outcome": "started",
+            "detail": "539-T9"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T10",
+      "title": "Fix round 2: palette leaves Settings without restoring the board (F-001), repository error with a saved repository (F-002), Reviews unavailable text names read failures (F-003)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-13T10:27:26.784Z",
+            "outcome": "started",
+            "detail": "539-T10"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T11",
+      "title": "Fix round 3: shared account/repository helpers (F-005), clear the Project Settings return on any exit from Settings (F-006, pre-existing), displayReason in Reviews text (F-007)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-13T10:46:53.405Z",
+            "outcome": "started",
+            "detail": "539-T11"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -213,6 +309,86 @@
       "at": "2026-12-13T09:29:19.183Z",
       "event": "task-attempt",
       "detail": "T4: started (attempt 1) — review round 1"
+    },
+    {
+      "at": "2026-12-13T09:52:01.939Z",
+      "event": "task-added",
+      "detail": "T8: Fix round 1 FA: layer, GitHub panel, kit and board tests (R1-M1,M5-M8; m4-m8,m10,m13-m16)"
+    },
+    {
+      "at": "2026-12-13T09:52:02.170Z",
+      "event": "task-added",
+      "detail": "T9: Fix round 1 FB: App, Reviews, palette and fixtures (R1-M2-M4; m1-m3,m9,m11,m12)"
+    },
+    {
+      "at": "2026-12-13T09:52:02.762Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 539-T8"
+    },
+    {
+      "at": "2026-12-13T09:52:02.992Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 539-T9"
+    },
+    {
+      "at": "2026-12-13T10:07:26.605Z",
+      "event": "task-done",
+      "detail": "T9: Fix round 1 FB: App, Reviews, palette and fixtures (R1-M2-M4; m1-m3,m9,m11,m12)"
+    },
+    {
+      "at": "2026-12-13T10:14:34.287Z",
+      "event": "task-done",
+      "detail": "T8: Fix round 1 FA: layer, GitHub panel, kit and board tests (R1-M1,M5-M8; m4-m8,m10,m13-m16)"
+    },
+    {
+      "at": "2026-12-13T10:27:26.550Z",
+      "event": "task-added",
+      "detail": "T10: Fix round 2: palette leaves Settings without restoring the board (F-001), repository error with a saved repository (F-002), Reviews unavailable text names read failures (F-003)"
+    },
+    {
+      "at": "2026-12-13T10:27:26.784Z",
+      "event": "task-attempt",
+      "detail": "T10: started (attempt 1) — 539-T10"
+    },
+    {
+      "at": "2026-12-13T10:27:27.018Z",
+      "event": "task-attempt",
+      "detail": "T4: started (attempt 2) — re-check of fix round 1: 21 closed, 3 regressed (F-001, F-002 major; F-003 minor)"
+    },
+    {
+      "at": "2026-12-13T10:38:36.150Z",
+      "event": "task-done",
+      "detail": "T10: Fix round 2: palette leaves Settings without restoring the board (F-001), repository error with a saved repository (F-002), Reviews unavailable text names read failures (F-003)"
+    },
+    {
+      "at": "2026-12-13T10:46:53.161Z",
+      "event": "task-added",
+      "detail": "T11: Fix round 3: shared account/repository helpers (F-005), clear the Project Settings return on any exit from Settings (F-006, pre-existing), displayReason in Reviews text (F-007)"
+    },
+    {
+      "at": "2026-12-13T10:46:53.405Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — 539-T11"
+    },
+    {
+      "at": "2026-12-13T10:46:53.645Z",
+      "event": "task-attempt",
+      "detail": "T4: started (attempt 3) — re-check 2: F-001..F-003 closed; F-005 minor, F-006 major pre-existing, F-007 info"
+    },
+    {
+      "at": "2026-12-13T10:52:50.677Z",
+      "event": "task-done",
+      "detail": "T11: Fix round 3: shared account/repository helpers (F-005), clear the Project Settings return on any exit from Settings (F-006, pre-existing), displayReason in Reviews text (F-007)"
+    },
+    {
+      "at": "2026-12-13T10:53:16.993Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-13T10:53:17.227Z",
+      "event": "task-done",
+      "detail": "T7: Before opening the PR into main: #1501 merged, origin/main merged in"
     }
   ],
   "acKinds": {
