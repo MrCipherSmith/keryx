@@ -67,6 +67,7 @@ pub fn run() {
         .manage(browser::Browsers::default())
         .manage(chromium::engine::Engines::default())
         .manage(chromium::consent::Consents::default())
+        .manage(chromium::external::UserChrome::default())
         .manage(panel_mcp::PanelMcp::default())
         .manage(voice::Voice::default())
         .manage(project_windows)
@@ -225,6 +226,10 @@ pub fn run() {
             browser::browser_select_pick,
             browser::browser_show_download,
             browser::browser_picker_set,
+            chromium::external::user_chrome_status,
+            chromium::external::user_chrome_connect,
+            chromium::external::user_chrome_disconnect,
+            chromium::external::user_chrome_open_settings,
             browser::browser_frames,
             browser::browser_frame,
             browser::browser_input,

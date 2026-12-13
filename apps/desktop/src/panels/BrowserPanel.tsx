@@ -26,10 +26,16 @@ import {
   cookieImport,
   isPicked,
   onBrowserEvent,
+  onUserChrome,
+  userChromeConnect,
+  userChromeDisconnect,
+  userChromeOpenSettings,
+  userChromeStatus,
   type BrowserEngine,
   type BrowserEvent,
   type BrowserTab,
   type SignInHint,
+  type UserChromeStatus,
 } from "../platform/panels";
 import { ChromeView } from "./ChromeView";
 import { CookieImportDialog } from "./CookieImportDialog";
@@ -159,6 +165,47 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
   const [cursor, setCursor] = useState<Extract<BrowserEvent, { kind: "cursor" }> | null>(null);
   const [contextMenu, setContextMenu] = useState<Extract<BrowserEvent, { kind: "contextMenu" }> | null>(null);
   const [valuePicker, setValuePicker] = useState<Extract<BrowserEvent, { kind: "picker" }> | null>(null);
+  // The user's own Chrome, which the agent may use once the user connects it (app-wide).
+  const [userChrome, setUserChrome] = useState<UserChromeStatus | null>(null);
+  const [chromeBusy, setChromeBusy] = useState(false);
+  // Why connecting failed (usually: remote debugging is off in Chrome), or that it worked.
+  const [chromeNote, setChromeNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    userChromeStatus()
+      .then((s) => live && setUserChrome(s))
+      .catch(() => {});
+    let off: (() => void) | null = null;
+    void onUserChrome((s) => {
+      setUserChrome(s);
+      if (!s.connected) setChromeNote((n) => (n?.ok ? null : n));
+    }).then((u) => (live ? (off = u) : u()));
+    return () => {
+      live = false;
+      off?.();
+    };
+  }, []);
+
+  const toggleUserChrome = async () => {
+    setError(null);
+    if (userChrome?.connected) {
+      setChromeNote(null);
+      await userChromeDisconnect().catch((e) => setError(errText(e)));
+      return;
+    }
+    setChromeBusy(true);
+    setChromeNote(null);
+    try {
+      const s = await userChromeConnect();
+      setUserChrome(s);
+      setChromeNote({ ok: true, text: "The agent can now work in your own Chrome, signed in as you, on tabs it opens there. It asks before each site." });
+    } catch (e) {
+      setChromeNote({ ok: false, text: errText(e) });
+    } finally {
+      setChromeBusy(false);
+    }
+  };
   // The newest download the user started, until dismissed.
   const [download, setDownload] = useState<Extract<BrowserEvent, { kind: "download" }> | null>(null);
 
@@ -560,6 +607,22 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
         >
           <Icon name="external" size={13} />
         </IconButton>
+        <IconButton
+          type="button"
+          size="sm"
+          className={userChrome?.connected ? "is-on" : undefined}
+          disabled={chromeBusy}
+          aria-pressed={userChrome?.connected ?? false}
+          onClick={() => void toggleUserChrome()}
+          label={userChrome?.connected ? "Stop letting the agent use your Chrome" : "Let the agent use your Chrome"}
+          title={
+            userChrome?.connected
+              ? `The agent may work in your Chrome (${userChrome.version ?? "Chrome"}); click to disconnect`
+              : "Let the agent work in your own Chrome, for sites that need your sign-in"
+          }
+        >
+          {chromeBusy ? <Spinner /> : <Icon name="user" size={13} />}
+        </IconButton>
       </form>
       {cookiesOpen ? <CookieImportDialog cwd={cwd} engine={engine} onClose={() => setCookiesOpen(false)} /> : null}
       {pageDialog ? (
@@ -608,6 +671,26 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
               setHint(null);
             }}
           >
+            <Icon name="x" size={11} />
+          </IconButton>
+        </Banner>
+      ) : null}
+      {chromeBusy ? (
+        <Banner tone="info" className="browser-note" role="status">
+          <Spinner />
+          <span>Connecting to your Chrome… If Chrome asks whether to allow the connection, allow it there.</span>
+        </Banner>
+      ) : null}
+      {chromeNote ? (
+        <Banner tone={chromeNote.ok ? "neutral" : "warn"} className="browser-note" role="status">
+          <Icon name={chromeNote.ok ? "check" : "alert"} size={13} />
+          <span>{chromeNote.text}</span>
+          {chromeNote.ok ? null : (
+            <Button type="button" size="sm" onClick={() => void userChromeOpenSettings().catch((e) => setError(errText(e)))}>
+              Open Chrome's setting
+            </Button>
+          )}
+          <IconButton type="button" size="sm" label="Dismiss Chrome note" title="Dismiss" onClick={() => setChromeNote(null)}>
             <Icon name="x" size={11} />
           </IconButton>
         </Banner>

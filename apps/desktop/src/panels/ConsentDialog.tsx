@@ -1,4 +1,5 @@
 import { Button } from "../components/Button";
+import { Banner } from "../components/Status";
 import { useEffect, useState } from "react";
 import { Dialog } from "../components/ui";
 import { browserConsentAnswer, onConsent, onConsentClosed, type ConsentRequest } from "../platform/panels";
@@ -57,6 +58,13 @@ export function ConsentDialog({ host = HOST }: { host?: typeof HOST }) {
         The agent wants to <strong>{current.action}</strong> a page on
       </p>
       <p className="consent-site">{current.origin}</p>
+      {current.chrome ? (
+        <Banner tone="warn" role="note">
+          <span>
+            This is in <strong>your own Chrome</strong>, signed in as you. Allowing it here does not carry over from the panel's browser.
+          </span>
+        </Banner>
+      ) : null}
       <p className="consent-note">
         This is not a local site, so Keryx asks every time, whatever the session's permission mode. Signed-in pages act as you.
       </p>

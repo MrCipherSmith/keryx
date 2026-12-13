@@ -13,6 +13,15 @@ All notable changes to `keryx` are documented here. The format follows
 
 - The browser panel offers Chrome's sign-in when the open page's site is signed in in Google Chrome but not in the panel: **Use Chrome's sign-in** copies that site's cookies and reloads the page. Deciding whether to offer reads only cookie names and hosts from Chrome, never values, and asks for no Keychain access; the copy itself asks as the cookie import does.
 - An **Open in Chrome** button in the browser panel's address bar opens the page in Google Chrome, where the user's own sign-ins are.
+- The agent can work in the user's own Google Chrome, signed in as them, for sites that need their sign-in. This takes two steps by the user:
+  - turn on remote debugging at `chrome://inspect/#remote-debugging` in Chrome 144 or later;
+  - connect with the new button by the browser panel's address bar, and allow the connection when Chrome asks.
+
+  The agent then has `chrome_*` twins of its `browser_*` tools.
+  - Each project's agent works only on tabs it opened there, its first in a window of its own.
+  - Every site it opens, reads or acts on asks the user first, with grants kept apart from the panel browser's.
+  - Once the turn has seen untrusted content, its actions there (open, click, type, keys, hover) also need the operator's approval, as terminal commands do.
+  - Disconnecting drops the connection and leaves Chrome and its tabs as they are.
 - The browser panel's Chromium engine now shows what its screencast used to leave out:
   - A page's select opens as a menu over the page, and arrows, typed letters, Enter and Esc work in it.
   - The cursor follows the page, for example a pointer over links and a text cursor over fields.
