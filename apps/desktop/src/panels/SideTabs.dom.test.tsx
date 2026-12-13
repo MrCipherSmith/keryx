@@ -8,6 +8,8 @@ import type { Item } from "../session/reducer";
 // One right-hand panel with Terminal, Browser, Changes, Activity and Info tabs. The host side is replaced as in
 // SidePanels.dom.test.tsx (bun's module mocks hold for the whole run, so every export is stubbed).
 const tab = (id: number): PtyTab => ({ id, title: "zsh", owner: "user", cwd: "/p", running: true, exitCode: null });
+/** Who listens for the agent's terminal tool (`panel://terminal`), to send them one. */
+const agentTerminal = new Set<(t: PtyTab) => void>();
 mock.module("../platform/panels", () => ({
   ptyList: async () => [],
   ptyOpen: async () => tab(1),
@@ -19,7 +21,7 @@ mock.module("../platform/panels", () => ({
   ptyClose: async () => {},
   ptyResize: async () => {},
   ptyAttach: async () => tab(0),
-  onAgentTerminal: async () => () => {},
+  onAgentTerminal: async (h: (t: PtyTab) => void) => (agentTerminal.add(h), () => void agentTerminal.delete(h)),
   onBrowserEvent: async () => () => {},
   browserEngine: async () => "webkit",
   onConsent: async () => () => {},
@@ -112,8 +114,8 @@ const ITEMS: Item[] = [
   { kind: "tool", id: 2, toolCallId: "call-7", title: "spawn_subagent", toolKind: "other", status: "in_progress", content: [], autoApproved: false, startedAt: 1, endedAt: null },
 ];
 
-async function mount(over: { view?: "session" | "settings"; parentTurn?: number; subagents?: Subagent[]; items?: Item[]; host?: string; extensions?: string[]; note?: string; sessionSync?: import("../session/sessionSync").SessionSyncView; hubStore?: import("../session/hubSessions").HubSessions } = {}) {
-  const state = { ...reducer.shownView(reducer.initialState), phase: "ready" as const, sessionId: "s1", held: true, parentTurn: over.parentTurn ?? 0, items: over.items ?? [], subagents: over.subagents ?? [],
+async function mount(over: { view?: "session" | "settings" | "flows"; onView?: (v: import("../shell/AppShell").View) => void; sessionId?: string | null; title?: string; usage?: import("../session/reducer").Usage; parentTurn?: number; subagents?: Subagent[]; items?: Item[]; host?: string; extensions?: string[]; note?: string; sessionSync?: import("../session/sessionSync").SessionSyncView; hubStore?: import("../session/hubSessions").HubSessions } = {}) {
+  const state = { ...reducer.shownView(reducer.initialState), phase: "ready" as const, sessionId: over.sessionId === undefined ? "s1" : over.sessionId, title: over.title ?? null, usage: over.usage ?? null, held: true, parentTurn: over.parentTurn ?? 0, items: over.items ?? [], subagents: over.subagents ?? [],
     ...(over.note ? { hubShare: { state: "off" as const, pending: false, note: over.note } } : {}),
     ...(over.sessionSync ? { sessionSync: over.sessionSync } : {}) };
   const s = new Proxy(
@@ -128,10 +130,10 @@ async function mount(over: { view?: "session" | "settings"; parentTurn?: number;
         React.createElement(shell.AppShell, {
           cwd: "/p", recents: [], projects: ["/p"], live: [], view: over.view ?? "session", title: "Session",
           status: { tone: "ok", label: "Ready" }, flowsActive: 0, activity: "idle",
-          onView: () => {}, onRemoveProject: () => {}, onOpenFolder: () => {}, onSwitchProject: () => {},
+          onView: over.onView ?? (() => {}), onRemoveProject: () => {}, onOpenFolder: () => {}, onSwitchProject: () => {},
           onNewWindow: () => {}, onCloseProject: () => {}, onPalette: () => {},
           children: React.createElement(SessionView, {
-            s: s as never, cwd: "/p", projectName: "p", ...(over.host ? { host: over.host } : {}), sidePanelVisible: over.view !== "settings", onGoFlows: () => {}, onGoSettings: () => {}, narrow: false, onProviders: () => {},
+            s: s as never, cwd: "/p", projectName: "p", ...(over.host ? { host: over.host } : {}), visible: (over.view ?? "session") === "session", sidePanelVisible: over.view !== "settings", onGoFlows: () => {}, onGoSettings: () => {}, narrow: false, onProviders: () => {},
           }),
         }),
       ),
@@ -378,6 +380,58 @@ test("Settings hides the side panel without replacing its session portals", asyn
     await mount();
     expect(host.querySelector(`[data-slot="${slotName}"]`)).toBe(slot);
   }
+});
+
+test("on Flows the Session header names the shown session and offers Open in Sessions; without a session it says so (AC6)", async () => {
+  const views: string[] = [];
+  const meta = () => document.querySelector(".side-panel .side-group-head .side-group-meta");
+  const openInSessions = () =>
+    Array.from(document.querySelectorAll(".side-panel .side-group-head button")).find((b) => b.textContent?.trim() === "Open in Sessions");
+  await setGroup("session", { session: "overview" });
+  await mount({ title: "Fix the parser", onView: (v) => views.push(v) });
+  expect(meta()?.textContent).toBe("Fix the parser");
+  expect(openInSessions()).toBeUndefined();
+  await mount({ view: "flows", title: "Fix the parser", onView: (v) => views.push(v) });
+  expect(meta()?.textContent).toContain("Fix the parser");
+  await click(openInSessions()!);
+  expect(views).toEqual(["session"]);
+  await mount({ view: "flows", sessionId: null });
+  expect(meta()?.textContent).toBe("No session");
+  expect(openInSessions()).toBeUndefined();
+});
+
+test("the agent's terminal opens the Terminal group from a closed panel, Details opens Session · Overview, and the title bar has no panel toggles (AC7)", async () => {
+  await mount({ usage: { used: 80, size: 100, call: null, turn: null, session: null } });
+  for (const label of ["Session info", "Info", "Activity", "Terminal", "Browser"]) {
+    expect(document.querySelector(`.titlebar [aria-label="${label}"]`)).toBeNull();
+  }
+  expect(prefs.getPrefs().sidePanel).toBeNull();
+  expect(agentTerminal.size).toBeGreaterThan(0);
+  await act(async () => agentTerminal.forEach((h) => h(tab(4))));
+  expect(prefs.getPrefs().sidePanel).toBe("terminal");
+  expect(groupBtn("Terminal").getAttribute("aria-pressed")).toBe("true");
+  // The context meter's Details, from another group and another Session sub-tab.
+  await setGroup("code", { session: "agents" });
+  await click(document.querySelector(".context-meter")!);
+  await click(Array.from(document.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent?.includes("Details"))!);
+  expect(prefs.getPrefs().sidePanel).toBe("session");
+  expect(prefs.getPrefs().sidePanelSub.session).toBe("overview");
+  expect(subTab("Overview").getAttribute("aria-selected")).toBe("true");
+  expect(document.querySelector(".side-panel .info-panel")).not.toBeNull();
+});
+
+test("the Code count shows the changed files and keeps its value on Flows until the next read (AC8)", async () => {
+  await mount();
+  // SessionView publishes git.changed through this store; there is no git here, so publish five directly.
+  await act(() => sideSlots.setChangedFiles(5));
+  const code = () => groupBtn("Code");
+  expect(code().querySelector(".side-group-count")?.textContent).toBe("5");
+  expect(code().getAttribute("aria-label")).toBe("Code, 5 changed files");
+  // On Flows with the panel closed nothing reads the checkout; the strip keeps the last value.
+  await mount({ view: "flows" });
+  expect(prefs.getPrefs().sidePanel).toBeNull();
+  expect(code().querySelector(".side-group-count")?.textContent).toBe("5");
+  expect(code().getAttribute("aria-label")).toBe("Code, 5 changed files");
 });
 
 const HUB = ["_keryx/command", "_keryx/hub_share"];
