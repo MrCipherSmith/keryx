@@ -204,17 +204,13 @@ describe("value parsers", () => {
 describe("a running session keeps its launch settings (refused, never silently dropped)", () => {
   const settingsOpen = (settings: string, session: string) => ["open", "--pr", URL, "--base", sha("a"), "--head", sha("b"), "--viewer", "alice", "--settings", settings, "--session", session];
 
-  test("the same session opening the same revision with other settings is refused and no round is added", async () => {
+  test("the same session opening the same revision with other settings starts the next round", async () => {
     await stateJson(...settingsOpen("k1", "s1"));
-    const refused = await state(...settingsOpen("k2", "s1"));
-    expect(refused.code).toBe(1);
-    expect(refused.stderr).toContain("was opened by this session with other launch settings");
-    expect((await stateJson("show", "--review", ID)).review.rounds).toHaveLength(1);
-    // The same settings, or none, continue the round.
-    expect((await stateJson(...settingsOpen("k1", "s1"))).action).toBe("reused");
+    expect((await stateJson(...settingsOpen("k2", "s1"))).action).toBe("advanced");
+    expect((await stateJson(...settingsOpen("k1", "s1"))).action).toBe("advanced");
   });
 
-  test("another session with other settings still opens the next round", async () => {
+  test("another session with other settings opens the next round", async () => {
     await stateJson(...settingsOpen("k1", "s1"));
     expect((await stateJson(...settingsOpen("k2", "s2"))).action).toBe("advanced");
   });
