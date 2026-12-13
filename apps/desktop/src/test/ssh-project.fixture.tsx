@@ -32,6 +32,11 @@ let binding = "remote-reader";
 let accountAvailable = true;
 let discoverable = false;
 const linked: string[] = [];
+const originIssue = {
+  ref: { host: "github.com", nodeId: "I_origin", repositoryId: "R_1", owner: "remote", repo: "project", number: 7, url: "https://github.com/remote/project/issues/7" },
+  title: "Source issue of the Flow", state: "open", author: "remote-reader", assignees: [], labels: [],
+  createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-02T00:00:00Z", body: "Body",
+};
 mockWindows("ssh-workspace");
 mockIPC(async (cmd, args) => {
   switch (cmd) {
@@ -72,7 +77,14 @@ mockIPC(async (cmd, args) => {
         assert.equal(request.login, "remote-reader");
         assert.equal(request.localGithub, undefined);
         githubReads.push({ surface: "issue origin", login: request.login });
-        return { viewer: { host: "github.com", login: request.login, nodeId: request.login }, issue: null };
+        return { viewer: { host: "github.com", login: request.login, nodeId: request.login }, issue: originIssue };
+      }
+      if (request.action === "comments") return { viewer: { host: "github.com", login: request.login, nodeId: request.login }, items: [], nextCursor: null };
+      if (request.action === "workspace" || request.action === "open-session") {
+        // Issue work from the issue-origin modal: the host account, read on the host (no local browsing account).
+        assert.equal(request.localGithub, undefined);
+        githubReads.push({ surface: `issue ${request.action}`, login: request.login });
+        return { projects: [{ cwd: ssh.path }], flows: [], checkout: { cwd: ssh.path } };
       }
       if (request.login.startsWith("mac-")) assert.deepEqual(request.localGithub, { repository: "remote/project", login: request.login });
       githubReads.push({ surface: "issues", login: request.login });
@@ -226,6 +238,20 @@ try {
   }
   assert.ok(githubReads.some(read => read.surface === "issue origin" && read.login === "remote-reader"));
   assert.ok(host.querySelector('.overlay[data-size="wide"]'), "the item modal stays over Flows");
+  // "Open session" in the issue-origin modal runs with the host account and is not blocked by local browsing.
+  const endIssue = Date.now() + 1500;
+  while (!host.textContent?.includes("Source issue of the Flow") && Date.now() < endIssue) {
+    await React.act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  }
+  await clickNamed("Open session", '.overlay[data-size="wide"] button');
+  const endWork = Date.now() + 1500;
+  while (!githubReads.some(read => read.surface === "issue workspace") && Date.now() < endWork) {
+    await React.act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  }
+  assert.ok(githubReads.some(read => read.surface === "issue workspace" && read.login === "remote-reader"),
+    "Open session from the issue-origin modal reads the workspace with the host account");
+  assert.ok(!host.querySelector('.overlay[data-size="wide"]')?.textContent?.includes("Use the SSH host connection"),
+    "issue work from the issue-origin modal is not blocked by local browsing");
   const closeModal = host.querySelector<HTMLButtonElement>('.overlay[data-size="wide"] button[aria-label="Close"]');
   assert.ok(closeModal);
   await React.act(() => closeModal.click());
