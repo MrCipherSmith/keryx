@@ -70,7 +70,7 @@ import { GitHubItemModal } from "./github/GitHubItemModal";
 import { GitHubWorkspaceContext, useGitHubWorkspaceState, type GitHubNavigation } from "./github/workspace";
 import { requestIssues } from "./platform/issues";
 import { PROJECT_COMMANDS } from "./project/projectCommands";
-import { useProjectRunner } from "./project/useProjectRunner";
+import { useProjectRunner, useSetupRunner } from "./project/useProjectRunner";
 import { providersLister, WikiEnrichDialog } from "./project/WikiEnrichDialog";
 import { supportsProviders, supportsRouting } from "./acp/providers";
 import { projectRegister, projectSwitch, requestBackgroundProjectClose, requestProjectClose, watchNativeOpenSession, watchNativeProjectSettings } from "./platform/projects";
@@ -305,7 +305,9 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const [flowFilters, setFlowFilters] = useState<FlowFilters>({ query: "", owner: "" });
   const [palette, setPalette] = useState<string | null>(null);
   const [enrich, setEnrich] = useState(false);
-  const runProject = useProjectRunner(cwd, host && s.keryxPath ? "keryx" : s.keryxPath);
+  const windowKeryx = host && s.keryxPath ? "keryx" : s.keryxPath;
+  const runProject = useProjectRunner(cwd, windowKeryx);
+  const runSetup = useSetupRunner(cwd, windowKeryx);
   const rebuildGraph = useCallback(() => new Promise<boolean>(resolve => {
     void runProject(["gdgraph", "build"], "Build Metaproject graph", code => resolve(code === 0))
       .then(started => { if (!started) resolve(false); });
@@ -914,7 +916,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       onNewWindow={(p) => void windowOpenProject(p)}
       onCloseProject={() => !isTauri() && (activity !== "idle" || queuedMessages > 0 || composer.current?.hasDrafts()) ? setConfirmClose(true) : void closeProject()}
       onPalette={() => setPalette("")}
-      actions={<ProjectMenu run={runProject} onEnrich={() => setEnrich(true)} />}
+      actions={<ProjectMenu run={runProject} runSetup={(sc) => void runSetup(sc)} onEnrich={() => setEnrich(true)} />}
     >
       {/* The session view stays mounted so the transcript and draft survive view switches. */}
       <div className="view" hidden={view !== "session"}>

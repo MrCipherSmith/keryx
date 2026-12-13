@@ -5,6 +5,11 @@
 // Stop rules: a failed required step stops the run; a failed optional step is reported and the
 // run goes on; a `keryx update` that stops on a version divergence ends the run and names both
 // flags without ever choosing one; killing a step's job (Background Jobs, /interrupt) ends the run.
+// A diagnostic step (`SetupStep.diagnostic`, a read such as `keryx standard doctor`) that exits
+// 1..125 has reported findings, not failed: it is reported like a failed optional step, the run
+// goes on, and the finished line names it. Exit 126 or 127 (or a missing exit code) on a diagnostic
+// still stops the run like a failed required step. A diagnostic step that cannot start, or whose
+// job is lost or killed, still stops or cancels the run like any other step.
 
 import type { SetupStep } from "../commands/setup-guide";
 import { MAX_TASK_IDLE_TIMEOUT_MS } from "../harness/tool/builtin/background-job-registry";
@@ -70,9 +75,10 @@ export function ownKeryxPrefix(): string {
   return invocationArgv(resolveKeryxInvocation()).map(quote).join(" ");
 }
 
-/** `keryx update --yes` becomes `<prefix> update --yes`. */
+/** `keryx update --yes` becomes `<prefix> update --yes`. Each word after `keryx` is quoted so `sh -c` does not interpret shell syntax in a step. */
 export function stepCommand(cli: string, prefix: string): string {
-  return `${prefix}${cli.replace(/^keryx/, "")}`;
+  const [, ...args] = cli.split(" ");
+  return [prefix, ...args.map(quote)].join(" ");
 }
 
 function isDivergence(step: SetupStep, output: string): boolean {
@@ -99,6 +105,7 @@ export async function runSetupSteps(
   for (const step of request.skipped) say(`◇ skipped, needs a value: ${step.cli}`);
   let ran = 0;
   const optionalFailed: string[] = [];
+  const diagnosticFindings: string[] = [];
   for (const [index, step] of request.steps.entries()) {
     const started = await jobs.start(stepCommand(step.cli, options.prefix), {
       phase: "background",
@@ -139,6 +146,19 @@ export async function runSetupSteps(
       return { status: "stopped", ran, step, reason: DIVERGENCE_REASON };
     }
     say(`✗ ${step.cli} (${detail})`);
+    // Only a job that ran and exited 1..125: exit 126/127 (or none) stops like a failed required
+    // step. A start failure or a lost job has no terminal `failed` status, so it falls through.
+    const exitCode = terminal?.exitCode;
+    if (
+      step.diagnostic === true &&
+      terminal?.status === "failed" &&
+      typeof exitCode === "number" &&
+      exitCode >= 1 &&
+      exitCode <= 125
+    ) {
+      diagnosticFindings.push(step.cli);
+      continue;
+    }
     if (step.required) {
       say(`◇ setup ${request.scenarioTab} stopped at required step ${step.cli}: ${detail}`);
       return { status: "stopped", ran, step, reason: detail };
@@ -147,7 +167,8 @@ export async function runSetupSteps(
   }
   say(
     `◇ setup ${request.scenarioTab} finished: ${ran} step${ran === 1 ? "" : "s"} run` +
-      (optionalFailed.length > 0 ? `, optional steps that failed: ${optionalFailed.join(", ")}` : ""),
+      (optionalFailed.length > 0 ? `, optional steps that failed: ${optionalFailed.join(", ")}` : "") +
+      (diagnosticFindings.length > 0 ? `, diagnostics that reported findings: ${diagnosticFindings.join(", ")}` : ""),
   );
   return { status: "done", ran };
 }
