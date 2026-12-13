@@ -61,6 +61,11 @@ export interface GitHubAccount {
   desktopLogin?: string;
   /** Extra: why the last D7 read of `gh`'s accounts failed ("" when it did not). Never shown as `error`. */
   ghError: string;
+  /**
+   * Extra: `gh`'s active login from the D7 read (null before an answer, or when none is active). A local project with no
+   * binding reads with it: `viewers.board` is null there, so the GitHub group's Issues and the item modal fall back to it.
+   */
+  ghLogin: string | null;
 }
 
 /** Spec §7.3. Fields marked "Extra" in the nested types are beyond the spec, for today's screens. */
@@ -105,8 +110,8 @@ export const GITHUB_WORKSPACE_DEPS: GitHubWorkspaceDeps = {
 };
 
 /**
- * The window's navigation for `openBoard` and Project Settings' link to this computer's accounts. Stage 2's `open` owns
- * the item modal on the layer; the board screens stay reachable through `openBoard` until stage 4.
+ * The window's navigation for `openBoard` and Project Settings' link to this computer's accounts. `open` owns the item
+ * modal on the layer; `openBoard` is the window's board modal (`GitHubBoardModal`, spec §7.8) since Stage 4.
  */
 export interface GitHubNavigation {
   openBoard(kind: "pulls" | "issues"): void;
@@ -152,8 +157,9 @@ export function useGitHubWorkspaceState({ identity, cwd, host, deps = GITHUB_WOR
   const { connected, reason, reviewConnected, reviewReason } = githubGates({
     state: account.state, source: account.source, project, ghActive: account.ghActive, reviewViewer: review, localGitHub: !!localGitHub,
   });
-  // Where the Pull requests board is mounted today (App.tsx:1070–1082 at 925cff9fa), and so reads.
-  const pullsEnabled = localBrowsing ? !!localGitHub : host ? !!account.reviewViewer : !(project?.configured && !project.login);
+  // Stage 4: the pull request store reads only while GitHub is connected (§7.2), so nothing is read while the account
+  // loads, without a repository or an account, or after a failed first read.
+  const pullsEnabled = connected;
   // Reading through this computer: the list, the detail and the repositories all go through its account and repository.
   const { fetchReviewBoard: readBoard, fetchReviewDetail: readDetail, fetchReviewRepositories: readRepositories } = deps;
   const load = useCallback<typeof fetchReviewBoard>((cwd, state, repo, signal, viewer, period) =>
@@ -188,10 +194,10 @@ export function useGitHubWorkspaceState({ identity, cwd, host, deps = GITHUB_WOR
   }, []);
   const openBoard = useCallback((kind: "pulls" | "issues") => routes.current?.current?.openBoard(kind), []);
 
-  const { state, error, ssh, browsing, reload, applySaved, desktopLogin, ghError, source } = account;
+  const { state, error, ssh, browsing, reload, applySaved, desktopLogin, ghError, ghLogin, source } = account;
   const accountValue = useMemo<GitHubAccount>(() => ({
-    state, project, error, ssh, browsing, reload, applySaved, localBrowsing, localGitHub, desktopLogin, ghError,
-  }), [state, project, error, ssh, browsing, reload, applySaved, localBrowsing, localGitHub, desktopLogin, ghError]);
+    state, project, error, ssh, browsing, reload, applySaved, localBrowsing, localGitHub, desktopLogin, ghError, ghLogin,
+  }), [state, project, error, ssh, browsing, reload, applySaved, localBrowsing, localGitHub, desktopLogin, ghError, ghLogin]);
   const { pulls, watcher, pullsIndicator } = layer;
   return useMemo<GitHubWorkspace>(() => ({
     connected, reason, reviewConnected, reviewReason, account: accountValue, viewers, source, pulls, watcher, pullsIndicator, issues,

@@ -31,6 +31,16 @@ export interface ReviewsFocus { repo: string; repositoryId?: string | undefined;
 
 type RulesTarget = Omit<DeskRunKey, "number">;
 
+/**
+ * Why no pull request can be chosen while Reviews itself works: the GitHub group is absent (GitHub is not connected), so
+ * the empty list says why instead of "Start a review from a pull request", and offers the action that can fix it.
+ */
+export interface PullRequestsUnavailable {
+  text: string;
+  actionLabel: string;
+  onAction(): void;
+}
+
 interface Props {
   cwd: string;
   expectedViewer?: string | undefined;
@@ -51,6 +61,8 @@ interface Props {
   onResumeReview?: (key: DeskRunKey, review: ReviewSummary) => Promise<void>;
   onCheckReviewRouting?: ((sessionId: string) => Promise<void>) | undefined;
   onChoosePullRequest?: (() => void) | undefined;
+  /** Given while no pull request can be chosen: with no reviews it replaces "Choose a pull request" and the body text. */
+  pullRequestsUnavailable?: PullRequestsUnavailable | undefined;
   onOpenOriginSession?: ((sessionId: string) => Promise<void>) | undefined;
   onOpenReviewSession?: ((key: DeskRunKey, run: DeskRun) => Promise<void>) | undefined;
   onOpenFlow?: ((dir: string) => void) | undefined;
@@ -124,7 +136,7 @@ export function ReviewsView(props: Props) {
     selectRepo={selectRepo} focusRepo={setRepo} pending={pending} settlePending={settlePending} />;
 }
 
-function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onVerifiedList, reloadSignal, rulesTarget: boardRules, flows, reviewModels, sessionMarks, onResumeReview, onCheckReviewRouting, onChoosePullRequest, onOpenOriginSession, onOpenReviewSession, onOpenFlow, onFixFindings,
+function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onVerifiedList, reloadSignal, rulesTarget: boardRules, flows, reviewModels, sessionMarks, onResumeReview, onCheckReviewRouting, onChoosePullRequest, pullRequestsUnavailable, onOpenOriginSession, onOpenReviewSession, onOpenFlow, onFixFindings,
   load = fetchReviews, runCommand, publishCommand, rulesCommand = reviewRules, repo, selectRepo, focusRepo, pending, settlePending }: Props & RepositoryProps) {
   const [read, setRead] = useState<ReadState>({ snapshot: null, error: "", loading: true, request: 0 });
   const [attempt, setAttempt] = useState(0);
@@ -392,9 +404,12 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
         : <EmptyState icon={narrowed ? "search" : "checklist"}
           title={narrowed ? "No matching reviews" : snapshot.reviews.length ? "No open reviews" : "No Keryx reviews yet"}
           actions={narrowed ? <Button onClick={resetFilters}>Reset search and filters</Button>
-            : !snapshot.reviews.length ? onChoosePullRequest && <Button onClick={onChoosePullRequest}>Choose a pull request</Button>
+            : !snapshot.reviews.length ? pullRequestsUnavailable
+              ? <Button onClick={pullRequestsUnavailable.onAction}>{pullRequestsUnavailable.actionLabel}</Button>
+              : onChoosePullRequest && <Button onClick={onChoosePullRequest}>Choose a pull request</Button>
               : closedCount && !showClosed ? <Button onClick={() => setIncludeClosed(true)}>Show closed</Button> : undefined}>
-          {narrowed ? "Try another title, number, or filter." : snapshot.reviews.length ? undefined : "Start a review from a pull request; its rounds appear here."}
+          {narrowed ? "Try another title, number, or filter." : snapshot.reviews.length ? undefined
+            : pullRequestsUnavailable?.text ?? "Start a review from a pull request; its rounds appear here."}
         </EmptyState>)}
     </section>
     {active && review && target && <ReviewPanel key={review.id} cwd={cwd} target={target} review={review} reviewIntent={selected?.intent} onIntentConsumed={consumeIntent}

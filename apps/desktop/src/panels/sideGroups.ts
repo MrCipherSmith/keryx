@@ -45,6 +45,7 @@ export interface ShownSide {
   group: SideGroup | null;
   session: SideSub["session"];
   code: SideSub["code"];
+  github: SideSub["github"];
 }
 
 /**
@@ -62,6 +63,7 @@ export function shownSide(
     group: prefs.sidePanel,
     session: offered.includes(session) ? session : offered[0]!,
     code: sideSubFor("code", prefs.sidePanelSub) as SideSub["code"],
+    github: sideSubFor("github", prefs.sidePanelSub) as SideSub["github"],
   };
 }
 

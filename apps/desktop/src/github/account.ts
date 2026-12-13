@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errMessage } from "../lib/format";
 import {
-  browseGitHubLogin, readSshGitHubPreference, saveSshGitHubPreference, sshGitHubLogin,
+  browseGitHubLogin, browseGitHubRepository, readSshGitHubPreference, saveSshGitHubPreference, sshGitHubLogin,
   type AccountList, type discoverSshGitHubRepositories, type getProjectGitHubAccount, type listGitHubAccounts, type listSshGitHubAccounts,
   type LocalGitHubRead, type ProjectGitHubAccount, type readGitHubAccounts, type SshGitHubAccounts, type SshGitHubPreference,
 } from "../platform/githubAccounts";
@@ -50,7 +50,7 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
   const [sshRepositoryError, setSshRepositoryError] = useState("");
   const localBrowsing = !!host && sshPreference.source === "local";
   const desktopLogin = browseGitHubLogin(desktopAccounts?.accounts ?? null, sshPreference.login);
-  const browseRepository = sshPreference.repository ?? sshRepositories?.[0];
+  const browseRepository = browseGitHubRepository(sshPreference, sshRepositories);
   const localGitHub = useMemo<LocalGitHubRead | undefined>(() => localBrowsing && desktopLogin && browseRepository
     ? { login: desktopLogin, repository: browseRepository } : undefined, [localBrowsing, desktopLogin, browseRepository]);
   const boardViewer = localBrowsing ? desktopLogin : reviewViewer;
@@ -61,6 +61,9 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
   // D7: a local project with no binding decision reads with `gh`'s active account, so the layer asks whether there is one.
   // The answer never delays the project account. A failed read keeps the answer held and reports in `ghError`.
   const [ghActive, setGhActive] = useState<boolean | null>(null);
+  // The active account's login from the same read: the panel's Issues and the item modal read with it where there is no
+  // binding (`boardViewer` is unset), as the Issues screen read with gh's active account before the GitHub group.
+  const [ghLogin, setGhLogin] = useState<string | null>(null);
   const [ghError, setGhError] = useState("");
   const ghRevision = useRef(0);
   const ghHeld = useRef(false);
@@ -73,7 +76,9 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
       if (revision !== ghRevision.current) return;
       ghReading.current = false;
       ghHeld.current = true;
-      setGhActive(list.accounts.some(account => account.active));
+      const active = list.accounts.find(account => account.active);
+      setGhActive(!!active);
+      setGhLogin(active?.login ?? null);
       setGhError("");
     }, (failure: unknown) => {
       if (revision !== ghRevision.current) return;
@@ -87,7 +92,15 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
     const needed = !host && account.eligible && !account.configured;
     const entered = needed && !ghNeeded.current;
     ghNeeded.current = needed;
-    if (needed && (read === "explicit" || entered || (!ghHeld.current && !ghReading.current))) readGhActive();
+    if (!needed) {
+      // D7 no longer applies (the project was bound, or has no repository): its last failure says nothing about the
+      // account now, and a read still in flight must not report one. Entering D7 again reads anew (`entered`).
+      ghRevision.current += 1;
+      ghReading.current = false;
+      setGhError("");
+      return;
+    }
+    if (read === "explicit" || entered || (!ghHeld.current && !ghReading.current)) readGhActive();
   }, [host, readGhActive]);
 
   const refreshGitHubAccount = useCallback(async (read: AccountRead) => {
@@ -108,13 +121,15 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
       if (revision !== accountRevision.current) return;
       setGitHubAccount(account);
       setGitHubAccountError("");
-      setSshAccountList(list);
+      // §7.2: a failed re-read keeps the last good host list and reports only the error, so a connected group stays
+      // (the window reads again on every focus). A host list that answers is taken as it is, unusable account included.
+      if (list) setSshAccountList(list);
       setSshAccountError(accountListError);
       considerGh(account, read);
     } catch (failure) {
+      // The binding and the host list read before stay, as they do for a local project; only the error is new.
       if (revision !== accountRevision.current) return;
       setGitHubAccountError(errMessage(failure));
-      if (host) setSshAccountList(null);
     }
   }, [cwd, host, identity, deps, considerGh]);
   const localGitHubRevision = useRef(0);
@@ -125,13 +140,14 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
       registration.current = null;
       throw failure;
     });
+    // A failed read keeps the last good accounts and repositories (§7.2: a re-read failure does not disconnect) and
+    // reports only the error; before any good read they stay null.
     void deps.listGitHubAccounts().then(result => {
       if (localGitHubRevision.current !== revision) return;
       setDesktopAccounts(result);
       setDesktopAccountError("");
     }, error => {
       if (localGitHubRevision.current !== revision) return;
-      setDesktopAccounts(null);
       setDesktopAccountError(errMessage(error));
     });
     void register.then(() => deps.discoverSshGitHubRepositories(identity)).then(result => {
@@ -140,7 +156,6 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
       setSshRepositoryError("");
     }, error => {
       if (localGitHubRevision.current !== revision) return;
-      setSshRepositories(null);
       setSshRepositoryError(errMessage(error));
     });
   }, [host, identity, deps]);
@@ -213,6 +228,6 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
 
   return {
     state, source, project: githubAccount, error: githubAccountError, ssh: sshGitHub, browsing, reload, applySaved,
-    reviewViewer, boardViewer, localBrowsing, localGitHub, desktopLogin, ghActive: ghActive === true, ghError,
+    reviewViewer, boardViewer, localBrowsing, localGitHub, desktopLogin, ghActive: ghActive === true, ghLogin, ghError,
   };
 }
