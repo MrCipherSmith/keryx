@@ -2,7 +2,17 @@ import { VoiceIntegration } from "./VoiceIntegration";
 import { Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { desktopVersion, hostKind, pickFile, settingsGet, settingsSet, type BrowserEngineSetting, type KeryxSource, type Settings } from "../platform/commands";
+import {
+  desktopVersion,
+  hostKind,
+  pickFile,
+  settingsGet,
+  settingsSet,
+  type BrowserEngineSetting,
+  type BrowserProfileSetting,
+  type KeryxSource,
+  type Settings,
+} from "../platform/commands";
 import { setPrefs, useAppearanceMode, usePrefs, MOD, PALETTES, type PaletteId, type Prefs } from "../lib/prefs";
 import { errMessage } from "../lib/format";
 import { RETENTION_CHOICES, retentionDays, setRetentionDays } from "../lib/retention";
@@ -139,6 +149,18 @@ export function SettingsView({ onBack, agentVersion, integrations, projects, rou
       setSettings((cur) => (cur ? { ...cur, browserEngine: stored.browserEngine } : stored));
       setError(null);
       toast({ level: "ok", title: "Browser engine saved", body: "It applies to projects opened from now on." });
+    } catch (e) {
+      setError(errMessage(e));
+    }
+  };
+
+  // Saved at once, like the engine.
+  const setBrowserProfile = async (browserProfile: BrowserProfileSetting) => {
+    try {
+      const stored = await settingsSet({ ...(await settingsGet()), browserProfile });
+      setSettings((cur) => (cur ? { ...cur, browserProfile: stored.browserProfile } : stored));
+      setError(null);
+      toast({ level: "ok", title: "Browser sign-ins saved", body: "It applies to browsers started from now on." });
     } catch (e) {
       setError(errMessage(e));
     }
@@ -418,8 +440,9 @@ export function SettingsView({ onBack, agentVersion, integrations, projects, rou
                 <div className="settings-row-text">
                   <div className="settings-row-title">Engine</div>
                   <div className="settings-row-help">
-                    Chromium runs your installed Google Chrome with a separate profile for each project, so the agent clicks and types for real and
-                    reads the network; WebKit is the built-in fallback. Auto picks Chromium when Chrome is installed. Applies to projects opened after the change.
+                    Chromium runs your installed Google Chrome with a profile of its own (not your Chrome profile), so the agent clicks and types for
+                    real and reads the network; WebKit is the built-in fallback. Auto picks Chromium when Chrome is installed. Applies to projects opened
+                    after the change.
                   </div>
                 </div>
                 <Segmented<BrowserEngineSetting>
@@ -430,6 +453,24 @@ export function SettingsView({ onBack, agentVersion, integrations, projects, rou
                     { id: "auto", label: "Auto" },
                     { id: "chromium", label: "Chromium" },
                     { id: "webkit", label: "WebKit" },
+                  ]}
+                />
+              </div>
+              <div className="settings-row">
+                <div className="settings-row-text">
+                  <div className="settings-row-title">Sign-ins</div>
+                  <div className="settings-row-help">
+                    Shared: every local project uses one browser storage, so you sign in once. Per project: each project keeps its own cookies and
+                    sign-ins. An SSH project always keeps its own. Applies to browsers started after the change.
+                  </div>
+                </div>
+                <Segmented<BrowserProfileSetting>
+                  label="Browser sign-ins"
+                  value={settings?.browserProfile ?? "shared"}
+                  onChange={(v) => void setBrowserProfile(v)}
+                  options={[
+                    { id: "shared", label: "Shared" },
+                    { id: "project", label: "Per project" },
                   ]}
                 />
               </div>

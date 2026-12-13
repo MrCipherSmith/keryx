@@ -37,12 +37,18 @@ mock.module("../platform/panels", () => ({
   browserFrames: async () => {},
   browserFrame: async () => new ArrayBuffer(0),
   browserInput: async () => {},
+  browserDialogAnswer: async () => {},
+  browserSelectPick: async () => {},
+  browserShowDownload: async () => {},
+  browserPickerSet: async () => {},
   browserPick: async () => null,
   browserPickCancel: async () => {},
   isPicked: (r: unknown) => typeof r === "object" && r !== null,
   cookieProfiles: async () => [],
   cookieScan: async () => [],
   cookieImport: async () => ({ imported: 0, skipped: 0 }),
+  cookieHint: async () => null,
+  browserEngineRetry: async () => "webkit",
   panelMcpServers: async () => [],
 }));
 mock.module("./TermView", () => ({

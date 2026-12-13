@@ -42,7 +42,10 @@ pub fn find_chrome(home: Option<&Path>, extra: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// The command line for a project's browser.
-pub fn args(profile: &Path, headless: bool) -> Vec<String> {
+///
+/// Sites see an ordinary Chrome: `user_agent` replaces the headless one (`HeadlessChrome/…`, which
+/// sign-in pages and bot checks refuse), and `navigator.webdriver` stays false.
+pub fn args(profile: &Path, headless: bool, user_agent: Option<&str>) -> Vec<String> {
     let mut a = vec![
         format!("--user-data-dir={}", profile.display()),
         "--remote-debugging-pipe".into(),
@@ -52,12 +55,39 @@ pub fn args(profile: &Path, headless: bool) -> Vec<String> {
         "--disable-sync".into(),
         "--disable-component-update".into(),
         "--window-size=1280,800".into(),
+        "--disable-blink-features=AutomationControlled".into(),
     ];
+    if let Some(ua) = user_agent {
+        a.push(format!("--user-agent={ua}"));
+    }
     if headless {
         a.push("--headless=new".into());
     }
     a.push("about:blank".into());
     a
+}
+
+/// The `CFBundleShortVersionString` of an app's `Info.plist` (XML), e.g. `159.0.8154.59`.
+pub fn plist_version(plist: &str) -> Option<String> {
+    let after = plist.split("<key>CFBundleShortVersionString</key>").nth(1)?;
+    let value = after.trim_start().strip_prefix("<string>")?;
+    let version = value.split("</string>").next()?.trim();
+    (!version.is_empty()).then(|| version.to_string())
+}
+
+/// The user agent Chrome `version` sends when it is not headless (reduced form: major version only).
+pub fn desktop_user_agent(version: &str) -> Option<String> {
+    let major: u32 = version.split('.').next()?.trim().parse().ok()?;
+    Some(format!(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
+    ))
+}
+
+/// The ordinary user agent of the Chrome at `binary` (`…/X.app/Contents/MacOS/X`), read from its
+/// app bundle; `None` when the version cannot be read (the browser then keeps its own).
+pub fn user_agent_of(binary: &Path) -> Option<String> {
+    let plist = binary.parent()?.parent()?.join("Info.plist");
+    desktop_user_agent(&plist_version(&std::fs::read_to_string(plist).ok()?)?)
 }
 
 /// The pid in a profile's `SingletonLock` link target (`<host>-<pid>`).
@@ -193,7 +223,8 @@ impl Chromium {
         let (to_browser, from_browser) = debug_pipes()?;
         let (child_in, child_out) = (to_browser[0], from_browser[1]);
         let mut cmd = Command::new(binary);
-        cmd.args(args(profile, headless)).args(extra).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let user_agent = user_agent_of(binary);
+        cmd.args(args(profile, headless, user_agent.as_deref())).args(extra).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         // Its own process group, so stopping it stops the helper processes too.
         cmd.process_group(0);
         // SAFETY: only async-signal-safe calls (fcntl, dup2, close) between fork and exec.
@@ -313,13 +344,45 @@ mod tests {
 
     #[test]
     fn the_browser_gets_a_private_profile_a_pipe_and_the_real_keychain() {
-        let a = args(Path::new("/p"), true);
+        let a = args(Path::new("/p"), true, None);
         assert!(a.contains(&"--user-data-dir=/p".to_string()));
         assert!(a.contains(&"--remote-debugging-pipe".to_string()));
         assert!(!a.iter().any(|x| x.starts_with("--remote-debugging-port") || x.starts_with("--remote-debugging-address")));
         assert!(!a.iter().any(|x| x == "--use-mock-keychain" || x.starts_with("--password-store")));
         assert!(a.contains(&"--headless=new".to_string()));
-        assert!(!args(Path::new("/p"), false).contains(&"--headless=new".to_string()));
+        assert!(!args(Path::new("/p"), false, None).contains(&"--headless=new".to_string()));
+    }
+
+    #[test]
+    fn sites_see_an_ordinary_chrome() {
+        let ua = desktop_user_agent("159.0.8154.59").unwrap();
+        assert_eq!(ua, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36");
+        let a = args(Path::new("/p"), true, Some(ua.as_str()));
+        assert!(a.contains(&format!("--user-agent={ua}")));
+        assert!(!a.iter().any(|x| x.contains("HeadlessChrome")));
+        assert!(a.contains(&"--disable-blink-features=AutomationControlled".to_string()));
+        // Without a known version the browser keeps its own agent, but still hides the automation flag.
+        let plain = args(Path::new("/p"), true, None);
+        assert!(!plain.iter().any(|x| x.starts_with("--user-agent")));
+        assert!(plain.contains(&"--disable-blink-features=AutomationControlled".to_string()));
+        assert_eq!(desktop_user_agent("x.1"), None);
+        assert_eq!(desktop_user_agent(""), None);
+    }
+
+    #[test]
+    fn the_version_comes_from_the_app_bundle() {
+        let plist = "<dict>\n\t<key>CFBundleName</key>\n\t<string>Chrome</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>159.0.8154.59</string>\n</dict>";
+        assert_eq!(plist_version(plist).as_deref(), Some("159.0.8154.59"));
+        assert_eq!(plist_version("<dict><key>CFBundleName</key><string>x</string></dict>"), None);
+        assert_eq!(plist_version("<key>CFBundleShortVersionString</key><string></string>"), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let macos = dir.path().join("Google Chrome.app/Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        std::fs::write(macos.parent().unwrap().join("Info.plist"), plist).unwrap();
+        let ua = user_agent_of(&macos.join("Google Chrome")).unwrap();
+        assert!(ua.contains("Chrome/159.0.0.0"));
+        assert_eq!(user_agent_of(&dir.path().join("missing/Contents/MacOS/x")), None);
     }
 
     #[test]

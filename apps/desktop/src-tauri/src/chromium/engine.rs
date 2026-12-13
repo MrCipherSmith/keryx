@@ -1,6 +1,12 @@
-//! The Chromium engine behind the browser panel: one Chrome per project view
-//! (keyed by the view's label, like the WebKit tabs in `browser`), its tabs as
-//! CDP page targets, and what the panel needs to show and drive them.
+//! The Chromium engine behind the browser panel: its tabs as CDP page targets,
+//! kept per project view (keyed by the view's label, like the WebKit tabs in
+//! `browser`), and what the panel needs to show and drive them.
+//!
+//! - One Chrome runs per browser profile and serves every project view on it
+//!   (`Proc`): all local projects share one unless `browserProfile` is
+//!   `project`, and an SSH project's view always has its own. It stops when the
+//!   last of its views closes. Each tab opens in its own headless window, so
+//!   the tabs two views show at once both draw.
 //!
 //! - Tab changes (URL, title, loading, popups, closes) go to the view as the same
 //!   `panel://browser` events the WebKit engine sends, so the panel's chrome
@@ -24,9 +30,9 @@ use crate::browser::{self, BrowserEvent, BrowserTabInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
 
@@ -126,6 +132,25 @@ pub enum InputEvent {
     Text {
         text: String,
     },
+    /// The user's Cmd+C (or Cmd+X with `cut`): the selection goes to the Mac's clipboard, then the
+    /// page gets the chord, so its own copy and cut handling still runs.
+    Copy {
+        #[serde(default)]
+        cut: bool,
+    },
+}
+
+impl InputEvent {
+    /// Whether the user meant to act on the page (a press, a key, typed or copied text), as opposed to
+    /// moving the pointer or scrolling. What the page opens right after such input is the user's.
+    pub fn is_intent(&self) -> bool {
+        match self {
+            InputEvent::Mouse { ty, .. } => ty == "mousePressed",
+            InputEvent::Key { ty, .. } => ty == "keyDown",
+            InputEvent::Text { .. } | InputEvent::Copy { .. } => true,
+            InputEvent::Wheel { .. } => false,
+        }
+    }
 }
 
 const META: i64 = 4;
@@ -133,10 +158,21 @@ const ALT: i64 = 1;
 const SHIFT: i64 = 8;
 
 /// The editing command a macOS chord stands for (Cmd and Opt chords; Shift extends the selection).
-pub fn editing_command(key: &str, mods: i64) -> Option<&'static str> {
+/// A letter chord goes by the typed letter, as macOS does, so Cmd+Z undoes on a German layout too;
+/// on a layout without Latin letters it goes by the key's place (`code`), so Cmd+A selects all with
+/// a Russian layout, which reports the key `ф` for it.
+pub fn editing_command(key: &str, code: &str, mods: i64) -> Option<&'static str> {
     let shift = mods & SHIFT != 0;
     if mods & META != 0 {
-        return Some(match (key.to_lowercase().as_str(), shift) {
+        let name = if key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic()) {
+            key.to_ascii_lowercase()
+        } else {
+            match code.strip_prefix("Key") {
+                Some(letter) => letter.to_lowercase(),
+                None => key.to_lowercase(),
+            }
+        };
+        return Some(match (name.as_str(), shift) {
             ("a", _) => "selectAll",
             ("c", _) => "copy",
             ("x", _) => "cut",
@@ -201,13 +237,26 @@ pub fn input_calls(ev: &InputEvent) -> Vec<(&'static str, Value)> {
             }
             // Headless Chrome does not turn macOS editing chords into editing commands by itself.
             if kind == "rawKeyDown" {
-                if let Some(c) = editing_command(key, mods) {
+                if let Some(c) = editing_command(key, code, mods) {
                     p["commands"] = json!([c]);
                 }
             }
             vec![("Input.dispatchKeyEvent", p)]
         }
         InputEvent::Text { text } => vec![("Input.insertText", json!({ "text": text }))],
+        InputEvent::Copy { cut } => {
+            let (key, code, vk, command) = if *cut { ("x", "KeyX", 88, "cut") } else { ("c", "KeyC", 67, "copy") };
+            vec![
+                (
+                    "Input.dispatchKeyEvent",
+                    json!({ "type": "rawKeyDown", "key": key, "code": code, "modifiers": META, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk, "commands": [command] }),
+                ),
+                (
+                    "Input.dispatchKeyEvent",
+                    json!({ "type": "keyUp", "key": key, "code": code, "modifiers": META, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk }),
+                ),
+            ]
+        }
     }
 }
 
@@ -219,6 +268,8 @@ struct Tab {
     loading: bool,
     /// For a popup: the address of the page that opened it, which its empty first page belongs to.
     opener_url: Option<String>,
+    /// For a popup: the tab that opened it (the user's action there counts for it too).
+    opener_tab: Option<u64>,
 }
 
 #[derive(Default)]
@@ -233,6 +284,19 @@ struct ViewState {
     casting: Option<String>,
     latest: Option<Latest>,
     frame_seq: u64,
+    /// When the user last acted on the page from the panel (`InputEvent::is_intent`).
+    last_input: Option<(u64, Instant)>,
+    /// Dialogs shown to the user: tab → the dialog's number (a timeout answers only its own).
+    dialogs: HashMap<u64, u64>,
+    dialog_seq: u64,
+    /// Tab → the context of the panel script whose select menu is open (`pick_option`).
+    menus: HashMap<u64, i64>,
+    /// Tab → the context of the panel script whose date, time or color picker is open (`set_picked`).
+    pickers: HashMap<u64, i64>,
+    /// Downloads the user started, by guid: their tab and file name.
+    downloads: HashMap<String, (u64, String)>,
+    /// Files those downloads saved, the only ones `show_download` reveals.
+    saved: Vec<PathBuf>,
 }
 
 impl ViewState {
@@ -251,10 +315,30 @@ impl ViewState {
     }
 }
 
+/// A running Chrome and the project views whose tabs run in it (see the module notes).
+struct Proc {
+    cdp: Arc<super::cdp::Cdp>,
+    process: Mutex<Option<Chromium>>,
+    /// Where this browser writes every download, under guid names, in its private profile: only the
+    /// user's own move on to the Downloads folder (`deliver_download`).
+    staging: PathBuf,
+}
+
+/// Which running browser a project view uses: the one of its storage (`browser_storage_key`),
+/// except that an SSH project's view gets its own, because its pages' requests are routed through
+/// that view's forwards.
+pub fn proc_key(storage: &Path, remote_view: Option<&str>) -> String {
+    match remote_view {
+        Some(label) => format!("view:{label}"),
+        None => format!("profile:{}", storage.display()),
+    }
+}
+
 pub struct View {
     label: String,
     browser: Browser,
-    process: Mutex<Option<Chromium>>,
+    /// The Chrome this view's tabs run in, shared with the other views on the same profile.
+    chrome: Arc<Proc>,
     state: Mutex<ViewState>,
     /// Tab → the isolated world a picker runs in, for cancelling it.
     pickers: Mutex<HashMap<u64, i64>>,
@@ -268,7 +352,9 @@ pub struct View {
 pub struct Engines {
     kinds: Mutex<HashMap<String, Kind>>,
     views: Mutex<HashMap<String, Arc<View>>>,
-    /// Serialises the launch of a view's browser.
+    /// Running browsers by `proc_key`.
+    procs: Mutex<HashMap<String, Arc<Proc>>>,
+    /// Serialises starting a browser and letting one go, so a view never joins one that is stopping.
     launching: Mutex<()>,
     /// Browsers being stopped, joined when the app quits so the SIGKILL fallback still runs.
     stopping: Mutex<Vec<std::thread::JoinHandle<()>>>,
@@ -310,6 +396,24 @@ fn existing(app: &AppHandle, label: &str) -> Option<Arc<View>> {
     (!v.browser.cdp.is_closed()).then_some(v)
 }
 
+/// Let `chrome` go once no project view uses it: it is forgotten and its process stopped. The stop
+/// happens before any other browser may start, because a new one on the same profile would find the
+/// profile still held and exit at once. `false` while another view still runs its tabs there.
+fn release(engines: &Engines, chrome: &Arc<Proc>) -> bool {
+    let _launch = engines.launching.lock().unwrap();
+    if engines.views.lock().unwrap().values().any(|v| Arc::ptr_eq(&v.chrome, chrome)) {
+        return false;
+    }
+    engines.procs.lock().unwrap().retain(|_, p| !Arc::ptr_eq(p, chrome));
+    let process = chrome.process.lock().unwrap().take();
+    if let Some(mut p) = process {
+        p.stop();
+    }
+    // Downloads nobody took (the agent's, a page's own) go with the browser.
+    let _ = std::fs::remove_dir_all(&chrome.staging);
+    true
+}
+
 /// Forget a view whose browser died: its tabs close in the panel and the process is reaped.
 fn drop_dead(app: &AppHandle, v: &Arc<View>) {
     let engines = app.state::<Engines>();
@@ -325,9 +429,8 @@ fn drop_dead(app: &AppHandle, v: &Arc<View>) {
     for id in ids {
         browser::emit_event(app, &v.label, BrowserEvent::Closed { id });
     }
-    if let Some(mut p) = v.process.lock().unwrap().take() {
-        engines.stopping.lock().unwrap().push(std::thread::spawn(move || p.stop()));
-    }
+    // On this thread: a `view` call that follows starts the next browser only once this one is gone.
+    release(&engines, &v.chrome);
 }
 
 /// The view's browser, started on first use and started again when it died.
@@ -347,21 +450,28 @@ fn view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
     match launch_view(app, label) {
         Ok(v) => Ok(v),
         Err(e) => {
-            // No Chromium tab exists for this view: it falls back to WebKit for the rest of the run.
+            // No Chromium tab exists for this view: it falls back to WebKit until the user asks to
+            // try Chrome again (`browser_engine_retry`), and the panel says why.
             engines.kinds.lock().unwrap().insert(label.to_string(), Kind::Webkit);
-            browser::emit_event(app, label, BrowserEvent::Engine { engine: "webkit".into() });
-            Err(format!("Chrome could not start ({e}); this project's browser uses WebKit from now on"))
+            let reason = format!("Chrome could not start: {e}");
+            browser::emit_event(app, label, BrowserEvent::Engine { engine: "webkit".into(), reason: Some(reason.clone()) });
+            Err(format!("{reason}. This project's browser uses WebKit until you try Chrome again"))
         }
     }
 }
 
-fn launch_view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
-    let engines = app.state::<Engines>();
-    let root = browser::browser_storage_key(app, label).ok_or("This project has no folder registered for the browser")?;
+/// Decide the view's engine again on its next browser call (the user asks to try Chrome again
+/// after it could not start). Only a view without Chromium tabs has anything to decide.
+pub fn forget_kind(app: &AppHandle, label: &str) {
+    app.state::<Engines>().kinds.lock().unwrap().remove(label);
+}
+
+/// Start a Chrome on `storage`'s profile, ready for project views to open tabs in.
+fn start_proc(app: &AppHandle, storage: &Path, remote: bool) -> Result<Arc<Proc>, String> {
     let chrome = find_chrome(home().as_deref(), &app_chrome_dirs(app)).ok_or("No Chrome is installed")?;
     let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let (process, cdp) = Chromium::launch(&chrome, &profile_dir(&data, &root), true, LAUNCH_TIMEOUT)?;
-    let browser = Browser::new(cdp.clone());
+    let profile = profile_dir(&data, storage);
+    let (process, cdp) = Chromium::launch(&chrome, &profile, true, LAUNCH_TIMEOUT)?;
     // The startup tab is not one of ours.
     if let Ok(t) = cdp.call(None, "Target.getTargets", json!({})) {
         for info in t.get("targetInfos").and_then(|x| x.as_array()).into_iter().flatten() {
@@ -370,9 +480,8 @@ fn launch_view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
             }
         }
     }
-    let events = cdp.subscribe();
     cdp.call(None, "Target.setDiscoverTargets", json!({ "discover": true }))?;
-    if app.state::<crate::projects::ProjectWindows>().cwd_for(label).is_some_and(|cwd| cwd.starts_with("ssh:")) {
+    if remote {
         // Attach before navigation, including a popup's first request. The app's
         // existing driver session still owns each tab and its input / screencast.
         cdp.call(None, "Target.setAutoAttach", json!({
@@ -380,12 +489,46 @@ fn launch_view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
             "filter": [{"type":"page","exclude":false},{"exclude":true}]
         }))?;
     }
-    let _ = cdp.call(None, "Browser.setDownloadBehavior", json!({ "behavior": "deny" }));
+    // Every download is written under its guid into a folder of the private profile, and only one the
+    // user's own action started is moved on to the Downloads folder (`on_event`). Cancelling the rest
+    // would come too late for a small file, and a popup's download may come before the popup is a
+    // tab: anything not claimed simply never leaves this folder, which goes with the browser.
+    let staging = profile.join("keryx-downloads");
+    let _ = std::fs::remove_dir_all(&staging);
+    let created = std::fs::create_dir_all(&staging).is_ok();
+    // As the file system names it: the browser reports its files under the path it was given, and
+    // `on_event` checks them against this one.
+    let staging = std::fs::canonicalize(&staging).unwrap_or(staging);
+    let behavior = if created {
+        json!({ "behavior": "allowAndName", "downloadPath": &staging, "eventsEnabled": true })
+    } else {
+        json!({ "behavior": "deny" })
+    };
+    let _ = cdp.call(None, "Browser.setDownloadBehavior", behavior);
+    Ok(Arc::new(Proc { cdp, process: Mutex::new(Some(process)), staging }))
+}
+
+fn launch_view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
+    let engines = app.state::<Engines>();
+    let storage = browser::browser_storage_key(app, label).ok_or("This project has no folder registered for the browser")?;
+    let remote = browser::is_remote_view(app, label);
+    let key = proc_key(&storage, remote.then_some(label));
+    let running = engines.procs.lock().unwrap().get(&key).filter(|p| !p.cdp.is_closed()).cloned();
+    let chrome = match running {
+        Some(p) => p,
+        None => {
+            let p = start_proc(app, &storage, remote)?;
+            // A dead one under the same key is reaped when its last view lets it go.
+            engines.procs.lock().unwrap().insert(key, p.clone());
+            p
+        }
+    };
+    let events = chrome.cdp.subscribe();
     let (input_tx, input_rx) = std::sync::mpsc::channel::<(u64, InputEvent)>();
     let v = Arc::new(View {
         label: label.to_string(),
-        browser,
-        process: Mutex::new(Some(process)),
+        browser: Browser::new(chrome.cdp.clone()),
+        chrome,
         state: Mutex::default(),
         pickers: Mutex::default(),
         cast: Mutex::default(),
@@ -415,6 +558,14 @@ fn launch_view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
                 let Some(v) = weak.upgrade() else { return };
                 let page = v.state.lock().unwrap().tabs.iter().find(|t| t.id == id).map(|t| t.page.clone());
                 if let Some(page) = page {
+                    // Read before the chord reaches the page: a cut removes the selection.
+                    if matches!(ev, InputEvent::Copy { .. }) {
+                        if let Ok(text) = page.selection_text() {
+                            if !text.is_empty() {
+                                let _ = to_clipboard(&text);
+                            }
+                        }
+                    }
                     for (method, params) in input_calls(&ev) {
                         let _ = page.call(method, params);
                     }
@@ -482,12 +633,13 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
             let ours = !opener.is_empty() && v.state.lock().unwrap().tabs.iter().any(|t| t.page.target_id == opener);
             if ours && info.get("type").and_then(|t| t.as_str()) == Some("page") {
                 if let Some(target) = target_of(p) {
-                    let opener_page = v.state.lock().unwrap().tabs.iter().find(|t| t.page.target_id == opener).map(|t| t.page.clone());
-                    let opener_url = opener_page.map(|p| p.url());
+                    let opener_tab = v.state.lock().unwrap().tabs.iter().find(|t| t.page.target_id == opener).map(|t| (t.id, t.page.clone()));
+                    let opener_url = opener_tab.as_ref().map(|(_, page)| page.url());
+                    let opener_id = opener_tab.map(|(id, _)| id);
                     let (app, v) = (app.clone(), v.clone());
                     std::thread::spawn(move || {
                         if let Ok(page) = Page::attach(v.browser.cdp.clone(), target) {
-                            let _ = adopt(&app, &v, page, true, opener_url);
+                            let _ = adopt(&app, &v, page, true, opener_url, opener_id);
                         }
                     });
                 }
@@ -528,7 +680,7 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
         "Page.screencastFrame" => {
             let ack = p.get("sessionId").cloned().unwrap_or(Value::Null);
             let Some(session) = session else { return };
-            {
+            let ours = {
                 let mut s = v.state.lock().unwrap();
                 let tab = s.tabs.iter().find(|t| t.page.session == session).map(|t| t.id);
                 if let (true, Some(tab)) = (s.casting.as_deref() == Some(session), tab) {
@@ -542,12 +694,291 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
                         }
                     }
                 }
+                tab.is_some()
+            };
+            // Another view's tab in the same browser: that view acknowledges its own frames.
+            if !ours {
+                return;
             }
             // Acknowledged once handed to the panel: the browser sends the next frame only then.
             let _ = v.browser.cdp.call_within(Some(session), "Page.screencastFrameAck", json!({ "sessionId": ack }), Duration::from_secs(5));
         }
+        "Page.javascriptDialogOpening" => {
+            let Some((id, page)) = own_tab(v, session) else { return };
+            let kind = p.get("type").and_then(Value::as_str).unwrap_or("alert").to_string();
+            if kind == "beforeunload" || !user_recent(v, id, DIALOG_WINDOW) {
+                // Leaving a page is allowed; a dialog the agent's action opened is dismissed (the page
+                // logs it for the agent), as the page would without the panel.
+                let accept = super::page::dialog_accepts(p);
+                std::thread::spawn(move || {
+                    let _ = page.call_within("Page.handleJavaScriptDialog", json!({ "accept": accept }), Duration::from_secs(5));
+                });
+                return;
+            }
+            let seq = {
+                let mut s = v.state.lock().unwrap();
+                s.dialog_seq += 1;
+                let seq = s.dialog_seq;
+                s.dialogs.insert(id, seq);
+                seq
+            };
+            let text = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").chars().take(4000).collect::<String>();
+            browser::emit_event(app, &v.label, BrowserEvent::Dialog { id, dialog: kind, message: text("message"), default_prompt: text("defaultPrompt") });
+            // An unanswered dialog would hold the page (and every call to it) for good.
+            let (app, v) = (app.clone(), v.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(DIALOG_WAIT);
+                let still_open = {
+                    let mut s = v.state.lock().unwrap();
+                    let mine = s.dialogs.get(&id) == Some(&seq);
+                    if mine {
+                        s.dialogs.remove(&id);
+                    }
+                    mine
+                };
+                if still_open {
+                    let _ = page.call_within("Page.handleJavaScriptDialog", json!({ "accept": false }), Duration::from_secs(5));
+                    browser::emit_event(&app, &v.label, BrowserEvent::DialogClosed { id });
+                }
+            });
+        }
+        "Page.javascriptDialogClosed" => {
+            let Some((id, _)) = own_tab(v, session) else { return };
+            v.state.lock().unwrap().dialogs.remove(&id);
+            browser::emit_event(app, &v.label, BrowserEvent::DialogClosed { id });
+        }
+        "Page.fileChooserOpened" => {
+            let Some((id, page)) = own_tab(v, session) else { return };
+            // Only the user's own click picks files; a chooser the agent's click opened stays unanswered.
+            if !user_recent(v, id, MENU_WINDOW) {
+                return;
+            }
+            let Some(node) = p.get("backendNodeId").and_then(Value::as_i64) else { return };
+            let multiple = p.get("mode").and_then(Value::as_str) == Some("selectMultiple");
+            let (app, v) = (app.clone(), v.clone());
+            std::thread::spawn(move || {
+                let files = choose_files(&app, multiple);
+                // What the page does with the files (an alert, say) answers the user, however long
+                // they spent in the picker.
+                v.state.lock().unwrap().last_input = Some((id, Instant::now()));
+                if !files.is_empty() {
+                    let _ = page.call("DOM.setFileInputFiles", json!({ "files": files, "backendNodeId": node }));
+                }
+            });
+        }
+        "Runtime.bindingCalled" if p.get("name").and_then(Value::as_str) == Some(super::page::UI_BINDING) => {
+            let Some((id, _)) = own_tab(v, session) else { return };
+            let Some(message) = p.get("payload").and_then(Value::as_str).and_then(|t| serde_json::from_str::<Value>(t).ok()) else { return };
+            match message.get("kind").and_then(Value::as_str) {
+                Some("cursor") => {
+                    let cursor = cursor_keyword(message.get("cursor").and_then(Value::as_str).unwrap_or("")).to_string();
+                    browser::emit_event(app, &v.label, BrowserEvent::Cursor { id, cursor });
+                }
+                // A select the agent's click opened gets no menu: the agent does not read the panel.
+                Some("select") if user_recent(v, id, MENU_WINDOW) => {
+                    let Some(context) = p.get("executionContextId").and_then(Value::as_i64) else { return };
+                    let options: Vec<browser::SelectOption> =
+                        message.get("options").cloned().and_then(|o| serde_json::from_value(o).ok()).unwrap_or_default();
+                    let options = options.into_iter().take(MAX_OPTIONS).map(clean_option).collect();
+                    let selected = message.get("selected").and_then(Value::as_i64).unwrap_or(-1);
+                    v.state.lock().unwrap().menus.insert(id, context);
+                    browser::emit_event(app, &v.label, BrowserEvent::Select { id, options, selected });
+                }
+                Some("picker") if user_recent(v, id, MENU_WINDOW) => {
+                    let Some(context) = p.get("executionContextId").and_then(Value::as_i64) else { return };
+                    let text = |k: &str| message.get(k).and_then(Value::as_str).unwrap_or("").chars().take(64).collect::<String>();
+                    let Some(input) = picker_type(&text("type")) else { return };
+                    v.state.lock().unwrap().pickers.insert(id, context);
+                    browser::emit_event(
+                        app,
+                        &v.label,
+                        BrowserEvent::Picker { id, input: input.into(), value: text("value"), min: text("min"), max: text("max"), step: text("step") },
+                    );
+                }
+                Some("contextmenu") if user_recent(v, id, MENU_WINDOW) => {
+                    let link = context_link(message.get("link").and_then(Value::as_str));
+                    let flag = |k: &str| message.get(k).and_then(Value::as_bool).unwrap_or(false);
+                    browser::emit_event(app, &v.label, BrowserEvent::ContextMenu { id, link, selection: flag("selection"), editable: flag("editable") });
+                }
+                _ => {}
+            }
+        }
+        // Reported on the session of the tab, also for a download from a frame in it.
+        "Page.downloadWillBegin" => {
+            let Some((id, _)) = own_tab(v, session) else { return };
+            let Some(guid) = p.get("guid").and_then(Value::as_str).map(String::from) else { return };
+            if !user_recent(v, id, DIALOG_WINDOW) {
+                // Only the user's own action saves a file. A download the agent's action (or the page
+                // on its own) started is stopped where it still can be, and otherwise never leaves the
+                // staging folder, since no view claims it.
+                let cdp = v.browser.cdp.clone();
+                std::thread::spawn(move || {
+                    let _ = cdp.call(None, "Browser.cancelDownload", json!({ "guid": guid }));
+                });
+                return;
+            }
+            let file: String = p.get("suggestedFilename").and_then(Value::as_str).unwrap_or("download").chars().take(200).collect();
+            v.state.lock().unwrap().downloads.insert(guid, (id, file.clone()));
+            browser::emit_event(app, &v.label, BrowserEvent::Download { id, file, state: "started".into(), path: None });
+        }
+        // Browser-wide, with the saved file's path: each view answers only for its own downloads.
+        "Browser.downloadProgress" => {
+            let state = p.get("state").and_then(Value::as_str).unwrap_or("");
+            if state != "completed" && state != "canceled" {
+                return;
+            }
+            let Some(guid) = p.get("guid").and_then(Value::as_str) else { return };
+            let mine = v.state.lock().unwrap().downloads.remove(guid);
+            let Some((id, file)) = mine else { return };
+            // The staged file, which must be in this browser's staging folder.
+            let staged = p.get("filePath").and_then(Value::as_str).map(PathBuf::from).filter(|f| f.starts_with(&v.chrome.staging));
+            let saved = match (state, staged) {
+                ("completed", Some(staged)) => deliver_download(app, &staged, &file).ok(),
+                _ => None,
+            };
+            if let Some(path) = &saved {
+                let mut s = v.state.lock().unwrap();
+                s.saved.push(path.clone());
+                if s.saved.len() > MAX_SAVED {
+                    let extra = s.saved.len() - MAX_SAVED;
+                    s.saved = s.saved.split_off(extra);
+                }
+            }
+            // A download that could not be moved into Downloads is reported as stopped.
+            let state = if saved.is_some() { "completed" } else { "canceled" };
+            let path = saved.map(|p| p.to_string_lossy().into_owned());
+            browser::emit_event(app, &v.label, BrowserEvent::Download { id, file, state: state.to_string(), path });
+        }
         _ => {}
     }
+}
+
+/// How recent the user's own input must be for a dialog the page opens to be theirs to answer.
+const DIALOG_WINDOW: Duration = Duration::from_secs(10);
+/// How recent it must be for a select menu or a file chooser (they open on the click itself).
+const MENU_WINDOW: Duration = Duration::from_secs(3);
+/// How long a dialog shown to the user waits for an answer before it is dismissed.
+const DIALOG_WAIT: Duration = Duration::from_secs(120);
+const MAX_OPTIONS: usize = 500;
+/// How many downloaded files the panel can still show in the Finder.
+const MAX_SAVED: usize = 100;
+
+/// The input types the panel draws a picker for.
+pub fn picker_type(t: &str) -> Option<&'static str> {
+    ["date", "datetime-local", "month", "week", "time", "color"].into_iter().find(|k| *k == t)
+}
+
+/// A link the context menu may offer: an http(s) address of sane length, nothing else.
+pub fn context_link(raw: Option<&str>) -> Option<String> {
+    let link = raw?.trim();
+    let web = link.starts_with("http://") || link.starts_with("https://");
+    (web && link.len() <= 2000).then(|| link.to_string())
+}
+
+/// Whether the user acted from the panel within `within` on tab `tab`, or on the tab that opened it
+/// (a popup their click opened).
+fn user_recent(v: &View, tab: u64, within: Duration) -> bool {
+    let s = v.state.lock().unwrap();
+    let Some((acted_on, at)) = s.last_input else { return false };
+    at.elapsed() <= within && (acted_on == tab || s.tabs.iter().any(|t| t.id == tab && t.opener_tab == Some(acted_on)))
+}
+
+/// A file name for a download: the page's suggestion without any folder part, never hidden or empty.
+pub fn download_name(suggested: &str) -> String {
+    let base = suggested.rsplit(['/', '\\']).next().unwrap_or("").trim().trim_start_matches('.');
+    let name: String = base.chars().filter(|c| !c.is_control() && *c != ':').take(200).collect();
+    if name.trim().is_empty() {
+        "download".into()
+    } else {
+        name
+    }
+}
+
+/// `name` in `dir`, or `name (1)`, `name (2)`… before its extension when it is taken.
+pub fn unique_in(dir: &Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
+        _ => (name, String::new()),
+    };
+    (1..10_000).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).unwrap_or(first)
+}
+
+/// Move a staged download into the Downloads folder under the page's name for it.
+fn deliver_download(app: &AppHandle, staged: &Path, file: &str) -> Result<PathBuf, String> {
+    let dir = app.path().download_dir().map_err(|e| e.to_string())?;
+    let dest = unique_in(&dir, &download_name(file));
+    if std::fs::rename(staged, &dest).is_err() {
+        // Another volume: copy, then drop the staged file.
+        std::fs::copy(staged, &dest).map_err(|e| format!("Could not save the download: {e}"))?;
+        let _ = std::fs::remove_file(staged);
+    }
+    Ok(dest)
+}
+
+/// The view's tab whose CDP session is `session`.
+fn own_tab(v: &View, session: Option<&str>) -> Option<(u64, Arc<Page>)> {
+    let session = session?;
+    v.state.lock().unwrap().tabs.iter().find(|t| t.page.session == session).map(|t| (t.id, t.page.clone()))
+}
+
+/// The cursors the panel shows as the page asks; anything else (an image, an unknown value) is the
+/// default arrow.
+const CURSORS: &[&str] = &[
+    "default", "pointer", "text", "vertical-text", "move", "grab", "grabbing", "not-allowed", "no-drop", "wait", "progress", "help",
+    "crosshair", "cell", "copy", "alias", "context-menu", "all-scroll", "zoom-in", "zoom-out", "col-resize", "row-resize", "ew-resize",
+    "ns-resize", "nesw-resize", "nwse-resize", "n-resize", "s-resize", "e-resize", "w-resize", "ne-resize", "nw-resize", "se-resize",
+    "sw-resize", "none",
+];
+
+pub fn cursor_keyword(css: &str) -> &'static str {
+    let wanted = css.rsplit(',').next().unwrap_or("").trim().to_ascii_lowercase();
+    CURSORS.iter().copied().find(|c| *c == wanted).unwrap_or("default")
+}
+
+/// An option as the panel shows it: page text trimmed to a sane length.
+fn clean_option(o: browser::SelectOption) -> browser::SelectOption {
+    browser::SelectOption { label: o.label.chars().take(200).collect(), disabled: o.disabled, group: o.group.chars().take(100).collect() }
+}
+
+/// Put `text` on the Mac's clipboard (headless Chrome keeps a clipboard of its own).
+fn to_clipboard(text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let mut child = std::process::Command::new("/usr/bin/pbcopy")
+        // A GUI app may have no locale set, and pbcopy would then mangle non-ASCII text.
+        .env("LANG", "en_US.UTF-8")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Could not copy: {e}"))?;
+    // The pipe closes at the end of this match, so pbcopy sees the end of the text before the wait.
+    let wrote = match child.stdin.take() {
+        Some(mut stdin) => stdin.write_all(text.as_bytes()),
+        None => Ok(()),
+    };
+    let status = child.wait().map_err(|e| format!("Could not copy: {e}"))?;
+    wrote.map_err(|e| format!("Could not copy: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Could not copy: pbcopy failed".into())
+    }
+}
+
+/// The files the user picks for a page's file input in the system's open panel (none when they cancel).
+fn choose_files(app: &AppHandle, multiple: bool) -> Vec<String> {
+    use tauri_plugin_dialog::DialogExt;
+    let dialog = app.dialog().file().set_title("Choose files for the page");
+    let picked: Vec<String> = if multiple {
+        dialog.blocking_pick_files().unwrap_or_default().into_iter().map(|f| f.to_string()).collect()
+    } else {
+        dialog.blocking_pick_file().map(|f| f.to_string()).into_iter().collect()
+    };
+    picked.into_iter().filter(|f| !f.is_empty()).collect()
 }
 
 /// Size the page's viewport to the panel body.
@@ -595,16 +1026,28 @@ fn refresh_screencast_locked(v: &View) {
 }
 
 /// Add an attached page as the view's new active tab.
-fn adopt(app: &AppHandle, v: &Arc<View>, page: Arc<Page>, reveal: bool, opener_url: Option<String>) -> Result<BrowserTabInfo, String> {
+fn adopt(app: &AppHandle, v: &Arc<View>, page: Arc<Page>, reveal: bool, opener_url: Option<String>, opener_tab: Option<u64>) -> Result<BrowserTabInfo, String> {
     let id = browser::next_tab_id(app);
     let viewport = v.state.lock().unwrap().viewport;
     apply_viewport(&page, viewport);
     let (url, title) = page.url_and_title();
+    let ui_page = page.clone();
     {
+        // Under the views lock: a view that is closing meanwhile (`close_view`) either drains this
+        // tab with its others or is gone already, and then the tab is not left in a shared browser.
+        let engines = app.state::<Engines>();
+        let views = engines.views.lock().unwrap();
+        if !views.get(&v.label).is_some_and(|cur| Arc::ptr_eq(cur, v)) {
+            drop(views);
+            page.close();
+            return Err("This project's browser closed".into());
+        }
         let mut s = v.state.lock().unwrap();
-        s.tabs.push(Tab { id, page, url, title, loading: false, opener_url });
+        s.tabs.push(Tab { id, page, url, title, loading: false, opener_url, opener_tab });
         s.active = Some(id);
     }
+    // Once the tab is the view's, so its dialogs (no longer answered by the page) reach `on_event`.
+    let _ = ui_page.enable_panel_ui();
     refresh_screencast(v);
     emit_tab(app, v, id);
     if reveal {
@@ -619,11 +1062,16 @@ pub fn browser_cdp(app: &AppHandle, label: &str) -> Result<Arc<super::cdp::Cdp>,
     Ok(view(app, label)?.browser.cdp.clone())
 }
 
+/// The CDP connection of the view's browser if it runs (never starts one).
+pub fn running_cdp(app: &AppHandle, label: &str) -> Option<Arc<super::cdp::Cdp>> {
+    existing(app, label).map(|v| v.browser.cdp.clone())
+}
+
 /// Open a tab on `url` (already normalised and allowed).
 pub fn open_tab(app: &AppHandle, label: &str, url: &str) -> Result<BrowserTabInfo, String> {
     let v = view(app, label)?;
     let page = v.browser.open_page()?;
-    let info = adopt(app, &v, page.clone(), false, None)?;
+    let info = adopt(app, &v, page.clone(), false, None, None)?;
     if let Err(e) = page.navigate(url) {
         // No blank tab is left behind.
         page.close();
@@ -760,8 +1208,74 @@ pub fn frame(app: &AppHandle, label: &str, tab: u64) -> Arc<Vec<u8>> {
 /// Queue the user's input for tab `id`; one worker per view applies it in arrival order.
 pub fn input(app: &AppHandle, label: &str, id: u64, ev: InputEvent) -> Result<(), String> {
     let v = existing(app, label).ok_or("The browser is not running")?;
+    if ev.is_intent() {
+        v.state.lock().unwrap().last_input = Some((id, Instant::now()));
+    }
     let tx = v.input.lock().unwrap().clone().ok_or("The browser is closing")?;
     tx.send((id, ev)).map_err(|_| "The browser is closing".to_string())
+}
+
+/// The user's answer to the dialog on tab `id`.
+pub fn answer_dialog(app: &AppHandle, label: &str, id: u64, accept: bool, text: Option<String>) -> Result<(), String> {
+    let v = existing(app, label).ok_or("The browser is not running")?;
+    let (_, page) = page(app, label, Some(id))?;
+    let mut params = json!({ "accept": accept });
+    if let Some(t) = text {
+        params["promptText"] = json!(t);
+    }
+    // A dialog the page opens next (a confirm after a confirm) is still the user's to answer.
+    v.state.lock().unwrap().last_input = Some((id, Instant::now()));
+    page.call_within("Page.handleJavaScriptDialog", params, Duration::from_secs(5))?;
+    // Only an answered dialog loses its timeout: one the answer did not reach still closes in time.
+    v.state.lock().unwrap().dialogs.remove(&id);
+    Ok(())
+}
+
+/// Show a file this view's browser downloaded in the Finder.
+pub fn show_download(app: &AppHandle, label: &str, path: &str) -> Result<(), String> {
+    let v = existing(app, label).ok_or("The browser is not running")?;
+    let path = PathBuf::from(path);
+    if !v.state.lock().unwrap().saved.contains(&path) {
+        return Err("This is not a file the browser panel downloaded".into());
+    }
+    let status = std::process::Command::new("/usr/bin/open").arg("-R").arg(&path).status().map_err(|e| format!("Could not show the file: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Could not show the file (it may have been moved)".into())
+    }
+}
+
+/// Apply the value the user chose (`None`: no change) in tab `id`'s open date, time or color picker.
+pub fn set_picked(app: &AppHandle, label: &str, id: u64, value: Option<String>) -> Result<(), String> {
+    let v = existing(app, label).ok_or("The browser is not running")?;
+    let context = {
+        let mut s = v.state.lock().unwrap();
+        // What the page does on the change (an alert, say) answers the user.
+        s.last_input = Some((id, Instant::now()));
+        s.pickers.remove(&id).ok_or("No picker is open on this tab")?
+    };
+    let (_, page) = page(app, label, Some(id))?;
+    // As JSON: the value is the user's text, never script.
+    let arg = match value {
+        Some(text) => serde_json::to_string(&text.chars().take(64).collect::<String>()).map_err(|e| e.to_string())?,
+        None => "null".into(),
+    };
+    page.evaluate_in(context, &format!("globalThis.__kxUiSetValue ? globalThis.__kxUiSetValue({arg}) : false"), Duration::from_secs(5)).map(|_| ())
+}
+
+/// Apply the user's choice (`None`: no change) in tab `id`'s open select menu.
+pub fn pick_option(app: &AppHandle, label: &str, id: u64, index: Option<u32>) -> Result<(), String> {
+    let v = existing(app, label).ok_or("The browser is not running")?;
+    let context = {
+        let mut s = v.state.lock().unwrap();
+        // What the page does on the change (an alert, say) answers the user.
+        s.last_input = Some((id, Instant::now()));
+        s.menus.remove(&id).ok_or("No select menu is open on this tab")?
+    };
+    let (_, page) = page(app, label, Some(id))?;
+    let i = index.map_or(-1, i64::from);
+    page.evaluate_in(context, &format!("globalThis.__kxUiPick ? globalThis.__kxUiPick({i}) : false"), Duration::from_secs(5)).map(|_| ())
 }
 
 /// Wrap a script written as an async function body (`pick.js`) as an expression.
@@ -812,16 +1326,25 @@ pub fn pick_cancel(app: &AppHandle, label: &str, id: u64, cancel_body: &str) -> 
     Ok(())
 }
 
-/// Stop the view's browser (the project view is closing).
+/// The project view is closing: its tabs close, and its browser stops unless another project view
+/// still uses it.
 pub fn close_view(app: &AppHandle, label: &str) {
     let engines = app.state::<Engines>();
     engines.kinds.lock().unwrap().remove(label);
     let v = engines.views.lock().unwrap().remove(label);
     if let Some(v) = v {
         v.input.lock().unwrap().take();
-        if let Some(mut p) = v.process.lock().unwrap().take() {
-            engines.stopping.lock().unwrap().push(std::thread::spawn(move || p.stop()));
-        }
+        let pages: Vec<Arc<Page>> = v.state.lock().unwrap().tabs.drain(..).map(|t| t.page).collect();
+        let app = app.clone();
+        // Off the caller's thread: letting the browser go waits for any launch in progress and for the
+        // stop itself. While another project view keeps the browser, only this view's tabs close.
+        engines.stopping.lock().unwrap().push(std::thread::spawn(move || {
+            if !release(&app.state::<Engines>(), &v.chrome) {
+                for page in pages {
+                    page.close();
+                }
+            }
+        }));
     }
 }
 
@@ -835,6 +1358,13 @@ pub fn close_all(app: &AppHandle) {
     let threads: Vec<_> = app.state::<Engines>().stopping.lock().unwrap().drain(..).collect();
     for t in threads {
         let _ = t.join();
+    }
+    // A browser no view holds any more (a view that failed half-way through opening) stops too.
+    let left: Vec<Arc<Proc>> = app.state::<Engines>().procs.lock().unwrap().drain().map(|(_, p)| p).collect();
+    for p in left {
+        if let Some(mut c) = p.process.lock().unwrap().take() {
+            c.stop();
+        }
     }
 }
 
@@ -863,6 +1393,16 @@ mod tests {
     }
 
     #[test]
+    fn local_projects_on_one_profile_share_a_browser_and_ssh_views_get_their_own() {
+        let shared = Path::new(crate::browser::SHARED_STORAGE);
+        assert_eq!(proc_key(shared, None), proc_key(shared, None));
+        assert_ne!(proc_key(Path::new("/a"), None), proc_key(Path::new("/b"), None));
+        let remote = Path::new("ssh:host:/srv/app");
+        assert_ne!(proc_key(remote, Some("project-1")), proc_key(remote, Some("project-2")));
+        assert_ne!(proc_key(remote, Some("project-1")), proc_key(remote, None));
+    }
+
+    #[test]
     fn auto_uses_chromium_only_when_chrome_is_there() {
         assert_eq!(resolve(EngineSetting::Auto, true), Kind::Chromium);
         assert_eq!(resolve(EngineSetting::Auto, false), Kind::Webkit);
@@ -872,12 +1412,107 @@ mod tests {
 
     #[test]
     fn mac_editing_chords_become_editing_commands() {
-        assert_eq!(editing_command("c", META), Some("copy"));
-        assert_eq!(editing_command("x", META), Some("cut"));
-        assert_eq!(editing_command("ArrowLeft", META | SHIFT), Some("moveToBeginningOfLineAndModifySelection"));
-        assert_eq!(editing_command("ArrowRight", ALT), Some("moveWordRight"));
-        assert_eq!(editing_command("ArrowRight", 0), None);
-        assert_eq!(editing_command("q", META), None);
+        assert_eq!(editing_command("c", "KeyC", META), Some("copy"));
+        assert_eq!(editing_command("x", "KeyX", META), Some("cut"));
+        assert_eq!(editing_command("ArrowLeft", "ArrowLeft", META | SHIFT), Some("moveToBeginningOfLineAndModifySelection"));
+        assert_eq!(editing_command("ArrowRight", "ArrowRight", ALT), Some("moveWordRight"));
+        assert_eq!(editing_command("ArrowRight", "ArrowRight", 0), None);
+        assert_eq!(editing_command("q", "KeyQ", META), None);
+        // A Russian layout reports the key `ф` for the A key: the chord still selects all.
+        assert_eq!(editing_command("ф", "KeyA", META), Some("selectAll"));
+        assert_eq!(editing_command("я", "KeyZ", META | SHIFT), Some("redo"));
+        // Latin layouts go by the letter: German Z sits where QWERTY has Y, French A where it has Q.
+        assert_eq!(editing_command("z", "KeyY", META), Some("undo"));
+        assert_eq!(editing_command("y", "KeyZ", META), None);
+        assert_eq!(editing_command("a", "KeyQ", META), Some("selectAll"));
+    }
+
+    #[test]
+    fn a_copy_reads_the_selection_first_then_hands_the_page_its_chord() {
+        let copy: InputEvent = serde_json::from_value(json!({ "kind": "copy" })).unwrap();
+        assert_eq!(copy, InputEvent::Copy { cut: false });
+        let calls = input_calls(&copy);
+        assert_eq!(calls.len(), 2);
+        assert_eq!((calls[0].1["type"].as_str(), calls[0].1["commands"].clone()), (Some("rawKeyDown"), json!(["copy"])));
+        assert_eq!(calls[1].1["type"], "keyUp");
+        let cut: InputEvent = serde_json::from_value(json!({ "kind": "copy", "cut": true })).unwrap();
+        assert_eq!(input_calls(&cut)[0].1["commands"], json!(["cut"]));
+        assert_eq!(input_calls(&cut)[0].1["modifiers"], META);
+    }
+
+    #[test]
+    fn only_presses_keys_and_text_count_as_the_users_intent() {
+        let ev = |v: Value| serde_json::from_value::<InputEvent>(v).unwrap();
+        assert!(ev(json!({ "kind": "mouse", "type": "mousePressed", "x": 1.0, "y": 1.0 })).is_intent());
+        assert!(!ev(json!({ "kind": "mouse", "type": "mouseMoved", "x": 1.0, "y": 1.0 })).is_intent());
+        assert!(!ev(json!({ "kind": "mouse", "type": "mouseReleased", "x": 1.0, "y": 1.0 })).is_intent());
+        assert!(ev(json!({ "kind": "key", "type": "keyDown", "key": "a", "code": "KeyA" })).is_intent());
+        assert!(!ev(json!({ "kind": "key", "type": "keyUp", "key": "a", "code": "KeyA" })).is_intent());
+        assert!(!ev(json!({ "kind": "wheel", "x": 1.0, "y": 1.0, "dx": 0.0, "dy": 5.0 })).is_intent());
+        assert!(ev(json!({ "kind": "text", "text": "hi" })).is_intent());
+        assert!(ev(json!({ "kind": "copy" })).is_intent());
+    }
+
+    #[test]
+    fn a_download_gets_a_plain_free_name_in_the_folder() {
+        assert_eq!(download_name("report.pdf"), "report.pdf");
+        assert_eq!(download_name("../../.ssh/authorized_keys"), "authorized_keys");
+        assert_eq!(download_name("C:\\x\\evil.exe"), "evil.exe");
+        assert_eq!(download_name(".bashrc"), "bashrc");
+        assert_eq!(download_name("a:b\u{7}.txt"), "ab.txt");
+        assert_eq!(download_name(""), "download");
+        assert_eq!(download_name("..."), "download");
+
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(unique_in(dir.path(), "a.txt"), dir.path().join("a.txt"));
+        std::fs::write(dir.path().join("a.txt"), "x").unwrap();
+        assert_eq!(unique_in(dir.path(), "a.txt"), dir.path().join("a (1).txt"));
+        std::fs::write(dir.path().join("a (1).txt"), "x").unwrap();
+        assert_eq!(unique_in(dir.path(), "a.txt"), dir.path().join("a (2).txt"));
+        std::fs::write(dir.path().join("notes"), "x").unwrap();
+        assert_eq!(unique_in(dir.path(), "notes"), dir.path().join("notes (1)"));
+    }
+
+    #[test]
+    fn pickers_are_drawn_for_date_time_and_color_inputs_only() {
+        for t in ["date", "datetime-local", "month", "week", "time", "color"] {
+            assert_eq!(picker_type(t), Some(t));
+        }
+        for t in ["text", "file", "Date", "", "range"] {
+            assert_eq!(picker_type(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn the_context_menu_offers_web_links_only() {
+        assert_eq!(context_link(Some("https://github.com/a")).as_deref(), Some("https://github.com/a"));
+        assert_eq!(context_link(Some(" http://localhost:5173/x ")).as_deref(), Some("http://localhost:5173/x"));
+        assert_eq!(context_link(Some("javascript:alert(1)")), None);
+        assert_eq!(context_link(Some("file:///etc/passwd")), None);
+        assert_eq!(context_link(Some("")), None);
+        assert_eq!(context_link(None), None);
+        let long = format!("https://x/{}", "a".repeat(2100));
+        assert_eq!(context_link(Some(long.as_str())), None);
+    }
+
+    #[test]
+    fn the_panel_shows_known_cursors_only() {
+        assert_eq!(cursor_keyword("pointer"), "pointer");
+        assert_eq!(cursor_keyword(" Text "), "text");
+        assert_eq!(cursor_keyword("url(\"https://x/c.png\") 4 4, grab"), "grab");
+        assert_eq!(cursor_keyword("url(x.png)"), "default");
+        assert_eq!(cursor_keyword("-webkit-grab"), "default");
+        assert_eq!(cursor_keyword(""), "default");
+    }
+
+    #[test]
+    fn select_options_are_trimmed_to_what_a_menu_shows() {
+        let long = browser::SelectOption { label: "x".repeat(500), disabled: true, group: "g".repeat(300) };
+        let o = clean_option(long);
+        assert_eq!((o.label.chars().count(), o.group.chars().count(), o.disabled), (200, 100, true));
+        let parsed: Vec<browser::SelectOption> = serde_json::from_value(json!([{ "label": "One" }, { "label": "Two", "disabled": true, "group": "G" }])).unwrap();
+        assert_eq!(parsed[0], browser::SelectOption { label: "One".into(), disabled: false, group: String::new() });
+        assert!(parsed[1].disabled);
     }
 
     #[test]

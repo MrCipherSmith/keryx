@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { isAppShortcut, keyInput, keyText, modifiers, mouseInput, pagePoint, wheelInput } from "./chromeInput";
+import { chordLetter, isAppShortcut, keyInput, keyText, modifiers, mouseInput, pagePoint, wheelInput } from "./chromeInput";
 
 const none = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false };
 
@@ -51,4 +51,14 @@ test("the app keeps its own shortcuts; editing chords go to the page", () => {
   expect(isAppShortcut({ ...none, code: "KeyA", metaKey: true })).toBe(false);
   expect(isAppShortcut({ ...none, code: "KeyZ", metaKey: true })).toBe(false);
   expect(isAppShortcut({ ...none, code: "KeyA" })).toBe(false);
+});
+
+test("a Cmd chord's letter is the typed one on Latin layouts and the key's place otherwise", () => {
+  expect(chordLetter({ key: "c", code: "KeyC" })).toBe("c");
+  // German: the key marked Z is QWERTY's Y; French: the key marked A is QWERTY's Q.
+  expect(chordLetter({ key: "z", code: "KeyY" })).toBe("z");
+  expect(chordLetter({ key: "A", code: "KeyQ" })).toBe("a");
+  // Russian: the C key types с, and the chord is still Cmd+C.
+  expect(chordLetter({ key: "с", code: "KeyC" })).toBe("c");
+  expect(chordLetter({ key: "ArrowLeft", code: "ArrowLeft" })).toBe("");
 });

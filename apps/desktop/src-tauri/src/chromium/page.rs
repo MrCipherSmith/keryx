@@ -17,6 +17,22 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_LOG: usize = 500;
 
+/// The isolated world the panel's own page script runs in (`panel_ui.js`).
+pub const UI_WORLD: &str = "keryx-ui";
+/// The binding that script reports through; only contexts of `UI_WORLD` get it.
+pub const UI_BINDING: &str = "__kxUi";
+const PANEL_UI_JS: &str = include_str!("panel_ui.js");
+
+/// The text the user has selected on the page: in the focused text field (never a password field),
+/// otherwise in the document.
+const SELECTION_JS: &str = r#"(() => {
+  const a = document.activeElement;
+  if ((a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement) && typeof a.selectionStart === "number") {
+    return a.type === "password" ? "" : a.value.slice(a.selectionStart, a.selectionEnd);
+  }
+  return String(getSelection() || "");
+})()"#;
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct ConsoleEntry {
     pub level: String,
@@ -200,9 +216,11 @@ impl Browser {
         Browser { cdp }
     }
 
-    /// Open a new tab (on `about:blank`; navigate it afterwards).
+    /// Open a new tab (on `about:blank`; navigate it afterwards), in a window of its own: a headless
+    /// window draws only its front tab, so the tabs that project views sharing this browser show at
+    /// the same time must not share one.
     pub fn open_page(&self) -> Result<Arc<Page>, String> {
-        let target = self.cdp.call(None, "Target.createTarget", json!({ "url": "about:blank" }))?;
+        let target = self.cdp.call(None, "Target.createTarget", json!({ "url": "about:blank", "newWindow": true }))?;
         let target_id = target.get("targetId").and_then(|t| t.as_str()).ok_or("No target id")?.to_string();
         Page::attach(self.cdp.clone(), target_id)
     }
@@ -215,6 +233,9 @@ pub struct Page {
     logs: Arc<Mutex<Logs>>,
     refs: Mutex<HashMap<String, i64>>,
     closed: Arc<AtomicBool>,
+    /// Whether this page answers its JavaScript dialogs itself (the agent's pages); off once the panel
+    /// takes them (`enable_panel_ui`).
+    auto_dialogs: Arc<AtomicBool>,
 }
 
 impl Page {
@@ -231,9 +252,11 @@ impl Page {
             logs: Arc::default(),
             refs: Mutex::default(),
             closed: Arc::default(),
+            auto_dialogs: Arc::new(AtomicBool::new(true)),
         });
         let logs = page.logs.clone();
         let closed = page.closed.clone();
+        let auto_dialogs = page.auto_dialogs.clone();
         let dialog_cdp = cdp.clone();
         std::thread::Builder::new()
             .name("cdp-page-events".into())
@@ -242,7 +265,7 @@ impl Page {
                     match events.recv_timeout(Duration::from_millis(500)) {
                         Ok(ev) if ev.session.as_deref() == Some(session.as_str()) => {
                             record(&mut logs.lock().unwrap(), &ev);
-                            if ev.method == "Page.javascriptDialogOpening" {
+                            if ev.method == "Page.javascriptDialogOpening" && auto_dialogs.load(Ordering::SeqCst) {
                                 // A dialog blocks the page and every call to it: answer at once (and
                                 // log it for the agent). Leaving the page is allowed; others are dismissed.
                                 let accept = dialog_accepts(&ev.params);
@@ -271,6 +294,24 @@ impl Page {
 
     pub fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         self.cdp.call(Some(&self.session), method, params)
+    }
+
+    /// Hand the panel what a screencast cannot show: the page's select menus and cursor
+    /// (`panel_ui.js`), its file choosers, and its JavaScript dialogs, which this page then no
+    /// longer answers itself (the panel's engine does, see `engine::on_event`).
+    pub fn enable_panel_ui(&self) -> Result<(), String> {
+        self.auto_dialogs.store(false, Ordering::SeqCst);
+        self.call("Runtime.addBinding", json!({ "name": UI_BINDING, "executionContextName": UI_WORLD }))?;
+        self.call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": PANEL_UI_JS, "worldName": UI_WORLD, "runImmediately": true }))?;
+        self.call("Page.setInterceptFileChooserDialog", json!({ "enabled": true }))?;
+        Ok(())
+    }
+
+    /// The text the user has selected on the page (empty when none).
+    pub fn selection_text(&self) -> Result<String, String> {
+        let world = self.isolated_world("keryx-copy")?;
+        let value = self.evaluate_in(world, SELECTION_JS, Duration::from_secs(5))?;
+        Ok(value.as_str().unwrap_or("").to_string())
     }
 
     pub fn call_within(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {

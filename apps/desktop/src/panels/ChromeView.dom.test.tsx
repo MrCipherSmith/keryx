@@ -82,3 +82,88 @@ test("a native select-all consumed by WebKit reaches Chromium before paste", () 
     { kind: "text", text: "replacement" },
   ]);
 });
+
+test("Cmd+C and Cmd+X go to the host as one copy each, never as plain keys", () => {
+  sent.length = 0;
+  const keys = host.querySelector("textarea")!;
+  keys.dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "KeyC", metaKey: true, bubbles: true, cancelable: true }));
+  // The Edit menu may turn the same chord into a copy event too: it is the same copy.
+  keys.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
+  keys.dispatchEvent(new KeyboardEvent("keyup", { key: "c", code: "KeyC", metaKey: true, bubbles: true, cancelable: true }));
+  expect(sent.map((s) => s.e)).toEqual([{ kind: "copy", cut: false }]);
+});
+
+test("a cut that reaches the view only as a cut event is still sent", async () => {
+  await new Promise((r) => setTimeout(r, 320));
+  sent.length = 0;
+  host.querySelector("textarea")!.dispatchEvent(new Event("cut", { bubbles: true, cancelable: true }));
+  expect(sent.map((s) => s.e)).toEqual([{ kind: "copy", cut: true }]);
+});
+
+test("the next choosable option skips disabled ones and wraps", async () => {
+  const { nextEnabled } = await import("./ChromeView");
+  const o = (label: string, disabled = false) => ({ label, disabled, group: "" });
+  const options = [o("a"), o("b", true), o("c")];
+  expect(nextEnabled(options, 0, 1)).toBe(2);
+  expect(nextEnabled(options, 2, 1)).toBe(0);
+  expect(nextEnabled(options, 0, -1)).toBe(2);
+  expect(nextEnabled([o("x", true)], 0, 1)).toBe(0);
+});
+
+test("a page's select opens over the canvas: keys choose, a press beside it closes it unchanged", async () => {
+  const picks: Array<number | null> = [];
+  const menu = { options: [{ label: "alpha", disabled: false, group: "" }, { label: "beta", disabled: true, group: "" }, { label: "gamma", disabled: false, group: "" }], selected: 0 };
+  const render = (open: boolean) => root.render(createElement(ChromeView, { tab: 5, io, menu: open ? menu : null, onMenuPick: (i: number | null) => void picks.push(i) }));
+  await act(() => render(true));
+  const list = host.querySelector<HTMLElement>('[role="listbox"]')!;
+  expect([...list.querySelectorAll('[role="option"]')].map((x) => x.textContent)).toEqual(["alpha", "beta", "gamma"]);
+  expect(list.querySelector('[aria-selected="true"]')!.textContent).toBe("alpha");
+  // Down skips the disabled option; Enter chooses.
+  await act(async () => {
+    list.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  });
+  expect(list.querySelector('[aria-selected="true"]')!.textContent).toBe("gamma");
+  sent.length = 0;
+  await act(async () => {
+    list.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  expect(picks).toEqual([2]);
+  // The menu's keys never reach the page.
+  expect(sent).toEqual([]);
+
+  // A press on the page while the menu is open only closes it.
+  await act(() => render(true));
+  sent.length = 0;
+  host.querySelector("canvas")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 5, clientY: 5 }));
+  expect(picks).toEqual([2, null]);
+  expect(sent).toEqual([]);
+  await act(() => render(false));
+  expect(host.querySelector('[role="listbox"]')).toBeNull();
+});
+
+test("a date picker opens over the canvas with the page's value: Enter applies the new one, a press beside it closes it", async () => {
+  const done: Array<string | null> = [];
+  const picker = { input: "date" as const, value: "2026-12-13", min: "2026-01-01", max: "", step: "" };
+  const render = (open: boolean) => root.render(createElement(ChromeView, { tab: 5, io, picker: open ? picker : null, onPickerDone: (v: string | null) => void done.push(v) }));
+  await act(() => render(true));
+  const field = host.querySelector<HTMLInputElement>('.chrome-picker input')!;
+  expect([field.type, field.value, field.min]).toEqual(["date", "2026-12-13", "2026-01-01"]);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "2027-01-02");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  sent.length = 0;
+  await act(async () => {
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  expect(done).toEqual(["2027-01-02"]);
+  // The picker's keys never reach the page.
+  expect(sent).toEqual([]);
+
+  await act(() => render(true));
+  host.querySelector("canvas")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 5, clientY: 5 }));
+  expect(done).toEqual(["2027-01-02", null]);
+  expect(sent).toEqual([]);
+  await act(() => render(false));
+  expect(host.querySelector(".chrome-picker")).toBeNull();
+});

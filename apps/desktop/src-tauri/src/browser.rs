@@ -5,12 +5,17 @@
 //! front of its window, and sit above it (added after it).
 //!
 //! Pages are untrusted. They load only over `http`/`https`, open no windows,
-//! download nothing, and reach no app command: Tauri refuses every custom
+//! download nothing here (the Chromium engine saves only the downloads the
+//! user's own action starts, see `chromium::engine`), and reach no app
+//! command: Tauri refuses every custom
 //! command to a remote origin unless a capability names it, and ours name none.
 //! The dev server's origin is the one `http` origin Tauri treats as the app's
 //! own, so a debug build refuses it here.
 //!
-//! Storage is per project on macOS 14+ (`data_store_identifier`); below that
+//! Storage (`browser_storage_key`) is one store every local project shares, so a
+//! sign-in made in one project holds in all of them; the `browserProfile`
+//! setting `project` gives each project its own, and an SSH project always has
+//! its own. WebKit keeps it on macOS 14+ (`data_store_identifier`); below that
 //! the only alternative is the app's own default store, so tabs run
 //! non-persistent there.
 
@@ -59,8 +64,47 @@ pub enum BrowserEvent {
     Closed { id: u64 },
     /// The agent acted on the browser: show the panel on this tab.
     Show { id: u64 },
-    /// The view's engine changed (Chromium could not start: WebKit from now on).
-    Engine { engine: String },
+    /// The view's engine changed: Chromium could not start (`reason` says why), so WebKit runs the
+    /// view's tabs until the user asks to try Chrome again (`browser_engine_retry`).
+    Engine {
+        engine: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// The user's action opened a JavaScript dialog on tab `id`: the panel asks them
+    /// (`browser_dialog_answer`). `dialog` is `alert`, `confirm` or `prompt`.
+    Dialog {
+        id: u64,
+        dialog: String,
+        message: String,
+        #[serde(rename = "defaultPrompt")]
+        default_prompt: String,
+    },
+    /// Tab `id`'s dialog is gone: answered, timed out, or its page went away.
+    DialogClosed { id: u64 },
+    /// The user opened a select on tab `id`: the panel shows its options (`browser_select_pick`).
+    Select { id: u64, options: Vec<SelectOption>, selected: i64 },
+    /// The cursor the page shows under the pointer on tab `id` (a CSS cursor keyword).
+    Cursor { id: u64, cursor: String },
+    /// The user opened the context menu on tab `id` where the page has none of its own: what is
+    /// under the pointer (an http(s) link, a selection, a text field) decides the panel's items.
+    ContextMenu { id: u64, link: Option<String>, selection: bool, editable: bool },
+    /// The user opened a date, time or color input's picker on tab `id`: the panel shows its own
+    /// (`browser_picker_set`). `input` is the input's type, the rest its current attributes.
+    Picker { id: u64, input: String, value: String, min: String, max: String, step: String },
+    /// A download of tab `id` (the user's own: others are stopped): `started`, then `completed`
+    /// (saved at `path`) or `canceled`.
+    Download { id: u64, file: String, state: String, path: Option<String> },
+}
+
+/// One option of a page's select, as the panel's menu lists it (text only; the page's own).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SelectOption {
+    pub label: String,
+    pub disabled: bool,
+    /// The label of the option's group, empty outside one.
+    pub group: String,
 }
 
 #[derive(Default)]
@@ -137,12 +181,43 @@ pub fn page_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
     allowed_scheme(url) && !dev_url.is_some_and(|d| d.origin() == url.origin())
 }
 
-/// Only used for hashing per-project browser storage, never as a local filesystem root.
+/// Whose sign-ins and site data a project's browser panel keeps (the `browserProfile` setting).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ProfileSetting {
+    /// One storage for every local project: sign in once, signed in everywhere.
+    #[default]
+    Shared,
+    /// Each project its own storage.
+    Project,
+}
+
+/// The storage key all local projects share. No project has it: a project's key is an absolute
+/// path or an `ssh:` address.
+pub const SHARED_STORAGE: &str = "<shared>";
+
+/// The storage key of a local project (`project`: its folder) under `setting`.
+pub fn local_storage_key(setting: ProfileSetting, project: std::path::PathBuf) -> std::path::PathBuf {
+    match setting {
+        ProfileSetting::Shared => SHARED_STORAGE.into(),
+        ProfileSetting::Project => project,
+    }
+}
+
+/// Whether project view `label` is an SSH project (its pages reach the remote through forwards).
+pub(crate) fn is_remote_view(app: &AppHandle, label: &str) -> bool {
+    app.state::<ProjectWindows>().cwd_for(label).is_some_and(|cwd| cwd.starts_with("ssh:"))
+}
+
+/// The browser storage project view `label` uses, as a key for hashing (never a local filesystem
+/// root): an SSH project's own, otherwise per `browserProfile` (see `local_storage_key`). `None` for
+/// a view that is not a project.
 pub(crate) fn browser_storage_key(app: &AppHandle, label: &str) -> Option<std::path::PathBuf> {
     if let Some(remote) = app.state::<ProjectWindows>().cwd_for(label).filter(|s| s.starts_with("ssh:")) {
         return Some(remote.into());
     }
-    app.state::<PanelRoots>().get(label)
+    let root = app.state::<PanelRoots>().get(label)?;
+    Some(local_storage_key(crate::settings::load_settings(app).browser_profile, root))
 }
 
 /// Subrequests to a loopback origin in a remote Chromium view must use its own
@@ -783,6 +858,48 @@ pub fn browser_engine(app: AppHandle, view: Webview) -> engine::Kind {
     engine::kind(&app, view.label())
 }
 
+/// Try Chrome again after it could not start: the view's engine is decided anew (from the setting)
+/// and returned. Its WebKit tabs must be closed first, since a view runs one engine at a time.
+#[tauri::command]
+pub fn browser_engine_retry(app: AppHandle, view: Webview) -> Result<engine::Kind, String> {
+    let label = view.label();
+    if !app.state::<Browsers>().list(label).is_empty() {
+        return Err("Close this project's browser tabs first, then try Chrome again".into());
+    }
+    engine::forget_kind(&app, label);
+    Ok(engine::kind(&app, label))
+}
+
+/// The user's answer to the dialog on tab `id` (Chromium engine): OK (`accept`, with the typed
+/// `text` for a prompt) or Cancel.
+#[tauri::command]
+pub async fn browser_dialog_answer(app: AppHandle, view: Webview, id: u64, accept: bool, text: Option<String>) -> Result<(), String> {
+    let label = view.label().to_string();
+    blocking(move || engine::answer_dialog(&app, &label, id, accept, text)).await
+}
+
+/// The option the user chose in the select menu of tab `id` (Chromium engine); `None` closes the
+/// menu without a change.
+#[tauri::command]
+pub async fn browser_select_pick(app: AppHandle, view: Webview, id: u64, index: Option<u32>) -> Result<(), String> {
+    let label = view.label().to_string();
+    blocking(move || engine::pick_option(&app, &label, id, index)).await
+}
+
+/// The value the user chose in tab `id`'s picker (Chromium engine); `None` closes it unchanged.
+#[tauri::command]
+pub async fn browser_picker_set(app: AppHandle, view: Webview, id: u64, value: Option<String>) -> Result<(), String> {
+    let label = view.label().to_string();
+    blocking(move || engine::set_picked(&app, &label, id, value)).await
+}
+
+/// Show a file the panel's browser downloaded in the Finder (no other file).
+#[tauri::command]
+pub async fn browser_show_download(app: AppHandle, view: Webview, path: String) -> Result<(), String> {
+    let label = view.label().to_string();
+    blocking(move || engine::show_download(&app, &label, &path)).await
+}
+
 /// The Chromium engine's screencast of the active tab, for the panel's canvas.
 #[tauri::command]
 pub async fn browser_frames(app: AppHandle, view: Webview, on_frame: tauri::ipc::Channel<engine::Frame>) -> Result<(), String> {
@@ -838,6 +955,16 @@ mod tests {
         let a = store_id(Path::new("/Users/me/a"));
         assert_eq!(a, store_id(Path::new("/Users/me/a")));
         assert_ne!(a, store_id(Path::new("/Users/me/b")));
+    }
+
+    #[test]
+    fn local_projects_share_one_storage_unless_each_keeps_its_own() {
+        let (a, b) = (std::path::PathBuf::from("/Users/me/a"), std::path::PathBuf::from("/Users/me/b"));
+        let shared = local_storage_key(ProfileSetting::Shared, a.clone());
+        assert_eq!(shared, local_storage_key(ProfileSetting::Shared, b.clone()));
+        assert_ne!(store_id(&shared), store_id(&a));
+        assert_eq!(local_storage_key(ProfileSetting::Project, a.clone()), a);
+        assert_ne!(local_storage_key(ProfileSetting::Project, a), local_storage_key(ProfileSetting::Project, b));
     }
 
     #[test]

@@ -75,8 +75,33 @@ export type BrowserEvent =
   | { kind: "tab"; tab: BrowserTab }
   | { kind: "closed"; id: number }
   | { kind: "show"; id: number }
-  /** The project's browser engine changed (Chromium could not start: WebKit from now on). */
-  | { kind: "engine"; engine: "webkit" | "chromium" };
+  /** The project's browser engine changed: Chromium could not start (`reason`), so WebKit runs until the user tries Chrome again. */
+  | { kind: "engine"; engine: "webkit" | "chromium"; reason?: string }
+  /** The user's action opened a JavaScript dialog on tab `id`; answer it with `browserDialogAnswer`. */
+  | { kind: "dialog"; id: number; dialog: "alert" | "confirm" | "prompt"; message: string; defaultPrompt: string }
+  /** Tab `id`'s dialog is gone (answered, timed out, or its page left). */
+  | { kind: "dialogClosed"; id: number }
+  /** The user opened a select on tab `id`; answer with `browserSelectPick`. */
+  | { kind: "select"; id: number; options: SelectOption[]; selected: number }
+  /** The cursor the page shows under the pointer on tab `id` (a CSS cursor keyword). */
+  | { kind: "cursor"; id: number; cursor: string }
+  /** The user opened a date, time or color input's picker on tab `id`; answer with `browserPickerSet`. */
+  | { kind: "picker"; id: number; input: PickerInput; value: string; min: string; max: string; step: string }
+  /** The user opened the context menu on tab `id` where the page has none: what is under the pointer. */
+  | { kind: "contextMenu"; id: number; link: string | null; selection: boolean; editable: boolean }
+  /** A download the user started on tab `id`: `started`, then `completed` (saved at `path`) or `canceled`. */
+  | { kind: "download"; id: number; file: string; state: "started" | "completed" | "canceled"; path: string | null };
+
+/** The input types the panel draws a picker for. */
+export type PickerInput = "date" | "datetime-local" | "month" | "week" | "time" | "color";
+
+/** One option of a page's select (the page's own text). */
+export interface SelectOption {
+  label: string;
+  disabled: boolean;
+  /** Its group's label; empty outside a group. */
+  group: string;
+}
 
 export const browserList = () => invoke<BrowserTab[]>("browser_list");
 export const browserOpen = (cwd: string, url: string) => invoke<BrowserTab>("browser_open", { cwd, url });
@@ -93,6 +118,8 @@ export const browserLayout = (bounds: Bounds | null, visible: boolean) =>
 /** Which engine this project's browser runs on (decided by the host on first use). */
 export type BrowserEngine = "webkit" | "chromium";
 export const browserEngine = () => invoke<BrowserEngine>("browser_engine");
+/** Try Chrome again after it could not start (the project's browser tabs must be closed); resolves to the engine decided now. */
+export const browserEngineRetry = () => invoke<BrowserEngine>("browser_engine_retry");
 
 /**
  * A notice of a new Chromium screencast frame of `tab`, showing `width`×`height` CSS pixels of the
@@ -124,8 +151,20 @@ export type BrowserInput =
   | { kind: "mouse"; type: "mousePressed" | "mouseReleased" | "mouseMoved"; x: number; y: number; button?: "left" | "middle" | "right" | "none"; buttons?: number; clicks?: number; modifiers?: number }
   | { kind: "wheel"; x: number; y: number; dx: number; dy: number; modifiers?: number }
   | { kind: "key"; type: "keyDown" | "keyUp"; key: string; code: string; text?: string; keyCode?: number; modifiers?: number }
-  | { kind: "text"; text: string };
+  | { kind: "text"; text: string }
+  /** Cmd+C (Cmd+X with `cut`): the host puts the page's selection on the Mac's clipboard, then hands the page the chord. */
+  | { kind: "copy"; cut: boolean };
 export const browserInput = (id: number, event: BrowserInput) => invoke<void>("browser_input", { id, event });
+
+/** The user's answer to tab `id`'s dialog: OK (`accept`, with `text` for a prompt) or Cancel. */
+export const browserDialogAnswer = (id: number, accept: boolean, text?: string) =>
+  invoke<void>("browser_dialog_answer", { id, accept, text: text ?? null });
+/** The value the user chose in tab `id`'s date, time or color picker; `null` closes it unchanged. */
+export const browserPickerSet = (id: number, value: string | null) => invoke<void>("browser_picker_set", { id, value });
+/** Show a file the panel's browser downloaded in the Finder (the host refuses any other path). */
+export const browserShowDownload = (path: string) => invoke<void>("browser_show_download", { path });
+/** The option the user chose in tab `id`'s select menu (its index); `null` closes the menu unchanged. */
+export const browserSelectPick = (id: number, index: number | null) => invoke<void>("browser_select_pick", { id, index });
 
 /** A profile of the installed Google Chrome. */
 export interface ChromeProfile {
@@ -144,8 +183,21 @@ export interface CookieImportResult {
 export const cookieProfiles = () => invoke<ChromeProfile[]>("cookie_profiles");
 /** The domains in a Chrome profile with cookie counts (nothing is decrypted, no Keychain prompt). */
 export const cookieScan = (profile: string) => invoke<CookieDomain[]>("cookie_scan", { profile });
-/** Copy the picked domains' cookies into this project's Chromium profile (macOS asks for Keychain access). */
+/** Copy the picked domains' cookies into the browser panel's Chromium profile (macOS asks for Keychain access). */
 export const cookieImport = (profile: string, domains: string[]) => invoke<CookieImportResult>("cookie_import", { profile, domains });
+
+/** A Chrome profile is signed in to a page's site where the panel's browser is not. */
+export interface SignInHint {
+  /** The Chrome profile's folder, for `cookieImport`. */
+  profile: string;
+  profileName: string;
+  /** The domains to import for the site. */
+  domains: string[];
+  /** Sign-in cookies Chrome has there that the panel's browser lacks. */
+  missing: number;
+}
+/** Whether to offer `url`'s site sign-in from Chrome; `null` when there is nothing to offer (reads cookie names only, no Keychain). */
+export const cookieHint = (url: string) => invoke<SignInHint | null>("cookie_hint", { url });
 
 /** The host asks before the agent acts on a site that is not local. */
 export interface ConsentRequest {
