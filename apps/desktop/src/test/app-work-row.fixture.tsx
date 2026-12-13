@@ -122,11 +122,37 @@ async function waitFor(what: string, ok: () => boolean, ms = 2000) {
     await React.act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   }
 }
+/** The board modal (Stage 4): the full Pull requests or Issues board over the window. */
+const boardModal = () => host.querySelector<HTMLElement>(".overlay.github-board-modal");
+async function closeBoard() {
+  const close = boardModal()?.querySelector<HTMLButtonElement>(".github-board-modal-close");
+  if (close) await React.act(() => close.click());
+  assert.equal(boardModal(), null, "The board modal closes");
+}
 async function go(label: string) {
+  // The board modal covers the menu: a scenario that moves on to a module leaves the board first.
+  await closeBoard();
   const button = [...host.querySelectorAll<HTMLButtonElement>("main nav button")].find(b => b.textContent?.startsWith(label));
   assert.ok(button, "Missing project view " + label);
   await React.act(() => button.click());
   await waitFor(label + " is the current view", () => button.getAttribute("aria-current") === "page");
+}
+/**
+ * Opens a full board (Stage 4: Pull requests and Issues left the menu): the GitHub rail button, the sub-tab, then Expand.
+ */
+async function openBoard(title: "Pull requests" | "Issues") {
+  if (boardModal()?.querySelector("h2")?.textContent === title) return;
+  await closeBoard();
+  const github = () => host.querySelector<HTMLButtonElement>('.side-group-rail button[aria-label^="GitHub"]');
+  await waitFor("the GitHub rail button (GitHub connected)", () => !!github());
+  if (github()!.getAttribute("aria-pressed") !== "true") await React.act(() => github()!.click());
+  const tab = [...host.querySelectorAll<HTMLButtonElement>('.side-panel [role="tab"]')].find(b => b.textContent === title);
+  assert.ok(tab, "The GitHub group offers " + title);
+  if (tab.getAttribute("aria-selected") !== "true") await React.act(() => tab.click());
+  const expand = [...host.querySelectorAll<HTMLButtonElement>(".side-panel button")].find(b => b.textContent?.trim() === "Expand");
+  assert.ok(expand, "The GitHub group offers Expand");
+  await React.act(() => expand.click());
+  await waitFor(`the ${title} board modal`, () => boardModal()?.querySelector("h2")?.textContent === title);
 }
 function findButton(label: string) {
   return [...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.getAttribute("aria-label") === label || b.textContent?.trim() === label);
@@ -152,7 +178,7 @@ async function packagesAppear(...dirs: string[]) {
   await React.act(async () => { window.dispatchEvent(new Event("focus")); });
   await go("Flows");
   await waitFor("the Flows board lists " + dirs.join(", "), () => dirs.every(dir => host.textContent?.includes("Flow " + dir)));
-  await go("Pull requests");
+  await openBoard("Pull requests");
 }
 /** Holds session/new until the returned release is called; the release lets React render the answer. */
 function holdNewSessions() {
@@ -174,7 +200,7 @@ try {
   await waitFor("the ACP session composer is ready", () => host.querySelector("textarea")?.disabled === false, 2500);
 
   // AC12: the Issue card's session slot counts the session bound to that issue through `subject`.
-  await go("Issues");
+  await openBoard("Issues");
   const issueSlot = (number: number) => host.querySelector(`[aria-label="Keryx work for org/project#${number}"] [data-slot="session"] button`)?.textContent;
   await waitFor("the Issues board shows #5 and #6", () => issueSlot(5) !== undefined && issueSlot(6) !== undefined);
   assert.equal(issueSlot(5), "Session", "The session bound to issue #5 is counted on its card");
@@ -194,7 +220,7 @@ try {
   await setFlowSearch("");
 
   // AC9: Create Flow on a PR with a bound session opens that session with the flow prompt, not sent.
-  await go("Pull requests");
+  await openBoard("Pull requests");
   await waitFor("the PR board shows #12", () => slot(12, "flow") !== undefined);
   assert.equal(slot(12, "flow"), "Create Flow");
   assert.equal(slot(12, "session"), "Session");
@@ -220,7 +246,7 @@ try {
   // Dismiss: the offer goes away and nothing is written.
   await React.act(() => namedButton("Create Flow for #13").click());
   await waitFor("#13's session composer holds the flow prompt", () => shownComposer()?.value === flowPrompt(pr(13)));
-  await go("Pull requests");
+  await openBoard("Pull requests");
   await packagesAppear("507-for-thirteen");
   await waitFor("#13 offers Flow #507", () => offers(13, "507-for-thirteen"));
   // A Link that keryx refuses keeps the offer and says why; Link stays to be pressed again.
@@ -237,7 +263,7 @@ try {
   // Two packages appearing for one request: none is offered or linked.
   await React.act(() => namedButton("Create Flow for #13").click());
   await waitFor("#13's session composer holds the flow prompt", () => shownComposer()?.value === flowPrompt(pr(13)));
-  await go("Pull requests");
+  await openBoard("Pull requests");
   await packagesAppear("508-a", "509-b");
   assert.equal(slot(13, "flow"), "Create Flow", "Two new packages: no offer");
   assert.deepEqual(flowWrites(), [{ sessionId: "pr12-session", flow: "506-for-twelve" }], "Nothing more is linked");
@@ -246,7 +272,7 @@ try {
   let release = holdNewSessions();
   const beforeDouble = newSessions();
   await React.act(() => namedButton("Open in session for #14").click());
-  await go("Pull requests");
+  await openBoard("Pull requests");
   await React.act(() => namedButton("Open in session for #14").click());
   await release();
   await waitFor("#14's new session holds its URL", () => shownComposer()?.value === pr(14));
@@ -255,14 +281,14 @@ try {
 
   // Open in session, then Create Flow before session/new answers: the press joins the open, its flow prompt
   // is never filled, so it registers no request and the package that then appears is not offered.
-  await go("Pull requests");
+  await openBoard("Pull requests");
   release = holdNewSessions();
   await React.act(() => namedButton("Open in session for #15").click());
-  await go("Pull requests");
+  await openBoard("Pull requests");
   await React.act(() => namedButton("Create Flow for #15").click());
   await release();
   await waitFor("#15's new session holds its URL", () => shownComposer()?.value === pr(15));
-  await go("Pull requests");
+  await openBoard("Pull requests");
   await packagesAppear("510-c");
   assert.equal(slot(15, "flow"), "Create Flow", "A coalesced press registered no request");
   assert.deepEqual(flowWrites(), [{ sessionId: "pr12-session", flow: "506-for-twelve" }]);
@@ -277,10 +303,10 @@ try {
   assert.equal(newSessions(), beforeMenu + 1);
 
   // A switch to another session while a new one opens: the new session is bound, the shown composer keeps its draft.
-  await go("Pull requests");
+  await openBoard("Pull requests");
   release = holdNewSessions();
   await React.act(() => namedButton("Open in session for #16").click());
-  await go("Pull requests");
+  await openBoard("Pull requests");
   await React.act(() => namedButton("2 sessions for #12").click());
   await waitFor("#12's session is shown", () => host.querySelector(".titlebar")?.textContent?.includes("PR org/project#12") === true);
   const draft = shownComposer()?.value;
@@ -291,7 +317,7 @@ try {
   assert.ok(host.querySelector(".titlebar")?.textContent?.includes("PR org/project#12"), "The session the user switched to stays shown");
 
   // Explicitly send the existing Create Flow draft after returning from another session.
-  await go("Pull requests");
+  await openBoard("Pull requests");
   await React.act(() => namedButton("Session for #13").click());
   await waitFor("#13 kept the Create Flow draft", () => shownComposer()?.value === flowPrompt(pr(13)));
   await React.act(() => namedButton("Send").click());

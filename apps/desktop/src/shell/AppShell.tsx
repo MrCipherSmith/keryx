@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isTauri, listen } from "../platform/backend";
 import { basename } from "../lib/format";
 import { fitSidePanelWidth, SIDE_PANEL_MIN, SIDE_PANEL_MAX, MOD, usePrefs, type SideGroup } from "../lib/prefs";
-import { SidePanel } from "../panels/SidePanel";
+import { SidePanel, type SideGitHubGroup } from "../panels/SidePanel";
 import { SideRail } from "../panels/SideRail";
 import { toggleSideGroup } from "../panels/sideGroups";
 import { slotRef } from "../panels/sideSlots";
@@ -15,22 +15,22 @@ import { Menu, type MenuItem } from "../components/Menu";
 import { Kbd } from "../components/ui";
 import { projectHue, projectInitials, type ProjectActivity } from "./projectRail";
 import type { LiveProject } from "../platform/projects";
-import type { ReviewTabIndicator } from "../review/ReviewBoard";
 import type { ReviewsTabIndicator } from "../reviews/ReviewsView";
 
-export type View = "session" | "flows" | "reviews" | "review" | "issues" | "metaproject" | "settings";
+export type View = "session" | "flows" | "reviews" | "metaproject" | "settings";
 
-/** The project tabs in order (D4): Keryx work (Flows, Reviews) before the GitHub slices; `MOD`+digit follows the order. */
+/**
+ * The project menu in order (spec §3.2, D5): never hidden; `MOD`+digit follows the order. Pull requests and Issues are
+ * not modules: they live in the GitHub side-panel group, with the full boards in the board modal (navigation Stage 4).
+ */
 export const PROJECT_VIEWS = [
   { id: "session", label: "Sessions", icon: "chat", shortcut: `${MOD}1` },
   { id: "flows", label: "Flows", icon: "board", shortcut: `${MOD}2` },
   { id: "reviews", label: "Reviews", icon: "checklist", shortcut: `${MOD}3` },
-  { id: "review", label: "Pull requests", icon: "pr", shortcut: `${MOD}4` },
-  { id: "issues", label: "Issues", icon: "circleDot", shortcut: `${MOD}5` },
-  { id: "metaproject", label: "Metaproject", icon: "branch", shortcut: `${MOD}6` },
+  { id: "metaproject", label: "Metaproject", icon: "branch", shortcut: `${MOD}4` },
 ] as const;
 
-/** The project tab a `MOD`+digit key opens: the digit is the tab's position in `PROJECT_VIEWS`. */
+/** The project tab a `MOD`+digit key opens: the digit is the tab's position in `PROJECT_VIEWS`; a later digit opens nothing. */
 export function projectViewForKey(key: string): (typeof PROJECT_VIEWS)[number]["id"] | undefined {
   return /^[1-9]$/.test(key) ? PROJECT_VIEWS[Number(key) - 1]?.id : undefined;
 }
@@ -68,8 +68,9 @@ interface ShellProps {
   onOpenSourceIssue?: () => void;
   status: { tone: "ok" | "busy" | "warn" | "danger" | "idle"; label: string; detail?: string };
   flowsActive: number;
-  reviewIndicator?: ReviewTabIndicator;
   reviewsIndicator?: ReviewsTabIndicator;
+  /** The GitHub side-panel group, given only while GitHub is connected (§7.2); without it that group takes no room. */
+  github?: SideGitHubGroup | undefined;
   /** The projects on the rail, in the user's order; `cwd` is one of them. */
   projects: string[];
   /** This window's project's live state. */
@@ -147,11 +148,11 @@ export function AppShell(p: ShellProps) {
   const windowWidth = useWindowWidth();
   useSidePanelShortcuts(p.onPalette);
   const showRail = p.view !== "settings";
-  const side = prefs.sidePanel !== null && prefs.sidePanel !== "github" && showRail;
+  // A remembered GitHub group is drawn only while the window gives it; the work area keeps the room otherwise.
+  const side = prefs.sidePanel !== null && (prefs.sidePanel !== "github" || !!p.github) && showRail;
   const sidebar = prefs.sessionSidebar && windowWidth >= SIDEBAR_WINDOW_MIN ? prefs.sessionSidebarWidth : 0;
   const sideWidth = fitSidePanelWidth(prefs.sidePanelWidth, windowWidth, sidebar);
-  const reviewNotice = p.reviewIndicator === "attention" ? "Review or changes requested" :
-    p.reviewIndicator === "watching" ? "PR watcher is on" : "";
+  // The Pull requests indicator is on the GitHub rail button since Stage 4; the menu keeps the Reviews one.
   const reviewsNotice = p.reviewsIndicator === "attention" ? "Review waiting on you" : "";
   return (
     <div
@@ -164,14 +165,13 @@ export function AppShell(p: ShellProps) {
         {p.view !== "settings" && (
           <nav className="project-views" aria-label={`Project views for ${basename(p.cwd)}`}>
             {PROJECT_VIEWS.map(({ id, label, icon, shortcut }) => {
-              const notice = id === "review" ? reviewNotice : id === "reviews" ? reviewsNotice : "";
+              const notice = id === "reviews" ? reviewsNotice : "";
               return <button key={id} aria-current={p.view === id ? "page" : undefined}
                 title={`${label} (${shortcut})${notice ? " · " + notice : ""}`} onClick={() => p.onView(id)}>
                 <Icon name={icon} size={15} />
                 {label}
                 {notice && <>
-                  <span className={id === "reviews" ? "review-tab-dot reviews-tab-dot" : "review-tab-dot"}
-                    data-indicator={id === "reviews" ? p.reviewsIndicator : p.reviewIndicator} aria-hidden="true" />
+                  <span className="review-tab-dot reviews-tab-dot" data-indicator={p.reviewsIndicator} aria-hidden="true" />
                   <span className="sr-only">, {notice}</span>
                 </>}
                 {id === "flows" && p.flowsActive > 0 && <span className="sr-only">, {p.flowsActive} active flows</span>}
@@ -189,6 +189,7 @@ export function AppShell(p: ShellProps) {
         visible={showRail}
         showOpenInSessions={p.view !== "session"}
         onOpenInSessions={() => p.onView("session")}
+        github={p.github}
       />
       <SideRail visible={showRail} />
       <ConsentDialog />

@@ -1,0 +1,104 @@
+// What the Reviews module draws (navigation Stage 4, spec §3.2): nothing while the project's GitHub account is read, a
+// screen naming the reason while reviews have no GitHub account, and the Reviews list otherwise.
+
+import type { ReactNode } from "react";
+import { Button } from "../components/Button";
+import { EmptyState } from "../components/ui";
+import type { GitHubAccountState, GitHubReason } from "../github/gates";
+import { openSideGroup } from "../panels/sideGroups";
+import type { ProjectGitHubAccount, SshGitHubAccounts } from "../platform/githubAccounts";
+import { SshGitHubUnavailable } from "../project/GitHubSettings";
+
+export type ReviewsScreen =
+  /** The account is being read: the gates are not known yet (§7.2). */
+  | { kind: "nothing" }
+  /** The first account read failed: Reviews renders as before Stage 4 (owner decision 2026-12-13, the D7 case). */
+  | { kind: "legacy" }
+  /** Reviews has its GitHub account (`reviewConnected`). */
+  | { kind: "reviews" }
+  /** Reviews has no GitHub account: a screen names why (§3.2). */
+  | { kind: "empty"; reason: GitHubReason };
+
+const NOTHING: ReviewsScreen = { kind: "nothing" };
+const LEGACY: ReviewsScreen = { kind: "legacy" };
+const REVIEWS: ReviewsScreen = { kind: "reviews" };
+
+/**
+ * The Reviews screen for the layer's account read state and review gate. A ready read that is not connected always has a
+ * reason (`githubGates`); without one there is nothing to explain, so nothing is drawn.
+ */
+export function reviewsScreen(state: GitHubAccountState, reviewConnected: boolean, reviewReason: GitHubReason | null): ReviewsScreen {
+  if (state === "loading") return NOTHING;
+  if (state === "error") return LEGACY;
+  if (reviewConnected) return REVIEWS;
+  return reviewReason ? { kind: "empty", reason: reviewReason } : NOTHING;
+}
+
+const showPullRequests = () => openSideGroup("github", "pulls");
+
+/**
+ * Reviews' "Choose a pull request" (§7.4): the GitHub group on Pull requests, while the module stays Reviews. The group
+ * exists only while GitHub is connected, so the action is offered only then.
+ */
+export function choosePullRequest(connected: boolean): (() => void) | undefined {
+  return connected ? showPullRequests : undefined;
+}
+
+export interface ReviewsEmptyProps {
+  reason: GitHubReason;
+  /** The SSH host's accounts, for `ssh-host-unavailable`. */
+  ssh?: SshGitHubAccounts | undefined;
+  account: ProjectGitHubAccount | null;
+  /** Opens Project Settings, where the project's GitHub account is chosen. */
+  onChooseAccount(): void;
+}
+
+/** Reviews without a GitHub account (§3.2). */
+export function ReviewsEmpty({ reason, ssh, account, onChooseAccount }: ReviewsEmptyProps) {
+  switch (reason) {
+    case "no-repository":
+      // No account would help here, so none is offered (D4).
+      return (
+        <EmptyState title="Reviews work on GitHub pull requests" icon="checklist">
+          This project has no GitHub repository.
+        </EmptyState>
+      );
+    case "skipped":
+    case "no-account":
+      return (
+        <EmptyState title="GitHub is not connected" icon="checklist">
+          <Button onClick={onChooseAccount}>Choose an account</Button>
+        </EmptyState>
+      );
+    case "ssh-host-unavailable":
+      return ssh ? <SshGitHubUnavailable ssh={ssh} account={account} onSettings={onChooseAccount} /> : null;
+    case "ssh-browsing-unavailable":
+      // A local read through this computer is not what Reviews uses (§7.2): never a review reason.
+      return null;
+  }
+}
+
+export interface ReviewsGateProps extends Omit<ReviewsEmptyProps, "reason"> {
+  state: GitHubAccountState;
+  reviewConnected: boolean;
+  reviewReason: GitHubReason | null;
+  /** What Reviews drew before Stage 4, kept for a failed first account read. */
+  legacy: ReactNode;
+  /** The Reviews list. */
+  children: ReactNode;
+}
+
+/** The Reviews module per `reviewsScreen`. */
+export function ReviewsGate({ state, reviewConnected, reviewReason, legacy, children, ...empty }: ReviewsGateProps) {
+  const screen = reviewsScreen(state, reviewConnected, reviewReason);
+  switch (screen.kind) {
+    case "nothing":
+      return null;
+    case "legacy":
+      return <>{legacy}</>;
+    case "reviews":
+      return <>{children}</>;
+    case "empty":
+      return <ReviewsEmpty reason={screen.reason} {...empty} />;
+  }
+}

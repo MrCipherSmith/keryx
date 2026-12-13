@@ -1,0 +1,147 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import type { ReactNode } from "react";
+import type { Root } from "react-dom/client";
+import type { GitHubAccountState, GitHubReason } from "../github/gates";
+import type { SshGitHubAccounts } from "../platform/githubAccounts";
+import { registerDom, unregisterDom } from "../test/dom";
+
+// Spec §3.2 / AC3: what the Reviews module draws from the account read state and the review gate (§7.2).
+
+let root: Root;
+let host: HTMLElement;
+let act: (fn: () => void | Promise<void>) => Promise<void>;
+let gate: typeof import("./reviewsGate");
+let githubGates: typeof import("../github/gates").githubGates;
+let prefs: typeof import("../lib/prefs");
+
+beforeAll(async () => {
+  registerDom();
+  const React = await import("react");
+  act = React.act as unknown as typeof act;
+  gate = await import("./reviewsGate");
+  ({ githubGates } = await import("../github/gates"));
+  prefs = await import("../lib/prefs");
+  host = document.createElement("div");
+  document.body.append(host);
+  root = (await import("react-dom/client")).createRoot(host);
+});
+beforeEach(async () => {
+  await act(() => root.render(null));
+  localStorage.clear();
+});
+afterAll(async () => {
+  await act(() => root.unmount());
+  await unregisterDom();
+});
+
+const sshHost = (accounts: string[]): SshGitHubAccounts => ({
+  host: "qa-host", identity: "ssh:qa-host:/srv/project", error: "", reload: () => {},
+  list: { accounts: accounts.map(login => ({ login, active: false, state: "success" as const })) },
+});
+
+interface Shown {
+  state: GitHubAccountState;
+  reviewConnected?: boolean;
+  reviewReason?: GitHubReason | null;
+  ssh?: SshGitHubAccounts;
+  login?: string | null;
+}
+
+let chosen = 0;
+async function show({ state, reviewConnected = false, reviewReason = null, ssh, login = null }: Shown, legacy: ReactNode = <p>Legacy Reviews</p>) {
+  chosen = 0;
+  await act(() => root.render(
+    <gate.ReviewsGate state={state} reviewConnected={reviewConnected} reviewReason={reviewReason} ssh={ssh}
+      account={{ eligible: true, configured: true, login }} onChooseAccount={() => { chosen++; }} legacy={legacy}>
+      <p>Reviews list</p>
+    </gate.ReviewsGate>,
+  ));
+}
+const buttons = () => [...host.querySelectorAll("button")].map(button => button.textContent?.trim());
+const press = (label: string) => act(() => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label)!.click());
+
+describe("reviewsScreen (spec §3.2, §7.2)", () => {
+  test("loading draws nothing, the first-read error keeps today's screen, and ready follows the review gate", () => {
+    expect(gate.reviewsScreen("loading", false, null)).toEqual({ kind: "nothing" });
+    // A loading read never reaches a reason: the gates are computed only once ready.
+    expect(gate.reviewsScreen("loading", true, null)).toEqual({ kind: "nothing" });
+    expect(gate.reviewsScreen("error", false, null)).toEqual({ kind: "legacy" });
+    expect(gate.reviewsScreen("ready", true, null)).toEqual({ kind: "reviews" });
+    for (const reason of ["no-repository", "skipped", "no-account", "ssh-host-unavailable"] as const) {
+      expect(gate.reviewsScreen("ready", false, reason)).toEqual({ kind: "empty", reason });
+    }
+  });
+});
+
+describe("AC3: the Reviews screens", () => {
+  test("no GitHub repository: the reason, and no account button", async () => {
+    await show({ state: "ready", reviewReason: "no-repository" });
+    expect(host.textContent).toContain("Reviews work on GitHub pull requests");
+    expect(host.textContent).toContain("This project has no GitHub repository.");
+    expect(buttons()).toEqual([]);
+    expect(host.textContent).not.toContain("Reviews list");
+  });
+
+  test("an explicit skip and a local project without a binding or an active gh account: GitHub is not connected, Choose an account", async () => {
+    for (const reason of ["skipped", "no-account"] as const) {
+      await show({ state: "ready", reviewReason: reason });
+      expect(host.querySelector("h3")?.textContent).toBe("GitHub is not connected");
+      expect(buttons()).toEqual(["Choose an account"]);
+      await press("Choose an account");
+      expect(chosen).toBe(1);
+      expect(host.textContent).not.toContain("Reviews list");
+    }
+  });
+
+  test("an SSH host whose account cannot be read: today's SSH screen, which leads to Project Settings", async () => {
+    await show({ state: "ready", reviewReason: "ssh-host-unavailable", ssh: sshHost(["remote-reader"]), login: "remote-second" });
+    expect(host.textContent).toContain("@remote-second is unavailable on qa-host");
+    await press("Project Settings");
+    expect(chosen).toBe(1);
+    expect(host.textContent).not.toContain("Reviews list");
+  });
+
+  test("while the account is read, Reviews draws nothing, neither the list nor a reason", async () => {
+    await show({ state: "loading" });
+    expect(host.innerHTML).toBe("");
+  });
+
+  test("after the first read failed (the D7 case of owner decision 2026-12-13), Reviews renders as today, not blocked", async () => {
+    // A local project with no binding whose `gh` account read failed: the layer is `error` with both gates closed.
+    const d7 = githubGates({ state: "error", source: "project", project: { eligible: true, configured: false, login: null }, ghActive: false,
+      reviewViewer: null, localGitHub: false });
+    expect(d7).toEqual({ connected: false, reason: null, reviewConnected: false, reviewReason: null });
+    await show({ state: "error", ...d7 }, <p>Legacy Reviews</p>);
+    expect(host.textContent).toBe("Legacy Reviews");
+    expect(host.textContent).not.toContain("GitHub is not connected");
+  });
+
+  test("connected for reviews: the Reviews list", async () => {
+    await show({ state: "ready", reviewConnected: true });
+    expect(host.textContent).toBe("Reviews list");
+  });
+
+  test("an SSH project reading through this computer works with the host account even without a local repository or login", async () => {
+    const gates = githubGates({ state: "ready", source: "this-computer", project: null, ghActive: false, reviewViewer: "remote-reader", localGitHub: false });
+    // The GitHub group is closed (no local read) while Reviews is open with the host account.
+    expect(gates.connected).toBe(false);
+    expect(gates.reason).toBe("ssh-browsing-unavailable");
+    await show({ state: "ready", ...gates, ssh: sshHost(["remote-reader"]), login: "remote-reader" });
+    expect(host.textContent).toBe("Reviews list");
+  });
+});
+
+describe("AC3: Choose a pull request", () => {
+  test("offered only while GitHub is connected; it opens the GitHub group on Pull requests and changes nothing else", () => {
+    expect(gate.choosePullRequest(false)).toBeUndefined();
+    const choose = gate.choosePullRequest(true);
+    expect(typeof choose).toBe("function");
+    // The same callback on every render, so the Reviews list does not re-render for it.
+    expect(gate.choosePullRequest(true)).toBe(choose);
+    prefs.setPrefs({ sidePanel: null, sidePanelSub: { session: "agents", code: "files", github: "issues" } });
+    choose!();
+    const after = prefs.getPrefs();
+    expect(after.sidePanel).toBe("github");
+    expect(after.sidePanelSub).toEqual({ session: "agents", code: "files", github: "pulls" });
+  });
+});

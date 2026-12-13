@@ -9,6 +9,8 @@ const cwd = "/dev/project-navigation";
 let offline = false;
 const reads: string[] = [];
 const reviewReads: string[] = [];
+/** The logins the issue reads were made with. */
+const issueLogins: string[] = [];
 const starts: unknown[] = [];
 const replies: unknown[] = [];
 let refuseReply = true;
@@ -238,6 +240,13 @@ mockIPC(async (cmd, args) => {
         ? [{ ...run, sessionId: origin, pendingQuestions: questions, coordinatorActivityBefore: 88 }] : [] };
     }
     case "review_watcher": return { version: 1, state:"disabled", events:[] };
+    case "issues_request": {
+      // The GitHub group's Issues list: the account is verified, then the repository's issues are read.
+      const { login, action } = args as { login: string; action: string };
+      issueLogins.push(login);
+      const viewer = { host: "github.com", login, nodeId: "U_" + login };
+      return action === "list" ? { viewer, items: [], nextCursor: null, incomplete: false } : { viewer };
+    }
     default: return null;
   }
 }, { shouldMockEvents:true });
@@ -249,11 +258,46 @@ const { ToastProvider } = await import("../components/Toasts");
 const host = document.createElement("div");
 document.body.append(host);
 const root = createRoot(host);
+/** The board modal (Stage 4): the full Pull requests or Issues board over the window. */
+const boardModal = () => host.querySelector<HTMLElement>(".overlay.github-board-modal");
+/** Closes the board modal the way a person leaves it: its Close button. */
+async function closeBoard() {
+  const close = boardModal()?.querySelector<HTMLButtonElement>(".github-board-modal-close");
+  if (close) await React.act(() => close.click());
+  assert.equal(boardModal(), null, "The board modal closes");
+}
 async function go(label: string) {
+  // The board modal covers the menu: a scenario that moves on to a module leaves the board first.
+  await closeBoard();
   const button = [...host.querySelectorAll<HTMLButtonElement>("main nav button")].find(b => b.textContent?.startsWith(label));
   assert.ok(button, "Missing project view " + label);
   await React.act(() => button.click());
 }
+/** The GitHub side-panel group's rail button: present only while GitHub is connected. */
+const githubButton = () => host.querySelector<HTMLButtonElement>('.side-group-rail button[aria-label^="GitHub"]');
+/** The Pull requests indicator, on the GitHub rail button since Stage 4: its dot, and its name for a screen reader. */
+const pullsIndicator = () => githubButton()?.querySelector(".side-group-dot")?.getAttribute("data-indicator");
+/**
+ * Opens the full Pull requests board (Stage 4: the Pull requests screen left the menu): the GitHub rail button, the
+ * Pull requests sub-tab, then Expand. The module under the modal stays what it was.
+ */
+async function openPullRequests() {
+  if (boardModal()?.querySelector("h2")?.textContent === "Pull requests") return;
+  await closeBoard();
+  await waitFor("the GitHub rail button (GitHub connected)", () => !!githubButton());
+  if (githubButton()!.getAttribute("aria-pressed") !== "true") await React.act(() => githubButton()!.click());
+  const tab = [...host.querySelectorAll<HTMLButtonElement>('.side-panel [role="tab"]')].find(b => b.textContent === "Pull requests");
+  assert.ok(tab, "The GitHub group offers Pull requests");
+  if (tab.getAttribute("aria-selected") !== "true") await React.act(() => tab.click());
+  const expand = [...host.querySelectorAll<HTMLButtonElement>(".side-panel button")].find(b => b.textContent?.trim() === "Expand");
+  assert.ok(expand, "The GitHub group offers Expand");
+  await React.act(() => expand.click());
+  await waitFor("the Pull requests board modal", () => boardModal()?.querySelector("h2")?.textContent === "Pull requests");
+}
+/** The board's own Refresh: the GitHub panel has a button of the same name. */
+const refreshBoard = () => boardModal()?.querySelector<HTMLButtonElement>('button[aria-label="Refresh pull requests"]') ?? null;
+/** The module shown, by its label (a tab's screen-reader count, ", 1 active flows", is left out). */
+const currentView = () => host.querySelector('main nav button[aria-current="page"]')?.textContent?.split(",")[0];
 /**
  * The app's short timers (up to 2 s) started while `trackTimers` is on and not yet run or cleared: a state a
  * check can wait on, so a late reaction (a notice raised some milliseconds after a refusal) has run before it.
@@ -324,7 +368,13 @@ try {
     runtime()?.textContent?.includes("Keryx Desktop4.3.2Keryx CLI1.0.0") === true);
   assert.ok(runtime()?.textContent?.includes("ConnectionLocal"));
   assert.doesNotMatch(host.querySelector(".usage-footer")!.textContent!, /Desktop|CLI/);
-  await React.act(() => setPrefs({ sidePanel: previousPanel }));
+  // D7: no binding yet, and gh's active account is "me", so GitHub is connected with no board viewer. The GitHub group's
+  // Issues read with gh's active login, as the Issues screen did before Stage 4.
+  await waitFor("GitHub is connected through gh's active account", () => !!githubButton());
+  await React.act(() => setPrefs({ sidePanel: "github", sidePanelSub: { ...getPrefs().sidePanelSub, github: "issues" } }));
+  await waitFor("the group's Issues read with gh's active login", () => issueLogins.includes("me"));
+  assert.ok(issueLogins.every(login => login === "me"), "No other login reads the issues");
+  await React.act(() => setPrefs({ sidePanel: previousPanel, sidePanelSub: { ...getPrefs().sidePanelSub, github: "pulls" } }));
   assert.ok(host.textContent?.includes("Choose a GitHub account"));
   await React.act(() => namedButton("Manage GitHub accounts").click());
   assert.equal(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent, "Integrations");
@@ -367,41 +417,63 @@ try {
   // Review warms once for the active gh account and once after onboarding binds it.
   const accountReads = [cwd, cwd];
   assert.deepEqual(reads, accountReads);
-  // The Pull requests dot only: the Reviews dot shares the base class and comes first in the nav.
-  const reviewDot = () => host.querySelector("nav .review-tab-dot:not(.reviews-tab-dot)")?.getAttribute("data-indicator");
-  assert.equal(reviewDot(), "attention", "Review requests reach the navigation on Sessions");
+  // Stage 4: the Pull requests indicator is the GitHub rail button's (dot and name); the menu has only the Reviews dot.
+  assert.equal(pullsIndicator(), "attention", "Review requests reach the GitHub rail button on Sessions");
+  assert.equal(githubButton()?.getAttribute("aria-label"), "GitHub, Review or changes requested");
+  assert.equal(host.querySelectorAll("main nav .review-tab-dot:not(.reviews-tab-dot)").length, 0, "The menu has no Pull requests dot");
   assert.ok(reviewReads.length > 0, "The Reviews list is read while its tab is hidden");
   assert.equal(host.querySelector("nav .reviews-tab-dot"), null, "No Review waits on the viewer");
   const hiddenReviewReads = reviewReads.length;
-  await React.act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "3", metaKey: true, bubbles: true })); });
-  assert.equal(host.querySelector('main nav button[aria-current="page"]')?.textContent, "Reviews");
+  const press = (key: string) => React.act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key, metaKey: true, bubbles: true })); });
+  await press("3");
+  assert.equal(currentView(), "Reviews");
   assert.ok(host.textContent?.includes("No Keryx reviews yet"));
   assert.ok(reviewReads.length > hiddenReviewReads, "Showing the Reviews tab reads the list again");
-  await go("Pull requests");
+  // AC1: ⌘5 and ⌘6 (Issues and Metaproject before Stage 4) name no module any more: the view stays.
+  await press("5");
+  assert.equal(currentView(), "Reviews", "⌘5 opens nothing");
+  await press("6");
+  assert.equal(currentView(), "Reviews", "⌘6 opens nothing");
+  // AC3: while GitHub is connected, Choose a pull request opens the GitHub group on Pull requests; the module stays Reviews.
+  assert.equal(host.querySelector(".side-panel"), null, "The side panel starts closed");
+  await React.act(() => namedButton("Choose a pull request").click());
+  assert.equal(currentView(), "Reviews", "The module stays Reviews");
+  assert.equal(host.querySelector(".side-panel .side-group-title")?.textContent, "GitHub");
+  assert.equal(host.querySelector('.side-panel [role="tab"][aria-selected="true"]')?.textContent, "Pull requests");
+  assert.equal(githubButton()?.getAttribute("aria-pressed"), "true");
+  assert.ok(host.querySelector('.side-panel button[aria-label="#12, Navigation proof, Open"]'), "The group lists the PRs from the layer");
+  await openPullRequests();
   assert.equal(host.querySelector('.titlebar-right button[aria-label="Activity"]'), null);
-  assert.ok(host.textContent?.includes("Navigation proof"));
-  const browserLink = () => host.querySelector<HTMLAnchorElement>('a[aria-label="Open on GitHub: PR #12"]');
+  assert.ok(boardModal()?.textContent?.includes("Navigation proof"));
+  const browserLink = () => boardModal()?.querySelector<HTMLAnchorElement>('a[aria-label="Open on GitHub: PR #12"]');
   assert.equal(browserLink()?.href, prUrl);
   await React.act(() => namedButton("List").click());
   assert.equal(browserLink()?.href, prUrl);
   assert.ok(namedButton("Open in session for #12"));
   await React.act(() => namedButton("Board").click());
+  // The board is a modal over the module it was opened on: Reviews stays the module, and the session view stays hidden.
+  assert.equal(currentView(), "Reviews");
   assert.ok(composer.closest("[hidden]"));
+  assert.equal(boardModal()?.contains(composer), false);
+  await closeBoard();
   await React.act(() => namedButton("Settings").click());
   assert.equal(host.querySelector('main .project-views'), null);
+  assert.equal(githubButton(), null, "Settings has no rail");
   await React.act(() => namedButton("Close Settings").click());
-  assert.equal(host.querySelector('main nav button[aria-current="page"] .review-tab-dot')?.getAttribute("data-indicator"), "attention");
+  assert.equal(currentView(), "Reviews", "Settings returns to the module under the board");
+  assert.equal(githubButton()?.getAttribute("aria-label"), "GitHub, Review or changes requested");
   await go("Flows");
-  assert.equal(reviewDot(), "attention", "Flows keeps the project notice");
+  assert.equal(pullsIndicator(), "attention", "Flows keeps the project notice");
   offline = true;
-  await go("Pull requests");
-  assert.deepEqual(reads, accountReads);
-  assert.ok(host.textContent?.includes("Navigation proof"));
-  const refresh = host.querySelector<HTMLButtonElement>('button[aria-label="Refresh pull requests"]');
+  await openPullRequests();
+  assert.equal(currentView(), "Flows", "The board opens over Flows");
+  assert.deepEqual(reads, accountReads, "Opening the board reads nothing: the layer holds the snapshot");
+  assert.ok(boardModal()?.textContent?.includes("Navigation proof"));
+  const refresh = refreshBoard();
   assert.ok(refresh && !refresh.disabled);
   await React.act(() => refresh.click());
-  assert.ok(host.textContent?.includes("Last available snapshot"));
-  assert.ok(host.textContent?.includes("Navigation proof"));
+  assert.ok(boardModal()?.textContent?.includes("Last available snapshot"));
+  assert.ok(boardModal()?.textContent?.includes("Navigation proof"));
   assert.deepEqual(reads, [...accountReads, cwd]);
   await go("Sessions");
   const current = host.querySelector<HTMLTextAreaElement>("textarea");
@@ -467,9 +539,9 @@ try {
   assert.deepEqual(replies, [reply, reply]);
   assert.match(host.textContent ?? "", /1 question is waiting for a reply/);
   assert.deepEqual(prompted, ["nav-session"], "Answers and status reads send no turn: the review turn is the only one");
-  await go("Pull requests");
+  await openPullRequests();
   // The board learns of the session's registered attempt from its next read (v2 data on the card slot).
-  await React.act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Refresh pull requests"]')!.click());
+  await React.act(() => refreshBoard()!.click());
   await waitFor("#12's slot shows the registered attempt", () => /^Review · (running|needs your answer)$/.test(host.querySelector('[aria-label="Keryx work for #12"] [data-slot="review"]')?.textContent ?? ""));
   assert.match(host.querySelector('[aria-label="Keryx work for #12"] [data-slot="review"]')?.textContent ?? "", /^Review · (running|needs your answer)$/);
   // The card opens the exact ACP conversation that started this review.
@@ -479,9 +551,10 @@ try {
       .find(b => /^Review · (running|needs your answer) for #12$/.test(b.getAttribute("aria-label") ?? ""));
     assert.ok(reviewAction, "The PR card offers its review");
     await React.act(async () => { reviewAction.click(); });
-    await waitFor("the originating review session opens", () => host.querySelector('main nav button[aria-current="page"]')?.textContent === "Sessions");
+    // Opening the session navigates out of the board modal, which closes.
+    await waitFor("the originating review session opens", () => !boardModal() && currentView() === "Sessions");
     assert.equal(newSessions, countBeforeReopen, "Reopening the review creates no new session");
-    await go("Pull requests");
+    await openPullRequests();
   }
 
   // "Open in session" with an older keryx: a new session opens, the PR URL waits in the composer, a notice says the binding was not saved.
@@ -520,13 +593,13 @@ try {
   const olderTurns = [...prompted];
   // A keryx that stores the subject: the second press opens a bound session, the third opens the same one.
   storesSubject = true;
-  await go("Pull requests");
+  await openPullRequests();
   await React.act(() => namedButton("Open in session for #12").click());
   await waitFor("keryx stores the bound session", () => stored.size === 1 && shownComposer()?.value === prUrl);
   watcher.disconnect();
   assert.deepEqual(notices, [1], "The older keryx's notice appeared once, after the first turn");
   assert.equal(opened(), firstOpen + 2);
-  await go("Pull requests");
+  await openPullRequests();
   await waitFor("#12 counts its bound session", () => !!findButton("Session for #12"));
   await React.act(() => namedButton("Session for #12").click());
   await waitFor("the session header names PR #12", () => host.querySelector(".titlebar")?.textContent?.includes("PR org/project#12") === true);
@@ -545,7 +618,7 @@ try {
   assert.equal(launch.querySelector<HTMLSelectElement>('select[aria-label="Pull request"]')?.value, "12");
   await React.act(() => [...launch.querySelectorAll("button")].find(button => button.textContent === "Cancel")!.click());
   // The menu's New session creates another session bound to the same PR.
-  await go("Pull requests");
+  await openPullRequests();
   await React.act(() => namedButton("More sessions for #12").click());
   const menuNew = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "New session");
   assert.ok(menuNew);
@@ -569,7 +642,7 @@ try {
   await waitFor("the PR item modal closes again", () => !itemModal());
 
   // AC16: PR without Flow and review -> Open in session -> /review -> review link on the card.
-  await go("Pull requests");
+  await openPullRequests();
   const bareSlot = (slot: string) => host.querySelector(`[aria-label="Keryx work for #13"] [data-slot="${slot}"] button`)?.textContent;
   assert.equal(bareSlot("review"), "Run review", "#13 has no local review");
   assert.equal(bareSlot("flow"), "Create Flow", "#13 has no Flow");
@@ -586,14 +659,14 @@ try {
   assert.equal(shownComposer()?.value, barePrUrl, "The composer holds the PR URL");
   assert.ok(host.querySelector(".titlebar")?.textContent?.includes("PR org/project#13"));
   // Pressing it again, from another session, opens the same session: no second session/new.
-  await go("Pull requests");
+  await openPullRequests();
   // "latest" opens the newest of #12's two bound sessions: the one the menu created.
   const newest12 = [...stored.values()].filter(entry => (entry._meta.keryx.subject as { number?: number } | undefined)?.number === 12)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]!.sessionId; // two are stored, asserted above
   await React.act(() => namedButton("2 sessions for #12").click());
   await waitFor("the newest #12 session is shown", () => loaded.at(-1) === newest12
     && host.querySelector(".titlebar")?.textContent?.includes("PR org/project#12") === true);
-  await go("Pull requests");
+  await openPullRequests();
   assert.equal(bareSlot("session"), "Session");
   const loadsBefore = loaded.length;
   await React.act(() => namedButton("Session for #13").click());
@@ -627,8 +700,8 @@ try {
   }
   assert.ok(!reviewTurns[1]!.text.includes("Request:"), "A bare /review carries no request line");
   // The attempt the skill registered is the card's review link once the board reads again.
-  await go("Pull requests");
-  await React.act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Refresh pull requests"]')!.click());
+  await openPullRequests();
+  await React.act(() => refreshBoard()!.click());
   await waitFor("#13's review slot shows the registered attempt", () => bareSlot("review") === "Review · running");
   assert.equal(bareSlot("flow"), "Create Flow");
   assert.equal(bareSlot("session"), "Session");
@@ -658,7 +731,9 @@ try {
   await setLimit("0");
   holdBoardReviewStatus = new Promise(resolve => { releaseBoardReviewStatus = resolve; });
   await React.act(() => startInDialog());
-  await waitFor("the board launch sends its review turn and closes", () => !!boardOrigin && !document.querySelector('.review-launch-overlay [role="dialog"]'));
+  // The review start shows its session: the launch dialog and the board modal both close.
+  await waitFor("the board launch sends its review turn and closes", () => !!boardOrigin && !document.querySelector('.review-launch-overlay [role="dialog"]')
+    && !boardModal());
   assert.equal(newSessions, openBeforeBoardLaunch + 1);
   assert.deepEqual(boardStarts, [], "Run review sends no review_run start");
   assert.deepEqual(reviewTurns.slice(2).map(turn => turn.sessionId), [boardOrigin]);
@@ -673,12 +748,12 @@ try {
   // AC8: a turn already accepted for this PR exposes its existing round, before its package is registered.
   const turnsWhileBusy = prompted.length;
   await waitFor("the review history call is pending after launch", () => confirmingBoardReview);
-  await go("Pull requests");
+  await openPullRequests();
   assert.ok(findButton("Review · running for #14"), "The accepted review updates the PR row before the pending history read");
   await React.act(() => releaseBoardReviewStatus());
   holdBoardReviewStatus = undefined;
   await React.act(() => namedButton("Review · running for #14").click());
-  await waitFor("the running review opens its original session", () => host.querySelector(".titlebar")?.textContent?.includes("PR org/project#14") === true);
+  await waitFor("the running review opens its original session", () => !boardModal() && host.querySelector(".titlebar")?.textContent?.includes("PR org/project#14") === true);
   assert.equal(document.querySelector('.review-launch-overlay [role="dialog"]'), null);
   assert.equal(prompted.length, turnsWhileBusy, "A busy session gets no second turn");
   assert.deepEqual(boardStarts, [], "A busy session starts no detached worker");
@@ -727,13 +802,13 @@ try {
   localStorage.removeItem("keryx.session-reviews.v1:" + cwd);
   await React.act(async () => root.render(<ToastProvider><App /></ToastProvider>));
   await waitFor("the reopened Desktop is connected", () => !!host.querySelector<HTMLTextAreaElement>(".composer textarea:not([disabled])"));
-  await go("Pull requests");
+  await openPullRequests();
   await waitFor("the board has the persisted review origin", () => !!findButton("Review · running for #14"));
   const beforeColdOpen = newSessions;
   const beforeColdLoad = loaded.length;
   await React.act(() => namedButton("Review · running for #14").click());
   await waitFor("the original session is restored without Desktop review storage", () =>
-    host.querySelector(".titlebar")?.textContent?.includes("Review #14") === true);
+    !boardModal() && host.querySelector(".titlebar")?.textContent?.includes("Review #14") === true);
   assert.equal(newSessions, beforeColdOpen);
   // The bound session is now the newest stored one, so the reopened window may already show it: no second load then.
   assert.ok(loaded.slice(beforeColdLoad).every(id => id === boardOrigin) && loaded.at(-1) === boardOrigin, "The original session is the one shown");
@@ -747,15 +822,30 @@ try {
   await React.act(() => projectSettings.click());
   await chooseAccount("second");
   // The account switch remounts the board: the header request handled earlier is gone and does not reopen the panel.
-  await go("Pull requests");
-  await waitFor("the board of the second account", () => host.textContent?.includes("Signed in as second") === true);
+  await openPullRequests();
+  await waitFor("the board of the second account", () => boardModal()?.textContent?.includes("Signed in as second") === true);
   assert.equal(host.querySelector(".review-detail-panel"), null, "A handled header focus is not replayed by a remounted board");
   await go("Sessions");
   assert.equal(host.querySelector(".usage-footer .project-github-account")?.textContent, "GitHub · @second");
   assert.equal(host.querySelector(".session-review-activity"), null, "Another account cannot see the previous account's review");
+  assert.equal(getPrefs().sidePanel, "github", "The GitHub group is still open");
   await React.act(() => namedButton("GitHub · @second").click());
   await React.act(() => namedButton("Disconnect from project").click());
   assert.equal(host.querySelector(".usage-footer .project-github-account")?.textContent, "GitHub · Not connected");
+  // GitHub is no longer connected (an explicit skip): the GitHub group and its rail button go, and the open group closes.
+  await waitFor("the GitHub group closes with the connection", () => !githubButton() && !host.querySelector(".side-panel"));
+  assert.equal(getPrefs().sidePanel, null);
+  // AC3: Reviews says GitHub is not connected and offers an account; AC1: ⌘4 is Metaproject, ⌘5 and ⌘6 open nothing.
+  await press("3");
+  assert.equal(currentView(), "Reviews");
+  const reviewsScreen = () => host.querySelector('.project-content .view:not([hidden])');
+  assert.equal(reviewsScreen()?.querySelector("h3")?.textContent, "GitHub is not connected");
+  assert.ok([...reviewsScreen()!.querySelectorAll("button")].some(button => button.textContent === "Choose an account"));
+  await press("4");
+  assert.equal(currentView(), "Metaproject");
+  await press("5");
+  await press("6");
+  assert.equal(currentView(), "Metaproject");
 } finally {
   await React.act(() => root.unmount());
   clearMocks();
