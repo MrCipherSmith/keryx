@@ -11,6 +11,8 @@ const reads: string[] = [];
 const reviewReads: string[] = [];
 /** The logins the issue reads were made with. */
 const issueLogins: string[] = [];
+/** While set, GitHub answers no issue read: the Issues board shows the error with its GitHub accounts link. */
+let issuesUnavailable = false;
 const starts: unknown[] = [];
 const replies: unknown[] = [];
 let refuseReply = true;
@@ -243,6 +245,7 @@ mockIPC(async (cmd, args) => {
     case "issues_request": {
       // The GitHub group's Issues list: the account is verified, then the repository's issues are read.
       const { login, action } = args as { login: string; action: string };
+      if (issuesUnavailable) throw "unavailable: GitHub could not be reached.";
       issueLogins.push(login);
       const viewer = { host: "github.com", login, nodeId: "U_" + login };
       return action === "list" ? { viewer, items: [], nextCursor: null, incomplete: false } : { viewer };
@@ -296,6 +299,21 @@ async function openPullRequests() {
 }
 /** The board's own Refresh: the GitHub panel has a button of the same name. */
 const refreshBoard = () => boardModal()?.querySelector<HTMLButtonElement>('button[aria-label="Refresh pull requests"]') ?? null;
+/** A button inside the board modal, by its name: the module under the modal (Reviews) has its own List and Board. */
+const findBoardButton = (label: string) => [...(boardModal()?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
+  .find(b => b.getAttribute("aria-label") === label || b.textContent?.trim() === label);
+function boardButton(label: string) {
+  const button = findBoardButton(label);
+  assert.ok(button, "Missing board modal button " + label);
+  return button;
+}
+/** Runs a command palette item by its label, with the palette opened by ⌘K. */
+async function runPalette(label: string) {
+  await React.act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true })); });
+  const option = [...host.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.querySelector(".palette-label")?.textContent === label);
+  assert.ok(option, "The palette offers " + label);
+  await React.act(async () => option.click());
+}
 /** The module shown, by its label (a tab's screen-reader count, ", 1 active flows", is left out). */
 const currentView = () => host.querySelector('main nav button[aria-current="page"]')?.textContent?.split(",")[0];
 /**
@@ -447,10 +465,13 @@ try {
   assert.ok(boardModal()?.textContent?.includes("Navigation proof"));
   const browserLink = () => boardModal()?.querySelector<HTMLAnchorElement>('a[aria-label="Open on GitHub: PR #12"]');
   assert.equal(browserLink()?.href, prUrl);
-  await React.act(() => namedButton("List").click());
+  // R1-m11: the PR board's own toggles; the Reviews module under the modal has buttons of the same names.
+  await React.act(() => boardButton("List").click());
+  assert.equal(boardButton("List").getAttribute("aria-pressed"), "true", "The PR board shows its list");
   assert.equal(browserLink()?.href, prUrl);
-  assert.ok(namedButton("Open in session for #12"));
-  await React.act(() => namedButton("Board").click());
+  assert.ok(boardButton("Open in session for #12"));
+  await React.act(() => boardButton("Board").click());
+  assert.equal(boardButton("Board").getAttribute("aria-pressed"), "true", "The PR board shows its columns again");
   // The board is a modal over the module it was opened on: Reviews stays the module, and the session view stays hidden.
   assert.equal(currentView(), "Reviews");
   assert.ok(composer.closest("[hidden]"));
@@ -462,6 +483,41 @@ try {
   await React.act(() => namedButton("Close Settings").click());
   assert.equal(currentView(), "Reviews", "Settings returns to the module under the board");
   assert.equal(githubButton()?.getAttribute("aria-label"), "GitHub, Review or changes requested");
+  // R1-M2: Settings opened from inside the board modal (the Issues board's GitHub accounts link) keeps the board. It is not
+  // drawn over Settings; Back shows it again over the same module, and focus stays in it, not on the Sessions composer.
+  await go("Sessions");
+  issuesUnavailable = true;
+  await runPalette("Open issue board");
+  await waitFor("the Issues board offers its GitHub accounts link", () => !!findBoardButton("GitHub accounts"));
+  await React.act(() => boardButton("GitHub accounts").click());
+  assert.equal(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent, "Integrations");
+  assert.equal(boardModal(), null, "The board modal is not drawn over Settings");
+  issuesUnavailable = false;
+  await React.act(() => namedButton("Close Settings").click());
+  assert.equal(currentView(), "Sessions", "Back returns to the module under the board");
+  assert.equal(boardModal()?.querySelector("h2")?.textContent, "Issues", "Back shows the board modal again");
+  // Back's focus restore runs on the next frame: by the frame after it, focus must still be inside the board modal.
+  await React.act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
+  await React.act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
+  assert.notEqual(document.activeElement, composer, "Back does not move focus to the composer under the board modal");
+  assert.ok(boardModal()?.contains(document.activeElement), "Focus stays in the board modal");
+  await closeBoard();
+  // R1-M3: Settings has no rail, no side panel and no board modal. The palette's side-panel and board commands leave it
+  // first, as Back does, so the group or the board they open is shown.
+  await React.act(() => namedButton("Settings").click());
+  await runPalette("Show session panel");
+  assert.equal(currentView(), "Sessions", "Show session panel leaves Settings for the module it was opened from");
+  assert.equal(host.querySelector(".side-panel .side-group-title")?.textContent, "Session");
+  await React.act(() => namedButton("Settings").click());
+  await runPalette("Open pull request board");
+  assert.equal(currentView(), "Sessions", "Open pull request board leaves Settings");
+  assert.equal(boardModal()?.querySelector("h2")?.textContent, "Pull requests", "The board modal is shown");
+  await closeBoard();
+  await React.act(() => namedButton("Settings").click());
+  await runPalette("Open pull requests");
+  assert.equal(currentView(), "Sessions", "Open pull requests leaves Settings");
+  assert.equal(host.querySelector(".side-panel .side-group-title")?.textContent, "GitHub");
+  assert.equal(host.querySelector('.side-panel [role="tab"][aria-selected="true"]')?.textContent, "Pull requests");
   await go("Flows");
   assert.equal(pullsIndicator(), "attention", "Flows keeps the project notice");
   offline = true;

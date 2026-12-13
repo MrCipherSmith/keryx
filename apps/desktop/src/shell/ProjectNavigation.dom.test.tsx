@@ -177,3 +177,8 @@ test("Welcome opens the project picker and reopens a remote target in its own na
   const fixture = fileURLToPath(new URL("../test/ssh-project.fixture.tsx", import.meta.url));
   execFileSync(process.execPath, [fixture], { timeout: 8000, stdio: "pipe" });
 });
+
+test("AC3 a local project with no binding whose first gh read fails has no GitHub group, and Reviews renders its list, whose empty state names the failed read and offers Choose an account", () => {
+  const fixture = fileURLToPath(new URL("../test/reviews-account-error.fixture.tsx", import.meta.url));
+  execFileSync(process.execPath, [fixture], { timeout: 8000, stdio: "pipe" });
+});

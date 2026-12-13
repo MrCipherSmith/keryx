@@ -14,10 +14,10 @@ import {
 } from "./platform/commands";
 import { watchAppearance, setPrefs, MOD } from "./lib/prefs";
 import { basename, errMessage } from "./lib/format";
-import { Dialog, EmptyState, overlayOpen } from "./components/ui";
+import { Dialog, overlayOpen } from "./components/ui";
 import { AppShell, PROJECT_VIEWS, projectViewForKey, type View } from "./shell/AppShell";
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
-import { navigationPaletteItems, type BoardKind } from "./shell/paletteNav";
+import { navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
 import { SettingsView, type SettingsTab } from "./shell/SettingsView";
 import { ProjectsSettings } from "./shell/ProjectsSettings";
 import { prepareProjectSettings, restoreProject, useProjectCatalog, watchProjectSettings } from "./shell/projectCatalog";
@@ -29,7 +29,7 @@ import { ProjectReviewBoard } from "./review/ReviewBoard";
 import type { ReviewIntent } from "./review/ReviewWorkspace";
 import type { FixFindingsFlow } from "./reviews/model";
 import { ReviewsView, type ReviewsFocus, type ReviewsTabIndicator } from "./reviews/ReviewsView";
-import { choosePullRequest, ReviewsGate } from "./reviews/reviewsGate";
+import { choosePullRequest, pullRequestsUnavailable, ReviewsGate } from "./reviews/reviewsGate";
 import { RoutingSettings } from "./shell/RoutingSettings";
 import { ReviewLaunchDialog, SessionReviewDeadlineSupport, reviewDeadlineUpgrade } from "./review/ReviewLaunchDialog";
 import { SessionReviewActivity, type ReviewCardMemory } from "./review/SessionReviewActivity";
@@ -294,7 +294,9 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   useEffect(() => {
     if (!githubConnected && board) setBoard(null);
   }, [githubConnected, board]);
-  const shownBoard = githubConnected ? board : null;
+  // Settings replaces the work area and has no rail: the board modal is kept but not drawn there, and Back shows it again
+  // (the Issues board links to Integrations).
+  const shownBoard = githubConnected && view !== "settings" ? board : null;
   const [reviewsNotice, setReviewsNotice] = useState<{ binding?: string; indicator: ReviewsTabIndicator }>();
   const updateReviewsNotice = useCallback((indicator: ReviewsTabIndicator) => {
     setReviewsNotice({ binding: reviewViewer, indicator });
@@ -378,9 +380,9 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       settingsFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     }
     setSettingsTab(tab);
-    // Settings replaces the work area, which the board modal would cover (the Issues board links to Integrations).
-    showView("settings");
-  }, [view, showView]);
+    // Not `showView`: a board modal open under Settings is kept (hidden there, `shownBoard`) and comes back with Back.
+    setView("settings");
+  }, [view]);
 
   const closeSettings = useCallback(() => {
     setView(settingsReturn.current);
@@ -390,6 +392,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       return;
     }
     requestAnimationFrame(() => {
+      // A board modal shown again (or any other layer) holds focus with its own trap.
+      if (overlayOpen()) return;
       if (settingsFocus.current?.isConnected) settingsFocus.current.focus();
       else if (settingsReturn.current === "session") composer.current?.focus();
     });
@@ -399,6 +403,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     const login = ["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"];
     const tab = await ptyOpenRun(cwd, login, `GitHub sign-in · ${host}`, 100, 30);
     settingsProjectReturn.current = false;
+    // The sign-in runs in a terminal tab: a board modal kept under Settings would cover it.
+    setBoard(null);
     closeSettings();
     showTerminalTab(tab);
   } : undefined;
@@ -588,11 +594,21 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     return { tone: "ok", label: "Ready", detail: state.agentVersion ? `keryx ${state.agentVersion} · ${state.profile} profile` : undefined };
   }, [state.phase, state.busy, state.agentVersion, state.profile, s.fatal, host]);
 
+  // The palette's side-panel and board commands. Settings has no rail or panel and hides the board modal, so they leave
+  // Settings first, as Back does; anywhere else they only open the group or the board.
+  const paletteSideGroup = useCallback<NavigationPaletteInput["openSideGroup"]>((group, sub) => {
+    if (view === "settings") closeSettings();
+    openSideGroup(group, sub);
+  }, [view, closeSettings]);
+  const paletteBoard = useCallback((kind: BoardKind) => {
+    if (view === "settings") closeSettings();
+    openBoard(kind);
+  }, [view, closeSettings, openBoard]);
+
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [
-      // Spec §6.2: the modules, the side-panel groups and, while GitHub is connected, its lists and boards.
-      ...navigationPaletteItems({ project: basename(cwd), connected: githubConnected, go, openSideGroup, openBoard }),
-      { id: "v-settings", group: "Go to", label: "Settings", icon: "settings", hint: `${MOD},`, run: () => go("settings") },
+      // Spec §6.2: the modules and Settings, the side-panel groups and, while GitHub is connected, its lists and boards.
+      ...navigationPaletteItems({ project: basename(cwd), connected: githubConnected, go, openSideGroup: paletteSideGroup, openBoard: paletteBoard }),
       {
         id: "a-new",
         group: "Session",
@@ -646,7 +662,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       { id: "t-dark", group: "Appearance", label: "Theme: Dark", icon: "moon", run: () => setPrefs({ theme: "dark" }) },
     );
     return items;
-  }, [go, s, state.busy, state.phase, state.modes, state.commands, state.sessions, state.sessionId, recents, projectNames, cwd, identity, openFolder, switchProject, fillComposer, runProject, openListedSession, githubConnected, openBoard]);
+  }, [go, s, state.busy, state.phase, state.modes, state.commands, state.sessions, state.sessionId, recents, projectNames, cwd, identity, openFolder, switchProject, fillComposer, runProject, openListedSession, githubConnected, paletteSideGroup, paletteBoard]);
 
   const topPermission = s.permissions[0];
   const topAsk = s.asks[0];
@@ -896,11 +912,19 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     content: <GitHubPanelContent cwd={cwd} sessionSubject={shownSubject} issueLogin={boardViewer ?? ghLogin ?? null} issueRequest={issueRequest}
       flows={flows.cards} sessions={subjectSessions} boardOpen={shownBoard} onChooseAccount={openProjectSettings} />,
   } : undefined;
+  // Reviews works while GitHub is not connected (this computer has no account or repository for an SSH project, or the
+  // first account read failed): its empty list then says why no pull request can be chosen, and leads to Project Settings.
+  const accountState = github.account.state;
+  const accountReason = github.reason;
+  const accountReadError = github.account.error || github.account.ghError;
+  const noPullRequests = useMemo(() => pullRequestsUnavailable({
+    state: accountState, connected: githubConnected, reason: accountReason, error: accountReadError, onAction: openProjectSettings,
+  }), [accountState, githubConnected, accountReason, accountReadError, openProjectSettings]);
   const reviewsList = (
     <ReviewsView key={reviewViewer ?? "active-gh"} expectedViewer={reviewViewer} active={workView === "reviews"} cwd={cwd}
       focus={reviewsFocus} onFocusHandled={reviewsFocusHandled} reloadSignal={github.watcher.polls}
       rulesTarget={boardIdentity} onIndicatorChange={updateReviewsNotice} onVerifiedList={setVerifiedReviewList} flows={flows.cards} reviewModels={reviewModels}
-      onChoosePullRequest={choosePullRequest(githubConnected)} onCheckReviewRouting={checkReviewRouting}
+      onChoosePullRequest={choosePullRequest(githubConnected)} pullRequestsUnavailable={noPullRequests} onCheckReviewRouting={checkReviewRouting}
       sessionMarks={s.marks} onResumeReview={resumeInterruptedReview} runCommand={boardReviewRun} onOpenOriginSession={openOriginReviewSession} onOpenReviewSession={openReviewWorkspace} onFixFindings={fixFindingsFromReviews} onOpenFlow={openFlow} />
   );
 
@@ -971,12 +995,10 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       <div className="view" hidden={view !== "reviews"}>
         <ReviewsGate state={github.account.state} reviewConnected={github.reviewConnected} reviewReason={github.reviewReason}
           ssh={sshGitHub} account={githubAccount} onChooseAccount={openProjectSettings}
-          // After a failed first account read (the D7 case, owner decision 2026-12-13) Reviews renders as before Stage 4.
-          legacy={sshGitHubBlocked ?? (reviewDisconnected ? (
-            <EmptyState title="GitHub is not connected" icon="checklist">
-              <Button onClick={openProjectSettings}>Choose an account</Button>
-            </EmptyState>
-          ) : (githubAccount || githubAccountError) ? reviewsList : null)}>
+          // After a failed first account read (the D7 case, owner decision 2026-12-13) Reviews renders as before Stage 4. That
+          // read never holds a configured binding without a login, so of today's expression only the SSH screen (an SSH
+          // project) and the Reviews list (a local one) can be reached.
+          legacy={sshGitHubBlocked ?? reviewsList}>
           {reviewsList}
         </ReviewsGate>
       </div>

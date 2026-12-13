@@ -87,6 +87,9 @@ describe("AC3: the Reviews screens", () => {
       await show({ state: "ready", reviewReason: reason });
       expect(host.querySelector("h3")?.textContent).toBe("GitHub is not connected");
       expect(buttons()).toEqual(["Choose an account"]);
+      // R1-m1: the action is the EmptyState's action, as on the other "GitHub is not connected" screens, not body text.
+      expect(host.querySelector(".empty-actions button")?.textContent).toBe("Choose an account");
+      expect(host.querySelector(".empty-body")).toBeNull();
       await press("Choose an account");
       expect(chosen).toBe(1);
       expect(host.textContent).not.toContain("Reviews list");
@@ -128,6 +131,44 @@ describe("AC3: the Reviews screens", () => {
     expect(gates.reason).toBe("ssh-browsing-unavailable");
     await show({ state: "ready", ...gates, ssh: sshHost(["remote-reader"]), login: "remote-reader" });
     expect(host.textContent).toBe("Reviews list");
+  });
+});
+
+describe("R1-M4: why no pull request can be chosen while the Reviews list is drawn and GitHub is not connected", () => {
+  let acted = 0;
+  const onAction = () => { acted++; };
+  const reason = (input: Omit<Parameters<typeof gate.pullRequestsUnavailable>[0], "onAction">) => gate.pullRequestsUnavailable({ ...input, onAction });
+
+  test("(a) an SSH project reading through this computer with no account or repository there: the reason and Project Settings", () => {
+    const gates = githubGates({ state: "ready", source: "this-computer", project: null, ghActive: false, reviewViewer: "remote-reader", localGitHub: false });
+    // Reviews works (the list is drawn) while the GitHub group is absent.
+    expect(gate.reviewsScreen("ready", gates.reviewConnected, gates.reviewReason)).toEqual({ kind: "reviews" });
+    const shown = reason({ state: "ready", connected: gates.connected, reason: gates.reason, error: "" });
+    expect(shown?.text).toBe("Pull requests are read through this computer, which has no GitHub account or repository for this project yet.");
+    expect(shown?.actionLabel).toBe("Project Settings");
+    acted = 0;
+    shown!.onAction();
+    expect(acted).toBe(1);
+  });
+
+  test("(b) the first account read failed (the D7 case): the read's error and Choose an account", () => {
+    const d7 = githubGates({ state: "error", source: "project", project: { eligible: true, configured: false, login: null }, ghActive: false,
+      reviewViewer: null, localGitHub: false });
+    expect(gate.reviewsScreen("error", d7.reviewConnected, d7.reviewReason)).toEqual({ kind: "legacy" });
+    const shown = reason({ state: "error", connected: d7.connected, reason: d7.reason, error: "gh: authentication failed" });
+    expect(shown?.text).toBe("GitHub could not be read for this project: gh: authentication failed");
+    expect(shown?.actionLabel).toBe("Choose an account");
+    acted = 0;
+    shown!.onAction();
+    expect(acted).toBe(1);
+  });
+
+  test("none while GitHub is connected, while the account is read, or where Reviews draws a reason screen instead of the list", () => {
+    expect(reason({ state: "ready", connected: true, reason: null, error: "" })).toBeUndefined();
+    expect(reason({ state: "loading", connected: false, reason: null, error: "" })).toBeUndefined();
+    for (const closed of ["no-repository", "skipped", "no-account", "ssh-host-unavailable"] as const) {
+      expect(reason({ state: "ready", connected: false, reason: closed, error: "" })).toBeUndefined();
+    }
   });
 });
 

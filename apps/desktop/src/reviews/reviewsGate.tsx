@@ -8,6 +8,7 @@ import type { GitHubAccountState, GitHubReason } from "../github/gates";
 import { openSideGroup } from "../panels/sideGroups";
 import type { ProjectGitHubAccount, SshGitHubAccounts } from "../platform/githubAccounts";
 import { SshGitHubUnavailable } from "../project/GitHubSettings";
+import type { PullRequestsUnavailable } from "./ReviewsView";
 
 export type ReviewsScreen =
   /** The account is being read: the gates are not known yet (§7.2). */
@@ -44,6 +45,37 @@ export function choosePullRequest(connected: boolean): (() => void) | undefined 
   return connected ? showPullRequests : undefined;
 }
 
+export interface PullRequestsUnavailableInput {
+  state: GitHubAccountState;
+  connected: boolean;
+  reason: GitHubReason | null;
+  /** Why the first account read failed: the project account's read error, else the D7 read's (`ghError`). */
+  error: string;
+  /** Opens Project Settings. */
+  onAction(): void;
+}
+
+/**
+ * Why Reviews' empty list has no "Choose a pull request" while the Reviews list is drawn and GitHub is not connected
+ * (the GitHub group, its palette items and the boards are all absent then):
+ * - an SSH project reading through this computer, which has no account or repository for it, while Reviews works with
+ *   the host account;
+ * - the first account read failed (the D7 case, owner decision 2026-12-13: Reviews renders as before Stage 4).
+ * Every other closed gate draws `ReviewsEmpty` instead of the list, so it needs no reason here.
+ */
+export function pullRequestsUnavailable({ state, connected, reason, error, onAction }: PullRequestsUnavailableInput): PullRequestsUnavailable | undefined {
+  if (connected) return undefined;
+  if (state === "error") return { text: `GitHub could not be read for this project: ${error}`, actionLabel: "Choose an account", onAction };
+  if (state === "ready" && reason === "ssh-browsing-unavailable") {
+    return {
+      text: "Pull requests are read through this computer, which has no GitHub account or repository for this project yet.",
+      actionLabel: "Project Settings",
+      onAction,
+    };
+  }
+  return undefined;
+}
+
 export interface ReviewsEmptyProps {
   reason: GitHubReason;
   /** The SSH host's accounts, for `ssh-host-unavailable`. */
@@ -65,11 +97,8 @@ export function ReviewsEmpty({ reason, ssh, account, onChooseAccount }: ReviewsE
       );
     case "skipped":
     case "no-account":
-      return (
-        <EmptyState title="GitHub is not connected" icon="checklist">
-          <Button onClick={onChooseAccount}>Choose an account</Button>
-        </EmptyState>
-      );
+      // The action sits in `actions`, as on every other "GitHub is not connected" screen.
+      return <EmptyState title="GitHub is not connected" icon="checklist" actions={<Button onClick={onChooseAccount}>Choose an account</Button>} />;
     case "ssh-host-unavailable":
       return ssh ? <SshGitHubUnavailable ssh={ssh} account={account} onSettings={onChooseAccount} /> : null;
     case "ssh-browsing-unavailable":
