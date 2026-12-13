@@ -61,6 +61,7 @@ let shell: typeof import("../shell/AppShell");
 let ToastProvider: typeof import("../components/Toasts").ToastProvider;
 let delegateBus: typeof import("../session/delegateBus");
 let sideSlots: typeof import("./sideSlots");
+let sideGroups: typeof import("./sideGroups");
 
 beforeAll(async () => {
   registerDom();
@@ -74,6 +75,7 @@ beforeAll(async () => {
   ToastProvider = (await import("../components/Toasts")).ToastProvider;
   delegateBus = await import("../session/delegateBus");
   sideSlots = await import("./sideSlots");
+  sideGroups = await import("./sideGroups");
   host = document.createElement("div");
   document.body.append(host);
   root = client.createRoot(host);
@@ -124,7 +126,7 @@ async function mount(over: { view?: "session" | "settings"; parentTurn?: number;
         ToastProvider,
         null,
         React.createElement(shell.AppShell, {
-          cwd: "/p", recents: [], projects: ["/p"], live: [], view: over.view ?? "session", title: "Session", hasSession: true,
+          cwd: "/p", recents: [], projects: ["/p"], live: [], view: over.view ?? "session", title: "Session",
           status: { tone: "ok", label: "Ready" }, flowsActive: 0, activity: "idle",
           onView: () => {}, onRemoveProject: () => {}, onOpenFolder: () => {}, onSwitchProject: () => {},
           onNewWindow: () => {}, onCloseProject: () => {}, onPalette: () => {},
@@ -313,12 +315,12 @@ test("a delegate run's Open terminal button brings the side panel to Terminal", 
   delegateBus.setDelegateApi(null);
 });
 
-test("toggling Session on the strip opens and closes the panel", async () => {
+test("toggling Session opens the panel on it and closes the panel when it is open", async () => {
   await mount();
-  await act(() => shell.toggleSidePanel("session", null));
+  await act(() => sideGroups.toggleSideGroup("session"));
   expect(prefs.getPrefs().sidePanel).toBe("session");
   expect(groupBtn("Session").getAttribute("aria-pressed")).toBe("true");
-  await act(() => shell.toggleSidePanel("session", "session"));
+  await act(() => sideGroups.toggleSideGroup("session"));
   expect(prefs.getPrefs().sidePanel).toBeNull();
 });
 

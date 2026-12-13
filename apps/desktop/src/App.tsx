@@ -901,7 +901,6 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         onOpenFlow={dir => { setLinkedFlow(dir); setView("flows"); }} />}
       onOpenSourceIssue={sessionFlow && sessionFlags(sessionFlow).hasIssue
         ? () => github.open({ kind: "issue-origin", origin: { sessionId: sessionFlow.sessionId } }) : undefined}
-      hasSession={state.sessionId !== null}
       status={status}
       flowsActive={flowsActive}
       reviewIndicator={pullsIndicator}

@@ -65,7 +65,6 @@ interface ShellProps {
   title: ReactNode;
   /** Links shown beside the session title (its Subject and Flow). */
   titleLinks?: ReactNode;
-  hasSession?: boolean;
   onOpenSourceIssue?: () => void;
   status: { tone: "ok" | "busy" | "warn" | "danger" | "idle"; label: string; detail?: string };
   flowsActive: number;
@@ -89,13 +88,8 @@ interface ShellProps {
   children: ReactNode;
 }
 
+/** When the page last toggled a group from a shortcut; the native menu's echo of that key press is ignored. */
 let lastToggle = 0;
-
-/** @deprecated Prefer `toggleSideGroup`; kept for tests that still call the Stage-2 name. */
-export function toggleSidePanel(group: SideGroup, _current?: SideGroup | null): void {
-  lastToggle = Date.now();
-  toggleSideGroup(group);
-}
 
 /**
  * A panel shortcut from the native menu (`menu://panel`). The menu also sees keys the page already
