@@ -552,6 +552,18 @@ try {
   assert.equal(projectSettingsDialog(), undefined, "Project Settings does not reopen over the board");
   assert.equal(boardModal()?.querySelector("h2")?.textContent, "Pull requests", "The board asked for is shown");
   await closeBoard();
+  // F-006: leaving Settings any other way (here ⌘2) drops the Project Settings return, so a later Settings session opened
+  // elsewhere (⌘,) goes back to its own module on Back, without Project Settings over it.
+  await integrationsFromProjectSettings();
+  await press("2");
+  assert.equal(currentView(), "Flows", "⌘2 leaves Settings for Flows");
+  assert.equal(projectSettingsDialog(), undefined, "Project Settings is not reopened over Flows");
+  await press(",");
+  assert.equal(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent, "Appearance", "⌘, opens Settings");
+  await React.act(() => namedButton("Close Settings").click());
+  assert.equal(currentView(), "Flows", "Back returns to Flows");
+  assert.equal(projectSettingsDialog(), undefined, "Back from a later Settings session does not reopen Project Settings");
+  await go("Sessions");
   // R1-M3: Settings has no rail, no side panel and no board modal. The palette's side-panel and board commands leave it
   // first, as Back does, so the group or the board they open is shown.
   await React.act(() => namedButton("Settings").click());

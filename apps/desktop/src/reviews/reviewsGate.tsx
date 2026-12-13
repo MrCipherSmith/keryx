@@ -2,11 +2,14 @@
 // screen naming the reason while reviews have no GitHub account, and the Reviews list otherwise.
 
 import type { ReactNode } from "react";
+import { displayReason } from "../../../../src/integrations/issues-contract";
 import { Button } from "../components/Button";
 import { EmptyState } from "../components/ui";
 import type { GitHubAccountState, GitHubReason } from "../github/gates";
 import { openSideGroup } from "../panels/sideGroups";
-import { browseGitHubLogin, type ProjectGitHubAccount, type SshGitHubAccounts } from "../platform/githubAccounts";
+import {
+  browseGitHubLogin, browseGitHubRepository, chooseGitHubAccount, type ProjectGitHubAccount, type SshGitHubAccounts,
+} from "../platform/githubAccounts";
 import { SshGitHubUnavailable, type SshGitHubBrowsing } from "../project/GitHubSettings";
 import type { PullRequestsUnavailable } from "./ReviewsView";
 
@@ -60,20 +63,21 @@ export interface PullRequestsUnavailableInput {
 /**
  * Why this computer gives the project no GitHub read when a read failed or its chosen account is unusable, or "" when it
  * simply has no account or repository. A failure counts only for what is missing: the account list or the chosen
- * account while there is no login, the repository discovery while no repository is saved or found.
+ * account while there is no login, the repository discovery while there is no repository to read. Account and repository
+ * are the layer's own choices (`browseGitHubLogin`, `browseGitHubRepository`); a read's error is shown without the CLI's
+ * category prefix, as the GitHub panel shows it.
  */
 function browsingFailure(browsing: SshGitHubBrowsing | undefined): string {
   if (!browsing) return "";
   const { accounts, accountError, repositories, repositoryError, preference } = browsing;
   if (!browseGitHubLogin(accounts, preference.login)) {
     // The account `browseGitHubLogin` chose, which it refuses while GitHub reports it in error or timed out.
-    const preferred = preference.login?.toLowerCase();
-    const chosen = accounts?.find(account => preferred ? account.login.toLowerCase() === preferred : account.active);
+    const chosen = chooseGitHubAccount(accounts, preference.login);
     if (chosen?.state === "error") return `@${chosen.login} needs to sign in again.`;
     if (chosen?.state === "timeout") return `verifying @${chosen.login} timed out.`;
-    if (accountError) return accountError;
+    if (accountError) return displayReason(accountError);
   }
-  if (!preference.repository && !repositories?.length && repositoryError) return repositoryError;
+  if (!browseGitHubRepository(preference, repositories) && repositoryError) return displayReason(repositoryError);
   return "";
 }
 
@@ -87,7 +91,7 @@ function browsingFailure(browsing: SshGitHubBrowsing | undefined): string {
  */
 export function pullRequestsUnavailable({ state, connected, reason, error, browsing, onAction }: PullRequestsUnavailableInput): PullRequestsUnavailable | undefined {
   if (connected) return undefined;
-  if (state === "error") return { text: `GitHub could not be read for this project: ${error}`, actionLabel: "Choose an account", onAction };
+  if (state === "error") return { text: `GitHub could not be read for this project: ${displayReason(error)}`, actionLabel: "Choose an account", onAction };
   if (state === "ready" && reason === "ssh-browsing-unavailable") {
     const failure = browsingFailure(browsing);
     return {

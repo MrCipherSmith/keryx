@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errMessage } from "../lib/format";
 import {
-  browseGitHubLogin, readSshGitHubPreference, saveSshGitHubPreference, sshGitHubLogin,
+  browseGitHubLogin, browseGitHubRepository, readSshGitHubPreference, saveSshGitHubPreference, sshGitHubLogin,
   type AccountList, type discoverSshGitHubRepositories, type getProjectGitHubAccount, type listGitHubAccounts, type listSshGitHubAccounts,
   type LocalGitHubRead, type ProjectGitHubAccount, type readGitHubAccounts, type SshGitHubAccounts, type SshGitHubPreference,
 } from "../platform/githubAccounts";
@@ -50,7 +50,7 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
   const [sshRepositoryError, setSshRepositoryError] = useState("");
   const localBrowsing = !!host && sshPreference.source === "local";
   const desktopLogin = browseGitHubLogin(desktopAccounts?.accounts ?? null, sshPreference.login);
-  const browseRepository = sshPreference.repository ?? sshRepositories?.[0];
+  const browseRepository = browseGitHubRepository(sshPreference, sshRepositories);
   const localGitHub = useMemo<LocalGitHubRead | undefined>(() => localBrowsing && desktopLogin && browseRepository
     ? { login: desktopLogin, repository: browseRepository } : undefined, [localBrowsing, desktopLogin, browseRepository]);
   const boardViewer = localBrowsing ? desktopLogin : reviewViewer;

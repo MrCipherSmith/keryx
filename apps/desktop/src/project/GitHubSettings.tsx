@@ -4,7 +4,7 @@ import { Icon } from "../components/Icon";
 import { Dialog, EmptyState, Spinner } from "../components/ui";
 import { errMessage } from "../lib/format";
 import { invoke } from "../platform/backend";
-import { bindProjectGitHubAccount, browseGitHubLogin, listGitHubAccounts, normalizeGitHubRepository, type GitHubAccount, type ProjectGitHubAccount, type SshGitHubAccounts, type SshGitHubPreference } from "../platform/githubAccounts";
+import { bindProjectGitHubAccount, browseGitHubLogin, browseGitHubRepository, listGitHubAccounts, normalizeGitHubRepository, type GitHubAccount, type ProjectGitHubAccount, type SshGitHubAccounts, type SshGitHubPreference } from "../platform/githubAccounts";
 import { LinkedProjectsSettings } from "./LinkedProjects";
 
 export function ProjectGitHubAccountButton({ account, host, onOpen }: { account: Pick<ProjectGitHubAccount, "login" | "configured">; host?: string; onOpen?: () => void }) {
@@ -46,7 +46,7 @@ export function SshGitHubBrowsingUnavailable({ browsing, onSettings }: { browsin
   if ((!accounts && !accountError) || (!preference.repository && !repositories && !repositoryError)) {
     return <div className="loading-row" role="status"><Spinner /> Checking GitHub connection…</div>;
   }
-  const repositoryMissing = !preference.repository && !repositories?.length;
+  const repositoryMissing = !browseGitHubRepository(preference, repositories);
   return <EmptyState title={repositoryMissing ? "Choose a GitHub repository" : "Choose a GitHub account on this computer"} icon="user"
     actions={<Button onClick={onSettings}>Project Settings</Button>}>
     {repositoryMissing ? repositoryError || "Enter a GitHub repository URL in Project Settings." : accountError}

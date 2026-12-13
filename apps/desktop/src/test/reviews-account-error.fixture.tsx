@@ -10,7 +10,9 @@ registerDom();
 const { mockIPC, mockWindows, clearMocks } = await import("@tauri-apps/api/mocks");
 const { emit } = await import("@tauri-apps/api/event");
 const cwd = "/dev/project-account-error";
-const ghFailure = "gh: authentication failed";
+/** gh's account list failure as the backend reports it, with its category prefix (review.rs), and as people read it. */
+const ghFailure = "unavailable: Could not list accounts. Check that GitHub CLI supports multiple accounts.";
+const ghFailureShown = "Could not list accounts. Check that GitHub CLI supports multiple accounts.";
 const reviewReads: string[] = [];
 /** The `github_accounts` actions the window asked for, in order. */
 const accountReads: string[] = [];
@@ -91,9 +93,10 @@ try {
   assert.equal(githubButton(), null, "No GitHub rail button: GitHub is not connected after a failed first read");
   assert.equal([...host.querySelectorAll("button")].find(button => button.textContent === "Choose a pull request"), undefined,
     "Choose a pull request is offered only while GitHub is connected");
-  // R1-M4 (b): the empty list names the failed read and offers Choose an account, which opens Project Settings.
+  // R1-M4 (b): the empty list names the failed read (F-007: without the category prefix) and offers Choose an account,
+  // which opens Project Settings.
   const empty = reviewsView()!.querySelector(".empty-state")!;
-  assert.equal(empty.querySelector(".empty-body")?.textContent, `GitHub could not be read for this project: ${ghFailure}`);
+  assert.equal(empty.querySelector(".empty-body")?.textContent, `GitHub could not be read for this project: ${ghFailureShown}`);
   const choose = [...empty.querySelectorAll<HTMLButtonElement>(".empty-actions button")];
   assert.deepEqual(choose.map(button => button.textContent), ["Choose an account"]);
   const readsBefore = accountReads.length;

@@ -408,6 +408,14 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     setBoard(null);
     closeSettings();
   }, [closeSettings]);
+  // The Project Settings return belongs to the Settings session it was armed for: leaving Settings any way other than Back
+  // (⌘1–4, ⌘N, the palette's Go to, New session, slash command and Open session items, a native open-session request)
+  // drops it, so a later Settings session opened elsewhere does not end in Project Settings. Back reads it before the view
+  // changes, and both arming sites set it before switching to Settings, so neither is affected. A layout effect, so no
+  // disarm left pending from an earlier view change can run after an arming handler.
+  useLayoutEffect(() => {
+    if (view !== "settings") settingsProjectReturn.current = false;
+  }, [view]);
 
   const remoteLogin = host ? async () => {
     const login = ["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"];

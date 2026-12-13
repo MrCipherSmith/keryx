@@ -167,14 +167,15 @@ describe("R1-M4: why no pull request can be chosen while the Reviews list is dra
     };
     const none = "Pull requests are read through this computer, which has no GitHub account or repository for this project yet.";
 
+    // F-007: a read's error is shown without the CLI's category prefix, as the GitHub panel shows it (displayReason).
     test("the first account-list read failed", () => {
-      expect(shown({ accounts: null, accountError: "gh: command not found" }))
-        .toBe("GitHub could not be read through this computer: gh: command not found");
+      expect(shown({ accounts: null, accountError: "unavailable: Could not list accounts. Check that GitHub CLI supports multiple accounts." }))
+        .toBe("GitHub could not be read through this computer: Could not list accounts. Check that GitHub CLI supports multiple accounts.");
     });
 
     test("the repository discovery failed and no repository is saved", () => {
       expect(shown({ repositories: null, repositoryError: "unavailable: python3 is not installed on qa-host" }))
-        .toBe("GitHub could not be read through this computer: unavailable: python3 is not installed on qa-host");
+        .toBe("GitHub could not be read through this computer: python3 is not installed on qa-host");
     });
 
     test("the chosen account needs a new sign-in, or its verification timed out", () => {
@@ -203,8 +204,10 @@ describe("R1-M4: why no pull request can be chosen while the Reviews list is dra
     const d7 = githubGates({ state: "error", source: "project", project: { eligible: true, configured: false, login: null }, ghActive: false,
       reviewViewer: null, localGitHub: false });
     expect(gate.reviewsScreen("error", d7.reviewConnected, d7.reviewReason)).toEqual({ kind: "legacy" });
-    const shown = reason({ state: "error", connected: d7.connected, reason: d7.reason, error: "gh: authentication failed" });
-    expect(shown?.text).toBe("GitHub could not be read for this project: gh: authentication failed");
+    // F-007: without the CLI's category prefix, as in (a).
+    const shown = reason({ state: "error", connected: d7.connected, reason: d7.reason,
+      error: "unavailable: Could not list accounts. Check that GitHub CLI supports multiple accounts." });
+    expect(shown?.text).toBe("GitHub could not be read for this project: Could not list accounts. Check that GitHub CLI supports multiple accounts.");
     expect(shown?.actionLabel).toBe("Choose an account");
     acted = 0;
     shown!.onAction();
