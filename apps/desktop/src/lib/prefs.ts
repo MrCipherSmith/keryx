@@ -54,19 +54,37 @@ export interface Prefs {
   sessionSidebarWidth: number;
   /** Session sidebar groups the user folded ("Pinned", "Today", a month…). */
   collapsedGroups: string[];
-  /** The right side panel's open tab, or null when it is closed (D-13; Activity and Info share it). */
-  sidePanel: SidePanelTab | null;
+  /** The right side panel's open group, or null when it is closed (navigation Stage 3). */
+  sidePanel: SideGroup | null;
+  /** Last chosen sub-tab per group. */
+  sidePanelSub: Partial<SideSub>;
   /** The side panel's width in pixels. */
   sidePanelWidth: number;
+  /** Folded section ids in the GitHub group (Stage 4); kept here so Stage 3 prefs match §5.1. */
+  githubCollapsedSections: string[];
   /** Per session: the user's choice to show (true) or fold (false) its subagents in the sidebar; absent = automatic. */
   subagentTree: Record<string, boolean>;
   /** Read each finished reply aloud (needs Kesha Voice Kit; the composer's speaker button). */
   speakReplies: boolean;
 }
 
-export type SidePanelTab = "terminal" | "browser" | "changes" | "activity" | "info" | "files";
-export const SIDE_PANEL_TABS: readonly SidePanelTab[] = ["terminal", "browser", "changes", "activity", "info", "files"];
-const SIDE_TABS: readonly string[] = SIDE_PANEL_TABS;
+/** A top-level side panel group on the vertical strip (GitHub lands in Stage 4). */
+export type SideGroup = "session" | "code" | "terminal" | "browser" | "github";
+export type SideSub = {
+  session: "overview" | "agents" | "tasks" | "schedules";
+  code: "changes" | "files";
+  github: "pulls" | "issues";
+};
+export type SideSubOf<G extends SideGroup> = G extends keyof SideSub ? SideSub[G] : never;
+
+export const SIDE_GROUPS: readonly SideGroup[] = ["session", "code", "terminal", "browser", "github"];
+const SIDE_GROUP_SET: ReadonlySet<string> = new Set(SIDE_GROUPS);
+const SESSION_SUBS: ReadonlySet<string> = new Set(["overview", "agents", "tasks", "schedules"]);
+const CODE_SUBS: ReadonlySet<string> = new Set(["changes", "files"]);
+const GITHUB_SUBS: ReadonlySet<string> = new Set(["pulls", "issues"]);
+const DEFAULT_SIDE_SUB: SideSub = { session: "overview", code: "changes", github: "pulls" };
+const DEFAULT_GITHUB_COLLAPSED = ["pulls:others", "issues:others"];
+
 export const SIDE_PANEL_MIN = 320;
 export const SIDE_PANEL_MAX = 1200;
 /** The narrowest the chat column gets while the side panel is open. */
@@ -77,17 +95,21 @@ export const SIDE_PANEL_SHARE = 0.6;
 const SIDE_PANEL_FLOOR = 240;
 /** The project rail's width (`--rail-w`). */
 const RAIL_W = 60;
+/** The side group strip's width (`--side-group-rail-w`). */
+const SIDE_GROUP_RAIL_W = 44;
 
 /**
  * The side panel's width in a window `windowWidth` wide, from the stored width: at most 60% of the
  * window, and never so wide that the chat column (next to the session sidebar, `sidebarWidth` when
- * it shows) gets narrower than `CHAT_MIN`. A width stored in a larger window or in full screen
- * therefore no longer squeezes the chat to a sliver.
+ * it shows) gets narrower than `CHAT_MIN`. Subtracts the project rail and the side group strip.
  */
 export function fitSidePanelWidth(stored: number, windowWidth: number, sidebarWidth = 0): number {
   const wanted = Number.isFinite(stored) ? Math.min(SIDE_PANEL_MAX, Math.max(SIDE_PANEL_MIN, stored)) : SIDE_PANEL_MIN;
   if (!Number.isFinite(windowWidth) || windowWidth <= 0) return Math.round(wanted);
-  const room = Math.min(Math.floor(windowWidth * SIDE_PANEL_SHARE), windowWidth - RAIL_W - sidebarWidth - CHAT_MIN);
+  const room = Math.min(
+    Math.floor(windowWidth * SIDE_PANEL_SHARE),
+    windowWidth - RAIL_W - SIDE_GROUP_RAIL_W - sidebarWidth - CHAT_MIN,
+  );
   return Math.round(Math.max(SIDE_PANEL_FLOOR, Math.min(wanted, room)));
 }
 export const SESSION_SIDEBAR_MIN = 200;
@@ -107,10 +129,49 @@ const DEFAULTS: Prefs = {
   sessionSidebarWidth: 248,
   collapsedGroups: [],
   sidePanel: null,
+  sidePanelSub: { ...DEFAULT_SIDE_SUB },
   sidePanelWidth: 520,
+  githubCollapsedSections: [...DEFAULT_GITHUB_COLLAPSED],
   subagentTree: {},
   speakReplies: false,
 };
+
+/** Map a pre-Stage-3 `sidePanel` tab (or legacy `infoPanel`) onto a group and optional sub-tab. */
+function migrateSidePanel(
+  sidePanel: unknown,
+  infoPanel: unknown,
+): { group: SideGroup | null; sub?: Partial<SideSub> } {
+  if (typeof sidePanel === "string" && SIDE_GROUP_SET.has(sidePanel)) {
+    return { group: sidePanel as SideGroup };
+  }
+  switch (sidePanel) {
+    case "terminal":
+      return { group: "terminal" };
+    case "browser":
+      return { group: "browser" };
+    case "changes":
+      return { group: "code", sub: { code: "changes" } };
+    case "files":
+      return { group: "code", sub: { code: "files" } };
+    case "activity":
+      return { group: "session", sub: { session: "agents" } };
+    case "info":
+      return { group: "session", sub: { session: "overview" } };
+    default:
+      if (infoPanel === true) return { group: "session", sub: { session: "overview" } };
+      return { group: null };
+  }
+}
+
+function parseSidePanelSub(raw: unknown): Partial<SideSub> {
+  const out: Partial<SideSub> = { ...DEFAULT_SIDE_SUB };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.session === "string" && SESSION_SUBS.has(o.session)) out.session = o.session as SideSub["session"];
+  if (typeof o.code === "string" && CODE_SUBS.has(o.code)) out.code = o.code as SideSub["code"];
+  if (typeof o.github === "string" && GITHUB_SUBS.has(o.github)) out.github = o.github as SideSub["github"];
+  return out;
+}
 
 export const UI_FONTS: Record<UiFont, string> = {
   system: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif',
@@ -147,6 +208,11 @@ export function parsePrefs(raw: string | null): Prefs {
     const { infoPanel, activityWidth: _w, palette, ...known } =
       stored as Partial<Prefs> & { infoPanel?: unknown; activityWidth?: unknown; palette?: unknown };
     const merged = { ...DEFAULTS, ...known };
+    const migrated = migrateSidePanel(merged.sidePanel, infoPanel);
+    const sidePanelSub = {
+      ...parseSidePanelSub(merged.sidePanelSub),
+      ...migrated.sub,
+    };
     // A value an older or newer build wrote that this one does not know falls back to the default.
     return {
       ...merged,
@@ -158,17 +224,15 @@ export function parsePrefs(raw: string | null): Prefs {
       textSize: valid(merged.textSize, TEXT_SCALES, DEFAULTS.textSize),
       chatWidth: valid(merged.chatWidth, CHAT_WIDTHS, DEFAULTS.chatWidth),
       collapsedGroups: Array.isArray(merged.collapsedGroups) ? merged.collapsedGroups.filter((g) => typeof g === "string") : [],
-      // Older builds kept the info panel in its own column (`infoPanel`): it is now the side panel's Info tab.
-      sidePanel:
-        typeof merged.sidePanel === "string" && SIDE_TABS.includes(merged.sidePanel)
-          ? merged.sidePanel
-          : infoPanel === true
-            ? "info"
-            : null,
+      sidePanel: migrated.group,
+      sidePanelSub,
       sidePanelWidth:
         typeof merged.sidePanelWidth === "number" && Number.isFinite(merged.sidePanelWidth)
           ? Math.min(SIDE_PANEL_MAX, Math.max(SIDE_PANEL_MIN, merged.sidePanelWidth))
           : DEFAULTS.sidePanelWidth,
+      githubCollapsedSections: Array.isArray(merged.githubCollapsedSections)
+        ? merged.githubCollapsedSections.filter((s): s is string => typeof s === "string")
+        : [...DEFAULT_GITHUB_COLLAPSED],
       sessionSidebarWidth:
         typeof merged.sessionSidebarWidth === "number" && Number.isFinite(merged.sessionSidebarWidth)
           ? Math.min(SESSION_SIDEBAR_MAX, Math.max(SESSION_SIDEBAR_MIN, merged.sessionSidebarWidth))

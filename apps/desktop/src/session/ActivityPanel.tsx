@@ -6,19 +6,18 @@ import { TASKS_KILL, TASKS_OUTPUT, isRunning, supportsTasks, type TaskInfo, type
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { Dialog, Spinner } from "../components/ui";
-import { partitionSubagents, runningSubagents, statusLabel, type Subagent } from "./activity";
+import { partitionSubagents, statusLabel, type Subagent } from "./activity";
 import { SchedulesTab } from "./SchedulesTab";
 import { RunsTab } from "./RunsTab";
 import { focusDelegateRun, isDelegateRunOpen, onDelegateChange } from "./delegateBus";
 import { COMMAND_METHOD } from "../acp/commands";
 import { openStreamTab } from "../panels/streamTabs";
 import { taskOutputSource } from "./taskStream";
-import type { ProjectGitHubAccount } from "../platform/githubAccounts";
-import { ProjectGitHubAccountButton } from "../project/GitHubSettings";
 import { ChildBriefView, ChildControls, ChildFacts, ChildOlderEntries, ChildReportView, ChildSignals, ContinueInTerminal, TierBadge } from "./ChildPanel";
 import { childHandle } from "./children";
 
-export type ActivityTab = "subagents" | "tasks" | "schedules" | "runs";
+/** Session group panes (Agents / Tasks / Schedules). Legacy `subagents`/`runs` map in callers. */
+export type ActivityTab = "agents" | "tasks" | "schedules" | "subagents" | "runs";
 
 export interface ActivityApi {
   request<T>(method: string, params?: unknown): Promise<T>;
@@ -33,72 +32,73 @@ interface Props {
   tasks: readonly TaskInfo[];
   api: ActivityApi;
   tab: ActivityTab;
-  onTab: (t: ActivityTab) => void;
-  /** The subagent shown in the Subagents tab (the transcript's "Show subagent" link sets it). */
+  /** Kept for older call sites; the Session group Tabs in SidePanel own navigation now. */
+  onTab?: (t: ActivityTab) => void;
+  /** The subagent shown in the Agents pane (the transcript's "Show subagent" link sets it). */
   subagentId: string | null;
   onSubagent: (id: string | null) => void;
   /** Re-list the session's tasks. */
   onRefreshTasks: () => void;
-  githubAccount?: ProjectGitHubAccount;
-  onProjectSettings?: () => void;
   /** Output poll interval while a shown task runs. */
   pollMs?: number;
 }
 
-/** The Activity tab of the side panel: the session's subagents, background tasks, schedules and their runs. */
-export function ActivityPanel({ sessionId, subagents, tasks, api, tab, onTab, subagentId, onSubagent, onRefreshTasks, githubAccount, onProjectSettings, pollMs = 1000 }: Props) {
-  const runningTasks = tasks.filter(isRunning).length;
-  const runningAgents = runningSubagents(subagents);
+function normalizeTab(tab: ActivityTab): "agents" | "tasks" | "schedules" {
+  if (tab === "subagents" || tab === "agents") return "agents";
+  if (tab === "tasks") return "tasks";
+  return "schedules";
+}
+
+/**
+ * One Session-group pane: Agents, Tasks, or Schedules (runs open inside Schedules; D9).
+ * The group Tabs live on SidePanel; this panel no longer draws its own strip or a GitHub account button (D11).
+ */
+export function ActivityPanel({ sessionId, subagents, tasks, api, tab, subagentId, onSubagent, onRefreshTasks, pollMs = 1000 }: Props) {
+  const pane = normalizeTab(tab);
   const hasTasks = supportsTasks(api.extensions);
   const hasSchedules = api.extensions.includes(COMMAND_METHOD);
-  /** The schedule the Runs tab is limited to (null: every schedule). */
+  /** When set, Schedules shows that schedule's runs (or every schedule when null with `runsOpen`). */
   const [runsFor, setRunsFor] = useState<string | null>(null);
+  const [runsOpen, setRunsOpen] = useState(false);
+  useEffect(() => {
+    setRunsFor(null);
+    setRunsOpen(false);
+  }, [sessionId, pane]);
+
   return (
-    <aside className="activity-panel" aria-label="Activity">
-      <div className="activity-head">
-        <div className="tabs activity-tabs" role="tablist">
-          <button className="tab" role="tab" aria-selected={tab === "subagents"} onClick={() => onTab("subagents")}>
-            Subagents
-            {runningAgents > 0 ? <span className="tab-count" title="Running">{runningAgents}</span> : null}
-          </button>
-          {hasTasks ? (
-            <button className="tab" role="tab" aria-selected={tab === "tasks"} onClick={() => onTab("tasks")}>
-              Tasks
-              {runningTasks > 0 ? <span className="tab-count" title="Running">{runningTasks}</span> : null}
-            </button>
-          ) : null}
-          {hasSchedules ? (
-            <button className="tab" role="tab" aria-selected={tab === "schedules"} onClick={() => onTab("schedules")}>
-              Schedules
-            </button>
-          ) : null}
-          {hasSchedules ? (
-            <button className="tab" role="tab" aria-selected={tab === "runs"} onClick={() => onTab("runs")}>
-              Runs
-            </button>
-          ) : null}
-        </div>
-      </div>
-      {githubAccount ? (
-        <div className="activity-account">
-          <ProjectGitHubAccountButton account={githubAccount} onOpen={onProjectSettings} />
-        </div>
-      ) : null}
+    <aside className="activity-panel" aria-label={pane === "agents" ? "Agents" : pane === "tasks" ? "Tasks" : "Schedules"}>
       <div className="activity-body">
-        {tab === "tasks" && hasTasks ? (
+        {pane === "tasks" && hasTasks ? (
           <TasksTab key={sessionId} sessionId={sessionId} tasks={tasks} api={api} onRefresh={onRefreshTasks} pollMs={pollMs} />
-        ) : tab === "schedules" && hasSchedules ? (
-          <SchedulesTab
-            key={sessionId}
-            sessionId={sessionId}
-            api={api}
-            onShowRuns={(name) => {
-              setRunsFor(name);
-              onTab("runs");
-            }}
-          />
-        ) : tab === "runs" && hasSchedules ? (
-          <RunsTab key={`${sessionId}:${runsFor ?? ""}`} sessionId={sessionId} api={api} schedule={runsFor} onSchedule={setRunsFor} />
+        ) : pane === "schedules" && hasSchedules ? (
+          runsOpen ? (
+            <div className="schedules-runs">
+              <Button size="sm" variant="ghost" className="providers-back" onClick={() => { setRunsOpen(false); setRunsFor(null); }}>
+                <Icon name="chevronRight" size={12} className="flip" /> All schedules
+              </Button>
+              <RunsTab
+                key={`${sessionId}:${runsFor ?? "all"}`}
+                sessionId={sessionId}
+                api={api}
+                schedule={runsFor}
+                onSchedule={setRunsFor}
+              />
+            </div>
+          ) : (
+            <SchedulesTab
+              key={sessionId}
+              sessionId={sessionId}
+              api={api}
+              onShowRuns={(name) => {
+                setRunsFor(name);
+                setRunsOpen(true);
+              }}
+            />
+          )
+        ) : pane === "tasks" && !hasTasks ? (
+          <p className="field-hint activity-empty">This session does not support background tasks.</p>
+        ) : pane === "schedules" && !hasSchedules ? (
+          <p className="field-hint activity-empty">Schedules are not available in this session.</p>
         ) : (
           <SubagentsTab key={sessionId} sessionId={sessionId} api={api} subagents={subagents} selected={subagentId} onSelect={onSubagent} />
         )}

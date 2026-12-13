@@ -70,12 +70,10 @@ const outputCalls = () => calls.filter((c) => c.method === "_keryx/tasks/output"
 interface PanelOver {
   tasks?: TaskInfo[];
   subagents?: Subagent[];
-  tab?: "subagents" | "tasks" | "schedules" | "runs";
+  tab?: "agents" | "tasks" | "schedules" | "subagents" | "runs";
   onRefreshTasks?: () => void;
   extensions?: string[];
-  onTab?: (t: "subagents" | "tasks" | "schedules" | "runs") => void;
-  githubAccount?: React.ComponentProps<typeof ActivityPanel>["githubAccount"];
-  onProjectSettings?: () => void;
+  onTab?: (t: "agents" | "tasks" | "schedules" | "subagents" | "runs") => void;
 }
 async function renderPanel(o: PanelOver = {}) {
   const panelApi = o.extensions ? { ...api, extensions: o.extensions } : api;
@@ -91,23 +89,17 @@ async function renderPanel(o: PanelOver = {}) {
       subagentId: sel,
       onSubagent: setSel,
       onRefreshTasks: o.onRefreshTasks ?? (() => {}),
-      githubAccount: o.githubAccount,
-      onProjectSettings: o.onProjectSettings,
       pollMs: 10,
     });
   }
   await act(() => root.render(React.createElement(Panel)));
 }
 
-test("shows the selected project GitHub account and opens Project Settings", async () => {
-  let opened = 0;
-  const onProjectSettings = () => { opened++; };
-  await renderPanel({ githubAccount: { eligible: true, configured: true, login: "work-user" }, onProjectSettings });
-  await click(button("GitHub · @work-user"));
-  expect(opened).toBe(1);
-  await renderPanel({ githubAccount: { eligible: true, configured: true, login: "personal-user" }, onProjectSettings });
-  expect(host.textContent).not.toContain("@work-user");
-  expect(host.textContent).toContain("@personal-user");
+test("does not show a project GitHub account button (D11)", async () => {
+  await renderPanel({ tab: "agents" });
+  expect(host.textContent).not.toContain("GitHub · @");
+  expect(document.querySelector(".activity-account")).toBeNull();
+  expect(document.querySelector(".activity-tabs")).toBeNull();
 });
 
 test("a task row shows command, status, phase, elapsed and the exit code", async () => {
@@ -117,8 +109,7 @@ test("a task row shows command, status, phase, elapsed and the exit code", async
   expect(rows[0]!.textContent).toContain("sleep 30");
   expect(rows[0]!.textContent).toContain("running · background · 5s");
   expect(rows[1]!.textContent).toContain("exit 2");
-  // the Tasks tab carries the running count
-  expect(document.querySelector('[role="tab"][aria-selected="true"] .tab-count')!.textContent).toBe("1");
+  expect(document.querySelector(".activity-tabs")).toBeNull();
 });
 
 test("selecting a running task polls its output by cursor, marks a gap, and stops once it exits", async () => {
@@ -195,10 +186,9 @@ test("Kill asks first and sends _keryx/tasks/kill only after the confirmation", 
   expect(refreshed).toBeGreaterThan(0);
 });
 
-test("a keryx without the tasks methods shows no Tasks tab", async () => {
+test("a keryx without the tasks methods shows an empty Tasks pane", async () => {
   await renderPanel({ extensions: [], tab: "tasks" });
-  expect(Array.from(document.querySelectorAll('[role="tab"]')).map((t) => t.textContent)).toEqual(["Subagents"]);
-  expect(document.body.textContent).toContain("No subagents");
+  expect(document.body.textContent).toContain("does not support background tasks");
 });
 
 const AGENT: Subagent = {
@@ -219,7 +209,6 @@ const AGENT: Subagent = {
 
 test("a subagent shows its task and transcript entries by kind", async () => {
   await renderPanel({ tab: "subagents", subagents: [AGENT, { ...AGENT, id: "a2", label: "tester", status: "done", entries: [] }] });
-  expect(document.querySelector('[role="tab"][aria-selected="true"] .tab-count')!.textContent).toBe("1");
   await click(document.querySelector('[data-subagent="a1"]')!);
   const d = document.querySelector('[data-subagent-detail="a1"]')!;
   expect(d.querySelector(".subagent-task-text")!.textContent).toBe("Review the diff");
@@ -296,8 +285,7 @@ test("an idle external run reads \"waiting for you\" in its own colour class, an
   expect(rows[1]!.querySelector(".activity-status")!.className).toContain("status-idle");
   expect(rows[1]!.querySelector(".activity-status")!.getAttribute("title")).toBe("waiting for you");
   // two external runs, one idle: the tab counts the running one only
-  expect(document.querySelector('[role="tab"][aria-selected="true"] .tab-count')!.textContent).toBe("1");
-});
+  });
 
 test("the idle run's detail shows its status label and each turn's result", async () => {
   await renderPanel({ tab: "subagents", subagents: [extAgent()] });
@@ -351,11 +339,13 @@ const schedulesHandler = () => {
   };
 };
 
-test("the Schedules tab is hidden unless _keryx/command is advertised", async () => {
+test("Schedules pane explains when _keryx/command is missing, and lists schedules when it is present", async () => {
   await renderPanel({ tab: "schedules" });
-  expect(Array.from(document.querySelectorAll('[role="tab"]')).map((t) => t.textContent)).not.toContain("Schedules");
+  expect(document.body.textContent).toContain("Schedules are not available");
+  schedulesHandler();
   await renderPanel({ tab: "schedules", extensions: COMMAND_EXT });
-  expect(Array.from(document.querySelectorAll('[role="tab"]')).map((t) => t.textContent)).toContain("Schedules");
+  await wait(0);
+  expect(document.querySelector("[data-schedule]")).not.toBeNull();
 });
 
 test("the Schedules tab lists the /schedules view rows with cadence, next run, last outcome and paused state", async () => {
@@ -442,13 +432,15 @@ const runsHandler = (detail: unknown = RUN_VIEW()) => {
   };
 };
 
-test("the Runs tab is offered with _keryx/command and lists each run with status, mode, cost and outcome", async () => {
-  await renderPanel({ tab: "runs" });
-  expect(Array.from(document.querySelectorAll('[role="tab"]')).map((t) => t.textContent)).not.toContain("Runs");
+test("All runs inside Schedules lists each run with status, mode, cost and outcome", async () => {
+  await renderPanel({ tab: "schedules" });
+  expect(document.body.textContent).toContain("Schedules are not available");
   runsHandler();
-  await renderPanel({ tab: "runs", extensions: COMMAND_EXT });
+  await renderPanel({ tab: "schedules", extensions: COMMAND_EXT });
   await wait(0);
-  expect(commandLines()).toEqual(["schedules runs"]);
+  await click(button("All runs"));
+  await wait(0);
+  expect(commandLines()).toEqual(["schedules", "schedules runs"]);
   const rows = Array.from(document.querySelectorAll("[data-run]"));
   expect(rows.map((r) => r.getAttribute("data-run"))).toEqual(["nightly/r2", "nightly/r1"]);
   expect(rows[0]!.textContent).toContain("mode trust · $0.0234");
@@ -460,11 +452,13 @@ test("the Runs tab is offered with _keryx/command and lists each run with status
 
 test("opening a run reads its run-log command; report and log are plain text, the cut log says so, Refresh reads again", async () => {
   runsHandler();
-  await renderPanel({ tab: "runs", extensions: COMMAND_EXT });
+  await renderPanel({ tab: "schedules", extensions: COMMAND_EXT });
+  await wait(0);
+  await click(button("All runs"));
   await wait(0);
   await click(document.querySelector('[data-run="nightly/r2"]')!);
   await wait(0);
-  expect(commandLines()).toEqual(["schedules runs", "schedules run-log nightly r2"]);
+  expect(commandLines()).toEqual(["schedules", "schedules runs", "schedules run-log nightly r2"]);
   const report = document.querySelector('[data-run-section="report"] pre')!;
   expect(report.textContent).toBe("# Heading\n<script>x</script>");
   expect(report.querySelector("script")).toBeNull();
@@ -486,7 +480,9 @@ test("a run with no report or log shows why in place of the text", async () => {
       ],
     }),
   );
-  await renderPanel({ tab: "runs", extensions: COMMAND_EXT });
+  await renderPanel({ tab: "schedules", extensions: COMMAND_EXT });
+  await wait(0);
+  await click(button("All runs"));
   await wait(0);
   await click(document.querySelector('[data-run="nightly/r1"]')!);
   await wait(0);
@@ -494,32 +490,25 @@ test("a run with no report or log shows why in place of the text", async () => {
   expect(document.querySelector('[data-run-section="log"] pre')).toBeNull();
 });
 
-test("a keryx refusal or a failure shows in the Runs tab", async () => {
+test("a keryx refusal or a failure shows in the Schedules runs view", async () => {
   handler = () => keryx("No schedule named 'x'.", { refused: true });
-  await renderPanel({ tab: "runs", extensions: COMMAND_EXT });
+  await renderPanel({ tab: "schedules", extensions: COMMAND_EXT });
+  await wait(0);
+  await click(button("All runs"));
   await wait(0);
   expect(document.querySelector('[role="alert"]')!.textContent).toContain("No schedule named");
 });
 
-test("the Runs button of a schedule row opens the Runs tab for that schedule", async () => {
+test("the Runs button of a schedule row opens that schedule's runs inside Schedules", async () => {
   schedulesHandler();
-  const tabs: string[] = [];
-  function Host() {
-    const [tab, setTab] = React.useState<"schedules" | "runs">("schedules");
-    return React.createElement(ActivityPanel, {
-      sessionId: "s1", subagents: [], tasks: [], api: { ...api, extensions: COMMAND_EXT }, tab,
-      onTab: (t: string) => { tabs.push(t); setTab(t as "runs"); },
-      subagentId: null, onSubagent: () => {}, onRefreshTasks: () => {},
-    });
-  }
-  await act(() => root.render(React.createElement(Host)));
+  await renderPanel({ tab: "schedules", extensions: COMMAND_EXT });
   await wait(0);
   runsHandler();
   await click(document.querySelector('[data-schedule-runs="nightly"]')!);
   await wait(0);
-  expect(tabs).toEqual(["runs"]);
   expect(commandLines().pop()).toBe("schedules runs nightly");
   expect(document.querySelector(".runs-bar")!.textContent).toContain("nightly · show all");
+  expect(document.querySelector(".schedules-runs")).not.toBeNull();
 });
 
 // ---- placement -------------------------------------------------------------------------------------
@@ -528,7 +517,7 @@ test("the panel has no resize handle or close button of its own: the side panel 
   await renderPanel({ tab: "subagents" });
   expect(document.querySelector('.activity-panel [role="separator"]')).toBeNull();
   expect(document.querySelector('[aria-label="Hide activity"]')).toBeNull();
-  expect(document.querySelector(".activity-panel")!.getAttribute("aria-label")).toBe("Activity");
+  expect(document.querySelector(".activity-panel")!.getAttribute("aria-label")).toBe("Agents");
 });
 
 test("an external run's detail offers Open terminal while its tab is open", async () => {

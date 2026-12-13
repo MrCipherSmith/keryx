@@ -1,12 +1,12 @@
 import { memo } from "react";
 import { Icon } from "../components/Icon";
-import { setPrefs } from "../lib/prefs";
 import { openPullRequest } from "../platform/commands";
+import { openSideGroup } from "../panels/sideGroups";
 import { CHANGES_REQUESTED_TITLE, ciTitle, prTitle, threadsTitle } from "./gitPrText";
 
 import type { CheckoutStatus } from "./useCheckoutStatus";
 
-/** The changed-files counter: opens the side panel on the Changes tab. */
+/** The changed-files counter: opens the side panel on Code · Changes. */
 export function ChangedFilesButton({ count }: { count: number }) {
   return (
     <button
@@ -14,7 +14,7 @@ export function ChangedFilesButton({ count }: { count: number }) {
       className="git-dirty"
       title="Show the changed files"
       aria-label={`${count} changed file${count === 1 ? "" : "s"}: open the Changes tab`}
-      onClick={() => setPrefs({ sidePanel: "changes" })}
+      onClick={() => openSideGroup("code", "changes")}
     >
       <Icon name="pencil" size={12} />
       {count}

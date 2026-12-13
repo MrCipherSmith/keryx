@@ -3,9 +3,11 @@ import { useWindowWidth } from "../lib/useWindowWidth";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isTauri, listen } from "../platform/backend";
 import { basename } from "../lib/format";
-import { fitSidePanelWidth, SIDE_PANEL_MIN, SIDE_PANEL_MAX, getPrefs, MOD, setPrefs, usePrefs, type SidePanelTab } from "../lib/prefs";
+import { fitSidePanelWidth, SIDE_PANEL_MIN, SIDE_PANEL_MAX, MOD, usePrefs, type SideGroup } from "../lib/prefs";
 import { SidePanel } from "../panels/SidePanel";
-import { slotRef, useActivityRunning } from "../panels/sideSlots";
+import { SideRail } from "../panels/SideRail";
+import { toggleSideGroup } from "../panels/sideGroups";
+import { slotRef } from "../panels/sideSlots";
 import { ConsentDialog } from "../panels/ConsentDialog";
 import { overlayOpen } from "../components/ui";
 import { Icon, type IconName } from "../components/Icon";
@@ -89,9 +91,10 @@ interface ShellProps {
 
 let lastToggle = 0;
 
-export function toggleSidePanel(tab: SidePanelTab, current: SidePanelTab | null): void {
+/** @deprecated Prefer `toggleSideGroup`; kept for tests that still call the Stage-2 name. */
+export function toggleSidePanel(group: SideGroup, _current?: SideGroup | null): void {
   lastToggle = Date.now();
-  setPrefs({ sidePanel: current === tab ? null : tab });
+  toggleSideGroup(group);
 }
 
 /**
@@ -101,11 +104,14 @@ export function toggleSidePanel(tab: SidePanelTab, current: SidePanelTab | null)
 export function onMenuPanel(id: string, openPalette: () => void): void {
   if (overlayOpen() && id !== "palette") return;
   if (id === "palette") openPalette();
-  else if ((id === "terminal" || id === "browser") && Date.now() - lastToggle > 250) toggleSidePanel(id, getPrefs().sidePanel);
+  else if ((id === "terminal" || id === "browser") && Date.now() - lastToggle > 250) {
+    lastToggle = Date.now();
+    toggleSideGroup(id);
+  }
 }
 
 /** `Ctrl+\`` toggles the terminal, `Cmd+Shift+B` the browser; caught before a focused terminal sees them. */
-export function sidePanelShortcut(e: Pick<KeyboardEvent, "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">): SidePanelTab | null {
+export function sidePanelShortcut(e: Pick<KeyboardEvent, "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">): SideGroup | null {
   if (e.altKey) return null;
   if (e.code === "Backquote" && e.ctrlKey && !e.metaKey) return "terminal";
   if (e.code === "KeyB" && e.metaKey && e.shiftKey && !e.ctrlKey) return "browser";
@@ -126,11 +132,12 @@ function useSidePanelShortcuts(openPalette: () => void): void {
   }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tab = sidePanelShortcut(e);
-      if (!tab || overlayOpen()) return;
+      const group = sidePanelShortcut(e);
+      if (!group || overlayOpen()) return;
       e.preventDefault();
       e.stopPropagation();
-      toggleSidePanel(tab, getPrefs().sidePanel);
+      lastToggle = Date.now();
+      toggleSideGroup(group);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -145,7 +152,8 @@ export function AppShell(p: ShellProps) {
   const prefs = usePrefs();
   const windowWidth = useWindowWidth();
   useSidePanelShortcuts(p.onPalette);
-  const side = prefs.sidePanel !== null && p.view !== "settings";
+  const showRail = p.view !== "settings";
+  const side = prefs.sidePanel !== null && prefs.sidePanel !== "github" && showRail;
   const sidebar = prefs.sessionSidebar && windowWidth >= SIDEBAR_WINDOW_MIN ? prefs.sessionSidebarWidth : 0;
   const sideWidth = fitSidePanelWidth(prefs.sidePanelWidth, windowWidth, sidebar);
   const reviewNotice = p.reviewIndicator === "attention" ? "Review or changes requested" :
@@ -153,7 +161,7 @@ export function AppShell(p: ShellProps) {
   const reviewsNotice = p.reviewsIndicator === "attention" ? "Review waiting on you" : "";
   return (
     <div
-      className={`app-shell${overlay ? " titlebar-overlay" : ""}${side ? " with-side" : ""}`}
+      className={`app-shell${overlay ? " titlebar-overlay" : ""}${showRail ? " with-side-rail" : ""}${side ? " with-side" : ""}`}
       style={side ? ({ "--side-w": `${sideWidth}px` } as React.CSSProperties) : undefined}
     >
       <TitleBar {...p} />
@@ -179,60 +187,19 @@ export function AppShell(p: ShellProps) {
         )}
         <div className="project-content">{p.children}</div>
       </main>
-      <SidePanel minWidth={fitSidePanelWidth(SIDE_PANEL_MIN, windowWidth, sidebar)} maxWidth={fitSidePanelWidth(SIDE_PANEL_MAX, windowWidth, sidebar)} cwd={p.cwd} remoteHost={p.host} visible={p.view !== "settings"} />
+      <SidePanel
+        minWidth={fitSidePanelWidth(SIDE_PANEL_MIN, windowWidth, sidebar)}
+        maxWidth={fitSidePanelWidth(SIDE_PANEL_MAX, windowWidth, sidebar)}
+        cwd={p.cwd}
+        remoteHost={p.host}
+        visible={showRail}
+        showOpenInSessions={p.view !== "session"}
+        onOpenInSessions={() => p.onView("session")}
+      />
+      <SideRail visible={showRail} />
       <ConsentDialog />
     </div>
   );
-}
-
-/** Title-bar toggles of the side panel's terminal and browser. */
-function SideToggles() {
-  const prefs = usePrefs();
-  const items: Array<{ tab: SidePanelTab; icon: IconName; label: string; keys: string }> = [
-    { tab: "terminal", icon: "terminal", label: "Terminal", keys: "Ctrl+`" },
-    { tab: "browser", icon: "globe", label: "Browser", keys: `${MOD}⇧B` },
-  ];
-  return (
-    <>
-      {items.map((i) => (
-        <IconButton
-          key={i.tab} className={`titlebar-toggle${prefs.sidePanel === i.tab ? " is-on" : ""}`} onClick={() => toggleSidePanel(i.tab, prefs.sidePanel)}
-          aria-pressed={prefs.sidePanel === i.tab}
-          title={`${prefs.sidePanel === i.tab ? "Hide" : "Show"} ${i.label.toLowerCase()} (${i.keys})`}
-          label={i.label}
->
-          <Icon name={i.icon} size={15} />
-        </IconButton>
-      ))}
-    </>
-  );
-}
-
-/** Shows or hides the session info (the side panel's Info tab; on the session view only). */
-function InfoToggle({ show }: { show: boolean }) {
-  const prefs = usePrefs();
-  if (!show) return null;
-  const on = prefs.sidePanel === "info";
-  return (
-    <IconButton className={`titlebar-toggle${on ? " is-on" : ""}`} onClick={() => toggleSidePanel("info", prefs.sidePanel)}
-      aria-pressed={on}
-      title={on ? "Hide session info" : "Show session info"}
-      label="Session info"
->
-      <Icon name="info" size={15} />
-    </IconButton>
-  );
-}
-
-function ActivityToggle() {
-  const { sidePanel } = usePrefs();
-  const running = useActivityRunning();
-  const on = sidePanel === "activity";
-  return <IconButton type="button" className={`titlebar-toggle titlebar-activity${on ? " is-on" : ""}`} onClick={() => toggleSidePanel("activity", sidePanel)} aria-pressed={on} label="Activity"
-    title={`${on ? "Hide" : "Show"} activity${running ? ` · ${running} running` : ""}`}>
-    <Icon name="checklist" size={15} />
-    {running > 0 && <span className="tab-count" aria-label={`${running} running`}>{running}</span>}
-  </IconButton>;
 }
 
 function TitleBar(p: ShellProps) {
@@ -284,9 +251,6 @@ function TitleBar(p: ShellProps) {
       <div className="titlebar-right" data-tauri-drag-region>
         {p.view === "session" && p.onOpenSourceIssue && <IconButton label="Open source issue"
           title="Open source issue" onClick={p.onOpenSourceIssue}><Icon name="circleDot" size={15} /></IconButton>}
-        <InfoToggle show={p.view === "session"} />
-        {p.view === "session" && p.hasSession && <ActivityToggle />}
-        <SideToggles />
         {p.actions}
         <button className="palette-btn" onClick={onPalette} aria-label="Commands and sessions" title="Commands and sessions">
           <Icon name="search" size={13} />

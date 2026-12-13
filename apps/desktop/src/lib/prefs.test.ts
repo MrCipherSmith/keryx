@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { CHAT_MIN, fitSidePanelWidth, PALETTES, parsePrefs, SIDE_PANEL_TABS } from "./prefs";
+import { CHAT_MIN, fitSidePanelWidth, PALETTES, parsePrefs, SIDE_GROUPS } from "./prefs";
 
 describe("palette pref", () => {
   test("defaults both display modes independently", () => {
@@ -57,9 +57,9 @@ describe("palette pref", () => {
 
 describe("fitSidePanelWidth", () => {
   test("a width stored in a larger window leaves the chat its minimum and takes at most 60% of the window", () => {
-    // 1200 px wide, session sidebar 248: 1200 - 60 - 248 - 360 = 532 left for the panel.
-    expect(fitSidePanelWidth(1100, 1200, 248)).toBe(532);
-    expect(1200 - 60 - 248 - fitSidePanelWidth(1100, 1200, 248) >= CHAT_MIN).toBe(true);
+    // 1200 px wide, session sidebar 248, group strip 44: 1200 - 60 - 44 - 248 - 360 = 488 left for the panel.
+    expect(fitSidePanelWidth(1100, 1200, 248)).toBe(488);
+    expect(1200 - 60 - 44 - 248 - fitSidePanelWidth(1100, 1200, 248) >= CHAT_MIN).toBe(true);
     // Without the sidebar the 60% share binds first.
     expect(fitSidePanelWidth(1100, 1200)).toBe(720);
   });
@@ -77,10 +77,34 @@ describe("fitSidePanelWidth", () => {
   });
 });
 
-describe("side panel tab pref", () => {
-  test("every known tab, including Changes, is kept; an unknown one is dropped", () => {
-    for (const tab of SIDE_PANEL_TABS) expect(parsePrefs(JSON.stringify({ sidePanel: tab })).sidePanel).toBe(tab);
-    expect(SIDE_PANEL_TABS).toContain("changes");
+describe("side panel group pref", () => {
+  test("every known group is kept; an unknown one is dropped", () => {
+    for (const group of SIDE_GROUPS) expect(parsePrefs(JSON.stringify({ sidePanel: group })).sidePanel).toBe(group);
     expect(parsePrefs(JSON.stringify({ sidePanel: "diff" })).sidePanel).toBeNull();
+  });
+
+  test("migrates each legacy tab per §5.2 and keeps panel width", () => {
+    expect(parsePrefs(JSON.stringify({ sidePanel: "terminal", sidePanelWidth: 640 }))).toMatchObject({
+      sidePanel: "terminal",
+      sidePanelWidth: 640,
+    });
+    expect(parsePrefs(JSON.stringify({ sidePanel: "browser" })).sidePanel).toBe("browser");
+    expect(parsePrefs(JSON.stringify({ sidePanel: "changes" })).sidePanel).toBe("code");
+    expect(parsePrefs(JSON.stringify({ sidePanel: "changes" })).sidePanelSub.code).toBe("changes");
+    expect(parsePrefs(JSON.stringify({ sidePanel: "files" })).sidePanel).toBe("code");
+    expect(parsePrefs(JSON.stringify({ sidePanel: "files" })).sidePanelSub.code).toBe("files");
+    expect(parsePrefs(JSON.stringify({ sidePanel: "activity" })).sidePanel).toBe("session");
+    expect(parsePrefs(JSON.stringify({ sidePanel: "activity" })).sidePanelSub.session).toBe("agents");
+    expect(parsePrefs(JSON.stringify({ sidePanel: "info" })).sidePanel).toBe("session");
+    expect(parsePrefs(JSON.stringify({ sidePanel: "info" })).sidePanelSub.session).toBe("overview");
+    expect(parsePrefs(JSON.stringify({ infoPanel: true })).sidePanel).toBe("session");
+    expect(parsePrefs(JSON.stringify({ infoPanel: true })).sidePanelSub.session).toBe("overview");
+    expect(parsePrefs(JSON.stringify({ sidePanel: "nonsense" })).sidePanel).toBeNull();
+  });
+
+  test("defaults sidePanelSub and githubCollapsedSections", () => {
+    const p = parsePrefs("{}");
+    expect(p.sidePanelSub).toEqual({ session: "overview", code: "changes", github: "pulls" });
+    expect(p.githubCollapsedSections).toEqual(["pulls:others", "issues:others"]);
   });
 });

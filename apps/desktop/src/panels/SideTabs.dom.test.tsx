@@ -88,8 +88,10 @@ beforeEach(async () => {
 });
 
 const click = (el: Element) => act(async () => void (el as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true })));
-const tabBtn = (label: string) => Array.from(document.querySelectorAll('.side-switch [role="tab"]')).find((b) => b.textContent!.trim().startsWith(label))!;
-const setTab = (t: import("../lib/prefs").SidePanelTab | null) => act(() => void prefs.setPrefs({ sidePanel: t }));
+const groupBtn = (label: string) => Array.from(document.querySelectorAll('.side-group-rail [aria-label]')).find((b) => b.getAttribute("aria-label") === label)!;
+const setGroup = (t: import("../lib/prefs").SideGroup | null, sub?: Record<string, string>) =>
+  act(() => void prefs.setPrefs(t ? { sidePanel: t, ...(sub ? { sidePanelSub: { ...prefs.getPrefs().sidePanelSub, ...sub } } : {}) } : { sidePanel: null }));
+const sessionTab = (label: string) => Array.from(document.querySelectorAll('.side-group-tabs [role="tab"]')).find((b) => b.textContent!.trim().startsWith(label))!;
 
 const AGENT: Subagent = {
   id: "a1", label: "reviewer", status: "running", parentToolCallId: "call-7", detail: null, model: undefined, runtime: undefined,
@@ -126,67 +128,75 @@ async function mount(over: { view?: "session" | "settings"; parentTurn?: number;
   );
 }
 
-test("one panel holds the Terminal, Browser, Changes, Activity and Info tabs", async () => {
+test("the side group strip lists Session, Code, Terminal and Browser (no GitHub in Stage 3)", async () => {
   await mount();
-  await setTab("terminal");
-  expect(Array.from(document.querySelectorAll('.side-switch [role="tab"]')).map((b) => b.textContent!.trim())).toEqual(["Terminal", "Browser", "Changes", "Activity", "Info", "Files"]);
+  expect(Array.from(document.querySelectorAll(".side-group-rail [aria-label]")).map((b) => b.getAttribute("aria-label"))).toEqual([
+    "Session",
+    "Code",
+    "Terminal",
+    "Browser",
+  ]);
+  await setGroup("terminal");
   expect(document.querySelectorAll(".activity-panel")).toHaveLength(0);
+  expect(document.querySelector('.side-group-rail [aria-label="Terminal"]')!.getAttribute("aria-pressed")).toBe("true");
 });
 
-test("switching tabs shows Activity and Info in the same panel, with Activity's sub-tabs", async () => {
+test("switching Session sub-tabs shows Agents and Overview in the same panel", async () => {
   await mount({ subagents: [AGENT] });
-  await setTab("browser");
-  await click(tabBtn("Activity"));
-  expect(prefs.getPrefs().sidePanel).toBe("activity");
+  await setGroup("browser");
+  await click(groupBtn("Session"));
+  expect(prefs.getPrefs().sidePanel).toBe("session");
+  await setGroup("session", { session: "agents" });
   expect(document.querySelector(".side-panel .activity-panel")).not.toBeNull();
-  expect(Array.from(document.querySelectorAll(".activity-tabs [role=tab]")).map((b) => b.textContent!.trim().replace(/\d+$/, ""))).toEqual(["Subagents"]);
-  expect(tabBtn("Activity").querySelector(".tab-count")!.textContent).toBe("1"); // the running badge
-  await click(tabBtn("Info"));
-  expect(prefs.getPrefs().sidePanel).toBe("info");
+  expect(sessionTab("Agents")!.getAttribute("aria-selected")).toBe("true");
+  expect(groupBtn("Session").querySelector(".side-group-count")!.textContent).toBe("1");
+  await click(sessionTab("Overview"));
+  expect(prefs.getPrefs().sidePanelSub.session).toBe("overview");
   expect(document.querySelector(".side-panel .info-panel")).not.toBeNull();
   expect(document.querySelector(".activity-panel")).toBeNull();
-  await click(tabBtn("Terminal"));
+  await click(groupBtn("Terminal"));
   expect(document.querySelector(".info-panel")).toBeNull();
 });
 
 test("there is no separate Activity or info column or resize handle any more", async () => {
   await mount();
-  await setTab("activity");
+  await setGroup("session", { session: "agents" });
   const view = document.querySelector(".session-view")!;
   expect(view.className).not.toContain("with-activity");
   expect(view.className).not.toContain("with-info");
   expect(document.querySelectorAll('[role="separator"]')).toHaveLength(1); // the side panel's own
 });
 
-test("Activity and collapsed sessions are accessible from the main header without a second toolbar", async () => {
+test("Session group and collapsed sessions are accessible without title-bar panel toggles", async () => {
   await mount({ subagents: [AGENT] });
-  const activityButton = document.querySelector('.titlebar-right [aria-label="Activity"]')!;
-  expect(activityButton.querySelector(".tab-count")?.textContent).toBe("1");
+  expect(document.querySelector('.titlebar-right [aria-label="Activity"]')).toBeNull();
+  expect(document.querySelector('.titlebar-right [aria-label="Session info"]')).toBeNull();
+  expect(document.querySelector('.titlebar-right [aria-label="Terminal"]')).toBeNull();
   expect(document.querySelector(".session-topbar")).toBeNull();
-  await click(activityButton);
-  expect(prefs.getPrefs().sidePanel).toBe("activity");
-  expect(activityButton.getAttribute("aria-pressed")).toBe("true");
-  expect(tabBtn("Activity").getAttribute("aria-selected")).toBe("true");
-  await click(activityButton);
+  await click(groupBtn("Session"));
+  expect(prefs.getPrefs().sidePanel).toBe("session");
+  expect(groupBtn("Session").getAttribute("aria-pressed")).toBe("true");
+  await click(groupBtn("Session"));
   expect(prefs.getPrefs().sidePanel).toBeNull();
   await click(document.querySelector('.titlebar-left [aria-label="Show sessions"]')!);
   expect(prefs.getPrefs().sessionSidebar).toBe(true);
 });
 
-test("Show subagent on a tool card opens Activity on that subagent, even from the Browser tab", async () => {
+test("Show subagent on a tool card opens Session · Agents on that subagent, even from the Browser group", async () => {
   await mount({ subagents: [AGENT], items: ITEMS });
-  await setTab("browser");
+  await setGroup("browser");
   await click(document.querySelector(".tool-link")!);
-  expect(prefs.getPrefs().sidePanel).toBe("activity");
+  expect(prefs.getPrefs().sidePanel).toBe("session");
+  expect(prefs.getPrefs().sidePanelSub.session).toBe("agents");
   expect(document.querySelector('.side-panel [data-subagent-detail="a1"]')).not.toBeNull();
 });
 
-test("a failure in Info opens the matching subagent detail in Activity", async () => {
+test("a failure in Overview opens the matching subagent detail in Agents", async () => {
   await mount({ parentTurn: 2, subagents: [
     { ...AGENT, status: "failed", turn: 1, detail: "Earlier failure" },
     { ...AGENT, id: "a2", status: "failed", turn: 2, detail: "Provider timed out", task: "Review the release checklist" },
   ] });
-  await setTab("info");
+  await setGroup("session", { session: "overview" });
   const attention = document.querySelector('.side-panel [aria-label="Attention"]')!;
   expect(attention.textContent).toContain("Provider timed out");
   expect(attention.textContent).not.toContain("Earlier failure");
@@ -199,7 +209,7 @@ test("a failure in Info opens the matching subagent detail in Activity", async (
   // Native buttons send a click with detail 0 on keyboard activation.
   await act(() => row.click());
   expect(document.activeElement?.textContent?.trim()).toBe("All subagents");
-  expect(tabBtn("Activity").getAttribute("aria-selected")).toBe("true");
+  expect(sessionTab("Agents")!.getAttribute("aria-selected")).toBe("true");
   expect(document.querySelector('.side-panel [data-subagent-detail="a2"]')?.textContent).toContain("Review the release checklist");
 });
 
@@ -207,25 +217,27 @@ test("a delegate run's Open terminal button brings the side panel to Terminal", 
   const ext = { ...AGENT, id: "ext:1", runtime: "external", parentToolCallId: undefined, detail: "delegated" } as Subagent;
   await mount({ subagents: [ext] });
   await act(() => delegateBus.setDelegateApi({ isOpen: () => true, focus: () => (prefs.setPrefs({ sidePanel: "terminal" }), true) }));
-  await setTab("activity");
+  await setGroup("session", { session: "agents" });
   await click(document.querySelector('[data-subagent="ext:1"]')!);
   await click(document.querySelector('[data-open-terminal="ext:1"]')!);
   expect(prefs.getPrefs().sidePanel).toBe("terminal");
-  expect(tabBtn("Terminal").getAttribute("aria-selected")).toBe("true");
+  expect(groupBtn("Terminal").getAttribute("aria-pressed")).toBe("true");
   delegateBus.setDelegateApi(null);
 });
 
-test("the title-bar session info toggle selects the Info tab", async () => {
+test("toggling Session on the strip opens and closes the panel", async () => {
   await mount();
-  await act(() => shell.toggleSidePanel("info", null));
-  expect(tabBtn("Info").getAttribute("aria-selected")).toBe("true");
-  await act(() => shell.toggleSidePanel("info", "info"));
+  await act(() => shell.toggleSidePanel("session", null));
+  expect(prefs.getPrefs().sidePanel).toBe("session");
+  expect(groupBtn("Session").getAttribute("aria-pressed")).toBe("true");
+  await act(() => shell.toggleSidePanel("session", "session"));
   expect(prefs.getPrefs().sidePanel).toBeNull();
 });
 
-test("the old infoPanel preference opens the Info tab; activityWidth is dropped", () => {
+test("the old infoPanel preference opens Session · Overview; activityWidth is dropped", () => {
   const p = prefs.parsePrefs(JSON.stringify({ infoPanel: true, activityWidth: 500 }));
-  expect(p.sidePanel).toBe("info");
+  expect(p.sidePanel).toBe("session");
+  expect(p.sidePanelSub.session).toBe("overview");
   expect("activityWidth" in p).toBe(false);
   expect(prefs.parsePrefs(JSON.stringify({ infoPanel: true, sidePanel: "browser" })).sidePanel).toBe("browser");
   expect(prefs.parsePrefs(JSON.stringify({ sidePanel: "nonsense" })).sidePanel).toBeNull();
@@ -234,7 +246,7 @@ test("the old infoPanel preference opens the Info tab; activityWidth is dropped"
 test("keyboard resizing moves both workspace separators in the arrow direction and respects their limits", async () => {
   await mount();
   await act(() => prefs.setPrefs({ sessionSidebar: true, sessionSidebarWidth: 200, sidePanelWidth: 320 }));
-  await setTab("info");
+  await setGroup("session", { session: "overview" });
   for (const [label, grow, shrink] of [
     ["Resize sessions sidebar", "ArrowRight", "ArrowLeft"],
     ["Resize side panel", "ArrowLeft", "ArrowRight"],
@@ -261,15 +273,20 @@ test("keyboard resizing moves both workspace separators in the arrow direction a
 
 test("Settings hides the side panel without replacing its session portals", async () => {
   await mount();
-  for (const tab of ["changes", "activity", "info"] as const) {
-    await setTab(tab);
-    const slot = host.querySelector(`[data-slot="${tab}"]`);
+  for (const [group, sub, slotName] of [
+    ["code", { code: "changes" }, "code:changes"],
+    ["session", { session: "agents" }, "session:agents"],
+    ["session", { session: "overview" }, "session:overview"],
+  ] as const) {
+    await setGroup(group, sub);
+    const slot = host.querySelector(`[data-slot="${slotName}"]`);
     expect(slot).not.toBeNull();
     await mount({ view: "settings" });
+    expect(host.querySelector(".side-group-rail")).toBeNull();
     expect(host.querySelector<HTMLElement>(".side-panel")?.hidden).toBe(true);
-    expect(host.querySelector(`[data-slot="${tab}"]`)).toBe(slot);
+    expect(host.querySelector(`[data-slot="${slotName}"]`)).toBe(slot);
     await mount();
-    expect(host.querySelector(`[data-slot="${tab}"]`)).toBe(slot);
+    expect(host.querySelector(`[data-slot="${slotName}"]`)).toBe(slot);
   }
 });
 

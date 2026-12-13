@@ -1,35 +1,34 @@
-import { IconButton } from "../components/Button";
+import { IconButton, Button } from "../components/Button";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { onAgentTerminal, onBrowserEvent } from "../platform/panels";
 import { Icon } from "../components/Icon";
-import { setPrefs, usePrefs, type SidePanelTab } from "../lib/prefs";
+import { setPrefs, usePrefs, type SideGroup, type SideSub } from "../lib/prefs";
 import { WidthResizer } from "../components/WidthResizer";
 import { Spinner } from "../components/ui";
-import type { IconName } from "../components/Icon";
-import { slotRef, useActivityRunning } from "./sideSlots";
+import { Tabs, type TabItem } from "../components/Tabs";
+import { closeSidePanel, openSideGroup, sideSubFor } from "./sideGroups";
+import { slotRef, useSessionSideMeta, type SideSlot } from "./sideSlots";
 
 const TerminalPanel = lazy(() => import("./TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
 const BrowserPanel = lazy(() => import("./BrowserPanel").then((m) => ({ default: m.BrowserPanel })));
 const FilesPanel = lazy(() => import("./FilesPanel").then((m) => ({ default: m.FilesPanel })));
 
-export const SIDE_TABS: Array<{ id: SidePanelTab; label: string; icon: IconName }> = [
-  { id: "terminal", label: "Terminal", icon: "terminal" },
-  { id: "browser", label: "Browser", icon: "globe" },
-  { id: "changes", label: "Changes", icon: "pencil" },
-  { id: "activity", label: "Activity", icon: "checklist" },
-  { id: "info", label: "Info", icon: "info" },
-  { id: "files", label: "Files", icon: "folder" },
-];
+const GROUP_LABEL: Record<Exclude<SideGroup, "github">, string> = {
+  session: "Session",
+  code: "Code",
+  terminal: "Terminal",
+  browser: "Browser",
+};
 
-/** The agent used a panel tool: show that tab of the panel, even when the panel is closed. */
+/** The agent used a panel tool: show that group, even when the panel is closed. */
 function useAgentReveal(): void {
   useEffect(() => {
     let live = true;
     const offs: Array<() => void> = [];
     const keep = (u: () => void) => (live ? offs.push(u) : u());
-    void onAgentTerminal(() => setPrefs({ sidePanel: "terminal" })).then(keep);
+    void onAgentTerminal(() => openSideGroup("terminal")).then(keep);
     void onBrowserEvent((e) => {
-      if (e.kind === "show") setPrefs({ sidePanel: "browser" });
+      if (e.kind === "show") openSideGroup("browser");
     }).then(keep);
     return () => {
       live = false;
@@ -38,66 +37,159 @@ function useAgentReveal(): void {
   }, []);
 }
 
-/** The right side panel of a project window (D-13): Terminal, Browser, Changes, Activity and Info tabs. */
-export function SidePanel({ cwd, visible = true, remoteHost, minWidth, maxWidth }: { minWidth: number; maxWidth: number; cwd: string; visible?: boolean; remoteHost?: string }) {
+/** The right side panel: one open group, optional sub-tabs, content (navigation Stage 3). */
+export function SidePanel({
+  cwd,
+  visible = true,
+  remoteHost,
+  minWidth,
+  maxWidth,
+  showOpenInSessions = false,
+  onOpenInSessions,
+}: {
+  minWidth: number;
+  maxWidth: number;
+  cwd: string;
+  visible?: boolean;
+  remoteHost?: string;
+  showOpenInSessions?: boolean;
+  onOpenInSessions?: () => void;
+}) {
   const prefs = usePrefs();
+  const sessionMeta = useSessionSideMeta();
   useAgentReveal();
-  const running = useActivityRunning();
-  const tab = prefs.sidePanel;
+  const group = prefs.sidePanel;
   const panelId = useId();
   const panel = useRef<HTMLElement>(null);
-  // A tab is mounted once first shown (a terminal is not started for a panel opened on the browser).
-  const [shown, setShown] = useState<ReadonlySet<SidePanelTab>>(new Set());
-  if (tab && !shown.has(tab)) setShown(new Set([...shown, tab]));
-  if (!tab) return null;
+  const [shown, setShown] = useState<ReadonlySet<SideGroup>>(new Set());
+  if (group && group !== "github" && !shown.has(group)) setShown(new Set([...shown, group]));
+
+  const sessionTabs = buildSessionTabs(sessionMeta.supportsTasks, sessionMeta.supportsSchedules);
+  const sub =
+    group === "session" || group === "code" || group === "github"
+      ? sideSubFor(group, prefs.sidePanelSub)
+      : "overview";
+  const activeSub =
+    group === "session" && !sessionTabs.some((t) => t.id === sub) ? sessionTabs[0]!.id : sub;
+  useEffect(() => {
+    if (group === "session" && activeSub !== sub) {
+      openSideGroup("session", activeSub as SideSub["session"]);
+    }
+  }, [group, activeSub, sub]);
+
+  if (!group || group === "github") return null;
+
+  const codeTabs: TabItem<SideSub["code"]>[] = [
+    { id: "changes", label: "Changes" },
+    { id: "files", label: "Files" },
+  ];
+  const tabs = group === "session" ? sessionTabs : group === "code" ? codeTabs : null;
+  const showTabs = tabs !== null && tabs.length > 1;
+  const sessionSlot = `session:${activeSub}` as SideSlot;
 
   return (
     <aside id={panelId} ref={panel} className="side-panel" aria-label="Side panel" hidden={!visible}>
-      <WidthResizer panel={panel} panelId={panelId} width={prefs.sidePanelWidth} min={minWidth} max={maxWidth}
-        edge="left" className="side-resize" label="Resize side panel" onResize={sidePanelWidth => setPrefs({ sidePanelWidth })} />
+      <WidthResizer
+        panel={panel}
+        panelId={panelId}
+        width={prefs.sidePanelWidth}
+        min={minWidth}
+        max={maxWidth}
+        edge="left"
+        className="side-resize"
+        label="Resize side panel"
+        onResize={(sidePanelWidth) => setPrefs({ sidePanelWidth })}
+      />
       <div className="side-head">
-        <div className="side-switch" role="tablist" aria-label="Side panel">
-          {SIDE_TABS.map((t) => (
-            <button
-              key={t.id}
-              role="tab"
-              aria-selected={tab === t.id}
-              className={`side-switch-btn${tab === t.id ? " is-active" : ""}`}
-              onClick={() => setPrefs({ sidePanel: t.id })}
-            >
-              <Icon name={t.icon} size={13} />
-              {t.label}
-              {t.id === "activity" && running > 0 ? <span className="tab-count" title="Running">{running}</span> : null}
-            </button>
-          ))}
+        <div className="side-group-head">
+          <strong className="side-group-title">{GROUP_LABEL[group]}</strong>
+          {group === "session" ? (
+            <SessionHeadMeta
+              sessionId={sessionMeta.sessionId}
+              title={sessionMeta.title}
+              showOpenInSessions={showOpenInSessions}
+              onOpenInSessions={onOpenInSessions}
+            />
+          ) : null}
         </div>
         <span className="grow" />
-        <IconButton size="sm" onClick={() => setPrefs({ sidePanel: null })} label="Close side panel" title="Close panel">
+        <IconButton size="sm" onClick={() => closeSidePanel()} label="Close side panel" title="Close panel">
           <Icon name="x" size={13} />
         </IconButton>
       </div>
+      {showTabs && tabs ? (
+        <Tabs
+          label={`${GROUP_LABEL[group]} sections`}
+          className="side-group-tabs"
+          tabs={tabs}
+          value={activeSub as never}
+          onChange={(id) => openSideGroup(group, id as never)}
+          idBase={`side-${group}`}
+        />
+      ) : null}
       <div className="side-body">
         <Suspense fallback={<Spinner size={14} />}>
-          {/* Both stay mounted while the panel is open, so switching keeps the screens. */}
-          {shown.has("terminal") || tab === "terminal" ? (
-            <div className="side-pane" hidden={tab !== "terminal"}>
+          {(shown.has("terminal") || group === "terminal") && (
+            <div className="side-pane" hidden={group !== "terminal"}>
               <TerminalPanel cwd={cwd} />
             </div>
-          ) : null}
-          {shown.has("browser") || tab === "browser" ? (
-            <div className="side-pane" hidden={tab !== "browser"}>
-              <BrowserPanel cwd={cwd} remoteHost={remoteHost} visible={visible && tab === "browser"} />
+          )}
+          {(shown.has("browser") || group === "browser") && (
+            <div className="side-pane" hidden={group !== "browser"}>
+              <BrowserPanel cwd={cwd} remoteHost={remoteHost} visible={visible && group === "browser"} />
             </div>
-          ) : null}
-          {shown.has("files") || tab === "files" ? (
-            <div className="side-pane" hidden={tab !== "files"}>
-              <FilesPanel cwd={cwd} visible={visible && tab === "files"} />
+          )}
+          {group === "code" && (shown.has("code") || activeSub === "files") ? (
+            <div className="side-pane" hidden={activeSub !== "files"}>
+              <FilesPanel cwd={cwd} visible={visible && activeSub === "files"} />
             </div>
           ) : null}
         </Suspense>
-        {/* Activity, Changes and Info are the session view's: it portals them into these slots (see sideSlots.ts). */}
-        {tab === "activity" || tab === "changes" || tab === "info" ? <div key={tab} className="side-pane side-slot" data-slot={tab} ref={slotRef(tab)} /> : null}
+        {group === "session" ? (
+          <div key={sessionSlot} className="side-pane side-slot" data-slot={sessionSlot} ref={slotRef(sessionSlot)} />
+        ) : null}
+        {group === "code" && activeSub === "changes" ? (
+          <div key="code:changes" className="side-pane side-slot" data-slot="code:changes" ref={slotRef("code:changes")} />
+        ) : null}
       </div>
     </aside>
+  );
+}
+
+function buildSessionTabs(supportsTasks: boolean, supportsSchedules: boolean): TabItem<SideSub["session"]>[] {
+  const tabs: TabItem<SideSub["session"]>[] = [
+    { id: "overview", label: "Overview" },
+    { id: "agents", label: "Agents" },
+  ];
+  if (supportsTasks) tabs.push({ id: "tasks", label: "Tasks" });
+  if (supportsSchedules) tabs.push({ id: "schedules", label: "Schedules" });
+  return tabs;
+}
+
+function SessionHeadMeta({
+  sessionId,
+  title,
+  showOpenInSessions,
+  onOpenInSessions,
+}: {
+  sessionId: string | null;
+  title: string | null;
+  showOpenInSessions: boolean;
+  onOpenInSessions?: () => void;
+}) {
+  if (!sessionId) {
+    return <span className="side-group-meta side-group-meta-muted">No session</span>;
+  }
+  return (
+    <span className="side-group-meta">
+      <span className="truncate" title={title ?? sessionId}>
+        {title || sessionId}
+      </span>
+      {showOpenInSessions && onOpenInSessions ? (
+        <Button size="sm" variant="ghost" onClick={onOpenInSessions}>
+          Open in Sessions
+        </Button>
+      ) : null}
+    </span>
   );
 }
