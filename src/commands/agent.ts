@@ -3,7 +3,7 @@ import { DEFAULT_REVIEW_PARALLEL } from "../review/wave-limits";
 import { deskReviewOptions } from "../review/autonomous-profile";
 import { isTransportFailure } from "../harness/provider/provider-port";
 import { rememberArbiterSession } from "../review/arbiter-session";
-import { decideReviewGate, findReviewGateState, sessionReviewNames, sessionStartedAt, spentSubagentPool } from "../review/completion-gate";
+import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, reviewGateSession, sessionReviewNames, sessionStartedAt, spentSubagentPool } from "../review/completion-gate";
 import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
 import { REFUSED_EARLIER, asksForReviewAuto, noteOperatorRefusal, operatorDenied, recordOperatorDenial, refusalFingerprint, reviewAutoActive, reviewAutoGrants, setReviewSystem } from "../review/review-system";
 import { classifyApprovalCause } from "./approval-cause";
@@ -605,6 +605,14 @@ export interface AgentDeps {
   controlNonce?: string;
   /** Test seam for the managed-review gate's scan; the real {@link findReviewGateState} when absent. */
   reviewGateState?: typeof findReviewGateState;
+  /** Test seam for the pause the gate takes before a no-progress nudge; an abortable sleep when absent. */
+  reviewGateWait?: (ms: number, signal: AbortSignal | undefined) => Promise<void>;
+  /**
+   * True when the host holds a message from the operator that has not started its turn yet. The gate then queues no
+   * nudge, so that message gets the next turn instead of waiting behind a reminder. A host that cannot tell leaves it
+   * unset (the ACP server refuses a prompt while a turn runs, so its client holds the message).
+   */
+  hasPendingUserInput?: () => boolean;
   idSeq: () => string;
   /**
    * Inclusive maximum model round-trips per user turn (loop-safety guard).
@@ -1707,6 +1715,15 @@ function normalizeToolError(output: string): string {
 export const MAX_TOOLLESS_REPROMPTS = 2;
 
 /**
+ * The ids this session is known by: its slate session directory's name and the hook context's session id. The
+ * managed-review gate binds to the Desktop review round that lists one of them, and with one known never picks a
+ * package this session did not name.
+ */
+export function reviewGateSessionIds(slateDir: string | undefined, hookSessionId: string | undefined): string[] {
+  return [...(slateDir !== undefined ? [basename(slateDir)] : []), ...(hookSessionId !== undefined ? [hookSessionId] : [])].filter((id) => id !== "");
+}
+
+/**
  * Visible envelope for a shell-synthesized control nudge (flow 347 T6, AC9;
  * T17 option A). These messages carry `role: "user"` (providers require strict
  * user/assistant alternation, so a nudge cannot get its own role) but must
@@ -1792,18 +1809,45 @@ function wrapHarnessNudge(body: string, nonce: string): string {
  * is 1-based; the final attempt states the consequence of another prose answer
  * so the escalation is visible to the model, not just to us.
  */
-export function buildToollessReprompt(attempt: number, nonce: string): string {
+export function buildToollessReprompt(attempt: number, nonce: string, concreteStep?: string): string {
+  // A managed review knows its own next step: name the command to run instead of asking for "a compliant tool call".
+  const step = concreteStep === undefined ? "" : ` The step to take is this command, run it with shell_exec: ${concreteStep}`;
   if (attempt >= MAX_TOOLLESS_REPROMPTS) {
     return wrapHarnessNudge(
       "Second reminder: this request still has no tool call. Do not describe " +
-        "the step, perform it. Reply with exactly ONE tool call and no prose. If you cannot " +
+        "the step, perform it. Reply with exactly ONE tool call and no prose." +
+        step +
+        " If you cannot " +
         "call tools, say so plainly instead — another narrative answer ends this turn unexecuted.",
       nonce,
     );
   }
   return wrapHarnessNudge(
     "You were asked to execute or inspect, but you replied with text and no tool call. " +
-      "Resend a single compliant tool call now (with fully populated required arguments).",
+      (concreteStep === undefined ? "Resend a single compliant tool call now (with fully populated required arguments)." : `Make one tool call now.${step}`),
+    nonce,
+  );
+}
+
+/** Whether `text` is empty or parses as JSON: a tool call's arguments cut off mid-way do not. */
+function parsesAsJson(text: string): boolean {
+  if (text.trim() === "") return true;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The note a managed review gets when a round ended with nothing runnable: cut off at the output limit, or empty. */
+export function buildEmptyRoundNote(cutOff: boolean, maxOutputTokens: number, nonce: string, concreteStep?: string): string {
+  return wrapHarnessNudge(
+    (cutOff
+      ? `Your last reply was cut off at the output limit (${maxOutputTokens} tokens) before it ended in a tool call, so nothing ran and nothing was saved. Do not write long JSON or text in one call.`
+      : "Your last round was empty: no text and no tool call, so nothing ran.") +
+      " Take the next step as ONE small tool call." +
+      (concreteStep === undefined ? "" : ` For example, run: ${concreteStep}`),
     nonce,
   );
 }
@@ -3851,38 +3895,83 @@ async function runAgentTurnCore(
   let planFollowThroughCount = 0;
   let lastFollowThroughSignature: string | undefined;
   let reviewGateContinues = 0;
-  let reviewGateStalls = 0;
-  let lastReviewGateSignature: string | undefined;
+  // The counters of no-progress nudges live with the session's history, not with this turn: a new turn (the operator's
+  // next message) must not make the gate start counting again from zero.
+  const gateSession = reviewGateSession(history);
+  let nudgedThisTurn = false;
+  // Tool calls the session ran, counted where they are dispatched: the history is rewritten in place by compaction, so
+  // counting its tool-call messages would drop below the remembered baseline and hide real progress.
+  const toolCallRounds = (): number => gateSession.executed;
+  const gateSessionIds = (): string[] => reviewGateSessionIds(options.slateSession?.dir, deps.hooks?.sessionId);
+  /**
+   * Whether this session ran a managed review, and the package state `review complete` waits on. One tracker answers
+   * both: what the session's executed `keryx review` commands named, kept (with the session's start) across a
+   * compaction that rewrites the history in place.
+   */
+  const scanReviewGate = async (): Promise<{ open: OpenManagedReview | null; runSeen: boolean }> => {
+    const named = sessionReviewNames(history, deps.cwd ?? process.cwd());
+    const runSeen = named.runSeen === true && subagentBudget === undefined && deps.unattended !== true && deskReviewOptions()?.orchestrator !== false;
+    const scan = deps.reviewGateState ?? findReviewGateState;
+    const open = runSeen
+      ? await scan(deps.cwd ?? process.cwd(), named.startedAt ?? sessionStartedAt(history), named, { signal, sessionIds: gateSessionIds() }).catch(() => null)
+      : null;
+    return { open, runSeen };
+  };
+  /** The one command a managed review runs next, when the package state names one; undefined outside a review. */
+  const reviewConcreteStep = async (): Promise<string | undefined> => {
+    const { open } = await scanReviewGate();
+    return open === null ? undefined : nextStepCommand(open)?.command;
+  };
   /** True when the managed-review gate refused this stop and queued a nudge: the caller re-enters the round loop. */
   const holdReviewGate = async (): Promise<boolean> => {
     // Single-reviewer Desktop runs finish at ingest; the Desktop executor validates the result.
     if (subagentBudget !== undefined || deps.unattended === true || deskReviewOptions()?.orchestrator === false) return false;
-    // One tracker answers both: whether this session ran a review, and what its executed `keryx review` commands named.
-    // It keeps both, and the session's start, across a compaction that rewrites the history in place.
-    const named = sessionReviewNames(history, deps.cwd ?? process.cwd());
-    const runSeen = named.runSeen === true;
     // An interrupted turn gets no nudge: the operator has already taken the turn back.
     if (isAborted()) return false;
+    const { open, runSeen } = await scanReviewGate();
     if (runSeen && await options.hasReadySoloReview?.()) return false;
     if (isAborted()) return false;
-    const scan = deps.reviewGateState ?? findReviewGateState;
-    const open = runSeen
-      ? await scan(deps.cwd ?? process.cwd(), named.startedAt ?? sessionStartedAt(history), named, { signal }).catch(() => null)
-      : null;
-    if (isAborted()) return false;
+    const toolCalls = toolCallRounds();
     const gate = decideReviewGate({
       open,
       runSeen,
       continues: reviewGateContinues,
-      stalls: reviewGateStalls,
-      lastSignature: lastReviewGateSignature,
+      stalls: gateSession.stalls,
+      lastSignature: gateSession.lastSignature,
+      progress: toolCalls > gateSession.toolCalls,
       cardAvailable: deps.tools.some((tool) => tool.definition.name === "review_complete"),
       childPoolSpent: spentSubagentPool(history),
     });
     if (gate.action === "continue") {
+      // A second reminder in the same turn needs something to have changed since the first: otherwise the turn ends
+      // and the session is free for the operator's own message, instead of being held by reminders for a model that
+      // answers each with nothing.
+      if (nudgedThisTurn && gate.stalls > 0) {
+        system("\n[review-gate] Nothing changed since the last reminder; ending the turn instead of repeating it.\n");
+        return false;
+      }
+      if (deps.hasPendingUserInput?.() === true) {
+        system("\n[review-gate] A message from the operator is waiting; no reminder is queued ahead of it.\n");
+        return false;
+      }
+      if (gate.waitMs > 0) {
+        try {
+          await (deps.reviewGateWait ?? waitForRecovery)(gate.waitMs, signal);
+        } catch {
+          // An interrupted wait is the operator taking the turn back: the abort check below ends it.
+        }
+        if (isAborted()) return false;
+        // A message typed during the wait still comes first.
+        if (deps.hasPendingUserInput?.() === true) {
+          system("\n[review-gate] A message from the operator is waiting; no reminder is queued ahead of it.\n");
+          return false;
+        }
+      }
+      nudgedThisTurn = true;
+      gateSession.stalls = gate.stalls;
+      gateSession.lastSignature = gate.signature;
+      gateSession.toolCalls = toolCalls;
       reviewGateContinues += 1;
-      reviewGateStalls = gate.stalls;
-      lastReviewGateSignature = gate.signature;
       system(`\n[review-gate] Review not complete (continue ${reviewGateContinues}); \`review complete\` still refuses. Continuing.\n`);
       history.push({
         role: "user",
@@ -3894,6 +3983,9 @@ async function runAgentTurnCore(
       return true;
     }
     if (gate.action === "stop") {
+      gateSession.stalls = Math.max(gateSession.stalls, MAX_REVIEW_GATE_STALLS);
+      gateSession.lastSignature = open?.signature;
+      gateSession.toolCalls = toolCalls;
       system(`\n[review-gate] ${gate.report}\n`);
     }
     return false;
@@ -4408,6 +4500,10 @@ async function runAgentTurnCore(
       return rateLimitedResult(roundError);
     }
     overflowRetried = false;
+    // A reply cut at the output-token ceiling can leave a half-written tool call, which cannot run. In a managed review
+    // it is dropped, so the cut reply is answered as cut (one small step) instead of as invalid input for the model to
+    // resend whole.
+    if (roundOutputLimitReached && calls.some((call) => !parsesAsJson(call.input)) && (await scanReviewGate()).runSeen) calls.length = 0;
     if (calls.length === 0 && roundOutputLimitReached) {
       // Not a finished answer: the provider stopped the reply at the output-token ceiling, usually
       // just before a large tool call. Ending the turn here leaves the operator with "writing the
@@ -4423,7 +4519,14 @@ async function runAgentTurnCore(
       if (outputLimitNudges < MAX_OUTPUT_LIMIT_NUDGES && roundState.round < roundState.maxRounds) {
         outputLimitNudges += 1;
         system("\n[output limit] The model's reply was cut off at the output-token limit; asking it to continue in smaller steps.\n");
-        history.push({ role: "user", content: buildOutputLimitNudge(controlNonce), provenance: "harness", ts: now() });
+        // In a managed review the generic advice is not enough: name the one command the package state asks for.
+        const reviewStep = (await scanReviewGate()).runSeen ? await reviewConcreteStep() : undefined;
+        history.push({
+          role: "user",
+          content: reviewStep === undefined ? buildOutputLimitNudge(controlNonce) : buildEmptyRoundNote(true, maxOutputTokens, controlNonce, reviewStep),
+          provenance: "harness",
+          ts: now(),
+        });
         io.onHistoryChange?.("tool");
         continue;
       }
@@ -4438,6 +4541,21 @@ async function runAgentTurnCore(
       outputLimitNudges = 0;
     }
     if (calls.length === 0) {
+      // A round that ended in nothing runnable (cut off at the output limit, or empty) leaves no tool call and, when it
+      // had no text, no message in `history`: the model would repeat it blind. Say so, and in a managed review hand
+      // back the one concrete step instead of another general reminder.
+      if (assistantText.length === 0) {
+        const reviewRun = (await scanReviewGate()).runSeen;
+        if (reviewRun) {
+          gateSession.emptyRounds += 1;
+          system(`\n[round] The model's reply was empty (no text, no tool call); ${gateSession.emptyRounds} in a row.\n`);
+          if (gateSession.emptyRounds <= 2 && !isAborted() && roundState.round < roundState.maxRounds) {
+            history.push({ role: "user", content: buildEmptyRoundNote(false, maxOutputTokens, controlNonce, await reviewConcreteStep()), provenance: "harness", ts: now() });
+            io.onHistoryChange?.("tool");
+            continue;
+          }
+        }
+      }
       if (deps.requestReviewerContext && roundState.round < roundState.maxRounds) {
         const answer = await deps.requestReviewerContext(assistantText);
         if (isAborted()) return { finishReason: "interrupted" };
@@ -4483,7 +4601,7 @@ async function runAgentTurnCore(
         system(hint);
         history.push({
           role: "user",
-          content: buildToollessReprompt(toollessReprompts, controlNonce),
+          content: buildToollessReprompt(toollessReprompts, controlNonce, await reviewConcreteStep()),
           provenance: "harness",
           ts: now(),
         });
@@ -4732,6 +4850,7 @@ async function runAgentTurnCore(
 
     // Execute each tool call and append its result, then loop to re-request.
     let executedAny = false;
+    gateSession.executed += calls.length;
     const batchContainsUntrustedWeb = calls.some((call) => call.name === "web_fetch" || call.name === "web_search");
 
     // D1 (flow 171, Phase D / D1b): when this batch contains 2+

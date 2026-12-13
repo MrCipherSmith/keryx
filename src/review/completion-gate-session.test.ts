@@ -1,0 +1,150 @@
+// The gate nudges a session about ITS review only. Two sessions of one project review two pull requests at once; the
+// newest open package is whichever the other session touched last, so it is never a candidate for a session that knows
+// its own id (live session 194222ee: 23 nudges about another session's package).
+
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { decideReviewGate, findReviewGateState, keryxReviewInvocations, reviewRunSeenInHistory, sessionBinding, stripHeredocBodies } from "./completion-gate";
+import { openReviewRound, updateReviewRound } from "./review-state";
+
+let root: string;
+
+beforeEach(async () => {
+  root = await mkdtemp(path.join(tmpdir(), "gate-session-"));
+});
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+const sha = (c: string): string => c.repeat(40);
+
+async function writePackage(name: string, status = "draft"): Promise<string> {
+  const dir = path.join(root, ".metaproject", "reviews", name);
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, "manifest.json"), JSON.stringify({ reviewId: name, mode: "review-flow", status }));
+  return dir;
+}
+
+/** A Desktop review of pull request `n`, opened by `session`; its round names `pkg` when given. */
+async function desktopReview(n: number, session: string, pkg?: string): Promise<void> {
+  const pr = { repo: "acme/app", number: n, url: `https://github.com/acme/app/pull/${n}` };
+  const { review } = await openReviewRound(root, { pr, viewer: "alice", baseSha: sha("a"), headSha: sha("b"), sessionId: session });
+  if (pkg !== undefined) await updateReviewRound(root, review.id, { package: pkg, state: "dispatching" });
+}
+
+test("two parallel reviews in one project: each session is nudged about its own package, never the other's", async () => {
+  const mine = await writePackage("2026-r05");
+  const theirs = await writePackage("2026-r06");
+  // The other session's package is the newest one: the old "newest open package" rule picked it for both.
+  const t0 = new Date(Date.now() - 60_000);
+  const t1 = new Date(Date.now() - 5_000);
+  await utimes(path.join(mine, "manifest.json"), t0, t0);
+  await utimes(path.join(theirs, "manifest.json"), t1, t1);
+  await desktopReview(9464, "session-a", mine);
+  await desktopReview(9470, "session-b", theirs);
+
+  const a = await findReviewGateState(root, 0, {}, { sessionIds: ["session-a"] });
+  const b = await findReviewGateState(root, 0, {}, { sessionIds: ["session-b"] });
+  expect(a?.packageDir).toBe(mine);
+  expect(a?.binding).toMatchObject({ round: 1 });
+  expect(b?.packageDir).toBe(theirs);
+
+  const nudge = decideReviewGate({ open: a, runSeen: true, continues: 0, stalls: 0, lastSignature: undefined });
+  expect(nudge.action).toBe("continue");
+  if (nudge.action === "continue") {
+    expect(nudge.message).toContain("2026-r05");
+    expect(nudge.message).not.toContain("2026-r06");
+  }
+});
+
+test("a session that is in no review round and named no package is shown no package, not the newest one of the project", async () => {
+  const theirs = await writePackage("2026-r06");
+  await desktopReview(9470, "session-b", theirs);
+  const found = await findReviewGateState(root, 0, {}, { sessionIds: ["session-c"] });
+  expect(found?.packageDir).toBe("");
+  expect(found?.reviewId).not.toBe("2026-r06");
+  expect(found?.blockers[0]).toContain("no review package this session opened or named");
+  // The same project, scanned by a caller that does not know its session, still keeps the old behaviour.
+  expect((await findReviewGateState(root, 0))?.packageDir).toBe(theirs);
+});
+
+test("a round of this session with no package says so; it never falls back to another package", async () => {
+  await writePackage("2026-r05");
+  await desktopReview(9464, "session-a");
+  const found = await findReviewGateState(root, 0, {}, { sessionIds: ["session-a"] });
+  expect(found?.packageDir).toBe("");
+  expect(found?.blockers[0]).toContain("has no package bound");
+  expect(found?.binding).toMatchObject({ round: 1 });
+});
+
+test("a review whose current round another session advanced is not this session's any more", async () => {
+  const pkg = await writePackage("2026-r05");
+  await desktopReview(9464, "session-a", pkg);
+  const pr = { repo: "acme/app", number: 9464, url: "https://github.com/acme/app/pull/9464" };
+  await openReviewRound(root, { pr, viewer: "alice", baseSha: sha("a"), headSha: sha("c"), sessionId: "session-z" });
+  expect(await sessionBinding([root], ["session-a"])).toBeUndefined();
+  expect((await sessionBinding([root], ["session-z"]))?.round).toBe(2);
+});
+
+test("the round's package closing AFTER the round opened releases the gate; one closed before it does not", async () => {
+  const pkg = await writePackage("2026-r05");
+  await desktopReview(9464, "session-a", pkg);
+  const later = new Date(Date.now() + 5_000);
+  await writeFile(path.join(pkg, "manifest.json"), JSON.stringify({ reviewId: "2026-r05", mode: "review-flow", status: "closed" }));
+  await utimes(path.join(pkg, "manifest.json"), later, later);
+  expect(await findReviewGateState(root, 0, {}, { sessionIds: ["session-a"] })).toBeNull();
+
+  const old = await writePackage("2026-r04", "closed");
+  const past = new Date(Date.now() - 3_600_000);
+  await utimes(path.join(old, "manifest.json"), past, past);
+  await desktopReview(9471, "session-q", old);
+  const found = await findReviewGateState(root, 0, {}, { sessionIds: ["session-q"] });
+  expect(found).not.toBeNull();
+  expect(found?.blockers[0]).toContain("closed before this round opened");
+});
+
+test("a round with no package lets a package this session named itself win, never another session's", async () => {
+  const mine = await writePackage("2026-r05");
+  await writePackage("2026-r06");
+  await desktopReview(9464, "session-a");
+  const found = await findReviewGateState(root, 0, { reviewIds: ["2026-r05"] }, { sessionIds: ["session-a"] });
+  expect(found?.packageDir).toBe(mine);
+});
+
+test("a bound session's signature does not move with another session's writes under data/review", async () => {
+  const pkg = await writePackage("2026-r05");
+  await desktopReview(9464, "session-a", pkg);
+  const before = await findReviewGateState(root, 0, {}, { sessionIds: ["session-a"] });
+  await mkdir(path.join(root, ".metaproject", "data", "review"), { recursive: true });
+  await writeFile(path.join(root, ".metaproject", "data", "review", "other-session.json"), "{}");
+  const after = await findReviewGateState(root, 0, {}, { sessionIds: ["session-a"] });
+  expect(after?.signature).toBe(before?.signature);
+});
+
+test("heredoc reading: a body fed to a shell, a quoted or arithmetic << and an unterminated body keep their commands", () => {
+  expect(stripHeredocBodies("bash <<EOF\nkeryx review start\nEOF")).toContain("keryx review start");
+  expect(stripHeredocBodies("echo $((1<<n))\nkeryx review status x")).toContain("keryx review status x");
+  expect(stripHeredocBodies("grep -n '<<EOF' f\nkeryx review status x")).toContain("keryx review status x");
+  expect(stripHeredocBodies("cat <<EOF\nkeryx review status x")).toContain("keryx review status x");
+  expect(stripHeredocBodies("cat <<'END-OF-X'\nkeryx review start\nEND-OF-X\nkeryx review status y")).toBe("cat <<'END-OF-X'\nkeryx review status y");
+});
+
+test("a package named through a shell variable names the package", () => {
+  const found = keryxReviewInvocations("P=.metaproject/reviews/2026-r05; keryx review ledger build --package $P 2>&1", root);
+  expect(found).toHaveLength(1);
+  expect(found[0]?.args).toContain(".metaproject/reviews/2026-r05");
+  const braced = keryxReviewInvocations('PKG=".metaproject/reviews/2026-r05" keryx review status ${PKG}', root);
+  expect(braced[0]?.args).toContain(".metaproject/reviews/2026-r05");
+});
+
+test("a line that starts `keryx review` inside a heredoc body is data, not a review the session ran", () => {
+  const command = "python3 - <<'EOF'\nbody = 1\nkeryx review ledger build --package $P\nEOF";
+  expect(stripHeredocBodies(command)).toBe("python3 - <<'EOF'");
+  const history = [{ toolCalls: [{ name: "shell_exec", arguments: JSON.stringify({ command: "cat > t.sh <<EOF\nkeryx review start --pr 1\nEOF" }) }] }];
+  expect(reviewRunSeenInHistory(history)).toBe(false);
+  // Commands around the heredoc still count, and a here-string is not a heredoc.
+  expect(reviewRunSeenInHistory([{ toolCalls: [{ name: "shell_exec", arguments: JSON.stringify({ command: "keryx review status pr-1 <<< x\nkeryx review start" }) }] }])).toBe(true);
+});
