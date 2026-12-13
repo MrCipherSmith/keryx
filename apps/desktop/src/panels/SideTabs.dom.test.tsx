@@ -84,7 +84,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await act(() => root.render(null));
-  prefs.setPrefs({ sidePanel: null, sessionSidebar: false });
+  prefs.setPrefs({ sidePanel: null, sidePanelSub: { session: "overview", code: "changes", github: "pulls" }, sessionSidebar: false });
 });
 
 const click = (el: Element) => act(async () => void (el as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true })));
@@ -156,6 +156,24 @@ test("switching Session sub-tabs shows Agents and Overview in the same panel", a
   expect(document.querySelector(".activity-panel")).toBeNull();
   await click(groupBtn("Terminal"));
   expect(document.querySelector(".info-panel")).toBeNull();
+});
+
+const TASKS = ["_keryx/tasks/list", "_keryx/tasks/output"];
+
+test("a remembered Session · Tasks survives a mount where the session's extensions arrive late", async () => {
+  await setGroup("session", { session: "tasks" });
+  // The session starts with no extensions: Tasks is not offered yet, so the panel shows Overview for now.
+  await mount({ extensions: [] });
+  expect(sessionTab("Tasks")).toBeUndefined();
+  expect(sessionTab("Overview")!.getAttribute("aria-selected")).toBe("true");
+  expect(document.querySelector(".side-panel .info-panel")).not.toBeNull();
+  expect(prefs.getPrefs().sidePanelSub.session).toBe("tasks");
+  // The extensions arrive: the remembered sub-tab comes back, in the panel and in the session view's portal alike.
+  await mount({ extensions: TASKS });
+  expect(sessionTab("Tasks")!.getAttribute("aria-selected")).toBe("true");
+  expect(document.querySelector('.side-panel .activity-panel[aria-label="Tasks"]')).not.toBeNull();
+  expect(document.querySelector(".info-panel")).toBeNull();
+  expect(prefs.getPrefs().sidePanelSub.session).toBe("tasks");
 });
 
 test("there is no separate Activity or info column or resize handle any more", async () => {

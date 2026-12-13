@@ -6,7 +6,7 @@ import { setPrefs, usePrefs, type SideGroup, type SideSub } from "../lib/prefs";
 import { WidthResizer } from "../components/WidthResizer";
 import { Spinner } from "../components/ui";
 import { Tabs, type TabItem } from "../components/Tabs";
-import { closeSidePanel, openSideGroup, sideSubFor } from "./sideGroups";
+import { closeSidePanel, openSideGroup, sessionSubsFor, useShownSide } from "./sideGroups";
 import { slotRef, useSessionSideMeta, type SideSlot } from "./sideSlots";
 
 const TerminalPanel = lazy(() => import("./TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
@@ -18,6 +18,13 @@ const GROUP_LABEL: Record<Exclude<SideGroup, "github">, string> = {
   code: "Code",
   terminal: "Terminal",
   browser: "Browser",
+};
+
+const SESSION_SUB_LABEL: Record<SideSub["session"], string> = {
+  overview: "Overview",
+  agents: "Agents",
+  tasks: "Tasks",
+  schedules: "Schedules",
 };
 
 /** The agent used a panel tool: show that group, even when the panel is closed. */
@@ -57,28 +64,20 @@ export function SidePanel({
 }) {
   const prefs = usePrefs();
   const sessionMeta = useSessionSideMeta();
+  // The same resolved sub-tabs the session view portals into: a Session sub-tab the shown session lacks shows as
+  // Overview without touching the remembered one.
+  const view = useShownSide();
   useAgentReveal();
-  const group = prefs.sidePanel;
+  const group = view.group;
   const panelId = useId();
   const panel = useRef<HTMLElement>(null);
   const [shown, setShown] = useState<ReadonlySet<SideGroup>>(new Set());
   if (group && group !== "github" && !shown.has(group)) setShown(new Set([...shown, group]));
 
-  const sessionTabs = buildSessionTabs(sessionMeta.supportsTasks, sessionMeta.supportsSchedules);
-  const sub =
-    group === "session" || group === "code" || group === "github"
-      ? sideSubFor(group, prefs.sidePanelSub)
-      : "overview";
-  const activeSub =
-    group === "session" && !sessionTabs.some((t) => t.id === sub) ? sessionTabs[0]!.id : sub;
-  useEffect(() => {
-    if (group === "session" && activeSub !== sub) {
-      openSideGroup("session", activeSub as SideSub["session"]);
-    }
-  }, [group, activeSub, sub]);
-
   if (!group || group === "github") return null;
 
+  const activeSub = group === "session" ? view.session : view.code;
+  const sessionTabs: TabItem<SideSub["session"]>[] = sessionSubsFor(sessionMeta).map((id) => ({ id, label: SESSION_SUB_LABEL[id] }));
   const codeTabs: TabItem<SideSub["code"]>[] = [
     { id: "changes", label: "Changes" },
     { id: "files", label: "Files" },
@@ -154,16 +153,6 @@ export function SidePanel({
       </div>
     </aside>
   );
-}
-
-function buildSessionTabs(supportsTasks: boolean, supportsSchedules: boolean): TabItem<SideSub["session"]>[] {
-  const tabs: TabItem<SideSub["session"]>[] = [
-    { id: "overview", label: "Overview" },
-    { id: "agents", label: "Agents" },
-  ];
-  if (supportsTasks) tabs.push({ id: "tasks", label: "Tasks" });
-  if (supportsSchedules) tabs.push({ id: "schedules", label: "Schedules" });
-  return tabs;
 }
 
 function SessionHeadMeta({

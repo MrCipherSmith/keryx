@@ -15,7 +15,7 @@ import { ActivityPanel } from "./ActivityPanel";
 import { runningSubagents } from "./activity";
 import { isRunning, supportsTasks } from "../acp/providers";
 import { setActivityRunning, setChangedFiles, setSessionSideMeta, useSlot } from "../panels/sideSlots";
-import { openSideGroup, sideSubFor } from "../panels/sideGroups";
+import { openSideGroup, useShownSide } from "../panels/sideGroups";
 import { clearPicks, onPicksChange, pickLabel, picksBlock, picksOf, removePick } from "../panels/elementPicks";
 import { useCheckoutStatus, type CheckoutStatus } from "./useCheckoutStatus";
 import { GitStatus } from "./GitStatus";
@@ -96,12 +96,14 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   const [floating, setFloating] = useState<"pinned" | "hover" | null>(null);
   const narrowSidebar = floating !== null;
   const setNarrowSidebar = useCallback((open: boolean) => setFloating(open ? "pinned" : null), []);
-  // Session group panes: Agents keeps which subagent is open; Overview / Tasks / Schedules are prefs-driven.
+  // Session group panes: Agents keeps which subagent is open; the shown group and sub-tab are the side panel's own,
+  // resolved once for both (a remembered Tasks or Schedules this session lacks shows Overview).
   const [subagentId, setSubagentId] = useState<string | null>(null);
-  const sessionGroupOpen = prefs.sidePanel === "session";
-  const sessionSub = sideSubFor("session", prefs.sidePanelSub) as "overview" | "agents" | "tasks" | "schedules";
-  const codeGroupOpen = prefs.sidePanel === "code";
-  const codeSub = sideSubFor("code", prefs.sidePanelSub) as "changes" | "files";
+  const side = useShownSide();
+  const sessionGroupOpen = side.group === "session";
+  const sessionSub = side.session;
+  const codeGroupOpen = side.group === "code";
+  const codeSub = side.code;
   const openAgents = useCallback(() => openSideGroup("session", "agents"), []);
   const overviewSlot = useSlot("session:overview");
   const agentsSlot = useSlot("session:agents");
