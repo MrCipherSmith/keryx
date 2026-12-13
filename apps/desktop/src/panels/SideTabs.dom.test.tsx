@@ -8,6 +8,8 @@ import type { Item } from "../session/reducer";
 // One right-hand panel with Terminal, Browser, Changes, Activity and Info tabs. The host side is replaced as in
 // SidePanels.dom.test.tsx (bun's module mocks hold for the whole run, so every export is stubbed).
 const tab = (id: number): PtyTab => ({ id, title: "zsh", owner: "user", cwd: "/p", running: true, exitCode: null });
+/** Who listens for the agent's terminal tool (`panel://terminal`), to send them one. */
+const agentTerminal = new Set<(t: PtyTab) => void>();
 mock.module("../platform/panels", () => ({
   ptyList: async () => [],
   ptyOpen: async () => tab(1),
@@ -19,7 +21,7 @@ mock.module("../platform/panels", () => ({
   ptyClose: async () => {},
   ptyResize: async () => {},
   ptyAttach: async () => tab(0),
-  onAgentTerminal: async () => () => {},
+  onAgentTerminal: async (h: (t: PtyTab) => void) => (agentTerminal.add(h), () => void agentTerminal.delete(h)),
   onBrowserEvent: async () => () => {},
   browserEngine: async () => "webkit",
   onConsent: async () => () => {},
@@ -60,6 +62,8 @@ let reducer: typeof import("../session/reducer");
 let shell: typeof import("../shell/AppShell");
 let ToastProvider: typeof import("../components/Toasts").ToastProvider;
 let delegateBus: typeof import("../session/delegateBus");
+let sideSlots: typeof import("./sideSlots");
+let sideGroups: typeof import("./sideGroups");
 
 beforeAll(async () => {
   registerDom();
@@ -72,6 +76,8 @@ beforeAll(async () => {
   shell = await import("../shell/AppShell");
   ToastProvider = (await import("../components/Toasts")).ToastProvider;
   delegateBus = await import("../session/delegateBus");
+  sideSlots = await import("./sideSlots");
+  sideGroups = await import("./sideGroups");
   host = document.createElement("div");
   document.body.append(host);
   root = client.createRoot(host);
@@ -84,12 +90,21 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await act(() => root.render(null));
-  prefs.setPrefs({ sidePanel: null, sessionSidebar: false });
+  prefs.setPrefs({ sidePanel: null, sidePanelSub: { session: "overview", code: "changes", github: "pulls" }, sessionSidebar: false });
+  sideSlots.setChangedFiles(0);
+  sideSlots.setCodeBranch(null);
 });
 
 const click = (el: Element) => act(async () => void (el as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true })));
-const tabBtn = (label: string) => Array.from(document.querySelectorAll('.side-switch [role="tab"]')).find((b) => b.textContent!.trim().startsWith(label))!;
-const setTab = (t: import("../lib/prefs").SidePanelTab | null) => act(() => void prefs.setPrefs({ sidePanel: t }));
+/** A group's button on the strip, by group name; its accessible name may go on with a count ("Session, 2 running"). */
+const groupBtn = (label: string) =>
+  Array.from(document.querySelectorAll(".side-group-rail [aria-label]")).find((b) => {
+    const name = b.getAttribute("aria-label")!;
+    return name === label || name.startsWith(`${label}, `);
+  })!;
+const setGroup = (t: import("../lib/prefs").SideGroup | null, sub?: Record<string, string>) =>
+  act(() => void prefs.setPrefs(t ? { sidePanel: t, ...(sub ? { sidePanelSub: { ...prefs.getPrefs().sidePanelSub, ...sub } } : {}) } : { sidePanel: null }));
+const subTab = (label: string) => Array.from(document.querySelectorAll('.side-group-tabs [role="tab"]')).find((b) => b.textContent!.trim().startsWith(label))!;
 
 const AGENT: Subagent = {
   id: "a1", label: "reviewer", status: "running", parentToolCallId: "call-7", detail: null, model: undefined, runtime: undefined,
@@ -99,8 +114,8 @@ const ITEMS: Item[] = [
   { kind: "tool", id: 2, toolCallId: "call-7", title: "spawn_subagent", toolKind: "other", status: "in_progress", content: [], autoApproved: false, startedAt: 1, endedAt: null },
 ];
 
-async function mount(over: { view?: "session" | "settings"; parentTurn?: number; subagents?: Subagent[]; items?: Item[]; host?: string; extensions?: string[]; note?: string; sessionSync?: import("../session/sessionSync").SessionSyncView; hubStore?: import("../session/hubSessions").HubSessions } = {}) {
-  const state = { ...reducer.shownView(reducer.initialState), phase: "ready" as const, sessionId: "s1", held: true, parentTurn: over.parentTurn ?? 0, items: over.items ?? [], subagents: over.subagents ?? [],
+async function mount(over: { view?: "session" | "settings" | "flows"; onView?: (v: import("../shell/AppShell").View) => void; sessionId?: string | null; title?: string; usage?: import("../session/reducer").Usage; parentTurn?: number; subagents?: Subagent[]; items?: Item[]; host?: string; extensions?: string[]; note?: string; sessionSync?: import("../session/sessionSync").SessionSyncView; hubStore?: import("../session/hubSessions").HubSessions } = {}) {
+  const state = { ...reducer.shownView(reducer.initialState), phase: "ready" as const, sessionId: over.sessionId === undefined ? "s1" : over.sessionId, title: over.title ?? null, usage: over.usage ?? null, held: true, parentTurn: over.parentTurn ?? 0, items: over.items ?? [], subagents: over.subagents ?? [],
     ...(over.note ? { hubShare: { state: "off" as const, pending: false, note: over.note } } : {}),
     ...(over.sessionSync ? { sessionSync: over.sessionSync } : {}) };
   const s = new Proxy(
@@ -113,12 +128,12 @@ async function mount(over: { view?: "session" | "settings"; parentTurn?: number;
         ToastProvider,
         null,
         React.createElement(shell.AppShell, {
-          cwd: "/p", recents: [], projects: ["/p"], live: [], view: over.view ?? "session", title: "Session", hasSession: true,
+          cwd: "/p", recents: [], projects: ["/p"], live: [], view: over.view ?? "session", title: "Session",
           status: { tone: "ok", label: "Ready" }, flowsActive: 0, activity: "idle",
-          onView: () => {}, onRemoveProject: () => {}, onOpenFolder: () => {}, onSwitchProject: () => {},
+          onView: over.onView ?? (() => {}), onRemoveProject: () => {}, onOpenFolder: () => {}, onSwitchProject: () => {},
           onNewWindow: () => {}, onCloseProject: () => {}, onPalette: () => {},
           children: React.createElement(SessionView, {
-            s: s as never, cwd: "/p", projectName: "p", ...(over.host ? { host: over.host } : {}), sidePanelVisible: over.view !== "settings", onGoFlows: () => {}, onGoSettings: () => {}, narrow: false, onProviders: () => {},
+            s: s as never, cwd: "/p", projectName: "p", ...(over.host ? { host: over.host } : {}), visible: (over.view ?? "session") === "session", sidePanelVisible: over.view !== "settings", onGoFlows: () => {}, onGoSettings: () => {}, narrow: false, onProviders: () => {},
           }),
         }),
       ),
@@ -126,67 +141,154 @@ async function mount(over: { view?: "session" | "settings"; parentTurn?: number;
   );
 }
 
-test("one panel holds the Terminal, Browser, Changes, Activity and Info tabs", async () => {
+test("the side group strip lists Session, Code, Terminal and Browser (no GitHub in Stage 3)", async () => {
   await mount();
-  await setTab("terminal");
-  expect(Array.from(document.querySelectorAll('.side-switch [role="tab"]')).map((b) => b.textContent!.trim())).toEqual(["Terminal", "Browser", "Changes", "Activity", "Info", "Files"]);
+  expect(Array.from(document.querySelectorAll(".side-group-rail [aria-label]")).map((b) => b.getAttribute("aria-label"))).toEqual([
+    "Session",
+    "Code",
+    "Terminal",
+    "Browser",
+  ]);
+  await setGroup("terminal");
   expect(document.querySelectorAll(".activity-panel")).toHaveLength(0);
+  expect(document.querySelector('.side-group-rail [aria-label="Terminal"]')!.getAttribute("aria-pressed")).toBe("true");
 });
 
-test("switching tabs shows Activity and Info in the same panel, with Activity's sub-tabs", async () => {
+test("switching Session sub-tabs shows Agents and Overview in the same panel", async () => {
   await mount({ subagents: [AGENT] });
-  await setTab("browser");
-  await click(tabBtn("Activity"));
-  expect(prefs.getPrefs().sidePanel).toBe("activity");
+  await setGroup("browser");
+  await click(groupBtn("Session"));
+  expect(prefs.getPrefs().sidePanel).toBe("session");
+  await setGroup("session", { session: "agents" });
   expect(document.querySelector(".side-panel .activity-panel")).not.toBeNull();
-  expect(Array.from(document.querySelectorAll(".activity-tabs [role=tab]")).map((b) => b.textContent!.trim().replace(/\d+$/, ""))).toEqual(["Subagents"]);
-  expect(tabBtn("Activity").querySelector(".tab-count")!.textContent).toBe("1"); // the running badge
-  await click(tabBtn("Info"));
-  expect(prefs.getPrefs().sidePanel).toBe("info");
+  expect(subTab("Agents")!.getAttribute("aria-selected")).toBe("true");
+  // The chosen tab points at the pane that holds its content, and that pane is named by the tab.
+  const agentsPane = document.getElementById(subTab("Agents").getAttribute("aria-controls")!)!;
+  expect(agentsPane.getAttribute("data-slot")).toBe("session:agents");
+  expect(agentsPane.getAttribute("role")).toBe("tabpanel");
+  expect(agentsPane.getAttribute("aria-labelledby")).toBe(subTab("Agents").id);
+  expect(groupBtn("Session").querySelector(".side-group-count")!.textContent).toBe("1");
+  await click(subTab("Overview"));
+  expect(prefs.getPrefs().sidePanelSub.session).toBe("overview");
   expect(document.querySelector(".side-panel .info-panel")).not.toBeNull();
+  expect(document.getElementById(subTab("Overview").getAttribute("aria-controls")!)?.getAttribute("data-slot")).toBe("session:overview");
   expect(document.querySelector(".activity-panel")).toBeNull();
-  await click(tabBtn("Terminal"));
+  await click(groupBtn("Terminal"));
   expect(document.querySelector(".info-panel")).toBeNull();
+});
+
+test("a group's count is part of its button's accessible name; the badge itself is hidden from screen readers (AC8)", async () => {
+  await mount({ subagents: [AGENT, { ...AGENT, id: "a2", label: "tester" }] });
+  const session = groupBtn("Session");
+  expect(session.getAttribute("aria-label")).toBe("Session, 2 running");
+  expect(session.querySelector(".side-group-count")!.textContent).toBe("2");
+  expect(session.querySelector(".side-group-count")!.getAttribute("aria-hidden")).toBe("true");
+  // The session view publishes git.changed through the same store; set it directly, as there is no git here.
+  await act(() => sideSlots.setChangedFiles(5));
+  expect(groupBtn("Code").getAttribute("aria-label")).toBe("Code, 5 changed files");
+  expect(groupBtn("Terminal").getAttribute("aria-label")).toBe("Terminal");
+});
+
+test("the Code header names the branch the footer's git read found", async () => {
+  await mount();
+  await setGroup("code", { code: "changes" });
+  const head = () => document.querySelector(".side-panel .side-group-head")!;
+  expect(head().textContent).toBe("Code");
+  // SessionView publishes gitHeadName(checkout.git) here; there is no git in this test, so publish it directly.
+  await act(() => sideSlots.setCodeBranch("fix/parser"));
+  expect(head().querySelector(".side-group-meta")?.textContent).toBe("fix/parser");
+  await act(() => sideSlots.setCodeBranch(null));
+  expect(head().querySelector(".side-group-meta")).toBeNull();
+});
+
+const TASKS = ["_keryx/tasks/list", "_keryx/tasks/output"];
+
+test("a remembered Session · Tasks survives a mount where the session's extensions arrive late", async () => {
+  await setGroup("session", { session: "tasks" });
+  // The session starts with no extensions: Tasks is not offered yet, so the panel shows Overview for now.
+  await mount({ extensions: [] });
+  expect(subTab("Tasks")).toBeUndefined();
+  expect(subTab("Overview")!.getAttribute("aria-selected")).toBe("true");
+  expect(document.querySelector(".side-panel .info-panel")).not.toBeNull();
+  expect(prefs.getPrefs().sidePanelSub.session).toBe("tasks");
+  // The extensions arrive: the remembered sub-tab comes back, in the panel and in the session view's portal alike.
+  await mount({ extensions: TASKS });
+  expect(subTab("Tasks")!.getAttribute("aria-selected")).toBe("true");
+  expect(document.querySelector('.side-panel .activity-panel[aria-label="Tasks"]')).not.toBeNull();
+  expect(document.querySelector(".info-panel")).toBeNull();
+  expect(prefs.getPrefs().sidePanelSub.session).toBe("tasks");
+});
+
+/** Waits for a lazily loaded pane (Terminal, Browser, Files) to render. */
+async function until<T extends Element>(find: () => T | null): Promise<T | null> {
+  for (let i = 0; i < 50 && !find(); i++) await act(() => new Promise((r) => setTimeout(r, 10)));
+  return find();
+}
+
+test("Files keeps its search across groups: Code · Files, Terminal, Code · Files; Changes alone never starts it", async () => {
+  await mount();
+  await setGroup("code", { code: "changes" });
+  const filesPanel = () => document.querySelector<HTMLElement>('.side-panel [data-testid="files-panel"]');
+  expect(filesPanel()).toBeNull();
+  await click(subTab("Files"));
+  expect(prefs.getPrefs().sidePanelSub.code).toBe("files");
+  const files = (await until(filesPanel))!;
+  const search = files.querySelector<HTMLInputElement>('input[aria-label="Search files"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "parser");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(search.value).toBe("parser");
+  await click(groupBtn("Terminal"));
+  expect(prefs.getPrefs().sidePanel).toBe("terminal");
+  expect(files.isConnected).toBe(true);
+  expect(files.closest<HTMLElement>(".side-pane")!.hidden).toBe(true);
+  await click(groupBtn("Code"));
+  expect(filesPanel()).toBe(files);
+  expect(files.closest<HTMLElement>(".side-pane")!.hidden).toBe(false);
+  expect(search.value).toBe("parser");
+  expect(document.getElementById(subTab("Files").getAttribute("aria-controls")!)).toBe(files.closest(".side-pane"));
 });
 
 test("there is no separate Activity or info column or resize handle any more", async () => {
   await mount();
-  await setTab("activity");
+  await setGroup("session", { session: "agents" });
   const view = document.querySelector(".session-view")!;
   expect(view.className).not.toContain("with-activity");
   expect(view.className).not.toContain("with-info");
   expect(document.querySelectorAll('[role="separator"]')).toHaveLength(1); // the side panel's own
 });
 
-test("Activity and collapsed sessions are accessible from the main header without a second toolbar", async () => {
+test("Session group and collapsed sessions are accessible without title-bar panel toggles", async () => {
   await mount({ subagents: [AGENT] });
-  const activityButton = document.querySelector('.titlebar-right [aria-label="Activity"]')!;
-  expect(activityButton.querySelector(".tab-count")?.textContent).toBe("1");
+  expect(document.querySelector('.titlebar-right [aria-label="Activity"]')).toBeNull();
+  expect(document.querySelector('.titlebar-right [aria-label="Session info"]')).toBeNull();
+  expect(document.querySelector('.titlebar-right [aria-label="Terminal"]')).toBeNull();
   expect(document.querySelector(".session-topbar")).toBeNull();
-  await click(activityButton);
-  expect(prefs.getPrefs().sidePanel).toBe("activity");
-  expect(activityButton.getAttribute("aria-pressed")).toBe("true");
-  expect(tabBtn("Activity").getAttribute("aria-selected")).toBe("true");
-  await click(activityButton);
+  await click(groupBtn("Session"));
+  expect(prefs.getPrefs().sidePanel).toBe("session");
+  expect(groupBtn("Session").getAttribute("aria-pressed")).toBe("true");
+  await click(groupBtn("Session"));
   expect(prefs.getPrefs().sidePanel).toBeNull();
   await click(document.querySelector('.titlebar-left [aria-label="Show sessions"]')!);
   expect(prefs.getPrefs().sessionSidebar).toBe(true);
 });
 
-test("Show subagent on a tool card opens Activity on that subagent, even from the Browser tab", async () => {
+test("Show subagent on a tool card opens Session · Agents on that subagent, even from the Browser group", async () => {
   await mount({ subagents: [AGENT], items: ITEMS });
-  await setTab("browser");
+  await setGroup("browser");
   await click(document.querySelector(".tool-link")!);
-  expect(prefs.getPrefs().sidePanel).toBe("activity");
+  expect(prefs.getPrefs().sidePanel).toBe("session");
+  expect(prefs.getPrefs().sidePanelSub.session).toBe("agents");
   expect(document.querySelector('.side-panel [data-subagent-detail="a1"]')).not.toBeNull();
 });
 
-test("a failure in Info opens the matching subagent detail in Activity", async () => {
+test("a failure in Overview opens the matching subagent detail in Agents", async () => {
   await mount({ parentTurn: 2, subagents: [
     { ...AGENT, status: "failed", turn: 1, detail: "Earlier failure" },
     { ...AGENT, id: "a2", status: "failed", turn: 2, detail: "Provider timed out", task: "Review the release checklist" },
   ] });
-  await setTab("info");
+  await setGroup("session", { session: "overview" });
   const attention = document.querySelector('.side-panel [aria-label="Attention"]')!;
   expect(attention.textContent).toContain("Provider timed out");
   expect(attention.textContent).not.toContain("Earlier failure");
@@ -199,7 +301,7 @@ test("a failure in Info opens the matching subagent detail in Activity", async (
   // Native buttons send a click with detail 0 on keyboard activation.
   await act(() => row.click());
   expect(document.activeElement?.textContent?.trim()).toBe("All subagents");
-  expect(tabBtn("Activity").getAttribute("aria-selected")).toBe("true");
+  expect(subTab("Agents")!.getAttribute("aria-selected")).toBe("true");
   expect(document.querySelector('.side-panel [data-subagent-detail="a2"]')?.textContent).toContain("Review the release checklist");
 });
 
@@ -207,25 +309,27 @@ test("a delegate run's Open terminal button brings the side panel to Terminal", 
   const ext = { ...AGENT, id: "ext:1", runtime: "external", parentToolCallId: undefined, detail: "delegated" } as Subagent;
   await mount({ subagents: [ext] });
   await act(() => delegateBus.setDelegateApi({ isOpen: () => true, focus: () => (prefs.setPrefs({ sidePanel: "terminal" }), true) }));
-  await setTab("activity");
+  await setGroup("session", { session: "agents" });
   await click(document.querySelector('[data-subagent="ext:1"]')!);
   await click(document.querySelector('[data-open-terminal="ext:1"]')!);
   expect(prefs.getPrefs().sidePanel).toBe("terminal");
-  expect(tabBtn("Terminal").getAttribute("aria-selected")).toBe("true");
+  expect(groupBtn("Terminal").getAttribute("aria-pressed")).toBe("true");
   delegateBus.setDelegateApi(null);
 });
 
-test("the title-bar session info toggle selects the Info tab", async () => {
+test("toggling Session opens the panel on it and closes the panel when it is open", async () => {
   await mount();
-  await act(() => shell.toggleSidePanel("info", null));
-  expect(tabBtn("Info").getAttribute("aria-selected")).toBe("true");
-  await act(() => shell.toggleSidePanel("info", "info"));
+  await act(() => sideGroups.toggleSideGroup("session"));
+  expect(prefs.getPrefs().sidePanel).toBe("session");
+  expect(groupBtn("Session").getAttribute("aria-pressed")).toBe("true");
+  await act(() => sideGroups.toggleSideGroup("session"));
   expect(prefs.getPrefs().sidePanel).toBeNull();
 });
 
-test("the old infoPanel preference opens the Info tab; activityWidth is dropped", () => {
+test("the old infoPanel preference opens Session · Overview; activityWidth is dropped", () => {
   const p = prefs.parsePrefs(JSON.stringify({ infoPanel: true, activityWidth: 500 }));
-  expect(p.sidePanel).toBe("info");
+  expect(p.sidePanel).toBe("session");
+  expect(p.sidePanelSub.session).toBe("overview");
   expect("activityWidth" in p).toBe(false);
   expect(prefs.parsePrefs(JSON.stringify({ infoPanel: true, sidePanel: "browser" })).sidePanel).toBe("browser");
   expect(prefs.parsePrefs(JSON.stringify({ sidePanel: "nonsense" })).sidePanel).toBeNull();
@@ -234,7 +338,7 @@ test("the old infoPanel preference opens the Info tab; activityWidth is dropped"
 test("keyboard resizing moves both workspace separators in the arrow direction and respects their limits", async () => {
   await mount();
   await act(() => prefs.setPrefs({ sessionSidebar: true, sessionSidebarWidth: 200, sidePanelWidth: 320 }));
-  await setTab("info");
+  await setGroup("session", { session: "overview" });
   for (const [label, grow, shrink] of [
     ["Resize sessions sidebar", "ArrowRight", "ArrowLeft"],
     ["Resize side panel", "ArrowLeft", "ArrowRight"],
@@ -261,16 +365,95 @@ test("keyboard resizing moves both workspace separators in the arrow direction a
 
 test("Settings hides the side panel without replacing its session portals", async () => {
   await mount();
-  for (const tab of ["changes", "activity", "info"] as const) {
-    await setTab(tab);
-    const slot = host.querySelector(`[data-slot="${tab}"]`);
+  for (const [group, sub, slotName] of [
+    ["code", { code: "changes" }, "code:changes"],
+    ["session", { session: "agents" }, "session:agents"],
+    ["session", { session: "overview" }, "session:overview"],
+  ] as const) {
+    await setGroup(group, sub);
+    const slot = host.querySelector(`[data-slot="${slotName}"]`);
     expect(slot).not.toBeNull();
     await mount({ view: "settings" });
+    expect(host.querySelector(".side-group-rail")).toBeNull();
     expect(host.querySelector<HTMLElement>(".side-panel")?.hidden).toBe(true);
-    expect(host.querySelector(`[data-slot="${tab}"]`)).toBe(slot);
+    expect(host.querySelector(`[data-slot="${slotName}"]`)).toBe(slot);
     await mount();
-    expect(host.querySelector(`[data-slot="${tab}"]`)).toBe(slot);
+    expect(host.querySelector(`[data-slot="${slotName}"]`)).toBe(slot);
   }
+});
+
+test("on Flows the Session header names the shown session and offers Open in Sessions; without a session the group is an empty screen (AC6)", async () => {
+  const views: string[] = [];
+  const meta = () => document.querySelector(".side-panel .side-group-head .side-group-meta");
+  const openInSessions = () =>
+    Array.from(document.querySelectorAll(".side-panel .side-group-head button")).find((b) => b.textContent?.trim() === "Open in Sessions");
+  await setGroup("session", { session: "overview" });
+  await mount({ title: "Fix the parser", onView: (v) => views.push(v) });
+  expect(meta()?.textContent).toBe("Fix the parser");
+  expect(openInSessions()).toBeUndefined();
+  await mount({ view: "flows", title: "Fix the parser", onView: (v) => views.push(v) });
+  expect(meta()?.textContent).toContain("Fix the parser");
+  await click(openInSessions()!);
+  expect(views).toEqual(["session"]);
+  expect(document.querySelector(".side-panel .empty-state")).toBeNull();
+
+  // No session: every Session sub-tab is the same empty screen, with no sub-tab row and none of the session's panes.
+  const empty = () => document.querySelector(".side-panel .side-body .empty-state");
+  const goToSessions = () => Array.from(empty()?.querySelectorAll("button") ?? []).find((b) => b.textContent?.trim() === "Go to Sessions");
+  await mount({ view: "flows", sessionId: null, extensions: [...TASKS, "_keryx/command"], onView: (v) => views.push(v) });
+  expect(meta()?.textContent).toBe("No session");
+  expect(openInSessions()).toBeUndefined();
+  for (const sub of ["overview", "agents", "tasks", "schedules"] as const) {
+    await setGroup("session", { session: sub });
+    expect(empty()?.querySelector("h3")?.textContent).toBe("No session");
+    expect(empty()?.textContent).toContain("Open a session to see this.");
+    expect(document.querySelector(".side-panel .side-group-tabs")).toBeNull();
+    expect(document.querySelector('.side-panel [data-slot^="session:"]')).toBeNull();
+    expect(document.querySelector(".side-panel .info-panel")).toBeNull();
+    expect(document.querySelector(".side-panel .activity-panel")).toBeNull();
+  }
+  // The remembered sub-tab is left alone, and the empty screen leads to Sessions.
+  expect(prefs.getPrefs().sidePanelSub.session).toBe("schedules");
+  await click(goToSessions()!);
+  expect(views).toEqual(["session", "session"]);
+  // On Sessions itself there is nowhere to go: the same empty screen, without the action.
+  await mount({ sessionId: null });
+  expect(empty()?.querySelector("h3")?.textContent).toBe("No session");
+  expect(goToSessions()).toBeUndefined();
+});
+
+test("the agent's terminal opens the Terminal group from a closed panel, Details opens Session · Overview, and the title bar has no panel toggles (AC7)", async () => {
+  await mount({ usage: { used: 80, size: 100, call: null, turn: null, session: null } });
+  for (const label of ["Session info", "Info", "Activity", "Terminal", "Browser"]) {
+    expect(document.querySelector(`.titlebar [aria-label="${label}"]`)).toBeNull();
+  }
+  expect(prefs.getPrefs().sidePanel).toBeNull();
+  expect(agentTerminal.size).toBeGreaterThan(0);
+  await act(async () => agentTerminal.forEach((h) => h(tab(4))));
+  expect(prefs.getPrefs().sidePanel).toBe("terminal");
+  expect(groupBtn("Terminal").getAttribute("aria-pressed")).toBe("true");
+  // The context meter's Details, from another group and another Session sub-tab.
+  await setGroup("code", { session: "agents" });
+  await click(document.querySelector(".context-meter")!);
+  await click(Array.from(document.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent?.includes("Details"))!);
+  expect(prefs.getPrefs().sidePanel).toBe("session");
+  expect(prefs.getPrefs().sidePanelSub.session).toBe("overview");
+  expect(subTab("Overview").getAttribute("aria-selected")).toBe("true");
+  expect(document.querySelector(".side-panel .info-panel")).not.toBeNull();
+});
+
+test("the Code count shows the changed files and keeps its value on Flows until the next read (AC8)", async () => {
+  await mount();
+  // SessionView publishes git.changed through this store; there is no git here, so publish five directly.
+  await act(() => sideSlots.setChangedFiles(5));
+  const code = () => groupBtn("Code");
+  expect(code().querySelector(".side-group-count")?.textContent).toBe("5");
+  expect(code().getAttribute("aria-label")).toBe("Code, 5 changed files");
+  // On Flows with the panel closed nothing reads the checkout; the strip keeps the last value.
+  await mount({ view: "flows" });
+  expect(prefs.getPrefs().sidePanel).toBeNull();
+  expect(code().querySelector(".side-group-count")?.textContent).toBe("5");
+  expect(code().getAttribute("aria-label")).toBe("Code, 5 changed files");
 });
 
 const HUB = ["_keryx/command", "_keryx/hub_share"];

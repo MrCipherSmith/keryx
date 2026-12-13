@@ -11,13 +11,14 @@ import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toasts";
 import { Dialog, Kbd, Spinner } from "../components/ui";
 import { Composer, type ComposerHandle } from "./Composer";
-import { ActivityPanel, type ActivityTab } from "./ActivityPanel";
+import { ActivityPanel } from "./ActivityPanel";
 import { runningSubagents } from "./activity";
-import { isRunning } from "../acp/providers";
-import { setActivityRunning, useSlot } from "../panels/sideSlots";
+import { isRunning, supportsTasks } from "../acp/providers";
+import { setActivityRunning, setChangedFiles, setCodeBranch, setSessionSideMeta, useSlot } from "../panels/sideSlots";
+import { openSideGroup, useShownSide } from "../panels/sideGroups";
 import { clearPicks, onPicksChange, pickLabel, picksBlock, picksOf, removePick } from "../panels/elementPicks";
 import { useCheckoutStatus, type CheckoutStatus } from "./useCheckoutStatus";
-import { GitStatus } from "./GitStatus";
+import { gitHeadName, GitStatus } from "./GitStatus";
 import { SessionInfoPanel } from "./SessionInfoPanel";
 import { SessionSidebar } from "./SessionSidebar";
 import { SubagentArchive } from "./SubagentArchive";
@@ -27,7 +28,7 @@ import type { LocalAttachment } from "./chatImages";
 import { textWithLineComments, type LineComment } from "./lineComments";
 import { ChangesPanel } from "../panels/ChangesPanel";
 import { userPromptContext, type UserPromptContext } from "./userPrompt";
-import { findCommand } from "../acp/commands";
+import { COMMAND_METHOD, findCommand } from "../acp/commands";
 import { commitChatAttachments, discardChatAttachment, gitRepository, openPullRequest, projectFiles, saveChatFile, saveChatImage } from "../platform/commands";
 import { isTauri } from "../platform/backend";
 import { browserOpen } from "../platform/panels";
@@ -95,14 +96,27 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   const [floating, setFloating] = useState<"pinned" | "hover" | null>(null);
   const narrowSidebar = floating !== null;
   const setNarrowSidebar = useCallback((open: boolean) => setFloating(open ? "pinned" : null), []);
-  // Activity lives in the window's side panel (a tab beside Terminal and Browser); what it shows is kept here.
-  const [activity, setActivity] = useState<{ tab: ActivityTab; subagentId: string | null }>({ tab: "subagents", subagentId: null });
-  const activityOpen = prefs.sidePanel === "activity";
-  const openActivity = useCallback(() => setPrefs({ sidePanel: "activity" }), []);
-  const activitySlot = useSlot("activity");
-  const infoSlot = useSlot("info");
-  const checkout = useCheckoutStatus(identity || cwd, cwd, visible || (sidePanelVisible && prefs.sidePanel === "info"));
-  const changesSlot = useSlot("changes");
+  // Session group panes: Agents keeps which subagent is open; the shown group and sub-tab are the side panel's own,
+  // resolved once for both (a remembered Tasks or Schedules this session lacks shows Overview).
+  const [subagentId, setSubagentId] = useState<string | null>(null);
+  const side = useShownSide();
+  const sessionGroupOpen = side.group === "session";
+  const sessionSub = side.session;
+  const codeGroupOpen = side.group === "code";
+  const codeSub = side.code;
+  const openAgents = useCallback(() => openSideGroup("session", "agents"), []);
+  const overviewSlot = useSlot("session:overview");
+  const agentsSlot = useSlot("session:agents");
+  const tasksSlot = useSlot("session:tasks");
+  const schedulesSlot = useSlot("session:schedules");
+  const activitySlot =
+    sessionSub === "agents" ? agentsSlot : sessionSub === "tasks" ? tasksSlot : sessionSub === "schedules" ? schedulesSlot : null;
+  const checkoutEnabled =
+    visible ||
+    (sidePanelVisible &&
+      ((sessionGroupOpen && sessionSub === "overview") || (codeGroupOpen && (codeSub === "changes" || codeSub === "files"))));
+  const checkout = useCheckoutStatus(identity || cwd, cwd, checkoutEnabled);
+  const changesSlot = useSlot("code:changes");
   const sessionControls = useSlot("sessionControls");
   const [telegramDialog, setTelegramDialog] = useState<string | null>(null);
   useEffect(() => { setTelegramDialog(null); }, [state.sessionId, visible]);
@@ -112,10 +126,10 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     const p = pendingSubagent.current;
     if (p && p.sessionId === state.sessionId) {
       pendingSubagent.current = null;
-      setActivity({ tab: "subagents", subagentId: p.id });
-      openActivity();
-    } else setActivity((a) => (a.subagentId === null ? a : { ...a, subagentId: null }));
-  }, [state.sessionId]);
+      setSubagentId(p.id);
+      openAgents();
+    } else setSubagentId(null);
+  }, [state.sessionId, openAgents]);
   const continueChild = s.continueChildInTerminal;
   const activityApi = useMemo(() => ({
     request: s.rpc,
@@ -127,13 +141,34 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     setActivityRunning(activityRunning);
     return () => setActivityRunning(0);
   }, [activityRunning]);
-  // A subagent's entry opens the side panel on Activity; a `/delegate` run's detail has an "Open terminal" button.
+  useEffect(() => {
+    setChangedFiles(checkout.git?.changed ?? 0);
+  }, [checkout.git?.changed]);
+  // The Code group header names the checkout from the same read as the footer's GitStatus (§7.1).
+  const headName = gitHeadName(checkout.git);
+  useEffect(() => {
+    setCodeBranch(headName);
+  }, [headName]);
+  useEffect(() => {
+    const title =
+      state.title?.trim() ||
+      state.sessions.find((x) => x.sessionId === state.sessionId)?.title?.trim() ||
+      state.sessionId;
+    setSessionSideMeta({
+      sessionId: state.sessionId,
+      title: title ?? null,
+      supportsTasks: supportsTasks(s.extensions),
+      supportsSchedules: s.extensions.includes(COMMAND_METHOD),
+    });
+    return () => setSessionSideMeta({ sessionId: null, title: null, supportsTasks: false, supportsSchedules: false });
+  }, [state.sessionId, state.title, state.sessions, s.extensions]);
+  // A subagent's entry opens the side panel on Session · Agents.
   const showSubagent = useCallback(
     (id: string) => {
-      setActivity({ tab: "subagents", subagentId: id });
-      openActivity();
+      setSubagentId(id);
+      openAgents();
     },
-    [openActivity],
+    [openAgents],
   );
   const refreshTasks = useCallback(() => {
     if (state.sessionId) void s.refreshTasks(state.sessionId);
@@ -277,7 +312,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     openExternal: (url) => void openPullRequest(url).catch((e) =>
       toast({ level: "error", title: "Could not open pull request", body: errMessage(e) })),
     openInternal: isTauri() ? (url) => void browserOpen(cwd, url).then(
-      () => setPrefs({ sidePanel: "browser" }),
+      () => openSideGroup("browser"),
       (e) => toast({ level: "error", title: "Could not open Keryx Browser", body: errMessage(e) }),
     ) : undefined,
   }), [cwd, repo, toast]);
@@ -580,7 +615,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             onProviders={() => onProviders("connect", "")}
             usage={state.usage}
             onCompact={() => void run("/compact")}
-            onDetails={() => setPrefs({ sidePanel: "info" })}
+            onDetails={() => openSideGroup("session", "overview")}
             voice={voice.status ? {
               ...(voice.status.dictation ? { dictation: { state: voice.dictation, seconds: voice.seconds, onToggle: voice.toggleDictation } } : {}),
               ...(voice.status.speech ? { speech: { enabled: prefs.speakReplies, speaking: voice.speaking, preparing: voice.recapping, onToggle: toggleSpeakReplies, onStop: voice.stopSpeaking } } : {}),
@@ -609,27 +644,43 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           <pre className="out-pre command-out">{ask.confirm}</pre>
         </Dialog>
       ) : null}
-      {activityOpen && activitySlot && state.sessionId
+      {sessionGroupOpen && sessionSub !== "overview" && activitySlot && state.sessionId
         ? createPortal(
             <ActivityPanel
               sessionId={state.sessionId}
               subagents={state.subagents}
               tasks={state.tasks}
               api={activityApi}
-              tab={activity.tab}
-              onTab={(tab) => setActivity((a) => ({ ...a, tab }))}
-              subagentId={activity.subagentId}
-              onSubagent={(subagentId) => setActivity((a) => ({ ...a, subagentId }))}
+              tab={sessionSub}
+              subagentId={subagentId}
+              onSubagent={setSubagentId}
               onRefreshTasks={refreshTasks}
-              githubAccount={githubAccount}
-              onProjectSettings={onProjectSettings}
             />,
             activitySlot,
           )
         : null}
-      {prefs.sidePanel === "changes" && changesSlot ? createPortal(
-        <ChangesPanel cwd={cwd} visible={sidePanelVisible} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} />, changesSlot) : null}
-      {prefs.sidePanel === "info" && infoSlot ? createPortal(<SessionInfoPanel git={checkout.git} gitRefreshing={checkout.refreshing} state={state} permissions={s.permissions} asks={s.asks} onShowSubagent={showSubagent} cwd={cwd} projectName={projectName} host={host} />, infoSlot) : null}
+      {codeGroupOpen && codeSub === "changes" && changesSlot
+        ? createPortal(
+            <ChangesPanel cwd={cwd} visible={sidePanelVisible} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} />,
+            changesSlot,
+          )
+        : null}
+      {sessionGroupOpen && sessionSub === "overview" && overviewSlot
+        ? createPortal(
+            <SessionInfoPanel
+              git={checkout.git}
+              gitRefreshing={checkout.refreshing}
+              state={state}
+              permissions={s.permissions}
+              asks={s.asks}
+              onShowSubagent={showSubagent}
+              cwd={cwd}
+              projectName={projectName}
+              host={host}
+            />,
+            overviewSlot,
+          )
+        : null}
     </div>
   );
 });

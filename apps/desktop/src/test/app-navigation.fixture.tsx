@@ -318,7 +318,7 @@ try {
   assert.ok(composer && !composer.disabled, "ACP session composer is ready");
   const { getPrefs, setPrefs } = await import("../lib/prefs");
   const previousPanel = getPrefs().sidePanel;
-  await React.act(() => setPrefs({ sidePanel: "info" }));
+  await React.act(() => setPrefs({ sidePanel: "session", sidePanelSub: { session: "overview" } }));
   const runtime = () => host.querySelector('section[aria-label="Runtime"]');
   await waitFor("the Info panel shows the app and connected CLI versions", () =>
     runtime()?.textContent?.includes("Keryx Desktop4.3.2Keryx CLI1.0.0") === true);
@@ -358,7 +358,8 @@ try {
   await React.act(() => namedButton("Close Settings").click());
   await chooseAccount("me");
   assert.equal(host.querySelector(".usage-footer .project-github-account")?.textContent, "GitHub · @me");
-  assert.ok(host.querySelector('.titlebar-right button[aria-label="Activity"]'));
+  assert.ok(host.querySelector('.side-group-rail button[aria-label="Session"]'));
+  assert.equal(host.querySelector('.titlebar-right button[aria-label="Activity"]'), null);
   await React.act(() => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(composer, "Keep this unsent draft");
     composer.dispatchEvent(new Event("input", { bubbles:true }));

@@ -1,12 +1,12 @@
 import { memo } from "react";
 import { Icon } from "../components/Icon";
-import { setPrefs } from "../lib/prefs";
 import { openPullRequest } from "../platform/commands";
+import { openSideGroup } from "../panels/sideGroups";
 import { CHANGES_REQUESTED_TITLE, ciTitle, prTitle, threadsTitle } from "./gitPrText";
 
 import type { CheckoutStatus } from "./useCheckoutStatus";
 
-/** The changed-files counter: opens the side panel on the Changes tab. */
+/** The changed-files counter: opens the side panel on Code · Changes. */
 export function ChangedFilesButton({ count }: { count: number }) {
   return (
     <button
@@ -14,7 +14,7 @@ export function ChangedFilesButton({ count }: { count: number }) {
       className="git-dirty"
       title="Show the changed files"
       aria-label={`${count} changed file${count === 1 ? "" : "s"}: open the Changes tab`}
-      onClick={() => setPrefs({ sidePanel: "changes" })}
+      onClick={() => openSideGroup("code", "changes")}
     >
       <Icon name="pencil" size={12} />
       {count}
@@ -22,9 +22,14 @@ export function ChangedFilesButton({ count }: { count: number }) {
   );
 }
 
+/** What the footer names the checkout by: its branch, or the short commit when detached; null outside git. */
+export function gitHeadName(git: CheckoutStatus["git"]): string | null {
+  return git?.branch ?? git?.commit?.slice(0, 9) ?? null;
+}
+
 /** Branch, worktree, PR link, CI dot and review marks, in the composer footer. Renders nothing outside git. */
 export const GitStatus = memo(function GitStatus({ git, pr }: CheckoutStatus) {
-  const name = git?.branch ?? git?.commit?.slice(0, 9);
+  const name = gitHeadName(git);
   if (!git || !name) return null;
   const ci = pr ? ciTitle(pr) : null;
   return (
