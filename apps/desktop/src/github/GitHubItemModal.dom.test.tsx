@@ -48,6 +48,8 @@ const pr: ReviewCard = {
   updatedAt: "2026-11-10T01:00:00Z", headSha: "b", baseSha: "a",
 };
 
+const pr2: ReviewCard = { ...pr, number: 102, title: "Second change", url: "https://github.com/org/repo/pull/102" };
+
 function board(viewer: string, cards: ReviewCard[]): ReviewBoardSnapshot {
   return { version: 1, repo: "org/repo", repositories: ["org/repo"], repositoryId: "repo1", viewer, fetchedAt: pr.updatedAt, cards, warnings: [] };
 }
@@ -197,4 +199,88 @@ test("AC12: issue-origin opens IssueOriginDetail inside the wide dialog", async 
   expect(originCalls[0]).toEqual(["origin", { flowDir: "505-review" }]);
   await waitFor("issue title", () => !!document.body.textContent?.includes("From a Flow"));
   expect(document.querySelector('.overlay[data-size="wide"]')).not.toBeNull();
+});
+
+const list = { kind: "pulls" as const, items: [
+  { kind: "pr" as const, repo: "org/repo", number: 101 },
+  { kind: "pr" as const, repo: "org/repo", number: 102 },
+] };
+const modalOpen = () => !!document.querySelector('.overlay[data-size="wide"]');
+
+test("AC11: stepping with the list keeps the dialog mounted and Esc returns focus to the original opener", async () => {
+  const github = backend([pr, pr2]);
+  await mount(github.deps);
+  await waitFor("snapshot", () => layer().pulls.snapshot?.cards.length === 2);
+  const opener = document.createElement("button");
+  opener.textContent = "Open PR";
+  document.body.append(opener);
+  opener.focus();
+  await act(() => { layer().open({ kind: "pr", repo: "org/repo", number: 101 }, list); });
+  await waitFor("modal", modalOpen);
+  const dialog = document.querySelector('.overlay[data-size="wide"] [role="dialog"]');
+  const next = document.querySelector<HTMLButtonElement>('[aria-label="Next in list"]')!;
+  next.focus();
+  await act(() => { next.click(); });
+  expect(layer().opened?.item).toEqual({ kind: "pr", repo: "org/repo", number: 102 });
+  expect(document.querySelector('.overlay[data-size="wide"] [role="dialog"]')).toBe(dialog);
+  await act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await waitFor("closed", () => !modalOpen());
+  expect(document.activeElement).toBe(opener);
+  opener.remove();
+});
+
+test("AC11: ArrowDown steps the list, but not from an input or a nested dialog", async () => {
+  const github = backend([pr, pr2]);
+  await mount(github.deps);
+  await waitFor("snapshot", () => layer().pulls.snapshot?.cards.length === 2);
+  await act(() => { layer().open({ kind: "pr", repo: "org/repo", number: 101 }, list); });
+  await waitFor("modal", modalOpen);
+  const body = document.querySelector<HTMLElement>(".github-item-modal-body")!;
+  const press = (target: Element) => act(() => {
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  });
+  const input = document.createElement("input");
+  const nested = document.createElement("div");
+  nested.setAttribute("role", "dialog");
+  const nestedButton = document.createElement("button");
+  nested.append(nestedButton);
+  body.append(input, nested);
+  await press(input);
+  await press(nestedButton);
+  expect(layer().opened?.item).toEqual({ kind: "pr", repo: "org/repo", number: 101 });
+  await press(document.querySelector('[aria-label="Next in list"]')!);
+  expect(layer().opened?.item).toEqual({ kind: "pr", repo: "org/repo", number: 102 });
+});
+
+test("AC12: an issue opens as IssueDetail with the issue's own data, never a placeholder", async () => {
+  const github = backend();
+  const ref: IssueRef = { host: "github.com", nodeId: "I_9", repositoryId: "R_1", owner: "org", repo: "repo", number: 9, url: "https://github.com/org/repo/issues/9" };
+  const viewer = { login: "ann", host: "github.com", nodeId: "U_ann" };
+  const request = async (_cwd: string, _login: string, action: string) => {
+    if (action === "detail") {
+      return { viewer, issue: { ref, title: "Crash on start", state: "open" as const, author: "ann", assignees: [], labels: [],
+        createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-02T00:00:00Z", body: "Body" } };
+    }
+    if (action === "comments") return { viewer, items: [], nextCursor: null };
+    throw new Error(`unexpected ${action}`);
+  };
+  await mount(github.deps, { requestIssues: request as never });
+  await waitFor("ready", () => layer().account.state === "ready");
+  await act(() => { layer().open({ kind: "issue", ref }); });
+  await waitFor("modal", modalOpen);
+  await waitFor("issue", () => !!document.querySelector(".issue-detail-embedded"));
+  const text = document.querySelector('.overlay[data-size="wide"]')!.textContent ?? "";
+  expect(text).toContain("Crash on start");
+  expect(text).not.toContain("1970");
+  expect(text).not.toContain("1/1/70");
+});
+
+test("AC17: Mention in chat is disabled for an issue-origin item that has no link yet", async () => {
+  const github = backend();
+  await mount(github.deps, { requestIssues: (() => new Promise(() => {})) as never });
+  await waitFor("ready", () => layer().account.state === "ready");
+  await act(() => { layer().open({ kind: "issue-origin", origin: { flowDir: "505-review" } }); });
+  await waitFor("modal", modalOpen);
+  const mention = [...document.querySelectorAll("button")].find(b => b.textContent === "Mention in chat")!;
+  expect(mention.disabled).toBe(true);
 });

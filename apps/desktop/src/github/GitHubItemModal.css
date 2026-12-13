@@ -71,3 +71,15 @@
 .github-item-modal-foot .grow {
   flex: 1;
 }
+
+.overlay.github-item-modal-overlay .dialog-head h2 {
+  flex: 1;
+  min-width: 0;
+}
+
+.github-item-modal-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}

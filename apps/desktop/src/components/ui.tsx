@@ -107,6 +107,8 @@ interface DialogBaseProps {
   focusRoot?: boolean;
   /** Key handling scoped to the dialog: only events whose target is inside it arrive here. */
   onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
+  /** Controls drawn at the end of the header, beside the title (the item modal's stepping, links and Close). */
+  headerActions?: ReactNode;
 }
 
 /** How much of the window the dialog takes. `width` belongs to the `default` size only: with `wide` or `full` it is a type error. */
@@ -129,7 +131,7 @@ type DialogSizing =
 
 type DialogProps = DialogBaseProps & DialogSizing;
 
-export function Dialog({ title, icon, tone = "default", onClose, children, footer, width = 460, size = "default", overlayClassName, bodyLabel, ownEscape, focusRoot, onKeyDown }: DialogProps) {
+export function Dialog({ title, icon, tone = "default", onClose, children, footer, width = 460, size = "default", overlayClassName, bodyLabel, ownEscape, focusRoot, onKeyDown, headerActions }: DialogProps) {
   const ref = useRef<HTMLDivElement>(null);
   const id = useId();
   useFocusTrap(ref, true, focusRoot);
@@ -161,6 +163,7 @@ export function Dialog({ title, icon, tone = "default", onClose, children, foote
             </span>
           ) : null}
           <h2 id={id}>{title}</h2>
+          {headerActions}
         </header>
         <div className="dialog-body" role={bodyLabel ? "region" : undefined} aria-label={bodyLabel} tabIndex={bodyLabel ? 0 : undefined}>{children}</div>
         {footer ? <footer className="dialog-foot">{footer}</footer> : null}

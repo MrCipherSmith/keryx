@@ -40,7 +40,6 @@ import type { ReviewSummary, ReviewsSnapshot } from "../../../src/review/review-
 import { updateRoundTurn, type UpdateRoundTurn } from "./review/updateRound";
 import { assertReviewLaunch, assertSessionReviewBudget, reviewContinueTurn, reviewPullRequestUrl, reviewStartTurn } from "./review/reviewTurn";
 import { modelChoices, providerOf } from "./session/Composer";
-import { IssueOriginDetail, type IssueOriginRequest } from "./issues/IssueOriginDetail";
 import { IssuesView } from "./issues/IssuesView";
 import { useIssueWork } from "./issues/IssueWork";
 import { FlowsBoard, type FlowFilters } from "./flows/FlowsBoard";
@@ -299,8 +298,6 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const [verifiedReviewList, setVerifiedReviewList] = useState<ReviewsSnapshot | null>(null);
   const [projectSettings, setProjectSettings] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
-  // Stage 2 opens issue-origin in the item modal; the Issues screen still accepts an in-view origin until stage 5.
-  const [issueOrigin, setIssueOrigin] = useState<IssueOriginRequest | null>(null);
   const [linkedFlow, setLinkedFlow] = useState<string | null>(null);
   const [flowFilters, setFlowFilters] = useState<FlowFilters>({ query: "", owner: "" });
   const [palette, setPalette] = useState<string | null>(null);
@@ -396,7 +393,6 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       return;
     }
     setLinkedFlow(null);
-    setIssueOrigin(null);
     setView(v);
     if (v === "session") requestAnimationFrame(() => composer.current?.focus());
   }, [openSettings]);
@@ -444,7 +440,6 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
 
   const revealSession = useCallback(() => {
     setLinkedFlow(null);
-    setIssueOrigin(null);
     setView("session");
     requestAnimationFrame(() => {
       if (!overlayOpen()) composer.current?.focus();
@@ -640,7 +635,9 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const reviewAccount = useRef({ viewer: reviewViewer, disconnected: reviewDisconnected });
   reviewAccount.current = { viewer: reviewViewer, disconnected: reviewDisconnected };
 
-  const hostIssueOrigin = localBrowsing ? issueOrigin : null;
+  // An issue-origin item open in the modal on an SSH project read through this computer works with the host account (§7.4),
+  // not the local browsing login: its issue work is scoped to that account and is not blocked.
+  const hostIssueOrigin = localBrowsing && github.opened?.item.kind === "issue-origin" ? github.opened.item.origin : null;
   const issueViewer = hostIssueOrigin ? reviewViewer : boardViewer;
   const issueWork = useIssueWork({
     cwd, ready: state.phase === "ready" && (!sshGitHub || (localBrowsing && !hostIssueOrigin ? !!localGitHub : !!(sshGitHub.list || sshGitHub.error))), canPrepare: s.canPrepareIssue,
@@ -648,9 +645,9 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       ? "Use the SSH host connection in Project Settings to work on this issue in the remote checkout." : undefined,
     showSession: async (id, turn, pendingQuestions, signal) => {
       await s.openIssueSession(id, turn, pendingQuestions, signal);
-      if (!signal?.aborted) setView("session");
+      if (!signal?.aborted) { github.closeItem(); setView("session"); }
     },
-    showFlow: dir => { setLinkedFlow(dir); setView("flows"); },
+    showFlow: dir => { github.closeItem(); setLinkedFlow(dir); setView("flows"); },
     notifyError: message => s.notify("error", message),
   });
   useLayoutEffect(() => {
@@ -872,7 +869,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   }, [localGitHub]);
   useEffect(() => isTauri() ? watchNativeProjectSettings(openProjectSettings) : watchProjectSettings(identity, openProjectSettings), [identity, openProjectSettings]);
   const showSshGitHub = host && (view === "issues" || view === "review" || view === "reviews");
-  const browserAccount = localBrowsing && (view === "review" || (view === "issues" && !hostIssueOrigin));
+  const browserAccount = localBrowsing && (view === "review" || view === "issues");
 
   return (
     <GitHubWorkspaceContext.Provider value={github}>
@@ -934,12 +931,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       ) : null}
       {issueWork.chooser}
       {workView === "issues" && <div className="view" hidden={view !== "issues"}>
-        {hostIssueOrigin ? <div className="issues-view">
-          {reviewViewer ? <IssueOriginDetail key={JSON.stringify([reviewViewer, hostIssueOrigin])}
-            cwd={cwd} login={reviewViewer} origin={hostIssueOrigin} close={() => setIssueOrigin(null)}
-            onWork={(action, ref, origin) => issueWork.run({login: reviewViewer, action, ref, origin})} />
-            : <>{sshGitHubBlocked}<Button onClick={() => setIssueOrigin(null)}>Back to Issues</Button></>}
-        </div> : browseBlocked || <IssuesView key={JSON.stringify(localGitHub)} onViewerChange={issueWork.setViewer} origin={issueOrigin} onCloseOrigin={() => setIssueOrigin(null)} cwd={cwd}
+        {browseBlocked || <IssuesView key={JSON.stringify(localGitHub)} onViewerChange={issueWork.setViewer} cwd={cwd}
           preferred={host ? undefined : reviewViewer} projectLogin={host ? boardViewer : undefined} onSettings={host ? openProjectSettings : () => openSettings("integrations")}
           request={localBrowsing ? issueRequest : undefined} readOnly={localBrowsing}
           sessions={state.sessions}
@@ -1034,23 +1026,22 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         onOpenInReviews={localBrowsing ? undefined : openInReviews}
         onOpenSession={card => {
           const subject = prSubject(card, github.pulls.snapshot?.repo ?? "", github.pulls.snapshot?.repositoryId ?? "");
+          github.closeItem();
           void openPrSession(card, "latest", subject, card.url);
         }}
-        onOpenFlow={dir => { setLinkedFlow(dir); setView("flows"); }}
+        onOpenFlow={dir => { github.closeItem(); setLinkedFlow(dir); setView("flows"); }}
         flows={flows.cards}
         reviewModels={reviewModels}
         sessionMarks={s.marks}
         onOpenReviewSession={openOriginReviewSession}
         runCommand={boardReviewRun}
         // issue-origin on SSH-through-this-computer reads the host account (§7.4), not the local browsing login.
-        requestIssues={localBrowsing && github.opened?.item.kind !== "issue-origin" ? issueRequest : undefined}
+        requestIssues={localBrowsing && github.opened?.item.kind === "issue-origin" ? undefined : issueRequest}
         onIssueWork={(action, ref, origin, flowDir) => issueWork.run({
           login: (origin && reviewViewer) || boardViewer || reviewViewer || "",
           action, ref, flowDir, origin,
         })}
-        issueLogin={(github.opened?.item.kind === "issue-origin" || hostIssueOrigin
-          ? reviewViewer
-          : boardViewer) ?? reviewViewer ?? null}
+        issueLogin={(github.opened?.item.kind === "issue-origin" ? reviewViewer : boardViewer) ?? reviewViewer ?? null}
         viewOnly={localBrowsing && github.opened?.item.kind !== "issue-origin"}
         ssh={sshGitHub}
         browsing={browsing}
