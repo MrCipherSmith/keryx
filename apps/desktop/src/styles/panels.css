@@ -39,6 +39,8 @@
 .side-slot:empty { align-items: center; justify-content: center; padding: var(--sp-4); color: var(--fg-muted); font-size: var(--fs-sm); text-align: center; }
 .side-slot:empty::before { content: "Open a session to see this."; }
 .side-slot > .info-panel { width: auto; flex: 1; border-left: 0; }
+/* The Session group with no session shown: the kit's EmptyState, centred in the pane. */
+.side-empty { justify-content: center; overflow: auto; }
 .schedules-runs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 /* Changes tab: the changed files, then the selected file's diff with line-number gutters. */

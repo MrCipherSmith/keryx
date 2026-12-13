@@ -4,7 +4,7 @@ import { onAgentTerminal, onBrowserEvent } from "../platform/panels";
 import { Icon } from "../components/Icon";
 import { setPrefs, usePrefs, type SideGroup, type SideSub } from "../lib/prefs";
 import { WidthResizer } from "../components/WidthResizer";
-import { Spinner } from "../components/ui";
+import { EmptyState, Spinner } from "../components/ui";
 import { tabPanelProps, Tabs, type TabItem } from "../components/Tabs";
 import { closeSidePanel, openSideGroup, sessionSubsFor, useShownSide } from "./sideGroups";
 import { slotRef, useCodeBranch, useSessionSideMeta, type SideSlot } from "./sideSlots";
@@ -92,7 +92,9 @@ export function SidePanel({
     { id: "files", label: "Files" },
   ];
   const tabs = group === "session" ? sessionTabs : group === "code" ? codeTabs : null;
-  const showTabs = tabs !== null && tabs.length > 1;
+  // No session shown: every Session sub-tab is the same empty screen (AC6), so there is no row to choose from.
+  const noSession = group === "session" && !sessionMeta.sessionId;
+  const showTabs = !noSession && tabs !== null && tabs.length > 1;
   const idBase = `side-${group}`;
   // The pane that holds the chosen sub-tab's content is the tab row's panel; hidden kept panes are not.
   const subPanel = showTabs ? tabPanelProps(idBase, activeSub) : undefined;
@@ -163,7 +165,23 @@ export function SidePanel({
             </div>
           )}
         </Suspense>
-        {group === "session" ? (
+        {noSession ? (
+          <div className="side-pane side-empty">
+            <EmptyState
+              icon="activity"
+              title="No session"
+              actions={
+                showOpenInSessions && onOpenInSessions ? (
+                  <Button size="sm" onClick={onOpenInSessions}>
+                    Go to Sessions
+                  </Button>
+                ) : undefined
+              }
+            >
+              Open a session to see this.
+            </EmptyState>
+          </div>
+        ) : group === "session" ? (
           <div key={sessionSlot} className="side-pane side-slot" data-slot={sessionSlot} ref={slotRef(sessionSlot)} {...subPanel} />
         ) : null}
         {group === "code" && activeSub === "changes" ? (

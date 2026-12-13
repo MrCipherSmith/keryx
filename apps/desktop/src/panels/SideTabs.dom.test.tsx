@@ -382,7 +382,7 @@ test("Settings hides the side panel without replacing its session portals", asyn
   }
 });
 
-test("on Flows the Session header names the shown session and offers Open in Sessions; without a session it says so (AC6)", async () => {
+test("on Flows the Session header names the shown session and offers Open in Sessions; without a session the group is an empty screen (AC6)", async () => {
   const views: string[] = [];
   const meta = () => document.querySelector(".side-panel .side-group-head .side-group-meta");
   const openInSessions = () =>
@@ -395,9 +395,31 @@ test("on Flows the Session header names the shown session and offers Open in Ses
   expect(meta()?.textContent).toContain("Fix the parser");
   await click(openInSessions()!);
   expect(views).toEqual(["session"]);
-  await mount({ view: "flows", sessionId: null });
+  expect(document.querySelector(".side-panel .empty-state")).toBeNull();
+
+  // No session: every Session sub-tab is the same empty screen, with no sub-tab row and none of the session's panes.
+  const empty = () => document.querySelector(".side-panel .side-body .empty-state");
+  const goToSessions = () => Array.from(empty()?.querySelectorAll("button") ?? []).find((b) => b.textContent?.trim() === "Go to Sessions");
+  await mount({ view: "flows", sessionId: null, extensions: [...TASKS, "_keryx/command"], onView: (v) => views.push(v) });
   expect(meta()?.textContent).toBe("No session");
   expect(openInSessions()).toBeUndefined();
+  for (const sub of ["overview", "agents", "tasks", "schedules"] as const) {
+    await setGroup("session", { session: sub });
+    expect(empty()?.querySelector("h3")?.textContent).toBe("No session");
+    expect(empty()?.textContent).toContain("Open a session to see this.");
+    expect(document.querySelector(".side-panel .side-group-tabs")).toBeNull();
+    expect(document.querySelector('.side-panel [data-slot^="session:"]')).toBeNull();
+    expect(document.querySelector(".side-panel .info-panel")).toBeNull();
+    expect(document.querySelector(".side-panel .activity-panel")).toBeNull();
+  }
+  // The remembered sub-tab is left alone, and the empty screen leads to Sessions.
+  expect(prefs.getPrefs().sidePanelSub.session).toBe("schedules");
+  await click(goToSessions()!);
+  expect(views).toEqual(["session", "session"]);
+  // On Sessions itself there is nowhere to go: the same empty screen, without the action.
+  await mount({ sessionId: null });
+  expect(empty()?.querySelector("h3")?.textContent).toBe("No session");
+  expect(goToSessions()).toBeUndefined();
 });
 
 test("the agent's terminal opens the Terminal group from a closed panel, Details opens Session · Overview, and the title bar has no panel toggles (AC7)", async () => {
