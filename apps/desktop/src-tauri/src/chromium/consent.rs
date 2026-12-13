@@ -44,6 +44,8 @@ pub struct ConsentRequest {
     pub action: String,
     pub origin: String,
     pub url: String,
+    /// The agent would act in the user's own Chrome, signed in as them (`chrome_*` tools).
+    pub chrome: bool,
 }
 
 /// Whether `url` is the user's own machine or a local test host.
@@ -103,15 +105,36 @@ fn origin_of(url: &Url) -> String {
 
 /// Ask before the agent does `action` on `url` from project view `window`; Ok when allowed.
 pub fn confirm(app: &AppHandle, window: &str, action: &str, url: &str) -> Result<(), String> {
+    ask(app, window, false, action, url)
+}
+
+/// The same question for the user's own Chrome. Its "for this session" grants are its own: allowing a
+/// site in the panel's browser never lets the agent act there as the user.
+pub fn confirm_in_chrome(app: &AppHandle, window: &str, action: &str, url: &str) -> Result<(), String> {
+    ask(app, window, true, action, url)
+}
+
+/// What "for this session" remembers a grant under: the project view, and for the user's own Chrome
+/// a scope of its own.
+pub fn grant_scope(window: &str, chrome: bool) -> String {
+    if chrome {
+        format!("{window}\u{0}chrome")
+    } else {
+        window.to_string()
+    }
+}
+
+fn ask(app: &AppHandle, window: &str, chrome: bool, action: &str, url: &str) -> Result<(), String> {
     let Need::Ask { origin, rememberable } = need(url) else { return Ok(()) };
     let consents = app.state::<Consents>();
-    if rememberable && consents.granted.lock().unwrap().contains(&(window.to_string(), origin.clone())) {
+    let scope = grant_scope(window, chrome);
+    if rememberable && consents.granted.lock().unwrap().contains(&(scope.clone(), origin.clone())) {
         return Ok(());
     }
     let id = consents.next.fetch_add(1, Ordering::SeqCst) + 1;
     let (tx, rx) = mpsc::channel();
     consents.waiting.lock().unwrap().insert(id, (window.to_string(), tx));
-    let req = ConsentRequest { id, action: action.into(), origin: origin.clone(), url: url.into() };
+    let req = ConsentRequest { id, action: action.into(), origin: origin.clone(), url: url.into(), chrome };
     if app.emit_to(window, "panel://consent", req).is_err() {
         consents.waiting.lock().unwrap().remove(&id);
         return Err("Could not ask the user".into());
@@ -123,7 +146,7 @@ pub fn confirm(app: &AppHandle, window: &str, action: &str, url: &str) -> Result
     match answer {
         Ok((true, remember)) => {
             if remember && rememberable {
-                consents.granted.lock().unwrap().insert((window.to_string(), origin));
+                consents.granted.lock().unwrap().insert((scope, origin));
             }
             Ok(())
         }
@@ -135,8 +158,17 @@ pub fn confirm(app: &AppHandle, window: &str, action: &str, url: &str) -> Result
 /// Ask for `url` (read by `current` from the browser), then read it again and refuse when the page
 /// moved to another origin while the question was open.
 pub fn confirm_current(app: &AppHandle, window: &str, action: &str, current: impl Fn() -> String) -> Result<(), String> {
+    confirm_current_at(app, window, false, action, current)
+}
+
+/// `confirm_current` for a page of the user's own Chrome.
+pub fn confirm_current_in_chrome(app: &AppHandle, window: &str, action: &str, current: impl Fn() -> String) -> Result<(), String> {
+    confirm_current_at(app, window, true, action, current)
+}
+
+fn confirm_current_at(app: &AppHandle, window: &str, chrome: bool, action: &str, current: impl Fn() -> String) -> Result<(), String> {
     let before = current();
-    confirm(app, window, action, &before)?;
+    ask(app, window, chrome, action, &before)?;
     let after = current();
     if origin_key(&before) != origin_key(&after) {
         return Err(format!("The page moved to {} while waiting for the answer; nothing was done. Try again.", origin_key(&after).unwrap_or_else(|| "a local page".into())));
@@ -161,6 +193,13 @@ pub fn browser_consent_answer(app: AppHandle, view: Webview, id: u64, allow: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_users_chrome_keeps_its_own_grants() {
+        assert_eq!(grant_scope("project-1", false), "project-1");
+        assert_ne!(grant_scope("project-1", true), grant_scope("project-1", false));
+        assert_ne!(grant_scope("project-1", true), grant_scope("project-2", true));
+    }
 
     #[test]
     fn local_hosts_need_no_question() {

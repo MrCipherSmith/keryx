@@ -14,6 +14,9 @@ let openGate: Promise<void> | null = null;
 // The engine the next browser panel starts on, and Chrome's sign-in the host offers for a page.
 let engineNow = "webkit";
 let hintOffer: unknown = null;
+// The user's Chrome: what connecting answers, and the panel's handler for its status changes.
+let chromeConnect: () => Promise<unknown> = async () => ({ connected: true, version: "Chrome/159.0.8154.59", tabs: 0 });
+let userChromeEvent: ((s: unknown) => void) | null = null;
 const tab = (id: number, running = true): PtyTab => ({ id, title: "zsh", owner: "user", cwd: "/p", running, exitCode: null });
 
 mock.module("../platform/panels", () => ({
@@ -66,6 +69,11 @@ mock.module("../platform/panels", () => ({
   browserSelectPick: async (id: number, index: number | null) => void calls.push(["pick", id, index]),
   browserShowDownload: async (path: string) => void calls.push(["reveal", path]),
   browserPickerSet: async (id: number, value: string | null) => void calls.push(["picked", id, value]),
+  userChromeStatus: async () => ({ connected: false, version: null, tabs: 0 }),
+  userChromeConnect: async () => (calls.push(["chrome-connect"]), chromeConnect()),
+  userChromeDisconnect: async () => void calls.push(["chrome-disconnect"]),
+  userChromeOpenSettings: async () => void calls.push(["chrome-settings"]),
+  onUserChrome: async (h: (s: unknown) => void) => ((userChromeEvent = h), () => {}),
   browserPick: async () => null,
   browserPickCancel: async () => {},
   isPicked: (r: unknown) => typeof r === "object" && r !== null,
@@ -376,6 +384,36 @@ test("a page's color picker is drawn by the app and its value goes back to the t
     expect(host.querySelector(".chrome-picker")).toBeNull();
   } finally {
     engineNow = "webkit";
+  }
+});
+
+test("the user's Chrome is connected from the panel, and a refusal says how to turn remote debugging on", async () => {
+  await renderBrowser();
+  await act(async () => button("Let the agent use your Chrome")!.click());
+  await flush();
+  expect(calls).toContainEqual(["chrome-connect"]);
+  expect(host.querySelector(".browser-note")!.textContent).toContain("The agent can now work in your own Chrome");
+  expect(host.querySelector('button[aria-label="Stop letting the agent use your Chrome"]')!.getAttribute("aria-pressed")).toBe("true");
+
+  // Chrome quits or drops the connection: the panel hears it.
+  await act(async () => userChromeEvent!({ connected: false, version: null, tabs: 0 }));
+  await flush();
+  expect(host.querySelector('button[aria-label="Let the agent use your Chrome"]')!.getAttribute("aria-pressed")).toBe("false");
+
+  // Remote debugging is off in Chrome: the refusal, and a way to the setting.
+  chromeConnect = async () => {
+    throw new Error("Chrome is not open to the agent yet.");
+  };
+  try {
+    calls.length = 0;
+    await act(async () => button("Let the agent use your Chrome")!.click());
+    await flush();
+    expect(host.querySelector(".browser-note")!.textContent).toContain("Chrome is not open to the agent yet.");
+    await act(async () => button("Open Chrome's setting")!.click());
+    await flush();
+    expect(calls).toContainEqual(["chrome-settings"]);
+  } finally {
+    chromeConnect = async () => ({ connected: true, version: "Chrome/159.0.8154.59", tabs: 0 });
   }
 });
 

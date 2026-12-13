@@ -205,7 +205,26 @@ export interface ConsentRequest {
   action: string;
   origin: string;
   url: string;
+  /** The agent would act in the user's own Chrome, signed in as them. */
+  chrome?: boolean;
 }
+
+/** Whether the agent can use the user's own Chrome (connected from the browser panel). */
+export interface UserChromeStatus {
+  connected: boolean;
+  /** Chrome's product string while connected. */
+  version: string | null;
+  /** Tabs the agent has open there. */
+  tabs: number;
+}
+export const userChromeStatus = () => invoke<UserChromeStatus>("user_chrome_status");
+/** Connect the user's Chrome for the agent; resolves once Chrome allowed it (Chrome asks the user). */
+export const userChromeConnect = () => invoke<UserChromeStatus>("user_chrome_connect");
+export const userChromeDisconnect = () => invoke<void>("user_chrome_disconnect");
+/** Open chrome://inspect/#remote-debugging in Chrome, where the user turns remote debugging on. */
+export const userChromeOpenSettings = () => invoke<void>("user_chrome_open_settings");
+/** The connection to the user's Chrome changed (connected, disconnected, Chrome quit). */
+export const onUserChrome = (handler: (s: UserChromeStatus) => void): Promise<Unlisten> => listen<UserChromeStatus>("panel://user-chrome", handler);
 export const onConsent = (handler: (r: ConsentRequest) => void): Promise<Unlisten> => listen<ConsentRequest>("panel://consent", handler);
 export const onConsentClosed = (handler: (id: number) => void): Promise<Unlisten> => listen<number>("panel://consent-closed", handler);
 export const browserConsentAnswer = (id: number, allow: boolean, remember: boolean) =>

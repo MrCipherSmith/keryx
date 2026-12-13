@@ -8,6 +8,7 @@
 
 use super::consent;
 use super::engine;
+use super::external;
 use super::page::Shot;
 use crate::browser;
 use crate::panels::PanelRoots;
@@ -66,16 +67,50 @@ fn pretty(v: &impl serde::Serialize) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default()
 }
 
-fn tab_line(app: &AppHandle, window: &str, id: u64) -> String {
-    engine::list(app, window).into_iter().find(|t| t.id == id).map(|t| pretty(&t)).unwrap_or_default()
+/// Where a tool acts: the panel's own browser (`browser_*`), or the user's own Chrome (`chrome_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Panel,
+    UserChrome,
 }
 
-/// Run one `browser_*` tool for project view `window`.
+/// The `browser_*` tool a `chrome_*` tool runs in the user's Chrome; `None` for another name.
+pub fn chrome_tool(name: &str) -> Option<String> {
+    name.strip_prefix("chrome_").map(|rest| format!("browser_{rest}"))
+}
+
+fn tab_line(app: &AppHandle, window: &str, place: Place, id: u64) -> String {
+    let tabs = match place {
+        Place::Panel => engine::list(app, window),
+        Place::UserChrome => external::list(app, window),
+    };
+    tabs.into_iter().find(|t| t.id == id).map(|t| pretty(&t)).unwrap_or_default()
+}
+
+/// Run one `browser_*` tool for project view `window` in the panel's browser.
 pub fn call(app: &AppHandle, window: &str, name: &str, params: &Value) -> Result<String, String> {
+    run(app, window, name, params, Place::Panel)
+}
+
+/// Run one `chrome_*` tool for project view `window`: the `browser_*` tool of the same name, in the
+/// user's own Chrome, on tabs the agent opened there.
+pub fn call_in_chrome(app: &AppHandle, window: &str, name: &str, params: &Value) -> Result<String, String> {
+    let tool = chrome_tool(name).ok_or_else(|| format!("Unknown tool {name}"))?;
+    run(app, window, &tool, params, Place::UserChrome)
+}
+
+fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place) -> Result<String, String> {
     let tab_arg = arg_u64(params, "tab");
+    let chrome = place == Place::UserChrome;
     // Every action and every read on a page asks first when the page is not local (decision 2,
     // reads included); the address comes from the browser and is checked again after the answer.
+    // The user's own Chrome keeps grants of its own, apart from the panel's.
     let guarded = |verb: &str, reveal: bool| -> Result<(u64, std::sync::Arc<super::page::Page>), String> {
+        if chrome {
+            let (id, page) = external::page(app, window, tab_arg)?;
+            consent::confirm_current_in_chrome(app, window, verb, || page.url())?;
+            return Ok((id, page));
+        }
         let (id, page) = engine::page(app, window, tab_arg)?;
         consent::confirm_current(app, window, verb, || engine::consent_url(app, window, id))?;
         if reveal {
@@ -85,12 +120,28 @@ pub fn call(app: &AppHandle, window: &str, name: &str, params: &Value) -> Result
     };
     let act = |verb: &str| guarded(verb, true);
     let read = |verb: &str| guarded(verb, false);
+    let line = |id: u64| tab_line(app, window, place, id);
     match name {
-        "browser_tabs" => Ok(pretty(&engine::list(app, window))),
+        "browser_tabs" => Ok(pretty(&match place {
+            Place::Panel => engine::list(app, window),
+            Place::UserChrome => external::list(app, window),
+        })),
         "browser_navigate" => {
             let url = browser::normalize_url(arg_str(params, "url").ok_or("url is required")?)?;
             if !browser::page_allowed(&url, crate::navigation::dev_url(app).as_ref()) {
                 return Err(format!("The browser panel does not open {url}"));
+            }
+            if chrome {
+                consent::confirm_in_chrome(app, window, "open", url.as_str())?;
+                let existing = if arg_bool(params, "new_tab") { None } else { external::page(app, window, tab_arg).ok() };
+                let id = match existing {
+                    Some((id, page)) => {
+                        page.navigate(url.as_str())?;
+                        id
+                    }
+                    None => external::open_tab(app, window, url.as_str())?,
+                };
+                return Ok(line(id));
             }
             consent::confirm(app, window, "open", url.as_str())?;
             let existing = if arg_bool(params, "new_tab") { None } else { engine::page(app, window, tab_arg).ok() };
@@ -106,7 +157,7 @@ pub fn call(app: &AppHandle, window: &str, name: &str, params: &Value) -> Result
                     info.id
                 }
             };
-            Ok(tab_line(app, window, id))
+            Ok(line(id))
         }
         "browser_snapshot" => {
             let (id, page) = read("read")?;
@@ -120,13 +171,13 @@ pub fn call(app: &AppHandle, window: &str, name: &str, params: &Value) -> Result
             let (id, page) = act("click")?;
             page.click(reference)?;
             page.wait_ready(SETTLE);
-            Ok(format!("done; now {}", tab_line(app, window, id)))
+            Ok(format!("done; now {}", line(id)))
         }
         "browser_hover" => {
             let reference = arg_str(params, "ref").ok_or("ref is required")?;
             let (id, page) = act("hover")?;
             page.hover(reference)?;
-            Ok(format!("done; now {}", tab_line(app, window, id)))
+            Ok(format!("done; now {}", line(id)))
         }
         "browser_type" => {
             let reference = arg_str(params, "ref").ok_or("ref is required")?;
@@ -134,14 +185,14 @@ pub fn call(app: &AppHandle, window: &str, name: &str, params: &Value) -> Result
             let (id, page) = act("type into")?;
             page.type_text(reference, text, arg_bool(params, "submit"))?;
             page.wait_ready(SETTLE);
-            Ok(format!("done; now {}", tab_line(app, window, id)))
+            Ok(format!("done; now {}", line(id)))
         }
         "browser_press_key" => {
             let key = arg_str(params, "key").ok_or("key is required")?;
             let (id, page) = act("press keys on")?;
             page.press_key(key)?;
             page.wait_ready(SETTLE);
-            Ok(format!("done; now {}", tab_line(app, window, id)))
+            Ok(format!("done; now {}", line(id)))
         }
         "browser_screenshot" => {
             let (id, page) = read("take a screenshot of")?;
@@ -158,7 +209,8 @@ pub fn call(app: &AppHandle, window: &str, name: &str, params: &Value) -> Result
                 "webp" => "webp",
                 _ => "png",
             };
-            let path = artefact_dir(&root, "screenshots")?.join(format!("tab-{id}-{}.{ext}", stamp()));
+            let prefix = if chrome { "chrome-tab" } else { "tab" };
+            let path = artefact_dir(&root, "screenshots")?.join(format!("{prefix}-{id}-{}.{ext}", stamp()));
             std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
             let what = match shot {
                 Shot::Element(r) => format!("element {r}"),
@@ -196,6 +248,13 @@ pub fn call(app: &AppHandle, window: &str, name: &str, params: &Value) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chrome_tools_run_the_browser_tool_of_the_same_name() {
+        assert_eq!(chrome_tool("chrome_navigate").as_deref(), Some("browser_navigate"));
+        assert_eq!(chrome_tool("chrome_tabs").as_deref(), Some("browser_tabs"));
+        assert_eq!(chrome_tool("browser_click"), None);
+    }
 
     #[test]
     fn the_artefact_folder_is_ignored_once() {

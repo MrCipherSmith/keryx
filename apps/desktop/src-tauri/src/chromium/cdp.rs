@@ -2,6 +2,8 @@
 //! (`--remote-debugging-pipe`): messages are JSON, each ended by a NUL byte;
 //! the app writes to the browser's fd 3 and reads from its fd 4. There is no
 //! network port, so no other local process can attach to the browser.
+//! The user's own Chrome is reached over its debugging WebSocket instead
+//! (`over_websocket`, see `ws`): the same calls and events, other framing.
 //!
 //! Calls are written from the calling thread (one writer at a time) and each
 //! waits on its own channel for the answer with the same id; a reader thread
@@ -12,6 +14,7 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -42,6 +45,8 @@ pub struct Cdp {
     subscribers: Subscribers,
     next: AtomicU64,
     closed: Arc<AtomicBool>,
+    /// The socket of a WebSocket connection, for `close` (a pipe ends with its browser instead).
+    socket: Option<TcpStream>,
 }
 
 /// What one incoming message is.
@@ -81,12 +86,44 @@ pub fn call_text(id: u64, session: Option<&str>, method: &str, params: Value) ->
 }
 
 impl Cdp {
-    /// Talk CDP over a pair of streams: `reader` carries the browser's messages, `writer` takes ours.
+    /// Talk CDP over a pair of streams: `reader` carries the browser's messages, `writer` takes ours,
+    /// each ended by a NUL byte.
     pub fn over(reader: impl Read + Send + 'static, mut writer: impl Write + Send + 'static) -> Arc<Cdp> {
+        Self::framed(
+            move |text: &[u8]| writer.write_all(text).and_then(|_| writer.write_all(&[0])).and_then(|_| writer.flush()),
+            move |pending, subscribers, closed| read_loop(reader, pending, subscribers, closed),
+            None,
+        )
+    }
+
+    /// Talk CDP over a WebSocket already upgraded on `stream` (`ws::connect`): one masked text frame
+    /// per message out, whole messages in.
+    pub fn over_websocket(stream: TcpStream) -> Result<Arc<Cdp>, String> {
+        let reader = stream.try_clone().map_err(|e| e.to_string())?;
+        let socket = stream.try_clone().map_err(|e| e.to_string())?;
+        let mut writer = stream;
+        Ok(Self::framed(
+            move |text: &[u8]| {
+                let mut frame = super::ws::encode_text(text, super::ws::mask_key());
+                let r = writer.write_all(&frame).and_then(|_| writer.flush());
+                zeroize::Zeroize::zeroize(&mut frame);
+                r
+            },
+            move |pending, subscribers, closed| ws_read_loop(reader, pending, subscribers, closed),
+            Some(socket),
+        ))
+    }
+
+    /// The client around a way to write one message and a loop that reads them all.
+    fn framed(
+        mut write_message: impl FnMut(&[u8]) -> std::io::Result<()> + Send + 'static,
+        read: impl FnOnce(Pending, Subscribers, Arc<AtomicBool>) + Send + 'static,
+        socket: Option<TcpStream>,
+    ) -> Arc<Cdp> {
         let (write_tx, write_rx) = mpsc::channel::<WriteJob>();
         let _ = std::thread::Builder::new().name("cdp-writer".into()).spawn(move || {
             while let Ok((mut text, done)) = write_rx.recv() {
-                let r = writer.write_all(&text).and_then(|_| writer.flush());
+                let r = write_message(&text);
                 // A call may carry secrets (imported cookie values): wipe the text once written.
                 zeroize::Zeroize::zeroize(&mut text);
                 let _ = done.send(r);
@@ -98,16 +135,26 @@ impl Cdp {
             subscribers: Arc::default(),
             next: AtomicU64::new(0),
             closed: Arc::default(),
+            socket,
         });
         let pending = cdp.pending.clone();
         let subscribers = cdp.subscribers.clone();
         let closed = cdp.closed.clone();
-        let _ = std::thread::Builder::new().name("cdp-reader".into()).spawn(move || read_loop(reader, pending, subscribers, closed));
+        let _ = std::thread::Builder::new().name("cdp-reader".into()).spawn(move || read(pending, subscribers, closed));
         cdp
     }
 
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
+    }
+
+    /// End a WebSocket connection now (the user disconnects their Chrome): calls fail from here on,
+    /// and the reader ends, which ends every subscriber's channel. A pipe ends with its browser.
+    pub fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        if let Some(socket) = &self.socket {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
     }
 
     /// Call `method` (on `session`, or the browser) and wait for its result.
@@ -123,7 +170,6 @@ impl Cdp {
         let (tx, rx) = mpsc::channel();
         self.pending.lock().unwrap().insert(id, tx);
         let mut text = call_text(id, session, method, params).into_bytes();
-        text.push(0);
         let (done_tx, done_rx) = mpsc::channel();
         let queued = self.writer.lock().unwrap().send((std::mem::take(&mut text), done_tx)).is_ok();
         let written = if queued {
@@ -133,8 +179,9 @@ impl Cdp {
         };
         if let Err(e) = written {
             self.pending.lock().unwrap().remove(&id);
-            // A dead or stuck browser: the view drops it and starts a new one on its next use.
-            self.closed.store(true, Ordering::SeqCst);
+            // A dead or stuck browser: the view drops it and starts a new one on its next use. A
+            // WebSocket is shut down too, so its reader and every subscriber end with it.
+            self.close();
             return Err(format!("The browser connection broke: {e}"));
         }
         match rx.recv_timeout(timeout) {
@@ -170,16 +217,33 @@ fn read_loop(reader: impl Read, pending: Pending, subscribers: Subscribers, clos
             // An oversized message cannot be framed again: give up on the connection.
             break;
         }
-        match parse_incoming(&String::from_utf8_lossy(&buf)) {
-            Incoming::Reply { id, result } => {
-                if let Some(tx) = pending.lock().unwrap().remove(&id) {
-                    let _ = tx.send(result);
-                }
-            }
-            Incoming::Event(ev) => subscribers.lock().unwrap().retain(|s| s.send(ev.clone()).is_ok()),
-            Incoming::Junk => {}
-        }
+        deliver(&buf, &pending, &subscribers);
     }
+    finish(&pending, &subscribers, &closed);
+}
+
+fn ws_read_loop(mut reader: impl Read, pending: Pending, subscribers: Subscribers, closed: Arc<AtomicBool>) {
+    while let Ok(Some(message)) = super::ws::read_message(&mut reader, MAX_MESSAGE) {
+        deliver(&message, &pending, &subscribers);
+    }
+    finish(&pending, &subscribers, &closed);
+}
+
+/// Hand one incoming message to the call waiting for it, or to every subscriber.
+fn deliver(message: &[u8], pending: &Pending, subscribers: &Subscribers) {
+    match parse_incoming(&String::from_utf8_lossy(message)) {
+        Incoming::Reply { id, result } => {
+            if let Some(tx) = pending.lock().unwrap().remove(&id) {
+                let _ = tx.send(result);
+            }
+        }
+        Incoming::Event(ev) => subscribers.lock().unwrap().retain(|s| s.send(ev.clone()).is_ok()),
+        Incoming::Junk => {}
+    }
+}
+
+/// The connection ended: every waiting call fails and every subscriber's channel ends.
+fn finish(pending: &Pending, subscribers: &Subscribers, closed: &AtomicBool) {
     closed.store(true, Ordering::SeqCst);
     for (_, tx) in pending.lock().unwrap().drain() {
         let _ = tx.send(Err("The browser closed the connection".into()));
