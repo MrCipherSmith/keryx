@@ -64,6 +64,17 @@ export function setChangedFiles(n: number): void {
 
 export const useChangedFiles = (): number => useSyncExternalStore(subscribe, () => changedFiles);
 
+let codeBranch: string | null = null;
+
+/** The working copy's branch, or short commit when detached, as the composer footer shows it (Code group header). */
+export function setCodeBranch(name: string | null): void {
+  if (codeBranch === name) return;
+  codeBranch = name;
+  emit();
+}
+
+export const useCodeBranch = (): string | null => useSyncExternalStore(subscribe, () => codeBranch);
+
 /** What the Session group header and its sub-tabs need from the shown session. */
 export interface SessionSideMeta {
   sessionId: string | null;

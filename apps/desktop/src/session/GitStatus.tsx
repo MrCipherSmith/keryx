@@ -22,9 +22,14 @@ export function ChangedFilesButton({ count }: { count: number }) {
   );
 }
 
+/** What the footer names the checkout by: its branch, or the short commit when detached; null outside git. */
+export function gitHeadName(git: CheckoutStatus["git"]): string | null {
+  return git?.branch ?? git?.commit?.slice(0, 9) ?? null;
+}
+
 /** Branch, worktree, PR link, CI dot and review marks, in the composer footer. Renders nothing outside git. */
 export const GitStatus = memo(function GitStatus({ git, pr }: CheckoutStatus) {
-  const name = git?.branch ?? git?.commit?.slice(0, 9);
+  const name = gitHeadName(git);
   if (!git || !name) return null;
   const ci = pr ? ciTitle(pr) : null;
   return (

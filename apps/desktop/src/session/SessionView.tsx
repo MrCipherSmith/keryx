@@ -14,11 +14,11 @@ import { Composer, type ComposerHandle } from "./Composer";
 import { ActivityPanel } from "./ActivityPanel";
 import { runningSubagents } from "./activity";
 import { isRunning, supportsTasks } from "../acp/providers";
-import { setActivityRunning, setChangedFiles, setSessionSideMeta, useSlot } from "../panels/sideSlots";
+import { setActivityRunning, setChangedFiles, setCodeBranch, setSessionSideMeta, useSlot } from "../panels/sideSlots";
 import { openSideGroup, useShownSide } from "../panels/sideGroups";
 import { clearPicks, onPicksChange, pickLabel, picksBlock, picksOf, removePick } from "../panels/elementPicks";
 import { useCheckoutStatus, type CheckoutStatus } from "./useCheckoutStatus";
-import { GitStatus } from "./GitStatus";
+import { gitHeadName, GitStatus } from "./GitStatus";
 import { SessionInfoPanel } from "./SessionInfoPanel";
 import { SessionSidebar } from "./SessionSidebar";
 import { SubagentArchive } from "./SubagentArchive";
@@ -144,6 +144,11 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   useEffect(() => {
     setChangedFiles(checkout.git?.changed ?? 0);
   }, [checkout.git?.changed]);
+  // The Code group header names the checkout from the same read as the footer's GitStatus (§7.1).
+  const headName = gitHeadName(checkout.git);
+  useEffect(() => {
+    setCodeBranch(headName);
+  }, [headName]);
   useEffect(() => {
     const title =
       state.title?.trim() ||

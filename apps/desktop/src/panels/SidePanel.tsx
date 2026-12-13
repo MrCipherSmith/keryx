@@ -7,7 +7,7 @@ import { WidthResizer } from "../components/WidthResizer";
 import { Spinner } from "../components/ui";
 import { tabPanelProps, Tabs, type TabItem } from "../components/Tabs";
 import { closeSidePanel, openSideGroup, sessionSubsFor, useShownSide } from "./sideGroups";
-import { slotRef, useSessionSideMeta, type SideSlot } from "./sideSlots";
+import { slotRef, useCodeBranch, useSessionSideMeta, type SideSlot } from "./sideSlots";
 
 const TerminalPanel = lazy(() => import("./TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
 const BrowserPanel = lazy(() => import("./BrowserPanel").then((m) => ({ default: m.BrowserPanel })));
@@ -67,6 +67,7 @@ export function SidePanel({
 }) {
   const prefs = usePrefs();
   const sessionMeta = useSessionSideMeta();
+  const codeBranch = useCodeBranch();
   // The same resolved sub-tabs the session view portals into: a Session sub-tab the shown session lacks shows as
   // Overview without touching the remembered one.
   const view = useShownSide();
@@ -120,6 +121,13 @@ export function SidePanel({
               showOpenInSessions={showOpenInSessions}
               onOpenInSessions={onOpenInSessions}
             />
+          ) : group === "code" && codeBranch ? (
+            <span className="side-group-meta">
+              <Icon name="branch" size={12} />
+              <span className="truncate" title={`Branch ${codeBranch}`}>
+                {codeBranch}
+              </span>
+            </span>
           ) : null}
         </div>
         <span className="grow" />

@@ -88,6 +88,7 @@ beforeEach(async () => {
   await act(() => root.render(null));
   prefs.setPrefs({ sidePanel: null, sidePanelSub: { session: "overview", code: "changes", github: "pulls" }, sessionSidebar: false });
   sideSlots.setChangedFiles(0);
+  sideSlots.setCodeBranch(null);
 });
 
 const click = (el: Element) => act(async () => void (el as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true })));
@@ -182,6 +183,18 @@ test("a group's count is part of its button's accessible name; the badge itself 
   await act(() => sideSlots.setChangedFiles(5));
   expect(groupBtn("Code").getAttribute("aria-label")).toBe("Code, 5 changed files");
   expect(groupBtn("Terminal").getAttribute("aria-label")).toBe("Terminal");
+});
+
+test("the Code header names the branch the footer's git read found", async () => {
+  await mount();
+  await setGroup("code", { code: "changes" });
+  const head = () => document.querySelector(".side-panel .side-group-head")!;
+  expect(head().textContent).toBe("Code");
+  // SessionView publishes gitHeadName(checkout.git) here; there is no git in this test, so publish it directly.
+  await act(() => sideSlots.setCodeBranch("fix/parser"));
+  expect(head().querySelector(".side-group-meta")?.textContent).toBe("fix/parser");
+  await act(() => sideSlots.setCodeBranch(null));
+  expect(head().querySelector(".side-group-meta")).toBeNull();
 });
 
 const TASKS = ["_keryx/tasks/list", "_keryx/tasks/output"];
