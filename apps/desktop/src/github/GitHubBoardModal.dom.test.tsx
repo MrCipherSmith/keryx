@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import type { IssueSummary, IssueViewer } from "../../../../src/integrations/issues-contract";
@@ -150,9 +151,13 @@ function button(label: string, scope: ParentNode = document) {
   return found;
 }
 const click = (element: HTMLElement) => act(async () => { element.click(); });
+/**
+ * Clicks Expand as a mouse does in WebKit: the click does not move focus (happy-dom's `click()` does not either), so
+ * focus is still on the control used before, here another button of the head.
+ */
 async function expand() {
   await waitFor("the account", () => !!expandButton());
-  expandButton().focus();
+  document.querySelector<HTMLButtonElement>(".probe-head .github-panel-account")!.focus();
   await click(expandButton());
   await waitFor("the board modal", () => !!modal());
 }
@@ -185,6 +190,33 @@ describe("AC6: Expand opens the board modal of the shown sub-tab", () => {
     await keydown(document.body, { key: "Escape" });
     expect(modal()).toBeNull();
     expect(document.activeElement).toBe(expandButton());
+  });
+
+  test("the board's own title is hidden in the modal but drawn while it has focus (the Issues board's fallback focus target)", async () => {
+    const style = document.createElement("style");
+    style.textContent = readFileSync(new URL("./GitHubPanel.css", import.meta.url), "utf8");
+    document.head.append(style);
+    try {
+      prefs.setPrefs({ sidePanelSub: { ...prefs.getPrefs().sidePanelSub, github: "issues" } });
+      const issues = projectIssues();
+      await mount(kind => kind === "issues"
+        ? <IssuesBoard cwd="/p" login="ann" request={issues.request} onSettings={() => {}} onWork={async () => {}} /> : pullsBoard());
+      await expand();
+      const title = () => modal()?.querySelector<HTMLElement>('.flows-toolbar h1[tabindex="-1"]') ?? null;
+      await waitFor("the board's title", () => !!title());
+      expect(getComputedStyle(title()!).position).toBe("absolute");
+      await act(async () => { title()!.focus(); });
+      expect(document.activeElement).toBe(title());
+      // happy-dom's computed style does not apply `:focus` rules, so read the rules that match the focused title, in order:
+      // the last one that places it must draw it.
+      const placed = Array.from(style.sheet!.cssRules)
+        .filter((rule): rule is CSSStyleRule => "selectorText" in rule && title()!.matches((rule as CSSStyleRule).selectorText))
+        .map(rule => ({ position: rule.style.getPropertyValue("position"), clip: rule.style.getPropertyValue("clip") }))
+        .filter(rule => rule.position !== "");
+      expect(placed.at(-1)).toEqual({ position: "static", clip: "auto" });
+    } finally {
+      style.remove();
+    }
   });
 });
 

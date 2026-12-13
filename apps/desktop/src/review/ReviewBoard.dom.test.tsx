@@ -18,6 +18,7 @@ let act: (fn: () => void | Promise<void>) => Promise<void>;
 let createElement: typeof import("react").createElement;
 let ReviewBoard: typeof import("./ReviewBoard").ReviewBoard;
 let badgesEqual: typeof import("./ReviewBoard").badgesEqual;
+let Dialog: typeof import("../components/ui").Dialog;
 let renderKey = 0;
 
 beforeAll(async () => {
@@ -27,6 +28,7 @@ beforeAll(async () => {
   createElement = React.createElement;
   // Imported after registerDom: DOMPurify reads the DOM globals at load time.
   ({ ReviewBoard, badgesEqual } = await import("./ReviewBoard"));
+  ({ Dialog } = await import("../components/ui"));
   host = document.createElement("div");
   document.body.append(host);
   root = (await import("react-dom/client")).createRoot(host);
@@ -217,6 +219,32 @@ test("a changed GitHub account closes a filter dialog and removes the previous a
   expect(document.body.textContent).not.toContain("Filter pull requests");
   expect(document.body.textContent).not.toContain(pr.title);
   expect(document.body.textContent).toContain("Signed in as new-account");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Search pull requests");
+});
+
+test("inside a full-window dialog (the board modal) a changed GitHub account still returns focus to search from a filter dialog", async () => {
+  let finish!: (value: ReviewBoardSnapshot) => void;
+  let calls = 0;
+  const load: typeof fetchReviewBoard = async () => {
+    if (++calls === 1) return snapshot([pr]);
+    return new Promise((resolve) => { finish = resolve; });
+  };
+  // The board modal's own layer does not count: only a dialog opened over the board turns the focus return off.
+  await act(async () => {
+    root.render(createElement(Dialog, { key: ++renderKey, size: "full", title: "Pull requests", onClose: () => {},
+      children: createElement(ReviewBoard, { cwd: "/project", flows: [], onOpenFlow: () => {}, load, listRepositories: async () => [],
+        watcherCommand: watcherDisabled }) }));
+  });
+  await click(button("Refresh pull requests"));
+  // Opened from the keyboard: the filter dialog's trap hands focus back to Filters when it closes, so only the board's
+  // own focus return can bring it to search.
+  await act(async () => { button("Filters").focus(); });
+  await click(button("Filters"));
+  expect(document.body.textContent).toContain("Filter pull requests");
+  expect(document.activeElement?.closest('[role="dialog"]')?.textContent).toContain("Filter pull requests");
+  await act(async () => { finish({ ...snapshot([]), viewer: "new-account" }); });
+  expect(document.body.textContent).not.toContain("Filter pull requests");
+  expect(document.body.querySelectorAll('[role="dialog"]')).toHaveLength(1);
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Search pull requests");
 });
 

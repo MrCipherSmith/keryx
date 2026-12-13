@@ -17,7 +17,8 @@
 .github-panel-filters { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
 .github-panel-notice { margin: 0; }
 .github-panel-loading { padding: var(--sp-3) 0; }
-.github-panel-where { color: var(--fg-subtle); }
+.github-panel-where { color: var(--fg-muted); } /* information, not a hint: --fg-subtle is under 4.5:1 here */
+.github-panel-repo { flex: 0 1 auto; }
 .github-load-more { align-self: center; }
 
 .github-pinned { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-sunken); padding-top: var(--sp-1); }
@@ -39,6 +40,7 @@
 .github-row-main { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; font-size: var(--fs-sm); }
 .github-row-id { flex: none; color: var(--fg-muted); }
 .github-row-title { min-width: 0; }
+.github-row-badge { flex: none; }
 .github-row-state { flex: none; display: inline-flex; color: var(--ok); }
 .github-row-state[data-state="draft"], .github-row-state[data-state="closed"] { color: var(--fg-muted); }
 .github-row-state[data-state="merged"] { color: var(--accent-text); }
@@ -54,4 +56,8 @@
 .overlay.github-board-modal > .dialog > .dialog-body > * { flex: 1; min-height: 0; }
 .overlay.github-board-modal .flows-toolbar h1 {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; /* the .sr-only pattern */
+}
+/* The Issues board moves focus to its h1 when the control that opened a detail is gone: drawn while it has focus. */
+.overlay.github-board-modal .flows-toolbar h1:focus {
+  position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: normal;
 }

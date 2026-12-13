@@ -23,7 +23,7 @@ import type { ReviewBoardSnapshot, ReviewCard } from "../review/types";
 import { useLayerIssueCollection } from "./issues";
 import { unreadIds } from "./pulls";
 import { issueSectionList, pullSectionList, subjectCard, subjectRow, toggleSection, type ListSection } from "./sections";
-import { useGitHubWorkspace, type GitHubItemRef, type GitHubListContext } from "./workspace";
+import { useGitHubWorkspace, type GitHubItemRef, type GitHubListContext, type GitHubWorkspace } from "./workspace";
 import "./GitHubPanel.css";
 
 export interface GitHubPanelHeadProps {
@@ -42,8 +42,12 @@ export function GitHubPanelHead({ onChooseAccount }: GitHubPanelHeadProps) {
   const account = login ? `@${login}` : "GitHub account";
   const thisComputer = github.source === "this-computer";
   const label = `GitHub · ${account}${thisComputer ? " on this computer" : ""}`;
+  // The group's scope (§3.3, §7.9): the repository the lists read, known from the snapshot, or before it from the
+  // repository read through this computer.
+  const repository = github.pulls.snapshot?.repo ?? github.account.localGitHub?.repository ?? null;
   return (
     <>
+      {repository ? <span className="github-panel-repo truncate" title={`Repository: ${repository}`}>{repository}</span> : null}
       <Button type="button" variant="ghost" size="sm" className="github-panel-account" title={`${label} · Open Project Settings`}
         onClick={onChooseAccount}>
         <Icon name="user" size={12} />
@@ -51,12 +55,31 @@ export function GitHubPanelHead({ onChooseAccount }: GitHubPanelHeadProps) {
         {thisComputer ? <span className="github-panel-where">this computer</span> : null}
       </Button>
       <Button type="button" variant="ghost" size="sm" aria-haspopup="dialog"
-        title={sub === "pulls" ? "Open the full pull request board" : "Open the full issue board"} onClick={() => github.openBoard(sub)}>
+        title={sub === "pulls" ? "Open the full pull request board" : "Open the full issue board"}
+        onClick={event => {
+          // WebKit does not focus a button on a mouse click; the board modal's focus trap returns focus to the control
+          // that had it at open, so Expand takes it first, as `Tabs` does.
+          event.currentTarget.focus();
+          github.openBoard(sub);
+        }}>
         <Icon name="board" size={13} />
         Expand
       </Button>
     </>
   );
+}
+
+/**
+ * The account read's failure while GitHub is connected (§7.2 :228), for the reads the group depends on: the project's
+ * account and D7's `gh` read for a local project; the host's account list for one read with the host's account; this
+ * computer's accounts and the repository discovery for one read through this computer (Reviews reports the host's).
+ */
+function accountReadError({ source, account }: GitHubWorkspace): string {
+  switch (source) {
+    case "project": return account.error || account.ghError;
+    case "ssh-host": return account.ssh?.error || account.error;
+    case "this-computer": return account.error || account.browsing?.accountError || account.browsing?.repositoryError || "";
+  }
 }
 
 export interface GitHubPanelContentProps {
@@ -83,7 +106,7 @@ export function GitHubPanelContent(props: GitHubPanelContentProps) {
   const github = useGitHubWorkspace();
   const sub = useShownSide().github;
   // §7.2: a re-read that fails while GitHub is connected keeps the group; it says why and offers another account.
-  const accountError = github.account.error || github.account.ghError;
+  const accountError = accountReadError(github);
   return (
     <div className="github-panel">
       {accountError ? (
@@ -100,11 +123,15 @@ export function GitHubPanelContent(props: GitHubPanelContentProps) {
 
 const NO_NUMBERS: ReadonlySet<number> = new Set();
 
-/** The PRs subscribed to for the watcher's target: one status read per target; none while there is no target. */
-function useSubscriptions(cwd: string, target: ReviewWatcherKey | null, command: typeof reviewRules): ReadonlySet<number> {
+/**
+ * The PRs subscribed to for the watcher's target: one status read per target, and one more each time the Pull requests
+ * board modal closes, where a follow or a subscription may have changed them (the board keeps its own copy). None while
+ * there is no target; while that modal is open the last read stays.
+ */
+function useSubscriptions(cwd: string, target: ReviewWatcherKey | null, command: typeof reviewRules, pullsBoardOpen: boolean): ReadonlySet<number> {
   const [read, setRead] = useState<{ target: ReviewWatcherKey; numbers: ReadonlySet<number> } | null>(null);
   useEffect(() => {
-    if (!target) return;
+    if (!target || pullsBoardOpen) return;
     let live = true;
     void command(cwd, target, { kind: "status" }).then(result => {
       if (live) setRead({ target, numbers: new Set(result.subscriptions?.map(subscription => subscription.number)) });
@@ -113,18 +140,19 @@ function useSubscriptions(cwd: string, target: ReviewWatcherKey | null, command:
       if (live) setRead(null);
     });
     return () => { live = false; };
-  }, [cwd, target, command]);
+  }, [cwd, target, command, pullsBoardOpen]);
   return read && read.target === target ? read.numbers : NO_NUMBERS;
 }
 
-function PullRequestList({ cwd, sessionSubject, flows, sessions, rulesCommand = reviewRules }: GitHubPanelContentProps) {
+function PullRequestList({ cwd, sessionSubject, flows, sessions, boardOpen, rulesCommand = reviewRules }: GitHubPanelContentProps) {
   const github = useGitHubWorkspace();
   const { snapshot, loading, error, refresh } = github.pulls;
   const { receiptVersion, target } = github.pulls.board;
   const [query, setQuery] = useState("");
   const [quick, setQuick] = useState<Partial<Record<QuickFilter, true>>>({});
   const collapsed = usePrefs().githubCollapsedSections;
-  const subscriptions = useSubscriptions(cwd, target, rulesCommand);
+  // The Pull requests board writes subscriptions (follow, Subscribe); its modal's closing reads them again.
+  const subscriptions = useSubscriptions(cwd, target, rulesCommand, boardOpen === "pulls");
   const index = useMemo(() => prWorkIndex(flows, sessions), [flows, sessions]);
   // Judged again when a read receipt of the shown repository changes ("Mark N as read" in the item modal).
   const unread = useMemo(() => {
@@ -249,6 +277,8 @@ function PullRequestRow({ card, snapshot, index, unread, watched, onOpen }: {
           <span className="github-row-state" data-state={state}><Icon name="pr" size={13} /></span>
           <span className="github-row-id">#{card.number}</span>
           <span className="github-row-title truncate">{card.title}</span>
+          {/* The glyph is the same for every state: a state other than open is also a word (DESIGN.md rule 7). */}
+          {state !== "open" ? <Badge className="github-row-badge" data-mark="state">{stateWord}</Badge> : null}
         </span>
         <span className="github-row-meta" id={detailsId}>
           <span>{card.author}</span>
@@ -268,6 +298,7 @@ function PullRequestRow({ card, snapshot, index, unread, watched, onOpen }: {
 }
 
 function IssueList({ cwd, issueLogin, issueRequest, boardOpen, sessionSubject, onChooseAccount }: GitHubPanelContentProps) {
+  const localGitHub = useGitHubWorkspace().account.localGitHub ?? null;
   if (!issueLogin) {
     return (
       <EmptyState icon="user" title="No GitHub account for issues" actions={<Button onClick={onChooseAccount}>Choose an account</Button>}>
@@ -278,7 +309,9 @@ function IssueList({ cwd, issueLogin, issueRequest, boardOpen, sessionSubject, o
   // The Issues board holds the layer's one collection while its modal is open. This list mounts again when the modal
   // closes, which is a new show: it reads again from page one (§7.3).
   if (boardOpen === "issues") return null;
-  return <IssueAccount key={JSON.stringify([cwd, issueLogin])} cwd={cwd} login={issueLogin} request={issueRequest}
+  // Keyed like the layer's issue store (its account key holds the repository read through this computer): a change the
+  // store drops its collection for mounts the list again, and the new mount shows the new collection.
+  return <IssueAccount key={JSON.stringify([cwd, issueLogin, localGitHub])} cwd={cwd} login={issueLogin} request={issueRequest}
     sessionSubject={sessionSubject} onChooseAccount={onChooseAccount} />;
 }
 

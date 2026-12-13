@@ -109,8 +109,10 @@ describe("the pinned This session row (D12)", () => {
   });
 
   test("an issue subject finds its row by repository without case and number", () => {
-    const rows = [issue(1), issue(2), issue(2, [], "other")];
-    expect(subjectRow(rows, { kind: "issue", repo: "ORG/sample", number: 2, url: "" })).toBe(rows[1]!);
+    // The other repository's #2 comes first: only the repository comparison skips it.
+    const rows = [issue(2, [], "other"), issue(1), issue(2)];
+    expect(subjectRow(rows, { kind: "issue", repo: "ORG/sample", number: 2, url: "" })).toBe(rows[2]!);
+    expect(subjectRow(rows, { kind: "issue", repo: "org/OTHER", number: 2, url: "" })).toBe(rows[0]!);
     expect(subjectRow(rows, { kind: "pr", repo: "org/sample", number: 2, url: "" })).toBeNull();
     expect(subjectRow(rows, undefined)).toBeNull();
   });

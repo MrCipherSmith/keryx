@@ -184,3 +184,44 @@ test("Refresh details retries review history after a failed first read without c
   expect(button("Start review").disabled).toBe(false);
   expect(document.querySelector('aside[aria-label="Pull request #8"]')).not.toBeNull();
 });
+
+/** Presses Escape on `target`; true when a handler took it (called preventDefault). */
+async function escape(target: EventTarget): Promise<boolean> {
+  const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  await act(async () => { target.dispatchEvent(event); });
+  return event.defaultPrevented;
+}
+
+test("Esc in a form dialog opened from the detail closes that dialog and keeps the detail", async () => {
+  const closed: string[] = [];
+  await act(async () => root.render(createElement(ReviewDetail, {
+    cwd: "/project", repo: "org/repo", repositoryId: "repo-node", viewer: "me", card: card(9), reviewModels: [],
+    load: async () => detail(9), runCommand: async () => ({ version: 1 as const, runs: [] }),
+    onClose: () => { closed.push("detail"); },
+  })));
+  await act(async () => button("Start review").click());
+  const launch = () => Array.from(document.querySelectorAll('[role="dialog"]')).find(dialog => dialog.textContent?.includes("Run review")) ?? null;
+  expect(launch()).not.toBeNull();
+  expect(await escape(launch()!)).toBe(true);
+  expect(launch()).toBeNull();
+  expect(closed).toEqual([]);
+  expect(document.querySelector('aside[aria-label="Pull request #9"]')).not.toBeNull();
+});
+
+test("inside a dialog that holds the detail (the board modal), Esc closes the detail and leaves the dialog open", async () => {
+  const { Dialog } = await import("../components/ui");
+  const closed: string[] = [];
+  await act(async () => root.render(createElement(Dialog, {
+    size: "full", title: "Pull requests", onClose: () => { closed.push("modal"); },
+    children: createElement(ReviewDetail, {
+      cwd: "/project", repo: "org/repo", repositoryId: "repo-node", viewer: "me", card: card(10),
+      load: async () => detail(10), runCommand: async () => ({ version: 1 as const, runs: [] }),
+      onClose: () => { closed.push("detail"); },
+    }),
+  })));
+  const close = document.querySelector<HTMLButtonElement>('aside[aria-label="Pull request #10"] [aria-label="Close details"]')!;
+  await act(async () => { close.focus(); });
+  expect(await escape(close)).toBe(true);
+  expect(closed).toEqual(["detail"]);
+  await act(async () => root.render(null));
+});

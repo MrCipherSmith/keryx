@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import type { Root } from "react-dom/client";
 import type { IssueSummary, IssueViewer } from "../../../../src/integrations/issues-contract";
-import type { SessionSubject } from "../acp/types";
-import type { ProjectGitHubAccount } from "../platform/githubAccounts";
+import type { SessionInfo, SessionSubject } from "../acp/types";
+import type { FlowCard } from "../platform/commands";
+import type { GitHubAccount, ProjectGitHubAccount } from "../platform/githubAccounts";
 import type { IssuesAction, requestIssues } from "../platform/issues";
 import type { reviewRules } from "../platform/reviewRules";
 import type { ReviewWatcherSnapshot } from "../platform/reviewWatcher";
@@ -70,11 +72,23 @@ const watcherOff: ReviewWatcherSnapshot = { version: 1, state: "disabled", insta
 const noDetail = (number: number, viewer: string): ReviewDetailSnapshot => ({ version: 1, repositoryId: "repo1", viewer, number,
   headSha: "b", fetchedAt: "2026-11-10T01:00:00Z", threads: [], reviews: [], comments: [], checks: [], warnings: [] });
 
-/** A project bound to ann, its pull requests and its watcher, as the layer's platform calls see them. */
+/**
+ * A project bound to ann, its pull requests and its watcher, as the layer's platform calls see them. Mounted with a host
+ * (an SSH project), the host lists `remote` and this computer lists `mac`, with one repository to read through it.
+ */
 function backend(cards: ReviewCard[]) {
   const state = {
     project: { eligible: true, configured: true, login: "ann" } as ProjectGitHubAccount,
     projectFailure: "",
+    /** `gh`'s accounts for the D7 read of a local project with no binding decision. */
+    ghAccounts: [{ login: "ann", active: true }] as GitHubAccount[],
+    ghFailure: "",
+    hostAccounts: [{ login: "remote", active: true }] as GitHubAccount[],
+    hostFailure: "",
+    desktopAccounts: [{ login: "mac", active: true }] as GitHubAccount[],
+    desktopFailure: "",
+    repositories: ["org/repo"],
+    discoveryFailure: "",
     cards,
     boardFailure: "",
     detail: noDetail,
@@ -86,10 +100,22 @@ function backend(cards: ReviewCard[]) {
       if (state.projectFailure) throw new Error(state.projectFailure);
       return { ...state.project };
     },
-    listGitHubAccounts: async () => ({ accounts: [] }),
-    readGitHubAccounts: async () => ({ accounts: [] }),
-    listSshGitHubAccounts: async () => ({ accounts: [] }),
-    discoverSshGitHubRepositories: async () => [],
+    listGitHubAccounts: async () => {
+      if (state.desktopFailure) throw new Error(state.desktopFailure);
+      return { accounts: state.desktopAccounts };
+    },
+    readGitHubAccounts: async () => {
+      if (state.ghFailure) throw new Error(state.ghFailure);
+      return { accounts: state.ghAccounts };
+    },
+    listSshGitHubAccounts: async () => {
+      if (state.hostFailure) throw new Error(state.hostFailure);
+      return { accounts: state.hostAccounts };
+    },
+    discoverSshGitHubRepositories: async () => {
+      if (state.discoveryFailure) throw new Error(state.discoveryFailure);
+      return state.repositories;
+    },
     fetchReviewBoard: async (_cwd, prState, _repo, _signal, viewer): Promise<ReviewBoardSnapshot> => {
       boardReads.push(prState);
       if (state.boardFailure) throw new Error(state.boardFailure);
@@ -114,13 +140,14 @@ const issue = (number: number, assignees: string[] = [], labels: string[] = []):
 /** Issues for any account: pages of `pages`, in order; failures and calls are recorded. */
 function issueBackend(pages: IssueSummary[][]) {
   const calls: Array<{ action: IssuesAction; cursor?: unknown }> = [];
-  const state = { viewerFailure: "", listFailure: "" };
+  /** `viewerLogin`: the login the viewer read answers with when it is not the one asked for (another account signed in). */
+  const state = { viewerFailure: "", listFailure: "", viewerLogin: "" };
   const request: typeof requestIssues = async <T,>(_cwd: string, login: string, action: IssuesAction, args: object) => {
     const cursor = "cursor" in args ? args.cursor : undefined;
     calls.push({ action, cursor });
     if (action === "viewer") {
       if (state.viewerFailure) throw new Error(state.viewerFailure);
-      return { viewer: viewerOf(login) } as T;
+      return { viewer: viewerOf(state.viewerLogin || login) } as T;
     }
     if (action !== "list") throw new Error("Unexpected " + action);
     if (state.listFailure) throw new Error(state.listFailure);
@@ -142,8 +169,10 @@ interface MountOptions extends Partial<GitHubPanelContentProps> {
   modal?: boolean;
   rail?: boolean;
   chosen?: string[];
+  /** An SSH project on this host; it reads through this computer unless `readWithHostAccount` stored the host as source. */
+  host?: string;
 }
-async function mount(deps: GitHubWorkspaceDeps, { modal = false, rail = false, chosen = [], ...props }: MountOptions = {}) {
+async function mount(deps: GitHubWorkspaceDeps, { modal = false, rail = false, chosen = [], host, ...props }: MountOptions = {}) {
   const content: GitHubPanelContentProps = {
     cwd: "/p", issueLogin: "ann", issueRequest: issueBackend([]).request, flows: [], sessions: [], boardOpen: null,
     onChooseAccount: () => { chosen.push("choose"); }, rulesCommand: noRules, ...props,
@@ -151,7 +180,7 @@ async function mount(deps: GitHubWorkspaceDeps, { modal = false, rail = false, c
   await act(async () => {
     root.render(
       <ToastProvider>
-        <Provider key={providerKey} identity="/p" cwd="/p" deps={deps}>
+        <Provider key={providerKey} identity="/p" cwd="/p" host={host} deps={deps}>
           <Probe />
           <div className="probe-head"><GitHubPanelHead onChooseAccount={content.onChooseAccount} /></div>
           <GitHubPanelContent {...content} />
@@ -221,8 +250,16 @@ describe("AC5: Pull requests sections", () => {
     expect(inSection("pulls:others")).toEqual([rowName(other), rowName(replied)]);
     const repliedRow = panel().querySelector(`.github-row[aria-label="${rowName(replied)}"]`)!;
     expect(repliedRow.querySelector('[data-mark="unread"]')?.textContent).toBe("1 unread reply");
-    // The unread reply lights the indicator, as before; it does not make the PR wait on the viewer.
+  });
+
+  test("an unread reply alone lights the indicator, and its PR stays in Others", async () => {
+    // Nothing else here needs the viewer: no review requested from ann, no own PR with changes requested.
+    const github = backend([other, replied]);
+    await mount(github.deps);
+    await waitFor("the indicator", () => sectionNames().length > 0 && layer().pullsIndicator !== null);
     expect(layer().pullsIndicator).toBe("attention");
+    expect(sectionNames()).toEqual(["Others"]);
+    expect(sectionHead("pulls:others").textContent).toContain("2");
   });
 
   test("folding persists in githubCollapsedSections under the GITHUB_SECTIONS ids", async () => {
@@ -294,6 +331,164 @@ describe("AC5: Pull requests sections", () => {
     await click(Array.from(document.querySelectorAll("button")).find(b => b.textContent?.includes("@ann"))!);
     expect(calls).toEqual(["pulls", "issues", "account"]);
   });
+
+  test("the head names the repository the lists read: the snapshot's, else the one read through this computer", async () => {
+    const repoShown = () => document.querySelector(".probe-head .github-panel-repo");
+    await mount(backend([yours]).deps);
+    await waitFor("the snapshot's repository", () => repoShown()?.textContent === "org/repo");
+    expect(repoShown()?.getAttribute("title")).toContain("org/repo");
+    // The account button keeps its own text: the repository sits beside it.
+    expect(document.querySelector(".probe-head .github-panel-account")?.textContent).toBe("@ann");
+
+    // Through this computer with no snapshot (the PR read failed): the repository it reads.
+    const ssh = sshBackend([]);
+    ssh.state.boardFailure = "unavailable: GitHub timed out";
+    ssh.state.repositories = ["org/other"];
+    providerKey++;
+    await mount(ssh.deps, { host: "qa-host" });
+    await waitFor("this computer's repository", () => layer().pulls.error !== null && repoShown()?.textContent === "org/other");
+    expect(layer().pulls.snapshot).toBeNull();
+  });
+
+  test("a draft row shows its state as a visible word, not by colour alone; an open row shows none", async () => {
+    prefs.setPrefs({ githubCollapsedSections: [] });
+    const draft = pr(106, { author: "ann", draft: true });
+    const merged = pr(107, { state: "merged" });
+    // The default scope reads open PRs and drafts; a merged one reaches the panel as the shown session's pinned subject.
+    await mount(backend([yours, draft, merged]).deps, { sessionSubject: { kind: "pr", repo: "org/repo", number: 107, url: merged.url } });
+    await waitFor("the rows", () => inSection("pulls:yours").length === 2);
+    const stateWord = (scope: string, number: number) =>
+      panel().querySelector(`${scope} .github-row[aria-label^="#${number},"] [data-mark="state"]`)?.textContent ?? null;
+    expect(stateWord(".github-section", 103)).toBeNull();
+    expect(stateWord(".github-section", 106)).toBe("Draft");
+    expect(stateWord(".github-pinned", 107)).toBe("Merged");
+  });
+});
+
+describe("AC5: the rows' Keryx marks", () => {
+  const rules = (subscribed: () => number[], reads: string[]): typeof reviewRules => async (_cwd, _target, action) => {
+    reads.push(action.kind);
+    return { version: 1, rules: [], choice: { mode: "project" }, activity: [],
+      subscriptions: subscribed().map(number => ({ number, topics: [] })) };
+  };
+  const mark = (number: number, kind: string) =>
+    panel().querySelector(`.github-row[aria-label^="#${number},"] [data-mark="${kind}"]`)?.textContent ?? null;
+
+  test("watching, review, Flow and session marks come from the subscriptions, the local review, the project's Flows and its sessions", async () => {
+    prefs.setPrefs({ githubCollapsedSections: [] });
+    const watched = pr(103, { author: "ann" });
+    const reviewed = pr(104, { author: "ann", localReview: { active: true, ready: false } });
+    const worked = pr(105, { author: "ann" });
+    const flow: FlowCard = { id: "042", idValid: true, dir: "042-fix", commandRef: "042-fix", title: "Fix the parser", status: "implementing",
+      previousStatus: null, blocked: false, owner: null, prUrl: worked.url, baseBranch: null, tasksDone: 0, tasksTotal: 1, acTotal: 0,
+      acConfirmed: 0, updatedAt: "2026-11-10T01:00:00Z", completionExceptions: false, error: null };
+    const session = (sessionId: string): SessionInfo => ({ sessionId, cwd: "/p", updatedAt: "2026-11-10T01:00:00Z",
+      _meta: { keryx: { subject: { kind: "pr", repo: "ORG/repo", number: worked.number, url: worked.url } } } });
+    const reads: string[] = [];
+    await mount(backend([watched, reviewed, worked]).deps,
+      { rulesCommand: rules(() => [103], reads), flows: [flow], sessions: [session("s1"), session("s2")] });
+    await waitFor("the Watching mark", () => mark(103, "watching") !== null);
+    expect(mark(103, "watching")).toBe("Watching");
+    expect(mark(104, "watching")).toBeNull();
+    expect(mark(104, "review")).toBe("Review running");
+    expect(mark(105, "flow")).toBe("Flow 042");
+    expect(mark(105, "session")).toBe("2 sessions");
+    expect([mark(103, "review"), mark(103, "flow"), mark(103, "session")]).toEqual([null, null, null]);
+    expect(reads).toEqual(["status"]);
+  });
+
+  test("the Watching marks are read again when the board modal closes, where a follow or a subscription may have changed them", async () => {
+    prefs.setPrefs({ githubCollapsedSections: [] });
+    let subscribed: number[] = [];
+    const reads: string[] = [];
+    // One function for every render: only the board modal's closing may read again.
+    const rulesCommand = rules(() => subscribed, reads);
+    const github = backend([pr(103, { author: "ann" })]);
+    await mount(github.deps, { rulesCommand });
+    await waitFor("the first status read", () => reads.length === 1 && inSection("pulls:yours").length === 1);
+    await settle();
+    expect(mark(103, "watching")).toBeNull();
+
+    await mount(github.deps, { rulesCommand, boardOpen: "pulls" });
+    // Followed in the board modal.
+    subscribed = [103];
+    await mount(github.deps, { rulesCommand, boardOpen: null });
+    await waitFor("the Watching mark", () => mark(103, "watching") === "Watching");
+    expect(reads).toEqual(["status", "status"]);
+  });
+});
+
+describe("AC5: the Issues list's account checks", () => {
+  test("a viewer read refused with access: offers Choose an account; one that fails otherwise offers only Retry", async () => {
+    prefs.setPrefs({ sidePanelSub: { ...prefs.getPrefs().sidePanelSub, github: "issues" } });
+    const issues = issueBackend([[issue(1, ["ann"])]]);
+    issues.state.viewerFailure = "access: The grant was revoked";
+    const chosen: string[] = [];
+    await mount(backend([]).deps, { issueRequest: issues.request, chosen });
+    await waitFor("the notice", () => !!panel().querySelector('[role="alert"]'));
+    expect(panel().querySelector('[role="alert"]')!.textContent).toContain("The grant was revoked");
+    expect(buttons("Retry")).toHaveLength(1);
+    await click(button("Choose an account"));
+    expect(chosen).toEqual(["choose"]);
+
+    providerKey++;
+    const unavailable = issueBackend([[issue(1, ["ann"])]]);
+    unavailable.state.viewerFailure = "unavailable: GitHub did not answer";
+    await mount(backend([]).deps, { issueRequest: unavailable.request });
+    await waitFor("the notice", () => panel().querySelector('[role="alert"]')?.textContent?.includes("GitHub did not answer") === true);
+    expect(buttons("Retry")).toHaveLength(1);
+    expect(buttons("Choose an account")).toEqual([]);
+  });
+
+  test("a viewer read that answers another login reads no issues and says the account changed", async () => {
+    prefs.setPrefs({ sidePanelSub: { ...prefs.getPrefs().sidePanelSub, github: "issues" } });
+    const issues = issueBackend([[issue(1, ["ann"])]]);
+    issues.state.viewerLogin = "bob";
+    await mount(backend([]).deps, { issueRequest: issues.request });
+    await waitFor("the notice", () => !!panel().querySelector('[role="alert"]'));
+    expect(panel().querySelector('[role="alert"]')!.textContent).toContain("GitHub account changed");
+    expect(buttons("Choose an account")).toHaveLength(1);
+    await settle();
+    expect(issues.calls.map(call => call.action)).toEqual(["viewer"]);
+  });
+
+  test("through this computer, a change of the repository read reads the Issues list again instead of waiting for good", async () => {
+    prefs.setPrefs({ sidePanelSub: { ...prefs.getPrefs().sidePanelSub, github: "issues" }, githubCollapsedSections: [] });
+    const issues = issueBackend([[issue(1, ["mac"])]]);
+    const github = sshBackend([]);
+    github.state.repositories = ["org/repo", "org/other"];
+    await mount(github.deps, { host: "qa-host", issueLogin: "mac", issueRequest: issues.request });
+    await waitFor("the issues", () => inSection("issues:assigned").length === 1);
+    expect(layer().account.localGitHub).toEqual({ login: "mac", repository: "org/repo" });
+    const lists = () => issues.calls.filter(call => call.action === "list").length;
+    const before = lists();
+
+    // Project Settings saves another repository for the same login on this computer.
+    await act(async () => { layer().account.browsing!.save({ source: "local", repository: "org/other" }); });
+    await waitFor("the other repository's issues", () => layer().account.localGitHub?.repository === "org/other"
+      && lists() === before + 1 && inSection("issues:assigned").length === 1);
+    expect(text()).not.toContain("Loading issues");
+  });
+});
+
+test("AC8: a collapsed Issues section's rows are not in the stepping list", async () => {
+  prefs.setPrefs({ sidePanelSub: { ...prefs.getPrefs().sidePanelSub, github: "issues" } });
+  const issues = issueBackend([[issue(1, ["ann"]), issue(2), issue(3, ["ann"])]]);
+  await mount(backend([]).deps, { issueRequest: issues.request });
+  await waitFor("the issues", () => inSection("issues:assigned").length === 2);
+  expect(sectionHead("issues:others").getAttribute("aria-expanded")).toBe("false");
+  await click(panel().querySelector<HTMLButtonElement>('.github-row[aria-label="org/repo#3, Issue 3, Open"]')!);
+  expect(layer().opened?.list?.items.map(item => item.kind === "issue" ? item.ref.number : null)).toEqual([1, 3]);
+
+  await click(sectionHead("issues:others"));
+  await click(panel().querySelector<HTMLButtonElement>('.github-row[aria-label="org/repo#3, Issue 3, Open"]')!);
+  expect(layer().opened?.list?.items.map(item => item.kind === "issue" ? item.ref.number : null)).toEqual([1, 3, 2]);
+});
+
+test("GitHubPanel.css: 'this computer' in the head is drawn in --fg-muted, not the hint colour", () => {
+  const css = readFileSync(new URL("./GitHubPanel.css", import.meta.url), "utf8");
+  expect(css).toMatch(/\.github-panel-where\s*\{[^}]*color:\s*var\(--fg-muted\)/);
+  expect(css).not.toMatch(/\.github-panel-where\s*\{[^}]*--fg-subtle/);
 });
 
 describe("AC5: Issues list", () => {
@@ -484,5 +679,97 @@ describe("AC12: failures in the GitHub panel", () => {
     expect(inSection("pulls:yours")).toHaveLength(1);
     await click(button("Choose an account"));
     expect(chosen).toEqual(["choose"]);
+  });
+
+  test("D7: a failed gh re-read while connected keeps the group and the rows and shows gh's error with Choose an account", async () => {
+    const github = backend([pr(103, { author: "ann" })]);
+    github.state.project = { eligible: true, configured: false, login: null };
+    const chosen: string[] = [];
+    await mount(github.deps, { chosen });
+    await waitFor("the rows", () => inSection("pulls:yours").length === 1);
+    expect(panel().querySelector('[role="alert"]')).toBeNull();
+    github.state.ghFailure = "unavailable: gh did not answer";
+    await act(async () => { layer().account.reload(); });
+    await waitFor("the error", () => !!panel().querySelector('[role="alert"]'));
+    expect(layer()).toMatchObject({ connected: true, account: { error: "", ghError: "unavailable: gh did not answer" } });
+    expect(panel().querySelector('[role="alert"]')!.textContent).toContain("gh did not answer");
+    expect(inSection("pulls:yours")).toHaveLength(1);
+    await click(button("Choose an account"));
+    expect(chosen).toEqual(["choose"]);
+  });
+});
+
+/** The SSH project reads with the host's account (`ssh-host`) rather than through this computer. */
+const readWithHostAccount = () => localStorage.setItem("keryx.desktop.sshGitHub./p", JSON.stringify({ source: "remote" }));
+/** An SSH project's backend: the project is bound to the host's `remote` account. */
+function sshBackend(cards: ReviewCard[]) {
+  const github = backend(cards);
+  github.state.project = { eligible: true, configured: true, login: "remote" };
+  return github;
+}
+const focusWindow = () => act(async () => { window.dispatchEvent(new Event("focus")); });
+const railGitHub = () => document.querySelector('.side-group-rail button[aria-label^="GitHub"]');
+
+describe("AC12: SSH account re-read failures while connected keep the group (spec §7.2)", () => {
+  test("host account source: a failed host list re-read keeps the group, its rows and the open panel, and shows the error", async () => {
+    readWithHostAccount();
+    const github = sshBackend([pr(103, { author: "remote" })]);
+    const chosen: string[] = [];
+    await mount(github.deps, { host: "qa-host", rail: true, chosen });
+    await waitFor("the rows", () => inSection("pulls:yours").length === 1);
+    expect(layer().source).toBe("ssh-host");
+
+    github.state.hostFailure = "unavailable: qa-host did not answer";
+    await focusWindow();
+    await waitFor("the error", () => !!panel().querySelector('[role="alert"]'));
+    expect(panel().querySelector('[role="alert"]')!.textContent).toContain("qa-host did not answer");
+    expect(layer().connected).toBe(true);
+    expect(prefs.getPrefs().sidePanel).toBe("github");
+    expect(railGitHub()).not.toBeNull();
+    expect(inSection("pulls:yours")).toHaveLength(1);
+    await click(button("Choose an account"));
+    expect(chosen).toEqual(["choose"]);
+
+    github.state.hostFailure = "";
+    await focusWindow();
+    await waitFor("the next good read", () => !panel().querySelector('[role="alert"]'));
+    expect(prefs.getPrefs().sidePanel).toBe("github");
+  });
+
+  test("through this computer: a failed re-read of its accounts, then of the repositories, keeps the group and shows each error", async () => {
+    const github = sshBackend([pr(103, { author: "mac" })]);
+    await mount(github.deps, { host: "qa-host", rail: true });
+    await waitFor("the rows", () => inSection("pulls:yours").length === 1);
+    expect(layer().source).toBe("this-computer");
+
+    github.state.desktopFailure = "unavailable: gh on this computer did not answer";
+    await focusWindow();
+    await waitFor("the accounts error", () => panel().querySelector('[role="alert"]')?.textContent?.includes("gh on this computer did not answer") === true);
+    expect(layer().connected).toBe(true);
+    expect(prefs.getPrefs().sidePanel).toBe("github");
+    expect(railGitHub()).not.toBeNull();
+    expect(inSection("pulls:yours")).toHaveLength(1);
+    expect(buttons("Choose an account")).toHaveLength(1);
+
+    github.state.desktopFailure = "";
+    github.state.discoveryFailure = "unavailable: the repositories could not be read";
+    await focusWindow();
+    await waitFor("the repositories error", () => panel().querySelector('[role="alert"]')?.textContent?.includes("repositories could not be read") === true);
+    expect(layer().connected).toBe(true);
+    expect(prefs.getPrefs().sidePanel).toBe("github");
+    expect(inSection("pulls:yours")).toHaveLength(1);
+
+    github.state.discoveryFailure = "";
+    await focusWindow();
+    await waitFor("the next good read", () => !panel().querySelector('[role="alert"]'));
+  });
+
+  test("through this computer, the host account's errors are left to Reviews: the group reads without it", async () => {
+    const github = sshBackend([pr(103, { author: "mac" })]);
+    github.state.hostFailure = "unavailable: qa-host did not answer";
+    await mount(github.deps, { host: "qa-host" });
+    await waitFor("the rows", () => inSection("pulls:yours").length === 1);
+    expect(layer()).toMatchObject({ connected: true, reviewConnected: false, account: { ssh: { error: "unavailable: qa-host did not answer" } } });
+    expect(panel().querySelector('[role="alert"]')).toBeNull();
   });
 });

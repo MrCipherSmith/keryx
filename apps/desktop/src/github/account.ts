@@ -92,7 +92,15 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
     const needed = !host && account.eligible && !account.configured;
     const entered = needed && !ghNeeded.current;
     ghNeeded.current = needed;
-    if (needed && (read === "explicit" || entered || (!ghHeld.current && !ghReading.current))) readGhActive();
+    if (!needed) {
+      // D7 no longer applies (the project was bound, or has no repository): its last failure says nothing about the
+      // account now, and a read still in flight must not report one. Entering D7 again reads anew (`entered`).
+      ghRevision.current += 1;
+      ghReading.current = false;
+      setGhError("");
+      return;
+    }
+    if (read === "explicit" || entered || (!ghHeld.current && !ghReading.current)) readGhActive();
   }, [host, readGhActive]);
 
   const refreshGitHubAccount = useCallback(async (read: AccountRead) => {
@@ -113,13 +121,15 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
       if (revision !== accountRevision.current) return;
       setGitHubAccount(account);
       setGitHubAccountError("");
-      setSshAccountList(list);
+      // §7.2: a failed re-read keeps the last good host list and reports only the error, so a connected group stays
+      // (the window reads again on every focus). A host list that answers is taken as it is, unusable account included.
+      if (list) setSshAccountList(list);
       setSshAccountError(accountListError);
       considerGh(account, read);
     } catch (failure) {
+      // The binding and the host list read before stay, as they do for a local project; only the error is new.
       if (revision !== accountRevision.current) return;
       setGitHubAccountError(errMessage(failure));
-      if (host) setSshAccountList(null);
     }
   }, [cwd, host, identity, deps, considerGh]);
   const localGitHubRevision = useRef(0);
@@ -130,13 +140,14 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
       registration.current = null;
       throw failure;
     });
+    // A failed read keeps the last good accounts and repositories (§7.2: a re-read failure does not disconnect) and
+    // reports only the error; before any good read they stay null.
     void deps.listGitHubAccounts().then(result => {
       if (localGitHubRevision.current !== revision) return;
       setDesktopAccounts(result);
       setDesktopAccountError("");
     }, error => {
       if (localGitHubRevision.current !== revision) return;
-      setDesktopAccounts(null);
       setDesktopAccountError(errMessage(error));
     });
     void register.then(() => deps.discoverSshGitHubRepositories(identity)).then(result => {
@@ -145,7 +156,6 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
       setSshRepositoryError("");
     }, error => {
       if (localGitHubRevision.current !== revision) return;
-      setSshRepositories(null);
       setSshRepositoryError(errMessage(error));
     });
   }, [host, identity, deps]);
