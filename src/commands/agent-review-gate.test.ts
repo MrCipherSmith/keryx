@@ -333,7 +333,7 @@ test("a review round cut off at the output limit is said so and told the one sma
   const note = history.find((m) => m.provenance === "harness" && m.content.includes("cut off at the output limit"));
   expect(note?.content).toContain("keryx review consolidate --package .metaproject/reviews/pr-1-all");
   expect(note?.content).toContain("ONE small tool call");
-  expect(system.join("")).toContain("[round] The model's reply was cut off at the output limit");
+  expect(system.join("")).toContain("[output limit] The model's reply was cut off at the output-token limit");
 });
 
 test("an empty round in a managed review is recorded and named, and only twice in a row", async () => {

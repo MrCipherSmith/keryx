@@ -4519,7 +4519,14 @@ async function runAgentTurnCore(
       if (outputLimitNudges < MAX_OUTPUT_LIMIT_NUDGES && roundState.round < roundState.maxRounds) {
         outputLimitNudges += 1;
         system("\n[output limit] The model's reply was cut off at the output-token limit; asking it to continue in smaller steps.\n");
-        history.push({ role: "user", content: buildOutputLimitNudge(controlNonce), provenance: "harness", ts: now() });
+        // In a managed review the generic advice is not enough: name the one command the package state asks for.
+        const reviewStep = (await scanReviewGate()).runSeen ? await reviewConcreteStep() : undefined;
+        history.push({
+          role: "user",
+          content: reviewStep === undefined ? buildOutputLimitNudge(controlNonce) : buildEmptyRoundNote(true, maxOutputTokens, controlNonce, reviewStep),
+          provenance: "harness",
+          ts: now(),
+        });
         io.onHistoryChange?.("tool");
         continue;
       }
@@ -4537,14 +4544,13 @@ async function runAgentTurnCore(
       // A round that ended in nothing runnable (cut off at the output limit, or empty) leaves no tool call and, when it
       // had no text, no message in `history`: the model would repeat it blind. Say so, and in a managed review hand
       // back the one concrete step instead of another general reminder.
-      const cutOff = roundOutputLimitReached;
-      if (cutOff || assistantText.length === 0) {
+      if (assistantText.length === 0) {
         const reviewRun = (await scanReviewGate()).runSeen;
-        if (cutOff || reviewRun) {
+        if (reviewRun) {
           gateSession.emptyRounds += 1;
-          system(`\n[round] The model's reply was ${cutOff ? `cut off at the output limit (${maxOutputTokens} tokens)` : "empty (no text, no tool call)"}; ${gateSession.emptyRounds} in a row.\n`);
-          if (reviewRun && gateSession.emptyRounds <= 2 && !isAborted() && roundState.round < roundState.maxRounds) {
-            history.push({ role: "user", content: buildEmptyRoundNote(cutOff, maxOutputTokens, controlNonce, await reviewConcreteStep()), provenance: "harness", ts: now() });
+          system(`\n[round] The model's reply was empty (no text, no tool call); ${gateSession.emptyRounds} in a row.\n`);
+          if (gateSession.emptyRounds <= 2 && !isAborted() && roundState.round < roundState.maxRounds) {
+            history.push({ role: "user", content: buildEmptyRoundNote(false, maxOutputTokens, controlNonce, await reviewConcreteStep()), provenance: "harness", ts: now() });
             io.onHistoryChange?.("tool");
             continue;
           }
