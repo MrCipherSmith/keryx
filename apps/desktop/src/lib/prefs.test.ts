@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { CHAT_MIN, fitSidePanelWidth, PALETTES, parsePrefs, SIDE_GROUPS } from "./prefs";
+import { CHAT_MIN, fitSidePanelWidth, GITHUB_SECTIONS, PALETTES, parsePrefs, SIDE_GROUPS } from "./prefs";
 
 describe("palette pref", () => {
   test("defaults both display modes independently", () => {
@@ -106,5 +106,17 @@ describe("side panel group pref", () => {
     const p = parsePrefs("{}");
     expect(p.sidePanelSub).toEqual({ session: "overview", code: "changes", github: "pulls" });
     expect(p.githubCollapsedSections).toEqual(["pulls:others", "issues:others"]);
+  });
+  test("githubCollapsedSections keeps the known §7.6 section ids and drops unknown strings", () => {
+    const stored = ["pulls:waiting", "pulls:nonsense", 7, "issues:assigned", "reviews:others", "issues:others", null];
+    expect(parsePrefs(JSON.stringify({ githubCollapsedSections: stored })).githubCollapsedSections).toEqual([
+      "pulls:waiting",
+      "issues:assigned",
+      "issues:others",
+    ]);
+    for (const id of GITHUB_SECTIONS) expect(parsePrefs(JSON.stringify({ githubCollapsedSections: [id] })).githubCollapsedSections).toEqual([id]);
+    // Every section unfolded is a choice, kept as such; a non-list falls back to the default.
+    expect(parsePrefs(JSON.stringify({ githubCollapsedSections: [] })).githubCollapsedSections).toEqual([]);
+    expect(parsePrefs(JSON.stringify({ githubCollapsedSections: "pulls:others" })).githubCollapsedSections).toEqual(["pulls:others", "issues:others"]);
   });
 });

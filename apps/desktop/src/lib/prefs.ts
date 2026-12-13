@@ -60,7 +60,7 @@ export interface Prefs {
   sidePanelSub: Partial<SideSub>;
   /** The side panel's width in pixels. */
   sidePanelWidth: number;
-  /** Folded section ids in the GitHub group (Stage 4); kept here so Stage 3 prefs match §5.1. */
+  /** Folded section ids in the GitHub group (Stage 4), each one of `GITHUB_SECTIONS`; kept here so Stage 3 prefs match §5.1. */
   githubCollapsedSections: string[];
   /** Per session: the user's choice to show (true) or fold (false) its subagents in the sidebar; absent = automatic. */
   subagentTree: Record<string, boolean>;
@@ -83,7 +83,15 @@ const SESSION_SUBS: ReadonlySet<string> = new Set(["overview", "agents", "tasks"
 const CODE_SUBS: ReadonlySet<string> = new Set(["changes", "files"]);
 const GITHUB_SUBS: ReadonlySet<string> = new Set(["pulls", "issues"]);
 const DEFAULT_SIDE_SUB: SideSub = { session: "overview", code: "changes", github: "pulls" };
-const DEFAULT_GITHUB_COLLAPSED = ["pulls:others", "issues:others"];
+
+/**
+ * The GitHub group's list sections (§7.6) as `<sub-tab>:<section>`: Pull requests — waiting on you, yours, others;
+ * Issues — assigned to you, others. `githubCollapsedSections` holds only these.
+ */
+export const GITHUB_SECTIONS = ["pulls:waiting", "pulls:yours", "pulls:others", "issues:assigned", "issues:others"] as const;
+export type GitHubSection = (typeof GITHUB_SECTIONS)[number];
+const GITHUB_SECTION_SET: ReadonlySet<string> = new Set(GITHUB_SECTIONS);
+const DEFAULT_GITHUB_COLLAPSED: GitHubSection[] = ["pulls:others", "issues:others"];
 
 export const SIDE_PANEL_MIN = 320;
 export const SIDE_PANEL_MAX = 1200;
@@ -230,8 +238,9 @@ export function parsePrefs(raw: string | null): Prefs {
         typeof merged.sidePanelWidth === "number" && Number.isFinite(merged.sidePanelWidth)
           ? Math.min(SIDE_PANEL_MAX, Math.max(SIDE_PANEL_MIN, merged.sidePanelWidth))
           : DEFAULTS.sidePanelWidth,
+      // §5.1: a section id this build does not know (an older or newer build's, or junk) is dropped.
       githubCollapsedSections: Array.isArray(merged.githubCollapsedSections)
-        ? merged.githubCollapsedSections.filter((s): s is string => typeof s === "string")
+        ? merged.githubCollapsedSections.filter((s): s is string => typeof s === "string" && GITHUB_SECTION_SET.has(s))
         : [...DEFAULT_GITHUB_COLLAPSED],
       sessionSidebarWidth:
         typeof merged.sessionSidebarWidth === "number" && Number.isFinite(merged.sessionSidebarWidth)
