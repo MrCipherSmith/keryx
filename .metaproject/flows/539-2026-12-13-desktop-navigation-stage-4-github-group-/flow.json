@@ -11,7 +11,7 @@
   "title": "Desktop navigation stage 4: GitHub group and four main modules (R1, R2, R8, R9, R11)",
   "status": "in-progress",
   "createdAt": "2026-12-13T08:26:38.788Z",
-  "updatedAt": "2026-12-13T08:30:40.487Z",
+  "updatedAt": "2026-12-13T09:29:19.183Z",
   "source": {
     "type": "description",
     "ref": null
@@ -45,7 +45,7 @@
       "title": "Implement per plan",
       "kind": "implement",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -59,7 +59,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T3",
@@ -86,8 +87,14 @@
       "status": "todo",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-13T09:29:19.183Z",
+            "outcome": "started",
+            "detail": "review round 1"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
@@ -97,15 +104,22 @@
       "id": "T5",
       "title": "W2: App/AppShell wiring, reviewsGate, paletteNav, CHANGELOG, fixture migration (AC1-AC3, AC10, AC11, AC13)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-13T09:05:59.956Z",
+            "outcome": "started",
+            "detail": "539-T5"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T6",
@@ -179,6 +193,26 @@
       "at": "2026-12-13T08:30:40.487Z",
       "event": "task-attempt",
       "detail": "T2: started (attempt 1) — 539-T2"
+    },
+    {
+      "at": "2026-12-13T09:05:42.085Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-13T09:05:59.956Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 539-T5"
+    },
+    {
+      "at": "2026-12-13T09:28:52.778Z",
+      "event": "task-done",
+      "detail": "T5: W2: App/AppShell wiring, reviewsGate, paletteNav, CHANGELOG, fixture migration (AC1-AC3, AC10, AC11, AC13)"
+    },
+    {
+      "at": "2026-12-13T09:29:19.183Z",
+      "event": "task-attempt",
+      "detail": "T4: started (attempt 1) — review round 1"
     }
   ],
   "acKinds": {
