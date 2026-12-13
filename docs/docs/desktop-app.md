@@ -103,8 +103,9 @@ after you explicitly adopt or replace those settings.
    in **Project Settings** from the project menu.
 3. In **Sessions**, the main header displays the project account as
    **GitHub · @login**. Select it to open **Project Settings**. The
-   **Activity** icon in the same header opens the side panel with subagents
-   and background tasks. The badge on the icon shows how many are running.
+   **Session** button on the strip at the window's right edge opens the side
+   panel with subagents and background tasks. The badge on the button shows
+   how many are running.
 
 The selection is local to the project and shared by its Git worktrees. Use
 different accounts for different projects without switching the active
@@ -602,12 +603,26 @@ returns focus to the control that opened it. Changing the project's GitHub
 account closes it. When GitHub is not connected, the window says so and offers
 **Choose an account**.
 
-### Session info
+### Side panel
 
-The ⓘ button in the title bar opens a panel on the right with the shown
-session's project and git branch (ahead/behind its upstream, changed
-files), model, permission mode, keryx version, context use, and tokens for
-the whole session, the latest turn and the last model call.
+A narrow strip at the window's right edge opens the side panel, one group at a
+time: **Session**, **Code**, **Terminal** (Ctrl+`) and **Browser** (⌘⇧B).
+Select the open group again to close the panel. The strip stays visible while
+the panel is closed and is hidden in Settings. A badge on **Session** counts
+the running subagents and tasks.
+
+- **Session** has tabs: **Overview**, **Agents**, and **Tasks** and
+  **Schedules** where the session supports them. Overview shows the shown
+  session's project and git branch (ahead/behind its upstream, changed
+  files), model, permission mode, keryx version, context use, and tokens for
+  the whole session, the latest turn and the last model call. Schedule runs
+  are listed under Schedules.
+- **Code** has **Changes** and **Files**.
+- **Terminal** and **Browser** are the same panels as before.
+
+The panel remembers the open group and each group's tab. The title bar no
+longer has the session info, activity, terminal and browser toggles; the menu
+and the shortcuts open the same groups.
 
 ### Appearance
 

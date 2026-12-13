@@ -9,6 +9,14 @@ All notable changes to `keryx` are documented here. The format follows
 
 - Desktop: the project window's menu is now Sessions, Flows, Reviews and Metaproject, so ⌘4 opens Metaproject and ⌘5 and ⌘6 no longer open anything. Pull requests and Issues left the menu for the **GitHub** group, the last button of the side-panel rail, shown while the project's GitHub account is connected: compact lists in sections (waiting on you, yours, others; assigned to you, others) with the shown session's pull request or issue pinned on top, and **Expand** opens the full board over the window. The palette has Open pull requests, Open issues, Open pull request board and Open issue board while GitHub is connected, and the Pull requests indicator is on the GitHub button. Reviews now says why it has nothing to show: the project has no GitHub repository; GitHub is not connected, with **Choose an account**, now also for a project with no account chosen and no active `gh` account; or the SSH host's account cannot be read. Its **Choose a pull request** opens the GitHub group on Pull requests. On an SSH project the title's account button is on Reviews only; Project Settings stays in the project menu.
 
+## [Desktop 0.3.3] - 2026-12-13
+
+**Keryx Desktop 0.3.3** bundles Keryx CLI 0.5.3. The CLI and the Team Hub are unchanged.
+
+### Changed
+
+- Desktop: the side panel opens from a strip of group buttons at the window's right edge (Session, Code, Terminal, Browser) instead of the title-bar toggles, which are gone. Session has Overview, Agents, Tasks and Schedules tabs (schedule runs are listed under Schedules), Code has Changes and Files, and the panel remembers the open group and each group's tab; older saved panel choices carry over. The strip is hidden in Settings. (#1501)
+
 ## [0.5.3] - 2026-12-13
 
 **Keryx Desktop 0.3.2** bundles Keryx CLI 0.5.3.
