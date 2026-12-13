@@ -70,10 +70,9 @@ const outputCalls = () => calls.filter((c) => c.method === "_keryx/tasks/output"
 interface PanelOver {
   tasks?: TaskInfo[];
   subagents?: Subagent[];
-  tab?: "agents" | "tasks" | "schedules" | "subagents" | "runs";
+  tab?: "agents" | "tasks" | "schedules";
   onRefreshTasks?: () => void;
   extensions?: string[];
-  onTab?: (t: "agents" | "tasks" | "schedules" | "subagents" | "runs") => void;
 }
 async function renderPanel(o: PanelOver = {}) {
   const panelApi = o.extensions ? { ...api, extensions: o.extensions } : api;
@@ -85,7 +84,6 @@ async function renderPanel(o: PanelOver = {}) {
       tasks: o.tasks ?? [],
       api: panelApi,
       tab: o.tab ?? "tasks",
-      onTab: o.onTab ?? (() => {}),
       subagentId: sel,
       onSubagent: setSel,
       onRefreshTasks: o.onRefreshTasks ?? (() => {}),
@@ -208,7 +206,7 @@ const AGENT: Subagent = {
 };
 
 test("a subagent shows its task and transcript entries by kind", async () => {
-  await renderPanel({ tab: "subagents", subagents: [AGENT, { ...AGENT, id: "a2", label: "tester", status: "done", entries: [] }] });
+  await renderPanel({ tab: "agents", subagents: [AGENT, { ...AGENT, id: "a2", label: "tester", status: "done", entries: [] }] });
   await click(document.querySelector('[data-subagent="a1"]')!);
   const d = document.querySelector('[data-subagent-detail="a1"]')!;
   expect(d.querySelector(".subagent-task-text")!.textContent).toBe("Review the diff");
@@ -221,7 +219,7 @@ test("a subagent shows its task and transcript entries by kind", async () => {
 
 test("a /delegate run (runtime external, no parent tool call) is marked as external in the list and the detail", async () => {
   const external: Subagent = { ...AGENT, id: "ext:1", label: "Claude", runtime: "external", parentToolCallId: undefined, detail: "delegated", model: undefined };
-  await renderPanel({ tab: "subagents", subagents: [external] });
+  await renderPanel({ tab: "agents", subagents: [external] });
   const row = document.querySelector('[data-subagent="ext:1"]')!;
   expect(row.querySelector(".activity-label")!.textContent).toContain("Claude");
   // A tinted, outlined badge with a terminal glyph and an accent edge on the row, apart from the grey model badge.
@@ -250,8 +248,7 @@ test("the Show subagent link on a spawn_subagent tool card opens the subagent wh
         subagents: agents,
         tasks: [],
         api,
-        tab: "subagents",
-        onTab: () => {},
+        tab: "agents",
         subagentId: sel,
         onSubagent: setSel,
         onRefreshTasks: () => {},
@@ -278,7 +275,7 @@ const extAgent = (over: Partial<Subagent> = {}): Subagent => ({
 });
 
 test("an idle external run reads \"waiting for you\" in its own colour class, and only running runs count on the tab", async () => {
-  await renderPanel({ tab: "subagents", subagents: [extAgent(), extAgent({ id: "ext:2", status: "running", entries: [] })] });
+  await renderPanel({ tab: "agents", subagents: [extAgent(), extAgent({ id: "ext:2", status: "running", entries: [] })] });
   const rows = Array.from(document.querySelectorAll("[data-subagent]"));
   expect(rows[0]!.getAttribute("data-subagent")).toBe("ext:2");
   expect(rows[0]!.querySelector(".activity-status")!.className).toContain("status-running");
@@ -288,7 +285,7 @@ test("an idle external run reads \"waiting for you\" in its own colour class, an
   });
 
 test("the idle run's detail shows its status label and each turn's result", async () => {
-  await renderPanel({ tab: "subagents", subagents: [extAgent()] });
+  await renderPanel({ tab: "agents", subagents: [extAgent()] });
   await click(document.querySelector("[data-subagent]")!);
   const detail = document.querySelector("[data-subagent-detail]")!;
   expect(detail.querySelector(".badge")!.textContent).toBe("waiting for you");
@@ -514,7 +511,7 @@ test("the Runs button of a schedule row opens that schedule's runs inside Schedu
 // ---- placement -------------------------------------------------------------------------------------
 
 test("the panel has no resize handle or close button of its own: the side panel owns both", async () => {
-  await renderPanel({ tab: "subagents" });
+  await renderPanel({ tab: "agents" });
   expect(document.querySelector('.activity-panel [role="separator"]')).toBeNull();
   expect(document.querySelector('[aria-label="Hide activity"]')).toBeNull();
   expect(document.querySelector(".activity-panel")!.getAttribute("aria-label")).toBe("Agents");
@@ -528,7 +525,7 @@ test("an external run's detail offers Open terminal while its tab is open", asyn
   const Host = () => {
     const [sel, setSel] = React.useState<string | null>("r1");
     return React.createElement(ActivityPanel, {
-      sessionId: "s1", subagents: [ext], tasks: [], api, tab: "subagents", onTab: () => {},
+      sessionId: "s1", subagents: [ext], tasks: [], api, tab: "agents",
       subagentId: sel, onSubagent: setSel, onRefreshTasks: () => {},
     });
   };
@@ -554,7 +551,7 @@ test("the panel's content cannot widen it: the body clips x, long text wraps, a 
 
 test("a run restored from history shows in Subagents as done, from history, without Open terminal", async () => {
   const restored: Subagent = { id: "ext:1", label: "claude-cli", status: "done", detail: "from history", runtime: "external", agentId: "claude-cli", entries: [{ kind: "result", text: "the answer" }] };
-  await act(() => root.render(React.createElement(ActivityPanel, { sessionId: "s1", subagents: [restored], tasks: [], api, tab: "subagents", onTab: () => {}, subagentId: "ext:1", onSubagent: () => {}, onRefreshTasks: () => {}, pollMs: 0 })));
+  await act(() => root.render(React.createElement(ActivityPanel, { sessionId: "s1", subagents: [restored], tasks: [], api, tab: "agents", subagentId: "ext:1", onSubagent: () => {}, onRefreshTasks: () => {}, pollMs: 0 })));
   expect(document.querySelector("[data-subagent-detail='ext:1']")).not.toBeNull();
   expect(document.body.textContent).toContain("from history");
   expect(document.body.textContent).toContain("the answer");

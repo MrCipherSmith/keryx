@@ -16,8 +16,8 @@ import { taskOutputSource } from "./taskStream";
 import { ChildBriefView, ChildControls, ChildFacts, ChildOlderEntries, ChildReportView, ChildSignals, ContinueInTerminal, TierBadge } from "./ChildPanel";
 import { childHandle } from "./children";
 
-/** Session group panes (Agents / Tasks / Schedules). Legacy `subagents`/`runs` map in callers. */
-export type ActivityTab = "agents" | "tasks" | "schedules" | "subagents" | "runs";
+/** Session group panes: Agents, Tasks, Schedules (runs open inside Schedules, D9). */
+export type ActivityTab = "agents" | "tasks" | "schedules";
 
 export interface ActivityApi {
   request<T>(method: string, params?: unknown): Promise<T>;
@@ -31,9 +31,8 @@ interface Props {
   subagents: readonly Subagent[];
   tasks: readonly TaskInfo[];
   api: ActivityApi;
+  /** The pane to show; the Session group Tabs in SidePanel choose it. */
   tab: ActivityTab;
-  /** Kept for older call sites; the Session group Tabs in SidePanel own navigation now. */
-  onTab?: (t: ActivityTab) => void;
   /** The subagent shown in the Agents pane (the transcript's "Show subagent" link sets it). */
   subagentId: string | null;
   onSubagent: (id: string | null) => void;
@@ -43,18 +42,11 @@ interface Props {
   pollMs?: number;
 }
 
-function normalizeTab(tab: ActivityTab): "agents" | "tasks" | "schedules" {
-  if (tab === "subagents" || tab === "agents") return "agents";
-  if (tab === "tasks") return "tasks";
-  return "schedules";
-}
-
 /**
  * One Session-group pane: Agents, Tasks, or Schedules (runs open inside Schedules; D9).
  * The group Tabs live on SidePanel; this panel no longer draws its own strip or a GitHub account button (D11).
  */
-export function ActivityPanel({ sessionId, subagents, tasks, api, tab, subagentId, onSubagent, onRefreshTasks, pollMs = 1000 }: Props) {
-  const pane = normalizeTab(tab);
+export function ActivityPanel({ sessionId, subagents, tasks, api, tab: pane, subagentId, onSubagent, onRefreshTasks, pollMs = 1000 }: Props) {
   const hasTasks = supportsTasks(api.extensions);
   const hasSchedules = api.extensions.includes(COMMAND_METHOD);
   /** When set, Schedules shows that schedule's runs (or every schedule when null with `runsOpen`). */
