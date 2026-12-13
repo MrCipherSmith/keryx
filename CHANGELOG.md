@@ -5,6 +5,14 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [Desktop 0.3.3] - 2026-12-13
+
+**Keryx Desktop 0.3.3** bundles Keryx CLI 0.5.3. The CLI and the Team Hub are unchanged.
+
+### Changed
+
+- Desktop: the side panel opens from a strip of group buttons at the window's right edge (Session, Code, Terminal, Browser) instead of the title-bar toggles, which are gone. Session has Overview, Agents, Tasks and Schedules tabs (schedule runs are listed under Schedules), Code has Changes and Files, and the panel remembers the open group and each group's tab; older saved panel choices carry over. The strip is hidden in Settings. (#1501)
+
 ## [0.5.3] - 2026-12-13
 
 **Keryx Desktop 0.3.2** bundles Keryx CLI 0.5.3.
