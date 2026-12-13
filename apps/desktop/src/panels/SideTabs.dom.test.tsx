@@ -91,7 +91,7 @@ const click = (el: Element) => act(async () => void (el as HTMLElement).dispatch
 const groupBtn = (label: string) => Array.from(document.querySelectorAll('.side-group-rail [aria-label]')).find((b) => b.getAttribute("aria-label") === label)!;
 const setGroup = (t: import("../lib/prefs").SideGroup | null, sub?: Record<string, string>) =>
   act(() => void prefs.setPrefs(t ? { sidePanel: t, ...(sub ? { sidePanelSub: { ...prefs.getPrefs().sidePanelSub, ...sub } } : {}) } : { sidePanel: null }));
-const sessionTab = (label: string) => Array.from(document.querySelectorAll('.side-group-tabs [role="tab"]')).find((b) => b.textContent!.trim().startsWith(label))!;
+const subTab = (label: string) => Array.from(document.querySelectorAll('.side-group-tabs [role="tab"]')).find((b) => b.textContent!.trim().startsWith(label))!;
 
 const AGENT: Subagent = {
   id: "a1", label: "reviewer", status: "running", parentToolCallId: "call-7", detail: null, model: undefined, runtime: undefined,
@@ -148,9 +148,9 @@ test("switching Session sub-tabs shows Agents and Overview in the same panel", a
   expect(prefs.getPrefs().sidePanel).toBe("session");
   await setGroup("session", { session: "agents" });
   expect(document.querySelector(".side-panel .activity-panel")).not.toBeNull();
-  expect(sessionTab("Agents")!.getAttribute("aria-selected")).toBe("true");
+  expect(subTab("Agents")!.getAttribute("aria-selected")).toBe("true");
   expect(groupBtn("Session").querySelector(".side-group-count")!.textContent).toBe("1");
-  await click(sessionTab("Overview"));
+  await click(subTab("Overview"));
   expect(prefs.getPrefs().sidePanelSub.session).toBe("overview");
   expect(document.querySelector(".side-panel .info-panel")).not.toBeNull();
   expect(document.querySelector(".activity-panel")).toBeNull();
@@ -164,16 +164,46 @@ test("a remembered Session · Tasks survives a mount where the session's extensi
   await setGroup("session", { session: "tasks" });
   // The session starts with no extensions: Tasks is not offered yet, so the panel shows Overview for now.
   await mount({ extensions: [] });
-  expect(sessionTab("Tasks")).toBeUndefined();
-  expect(sessionTab("Overview")!.getAttribute("aria-selected")).toBe("true");
+  expect(subTab("Tasks")).toBeUndefined();
+  expect(subTab("Overview")!.getAttribute("aria-selected")).toBe("true");
   expect(document.querySelector(".side-panel .info-panel")).not.toBeNull();
   expect(prefs.getPrefs().sidePanelSub.session).toBe("tasks");
   // The extensions arrive: the remembered sub-tab comes back, in the panel and in the session view's portal alike.
   await mount({ extensions: TASKS });
-  expect(sessionTab("Tasks")!.getAttribute("aria-selected")).toBe("true");
+  expect(subTab("Tasks")!.getAttribute("aria-selected")).toBe("true");
   expect(document.querySelector('.side-panel .activity-panel[aria-label="Tasks"]')).not.toBeNull();
   expect(document.querySelector(".info-panel")).toBeNull();
   expect(prefs.getPrefs().sidePanelSub.session).toBe("tasks");
+});
+
+/** Waits for a lazily loaded pane (Terminal, Browser, Files) to render. */
+async function until<T extends Element>(find: () => T | null): Promise<T | null> {
+  for (let i = 0; i < 50 && !find(); i++) await act(() => new Promise((r) => setTimeout(r, 10)));
+  return find();
+}
+
+test("Files keeps its search across groups: Code · Files, Terminal, Code · Files; Changes alone never starts it", async () => {
+  await mount();
+  await setGroup("code", { code: "changes" });
+  const filesPanel = () => document.querySelector<HTMLElement>('.side-panel [data-testid="files-panel"]');
+  expect(filesPanel()).toBeNull();
+  await click(subTab("Files"));
+  expect(prefs.getPrefs().sidePanelSub.code).toBe("files");
+  const files = (await until(filesPanel))!;
+  const search = files.querySelector<HTMLInputElement>('input[aria-label="Search files"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "parser");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(search.value).toBe("parser");
+  await click(groupBtn("Terminal"));
+  expect(prefs.getPrefs().sidePanel).toBe("terminal");
+  expect(files.isConnected).toBe(true);
+  expect(files.closest<HTMLElement>(".side-pane")!.hidden).toBe(true);
+  await click(groupBtn("Code"));
+  expect(filesPanel()).toBe(files);
+  expect(files.closest<HTMLElement>(".side-pane")!.hidden).toBe(false);
+  expect(search.value).toBe("parser");
 });
 
 test("there is no separate Activity or info column or resize handle any more", async () => {
@@ -227,7 +257,7 @@ test("a failure in Overview opens the matching subagent detail in Agents", async
   // Native buttons send a click with detail 0 on keyboard activation.
   await act(() => row.click());
   expect(document.activeElement?.textContent?.trim()).toBe("All subagents");
-  expect(sessionTab("Agents")!.getAttribute("aria-selected")).toBe("true");
+  expect(subTab("Agents")!.getAttribute("aria-selected")).toBe("true");
   expect(document.querySelector('.side-panel [data-subagent-detail="a2"]')?.textContent).toContain("Review the release checklist");
 });
 

@@ -20,6 +20,9 @@ const GROUP_LABEL: Record<Exclude<SideGroup, "github">, string> = {
   browser: "Browser",
 };
 
+/** The panes the panel itself draws and keeps mounted once shown (the rest are the session view's portals). */
+type KeptPane = "terminal" | "browser" | "files";
+
 const SESSION_SUB_LABEL: Record<SideSub["session"], string> = {
   overview: "Overview",
   agents: "Agents",
@@ -71,8 +74,13 @@ export function SidePanel({
   const group = view.group;
   const panelId = useId();
   const panel = useRef<HTMLElement>(null);
-  const [shown, setShown] = useState<ReadonlySet<SideGroup>>(new Set());
-  if (group && group !== "github" && !shown.has(group)) setShown(new Set([...shown, group]));
+  // Terminal, Browser and Files mount when first shown and then stay (hidden) while the panel is open, so switching
+  // groups or sub-tabs keeps their tabs, tree and search; as before Stage 3, a terminal is not started for a panel
+  // opened on another group.
+  const pane: KeptPane | null =
+    group === "terminal" || group === "browser" ? group : group === "code" && view.code === "files" ? "files" : null;
+  const [shown, setShown] = useState<ReadonlySet<KeptPane>>(new Set());
+  if (pane && !shown.has(pane)) setShown(new Set([...shown, pane]));
 
   if (!group || group === "github") return null;
 
@@ -128,21 +136,21 @@ export function SidePanel({
       ) : null}
       <div className="side-body">
         <Suspense fallback={<Spinner size={14} />}>
-          {(shown.has("terminal") || group === "terminal") && (
-            <div className="side-pane" hidden={group !== "terminal"}>
+          {(shown.has("terminal") || pane === "terminal") && (
+            <div className="side-pane" hidden={pane !== "terminal"}>
               <TerminalPanel cwd={cwd} />
             </div>
           )}
-          {(shown.has("browser") || group === "browser") && (
-            <div className="side-pane" hidden={group !== "browser"}>
-              <BrowserPanel cwd={cwd} remoteHost={remoteHost} visible={visible && group === "browser"} />
+          {(shown.has("browser") || pane === "browser") && (
+            <div className="side-pane" hidden={pane !== "browser"}>
+              <BrowserPanel cwd={cwd} remoteHost={remoteHost} visible={visible && pane === "browser"} />
             </div>
           )}
-          {group === "code" && (shown.has("code") || activeSub === "files") ? (
-            <div className="side-pane" hidden={activeSub !== "files"}>
-              <FilesPanel cwd={cwd} visible={visible && activeSub === "files"} />
+          {(shown.has("files") || pane === "files") && (
+            <div className="side-pane" hidden={pane !== "files"}>
+              <FilesPanel cwd={cwd} visible={visible && pane === "files"} />
             </div>
-          ) : null}
+          )}
         </Suspense>
         {group === "session" ? (
           <div key={sessionSlot} className="side-pane side-slot" data-slot={sessionSlot} ref={slotRef(sessionSlot)} />
