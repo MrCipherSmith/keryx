@@ -19,12 +19,14 @@ interface Props {
   /** Stage 2 item modal: IssueDetail draws without its side-panel chrome. */
   embedded?: boolean;
   onAccessDenied?: () => void;
+  /** The source issue once read (the item modal draws its title and link in its header). */
+  onLoaded?: (issue: Detail) => void;
   request?: typeof requestIssues;
 }
 interface Result { viewer: IssueViewer; issue: Detail | null }
 
 /** Deep link independently of the current board's source, filters, and paginated window. */
-export function IssueOriginDetail({ cwd, login, origin, close, closeLabel = "Back to Issues", embedded, onWork, onAccessDenied, request = requestIssues }: Props) {
+export function IssueOriginDetail({ cwd, login, origin, close, closeLabel = "Back to Issues", embedded, onWork, onAccessDenied, onLoaded, request = requestIssues }: Props) {
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState("");
   const [workError, setWorkError] = useState("");
@@ -40,10 +42,12 @@ export function IssueOriginDetail({ cwd, login, origin, close, closeLabel = "Bac
     setResult(null);
     setError("");
     void request<Result>(cwd, login, "origin", origin).then(value => {
-      if (live) setResult(value);
+      if (!live) return;
+      setResult(value);
+      if (value.issue) onLoaded?.(value.issue);
     }).catch(reason => { if (live) loseAccess(errMessage(reason)); });
     return () => { live = false; };
-  }, [cwd, login, origin, attempt, loseAccess, request]);
+  }, [cwd, login, origin, attempt, loseAccess, request, onLoaded]);
   const row = result?.issue;
   const work = async (action: WorkAction) => {
     if (!row || opening.current) return;
