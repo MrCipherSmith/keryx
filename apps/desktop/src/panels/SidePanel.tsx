@@ -5,7 +5,7 @@ import { Icon } from "../components/Icon";
 import { setPrefs, usePrefs, type SideGroup, type SideSub } from "../lib/prefs";
 import { WidthResizer } from "../components/WidthResizer";
 import { Spinner } from "../components/ui";
-import { Tabs, type TabItem } from "../components/Tabs";
+import { tabPanelProps, Tabs, type TabItem } from "../components/Tabs";
 import { closeSidePanel, openSideGroup, sessionSubsFor, useShownSide } from "./sideGroups";
 import { slotRef, useSessionSideMeta, type SideSlot } from "./sideSlots";
 
@@ -92,6 +92,9 @@ export function SidePanel({
   ];
   const tabs = group === "session" ? sessionTabs : group === "code" ? codeTabs : null;
   const showTabs = tabs !== null && tabs.length > 1;
+  const idBase = `side-${group}`;
+  // The pane that holds the chosen sub-tab's content is the tab row's panel; hidden kept panes are not.
+  const subPanel = showTabs ? tabPanelProps(idBase, activeSub) : undefined;
   const sessionSlot = `session:${activeSub}` as SideSlot;
 
   return (
@@ -131,7 +134,7 @@ export function SidePanel({
           tabs={tabs}
           value={activeSub as never}
           onChange={(id) => openSideGroup(group, id as never)}
-          idBase={`side-${group}`}
+          idBase={idBase}
         />
       ) : null}
       <div className="side-body">
@@ -147,16 +150,16 @@ export function SidePanel({
             </div>
           )}
           {(shown.has("files") || pane === "files") && (
-            <div className="side-pane" hidden={pane !== "files"}>
+            <div className="side-pane" hidden={pane !== "files"} {...(pane === "files" ? subPanel : undefined)}>
               <FilesPanel cwd={cwd} visible={visible && pane === "files"} />
             </div>
           )}
         </Suspense>
         {group === "session" ? (
-          <div key={sessionSlot} className="side-pane side-slot" data-slot={sessionSlot} ref={slotRef(sessionSlot)} />
+          <div key={sessionSlot} className="side-pane side-slot" data-slot={sessionSlot} ref={slotRef(sessionSlot)} {...subPanel} />
         ) : null}
         {group === "code" && activeSub === "changes" ? (
-          <div key="code:changes" className="side-pane side-slot" data-slot="code:changes" ref={slotRef("code:changes")} />
+          <div key="code:changes" className="side-pane side-slot" data-slot="code:changes" ref={slotRef("code:changes")} {...subPanel} />
         ) : null}
       </div>
     </aside>

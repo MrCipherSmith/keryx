@@ -149,10 +149,16 @@ test("switching Session sub-tabs shows Agents and Overview in the same panel", a
   await setGroup("session", { session: "agents" });
   expect(document.querySelector(".side-panel .activity-panel")).not.toBeNull();
   expect(subTab("Agents")!.getAttribute("aria-selected")).toBe("true");
+  // The chosen tab points at the pane that holds its content, and that pane is named by the tab.
+  const agentsPane = document.getElementById(subTab("Agents").getAttribute("aria-controls")!)!;
+  expect(agentsPane.getAttribute("data-slot")).toBe("session:agents");
+  expect(agentsPane.getAttribute("role")).toBe("tabpanel");
+  expect(agentsPane.getAttribute("aria-labelledby")).toBe(subTab("Agents").id);
   expect(groupBtn("Session").querySelector(".side-group-count")!.textContent).toBe("1");
   await click(subTab("Overview"));
   expect(prefs.getPrefs().sidePanelSub.session).toBe("overview");
   expect(document.querySelector(".side-panel .info-panel")).not.toBeNull();
+  expect(document.getElementById(subTab("Overview").getAttribute("aria-controls")!)?.getAttribute("data-slot")).toBe("session:overview");
   expect(document.querySelector(".activity-panel")).toBeNull();
   await click(groupBtn("Terminal"));
   expect(document.querySelector(".info-panel")).toBeNull();
@@ -204,6 +210,7 @@ test("Files keeps its search across groups: Code · Files, Terminal, Code · Fil
   expect(filesPanel()).toBe(files);
   expect(files.closest<HTMLElement>(".side-pane")!.hidden).toBe(false);
   expect(search.value).toBe("parser");
+  expect(document.getElementById(subTab("Files").getAttribute("aria-controls")!)).toBe(files.closest(".side-pane"));
 });
 
 test("there is no separate Activity or info column or resize handle any more", async () => {
