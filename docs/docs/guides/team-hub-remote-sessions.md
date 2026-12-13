@@ -10,6 +10,9 @@ comes back as a review-only code revision.
 The checkout, the provider credentials and every tool call stay on the machine.
 The Hub coordinates; it never runs project code or a model.
 
+For how the Hub, machines, sessions and keys fit together, see
+[Team Hub: how it works](../team-hub.md).
+
 !!! warning "Beta"
     The feature is built and has automated tests that use real local HTTP and
     WebSocket connections. Live checks across several machines, through a Hub
