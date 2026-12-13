@@ -181,8 +181,10 @@ export function useGitHubWorkspaceState({ identity, cwd, host, deps = GITHUB_WOR
   }, []);
   const open = useCallback((item: GitHubItemRef, list?: GitHubListContext) => {
     const active = document.activeElement;
-    const opener = active instanceof HTMLElement ? active : null;
-    setOpened({ item, ...(list ? { list } : {}), opener });
+    const current = active instanceof HTMLElement ? active : null;
+    // Already open (stepping, or another item opened from inside the modal): keep the control that first opened it, not the
+    // modal's own button, so Esc returns focus where the user started.
+    setOpened(held => ({ item, ...(list ? { list } : {}), opener: held ? held.opener : current }));
   }, []);
   const openBoard = useCallback((kind: "pulls" | "issues") => routes.current?.current?.openBoard(kind), []);
 

@@ -1,5 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { issueKey, type IssueRef, type IssueSummary } from "../../../../src/integrations/issues-contract";
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { issueKey, type IssueDetail as IssueDetailData, type IssueRef, type IssueSummary, type IssueViewer } from "../../../../src/integrations/issues-contract";
 import type { ReviewAttemptSummary } from "../../../../src/review/review-entity";
 import { Button, IconButton } from "../components/Button";
 import { Icon } from "../components/Icon";
@@ -9,11 +9,11 @@ import { Dialog, EmptyState, Spinner } from "../components/ui";
 import { IssueDetail, type WorkAction } from "../issues/IssueDetail";
 import { IssueOriginDetail, type IssueOriginRequest } from "../issues/IssueOriginDetail";
 import { issueName } from "../issues/model";
-import type { IssuesSnapshot } from "../issues/useIssueCollection";
-import { copyText } from "../lib/format";
+import { isAccessError, type IssuesSnapshot } from "../issues/useIssueCollection";
+import { copyText, errMessage } from "../lib/format";
 import { openExternal, type FlowCard } from "../platform/commands";
 import type { ProjectGitHubAccount, SshGitHubAccounts } from "../platform/githubAccounts";
-import type { requestIssues } from "../platform/issues";
+import { requestIssues as defaultRequestIssues, type requestIssues } from "../platform/issues";
 import type { reviewRun } from "../platform/reviewRuns";
 import { SshGitHubBrowsingUnavailable, SshGitHubUnavailable, type SshGitHubBrowsing } from "../project/GitHubSettings";
 import { ReviewDetail, type ReviewIntent } from "../review/ReviewDetail";
@@ -121,12 +121,13 @@ function sameItem(a: GitHubItemRef, b: GitHubItemRef) {
 export function GitHubItemModal(props: GitHubItemModalProps) {
   const github = useGitHubWorkspace();
   if (!github.opened) return null;
-  return <GitHubItemModalOpen key={JSON.stringify(github.opened.item)} opened={github.opened} {...props} />;
+  // Not keyed by the item: stepping with arrows must keep the Dialog (its focus trap and opener) mounted. The body is keyed.
+  return <GitHubItemModalOpen opened={github.opened} {...props} />;
 }
 
 function GitHubItemModalOpen({
   opened, cwd, hasSession, onMention, onChooseAccount, onOpenInReviews, onOpenSession, onOpenFlow, flows = [],
-  reviewModels, sessionMarks, savedAttempt, onOpenReviewSession, runCommand, requestIssues: issueRequest,
+  reviewModels, sessionMarks, savedAttempt, onOpenReviewSession, runCommand, requestIssues: issueRequest = defaultRequestIssues,
   onIssueWork, issueLogin, viewOnly, ssh, browsing, githubAccount,
 }: GitHubItemModalProps & { opened: GitHubOpenedItem }) {
   const github = useGitHubWorkspace();
@@ -134,7 +135,8 @@ function GitHubItemModalOpen({
   const { item, list } = opened;
   const index = listIndex(list, item);
   const canStep = !!list && index >= 0;
-  const [copied, setCopied] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const itemKey = JSON.stringify(item);
 
   // issue-origin on an SSH project reading through this computer uses reviewConnected (§7.4); PR/issue use connected.
   const gateOk = item.kind === "issue-origin" && github.account.localBrowsing
@@ -156,12 +158,40 @@ function GitHubItemModalOpen({
         : `${item.repo}#${item.number} is not in the current pull request list.`)
     : "";
 
-  const issueRow = item.kind === "issue"
-    ? (findIssue(github.issues.snapshot, item.ref) ?? stubIssue(item.ref))
-    : null;
+  // An issue: the layer's snapshot when it holds the row, else one read of the issue itself; never a placeholder row.
+  const snapshotIssue = item.kind === "issue" ? findIssue(github.issues.snapshot, item.ref) : null;
+  const [fetched, setFetched] = useState<{ key: string; issue?: IssueDetailData; viewer?: IssueViewer; error?: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const invalidateIssues = github.issues.board.invalidate;
+  const needsFetch = item.kind === "issue" && gateOk && !!issueLogin && !snapshotIssue;
+  const issueRef = item.kind === "issue" ? item.ref : null;
+  useEffect(() => {
+    if (!needsFetch || !issueRef || !issueLogin) return;
+    let live = true;
+    const key = itemKey;
+    void issueRequest<{ viewer: IssueViewer; issue: IssueDetailData }>(cwd, issueLogin, "detail", { ref: issueRef }).then(result => {
+      if (!live) return;
+      if (issueKey(result.issue.ref) !== issueKey(issueRef)) { invalidateIssues("access: The issue or GitHub account changed."); return; }
+      setFetched({ key, issue: result.issue, viewer: result.viewer });
+    }).catch(reason => {
+      if (!live) return;
+      const message = errMessage(reason);
+      if (isAccessError(message)) invalidateIssues(message);
+      else setFetched({ key, error: message });
+    });
+    return () => { live = false; };
+  }, [needsFetch, itemKey, issueRef, issueLogin, cwd, issueRequest, invalidateIssues, attempt]);
+  const fetchedNow = fetched?.key === itemKey ? fetched : null;
+  const issueRow: IssueSummary | null = item.kind === "issue" ? (snapshotIssue ?? fetchedNow?.issue ?? null) : null;
 
-  const header = useMemo(() => headerFor(item, prCard, issueRow), [item, prCard, issueRow]);
+  // The issue-origin body reports the issue it loaded, for the header (its title and link).
+  const [originLoaded, setOriginLoaded] = useState<{ key: string; issue: IssueDetailData } | null>(null);
+  const onOriginLoaded = useCallback((issue: IssueDetailData) => setOriginLoaded({ key: itemKey, issue }), [itemKey]);
+  const originIssue = item.kind === "issue-origin" && originLoaded?.key === itemKey ? originLoaded.issue : null;
+
+  const header = useMemo(() => headerFor(item, prCard, issueRow ?? originIssue), [item, prCard, issueRow, originIssue]);
   const url = header.url;
+  const copied = copiedUrl !== null && copiedUrl === url;
 
   function step(delta: number) {
     if (!list || index < 0) return;
@@ -172,7 +202,7 @@ function GitHubItemModalOpen({
   async function copyLink() {
     if (!url) return;
     const ok = await copyText(url);
-    setCopied(ok);
+    setCopiedUrl(ok ? url : null);
     toast({ level: ok ? "info" : "error", title: ok ? "Link copied" : "Could not copy link" });
   }
 
@@ -191,18 +221,24 @@ function GitHubItemModalOpen({
     </span>
   );
 
-  const footer = (
-    <div className="github-item-modal-foot">
+  const headerActions = (
+    <div className="github-item-modal-actions">
       {canStep && <>
         <IconButton label="Previous in list" disabled={index <= 0} onClick={() => step(-1)}><Icon name="arrowUp" /></IconButton>
         <IconButton label="Next in list" disabled={index >= list!.items.length - 1} onClick={() => step(1)}><Icon name="arrowDown" /></IconButton>
       </>}
-      <span className="grow" />
-      <Button size="sm" disabled={!hasSession} title={hasSession ? "Mention in chat" : "Open a session first"}
-        onClick={mention}>Mention in chat</Button>
       {url && <Button size="sm" onClick={() => void openExternal(url)}>Open on GitHub</Button>}
       {url && <Button size="sm" onClick={() => void copyLink()}>{copied ? "Copied" : "Copy link"}</Button>}
       <IconButton label="Close" onClick={() => github.closeItem()}><Icon name="x" /></IconButton>
+    </div>
+  );
+
+  const footer = (
+    <div className="github-item-modal-foot">
+      <span className="grow" />
+      <Button size="sm" disabled={!hasSession || !url}
+        title={!hasSession ? "Open a session first" : !url ? "No link to mention yet" : "Mention in chat"}
+        onClick={mention}>Mention in chat</Button>
     </div>
   );
 
@@ -242,14 +278,15 @@ function GitHubItemModalOpen({
     body = issueLogin
       ? <IssueOriginDetail embedded closeLabel="Close" cwd={cwd} login={issueLogin} origin={item.origin}
         close={() => github.closeItem()}
-        request={issueRequest}
+        request={issueRequest} onLoaded={onOriginLoaded}
         onWork={(action, ref, origin) => onIssueWork(action, ref, origin)}
         onAccessDenied={() => github.issues.board.invalidate("access: GitHub account changed.")} />
       : reasonScreen(gateReason ?? "no-account", { onChooseAccount, ssh, browsing, account: githubAccount ?? null });
   } else if (item.kind === "issue" && issueRow && issueLogin) {
-    const viewer = github.issues.snapshot?.viewer ?? { login: issueLogin, host: issueRow.ref.host, nodeId: "" };
+    const viewer = fetchedNow?.viewer ?? github.issues.snapshot?.viewer ?? { login: issueLogin, host: issueRow.ref.host, nodeId: "" };
     body = <IssueDetail embedded cwd={cwd} login={issueLogin} viewer={viewer} row={issueRow}
-      request={issueRequest ?? (async () => { throw new Error("Issues request is not available."); })}
+      {...(!snapshotIssue && fetchedNow?.issue ? { verifiedDetail: fetchedNow.issue } : {})}
+      request={issueRequest}
       close={() => github.closeItem()} mobile={false}
       onAccessLost={reason => github.issues.board.invalidate(reason)}
       actions={<>
@@ -258,32 +295,31 @@ function GitHubItemModalOpen({
           ? <Button size="sm" onClick={() => void onIssueWork("open-flow", issueRow.ref)}>Open Flow</Button>
           : <Button size="sm" onClick={() => void onIssueWork("prepare-flow", issueRow.ref)}>Prepare Flow</Button>}
       </>} />;
+  } else if (item.kind === "issue" && fetchedNow?.error) {
+    body = <Banner tone="warn" role="alert"><Icon name="alert" size={15} /><span>{fetchedNow.error}</span>
+      <Button size="sm" onClick={() => { setFetched(null); setAttempt(n => n + 1); }}>Retry</Button></Banner>;
   } else {
     body = <Spinner label="Loading issue" />;
   }
 
-  return <Dialog size="wide" title={title} onClose={() => github.closeItem()} footer={footer}
+  return <Dialog size="wide" title={title} onClose={() => github.closeItem()} footer={footer} headerActions={headerActions}
     overlayClassName="github-item-modal-overlay" bodyLabel="Item details"
     onKeyDown={event => {
-      if (!canStep) return;
-      if (event.key === "ArrowUp") { event.preventDefault(); step(-1); }
-      if (event.key === "ArrowDown") { event.preventDefault(); step(1); }
+      if (!canStep || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+      if (ownsArrowKeys(event)) return;
+      event.preventDefault();
+      step(event.key === "ArrowUp" ? -1 : 1);
     }}>
-    <div className="github-item-modal-body">{body}</div>
+    <div className="github-item-modal-body" key={itemKey}>{body}</div>
   </Dialog>;
 }
 
-function stubIssue(ref: IssueRef): IssueSummary {
-  return {
-    ref,
-    title: `${ref.owner}/${ref.repo}#${ref.number}`,
-    state: "open",
-    author: "",
-    assignees: [],
-    labels: [],
-    createdAt: new Date(0).toISOString(),
-    updatedAt: new Date(0).toISOString(),
-  };
+/** Arrow stepping yields to a nested dialog and to anything that edits text or picks an option with the arrows. */
+function ownsArrowKeys(event: KeyboardEvent<HTMLElement>) {
+  const target = event.target;
+  if (!(target instanceof Element)) return false;
+  if (target.closest('[role="dialog"]') !== event.currentTarget) return true;
+  return !!target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])");
 }
 
 function headerFor(item: GitHubItemRef, card: ReviewCard | null, issue: IssueSummary | null) {
@@ -303,6 +339,15 @@ function headerFor(item: GitHubItemRef, card: ReviewCard | null, issue: IssueSum
       title: issue?.title || "Issue",
       repo: `${item.ref.owner}/${item.ref.repo}`,
       url: item.ref.url,
+    };
+  }
+  if (issue) {
+    return {
+      state: issue.state,
+      id: issueName(issue),
+      title: issue.title || "Source issue",
+      repo: `${issue.ref.owner}/${issue.ref.repo}`,
+      url: issue.ref.url as string | undefined,
     };
   }
   return {
