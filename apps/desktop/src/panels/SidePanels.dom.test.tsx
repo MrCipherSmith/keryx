@@ -62,6 +62,8 @@ mock.module("../platform/panels", () => ({
   browserFrames: async () => {},
   browserFrame: async () => new ArrayBuffer(0),
   browserInput: async () => {},
+  browserDialogAnswer: async (id: number, accept: boolean, text?: string) => void calls.push(["answer", id, accept, text]),
+  browserSelectPick: async (id: number, index: number | null) => void calls.push(["pick", id, index]),
   browserPick: async () => null,
   browserPickCancel: async () => {},
   isPicked: (r: unknown) => typeof r === "object" && r !== null,
@@ -318,6 +320,41 @@ test("when Chrome cannot start the panel says why, and Try Chrome again decides 
   await flush();
   expect(calls).toContainEqual(["retry"]);
   expect(host.querySelector(".browser-note")).toBeNull();
+});
+
+test("a page's prompt is asked in the app under its tab's site; a select's menu and the cursor come from the host", async () => {
+  engineNow = "chromium";
+  try {
+    await renderBrowser();
+    await act(async () => browserEvent!(page("https://example.com/form")));
+    await flush();
+
+    await act(async () => browserEvent!({ kind: "dialog", id: 9, dialog: "prompt", message: "Your name?", defaultPrompt: "Ann" }));
+    await flush();
+    const dialog = host.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector("h2")!.textContent).toBe("example.com says");
+    expect(dialog.textContent).toContain("Your name?");
+    expect(dialog.querySelector<HTMLInputElement>("input")!.value).toBe("Ann");
+    await act(async () => button("OK")!.click());
+    await flush();
+    expect(calls).toContainEqual(["answer", 9, true, "Ann"]);
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+
+    await act(async () => browserEvent!({ kind: "select", id: 9, options: [{ label: "One", disabled: false, group: "" }, { label: "Two", disabled: false, group: "" }], selected: 0 }));
+    await flush();
+    const options = [...host.querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(options.map((o) => o.textContent)).toEqual(["One", "Two"]);
+    await act(async () => options[1]!.click());
+    await flush();
+    expect(calls).toContainEqual(["pick", 9, 1]);
+    expect(host.querySelector('[role="listbox"]')).toBeNull();
+
+    await act(async () => browserEvent!({ kind: "cursor", id: 9, cursor: "pointer" }));
+    await flush();
+    expect(host.querySelector<HTMLCanvasElement>("canvas")!.style.cursor).toBe("pointer");
+  } finally {
+    engineNow = "webkit";
+  }
 });
 
 test("a tab the app opens (/delegate) is added and focused, the panel opens on Terminal, and closing it is announced", async () => {

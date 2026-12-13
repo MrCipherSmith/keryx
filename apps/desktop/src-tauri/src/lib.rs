@@ -221,6 +221,8 @@ pub fn run() {
             browser::browser_list,
             browser::browser_engine,
             browser::browser_engine_retry,
+            browser::browser_dialog_answer,
+            browser::browser_select_pick,
             browser::browser_frames,
             browser::browser_frame,
             browser::browser_input,

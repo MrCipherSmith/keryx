@@ -69,6 +69,31 @@ pub enum BrowserEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// The user's action opened a JavaScript dialog on tab `id`: the panel asks them
+    /// (`browser_dialog_answer`). `dialog` is `alert`, `confirm` or `prompt`.
+    Dialog {
+        id: u64,
+        dialog: String,
+        message: String,
+        #[serde(rename = "defaultPrompt")]
+        default_prompt: String,
+    },
+    /// Tab `id`'s dialog is gone: answered, timed out, or its page went away.
+    DialogClosed { id: u64 },
+    /// The user opened a select on tab `id`: the panel shows its options (`browser_select_pick`).
+    Select { id: u64, options: Vec<SelectOption>, selected: i64 },
+    /// The cursor the page shows under the pointer on tab `id` (a CSS cursor keyword).
+    Cursor { id: u64, cursor: String },
+}
+
+/// One option of a page's select, as the panel's menu lists it (text only; the page's own).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SelectOption {
+    pub label: String,
+    pub disabled: bool,
+    /// The label of the option's group, empty outside one.
+    pub group: String,
 }
 
 #[derive(Default)]
@@ -832,6 +857,22 @@ pub fn browser_engine_retry(app: AppHandle, view: Webview) -> Result<engine::Kin
     }
     engine::forget_kind(&app, label);
     Ok(engine::kind(&app, label))
+}
+
+/// The user's answer to the dialog on tab `id` (Chromium engine): OK (`accept`, with the typed
+/// `text` for a prompt) or Cancel.
+#[tauri::command]
+pub async fn browser_dialog_answer(app: AppHandle, view: Webview, id: u64, accept: bool, text: Option<String>) -> Result<(), String> {
+    let label = view.label().to_string();
+    blocking(move || engine::answer_dialog(&app, &label, id, accept, text)).await
+}
+
+/// The option the user chose in the select menu of tab `id` (Chromium engine); `None` closes the
+/// menu without a change.
+#[tauri::command]
+pub async fn browser_select_pick(app: AppHandle, view: Webview, id: u64, index: Option<u32>) -> Result<(), String> {
+    let label = view.label().to_string();
+    blocking(move || engine::pick_option(&app, &label, id, index)).await
 }
 
 /// The Chromium engine's screencast of the active tab, for the panel's canvas.

@@ -14,11 +14,18 @@ All notable changes to `keryx` are documented here. The format follows
 - Desktop: Settings → Integrations → Voice shows which parts of Kesha Voice Kit are installed on this Mac (the kesha command, the speech models and voices, pause detection) and installs a missing part with one button, showing the installer's output as it runs; a running step can be cancelled. Keryx runs Kesha's own installer and bundles nothing. The voices can be chosen for any of the nine languages Kesha speaks, not only the app's own two. On a network that inspects secure connections (Zscaler and the like), whose certificate Kesha's own downloader refuses, the download runs again through a mirror Keryx starts on 127.0.0.1 for that download: it fetches the same files from huggingface.co with macOS's `curl`, which trusts the system's certificates, and Kesha still checks each file against its pinned hash. Pause detection, which Kesha fetches from github.com, is placed in Kesha's cache the same way and checked against that hash. `kesha` is also found in Bun's own folder (`~/.bun/bin`) when the login shell's PATH does not name it, and the composer's voice buttons appear as soon as an installation ends. Not yet tried in the running application.
 - The browser panel offers Chrome's sign-in when the open page's site is signed in in Google Chrome but not in the panel: **Use Chrome's sign-in** copies that site's cookies and reloads the page. Deciding whether to offer reads only cookie names and hosts from Chrome, never values, and asks for no Keychain access; the copy itself asks as the cookie import does.
 - An **Open in Chrome** button in the browser panel's address bar opens the page in Google Chrome, where the user's own sign-ins are.
+- The browser panel's Chromium engine now shows what its screencast used to leave out:
+  - A page's select opens as a menu over the page, and arrows, typed letters, Enter and Esc work in it.
+  - The cursor follows the page, for example a pointer over links and a text cursor over fields.
+  - A file input opens the system's file picker.
+  - An alert, confirm or prompt that the user's own action opened is asked in the app; unanswered, it is dismissed after two minutes. Dialogs opened by the agent's actions are still dismissed at once and logged for the agent.
+- Cmd+C and Cmd+X on a page in the browser panel put the selection on the Mac's clipboard. Before, the text stayed inside the panel's Chrome.
 
 ### Fixed
 
 - Sites no longer see the browser panel's Chromium as a bot: it sends an ordinary Chrome user agent instead of `HeadlessChrome/…`, and `navigator.webdriver` is false. Sign-in pages and bot checks refused it before.
 - When Chrome cannot start, the browser panel now says why and offers **Try Chrome again**. Before, the project silently switched to WebKit until the app quit.
+- Cmd+A, Cmd+C, Cmd+X and Cmd+Z now work on a page in the browser panel with any keyboard layout, including Russian.
 
 ## [0.5.2] - 2026-12-12
 

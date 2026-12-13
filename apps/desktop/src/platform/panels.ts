@@ -76,7 +76,23 @@ export type BrowserEvent =
   | { kind: "closed"; id: number }
   | { kind: "show"; id: number }
   /** The project's browser engine changed: Chromium could not start (`reason`), so WebKit runs until the user tries Chrome again. */
-  | { kind: "engine"; engine: "webkit" | "chromium"; reason?: string };
+  | { kind: "engine"; engine: "webkit" | "chromium"; reason?: string }
+  /** The user's action opened a JavaScript dialog on tab `id`; answer it with `browserDialogAnswer`. */
+  | { kind: "dialog"; id: number; dialog: "alert" | "confirm" | "prompt"; message: string; defaultPrompt: string }
+  /** Tab `id`'s dialog is gone (answered, timed out, or its page left). */
+  | { kind: "dialogClosed"; id: number }
+  /** The user opened a select on tab `id`; answer with `browserSelectPick`. */
+  | { kind: "select"; id: number; options: SelectOption[]; selected: number }
+  /** The cursor the page shows under the pointer on tab `id` (a CSS cursor keyword). */
+  | { kind: "cursor"; id: number; cursor: string };
+
+/** One option of a page's select (the page's own text). */
+export interface SelectOption {
+  label: string;
+  disabled: boolean;
+  /** Its group's label; empty outside a group. */
+  group: string;
+}
 
 export const browserList = () => invoke<BrowserTab[]>("browser_list");
 export const browserOpen = (cwd: string, url: string) => invoke<BrowserTab>("browser_open", { cwd, url });
@@ -126,8 +142,16 @@ export type BrowserInput =
   | { kind: "mouse"; type: "mousePressed" | "mouseReleased" | "mouseMoved"; x: number; y: number; button?: "left" | "middle" | "right" | "none"; buttons?: number; clicks?: number; modifiers?: number }
   | { kind: "wheel"; x: number; y: number; dx: number; dy: number; modifiers?: number }
   | { kind: "key"; type: "keyDown" | "keyUp"; key: string; code: string; text?: string; keyCode?: number; modifiers?: number }
-  | { kind: "text"; text: string };
+  | { kind: "text"; text: string }
+  /** Cmd+C (Cmd+X with `cut`): the host puts the page's selection on the Mac's clipboard, then hands the page the chord. */
+  | { kind: "copy"; cut: boolean };
 export const browserInput = (id: number, event: BrowserInput) => invoke<void>("browser_input", { id, event });
+
+/** The user's answer to tab `id`'s dialog: OK (`accept`, with `text` for a prompt) or Cancel. */
+export const browserDialogAnswer = (id: number, accept: boolean, text?: string) =>
+  invoke<void>("browser_dialog_answer", { id, accept, text: text ?? null });
+/** The option the user chose in tab `id`'s select menu (its index); `null` closes the menu unchanged. */
+export const browserSelectPick = (id: number, index: number | null) => invoke<void>("browser_select_pick", { id, index });
 
 /** A profile of the installed Google Chrome. */
 export interface ChromeProfile {

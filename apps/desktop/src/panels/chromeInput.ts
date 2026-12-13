@@ -57,6 +57,15 @@ export function keyInput(type: "keyDown" | "keyUp", e: Pick<KeyboardEvent, "key"
   return { kind: "key", type, key: e.key, code: e.code, ...(text !== undefined ? { text } : {}), keyCode: e.keyCode || undefined, modifiers: modifiers(e) };
 }
 
+/**
+ * The letter a Cmd chord stands for: the typed letter on a Latin layout, as macOS does (Cmd+Z undoes
+ * on a German layout too), the key's place on a layout without Latin letters (Cmd+C with Russian).
+ */
+export function chordLetter(e: Pick<KeyboardEvent, "key" | "code">): string {
+  if (/^[a-z]$/i.test(e.key)) return e.key.toLowerCase();
+  return e.code.startsWith("Key") ? e.code.slice(3).toLowerCase() : "";
+}
+
 /** App shortcuts the canvas must leave to the app (panel toggles, the picker, window commands). */
 export function isAppShortcut(e: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">): boolean {
   if (e.metaKey && e.shiftKey && (e.code === "KeyB" || e.code === "KeyC")) return true;

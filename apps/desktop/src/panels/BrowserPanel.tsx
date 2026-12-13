@@ -6,6 +6,7 @@ import { onOverlayChange, overlayOpen, Spinner } from "../components/ui";
 import { openInChrome } from "../platform/commands";
 import {
   browserClose,
+  browserDialogAnswer,
   browserEngine,
   browserEngineRetry,
   browserGo,
@@ -16,16 +17,19 @@ import {
   browserPick,
   browserPickCancel,
   browserSelect,
+  browserSelectPick,
   cookieHint,
   cookieImport,
   isPicked,
   onBrowserEvent,
   type BrowserEngine,
+  type BrowserEvent,
   type BrowserTab,
   type SignInHint,
 } from "../platform/panels";
 import { ChromeView } from "./ChromeView";
 import { CookieImportDialog } from "./CookieImportDialog";
+import { PageDialog } from "./PageDialog";
 import { addPick } from "./elementPicks";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -54,6 +58,15 @@ export function isLoopback(url: string): boolean {
     return h === "localhost" || h.endsWith(".localhost") || h.startsWith("127.") || h === "[::1]" || h === "0.0.0.0";
   } catch {
     return false;
+  }
+}
+
+/** The host of a page's address, or nothing for an address without one. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
   }
 }
 
@@ -107,6 +120,12 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
   const [hint, setHint] = useState<{ site: string; tab: number; offer: SignInHint } | null>(null);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // What the page shows outside its own pixels (Chromium): a dialog waiting for the user, an open
+  // select's options, and the cursor under the pointer.
+  // Dialogs wait per tab; the active tab's is asked first.
+  const [pageDialogs, setPageDialogs] = useState<Extract<BrowserEvent, { kind: "dialog" }>[]>([]);
+  const [menu, setMenu] = useState<Extract<BrowserEvent, { kind: "select" }> | null>(null);
+  const [cursor, setCursor] = useState<Extract<BrowserEvent, { kind: "cursor" }> | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -138,7 +157,13 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
       } else if (e.kind === "closed") {
         setTabs((t) => t.filter((x) => x.id !== e.id));
         setActive((a) => (a === e.id ? null : a));
-      } else setActive(e.id);
+        setPageDialogs((list) => list.filter((d) => d.id !== e.id));
+        setMenu((m) => (m?.id === e.id ? null : m));
+      } else if (e.kind === "dialog") setPageDialogs((list) => [...list.filter((d) => d.id !== e.id), e]);
+      else if (e.kind === "dialogClosed") setPageDialogs((list) => list.filter((d) => d.id !== e.id));
+      else if (e.kind === "select") setMenu(e);
+      else if (e.kind === "cursor") setCursor(e);
+      else setActive(e.id);
     }).then((u) => (live ? (off = u) : u()));
     return () => {
       live = false;
@@ -176,6 +201,29 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
 
   // A note about one tab's import does not follow the user to another tab.
   useEffect(() => setNotice(null), [active]);
+
+  // A select menu belongs to the tab it opened on: leaving that tab closes it unchanged.
+  useEffect(() => {
+    if (menu && menu.id !== active) {
+      void browserSelectPick(menu.id, null).catch(() => {});
+      setMenu(null);
+    }
+  }, [menu, active]);
+
+  const pickOption = (index: number | null) => {
+    if (!menu) return;
+    setMenu(null);
+    void browserSelectPick(menu.id, index).catch((e) => setError(errText(e)));
+  };
+
+  const pageDialog = pageDialogs.find((d) => d.id === active) ?? pageDialogs[0] ?? null;
+  const answerDialog = (accept: boolean, text?: string) => {
+    if (!pageDialog) return;
+    setPageDialogs((list) => list.filter((d) => d !== pageDialog));
+    void browserDialogAnswer(pageDialog.id, accept, text).catch((e) => setError(errText(e)));
+  };
+  // The dialog's site comes from its tab's address, never from the page.
+  const dialogSite = pageDialog ? (tabs.find((t) => t.id === pageDialog.id)?.url ?? "") : "";
 
   const copyChromeSignIn = async () => {
     if (!hint) return;
@@ -422,6 +470,9 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
         </IconButton>
       </form>
       {cookiesOpen ? <CookieImportDialog cwd={cwd} engine={engine} onClose={() => setCookiesOpen(false)} /> : null}
+      {pageDialog ? (
+        <PageDialog key={`${pageDialog.id}:${pageDialog.message}`} request={pageDialog} site={hostOf(dialogSite)} onAnswer={answerDialog} />
+      ) : null}
       {error ? (
         <div className="browser-error" role="alert">
           <Icon name="alert" size={13} />
@@ -479,7 +530,14 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
         </Banner>
       ) : null}
       <div ref={body} className="browser-body" data-testid="browser-body">
-        {engine === "chromium" && activeTab ? <ChromeView tab={activeTab.id} /> : null}
+        {engine === "chromium" && activeTab ? (
+          <ChromeView
+            tab={activeTab.id}
+            cursor={cursor?.id === activeTab.id ? cursor.cursor : undefined}
+            menu={menu?.id === activeTab.id ? menu : null}
+            onMenuPick={pickOption}
+          />
+        ) : null}
         {!activeTab ? (
           <div className="panel-empty">
             <span>{remoteHost ? `Open a development server on ${remoteHost} using localhost:5173, or enter a web address.` : "Type a local dev server address (localhost:5173) or any http(s) address. Sign-ins made here stay in this browser; the ↗ button opens a page in Chrome with your own."}</span>

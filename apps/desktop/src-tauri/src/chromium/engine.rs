@@ -32,7 +32,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
 
@@ -132,6 +132,25 @@ pub enum InputEvent {
     Text {
         text: String,
     },
+    /// The user's Cmd+C (or Cmd+X with `cut`): the selection goes to the Mac's clipboard, then the
+    /// page gets the chord, so its own copy and cut handling still runs.
+    Copy {
+        #[serde(default)]
+        cut: bool,
+    },
+}
+
+impl InputEvent {
+    /// Whether the user meant to act on the page (a press, a key, typed or copied text), as opposed to
+    /// moving the pointer or scrolling. What the page opens right after such input is the user's.
+    pub fn is_intent(&self) -> bool {
+        match self {
+            InputEvent::Mouse { ty, .. } => ty == "mousePressed",
+            InputEvent::Key { ty, .. } => ty == "keyDown",
+            InputEvent::Text { .. } | InputEvent::Copy { .. } => true,
+            InputEvent::Wheel { .. } => false,
+        }
+    }
 }
 
 const META: i64 = 4;
@@ -139,10 +158,21 @@ const ALT: i64 = 1;
 const SHIFT: i64 = 8;
 
 /// The editing command a macOS chord stands for (Cmd and Opt chords; Shift extends the selection).
-pub fn editing_command(key: &str, mods: i64) -> Option<&'static str> {
+/// A letter chord goes by the typed letter, as macOS does, so Cmd+Z undoes on a German layout too;
+/// on a layout without Latin letters it goes by the key's place (`code`), so Cmd+A selects all with
+/// a Russian layout, which reports the key `ф` for it.
+pub fn editing_command(key: &str, code: &str, mods: i64) -> Option<&'static str> {
     let shift = mods & SHIFT != 0;
     if mods & META != 0 {
-        return Some(match (key.to_lowercase().as_str(), shift) {
+        let name = if key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic()) {
+            key.to_ascii_lowercase()
+        } else {
+            match code.strip_prefix("Key") {
+                Some(letter) => letter.to_lowercase(),
+                None => key.to_lowercase(),
+            }
+        };
+        return Some(match (name.as_str(), shift) {
             ("a", _) => "selectAll",
             ("c", _) => "copy",
             ("x", _) => "cut",
@@ -207,13 +237,26 @@ pub fn input_calls(ev: &InputEvent) -> Vec<(&'static str, Value)> {
             }
             // Headless Chrome does not turn macOS editing chords into editing commands by itself.
             if kind == "rawKeyDown" {
-                if let Some(c) = editing_command(key, mods) {
+                if let Some(c) = editing_command(key, code, mods) {
                     p["commands"] = json!([c]);
                 }
             }
             vec![("Input.dispatchKeyEvent", p)]
         }
         InputEvent::Text { text } => vec![("Input.insertText", json!({ "text": text }))],
+        InputEvent::Copy { cut } => {
+            let (key, code, vk, command) = if *cut { ("x", "KeyX", 88, "cut") } else { ("c", "KeyC", 67, "copy") };
+            vec![
+                (
+                    "Input.dispatchKeyEvent",
+                    json!({ "type": "rawKeyDown", "key": key, "code": code, "modifiers": META, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk, "commands": [command] }),
+                ),
+                (
+                    "Input.dispatchKeyEvent",
+                    json!({ "type": "keyUp", "key": key, "code": code, "modifiers": META, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk }),
+                ),
+            ]
+        }
     }
 }
 
@@ -239,6 +282,13 @@ struct ViewState {
     casting: Option<String>,
     latest: Option<Latest>,
     frame_seq: u64,
+    /// When the user last acted on the page from the panel (`InputEvent::is_intent`).
+    last_input: Option<Instant>,
+    /// Dialogs shown to the user: tab → the dialog's number (a timeout answers only its own).
+    dialogs: HashMap<u64, u64>,
+    dialog_seq: u64,
+    /// Tab → the context of the panel script whose select menu is open (`pick_option`).
+    menus: HashMap<u64, i64>,
 }
 
 impl ViewState {
@@ -479,6 +529,14 @@ fn launch_view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
                 let Some(v) = weak.upgrade() else { return };
                 let page = v.state.lock().unwrap().tabs.iter().find(|t| t.id == id).map(|t| t.page.clone());
                 if let Some(page) = page {
+                    // Read before the chord reaches the page: a cut removes the selection.
+                    if matches!(ev, InputEvent::Copy { .. }) {
+                        if let Ok(text) = page.selection_text() {
+                            if !text.is_empty() {
+                                let _ = to_clipboard(&text);
+                            }
+                        }
+                    }
                     for (method, params) in input_calls(&ev) {
                         let _ = page.call(method, params);
                     }
@@ -615,8 +673,167 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
             // Acknowledged once handed to the panel: the browser sends the next frame only then.
             let _ = v.browser.cdp.call_within(Some(session), "Page.screencastFrameAck", json!({ "sessionId": ack }), Duration::from_secs(5));
         }
+        "Page.javascriptDialogOpening" => {
+            let Some((id, page)) = own_tab(v, session) else { return };
+            let kind = p.get("type").and_then(Value::as_str).unwrap_or("alert").to_string();
+            if kind == "beforeunload" || !user_recent(v, DIALOG_WINDOW) {
+                // Leaving a page is allowed; a dialog the agent's action opened is dismissed (the page
+                // logs it for the agent), as the page would without the panel.
+                let accept = super::page::dialog_accepts(p);
+                std::thread::spawn(move || {
+                    let _ = page.call_within("Page.handleJavaScriptDialog", json!({ "accept": accept }), Duration::from_secs(5));
+                });
+                return;
+            }
+            let seq = {
+                let mut s = v.state.lock().unwrap();
+                s.dialog_seq += 1;
+                let seq = s.dialog_seq;
+                s.dialogs.insert(id, seq);
+                seq
+            };
+            let text = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").chars().take(4000).collect::<String>();
+            browser::emit_event(app, &v.label, BrowserEvent::Dialog { id, dialog: kind, message: text("message"), default_prompt: text("defaultPrompt") });
+            // An unanswered dialog would hold the page (and every call to it) for good.
+            let (app, v) = (app.clone(), v.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(DIALOG_WAIT);
+                let still_open = {
+                    let mut s = v.state.lock().unwrap();
+                    let mine = s.dialogs.get(&id) == Some(&seq);
+                    if mine {
+                        s.dialogs.remove(&id);
+                    }
+                    mine
+                };
+                if still_open {
+                    let _ = page.call_within("Page.handleJavaScriptDialog", json!({ "accept": false }), Duration::from_secs(5));
+                    browser::emit_event(&app, &v.label, BrowserEvent::DialogClosed { id });
+                }
+            });
+        }
+        "Page.javascriptDialogClosed" => {
+            let Some((id, _)) = own_tab(v, session) else { return };
+            v.state.lock().unwrap().dialogs.remove(&id);
+            browser::emit_event(app, &v.label, BrowserEvent::DialogClosed { id });
+        }
+        "Page.fileChooserOpened" => {
+            let Some((_, page)) = own_tab(v, session) else { return };
+            // Only the user's own click picks files; a chooser the agent's click opened stays unanswered.
+            if !user_recent(v, MENU_WINDOW) {
+                return;
+            }
+            let Some(node) = p.get("backendNodeId").and_then(Value::as_i64) else { return };
+            let multiple = p.get("mode").and_then(Value::as_str) == Some("selectMultiple");
+            let (app, v) = (app.clone(), v.clone());
+            std::thread::spawn(move || {
+                let files = choose_files(&app, multiple);
+                // What the page does with the files (an alert, say) answers the user, however long
+                // they spent in the picker.
+                v.state.lock().unwrap().last_input = Some(Instant::now());
+                if !files.is_empty() {
+                    let _ = page.call("DOM.setFileInputFiles", json!({ "files": files, "backendNodeId": node }));
+                }
+            });
+        }
+        "Runtime.bindingCalled" if p.get("name").and_then(Value::as_str) == Some(super::page::UI_BINDING) => {
+            let Some((id, _)) = own_tab(v, session) else { return };
+            let Some(message) = p.get("payload").and_then(Value::as_str).and_then(|t| serde_json::from_str::<Value>(t).ok()) else { return };
+            match message.get("kind").and_then(Value::as_str) {
+                Some("cursor") => {
+                    let cursor = cursor_keyword(message.get("cursor").and_then(Value::as_str).unwrap_or("")).to_string();
+                    browser::emit_event(app, &v.label, BrowserEvent::Cursor { id, cursor });
+                }
+                // A select the agent's click opened gets no menu: the agent does not read the panel.
+                Some("select") if user_recent(v, MENU_WINDOW) => {
+                    let Some(context) = p.get("executionContextId").and_then(Value::as_i64) else { return };
+                    let options: Vec<browser::SelectOption> =
+                        message.get("options").cloned().and_then(|o| serde_json::from_value(o).ok()).unwrap_or_default();
+                    let options = options.into_iter().take(MAX_OPTIONS).map(clean_option).collect();
+                    let selected = message.get("selected").and_then(Value::as_i64).unwrap_or(-1);
+                    v.state.lock().unwrap().menus.insert(id, context);
+                    browser::emit_event(app, &v.label, BrowserEvent::Select { id, options, selected });
+                }
+                _ => {}
+            }
+        }
         _ => {}
     }
+}
+
+/// How recent the user's own input must be for a dialog the page opens to be theirs to answer.
+const DIALOG_WINDOW: Duration = Duration::from_secs(10);
+/// How recent it must be for a select menu or a file chooser (they open on the click itself).
+const MENU_WINDOW: Duration = Duration::from_secs(3);
+/// How long a dialog shown to the user waits for an answer before it is dismissed.
+const DIALOG_WAIT: Duration = Duration::from_secs(120);
+const MAX_OPTIONS: usize = 500;
+
+/// Whether the user acted on the view's page from the panel within `within`.
+fn user_recent(v: &View, within: Duration) -> bool {
+    v.state.lock().unwrap().last_input.is_some_and(|t| t.elapsed() <= within)
+}
+
+/// The view's tab whose CDP session is `session`.
+fn own_tab(v: &View, session: Option<&str>) -> Option<(u64, Arc<Page>)> {
+    let session = session?;
+    v.state.lock().unwrap().tabs.iter().find(|t| t.page.session == session).map(|t| (t.id, t.page.clone()))
+}
+
+/// The cursors the panel shows as the page asks; anything else (an image, an unknown value) is the
+/// default arrow.
+const CURSORS: &[&str] = &[
+    "default", "pointer", "text", "vertical-text", "move", "grab", "grabbing", "not-allowed", "no-drop", "wait", "progress", "help",
+    "crosshair", "cell", "copy", "alias", "context-menu", "all-scroll", "zoom-in", "zoom-out", "col-resize", "row-resize", "ew-resize",
+    "ns-resize", "nesw-resize", "nwse-resize", "n-resize", "s-resize", "e-resize", "w-resize", "ne-resize", "nw-resize", "se-resize",
+    "sw-resize", "none",
+];
+
+pub fn cursor_keyword(css: &str) -> &'static str {
+    let wanted = css.rsplit(',').next().unwrap_or("").trim().to_ascii_lowercase();
+    CURSORS.iter().copied().find(|c| *c == wanted).unwrap_or("default")
+}
+
+/// An option as the panel shows it: page text trimmed to a sane length.
+fn clean_option(o: browser::SelectOption) -> browser::SelectOption {
+    browser::SelectOption { label: o.label.chars().take(200).collect(), disabled: o.disabled, group: o.group.chars().take(100).collect() }
+}
+
+/// Put `text` on the Mac's clipboard (headless Chrome keeps a clipboard of its own).
+fn to_clipboard(text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let mut child = std::process::Command::new("/usr/bin/pbcopy")
+        // A GUI app may have no locale set, and pbcopy would then mangle non-ASCII text.
+        .env("LANG", "en_US.UTF-8")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Could not copy: {e}"))?;
+    // The pipe closes at the end of this match, so pbcopy sees the end of the text before the wait.
+    let wrote = match child.stdin.take() {
+        Some(mut stdin) => stdin.write_all(text.as_bytes()),
+        None => Ok(()),
+    };
+    let status = child.wait().map_err(|e| format!("Could not copy: {e}"))?;
+    wrote.map_err(|e| format!("Could not copy: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Could not copy: pbcopy failed".into())
+    }
+}
+
+/// The files the user picks for a page's file input in the system's open panel (none when they cancel).
+fn choose_files(app: &AppHandle, multiple: bool) -> Vec<String> {
+    use tauri_plugin_dialog::DialogExt;
+    let dialog = app.dialog().file().set_title("Choose files for the page");
+    let picked: Vec<String> = if multiple {
+        dialog.blocking_pick_files().unwrap_or_default().into_iter().map(|f| f.to_string()).collect()
+    } else {
+        dialog.blocking_pick_file().map(|f| f.to_string()).into_iter().collect()
+    };
+    picked.into_iter().filter(|f| !f.is_empty()).collect()
 }
 
 /// Size the page's viewport to the panel body.
@@ -669,6 +886,7 @@ fn adopt(app: &AppHandle, v: &Arc<View>, page: Arc<Page>, reveal: bool, opener_u
     let viewport = v.state.lock().unwrap().viewport;
     apply_viewport(&page, viewport);
     let (url, title) = page.url_and_title();
+    let ui_page = page.clone();
     {
         // Under the views lock: a view that is closing meanwhile (`close_view`) either drains this
         // tab with its others or is gone already, and then the tab is not left in a shared browser.
@@ -683,6 +901,8 @@ fn adopt(app: &AppHandle, v: &Arc<View>, page: Arc<Page>, reveal: bool, opener_u
         s.tabs.push(Tab { id, page, url, title, loading: false, opener_url });
         s.active = Some(id);
     }
+    // Once the tab is the view's, so its dialogs (no longer answered by the page) reach `on_event`.
+    let _ = ui_page.enable_panel_ui();
     refresh_screencast(v);
     emit_tab(app, v, id);
     if reveal {
@@ -843,8 +1063,41 @@ pub fn frame(app: &AppHandle, label: &str, tab: u64) -> Arc<Vec<u8>> {
 /// Queue the user's input for tab `id`; one worker per view applies it in arrival order.
 pub fn input(app: &AppHandle, label: &str, id: u64, ev: InputEvent) -> Result<(), String> {
     let v = existing(app, label).ok_or("The browser is not running")?;
+    if ev.is_intent() {
+        v.state.lock().unwrap().last_input = Some(Instant::now());
+    }
     let tx = v.input.lock().unwrap().clone().ok_or("The browser is closing")?;
     tx.send((id, ev)).map_err(|_| "The browser is closing".to_string())
+}
+
+/// The user's answer to the dialog on tab `id`.
+pub fn answer_dialog(app: &AppHandle, label: &str, id: u64, accept: bool, text: Option<String>) -> Result<(), String> {
+    let v = existing(app, label).ok_or("The browser is not running")?;
+    let (_, page) = page(app, label, Some(id))?;
+    let mut params = json!({ "accept": accept });
+    if let Some(t) = text {
+        params["promptText"] = json!(t);
+    }
+    // A dialog the page opens next (a confirm after a confirm) is still the user's to answer.
+    v.state.lock().unwrap().last_input = Some(Instant::now());
+    page.call_within("Page.handleJavaScriptDialog", params, Duration::from_secs(5))?;
+    // Only an answered dialog loses its timeout: one the answer did not reach still closes in time.
+    v.state.lock().unwrap().dialogs.remove(&id);
+    Ok(())
+}
+
+/// Apply the user's choice (`None`: no change) in tab `id`'s open select menu.
+pub fn pick_option(app: &AppHandle, label: &str, id: u64, index: Option<u32>) -> Result<(), String> {
+    let v = existing(app, label).ok_or("The browser is not running")?;
+    let context = {
+        let mut s = v.state.lock().unwrap();
+        // What the page does on the change (an alert, say) answers the user.
+        s.last_input = Some(Instant::now());
+        s.menus.remove(&id).ok_or("No select menu is open on this tab")?
+    };
+    let (_, page) = page(app, label, Some(id))?;
+    let i = index.map_or(-1, i64::from);
+    page.evaluate_in(context, &format!("globalThis.__kxUiPick ? globalThis.__kxUiPick({i}) : false"), Duration::from_secs(5)).map(|_| ())
 }
 
 /// Wrap a script written as an async function body (`pick.js`) as an expression.
@@ -981,12 +1234,65 @@ mod tests {
 
     #[test]
     fn mac_editing_chords_become_editing_commands() {
-        assert_eq!(editing_command("c", META), Some("copy"));
-        assert_eq!(editing_command("x", META), Some("cut"));
-        assert_eq!(editing_command("ArrowLeft", META | SHIFT), Some("moveToBeginningOfLineAndModifySelection"));
-        assert_eq!(editing_command("ArrowRight", ALT), Some("moveWordRight"));
-        assert_eq!(editing_command("ArrowRight", 0), None);
-        assert_eq!(editing_command("q", META), None);
+        assert_eq!(editing_command("c", "KeyC", META), Some("copy"));
+        assert_eq!(editing_command("x", "KeyX", META), Some("cut"));
+        assert_eq!(editing_command("ArrowLeft", "ArrowLeft", META | SHIFT), Some("moveToBeginningOfLineAndModifySelection"));
+        assert_eq!(editing_command("ArrowRight", "ArrowRight", ALT), Some("moveWordRight"));
+        assert_eq!(editing_command("ArrowRight", "ArrowRight", 0), None);
+        assert_eq!(editing_command("q", "KeyQ", META), None);
+        // A Russian layout reports the key `ф` for the A key: the chord still selects all.
+        assert_eq!(editing_command("ф", "KeyA", META), Some("selectAll"));
+        assert_eq!(editing_command("я", "KeyZ", META | SHIFT), Some("redo"));
+        // Latin layouts go by the letter: German Z sits where QWERTY has Y, French A where it has Q.
+        assert_eq!(editing_command("z", "KeyY", META), Some("undo"));
+        assert_eq!(editing_command("y", "KeyZ", META), None);
+        assert_eq!(editing_command("a", "KeyQ", META), Some("selectAll"));
+    }
+
+    #[test]
+    fn a_copy_reads_the_selection_first_then_hands_the_page_its_chord() {
+        let copy: InputEvent = serde_json::from_value(json!({ "kind": "copy" })).unwrap();
+        assert_eq!(copy, InputEvent::Copy { cut: false });
+        let calls = input_calls(&copy);
+        assert_eq!(calls.len(), 2);
+        assert_eq!((calls[0].1["type"].as_str(), calls[0].1["commands"].clone()), (Some("rawKeyDown"), json!(["copy"])));
+        assert_eq!(calls[1].1["type"], "keyUp");
+        let cut: InputEvent = serde_json::from_value(json!({ "kind": "copy", "cut": true })).unwrap();
+        assert_eq!(input_calls(&cut)[0].1["commands"], json!(["cut"]));
+        assert_eq!(input_calls(&cut)[0].1["modifiers"], META);
+    }
+
+    #[test]
+    fn only_presses_keys_and_text_count_as_the_users_intent() {
+        let ev = |v: Value| serde_json::from_value::<InputEvent>(v).unwrap();
+        assert!(ev(json!({ "kind": "mouse", "type": "mousePressed", "x": 1.0, "y": 1.0 })).is_intent());
+        assert!(!ev(json!({ "kind": "mouse", "type": "mouseMoved", "x": 1.0, "y": 1.0 })).is_intent());
+        assert!(!ev(json!({ "kind": "mouse", "type": "mouseReleased", "x": 1.0, "y": 1.0 })).is_intent());
+        assert!(ev(json!({ "kind": "key", "type": "keyDown", "key": "a", "code": "KeyA" })).is_intent());
+        assert!(!ev(json!({ "kind": "key", "type": "keyUp", "key": "a", "code": "KeyA" })).is_intent());
+        assert!(!ev(json!({ "kind": "wheel", "x": 1.0, "y": 1.0, "dx": 0.0, "dy": 5.0 })).is_intent());
+        assert!(ev(json!({ "kind": "text", "text": "hi" })).is_intent());
+        assert!(ev(json!({ "kind": "copy" })).is_intent());
+    }
+
+    #[test]
+    fn the_panel_shows_known_cursors_only() {
+        assert_eq!(cursor_keyword("pointer"), "pointer");
+        assert_eq!(cursor_keyword(" Text "), "text");
+        assert_eq!(cursor_keyword("url(\"https://x/c.png\") 4 4, grab"), "grab");
+        assert_eq!(cursor_keyword("url(x.png)"), "default");
+        assert_eq!(cursor_keyword("-webkit-grab"), "default");
+        assert_eq!(cursor_keyword(""), "default");
+    }
+
+    #[test]
+    fn select_options_are_trimmed_to_what_a_menu_shows() {
+        let long = browser::SelectOption { label: "x".repeat(500), disabled: true, group: "g".repeat(300) };
+        let o = clean_option(long);
+        assert_eq!((o.label.chars().count(), o.group.chars().count(), o.disabled), (200, 100, true));
+        let parsed: Vec<browser::SelectOption> = serde_json::from_value(json!([{ "label": "One" }, { "label": "Two", "disabled": true, "group": "G" }])).unwrap();
+        assert_eq!(parsed[0], browser::SelectOption { label: "One".into(), disabled: false, group: String::new() });
+        assert!(parsed[1].disabled);
     }
 
     #[test]

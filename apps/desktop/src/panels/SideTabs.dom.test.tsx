@@ -35,6 +35,8 @@ mock.module("../platform/panels", () => ({
   browserFrames: async () => {},
   browserFrame: async () => new ArrayBuffer(0),
   browserInput: async () => {},
+  browserDialogAnswer: async () => {},
+  browserSelectPick: async () => {},
   browserPick: async () => null,
   browserPickCancel: async () => {},
   isPicked: (r: unknown) => typeof r === "object" && r !== null,
