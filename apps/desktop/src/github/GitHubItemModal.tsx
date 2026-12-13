@@ -186,6 +186,9 @@ function GitHubItemModalOpen({
 
   // The issue-origin body reports the issue it loaded, for the header (its title and link).
   const [originLoaded, setOriginLoaded] = useState<{ key: string; issue: IssueDetailData } | null>(null);
+  // Stable: IssueOriginDetail and IssueDetail re-read when these change, and a load updates this component.
+  const onAccountChanged = useCallback(() => invalidateIssues("access: GitHub account changed."), [invalidateIssues]);
+  const onAccessLost = useCallback((reason: string) => invalidateIssues(reason), [invalidateIssues]);
   const onOriginLoaded = useCallback((issue: IssueDetailData) => setOriginLoaded({ key: itemKey, issue }), [itemKey]);
   const originIssue = item.kind === "issue-origin" && originLoaded?.key === itemKey ? originLoaded.issue : null;
 
@@ -280,7 +283,7 @@ function GitHubItemModalOpen({
         close={() => github.closeItem()}
         request={issueRequest} onLoaded={onOriginLoaded}
         onWork={(action, ref, origin) => onIssueWork(action, ref, origin)}
-        onAccessDenied={() => github.issues.board.invalidate("access: GitHub account changed.")} />
+        onAccessDenied={onAccountChanged} />
       : reasonScreen(gateReason ?? "no-account", { onChooseAccount, ssh, browsing, account: githubAccount ?? null });
   } else if (item.kind === "issue" && issueRow && issueLogin) {
     const viewer = fetchedNow?.viewer ?? github.issues.snapshot?.viewer ?? { login: issueLogin, host: issueRow.ref.host, nodeId: "" };
@@ -288,7 +291,7 @@ function GitHubItemModalOpen({
       {...(!snapshotIssue && fetchedNow?.issue ? { verifiedDetail: fetchedNow.issue } : {})}
       request={issueRequest}
       close={() => github.closeItem()} mobile={false}
-      onAccessLost={reason => github.issues.board.invalidate(reason)}
+      onAccessLost={onAccessLost}
       actions={<>
         <Button size="sm" onClick={() => void onIssueWork("open-session", issueRow.ref)}>Open session</Button>
         {issueRow.work && issueRow.work.stage !== "none"
