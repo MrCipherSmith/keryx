@@ -199,6 +199,40 @@ test("an empty list says so, and the Review rules moved to this toolbar", async 
   expect(chose).toBe(1);
 });
 
+test("R1-M4 while no pull request can be chosen, the empty list says why and offers its action instead of Choose a pull request", async () => {
+  let acted = 0;
+  let chose = 0;
+  const unavailable = {
+    text: "Pull requests are read through this computer, which has no GitHub account or repository for this project yet.",
+    actionLabel: "Project Settings",
+    onAction: () => { acted++; },
+  };
+  // The window passes either the one or the other; given both, the reason wins, since the group it would open is absent.
+  await render(async () => snapshot([]), { pullRequestsUnavailable: unavailable, onChoosePullRequest: () => { chose++; } });
+  const empty = document.body.querySelector(".empty-state")!;
+  expect(empty.querySelector("h3")?.textContent).toBe("No Keryx reviews yet");
+  expect(empty.querySelector(".empty-body")?.textContent).toBe(unavailable.text);
+  expect([...empty.querySelectorAll(".empty-actions button")].map(b => b.textContent)).toEqual(["Project Settings"]);
+  expect(document.body.textContent).not.toContain("Start a review from a pull request");
+  expect(has("Choose a pull request")).toBe(false);
+  await click(button("Project Settings"));
+  expect(acted).toBe(1);
+  expect(chose).toBe(0);
+});
+
+test("R1-M4 the reason replaces only the no-reviews screen: a list with reviews, or a narrowed one, is unchanged", async () => {
+  const unavailable = { text: "GitHub could not be read for this project: gh failed", actionLabel: "Choose an account", onAction: () => {} };
+  await render(async () => snapshot([review(4, { state: "ready" })]), { pullRequestsUnavailable: unavailable });
+  expect(numbersIn(lane("Waiting on you"))).toEqual(["#4"]);
+  expect(document.body.textContent).not.toContain(unavailable.text);
+  expect(has("Choose an account")).toBe(false);
+  await type("Search reviews", "nothing like this");
+  expect(document.body.textContent).toContain("No matching reviews");
+  expect(document.body.textContent).not.toContain(unavailable.text);
+  expect(has("Reset search and filters")).toBe(true);
+  expect(has("Choose an account")).toBe(false);
+});
+
 test("AC8 the indicator lights for needs_answer, ready with a publication to choose and stopped, and stays off otherwise", async () => {
   const cases: Array<[Partial<ReviewSummary>, ReviewsTabIndicator]> = [
     [{ state: "needs_answer" }, "attention"],

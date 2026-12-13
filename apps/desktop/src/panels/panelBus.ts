@@ -1,7 +1,7 @@
 // Requests to the side panel from elsewhere in the window: the Run buttons (D-13).
 
-import { setPrefs } from "../lib/prefs";
 import { ptyClose, type PtyTab } from "../platform/panels";
+import { openSideGroup } from "./sideGroups";
 
 /** Where a Run click came from (flow 523): the session whose transcript showed the button. */
 export interface RunOrigin {
@@ -46,7 +46,7 @@ let pending: RunRequest[] = [];
  * just the tab.
  */
 export function runInTerminal(command: string, origin?: RunOrigin): void {
-  setPrefs({ sidePanel: "terminal" });
+  openSideGroup("terminal");
   const runId = origin && tracker ? tracker.requested(command, origin) : undefined;
   const request: RunRequest = runId === undefined ? { command } : { command, runId };
   if (listener) listener(request);
@@ -93,7 +93,7 @@ let pendingTabs: PtyTab[] = [];
 
 /** Open the panel on Terminal and show `tab` (adding it when the panel does not list it yet), focused. */
 export function showTerminalTab(tab: PtyTab): void {
-  setPrefs({ sidePanel: "terminal" });
+  openSideGroup("terminal");
   if (tabListener) tabListener(tab);
   else pendingTabs.push(tab);
 }

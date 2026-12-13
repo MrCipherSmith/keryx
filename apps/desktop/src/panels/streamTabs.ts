@@ -1,7 +1,7 @@
 // Read-only terminal tabs fed by the app instead of a PTY: the output of something keryx runs
 // (a background task) shown in the side panel's terminal, where long output reads best.
 
-import { setPrefs } from "../lib/prefs";
+import { openSideGroup } from "./sideGroups";
 
 /** Starts feeding `write`; `end` marks the source finished. Returns the stop function. */
 export type StreamSource = (write: (text: string) => void, end: (note: string) => void) => () => void;
@@ -21,7 +21,7 @@ let pending: StreamTab[] = [];
 
 /** Open the panel on Terminal and show `tab` (an existing tab with the same key is focused instead). */
 export function openStreamTab(tab: StreamTab): void {
-  setPrefs({ sidePanel: "terminal" });
+  openSideGroup("terminal");
   if (listener) listener(tab);
   else pending.push(tab);
 }

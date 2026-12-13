@@ -28,10 +28,24 @@ let session: { cwd?: string; mcpServers?: unknown[] } | undefined;
 const reads: string[] = [];
 const boardReads: string[] = [];
 const githubReads: { surface: string; login: string }[] = [];
+/**
+ * Every GitHub read made from the moment the host's account list reported the bound account unavailable (null before
+ * that): the window between that answer and the app's reaction to it counts too.
+ */
+let readsAfterAccountLoss: { surface: string; login: string }[] | null = null;
+function recordRead(read: { surface: string; login: string }) {
+  githubReads.push(read);
+  readsAfterAccountLoss?.push(read);
+}
 let binding = "remote-reader";
 let accountAvailable = true;
 let discoverable = false;
 const linked: string[] = [];
+const originIssue = {
+  ref: { host: "github.com", nodeId: "I_origin", repositoryId: "R_1", owner: "remote", repo: "project", number: 7, url: "https://github.com/remote/project/issues/7" },
+  title: "Source issue of the Flow", state: "open", author: "remote-reader", assignees: [], labels: [],
+  createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-02T00:00:00Z", body: "Body",
+};
 mockWindows("ssh-workspace");
 mockIPC(async (cmd, args) => {
   switch (cmd) {
@@ -58,6 +72,7 @@ mockIPC(async (cmd, args) => {
       }
       if (request.action === "list") {
         assert.equal(request.boundLogin, binding);
+        if (!accountAvailable) readsAfterAccountLoss ??= [];
         return { limited: true, accounts: [
           { login: "remote-reader", active: true, state: "success" },
           ...(accountAvailable ? [{ login: "remote-second", active: false, state: "success" }] : []),
@@ -71,11 +86,18 @@ mockIPC(async (cmd, args) => {
       if (request.action === "origin") {
         assert.equal(request.login, "remote-reader");
         assert.equal(request.localGithub, undefined);
-        githubReads.push({ surface: "issue origin", login: request.login });
-        return { viewer: { host: "github.com", login: request.login, nodeId: request.login }, issue: null };
+        recordRead({ surface: "issue origin", login: request.login });
+        return { viewer: { host: "github.com", login: request.login, nodeId: request.login }, issue: originIssue };
+      }
+      if (request.action === "comments") return { viewer: { host: "github.com", login: request.login, nodeId: request.login }, items: [], nextCursor: null };
+      if (request.action === "workspace" || request.action === "open-session") {
+        // Issue work from the issue-origin modal: the host account, read on the host (no local browsing account).
+        assert.equal(request.localGithub, undefined);
+        recordRead({ surface: `issue ${request.action}`, login: request.login });
+        return { projects: [{ cwd: ssh.path }], flows: [], checkout: { cwd: ssh.path } };
       }
       if (request.login.startsWith("mac-")) assert.deepEqual(request.localGithub, { repository: "remote/project", login: request.login });
-      githubReads.push({ surface: "issues", login: request.login });
+      recordRead({ surface: "issues", login: request.login });
       return { viewer: { host: "github.com", login: request.login, nodeId: request.login }, items: [], nextCursor: null, incomplete: false };
     }
     case "review_board": {
@@ -85,7 +107,7 @@ mockIPC(async (cmd, args) => {
       boardReads.push(surface);
       if (localGithub) assert.equal(localGithub.repository, "remote/project");
       const login = localGithub?.login ?? binding;
-      githubReads.push({ surface, login });
+      recordRead({ surface, login });
       return { version: 1, repo: "remote/project", repositories: ["remote/project"], repositoryId: "remote-id",
         viewer: login, fetchedAt: "2026-11-28T00:00:00Z", warnings: [], reviews: [], cards: [], truncated: false };
     }
@@ -150,6 +172,50 @@ async function disconnect() {
   assert.ok(item);
   await React.act(async () => item.click());
 }
+/** Polls until `ok` holds, flushing React between polls. */
+async function waitFor(what: string, ok: () => boolean) {
+  const end = Date.now() + 1500;
+  while (!ok() && Date.now() < end) await React.act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  assert.ok(ok(), "Timed out waiting for: " + what);
+}
+/** The GitHub side-panel group's rail button: present only while GitHub is connected (Stage 4). */
+const githubButton = () => host.querySelector<HTMLButtonElement>('.side-group-rail button[aria-label^="GitHub"]');
+const boardModal = () => host.querySelector<HTMLElement>(".overlay.github-board-modal");
+/** The visible module's content. */
+const shownView = () => host.querySelector('.project-content .view:not([hidden])')?.textContent ?? "";
+/** Project Settings through the project menu (the title's account button is on Reviews only since Stage 4). */
+async function openProjectSettings() {
+  await click(".project-switcher");
+  await clickNamed("Project Settings", '[role="menuitem"]');
+}
+/** The title bar's palette button (the Project menu's button shares its class). */
+const PALETTE = 'button[aria-label="Commands and sessions"]';
+/** The palette's item labels, read with the palette open; Esc closes it again. */
+async function paletteLabels() {
+  await click(PALETTE);
+  const labels = [...host.querySelectorAll('[role="option"] .palette-label')].map(label => label.textContent);
+  assert.ok(labels.includes("Go to Reviews"), "The palette is open");
+  await React.act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  assert.equal(host.querySelector('[aria-label="Command palette"]'), null, "Esc closes the palette");
+  return labels;
+}
+/**
+ * Opens the full Issues board from the palette (Stage 4: Issues left the menu). The palette, unlike the GitHub group's
+ * Issues sub-tab, reads nothing before the board does, so the issue reads that follow are the board's.
+ */
+async function openIssueBoard() {
+  await click(PALETTE);
+  const option = [...host.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.querySelector(".palette-label")?.textContent === "Open issue board");
+  assert.ok(option, "The palette offers Open issue board while GitHub is connected");
+  await React.act(async () => option.click());
+  await waitFor("the Issues board modal", () => boardModal()?.querySelector("h2")?.textContent === "Issues");
+}
+async function closeBoard() {
+  const close = boardModal()?.querySelector<HTMLButtonElement>(".github-board-modal-close");
+  assert.ok(close, "The board modal is open");
+  await React.act(async () => close.click());
+  assert.equal(boardModal(), null);
+}
 try {
   await renderApp();
   await click(".welcome-open");
@@ -191,14 +257,31 @@ try {
   assert.ok(localButton);
   assert.equal(localButton.querySelector(".rail-ssh-badge"), null);
   const views = [...host.querySelectorAll<HTMLButtonElement>(".project-views button")];
-  assert.deepEqual(views.map(button => button.textContent?.split(",")[0]), ["Sessions", "Flows", "Reviews", "Pull requests", "Issues", "Metaproject"]);
+  assert.deepEqual(views.map(button => button.textContent?.split(",")[0]), ["Sessions", "Flows", "Reviews", "Metaproject"]);
   await React.act(() => views[1]!.click());
-  assert.match(host.querySelector('.project-content .view:not([hidden])')?.textContent ?? "", /SSH workspace flow/);
+  assert.match(shownView(), /SSH workspace flow/);
+  assert.equal(host.querySelector(".titlebar .project-github-account"), null, "No account button in the title on Flows");
   await React.act(() => views[2]!.click());
   assert.ok(boardReads.includes("reviews"), "The Reviews tab reads the SSH checkout");
-  await React.act(() => views[3]!.click());
-  assert.match(host.querySelector('.project-content .view:not([hidden])')?.textContent ?? "", /Choose a GitHub repository/);
-  await clickNamed("GitHub · @mac-user on this computer");
+  // Reading through this computer with no GitHub repository known yet: before Stage 4 the Pull requests screen said
+  // "Choose a GitHub repository". Now there is no GitHub group (§7.2 ssh-browsing-unavailable) while Reviews works with
+  // the host account (AC3) and shows it in the title; Project Settings is reached through the project menu.
+  assert.equal(githubButton(), null, "No GitHub group without this computer's repository");
+  assert.equal(boardReads.includes("pull requests"), false, "Nothing reads pull requests while GitHub is not connected");
+  assert.match(host.querySelector(".titlebar")?.textContent ?? "", /GitHub · @remote-reader on qa-host/);
+  assert.doesNotMatch(shownView(), /GitHub is not connected|unavailable on qa-host/);
+  assert.equal([...host.querySelectorAll("button")].find(button => button.textContent === "Choose a pull request"), undefined,
+    "Choose a pull request is offered only while GitHub is connected");
+  // R1-M4 (a): instead of a dead end, Reviews' empty list says why no pull request can be chosen and leads to Project Settings.
+  const reviewsEmpty = () => host.querySelector('.project-content .view:not([hidden]) .empty-state');
+  await waitFor("Reviews' empty list", () => !!reviewsEmpty());
+  assert.equal(reviewsEmpty()?.querySelector("h3")?.textContent, "No Keryx reviews yet");
+  assert.equal(reviewsEmpty()?.querySelector(".empty-body")?.textContent,
+    "Pull requests are read through this computer, which has no GitHub account or repository for this project yet.");
+  assert.deepEqual([...reviewsEmpty()!.querySelectorAll(".empty-actions button")].map(button => button.textContent), ["Project Settings"]);
+  assert.ok(!(await paletteLabels()).includes("Open issue board"), "The palette offers no board while GitHub is not connected");
+  // Its action opens Project Settings, where this computer's account and the repository are chosen.
+  await clickNamed("Project Settings", ".project-content .view:not([hidden]) .empty-actions button");
   const localPicker = [...host.querySelectorAll<HTMLSelectElement>('[role="dialog"] select')]
     .find(select => select.parentElement?.textContent?.startsWith("GitHub account on this computer"));
   assert.ok(localPicker, "Local accounts can be selected even when the remote CLI considers the checkout ineligible");
@@ -213,9 +296,19 @@ try {
   });
   await clickNamed("Save GitHub connection", '[role="dialog"] button');
   await clickNamed("Close", '[role="dialog"] button');
-  assert.ok(githubReads.some(read => read.surface === "pull requests" && read.login === "mac-second"));
-  await React.act(() => views[4]!.click());
-  assert.ok(githubReads.some(read => read.surface === "issues" && read.login === "mac-second"));
+  // This computer's account and repository: GitHub is connected, the group appears and pull requests are read with them.
+  await waitFor("the GitHub group appears", () => !!githubButton());
+  await waitFor("pull requests read with this computer's account", () =>
+    githubReads.some(read => read.surface === "pull requests" && read.login === "mac-second"));
+  const issuesBefore = githubReads.length;
+  await openIssueBoard();
+  await waitFor("the Issues board reads with this computer's account", () =>
+    githubReads.slice(issuesBefore).some(read => read.surface === "issues" && read.login === "mac-second"));
+  assert.ok(githubReads.slice(issuesBefore).every(read => read.login === "mac-second"), "The board reads with no other account");
+  await closeBoard();
+  // The group's head names the account it reads with, and that it is this computer's.
+  await React.act(() => githubButton()!.click());
+  assert.match(host.querySelector(".side-panel .github-panel-account")?.textContent ?? "", /^@mac-secondthis computer$/);
   await React.act(() => views[1]!.click());
   await click('.flow-card-main[title="SSH workspace flow"]');
   await clickNamed("Open source issue");
@@ -226,21 +319,42 @@ try {
   }
   assert.ok(githubReads.some(read => read.surface === "issue origin" && read.login === "remote-reader"));
   assert.ok(host.querySelector('.overlay[data-size="wide"]'), "the item modal stays over Flows");
+  // "Open session" in the issue-origin modal runs with the host account and is not blocked by local browsing.
+  const endIssue = Date.now() + 1500;
+  while (!host.textContent?.includes("Source issue of the Flow") && Date.now() < endIssue) {
+    await React.act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  }
+  await clickNamed("Open session", '.overlay[data-size="wide"] button');
+  const endWork = Date.now() + 1500;
+  while (!githubReads.some(read => read.surface === "issue workspace") && Date.now() < endWork) {
+    await React.act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  }
+  assert.ok(githubReads.some(read => read.surface === "issue workspace" && read.login === "remote-reader"),
+    "Open session from the issue-origin modal reads the workspace with the host account");
+  assert.ok(!host.querySelector('.overlay[data-size="wide"]')?.textContent?.includes("Use the SSH host connection"),
+    "issue work from the issue-origin modal is not blocked by local browsing");
   const closeModal = host.querySelector<HTMLButtonElement>('.overlay[data-size="wide"] button[aria-label="Close"]');
   assert.ok(closeModal);
   await React.act(() => closeModal.click());
-  // Account button is only in the title on Reviews / Pull requests / Issues, not on Flows.
-  await React.act(() => views[3]!.click());
-  await clickNamed("GitHub · @mac-second on this computer");
+  // The account button is in the title on Reviews only (§3.4), not on Flows; Project Settings is in the project menu.
+  assert.equal(host.querySelector(".titlebar .project-github-account"), null, "No account button in the title on Flows");
+  await openProjectSettings();
   const location = host.querySelector<HTMLSelectElement>('[role="dialog"] select');
   assert.ok(location);
   await React.act(async () => { location.value = "remote"; location.dispatchEvent(new Event("change", { bubbles: true })); });
   await clickNamed("Save GitHub connection", '[role="dialog"] button');
   await clickNamed("Close", '[role="dialog"] button');
   discoverable = true;
-  await React.act(() => views[4]!.click());
   await React.act(async () => { window.dispatchEvent(new Event("focus")); });
-  assert.ok(githubReads.some(read => read.surface === "issues" && read.login === "remote-reader"));
+  // The SSH host's account: the group reads with it, and the head says so without "this computer".
+  await waitFor("the group head names the host account", () =>
+    host.querySelector(".side-panel .github-panel-account")?.textContent === "@remote-reader");
+  const hostIssuesBefore = githubReads.length;
+  await openIssueBoard();
+  await waitFor("the Issues board reads with the host account", () =>
+    githubReads.slice(hostIssuesBefore).some(read => read.surface === "issues" && read.login === "remote-reader"));
+  await closeBoard();
+  await React.act(() => views[2]!.click());
   await clickNamed("GitHub · @remote-reader on qa-host");
   const pick = [...host.querySelectorAll<HTMLSelectElement>('[role="dialog"] select')]
     .find(select => select.parentElement?.textContent?.startsWith("GitHub account on qa-host"));
@@ -249,21 +363,36 @@ try {
   assert.deepEqual([...pick.options].map(option => option.value), ["", "remote-reader", "remote-second"]);
   await React.act(async () => { pick.value = "remote-second"; pick.dispatchEvent(new Event("change", { bubbles: true })); });
   await clickNamed("Use account", '[role="dialog"] button');
-  for (const view of views.slice(2, 5)) {
-    await React.act(() => view.click());
-    assert.match(host.querySelector(".titlebar")?.textContent ?? "", /GitHub · @remote-second on qa-host/);
-  }
+  // Reviews' title and the GitHub group's head both follow the new account.
+  assert.match(host.querySelector(".titlebar")?.textContent ?? "", /GitHub · @remote-second on qa-host/);
+  await waitFor("the group head names the new account", () =>
+    host.querySelector(".side-panel .github-panel-account")?.textContent === "@remote-second");
+  await openIssueBoard();
+  await waitFor("the Issues board reads with the new account", () =>
+    githubReads.some(read => read.surface === "issues" && read.login === "remote-second"));
   for (const surface of ["issues", "pull requests", "reviews"]) {
     assert.ok(githubReads.some(read => read.surface === surface && read.login === "remote-second"), surface);
   }
   accountAvailable = false;
   await React.act(async () => { window.dispatchEvent(new Event("focus")); });
-  const readsAfterAccountLoss = githubReads.length;
-  for (const view of views.slice(2, 5)) {
-    await React.act(() => view.click());
-    assert.match(host.querySelector('.project-content .view:not([hidden])')?.textContent ?? "", /@remote-second is unavailable on qa-host/);
-  }
-  assert.equal(githubReads.length, readsAfterAccountLoss, "No tab falls back to the active gh account when the binding is unavailable");
+  // The bound account is gone from the host: Reviews shows the SSH screen, and the GitHub group (Pull requests and Issues
+  // before Stage 4 showed the same screen) closes and leaves the rail, taking the open Issues board with it.
+  await waitFor("the GitHub group leaves with the host account", () => !githubButton() && !host.querySelector(".side-panel"));
+  assert.equal(boardModal(), null, "The board modal closes when GitHub stops being connected");
+  const readsAfterClosing = githubReads.length;
+  assert.equal(host.querySelector('main nav button[aria-current="page"]')?.textContent?.split(",")[0], "Reviews");
+  assert.match(shownView(), /@remote-second is unavailable on qa-host/);
+  assert.ok(!(await paletteLabels()).includes("Open issue board"), "No board without the host account");
+  await React.act(() => views[1]!.click());
+  await React.act(() => views[2]!.click());
+  assert.match(shownView(), /@remote-second is unavailable on qa-host/);
+  assert.equal(githubReads.length, readsAfterClosing, "Nothing reads GitHub once the group and the board have closed");
+  // R1-m12: from the host's answer that the binding is unavailable on, including before the app reacted to it, no read
+  // falls back to another account (the active gh account on the host, or this computer's).
+  assert.ok(readsAfterAccountLoss, "The host reported the bound account unavailable");
+  assert.deepEqual(readsAfterAccountLoss.filter(read => read.login !== "remote-second"), [],
+    "Nothing falls back to another account when the binding is unavailable");
+  readsAfterAccountLoss = null;
   accountAvailable = true;
   await React.act(async () => { window.dispatchEvent(new Event("focus")); });
   await React.act(() => views[0]!.click());

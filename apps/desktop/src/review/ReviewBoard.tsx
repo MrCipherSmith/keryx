@@ -4,7 +4,7 @@ import { useProjectLocation } from "../project/ProjectLocation";
 import { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "../components/Toasts";
 import { Icon } from "../components/Icon";
-import { EmptyState, overlayOpen, Spinner } from "../components/ui";
+import { EmptyState, Spinner, useOverlayOpen } from "../components/ui";
 import { absoluteTime, errMessage } from "../lib/format";
 import type { FlowCard } from "../platform/commands";
 import { fetchReviewBadges, fetchReviewBoard, fetchReviewDetail, fetchReviewRepositories } from "../platform/review";
@@ -225,10 +225,12 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
   // A detached board leaves the store on the default scope.
   useLayoutEffect(() => () => setScope(stateQuery(EMPTY_FILTERS.state)), [setScope]);
 
+  // Inside the board modal the modal's own layer does not count: only a dialog opened over the board turns these off.
+  const overlayAbove = useOverlayOpen();
   useEffect(() => {
-    if (restoreFocus.current && !overlayOpen()) search.current?.focus();
+    if (restoreFocus.current && !overlayAbove()) search.current?.focus();
     restoreFocus.current = false;
-  }, [read]);
+  }, [read, overlayAbove]);
 
   useEffect(() => {
     if (!tabActive) {
@@ -237,14 +239,14 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
       return;
     }
     const focusSearch = (e: KeyboardEvent) => {
-      if (!overlayOpen() && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      if (!overlayAbove() && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
         search.current?.select();
       }
     };
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
-  }, [tabActive]);
+  }, [tabActive, overlayAbove]);
 
   const snapshot = read.scope === scope ? read.snapshot : null;
   const revalidatedReviews = useRef("");

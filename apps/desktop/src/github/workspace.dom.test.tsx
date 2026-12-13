@@ -3,7 +3,7 @@ import type { Root } from "react-dom/client";
 import type { IssueRef, IssueViewer } from "../../../../src/integrations/issues-contract";
 import { defaultFilters } from "../issues/model";
 import type { IssueCollectionParams } from "../issues/useIssueCollection";
-import type { ProjectGitHubAccount } from "../platform/githubAccounts";
+import type { GitHubAccount, ProjectGitHubAccount } from "../platform/githubAccounts";
 import type { IssuesAction, requestIssues } from "../platform/issues";
 import type { ReviewWatcherAction, ReviewWatcherKey, ReviewWatcherSnapshot } from "../platform/reviewWatcher";
 import { markRepliesRead } from "../review/reviewReadState";
@@ -71,9 +71,12 @@ function backend() {
     ghFailure: "",
     /** This computer's accounts as the shared list (`listGitHubAccounts`) answers, for an SSH project. */
     desktopAccounts: [{ login: "mac", active: true }],
+    desktopFailure: "",
     /** The SSH host's accounts (`listSshGitHubAccounts`). */
-    hostAccounts: [{ login: "remote", active: true, state: "success" as const }],
+    hostAccounts: [{ login: "remote", active: true, state: "success" }] as GitHubAccount[],
+    hostFailure: "",
     repositories: ["remote/project"],
+    discoveryFailure: "",
     boardFailure: "",
     cards: [pr] as ReviewCard[],
     watcher: watcherOff,
@@ -102,6 +105,7 @@ function backend() {
     listGitHubAccounts: async () => {
       calls.ghLists++;
       await holds.sharedList.wait();
+      if (state.desktopFailure) throw new Error(state.desktopFailure);
       return { accounts: state.desktopAccounts };
     },
     readGitHubAccounts: async () => {
@@ -110,9 +114,13 @@ function backend() {
       if (state.ghFailure) throw new Error(state.ghFailure);
       return { accounts: state.ghAccounts };
     },
-    listSshGitHubAccounts: async () => ({ accounts: state.hostAccounts }),
+    listSshGitHubAccounts: async () => {
+      if (state.hostFailure) throw new Error(state.hostFailure);
+      return { accounts: state.hostAccounts };
+    },
     discoverSshGitHubRepositories: async () => {
       await holds.discovery.wait();
+      if (state.discoveryFailure) throw new Error(state.discoveryFailure);
       return state.repositories;
     },
     fetchReviewBoard: async (_cwd, prState, _repo, _signal, viewer) => {
@@ -493,6 +501,79 @@ test("D7: gh with no active account gives no-account", async () => {
   expect(layer()).toMatchObject({ connected: false, reason: "no-account", reviewConnected: false, reviewReason: "no-account" });
 });
 
+test("D7: once the project is bound, a failed D7 re-read's ghError goes, and a D7 read still in flight cannot set it again", async () => {
+  const bound: ProjectGitHubAccount = { eligible: true, configured: true, login: "ann" };
+  const github = backend();
+  github.state.project = unbound;
+  await mount(github.deps);
+  await waitFor("gh's answer", () => layer().account.state === "ready" && layer().connected);
+  github.state.ghFailure = "unavailable: gh did not answer";
+  await act(async () => { layer().account.reload(); });
+  await waitFor("the failed re-read", () => layer().account.ghError !== "");
+
+  // The user binds an account in Project Settings: D7 no longer applies, so its error goes with it.
+  github.state.project = bound;
+  await act(async () => { layer().account.applySaved(bound); });
+  await settle();
+  expect(layer().account.ghError).toBe("");
+  expect(layer()).toMatchObject({ connected: true, viewers: { board: "ann" } });
+  // A window focus reads the bound project again; nothing brings the old error back.
+  await focusWindow();
+  await settle();
+  expect(layer().account.ghError).toBe("");
+
+  // The binding is cleared (D7 applies again and reads gh), and bound again before that read fails.
+  github.holds.gh.close();
+  const ghReads = github.calls.ghReads;
+  github.state.project = unbound;
+  await act(async () => { layer().account.applySaved(unbound); });
+  await waitFor("the D7 read in flight", () => github.calls.ghReads === ghReads + 1);
+  github.state.project = bound;
+  await act(async () => { layer().account.applySaved(bound); });
+  await act(async () => { github.holds.gh.open(); });
+  await settle();
+  expect(layer().account.ghError).toBe("");
+});
+
+test("the pull request store reads only while connected: nothing while the account loads, without an account, or after a failed first read", async () => {
+  // Loading: a local project with no binding decision waits for gh's answer (D7); then it is connected and reads.
+  const waiting = backend();
+  waiting.state.project = unbound;
+  waiting.holds.gh.close();
+  await mount(waiting.deps);
+  await waitFor("the project read", () => layer().account.project !== null && waiting.calls.ghReads === 1);
+  await settle();
+  expect(layer().account.state).toBe("loading");
+  expect(waiting.calls.board).toEqual([]);
+  expect(waiting.calls.watcher).toEqual([]);
+  expect(layer().pulls.loading).toBe(false);
+  await act(async () => { waiting.holds.gh.open(); });
+  await waitFor("the connected read", () => layer().connected && layer().pulls.snapshot !== null);
+  // D7 reads with gh's active account: no login is asked for, and the layer reports that login.
+  expect(waiting.calls.board).toEqual([{ state: "open", viewer: undefined }]);
+  expect(layer().account.ghLogin).toBe("ann");
+
+  // No active gh account: no-account, nothing read.
+  const noAccount = backend();
+  noAccount.state.project = unbound;
+  noAccount.state.ghAccounts = [{ login: "ann", active: false }];
+  await mount(noAccount.deps);
+  await waitFor("gh's answer", () => layer().account.state === "ready");
+  await settle();
+  expect(layer().reason).toBe("no-account");
+  expect(layer().account.ghLogin).toBeNull();
+  expect(noAccount.calls.board).toEqual([]);
+
+  // A failed first read of the project's account: state error, nothing read.
+  const failing = backend();
+  failing.state.projectFailure = "unavailable: keryx did not answer";
+  await mount(failing.deps);
+  await waitFor("the failed read", () => layer().account.state === "error");
+  await settle();
+  expect(failing.calls.board).toEqual([]);
+  expect(layer().pullsIndicator).toBeNull();
+});
+
 test("D7 reads gh with its own request: another reader's list in flight neither answers it nor holds it", async () => {
   const github = backend();
   github.state.project = unbound;
@@ -707,6 +788,94 @@ test("SSH with the host account as source: both logins are the host's, and both 
     source: "ssh-host", viewers: { board: null, review: null },
     connected: false, reason: "ssh-host-unavailable", reviewConnected: false, reviewReason: "ssh-host-unavailable",
   });
+});
+
+// Spec §7.2 :228: a re-read that fails while GitHub is connected does not hide the group. On an SSH project the window
+// reads the accounts again on every focus; a failed read keeps the last good answer and reports only the error.
+test("SSH with the host account as source: a failed re-read keeps the host list and connected, and reports in ssh.error", async () => {
+  const github = backend();
+  await mountSsh(github, "remote");
+  await waitFor("connected", () => layer().connected);
+  const connectedAsRemote = { source: "ssh-host", connected: true, reason: null, reviewConnected: true, reviewReason: null,
+    viewers: { board: "remote", review: "remote" } };
+
+  // The host's account list fails (SSH reconnecting after sleep, gh timing out on the host).
+  github.state.hostFailure = "unavailable: qa-host did not answer";
+  await focusWindow();
+  await waitFor("the failed host list read", () => layer().account.ssh?.error === "unavailable: qa-host did not answer");
+  expect(layer()).toMatchObject(connectedAsRemote);
+  expect(layer().account.state).toBe("ready");
+  expect(layer().account.ssh?.list?.accounts.map(account => account.login)).toEqual(["remote"]);
+
+  // The project read itself fails: the host list is kept as well.
+  github.state.hostFailure = "";
+  github.state.projectFailure = "unavailable: keryx did not answer";
+  await focusWindow();
+  await waitFor("the failed project read", () => layer().account.error === "unavailable: keryx did not answer");
+  expect(layer()).toMatchObject(connectedAsRemote);
+  expect(layer().account.ssh?.error).toBe("unavailable: keryx did not answer");
+
+  // The next good read clears the errors.
+  github.state.projectFailure = "";
+  await focusWindow();
+  await waitFor("the good read", () => layer().account.error === "" && layer().account.ssh?.error === "");
+  expect(layer()).toMatchObject(connectedAsRemote);
+});
+
+test("SSH through this computer: a failed re-read of this computer's accounts or of the repositories keeps localGitHub and connected", async () => {
+  const github = backend();
+  await mountSsh(github);
+  await waitFor("connected", () => layer().connected);
+  const throughMac = { source: "this-computer", connected: true, reason: null, reviewConnected: true,
+    viewers: { board: "mac", review: "remote" } };
+  const localGitHub = { login: "mac", repository: "remote/project" };
+
+  github.state.desktopFailure = "unavailable: gh did not answer";
+  await focusWindow();
+  await waitFor("the failed accounts read", () => layer().account.browsing?.accountError === "unavailable: gh did not answer");
+  expect(layer()).toMatchObject(throughMac);
+  expect(layer().account.localGitHub).toEqual(localGitHub);
+  expect(layer().account.browsing?.accounts?.map(account => account.login)).toEqual(["mac"]);
+
+  github.state.desktopFailure = "";
+  github.state.discoveryFailure = "unavailable: qa-host did not answer";
+  await focusWindow();
+  await waitFor("the failed discovery", () => layer().account.browsing?.repositoryError === "unavailable: qa-host did not answer"
+    && layer().account.browsing?.accountError === "");
+  expect(layer()).toMatchObject(throughMac);
+  expect(layer().account.localGitHub).toEqual(localGitHub);
+  expect(layer().account.browsing?.repositories).toEqual(["remote/project"]);
+
+  github.state.discoveryFailure = "";
+  await focusWindow();
+  await waitFor("the good read", () => layer().account.browsing?.repositoryError === "");
+  expect(layer()).toMatchObject(throughMac);
+});
+
+test("SSH: a read that answers with the account unusable still disconnects; a failed first read leaves nothing to keep", async () => {
+  const github = backend();
+  await mountSsh(github, "remote");
+  await waitFor("connected", () => layer().connected);
+  // The host answers, and the bound account is unusable there: a real disconnect, not a failed read.
+  github.state.hostAccounts = [{ login: "remote", active: true, state: "timeout" }];
+  await focusWindow();
+  await waitFor("the disconnect", () => !layer().connected);
+  expect(layer()).toMatchObject({ reason: "ssh-host-unavailable", reviewConnected: false, reviewReason: "ssh-host-unavailable" });
+  expect(layer().account.ssh?.error).toBe("");
+
+  const first = backend();
+  first.state.hostFailure = "unavailable: qa-host did not answer";
+  await mountSsh(first, "remote");
+  await waitFor("the first read", () => layer().account.state === "ready" && layer().account.ssh?.error !== "");
+  expect(layer()).toMatchObject({ connected: false, reason: "ssh-host-unavailable" });
+  expect(layer().account.ssh?.list).toBeNull();
+
+  const firstThroughMac = backend();
+  firstThroughMac.state.desktopFailure = "unavailable: gh did not answer";
+  await mountSsh(firstThroughMac, "local");
+  await waitFor("the first read", () => layer().account.state === "ready");
+  expect(layer()).toMatchObject({ source: "this-computer", connected: false, reason: "ssh-browsing-unavailable" });
+  expect(layer().account.browsing?.accounts).toBeNull();
 });
 
 test("open sets the item modal target; openBoard still reaches the window's navigation", async () => {

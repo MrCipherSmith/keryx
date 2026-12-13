@@ -247,7 +247,10 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, wi
     style={embedded ? undefined : { width }}
     aria-label={`Pull request #${card.number}`}
     onKeyDown={embedded ? undefined : event => {
-      if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing && !(event.target as Element).closest('[role="dialog"]')) {
+      // A dialog opened from the detail (a form) keeps its own Esc. A dialog that holds the panel (the board modal) does
+      // not: Esc closes the detail first, and the modal on the next Esc.
+      const dialog = event.target instanceof Element ? event.target.closest('[role="dialog"]') : null;
+      if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing && (!dialog || dialog.contains(event.currentTarget))) {
         event.preventDefault();
         onClose();
       }

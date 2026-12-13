@@ -73,7 +73,7 @@ export interface PullsStoreOptions {
   load: typeof fetchReviewBoard;
   /** Reading through this computer: no session review badges and no watcher target. */
   viewOnly: boolean;
-  /** Where the board is mounted today; a disabled store reads nothing and holds nothing. */
+  /** While GitHub is connected (§7.2); a disabled store reads nothing and holds nothing. */
   enabled: boolean;
   subscribeSessionReview: typeof subscribeSessionReview;
 }
@@ -508,9 +508,9 @@ export interface PullsBoardHandle {
   receiptVersion: number;
   /** The watcher's and the subscriptions' target: the snapshot's repository and account, null when read-only. */
   target: ReviewWatcherKey | null;
-  /** The tab indicator while the board is mounted (`pullsIndicator` is it gated by where the board is mounted). */
+  /** The Pull requests indicator (`pullsIndicator` is it gated by `enabled`, that is while GitHub is connected). */
   indicator: ReviewTabIndicator;
-  /** Extra: the store reads pull requests (where the board is mounted today); disabled, it reads and holds nothing. */
+  /** Extra: the store reads pull requests (while GitHub is connected); disabled, it reads and holds nothing. */
   enabled: boolean;
   /** Extra: reading through this computer: no PR watcher, no session review badges, no local reviews on the board. */
   viewOnly: boolean;

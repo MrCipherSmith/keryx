@@ -2,6 +2,8 @@
 
 The Team Hub is the shared server a team's Keryx installations connect to: projects, specifications, Flows, evidence and the remote-session control plane. It is one process with one SQLite file, shipped as a container image. This page installs it, upgrades it, backs it up and rolls it back with two scripts: `install.sh` (once) and `hubctl` (every day after that).
 
+For how the Hub, machines, sessions and keys fit together once it runs, see [Team Hub: how it works](team-hub.md).
+
 The Hub is released with the CLI. The `v<version>` tag that publishes the CLI also publishes the Hub, and the same `<version>` is the Hub's version.
 
 ## Choose a mode

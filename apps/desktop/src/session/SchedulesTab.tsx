@@ -153,6 +153,11 @@ export function SchedulesTab({ sessionId, api, onShowRuns }: { sessionId: string
         <Button size="sm" variant="primary" onClick={() => void openForm()} disabled={busy}>
           Add schedule
         </Button>
+        {onShowRuns ? (
+          <Button size="sm" onClick={() => onShowRuns(null)}>
+            All runs
+          </Button>
+        ) : null}
         <IconButton size="sm" onClick={() => void load()} disabled={loading || busy} label="Refresh schedules" title="Refresh">
           {loading ? <Spinner size={12} /> : <Icon name="refresh" size={13} />}
         </IconButton>

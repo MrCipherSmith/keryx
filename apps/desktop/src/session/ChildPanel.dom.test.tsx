@@ -61,7 +61,7 @@ async function renderDetail(subagents: readonly Subagent[], o: { extensions?: st
   };
   await act(() =>
     root.render(React.createElement(ActivityPanel, {
-      sessionId: "s1", subagents, tasks: [], api, tab: "subagents", onTab: () => {},
+      sessionId: "s1", subagents, tasks: [], api, tab: "agents",
       subagentId: subagents[0]!.id, onSubagent: () => {}, onRefreshTasks: () => {},
     })),
   );

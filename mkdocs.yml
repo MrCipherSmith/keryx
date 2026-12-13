@@ -128,6 +128,8 @@ nav:
   - CLI reference: cli-reference.md
   - Commands by task: commands-by-task.md
   - Workspace and lifecycle: workspace-and-lifecycle.md
+  - "Team Hub: how it works": team-hub.md
+  - "Team Hub: как он устроен (RU)": team-hub.ru.md
   - Self-hosting the Team Hub: team-hub-deployment.md
   - Limitations: limitations.md
   - Complete setup and agent workflows: complete-setup-and-agent-workflows.md

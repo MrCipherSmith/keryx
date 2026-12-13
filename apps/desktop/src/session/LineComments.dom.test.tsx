@@ -133,5 +133,6 @@ test("the footer's changed-files counter is a button that opens the Changes tab"
   expect(button.getAttribute("aria-label")).toBe("3 changed files: open the Changes tab");
   expect(button.textContent).toBe("3");
   await act(async () => button.click());
-  expect(prefs.getPrefs().sidePanel).toBe("changes");
+  expect(prefs.getPrefs().sidePanel).toBe("code");
+    expect(prefs.getPrefs().sidePanelSub.code).toBe("changes");
 });

@@ -1,6 +1,6 @@
 // Shared primitives: overlays with focus management, empty states, spinners.
 
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
 
 // Every alternative leaves out tabindex="-1": a control the Tab key skips (one tab of a roving-tabindex row, a Retry
@@ -49,8 +49,13 @@ export function useFocusTrap(ref: React.RefObject<HTMLElement>, active = true, f
   }, [ref, active, focusRoot]);
 }
 
+/** One overlay layer on the Esc stack: its handler, read when Esc reaches it (`null` holds the layer without closing). */
+export interface OverlayLayer {
+  readonly current: (() => void) | null;
+}
+
 // Esc closes only the topmost layer: layers register on a stack in mount order.
-const escapeStack: Array<{ current: (() => void) | null }> = [];
+const escapeStack: OverlayLayer[] = [];
 
 function onEscapeKey(e: KeyboardEvent) {
   if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
@@ -60,13 +65,16 @@ function onEscapeKey(e: KeyboardEvent) {
   top.current?.();
 }
 
-/** Register a layer; `null` holds the layer (it blocks lower ones) without closing. */
-export function useEscape(handler: (() => void) | null) {
+/**
+ * Register a layer; `null` holds the layer (it blocks lower ones) without closing. Returns the layer's stack entry, made
+ * once per mount, so a `Dialog` can hand it to its content (`useOverlayOpen`).
+ */
+export function useEscape(handler: (() => void) | null): OverlayLayer {
   const ref = useRef(handler);
   ref.current = handler;
+  const [entry] = useState<OverlayLayer>(() => ({ get current() { return ref.current; } }));
   useEffect(() => {
     if (!escapeStack.length) window.addEventListener("keydown", onEscapeKey);
-    const entry = { get current() { return ref.current; } };
     escapeStack.push(entry);
     overlayListeners.forEach((l) => l());
     return () => {
@@ -75,8 +83,12 @@ export function useEscape(handler: (() => void) | null) {
       if (!escapeStack.length) window.removeEventListener("keydown", onEscapeKey);
       overlayListeners.forEach((l) => l());
     };
-  }, []);
+  }, [entry]);
+  return entry;
 }
+
+/** The layer a component is drawn in: the nearest enclosing `Dialog` or `Sheet`, or null outside any. */
+const OverlayLayerContext = createContext<OverlayLayer | null>(null);
 
 const overlayListeners = new Set<() => void>();
 
@@ -89,6 +101,22 @@ export function onOverlayChange(listener: () => void): () => void {
 /** True while any overlay layer is open (global shortcuts back off). */
 export function overlayOpen(): boolean {
   return escapeStack.length > 0;
+}
+
+/**
+ * `overlayOpen` for a component that may itself be drawn inside a layer (a board inside the full-window board modal):
+ * the returned check is true while a layer sits above the nearest enclosing `Dialog` or `Sheet`, so that layer does not
+ * count. Outside any layer it is `overlayOpen()`. A layer that is not on the stack (its effect has not run yet, or it is
+ * leaving) cannot tell what is above it, so the check falls back to `overlayOpen()`. Call the result when the event
+ * happens, not during render: the stack changes without rendering the caller.
+ */
+export function useOverlayOpen(): () => boolean {
+  const layer = useContext(OverlayLayerContext);
+  return useCallback(() => {
+    if (!layer) return overlayOpen();
+    const index = escapeStack.indexOf(layer);
+    return index < 0 ? overlayOpen() : index < escapeStack.length - 1;
+  }, [layer]);
 }
 
 interface DialogBaseProps {
@@ -107,6 +135,8 @@ interface DialogBaseProps {
   focusRoot?: boolean;
   /** Key handling scoped to the dialog: only events whose target is inside it arrive here. */
   onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
+  /** Controls drawn at the end of the header, beside the title (the item modal's stepping, links and Close). */
+  headerActions?: ReactNode;
 }
 
 /** How much of the window the dialog takes. `width` belongs to the `default` size only: with `wide` or `full` it is a type error. */
@@ -129,43 +159,47 @@ type DialogSizing =
 
 type DialogProps = DialogBaseProps & DialogSizing;
 
-export function Dialog({ title, icon, tone = "default", onClose, children, footer, width = 460, size = "default", overlayClassName, bodyLabel, ownEscape, focusRoot, onKeyDown }: DialogProps) {
+export function Dialog({ title, icon, tone = "default", onClose, children, footer, width = 460, size = "default", overlayClassName, bodyLabel, ownEscape, focusRoot, onKeyDown, headerActions }: DialogProps) {
   const ref = useRef<HTMLDivElement>(null);
   const id = useId();
   useFocusTrap(ref, true, focusRoot);
-  useEscape(ownEscape ? null : onClose);
+  const layer = useEscape(ownEscape ? null : onClose);
   // `wide` and `full` are sized by styles/components.css from `data-size` on the overlay: no inline width. The type refuses a
   // `width` with them; a caller that gets one past the type still has it dropped here.
   const sized = size !== "default";
   return (
-    // The backdrop never dismisses (an accidental click must not decline a request) and never steals focus.
-    <div
-      className={overlayClassName ? `overlay ${overlayClassName}` : "overlay"}
-      data-size={sized ? size : undefined}
-      onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}
-    >
+    // The content's overlay checks (`useOverlayOpen`) count only the layers above this one.
+    <OverlayLayerContext.Provider value={layer}>
+      {/* The backdrop never dismisses (an accidental click must not decline a request) and never steals focus. */}
       <div
-        ref={ref}
-        className={`dialog tone-${tone}`}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={id}
-        tabIndex={-1}
-        style={sized ? undefined : { width }}
-        onKeyDown={onKeyDown}
+        className={overlayClassName ? `overlay ${overlayClassName}` : "overlay"}
+        data-size={sized ? size : undefined}
+        onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}
       >
-        <header className="dialog-head">
-          {icon ? (
-            <span className="dialog-icon">
-              <Icon name={icon} size={18} />
-            </span>
-          ) : null}
-          <h2 id={id}>{title}</h2>
-        </header>
-        <div className="dialog-body" role={bodyLabel ? "region" : undefined} aria-label={bodyLabel} tabIndex={bodyLabel ? 0 : undefined}>{children}</div>
-        {footer ? <footer className="dialog-foot">{footer}</footer> : null}
+        <div
+          ref={ref}
+          className={`dialog tone-${tone}`}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={id}
+          tabIndex={-1}
+          style={sized ? undefined : { width }}
+          onKeyDown={onKeyDown}
+        >
+          <header className="dialog-head">
+            {icon ? (
+              <span className="dialog-icon">
+                <Icon name={icon} size={18} />
+              </span>
+            ) : null}
+            <h2 id={id}>{title}</h2>
+            {headerActions}
+          </header>
+          <div className="dialog-body" role={bodyLabel ? "region" : undefined} aria-label={bodyLabel} tabIndex={bodyLabel ? 0 : undefined}>{children}</div>
+          {footer ? <footer className="dialog-foot">{footer}</footer> : null}
+        </div>
       </div>
-    </div>
+    </OverlayLayerContext.Provider>
   );
 }
 
@@ -180,13 +214,15 @@ interface SheetProps {
 export function Sheet({ label, onClose, children, width = 560 }: SheetProps) {
   const ref = useRef<HTMLDivElement>(null);
   useFocusTrap(ref);
-  useEscape(onClose);
+  const layer = useEscape(onClose);
   return (
-    <div className="sheet-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <aside ref={ref} className="sheet" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} style={{ width }}>
-        {children}
-      </aside>
-    </div>
+    <OverlayLayerContext.Provider value={layer}>
+      <div className="sheet-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+        <aside ref={ref} className="sheet" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} style={{ width }}>
+          {children}
+        </aside>
+      </div>
+    </OverlayLayerContext.Provider>
   );
 }
 

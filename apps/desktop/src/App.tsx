@@ -14,9 +14,10 @@ import {
 } from "./platform/commands";
 import { watchAppearance, setPrefs, MOD } from "./lib/prefs";
 import { basename, errMessage } from "./lib/format";
-import { Dialog, EmptyState, overlayOpen } from "./components/ui";
+import { Dialog, overlayOpen } from "./components/ui";
 import { AppShell, PROJECT_VIEWS, projectViewForKey, type View } from "./shell/AppShell";
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
+import { navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
 import { SettingsView, type SettingsTab } from "./shell/SettingsView";
 import { ProjectsSettings } from "./shell/ProjectsSettings";
 import { prepareProjectSettings, restoreProject, useProjectCatalog, watchProjectSettings } from "./shell/projectCatalog";
@@ -28,6 +29,7 @@ import { ProjectReviewBoard } from "./review/ReviewBoard";
 import type { ReviewIntent } from "./review/ReviewWorkspace";
 import type { FixFindingsFlow } from "./reviews/model";
 import { ReviewsView, type ReviewsFocus, type ReviewsTabIndicator } from "./reviews/ReviewsView";
+import { choosePullRequest, pullRequestsUnavailable, ReviewsGate } from "./reviews/reviewsGate";
 import { RoutingSettings } from "./shell/RoutingSettings";
 import { ReviewLaunchDialog, SessionReviewDeadlineSupport, reviewDeadlineUpgrade } from "./review/ReviewLaunchDialog";
 import { SessionReviewActivity, type ReviewCardMemory } from "./review/SessionReviewActivity";
@@ -40,7 +42,6 @@ import type { ReviewSummary, ReviewsSnapshot } from "../../../src/review/review-
 import { updateRoundTurn, type UpdateRoundTurn } from "./review/updateRound";
 import { assertReviewLaunch, assertSessionReviewBudget, reviewContinueTurn, reviewPullRequestUrl, reviewStartTurn } from "./review/reviewTurn";
 import { modelChoices, providerOf } from "./session/Composer";
-import { IssueOriginDetail, type IssueOriginRequest } from "./issues/IssueOriginDetail";
 import { IssuesView } from "./issues/IssuesView";
 import { useIssueWork } from "./issues/IssueWork";
 import { FlowsBoard, type FlowFilters } from "./flows/FlowsBoard";
@@ -61,12 +62,15 @@ import { modelOption, reviewSessionMode, useAcpSession } from "./session/useAcpS
 import { DesktopImagePreviews } from "./components/Markdown";
 import { ProjectLocationProvider } from "./project/ProjectLocation";
 import { showTerminalTab } from "./panels/panelBus";
+import { openSideGroup } from "./panels/sideGroups";
 import { ptyOpenRun } from "./platform/panels";
 import { ProjectMenu } from "./project/ProjectMenu";
-import { GitHubIntegrations, ProjectGitHubAccountButton, ProjectGitHubSettings, SshGitHubBrowsingUnavailable, SshGitHubUnavailable } from "./project/GitHubSettings";
+import { GitHubIntegrations, ProjectGitHubAccountButton, ProjectGitHubSettings, SshGitHubUnavailable } from "./project/GitHubSettings";
 import { TelegramServeSettings } from "./project/TelegramServeSettings";
 import { TelegramBotSettings } from "./project/TelegramBotSettings";
+import { GitHubBoardModal } from "./github/GitHubBoardModal";
 import { GitHubItemModal } from "./github/GitHubItemModal";
+import { GitHubPanelContent, GitHubPanelHead } from "./github/GitHubPanel";
 import { GitHubWorkspaceContext, useGitHubWorkspaceState, type GitHubNavigation } from "./github/workspace";
 import { requestIssues } from "./platform/issues";
 import { PROJECT_COMMANDS } from "./project/projectCommands";
@@ -263,6 +267,15 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const providers = useProvidersDialog();
   const providersApi = useMemo<ProvidersApi>(() => ({ request: s.rpc, extensions: s.extensions, onChallenge: s.onLoginChallenge }), [s.rpc, s.extensions, s.onLoginChallenge]);
   const [view, setView] = useState<View>("session");
+  // The board modal (spec §7.8): the full Pull requests or Issues board over the window, opened by Expand or the palette.
+  const [board, setBoard] = useState<BoardKind | null>(null);
+  const openBoard = useCallback((kind: BoardKind) => setBoard(kind), []);
+  const closeBoard = useCallback(() => setBoard(null), []);
+  /** Shows a module. Navigating out of the board modal (a session, a Flow, Reviews) closes it. */
+  const showView = useCallback((next: View) => {
+    setBoard(null);
+    setView(next);
+  }, []);
   const settingsReturn = useRef<Exclude<View, "settings">>("session");
   const settingsFocus = useRef<HTMLElement | null>(null);
   const settingsProjectReturn = useRef(false);
@@ -275,7 +288,15 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const githubAccountError = github.account.error;
   const reviewViewer = github.viewers.review ?? undefined;
   const boardViewer = github.viewers.board ?? undefined;
-  const { localBrowsing, localGitHub, desktopLogin, ssh: sshGitHub, browsing, reload: refreshGitHubAccount } = github.account;
+  const { localBrowsing, localGitHub, desktopLogin, ssh: sshGitHub, browsing, reload: refreshGitHubAccount, ghLogin } = github.account;
+  const githubConnected = github.connected;
+  // The boards exist only while GitHub is connected (§7.2): losing the connection closes the board modal for good.
+  useEffect(() => {
+    if (!githubConnected && board) setBoard(null);
+  }, [githubConnected, board]);
+  // Settings replaces the work area and has no rail: the board modal is kept but not drawn there, and Back shows it again
+  // (the Issues board links to Integrations).
+  const shownBoard = githubConnected && view !== "settings" ? board : null;
   const [reviewsNotice, setReviewsNotice] = useState<{ binding?: string; indicator: ReviewsTabIndicator }>();
   const updateReviewsNotice = useCallback((indicator: ReviewsTabIndicator) => {
     setReviewsNotice({ binding: reviewViewer, indicator });
@@ -284,8 +305,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const reviewsFocusNonce = useRef(0);
   const openInReviews = useCallback((target: Pick<ReviewsFocus, "repo" | "repositoryId" | "viewer" | "number">, intent?: ReviewIntent) => {
     setReviewsFocus({ ...target, intent, nonce: ++reviewsFocusNonce.current });
-    setView("reviews");
-  }, []);
+    showView("reviews");
+  }, [showView]);
   // A focus request is handed over once: dropped as soon as the Reviews tab took it, so a remount cannot replay it.
   const reviewsFocusHandled = useCallback((nonce: number) => {
     setReviewsFocus(old => old?.nonce === nonce ? null : old);
@@ -299,8 +320,6 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const [verifiedReviewList, setVerifiedReviewList] = useState<ReviewsSnapshot | null>(null);
   const [projectSettings, setProjectSettings] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
-  // Stage 2 opens issue-origin in the item modal; the Issues screen still accepts an in-view origin until stage 5.
-  const [issueOrigin, setIssueOrigin] = useState<IssueOriginRequest | null>(null);
   const [linkedFlow, setLinkedFlow] = useState<string | null>(null);
   const [flowFilters, setFlowFilters] = useState<FlowFilters>({ query: "", owner: "" });
   const [palette, setPalette] = useState<string | null>(null);
@@ -361,6 +380,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       settingsFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     }
     setSettingsTab(tab);
+    // Not `showView`: a board modal open under Settings is kept (hidden there, `shownBoard`) and comes back with Back.
     setView("settings");
   }, [view]);
 
@@ -372,16 +392,36 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       return;
     }
     requestAnimationFrame(() => {
+      // A board modal shown again (or any other layer) holds focus with its own trap.
+      if (overlayOpen()) return;
       if (settingsFocus.current?.isConnected) settingsFocus.current.focus();
       else if (settingsReturn.current === "session") composer.current?.focus();
     });
   }, []);
 
+  /**
+   * Leaves Settings for somewhere else rather than going back: the board modal kept under Settings and a Project Settings
+   * return are dropped, since either would be drawn over the destination.
+   */
+  const leaveSettings = useCallback(() => {
+    settingsProjectReturn.current = false;
+    setBoard(null);
+    closeSettings();
+  }, [closeSettings]);
+  // The Project Settings return belongs to the Settings session it was armed for: leaving Settings any way other than Back
+  // (⌘1–4, ⌘N, the palette's Go to, New session, slash command and Open session items, a native open-session request)
+  // drops it, so a later Settings session opened elsewhere does not end in Project Settings. Back reads it before the view
+  // changes, and both arming sites set it before switching to Settings, so neither is affected. A layout effect, so no
+  // disarm left pending from an earlier view change can run after an arming handler.
+  useLayoutEffect(() => {
+    if (view !== "settings") settingsProjectReturn.current = false;
+  }, [view]);
+
   const remoteLogin = host ? async () => {
     const login = ["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"];
     const tab = await ptyOpenRun(cwd, login, `GitHub sign-in · ${host}`, 100, 30);
-    settingsProjectReturn.current = false;
-    closeSettings();
+    // The sign-in runs in a terminal tab, which a kept board modal or Project Settings would cover.
+    leaveSettings();
     showTerminalTab(tab);
   } : undefined;
 
@@ -396,18 +436,17 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       return;
     }
     setLinkedFlow(null);
-    setIssueOrigin(null);
-    setView(v);
+    showView(v);
     if (v === "session") requestAnimationFrame(() => composer.current?.focus());
-  }, [openSettings]);
+  }, [openSettings, showView]);
 
   const openFolder = onAddProject;
 
   /** Prefill the composer; never sends. */
   const fillComposer = useCallback((text: string, sessionId?: string) => {
-    setView("session");
+    showView("session");
     composer.current?.setText(text, sessionId);
-  }, []);
+  }, [showView]);
 
   /** Sessions linked to a flow package (their `_meta.keryx.flow`), newest first. */
   const linkedSessions = useCallback(
@@ -421,11 +460,11 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   /** Work on a flow: a new session linked to it gets the work prompt; a linked one is just shown. */
   const workOn = useCallback(
     async (card: FlowCard, target: "new" | string) => {
-      setView("session");
+      showView("session");
       const id = await s.workOnFlow(card.dir, target);
       if (id && target === "new" && s.isShown(id)) fillComposer(workPrompt(card), id);
     },
-    [s, fillComposer],
+    [s, fillComposer, showView],
   );
 
   const openSessionWith = useCallback(async (reference: string, flow?: FlowCard) => {
@@ -444,12 +483,11 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
 
   const revealSession = useCallback(() => {
     setLinkedFlow(null);
-    setIssueOrigin(null);
-    setView("session");
+    showView("session");
     requestAnimationFrame(() => {
       if (!overlayOpen()) composer.current?.focus();
     });
-  }, []);
+  }, [showView]);
   const openListedSession = useCallback((sessionId: string) => {
     revealSession();
     void acp.current.loadSession(sessionId);
@@ -464,7 +502,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
 
   /** Open the PR's bound session (newest, named or new); a new one is bound to the PR and gets `prompt`, never sent. */
   const openPrSession = useCallback((card: ReviewCard, target: SubjectSessionTarget, subject: SessionSubject, prompt: string, prefillExisting = false) => {
-    setView("session");
+    showView("session");
     const s = acp.current;
     const flow = prFlows(card, flowCards.current, boundSessions(subjectSessionsRef.current, subject))[0];
     return openSubject({
@@ -476,7 +514,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       fill: fillComposer,
       isShown: s.isShown,
     }, subject, target, prompt, prefillExisting);
-  }, [fillComposer, openSubject]);
+  }, [fillComposer, openSubject, showView]);
 
   /**
    * "Create Flow": the PR's session with a flow prompt. The one package that then appears is offered on the
@@ -499,7 +537,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const linkFlowOffer = useCallback((offer: PrFlowOffer) => void flowLinkActions.accept(offer.sessionId), [flowLinkActions]);
   const dismissFlowOffer = useCallback((offer: PrFlowOffer) => flowLinkActions.dismiss(offer.sessionId), [flowLinkActions]);
 
-  // Stage 2 opens PRs in the item modal; the Pull requests board still accepts focus for in-board opens until stage 5.
+  // Stage 2 opens PRs in the item modal; the Pull requests board (in the board modal since Stage 4) still accepts focus for
+  // in-board opens until stage 5.
   const openPrFromBoard = useCallback((card: ReviewCard, target: SubjectSessionTarget, subject: SessionSubject) =>
     void openPrSession(card, target, subject, card.url), [openPrSession]);
   const createFlowFromBoard = useCallback((card: ReviewCard, subject: SessionSubject) => void createPrFlow(card, subject), [createPrFlow]);
@@ -515,10 +554,11 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     if (flow) void openPrSession(card, "latest", subject, fixRoundPrompt(flow), true);
     else void createPrFlow(card, subject, prompt);
   }, [createPrFlow, openPrSession]);
-  const openFlowFromBoard = useCallback((dir: string) => {
+  /** Shows a Flow on the Flows board (from a board, a Review, the item modal or the session's title link). */
+  const openFlow = useCallback((dir: string) => {
     setLinkedFlow(dir);
-    setView("flows");
-  }, []);
+    showView("flows");
+  }, [showView]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -570,12 +610,22 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     return { tone: "ok", label: "Ready", detail: state.agentVersion ? `keryx ${state.agentVersion} · ${state.profile} profile` : undefined };
   }, [state.phase, state.busy, state.agentVersion, state.profile, s.fatal, host]);
 
+  // The palette's side-panel and board commands. Settings has no rail or panel and hides the board modal, so they leave
+  // Settings first for the module it was opened from, without the board or Project Settings that Back would bring back
+  // over the group or the board asked for; anywhere else they only open the group or the board.
+  const paletteSideGroup = useCallback<NavigationPaletteInput["openSideGroup"]>((group, sub) => {
+    if (view === "settings") leaveSettings();
+    openSideGroup(group, sub);
+  }, [view, leaveSettings]);
+  const paletteBoard = useCallback((kind: BoardKind) => {
+    if (view === "settings") leaveSettings();
+    openBoard(kind);
+  }, [view, leaveSettings, openBoard]);
+
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [
-      ...PROJECT_VIEWS.map(({ id, label, icon, shortcut }) => ({
-        id: `v-${id}`, group: basename(cwd), label: `Go to ${label}`, icon, hint: shortcut, run: () => go(id),
-      })),
-      { id: "v-settings", group: "Go to", label: "Settings", icon: "settings", hint: `${MOD},`, run: () => go("settings") },
+      // Spec §6.2: the modules and Settings, the side-panel groups and, while GitHub is connected, its lists and boards.
+      ...navigationPaletteItems({ project: basename(cwd), connected: githubConnected, go, openSideGroup: paletteSideGroup, openBoard: paletteBoard }),
       {
         id: "a-new",
         group: "Session",
@@ -629,7 +679,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       { id: "t-dark", group: "Appearance", label: "Theme: Dark", icon: "moon", run: () => setPrefs({ theme: "dark" }) },
     );
     return items;
-  }, [go, s, state.busy, state.phase, state.modes, state.commands, state.sessions, state.sessionId, recents, projectNames, cwd, identity, openFolder, switchProject, fillComposer, runProject, openListedSession]);
+  }, [go, s, state.busy, state.phase, state.modes, state.commands, state.sessions, state.sessionId, recents, projectNames, cwd, identity, openFolder, switchProject, fillComposer, runProject, openListedSession, githubConnected, paletteSideGroup, paletteBoard]);
 
   const topPermission = s.permissions[0];
   const topAsk = s.asks[0];
@@ -640,7 +690,9 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const reviewAccount = useRef({ viewer: reviewViewer, disconnected: reviewDisconnected });
   reviewAccount.current = { viewer: reviewViewer, disconnected: reviewDisconnected };
 
-  const hostIssueOrigin = localBrowsing ? issueOrigin : null;
+  // An issue-origin item open in the modal on an SSH project read through this computer works with the host account (§7.4),
+  // not the local browsing login: its issue work is scoped to that account and is not blocked.
+  const hostIssueOrigin = localBrowsing && github.opened?.item.kind === "issue-origin" ? github.opened.item.origin : null;
   const issueViewer = hostIssueOrigin ? reviewViewer : boardViewer;
   const issueWork = useIssueWork({
     cwd, ready: state.phase === "ready" && (!sshGitHub || (localBrowsing && !hostIssueOrigin ? !!localGitHub : !!(sshGitHub.list || sshGitHub.error))), canPrepare: s.canPrepareIssue,
@@ -648,17 +700,16 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       ? "Use the SSH host connection in Project Settings to work on this issue in the remote checkout." : undefined,
     showSession: async (id, turn, pendingQuestions, signal) => {
       await s.openIssueSession(id, turn, pendingQuestions, signal);
-      if (!signal?.aborted) setView("session");
+      if (!signal?.aborted) { github.closeItem(); showView("session"); }
     },
-    showFlow: dir => { setLinkedFlow(dir); setView("flows"); },
+    showFlow: dir => { github.closeItem(); setLinkedFlow(dir); showView("flows"); },
     notifyError: message => s.notify("error", message),
   });
   useLayoutEffect(() => {
     if (host) issueWork.setViewer(issueViewer ?? "");
   }, [host, issueViewer, localGitHub, hostIssueOrigin, issueWork.setViewer]);
 
-  // The Pull requests indicator while the board is mounted (the layer gates it the same way), and the board's account.
-  const pullsIndicator = github.pullsIndicator;
+  // The board's account (the Pull requests indicator is the GitHub rail button's since Stage 4).
   const pullsViewer = github.pulls.snapshot?.viewer;
   const reviewsIndicator = !reviewDisconnected && reviewsNotice?.binding === reviewViewer ? reviewsNotice?.indicator ?? null : null;
   const sessionModel = modelOption(state.configOptions);
@@ -682,8 +733,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     if (!(await s.loadSession(sessionId))) {
       throw new Error("The originating session could not be opened in this project.");
     }
-    setView("session");
-  }, [s.loadSession]);
+    showView("session");
+  }, [s.loadSession, showView]);
   const checkReviewRouting = useCallback(async (sessionId: string) => {
     await acp.current.ensureReviewConnection();
     await openOriginReviewSession(sessionId);
@@ -696,11 +747,11 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     resumingSessions.current.add(id);
     try {
       await resumeReviewRound(acp.current, key, review, () => fetchReviews(cwd, key.repo, key.viewer), () => reviewModelInventory.current);
-      setView("session");
+      showView("session");
     } finally {
       resumingSessions.current.delete(id);
     }
-  }, [cwd]);
+  }, [cwd, showView]);
   const openReviewWorkspace = useCallback(async (_key: DeskRunKey, run: DeskRun) => {
     if (!run.sessionId) throw new Error("This review has no originating session.");
     await openOriginReviewSession(run.sessionId);
@@ -756,7 +807,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         localReview: { active: true, ready: false, runState: "running", sessionId, source: "session" },
       };
       publishSessionReview(cwd, key, { version: 1, runs: [], startedSessionId: sessionId, review: accepted });
-      if (!owner) setView("session");
+      if (!owner) showView("session");
       // The turn was accepted. A failed history read does not undo the launch.
       const history = await reviewRun(cwd, key, { kind: "status" }).catch((): DeskRunSnapshot => ({ version: 1, runs: [] }));
       launchingReviews.current.set(scope, sessionId);
@@ -770,7 +821,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     } finally {
       if (launchingReviews.current.get(scope) === null) launchingReviews.current.delete(scope);
     }
-  }, [cwd, host, openSubject]);
+  }, [cwd, host, openSubject, showView]);
   const continueSessionReview = useCallback((link: SessionReviewLink, note: string, deadline?: number) => {
     const text = reviewContinueTurn({ key: link.key, note, attemptId: link.id, revision: link.revision, sessionId: link.sessionId });
     return deadline === undefined ? acp.current.sendPrompt(text, link.sessionId) : acp.current.sendDeadlinePrompt(text, link.sessionId, deadline);
@@ -860,19 +911,39 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const sshGitHubBlocked = sshGitHub && !reviewViewer
     ? <SshGitHubUnavailable ssh={sshGitHub} account={githubAccount} onSettings={openProjectSettings} /> : null;
   // The layer reaches the window's navigation through this ref (read when called, so defined here, after the layer).
-  // Stage 2: `open` owns the item modal on the layer; boards stay on today's screens via `openBoard` until stage 4.
+  // `open` owns the item modal on the layer; `openBoard` opens the board modal (Stage 4).
   githubNavigation.current = {
-    openBoard: kind => go(kind === "pulls" ? "review" : "issues"),
+    openBoard,
     openLocalIntegrations: () => { settingsProjectReturn.current = true; setProjectSettings(false); openSettings("integrations", true); },
   };
-  const browseBlocked = localBrowsing && browsing ? (!localGitHub && <SshGitHubBrowsingUnavailable browsing={browsing} onSettings={openProjectSettings} />) : sshGitHubBlocked;
   const issueRequest = useCallback<typeof requestIssues>(async (cwd, login, action, input) => {
     if (!localGitHub) return requestIssues(cwd, login, action, input);
     return requestIssues(cwd, login, action, input, localGitHub);
   }, [localGitHub]);
   useEffect(() => isTauri() ? watchNativeProjectSettings(openProjectSettings) : watchProjectSettings(identity, openProjectSettings), [identity, openProjectSettings]);
-  const showSshGitHub = host && (view === "issues" || view === "review" || view === "reviews");
-  const browserAccount = localBrowsing && (view === "review" || (view === "issues" && !hostIssueOrigin));
+  // §3.4: the SSH project's account button stays in the title on Reviews only, with Reviews' account (the host's).
+  const showSshGitHub = host && view === "reviews";
+  // The GitHub side-panel group (§3.3), given only while GitHub is connected; the group closes itself otherwise (SideRail).
+  const githubGroup = githubConnected ? {
+    head: <GitHubPanelHead onChooseAccount={openProjectSettings} />,
+    content: <GitHubPanelContent cwd={cwd} sessionSubject={shownSubject} issueLogin={boardViewer ?? ghLogin ?? null} issueRequest={issueRequest}
+      flows={flows.cards} sessions={subjectSessions} boardOpen={shownBoard} onChooseAccount={openProjectSettings} />,
+  } : undefined;
+  // Reviews works while GitHub is not connected (this computer has no account or repository for an SSH project, or the
+  // first account read failed): its empty list then says why no pull request can be chosen, and leads to Project Settings.
+  const accountState = github.account.state;
+  const accountReason = github.reason;
+  const accountReadError = github.account.error || github.account.ghError;
+  const noPullRequests = useMemo(() => pullRequestsUnavailable({
+    state: accountState, connected: githubConnected, reason: accountReason, error: accountReadError, browsing, onAction: openProjectSettings,
+  }), [accountState, githubConnected, accountReason, accountReadError, browsing, openProjectSettings]);
+  const reviewsList = (
+    <ReviewsView key={reviewViewer ?? "active-gh"} expectedViewer={reviewViewer} active={workView === "reviews"} cwd={cwd}
+      focus={reviewsFocus} onFocusHandled={reviewsFocusHandled} reloadSignal={github.watcher.polls}
+      rulesTarget={boardIdentity} onIndicatorChange={updateReviewsNotice} onVerifiedList={setVerifiedReviewList} flows={flows.cards} reviewModels={reviewModels}
+      onChoosePullRequest={choosePullRequest(githubConnected)} pullRequestsUnavailable={noPullRequests} onCheckReviewRouting={checkReviewRouting}
+      sessionMarks={s.marks} onResumeReview={resumeInterruptedReview} runCommand={boardReviewRun} onOpenOriginSession={openOriginReviewSession} onOpenReviewSession={openReviewWorkspace} onFixFindings={fixFindingsFromReviews} onOpenFlow={openFlow} />
+  );
 
   return (
     <GitHubWorkspaceContext.Provider value={github}>
@@ -888,8 +959,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       onProjectSettings={openProjectSettings}
       onManageProjects={() => openSettings("projects")}
       title={<span className="truncate">{view === "session" || view === "settings" ? viewTitle : `${projectName} · ${viewTitle}`}</span>}
-      titleLinks={showSshGitHub ? <ProjectGitHubAccountButton host={browserAccount ? "this computer" : host}
-        account={{ configured: true, login: (browserAccount ? desktopLogin : reviewViewer) ?? null }} onOpen={openProjectSettings} />
+      titleLinks={showSshGitHub ? <ProjectGitHubAccountButton host={host}
+        account={{ configured: true, login: reviewViewer ?? null }} onOpen={openProjectSettings} />
         : view === "session" && <SessionSubjectLinks subject={shownSubject} flow={shownFlow}
         onOpenSubject={subject => {
           if (subject.kind === "issue") {
@@ -898,14 +969,13 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
           }
           github.open({ kind: "pr", repo: subject.repo, number: subject.number });
         }}
-        onOpenFlow={dir => { setLinkedFlow(dir); setView("flows"); }} />}
+        onOpenFlow={openFlow} />}
       onOpenSourceIssue={sessionFlow && sessionFlags(sessionFlow).hasIssue
         ? () => github.open({ kind: "issue-origin", origin: { sessionId: sessionFlow.sessionId } }) : undefined}
-      hasSession={state.sessionId !== null}
       status={status}
       flowsActive={flowsActive}
-      reviewIndicator={pullsIndicator}
       reviewsIndicator={reviewsIndicator}
+      github={githubGroup}
       projects={projects.filter(project => !removedProjects?.includes(project))}
       activity={activity}
       live={live}
@@ -932,54 +1002,43 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
             onOpenSession={(card) => void openSessionWith(card.prUrl ?? `.metaproject/flows/${card.dir}`, card)} onWorkOn={(c, target) => void workOn(c, target)} />
         </div>
       ) : null}
-      {issueWork.chooser}
-      {workView === "issues" && <div className="view" hidden={view !== "issues"}>
-        {hostIssueOrigin ? <div className="issues-view">
-          {reviewViewer ? <IssueOriginDetail key={JSON.stringify([reviewViewer, hostIssueOrigin])}
-            cwd={cwd} login={reviewViewer} origin={hostIssueOrigin} close={() => setIssueOrigin(null)}
-            onWork={(action, ref, origin) => issueWork.run({login: reviewViewer, action, ref, origin})} />
-            : <>{sshGitHubBlocked}<Button onClick={() => setIssueOrigin(null)}>Back to Issues</Button></>}
-        </div> : browseBlocked || <IssuesView key={JSON.stringify(localGitHub)} onViewerChange={issueWork.setViewer} origin={issueOrigin} onCloseOrigin={() => setIssueOrigin(null)} cwd={cwd}
-          preferred={host ? undefined : reviewViewer} projectLogin={host ? boardViewer : undefined} onSettings={host ? openProjectSettings : () => openSettings("integrations")}
-          request={localBrowsing ? issueRequest : undefined} readOnly={localBrowsing}
-          sessions={state.sessions}
-          onWork={(login, action, ref, flowDir, origin) => issueWork.run({login, action, ref, flowDir, origin})} />}
-      </div>}
       {/* Kept mounted after its first visit so mode, query, selection, filters and Back survive view switches. */}
       <MetaprojectWork cwd={cwd} view={view} workView={workView} onRebuild={rebuildGraph} onDraft={async task => {
         if (!(await openSessionWith(task))) throw new Error("Could not open a draft session.");
-        setView("session");
+        showView("session");
       }} />
       {/* Mounted while hidden: it re-reads on a session review, a PR watcher poll and, while a Review runs, every minute,
-          so the Reviews indicator follows those on every tab. Mounted once the account read settled, so it reads once. */}
+          so the Reviews indicator follows those on every tab. Nothing is drawn while the account is read, so it reads once. */}
       <div className="view" hidden={view !== "reviews"}>
-        {sshGitHubBlocked ?? (reviewDisconnected ? (
-          <EmptyState title="GitHub is not connected" icon="checklist">
-            <Button onClick={openProjectSettings}>Choose an account</Button>
-          </EmptyState>
-        ) : (githubAccount || githubAccountError) ? (
-          <ReviewsView key={reviewViewer ?? "active-gh"} expectedViewer={reviewViewer} active={workView === "reviews"} cwd={cwd}
-            focus={reviewsFocus} onFocusHandled={reviewsFocusHandled} reloadSignal={github.watcher.polls}
-            rulesTarget={boardIdentity} onIndicatorChange={updateReviewsNotice} onVerifiedList={setVerifiedReviewList} flows={flows.cards} reviewModels={reviewModels}
-            onChoosePullRequest={() => go("review")} onCheckReviewRouting={checkReviewRouting}
-            sessionMarks={s.marks} onResumeReview={resumeInterruptedReview} runCommand={boardReviewRun} onOpenOriginSession={openOriginReviewSession} onOpenReviewSession={openReviewWorkspace} onFixFindings={fixFindingsFromReviews} onOpenFlow={(dir) => {
-              setLinkedFlow(dir);
-              setView("flows");
-            }} />
-        ) : null)}
+        <ReviewsGate state={github.account.state} reviewConnected={github.reviewConnected} reviewReason={github.reviewReason}
+          ssh={sshGitHub} account={githubAccount} onChooseAccount={openProjectSettings}
+          // After a failed first account read (the D7 case, owner decision 2026-12-13) Reviews renders as before Stage 4. That
+          // read never holds a configured binding without a login, so of today's expression only the SSH screen (an SSH
+          // project) and the Reviews list (a local one) can be reached.
+          legacy={sshGitHubBlocked ?? reviewsList}>
+          {reviewsList}
+        </ReviewsGate>
       </div>
-      <div className="view" hidden={view !== "review"}>
-        {browseBlocked || (!github.pulls.board.enabled ? (
-          <EmptyState title="GitHub is not connected" icon="pr">
-            <Button onClick={openProjectSettings}>Choose an account</Button>
-          </EmptyState>
-        ) : (
-          <ProjectReviewBoard key={JSON.stringify([boardViewer, localGitHub])} active={workView === "review"} cwd={cwd} flows={flows.cards} reviewModels={reviewModels} currentRepairModel={currentReviewModel} runCommand={boardReviewRun} onOpenReviewSession={openOriginReviewSession} onOpenInReviews={localBrowsing ? undefined : openInReviews}
-            sessions={subjectSessions} sessionMarks={s.marks} reviewList={localBrowsing ? null : verifiedReviewList}
-            onOpenSubjectSession={openPrFromBoard} onCreateFlow={createFlowFromBoard} onOpenFlow={openFlowFromBoard}
-            flowOffers={flowOffers} onLinkFlowOffer={linkFlowOffer} onDismissFlowOffer={dismissFlowOffer} />
-        ))}
-      </div>
+      {/* The full boards (§7.8), over the window: the PR board with its one ReviewWatcher, and the Issues board, as their
+          screens drew them before Stage 4. They exist only while GitHub is connected. */}
+      {shownBoard ? (
+        <GitHubBoardModal kind={shownBoard} onClose={closeBoard}>
+          {shownBoard === "pulls" ? (
+            <ProjectReviewBoard key={JSON.stringify([boardViewer, localGitHub])} active cwd={cwd} flows={flows.cards} reviewModels={reviewModels} currentRepairModel={currentReviewModel} runCommand={boardReviewRun} onOpenReviewSession={openOriginReviewSession} onOpenInReviews={localBrowsing ? undefined : openInReviews}
+              sessions={subjectSessions} sessionMarks={s.marks} reviewList={localBrowsing ? null : verifiedReviewList}
+              onOpenSubjectSession={openPrFromBoard} onCreateFlow={createFlowFromBoard} onOpenFlow={openFlow}
+              flowOffers={flowOffers} onLinkFlowOffer={linkFlowOffer} onDismissFlowOffer={dismissFlowOffer} />
+          ) : (
+            <IssuesView key={JSON.stringify(localGitHub)} onViewerChange={issueWork.setViewer} cwd={cwd}
+              preferred={host ? undefined : reviewViewer} projectLogin={host ? boardViewer : undefined} onSettings={host ? openProjectSettings : () => openSettings("integrations")}
+              request={localBrowsing ? issueRequest : undefined} readOnly={localBrowsing}
+              sessions={state.sessions}
+              onWork={(login, action, ref, flowDir, origin) => issueWork.run({login, action, ref, flowDir, origin})} />
+          )}
+        </GitHubBoardModal>
+      ) : null}
+      {/* After the board modal, so the issue work chooser opened from the Issues board is drawn over it. */}
+      {issueWork.chooser}
       {view === "settings" ? (
         <div className="view">
           <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
@@ -1034,23 +1093,24 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         onOpenInReviews={localBrowsing ? undefined : openInReviews}
         onOpenSession={card => {
           const subject = prSubject(card, github.pulls.snapshot?.repo ?? "", github.pulls.snapshot?.repositoryId ?? "");
+          github.closeItem();
           void openPrSession(card, "latest", subject, card.url);
         }}
-        onOpenFlow={dir => { setLinkedFlow(dir); setView("flows"); }}
+        onOpenFlow={dir => { github.closeItem(); openFlow(dir); }}
         flows={flows.cards}
         reviewModels={reviewModels}
         sessionMarks={s.marks}
         onOpenReviewSession={openOriginReviewSession}
         runCommand={boardReviewRun}
         // issue-origin on SSH-through-this-computer reads the host account (§7.4), not the local browsing login.
-        requestIssues={localBrowsing && github.opened?.item.kind !== "issue-origin" ? issueRequest : undefined}
+        requestIssues={localBrowsing && github.opened?.item.kind === "issue-origin" ? undefined : issueRequest}
+        // A local project with no binding (D7) has no board or review viewer: it works with `gh`'s active login, as the Issues
+        // screen did before Stage 4.
         onIssueWork={(action, ref, origin, flowDir) => issueWork.run({
-          login: (origin && reviewViewer) || boardViewer || reviewViewer || "",
+          login: (origin && reviewViewer) || boardViewer || reviewViewer || ghLogin || "",
           action, ref, flowDir, origin,
         })}
-        issueLogin={(github.opened?.item.kind === "issue-origin" || hostIssueOrigin
-          ? reviewViewer
-          : boardViewer) ?? reviewViewer ?? null}
+        issueLogin={(github.opened?.item.kind === "issue-origin" ? reviewViewer : boardViewer) ?? reviewViewer ?? ghLogin ?? null}
         viewOnly={localBrowsing && github.opened?.item.kind !== "issue-origin"}
         ssh={sshGitHub}
         browsing={browsing}
