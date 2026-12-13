@@ -3,8 +3,17 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
 
-const FOCUSABLE =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), details > summary:first-of-type, [tabindex]:not([tabindex="-1"])';
+// Every alternative leaves out tabindex="-1": a control the Tab key skips (one tab of a roving-tabindex row, a Retry
+// button kept out of the order) is not where the trap starts or ends, nor where focus lands on open.
+const FOCUSABLE = [
+  'button:not([disabled]):not([tabindex="-1"])',
+  '[href]:not([tabindex="-1"])',
+  'input:not([disabled]):not([tabindex="-1"])',
+  'select:not([disabled]):not([tabindex="-1"])',
+  'textarea:not([disabled]):not([tabindex="-1"])',
+  'details > summary:first-of-type:not([tabindex="-1"])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
 
 /** Traps Tab inside `ref`, focuses the first field (or `[data-autofocus]`), restores focus on unmount. */
 export function useFocusTrap(ref: React.RefObject<HTMLElement>, active = true, focusRoot = false) {
@@ -82,14 +91,13 @@ export function overlayOpen(): boolean {
   return escapeStack.length > 0;
 }
 
-interface DialogProps {
+interface DialogBaseProps {
   title: ReactNode;
   icon?: IconName;
   tone?: "default" | "danger" | "warn";
   onClose: (() => void) | null;
   children: ReactNode;
   footer?: ReactNode;
-  width?: number;
   overlayClassName?: string;
   /** Name and focus target for a dialog's scrollable details. */
   bodyLabel?: string;
@@ -101,14 +109,41 @@ interface DialogProps {
   onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
 }
 
-export function Dialog({ title, icon, tone = "default", onClose, children, footer, width = 460, overlayClassName, bodyLabel, ownEscape, focusRoot, onKeyDown }: DialogProps) {
+/** How much of the window the dialog takes. `width` belongs to the `default` size only: with `wide` or `full` it is a type error. */
+type DialogSizing =
+  | {
+      /** `default` is a question or a short form, `width` pixels across and as tall as its content. */
+      size?: "default";
+      /** Pixels across (460 when left out). */
+      width?: number;
+    }
+  | {
+      /**
+       * `wide` is a working surface: up to 1120px across and as tall as its content, up to the window less a margin; its body
+       * scrolls past that, and a body that must fill the window wants `full`. `full` fills the window less a margin, and its
+       * body takes all the room between header and footer. Both set their own size in the stylesheet.
+       */
+      size: "wide" | "full";
+      width?: never;
+    };
+
+type DialogProps = DialogBaseProps & DialogSizing;
+
+export function Dialog({ title, icon, tone = "default", onClose, children, footer, width = 460, size = "default", overlayClassName, bodyLabel, ownEscape, focusRoot, onKeyDown }: DialogProps) {
   const ref = useRef<HTMLDivElement>(null);
   const id = useId();
   useFocusTrap(ref, true, focusRoot);
   useEscape(ownEscape ? null : onClose);
+  // `wide` and `full` are sized by styles/components.css from `data-size` on the overlay: no inline width. The type refuses a
+  // `width` with them; a caller that gets one past the type still has it dropped here.
+  const sized = size !== "default";
   return (
     // The backdrop never dismisses (an accidental click must not decline a request) and never steals focus.
-    <div className={overlayClassName ? `overlay ${overlayClassName}` : "overlay"} onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}>
+    <div
+      className={overlayClassName ? `overlay ${overlayClassName}` : "overlay"}
+      data-size={sized ? size : undefined}
+      onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}
+    >
       <div
         ref={ref}
         className={`dialog tone-${tone}`}
@@ -116,7 +151,7 @@ export function Dialog({ title, icon, tone = "default", onClose, children, foote
         aria-modal="true"
         aria-labelledby={id}
         tabIndex={-1}
-        style={{ width }}
+        style={sized ? undefined : { width }}
         onKeyDown={onKeyDown}
       >
         <header className="dialog-head">

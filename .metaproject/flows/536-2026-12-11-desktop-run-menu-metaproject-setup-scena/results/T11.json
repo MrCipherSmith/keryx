@@ -1,0 +1,90 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "536",
+  "dispatch_id": "536-T11",
+  "status": "DONE",
+  "summary": "Red tests written for flow 536 AC13 in a new file, src/tui/setup-run.test.ts: 6 bun:test tests, all named 'flow 536 AC13: ...'. They cover how runSetupSteps treats Repair's diagnostic steps. fakeJobs, planRequest and runWith are copied from setup-modal.test.ts, which is unedited. fakeJobs gains a startErrors option, and every start call is recorded, including one that fails. Reasoning over today's src/tui/setup-run.ts: tests 1 and 2 fail and tests 3-6 pass. The new file type-checks clean through a scratch tsconfig outside the worktree (1153 files, exit 0, 3 s). No test was run locally (operator rule).",
+  "acceptance": [
+    {
+      "criterion": "AC13",
+      "status": "met",
+      "evidence": "setup-run.test.ts tests 1-2 pin the new behaviour: a failing diagnostic is printed as '✗ <cli> (exit c…)', the run goes on to the end with outcome done, and the finished line names the diagnostics that reported findings, in step order. Tests 3-5 pin what stays unchanged: a killed diagnostic cancels the run, a diagnostic that fails to start stops it, and a failed non-diagnostic required step stops it. Test 6 checks that a clean run's finished line names no diagnostics."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "src/tui/setup-run.test.ts",
+      "kind": "custom",
+      "exists": true,
+      "summary": "Red tests for runSetupSteps' handling of SetupStep.diagnostic on Repair (flow 536 AC13), with copied fakeJobs/planRequest/runWith helpers and a start-failure option"
+    }
+  ],
+  "changed_files": [
+    { "path": "src/tui/setup-run.test.ts", "change": "added" },
+    { "path": ".metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/results/T11.json", "change": "added (this result)" }
+  ],
+  "findings": [],
+  "questions": [],
+  "errors": [],
+  "metrics": {
+    "duration_ms": null,
+    "prompt_tokens": null,
+    "output_tokens": null,
+    "retries": 0,
+    "tests_written": 6,
+    "local_test_runs": 0
+  },
+  "timestamp_utc": "2026-12-12T07:14:55Z",
+  "test_case_specs": {
+    "framework": "bun:test",
+    "test_files": [
+      {
+        "path": "src/tui/setup-run.test.ts",
+        "target_module": "src/tui/setup-run.ts (runSetupSteps)",
+        "test_count": 6,
+        "tests": [
+          { "id": "test-1", "description": "flow 536 AC13: a failing keryx standard doctor is reported and Repair runs every required step", "criterion": "AC13", "type": "error_path", "status": "written", "red_today": true },
+          { "id": "test-2", "description": "flow 536 AC13: two failing diagnostics are both named, in step order, and the run is done", "criterion": "AC13", "type": "edge_case", "status": "written", "red_today": true },
+          { "id": "test-3", "description": "flow 536 AC13: a killed diagnostic step still cancels the run at that step", "criterion": "AC13", "type": "error_path", "status": "written", "red_today": false },
+          { "id": "test-4", "description": "flow 536 AC13: a diagnostic step that cannot start still stops the run at that step", "criterion": "AC13", "type": "error_path", "status": "written", "red_today": false },
+          { "id": "test-5", "description": "flow 536 AC13: a failed non-diagnostic required step still stops Repair after the diagnostics ran", "criterion": "AC13", "type": "error_path", "status": "written", "red_today": false },
+          { "id": "test-6", "description": "flow 536 AC13: a clean Repair run names no diagnostics in its finished line", "criterion": "AC13", "type": "happy_path", "status": "written", "red_today": false }
+        ]
+      }
+    ],
+    "run_command": "bun test src/tui/setup-run.test.ts",
+    "expected_result": "tests 1-2 fail and tests 3-6 pass against today's src/tui/setup-run.ts. All 6 pass once T12 makes runSetupSteps read SetupStep.diagnostic.",
+    "red_reasoning": {
+      "test-1": "Today: keryx standard doctor (required, index 0) ends failed with exit 1. runSetupSteps prints '✗ keryx standard doctor (exit 1: 2 error(s))'. The cli does not start with 'keryx update', so isDivergence is false. step.required is true, so the run returns { status: 'stopped', ran: 1 } after one start. expect(outcome.status).toBe('done') fails. The expected 11 starts and the 'diagnostics that reported findings' finished line would fail as well.",
+      "test-2": "Today: doctor passes. keryx status (required, index 1) fails with exit 1, so the run returns 'stopped' after two starts and never reaches keryx modules status. expect(outcome.status).toBe('done') fails.",
+      "test-3": "Today: doctor passes. The keryx status job reports 'killed', so the run prints '✗ keryx status (stopped from Background Jobs)' and '◇ setup Repair cancelled at keryx status' and returns { status: 'cancelled', ran: 2, step: keryx status }. That is two starts and no 'finished' line, so the test passes.",
+      "test-4": "Today: doctor and status pass. start() for keryx modules status returns { ok: false, error: 'spawn failed' }. The fake records the attempt, so started holds three commands. failure is 'spawn failed' and terminal is undefined, so detail is 'spawn failed'. The step is required, so the run prints '◇ setup Repair stopped at required step keryx modules status: spawn failed' and returns stopped with reason 'spawn failed'. The test passes.",
+      "test-5": "Today: the three diagnostics complete (✓ lines). keryx update --skip-runtime --yes (index 3) fails with exit 2. Its output has neither the divergence sentence nor both flags, so isDivergence is false. The step is required, so the run prints 'stopped at required step keryx update --skip-runtime --yes: exit 2: ...' and returns stopped after four starts. The test passes.",
+      "test-6": "Today: all 11 steps complete. The last line is '◇ setup Repair finished: 11 steps run', which has no 'diagnostics that reported findings', so the test passes."
+    },
+    "notes": "1) The helpers are copied from setup-modal.test.ts (lines 672-715), which is unedited (AC9). planRequest drops the unproven '!' on setupScenario() and throws instead, per the coding-style rule. fakeJobs takes an optional second argument { startErrors: { <cli>: <error> } }, and start() records every call in started before it checks for a start error, so 'no later step started' can be checked by exact command list. 2) repairRequest() checks its setup: Repair's required steps open with the three diagnostics, which are required and flagged diagnostic, and no later step is flagged. That holds today (src/commands/setup-scenarios.ts), so it does not affect which tests are red. 3) Assertions check substrings ('stopped at', 'finished', the 'diagnostics that reported findings: <cli, …>' clause), not whole lines, so T12 can choose the rest of the wording. Test 1 also checks outcome.ran equals the number of steps, which follows from 'the run goes on'. 4) Type-check only: a scratch tsconfig outside the worktree uses the root compilerOptions plus noEmit, typeRoots pointing at the main checkout's node_modules, and files set to the new test. tsc exits 0 with no output; --listFilesOnly shows 1153 files, including setup-run.ts, setup-run.test.ts and bun-types/test.d.ts."
+  },
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/test.mdc", "sha256": "6d9a4b902bbf4b19310710f9090854e8548db4d0fde4c16d204a137d5f8a6cb7", "how": "followed" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "followed" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "followed" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "followed" }
+  ],
+  "status_report": {
+    "status": "DONE",
+    "tests_written": 6,
+    "test_files_committed": [],
+    "all_criteria_covered": true,
+    "uncovered_criteria": [],
+    "red_verified": false,
+    "concerns": "RED was shown by reasoning over src/tui/setup-run.ts, not by running the tests (operator rule). CI on the pull request is the runtime signal. Not committed (auto_commit off): flow-orchestrator commits at the task boundary."
+  },
+  "routing_audit": {
+    "graph_used": "not-relevant: the dispatch named every file to read",
+    "wiki_used": "not-relevant: narrow test task with pinned behaviour",
+    "ctx_used": "yes: keryx ctx rg for every code search, keryx ctx read for the testing context and tsconfig",
+    "raw_rg_used": "no"
+  }
+}

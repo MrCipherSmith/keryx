@@ -56,7 +56,7 @@ export function toolRound(id: string, toolName: string, input: unknown, usage?: 
   ];
 }
 
-export function textRound(text: string, usage?: { inputTokens: number; outputTokens: number }): Round {
+export function textRound(text: string, usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number }): Round {
   return [
     { kind: "text_delta", text },
     ...(usage !== undefined ? [{ kind: "usage_update" as const, usage }] : []),

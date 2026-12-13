@@ -313,6 +313,12 @@ On a PR card, open **Automation**, select a mode and choose **Save mode**.
 
 The Automation tab of the PR panel shows why a rule is waiting, started or skipped. In the Review's panel in the **Reviews** tab, a scheduled attempt records the rule and revision alongside its report. Matching triggers can share an attempt with another rule or with a manual start. The rule or manual action that starts an attempt sets its time and token limits. Later matches keep those limits. Keryx uses the token usage reported by the provider to decide when to stop. The watcher reserves up to four scheduled workers per local Keryx data directory and rechecks eligible rules on its next poll when all four are occupied.
 
+### Keep your review of a PR current
+
+On the card of an open PR you review (not one you wrote), **Follow review** keeps your Keryx review of it up to date; the button then reads **Following review**. It runs through the **PR watcher**, so enable that first. On each poll, a followed PR whose base or head has moved past the review's latest round gets one update round of that review, once no attempt of the review is queued, running or being cancelled. Each range gets one attempt, and the watcher starts at most three update rounds per poll. Update rounds never publish: publish from the review as before.
+
+Follow keeps an existing review current; it does not start one, so a PR you have not reviewed with Keryx yet is left alone. Following a PR you have no subscription for subscribes it to every topic. Turning following off keeps the topics, and unsubscribing turns following off. When the round cannot start for a temporary reason (`unavailable`), the next poll tries again; any other refusal waits for the next head commit. Each attempt is recorded in the PR's activity.
+
 ## Install
 
 Requirements: macOS 12 or newer (the release is a universal build for Apple
@@ -609,6 +615,45 @@ indexed names or paths, read a page in **Wiki**, and use **Graph** to trace
 its connections. The [Desktop Metaproject guide](guides/desktop-metaproject.md)
 walks through setup, optional symbol indexing, graph filters, keyboard
 navigation, and recovery when an index is stale or missing.
+
+### Run menu
+
+The **Run** button in the title bar runs keryx in the project, each run in its
+own terminal tab. The tab shows the output and the exit code, and a toast says
+whether the run finished or failed.
+
+**Setup** runs the required steps of one `keryx setup` scenario, in order, in
+one tab named `Setup · Init`, `Setup · Refresh` or `Setup · Repair`:
+
+- **Init** (from scratch): `keryx init --yes`, the graph build, then the
+  Standard and security policy checks.
+- **Refresh** (after a pull): `keryx update --skip-runtime --yes`,
+  `keryx sync --apply`, the wiki index, link and schema checks, then the
+  Standard check.
+- **Repair** (partial or stale): `keryx standard doctor`, `keryx status` and
+  `keryx modules status` first, then the same update and sync, then the wiki,
+  memory, flow, Standard and security policy checks.
+
+Each step prints a `▶ [i/n]` line before it runs. A failing step stops the
+run, and the tab names that step and its exit code. Repair's first three steps
+are diagnostics: when one exits 1..125, the run goes on, and a run that reaches
+the end names how many reported findings on its final line; a run stopped by a
+later failing step ends on its stop line instead. Init refuses to run when the
+project already has `.metaproject/index.md`, because it rewrites the scaffold;
+use Refresh or Repair there. Optional steps never run; `keryx setup <scenario>`
+lists them.
+
+The other entries run one command each:
+
+- **Project**: Init (`keryx init`), Update (`keryx update`), Graph build
+  (`keryx gdgraph build`) and Sync (`keryx sync --apply`).
+- **Check**: Status (`keryx status`), Doctor (`keryx doctor`) and Standard
+  doctor (`keryx standard doctor`).
+- **Wiki**: status, collect, index, validate, freshness and refresh. **Wiki
+  enrich…** opens its settings first.
+
+In browser dev mode, or before the window's keryx has started, an entry opens
+no tab and shows an error instead.
 
 ### Keyboard shortcuts
 

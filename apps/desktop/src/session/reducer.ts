@@ -199,6 +199,24 @@ export interface Banner {
 export interface TokenPair {
   inputTokens: number;
   outputTokens: number;
+  /** Prompt-cache hits: a PART of `inputTokens`, never added to it. Absent from a keryx that does not report it. */
+  cacheReadTokens?: number;
+  /** Prompt-cache writes: also a part of `inputTokens`. */
+  cacheWriteTokens?: number;
+}
+
+/** One turn's tokens, and when its last model call reported them (ms). */
+export interface TurnUsage extends TokenPair {
+  at: number;
+}
+
+/** The item a turn answers: the last message from the user. Its id keys that turn's usage. */
+export function turnOpenerId(items: readonly Item[]): number | null {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!;
+    if (item.kind === "user" || (item.kind === "block" && item.role === "user")) return item.id;
+  }
+  return null;
 }
 
 export interface Usage {
@@ -242,6 +260,8 @@ export interface ConvState {
   /** When the current (or last) turn started (ms): the plan's staleness is counted from here at the earliest. */
   turnStartedAt: number | null;
   usage: Usage | null;
+  /** Each turn's tokens, by the id of the user message it answers (`turnOpenerId`). Turns run in this window only. */
+  turnUsage?: Readonly<Record<number, TurnUsage>>;
   title: string | null;
   /** Prompts waiting for the running turn to end. Client-side only. */
   queue: QueuedPrompt[];
@@ -515,9 +535,14 @@ function pushSystemNote(d: ConvState, text: string): boolean {
 }
 
 function tokenPair(v: unknown): TokenPair | null {
-  const o = v as { inputTokens?: unknown; outputTokens?: unknown } | null | undefined;
+  const o = v as { inputTokens?: unknown; outputTokens?: unknown; cacheReadTokens?: unknown; cacheWriteTokens?: unknown } | null | undefined;
   if (!o || typeof o.inputTokens !== "number" || typeof o.outputTokens !== "number") return null;
-  return { inputTokens: o.inputTokens, outputTokens: o.outputTokens };
+  return {
+    inputTokens: o.inputTokens,
+    outputTokens: o.outputTokens,
+    ...(typeof o.cacheReadTokens === "number" ? { cacheReadTokens: o.cacheReadTokens } : {}),
+    ...(typeof o.cacheWriteTokens === "number" ? { cacheWriteTokens: o.cacheWriteTokens } : {}),
+  };
 }
 
 /**
@@ -658,6 +683,10 @@ function applyUpdate(d: ConvState, u: SessionUpdate, at: number): boolean {
         turn: tokenPair(k?.turn) ?? d.usage?.turn ?? null,
         session: tokenPair(k?.session) ?? d.usage?.session ?? null,
       };
+      // keryx sums the running turn's calls itself; the latest sum is that turn's.
+      const turn = tokenPair(k?.turn);
+      const opener = turnOpenerId(d.items);
+      if (turn && opener !== null && !d.replaying) d.turnUsage = { ...d.turnUsage, [opener]: { ...turn, at } };
       return true;
     }
     default:
@@ -1204,6 +1233,8 @@ export interface SessionState {
   replayedTurnMembers?: ReadonlyMap<string, boolean>;
   turnStartedAt: number | null;
   usage: Usage | null;
+  /** The shown session's per-turn tokens (`ConvState.turnUsage`). */
+  turnUsage?: Readonly<Record<number, TurnUsage>>;
   title: string | null;
   queue: QueuedPrompt[];
   queuePaused?: boolean;
@@ -1252,6 +1283,7 @@ export function shownView(w: WindowState): SessionState {
     replayedTurnMembers: c && c.replayedTurn?.archiveTurn === c.parentTurn ? c.replayedTurn.members : undefined,
     turnStartedAt: c?.turnStartedAt ?? null,
     usage: c?.usage ?? null,
+    ...(c?.turnUsage ? { turnUsage: c.turnUsage } : {}),
     title: c?.title ?? null,
     queue: c?.queue ?? NO_QUEUE,
     ...(c?.queuePaused ? { queuePaused: true } : {}),

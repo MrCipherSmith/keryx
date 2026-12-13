@@ -1,0 +1,68 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "538",
+  "dispatch_id": "538-T2",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "T2 Implement the GitHub data layer and rewire App, ReviewBoard, ReviewWatcher, IssuesBoard, with the layer tests",
+    "description": "Implement plan.md of flow 538 in apps/desktop/src: new src/github/{workspace.tsx,gates.ts,account.ts,pulls.ts,issues.ts}; move the account state out of ProjectWindow (App.tsx), the pull-request read machine and indicator out of ReviewBoard, the watcher status read out of ReviewWatcher, the issue collection into the layer; keep every rendered output unchanged; add src/github/workspace.test.ts (both spec 7.2 tables) and src/github/workspace.dom.test.tsx (indicator after refetch with no board, watcher cadence, account change reset, mark-read clears indicator, access-lost failure).",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC1: apps/desktop/src/github/workspace.tsx exports a per-project-window provider and a GitHubWorkspace type with every field and signature of spec 7.3 and ProjectWindow provides it; the Desktop typecheck passes.",
+    "AC2: Every row of both 7.2 tables is covered by a test of the layer's gate computation for both gates, including the two SSH this-computer rows where the gates differ, and account.state loading and first-read error give both gates false with null reasons.",
+    "AC3: With no board mounted, a watcher status read with a new lastSuccessAt makes the layer re-read the PR snapshot and pullsIndicator becomes attention when a PR needs the viewer; status reads every 60 s, every 15 s while setDialogOpen(true), on focus and on visibility return; no other GitHub reads.",
+    "AC4: A change of the project's account (board login changes) resets the layer's pulls and issues snapshots; pulls reads again for the new account.",
+    "AC5: markRepliesRead in the read-receipt store clears the layer's attention indicator when no other PR needs attention, with no board mounted.",
+    "AC6: ReviewBoard and IssuesBoard take their snapshot and read actions from the layer inside a project window; ReviewDetail's onDiscussionLoaded, onRunSnapshot, onRefreshBoard, onAccessLost reach the layer; the issues snapshot is kept between visits and read again on each show; existing ReviewBoard and IssuesBoard tests pass.",
+    "AC7: The UI does not change: existing whole-app fixtures and Reviews tests pass with only the account-state move and the same GitHub read counts.",
+    "AC8: SSH reading through this computer keeps two logins (board/Issues with viewers.board, Reviews and issue origin with viewers.review); Reviews keeps working with the host account without localGitHub.",
+    "AC9: A watcher status read failing with access: clears the layer's PR snapshot and indicator; a failure without access: keeps the snapshot and exposes the read error on watcher."
+  ],
+  "context_refs": [
+    { "path": ".metaproject/flows/538-2026-12-12-desktop-navigation-stage-1-github-data-l/context.md", "kind": "context", "exists": true },
+    { "path": ".metaproject/flows/538-2026-12-12-desktop-navigation-stage-1-github-data-l/plan.md", "kind": "plan", "exists": true },
+    { "path": ".metaproject/flows/538-2026-12-12-desktop-navigation-stage-1-github-data-l/acceptance-criteria.md", "kind": "custom", "exists": true },
+    { "path": ".metaproject/flows/538-2026-12-12-desktop-navigation-stage-1-github-data-l/resolved/T2.implement.json", "kind": "custom", "exists": true },
+    { "path": "docs/requirements/keryx-desktop-navigation/specification.md", "kind": "custom", "exists": true }
+  ],
+  "files_to_read": [
+    "apps/desktop/src/App.tsx",
+    "apps/desktop/src/review/ReviewBoard.tsx",
+    "apps/desktop/src/review/ReviewWatcher.tsx",
+    "apps/desktop/src/review/ReviewDetail.tsx",
+    "apps/desktop/src/review/reviewReadState.ts",
+    "apps/desktop/src/review/model.ts",
+    "apps/desktop/src/issues/IssuesBoard.tsx",
+    "apps/desktop/src/issues/useIssueCollection.ts",
+    "apps/desktop/src/issues/IssuesView.tsx",
+    "apps/desktop/src/platform/githubAccounts.ts",
+    "apps/desktop/src/platform/reviewWatcher.ts",
+    "apps/desktop/src/platform/review.ts",
+    "apps/desktop/src/project/GitHubSettings.tsx",
+    "apps/desktop/src/test/app-navigation.fixture.tsx",
+    "apps/desktop/src/test/ssh-project.fixture.tsx",
+    "apps/desktop/src/review/ReviewBoard.dom.test.tsx",
+    "apps/desktop/src/test/dom.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/538-2026-12-12-desktop-navigation-stage-1-github-data-l/resolved/T2.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: <project-root>. Before the first write run `cd <project-root> && pwd && git branch --show-current`; run every git command as `git -C <project-root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Project rule: do not run test suites locally (bun test); CI is the test signal. The only local check allowed is the typecheck `cd apps/desktop && bunx tsc --noEmit` (a few seconds).",
+    "The UI must not change: no rendered text, structure, class, role or timing change visible to the user; screens keep today's conditions (App keeps reviewDisconnected, offerGitHub, sshGitHubBlocked, browseBlocked computed from layer values). No screen reads the new gates in this stage. Call sites are not moved to open().",
+    "Desktop adds no GitHub polling: the layer reads only the watcher status (60 s / 15 s with dialog / focus / visibility) and refetches the PR snapshot on a new lastSuccessAt, as today.",
+    "Preserve GitHub read counts asserted by the fixtures (app-navigation: board reads [cwd, cwd]; accountListReads deltas; ssh-project: no reads after the bound host account disappears).",
+    "If the spec contradicts the code, stop and return BLOCKED naming the contradiction; never reword a criterion or decision."
+  ],
+  "allowed_actions": ["read", "write", "run-command"],
+  "output_contract": { "schema": "subagent-result", "artifact_path": ".metaproject/flows/538-2026-12-12-desktop-navigation-stage-1-github-data-l/journal.md" },
+  "budget": { "max_output_tokens": null },
+  "provenance": { "created_at": "2026-12-12T08:20:00Z", "created_by": "flow-orchestrator" }
+}

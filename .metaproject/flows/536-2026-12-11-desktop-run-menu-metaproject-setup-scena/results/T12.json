@@ -1,0 +1,85 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "536",
+  "dispatch_id": "536-T12",
+  "status": "DONE_WITH_CONCERNS",
+  "summary": "runSetupSteps (src/tui/setup-run.ts) now honours SetupStep.diagnostic. A diagnostic step whose job ended with terminal status `failed` is reported with the existing `✗ <cli> (<detail>)` line, collected, and the run goes on. The finished line gains `, diagnostics that reported findings: <cli>, <cli>` in step order, after the optional-failures part. A killed diagnostic still cancels the run. A diagnostic that cannot start, or whose job is lost, has no terminal `failed` status, so it falls through to the existing rules and stops a required run. The divergence rule and non-diagnostic steps are unchanged. The module's stop-rules header says so. The header comment of src/commands/setup-guide.ts no longer claims that keryx never runs the steps or that Run hands the prompt to an external agent. It now names src/tui/setup-run.ts and the Desktop Run menu as the places the steps run. The change is comment-only: non-comment lines are identical to HEAD. Reading the code against the 6 tests in setup-run.test.ts and the 7 runner tests in setup-modal.test.ts, all should pass. The root type-check passes (tsc exit 0, no output). `keryx setup` output is byte-identical before and after. No test was run locally (operator rule).",
+  "acceptance": [
+    {
+      "criterion": "AC13",
+      "status": "met",
+      "evidence": "Traced each test in src/tui/setup-run.test.ts against the new code. (1) doctor fails with exit 1: line `✗ keryx standard doctor (exit 1: 2 error(s))`, terminal status is failed and the step is diagnostic, so it is collected and the run continues. All steps start, the outcome is done with ran equal to steps.length, and the last line ends `, diagnostics that reported findings: keryx standard doctor`. (2) status (exit 1) and modules status (exit 3) are collected in step order and the last line names `keryx status, keryx modules status`. (3) status killed: the killed branch runs before the diagnostic check, so the outcome is cancelled after 2 starts with no finished line. (4) modules status start error: terminal is undefined, so the diagnostic branch is skipped, the required stop fires with reason `spawn failed` after 3 starts, and the last line has `stopped at required step keryx modules status`. (5) update exit 2 with no divergence text: not diagnostic and required, so it stops after 4 starts and the three diagnostics print ✓. (6) Clean run: the diagnostics list is empty, so the clause is absent. Not run locally (operator rule); CI is the runtime signal."
+    },
+    {
+      "criterion": "AC9",
+      "status": "met",
+      "evidence": "`bun run src/cli.ts setup` stdout is byte-identical before and after (sha256 62160b57472836b1717a340cfe9f49e4d3218782d64566eed3cf24f84c2ffffe both). stderr is empty both times. `setup --help`, `setup init`, `setup refresh` and `setup repair` are also identical (cmp). The setup-guide.ts edit touches comment lines only: its lines with `//` comments stripped compare equal to HEAD. src/tui/setup-modal.test.ts is unedited. Its runner tests use Refresh and Init, which have no diagnostic step, so those paths and the finished line are unchanged when no diagnostic failed. The existing tests that import setup-guide were not run locally (operator rule)."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "src/tui/setup-run.ts",
+      "kind": "custom",
+      "exists": true,
+      "summary": "runSetupSteps continues past a diagnostic step that exited non-zero, collects it, and names it in the finished line. Header stop rules updated."
+    },
+    {
+      "path": "src/commands/setup-guide.ts",
+      "kind": "custom",
+      "exists": true,
+      "summary": "Header comment corrected: only this module never runs a command. The shell's Run has keryx run the steps (setup-run.ts), and the Desktop Run menu runs the required steps. Comment-only."
+    }
+  ],
+  "changed_files": [
+    { "path": "src/tui/setup-run.ts", "change": "modified" },
+    { "path": "src/commands/setup-guide.ts", "change": "modified (comment only)" },
+    { "path": ".metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/results/T12.json", "change": "added (this result)" }
+  ],
+  "findings": [],
+  "questions": [],
+  "errors": [],
+  "metrics": {
+    "duration_ms": null,
+    "prompt_tokens": null,
+    "output_tokens": null,
+    "retries": 0,
+    "local_test_runs": 0,
+    "type_check": "pass: tsc -p <scratchpad>/tsconfig.root-full.json, exit 0, no output",
+    "setup_output_identical": true
+  },
+  "timestamp_utc": "2026-12-12T07:20:00Z",
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "followed" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "followed" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "read" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "followed" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "followed" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "followed" },
+    { "path": ".metaproject/rules/core/async-patterns.mdc", "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa", "how": "read" },
+    { "path": ".metaproject/rules/core/cli-interface-design.mdc", "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043", "how": "followed" }
+  ],
+  "behavior_changes": [],
+  "assumptions": [
+    "No step today is both optional and diagnostic, so this changes no current run. Such a step that ends `failed` is collected under diagnostics, not under optional failures, because the diagnostic check runs first, as the dispatch orders. Such a step that cannot start, or whose job is lost, follows the optional-step rule: it is reported and the run continues. I read the dispatch's 'a diagnostic that fails to start still stops' as 'as before', and before, a failed optional step never stopped the run."
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "User-visible stale text. `keryx setup -h` prints renderSetupUsage(), whose last paragraph says the `/setup` modal's `r` 'runs the prompt through an external agent after you confirm it'. The shell's Run now has keryx run the confirmed steps itself, as background jobs (src/tui/tui-shell.ts startRun -> runSetupSteps). Fixing it changes `keryx setup` output, which AC9 pins as unchanged, so it needs its own task or an operator decision.",
+      "where": "src/commands/setup-guide.ts renderSetupUsage (printed by src/commands/setup.ts on -h)"
+    },
+    {
+      "what": "Stale header comment: 'The scenarios live in ./setup-guide'. They now live in src/commands/setup-scenarios.ts, and setup-guide re-exports them.",
+      "where": "src/commands/setup.ts lines 3-4"
+    }
+  ],
+  "not_touched": [],
+  "notes": "1) No test edited. src/tui/setup-run.test.ts and src/tui/setup-modal.test.ts are unchanged. 2) Schema mismatch: `keryx skills contracts validate <file> --schema subagent-result` rejects the top-level `project_context_applied`, `behavior_changes`, `assumptions`, `noticed_not_touched`, `not_touched`, `notes` and `routing_audit` keys (additionalProperties: false). Every required field passes. The T11 result fails the same way on its extra keys. They are kept at the top level because the dispatch asks for project_context_applied in this file. 3) No commit (auto_commit off); only the two source files and this result were written. 4) Before/after captures are in the session scratchpad under t12/.",
+  "routing_audit": {
+    "graph_used": "not-relevant: the dispatch named every file to read and the change is confined to one function plus a comment",
+    "wiki_used": "not-relevant: narrow implementation with pinned behaviour",
+    "ctx_used": "yes: keryx ctx rg for every code search, keryx ctx diff for the diff, keryx ctx read for a captured output",
+    "raw_rg_used": "no"
+  }
+}

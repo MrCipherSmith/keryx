@@ -1,0 +1,73 @@
+.overlay.github-item-modal-overlay > .dialog {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.overlay.github-item-modal-overlay > .dialog > .dialog-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.github-item-modal-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.github-item-modal-body > .review-detail-embedded,
+.github-item-modal-body > .issue-detail-embedded,
+.github-item-modal-body > .issue-workspace {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  max-width: none;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.github-item-modal-body .review-detail-embedded .sheet-body,
+.github-item-modal-body .issue-detail-embedded .issue-detail-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.github-item-modal-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.github-item-modal-id {
+  flex: none;
+  color: var(--fg-muted);
+}
+
+.github-item-modal-name {
+  min-width: 0;
+}
+
+.github-item-modal-repo {
+  flex: none;
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+}
+
+.github-item-modal-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+}
+
+.github-item-modal-foot .grow {
+  flex: 1;
+}

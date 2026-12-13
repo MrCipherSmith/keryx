@@ -260,13 +260,15 @@ so the card lists it as skipped and it never runs.
 
 The transcript gets one line when the run starts, one line per step (`✓` or `✗` and
 the command) and a summary. A failed required step stops the run; a failed optional
-step is reported and the run continues. A `keryx update` that stops on a version
-divergence ends the run and tells you to rerun that step by hand with
-`--accept-version` or `--keep-existing`; the run never picks one. Killing a step's
-job (Background Jobs, `/interrupt`) stops the run and says so. A second Run while
-one is active is refused. The steps start through the session's job registry, so the
-same OS sandbox posture as `shell_exec` applies. `keryx setup` and the readline form
-never run anything.
+step is reported and the run continues. Repair's required diagnostic reads
+(`keryx standard doctor`, `keryx status`, `keryx modules status`) go on after a
+non-zero exit that reports findings (exit 1..125), and the finished line names
+them. A `keryx update` that stops on a version divergence ends the run and tells
+you to rerun that step by hand with `--accept-version` or `--keep-existing`; the
+run never picks one. Killing a step's job (Background Jobs, `/interrupt`) stops
+the run and says so. A second Run while one is active is refused. The steps start
+through the session's job registry, so the same OS sandbox posture as `shell_exec`
+applies. `keryx setup` and the readline form never run anything.
 
 ---
 
@@ -5433,6 +5435,10 @@ Inspect the same rule configuration and activity as Desktop with
 Pass `--request '{"kind":"status","number":42}'` to include that PR’s saved mode and
 recent activity. A card override can also be set with
 `--request '{"kind":"mode","number":42,"choice":{"mode":"manual"}}'`.
+`--request '{"kind":"follow","number":42,"follow":true}'` follows that PR's review
+(`"follow":false` stops): the watcher then keeps your existing Keryx review of the PR
+current with update rounds that do not publish
+([Keep your review of a PR current](./desktop-app.md#keep-your-review-of-a-pr-current)).
 Rule settings are local to the project, repository and verified GitHub account.
 
 Create and manage durable review packages. Managed reviews preserve target

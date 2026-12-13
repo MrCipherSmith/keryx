@@ -552,18 +552,20 @@ try {
   await waitFor("keryx stores the second bound session", () => stored.size === 2);
   assert.equal(opened(), firstOpen + 3);
   assert.ok([...stored.values()].every(entry => (entry._meta.keryx.subject as { number?: number } | undefined)?.number === 12));
-  // The session header links back to the PR's card and opens its panel, each time it is pressed.
-  const panel = () => host.querySelector(".review-detail-panel");
+  // Stage 2: the session header opens the item modal over Sessions (no nav change to Pull requests).
+  const itemModal = () => host.querySelector<HTMLElement>('.overlay[data-size="wide"]');
+  const closeItemModal = () => itemModal()?.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
   await waitFor("the header links the new session's PR", () => !!findButton("PR org/project#12"));
   await React.act(() => namedButton("PR org/project#12").click());
-  await waitFor("the PR panel opens", () => !!panel());
-  assert.ok(host.querySelector('main nav button[aria-current="page"]')?.textContent?.startsWith("Pull requests"));
-  await React.act(() => namedButton("Close details").click());
-  assert.equal(panel(), null);
-  await go("Sessions");
+  await waitFor("the PR item modal opens", () => !!itemModal()?.querySelector(".review-detail-panel"));
+  assert.ok(host.querySelector('main nav button[aria-current="page"]')?.textContent?.startsWith("Sessions"));
+  assert.ok(closeItemModal());
+  await React.act(() => closeItemModal()!.click());
+  await waitFor("the PR item modal closes", () => !itemModal());
   await React.act(() => namedButton("PR org/project#12").click());
-  await waitFor("the PR panel opens again from a second header press", () => !!panel());
-  await React.act(() => namedButton("Close details").click());
+  await waitFor("the PR item modal opens again from a second header press", () => !!itemModal()?.querySelector(".review-detail-panel"));
+  await React.act(() => closeItemModal()!.click());
+  await waitFor("the PR item modal closes again", () => !itemModal());
 
   // AC16: PR without Flow and review -> Open in session -> /review -> review link on the card.
   await go("Pull requests");
