@@ -60,6 +60,7 @@ let reducer: typeof import("../session/reducer");
 let shell: typeof import("../shell/AppShell");
 let ToastProvider: typeof import("../components/Toasts").ToastProvider;
 let delegateBus: typeof import("../session/delegateBus");
+let sideSlots: typeof import("./sideSlots");
 
 beforeAll(async () => {
   registerDom();
@@ -72,6 +73,7 @@ beforeAll(async () => {
   shell = await import("../shell/AppShell");
   ToastProvider = (await import("../components/Toasts")).ToastProvider;
   delegateBus = await import("../session/delegateBus");
+  sideSlots = await import("./sideSlots");
   host = document.createElement("div");
   document.body.append(host);
   root = client.createRoot(host);
@@ -85,10 +87,16 @@ afterAll(async () => {
 beforeEach(async () => {
   await act(() => root.render(null));
   prefs.setPrefs({ sidePanel: null, sidePanelSub: { session: "overview", code: "changes", github: "pulls" }, sessionSidebar: false });
+  sideSlots.setChangedFiles(0);
 });
 
 const click = (el: Element) => act(async () => void (el as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true })));
-const groupBtn = (label: string) => Array.from(document.querySelectorAll('.side-group-rail [aria-label]')).find((b) => b.getAttribute("aria-label") === label)!;
+/** A group's button on the strip, by group name; its accessible name may go on with a count ("Session, 2 running"). */
+const groupBtn = (label: string) =>
+  Array.from(document.querySelectorAll(".side-group-rail [aria-label]")).find((b) => {
+    const name = b.getAttribute("aria-label")!;
+    return name === label || name.startsWith(`${label}, `);
+  })!;
 const setGroup = (t: import("../lib/prefs").SideGroup | null, sub?: Record<string, string>) =>
   act(() => void prefs.setPrefs(t ? { sidePanel: t, ...(sub ? { sidePanelSub: { ...prefs.getPrefs().sidePanelSub, ...sub } } : {}) } : { sidePanel: null }));
 const subTab = (label: string) => Array.from(document.querySelectorAll('.side-group-tabs [role="tab"]')).find((b) => b.textContent!.trim().startsWith(label))!;
@@ -162,6 +170,18 @@ test("switching Session sub-tabs shows Agents and Overview in the same panel", a
   expect(document.querySelector(".activity-panel")).toBeNull();
   await click(groupBtn("Terminal"));
   expect(document.querySelector(".info-panel")).toBeNull();
+});
+
+test("a group's count is part of its button's accessible name; the badge itself is hidden from screen readers (AC8)", async () => {
+  await mount({ subagents: [AGENT, { ...AGENT, id: "a2", label: "tester" }] });
+  const session = groupBtn("Session");
+  expect(session.getAttribute("aria-label")).toBe("Session, 2 running");
+  expect(session.querySelector(".side-group-count")!.textContent).toBe("2");
+  expect(session.querySelector(".side-group-count")!.getAttribute("aria-hidden")).toBe("true");
+  // The session view publishes git.changed through the same store; set it directly, as there is no git here.
+  await act(() => sideSlots.setChangedFiles(5));
+  expect(groupBtn("Code").getAttribute("aria-label")).toBe("Code, 5 changed files");
+  expect(groupBtn("Terminal").getAttribute("aria-label")).toBe("Terminal");
 });
 
 const TASKS = ["_keryx/tasks/list", "_keryx/tasks/output"];

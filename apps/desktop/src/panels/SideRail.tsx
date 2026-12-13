@@ -47,18 +47,17 @@ export function SideRail({ visible = true }: { visible?: boolean }) {
             type="button"
             className={`side-group-btn${on ? " is-on" : ""}`}
             aria-pressed={on}
-            aria-label={g.label}
+            // The name carries the count: an aria-label replaces the button's content, so a counter only in the
+            // content would never be read (§7.9).
+            aria-label={countLabel ? `${g.label}, ${countLabel}` : g.label}
             title={tipBits.join(" · ")}
             onClick={() => toggleSideGroup(g.id)}
           >
             <Icon name={g.icon} size={16} />
             {count > 0 ? (
-              <>
-                <span className="side-group-count" aria-hidden="true">
-                  {count > 99 ? "99+" : count}
-                </span>
-                <span className="sr-only">{countLabel}</span>
-              </>
+              <span className="side-group-count" aria-hidden="true">
+                {count > 99 ? "99+" : count}
+              </span>
             ) : null}
           </button>
         );
