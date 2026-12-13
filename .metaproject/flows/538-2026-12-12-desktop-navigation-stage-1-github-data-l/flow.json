@@ -1,0 +1,846 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "538",
+  "slug": "desktop-navigation-stage-1-github-data-l",
+  "title": "Desktop navigation stage 1: GitHub data layer (R12)",
+  "status": "done",
+  "createdAt": "2026-12-12T08:12:27.270Z",
+  "updatedAt": "2026-12-12T20:11:17.030Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba",
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-12T19:21:19.839Z",
+      "note": "evidence: CI run 49013753008 (Lint and typecheck; Issues board and Desktop Metaproject acceptance legs, bun run build in apps/desktop) passed on PR head 95c984f74; type-level contract check in src/github/workspace.test.ts"
+    },
+    "AC2": {
+      "at": "2026-12-12T19:21:20.098Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx"
+    },
+    "AC3": {
+      "at": "2026-12-12T19:21:20.363Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx"
+    },
+    "AC4": {
+      "at": "2026-12-12T19:21:20.607Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx"
+    },
+    "AC5": {
+      "at": "2026-12-12T19:21:20.849Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx"
+    },
+    "AC9": {
+      "at": "2026-12-12T19:21:21.082Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx"
+    },
+    "AC6": {
+      "at": "2026-12-12T19:21:21.321Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; src/review, src/issues, src/github suites incl. workspace.boards.dom.test.tsx (boards inside the provider)"
+    },
+    "AC7": {
+      "at": "2026-12-12T19:21:21.570Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; whole-app fixtures (app-navigation, ssh-project, window-title, app-work-row, app-fix-findings) unchanged and passing"
+    },
+    "AC8": {
+      "at": "2026-12-12T19:21:21.824Z",
+      "note": "evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; ssh-project fixture (src/shell/ProjectNavigation.dom.test.tsx) and SSH layer tests"
+    },
+    "AC10": {
+      "at": "2026-12-12T19:21:22.068Z",
+      "note": "judged: PR #1492 body lists Spec AC prepared (AC14, AC15, AC20 -> stages 4, 2, 4) and Not verified (built app, real SSH host, real gh); evidence: PR #1492 description"
+    }
+  },
+  "pr": {
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1492"
+  },
+  "baseBranch": "fix-/keryx-desktop-architecture-ux-91cce8",
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow init`"
+  },
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T08:17:13.161Z",
+            "outcome": "started",
+            "detail": "538-T2"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "Layer tests are written inside T2 (one task-implementer dispatch owns the layer and its tests under the TDD rule); no separate tests-creator pass"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T5",
+      "title": "CI green on the PR head: Desktop check (bun test src) and CI (bun run build)",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Before merge: update from the feature branch (stage 0 lane) and resolve conflicts",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Fix round 1: review round 1 findings on PR #1492",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T09:21:20.835Z",
+            "outcome": "started",
+            "detail": "538-T7 fix round 1 (resume of 538-T2 worker)"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Fix round 1b: review round 1 wave-2 findings",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-12T09:35:28.208Z",
+            "outcome": "started",
+            "detail": "538-T8 (resume of the T2 worker)"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-12T08:12:27.270Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-12T08:15:58.300Z",
+      "event": "task-added",
+      "detail": "T5: CI green on the PR head: Desktop check (bun test src) and CI (bun run build)"
+    },
+    {
+      "at": "2026-12-12T08:15:58.552Z",
+      "event": "task-added",
+      "detail": "T6: Before merge: update from the feature branch (stage 0 lane) and resolve conflicts"
+    },
+    {
+      "at": "2026-12-12T08:15:58.806Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-12T08:15:59.066Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-12T08:16:06.158Z",
+      "event": "frozen",
+      "detail": "10 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-12T08:16:06.413Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-12T08:17:13.161Z",
+      "event": "task-attempt",
+      "detail": "T2: started (attempt 1) — 538-T2"
+    },
+    {
+      "at": "2026-12-12T08:57:40.531Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-12T09:21:20.600Z",
+      "event": "task-added",
+      "detail": "T7: Fix round 1: review round 1 findings on PR #1492"
+    },
+    {
+      "at": "2026-12-12T09:21:20.835Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 538-T7 fix round 1 (resume of 538-T2 worker)"
+    },
+    {
+      "at": "2026-12-12T09:35:27.686Z",
+      "event": "task-added",
+      "detail": "T8: Fix round 1b: review round 1 wave-2 findings"
+    },
+    {
+      "at": "2026-12-12T09:35:27.948Z",
+      "event": "task-done",
+      "detail": "T7: Fix round 1: review round 1 findings on PR #1492"
+    },
+    {
+      "at": "2026-12-12T09:35:28.209Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 538-T8 (resume of the T2 worker)"
+    },
+    {
+      "at": "2026-12-12T09:40:23.170Z",
+      "event": "task-done",
+      "detail": "T8: Fix round 1b: review round 1 wave-2 findings"
+    },
+    {
+      "at": "2026-12-12T19:21:03.531Z",
+      "event": "task-done",
+      "detail": "T5: CI green on the PR head: Desktop check (bun test src) and CI (bun run build)"
+    },
+    {
+      "at": "2026-12-12T19:21:03.764Z",
+      "event": "task-done",
+      "detail": "T6: Before merge: update from the feature branch (stage 0 lane) and resolve conflicts"
+    },
+    {
+      "at": "2026-12-12T19:21:03.992Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-12T19:21:07.179Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1492 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-12T19:21:19.839Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: evidence: CI run 49013753008 (Lint and typecheck; Issues board and Desktop Metaproject acceptance legs, bun run build in apps/desktop) passed on PR head 95c984f74; type-level contract check in src/github/workspace.test.ts (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:20.098Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:20.363Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:20.607Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:20.849Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:21.082Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; tests in src/github/workspace.test.ts and workspace.dom.test.tsx (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:21.321Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; src/review, src/issues, src/github suites incl. workspace.boards.dom.test.tsx (boards inside the provider) (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:21.570Z",
+      "event": "ac-confirmed",
+      "detail": "AC7: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; whole-app fixtures (app-navigation, ssh-project, window-title, app-work-row, app-fix-findings) unchanged and passing (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:21.824Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: evidence: CI run 49013752931 (Desktop check, bun test src in apps/desktop) passed on PR head 95c984f74; ssh-project fixture (src/shell/ProjectNavigation.dom.test.tsx) and SSH layer tests (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:21:22.068Z",
+      "event": "ac-confirmed",
+      "detail": "AC10: judged: PR #1492 body lists Spec AC prepared (AC14, AC15, AC20 -> stages 4, 2, 4) and Not verified (built app, real SSH host, real gh); evidence: PR #1492 description (signed: flow-orchestrator (agent session) [stated])"
+    },
+    {
+      "at": "2026-12-12T19:34:34.960Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-12-12T19:34:42.063Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 1: failed"
+    },
+    {
+      "at": "2026-12-12T19:34:42.064Z",
+      "event": "completion-failed",
+      "detail": "review: 5 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/538-2026-12-12-desktop-navigation-stage-1-github-data-l/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | external-comments (violated): the external-comment record does not answer for this pull request: MrCipherSmith/keryx#1492 was last collected against da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 (round 1), but the PR head is 95c984f7464514db44a06f5fdc358100e36c2259. Everything anyone said after da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 is missing from this record, so \"nothing outstanding\" would be a statement about a pull request that no longer exists. Re-run `keryx review comments collect --repo MrCipherSmith/keryx --pr 1492 --sha <pr-head>`. | verifier-stats (unobserved): no ingested round to read verification stats from | health: no report; run `keryx health run` first | confirmation: Gate review is not currently failing."
+    },
+    {
+      "at": "2026-12-12T19:47:02.274Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1492 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-12T19:49:01.350Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-12-12T20:11:17.028Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 2: passed"
+    },
+    {
+      "at": "2026-12-12T20:11:17.030Z",
+      "event": "done",
+      "detail": "completed with exceptions: health: no report; run `keryx health run` first; reason: Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).; operator: yes | review:ingested-round: no managed review package exists under `.metaproject/flows/538-2026-12-12-desktop-navigation-stage-1-github-data-l/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).; operator: yes | review:terminal-dispositions: no ingested round to read findings from; reason: Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).; operator: yes | review:head-commit: no ingested round to compare against the PR head; reason: Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).; operator: yes | review:external-comments: the external-comment record does not answer for this pull request: MrCipherSmith/keryx#1492 was last collected against da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 (round 1), but the PR head is 95c984f7464514db44a06f5fdc358100e36c2259. Everything anyone said after da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 is missing from this record, so \"nothing outstanding\" would be a statement about a pull request that no longer exists. Re-run `keryx review comments collect --repo MrCipherSmith/keryx --pr 1492 --sha <pr-head>`.; reason: Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).; operator: yes | review:verifier-stats: no ingested round to read verification stats from; reason: Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).; operator: yes"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun run build"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/github"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/github"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/github"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/github"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/review src/issues src/github"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/App.dom.test.tsx src/shell"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/github"
+    },
+    "AC10": {
+      "kind": "judged"
+    }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-12T19:21:19.839Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:20.098Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:20.363Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:20.607Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:20.849Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:21.082Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:21.321Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:21.570Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC7",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:21.824Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T19:21:22.068Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "flow-orchestrator (agent session)",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC10",
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T20:11:17.030Z",
+      "kind": "complete",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "health",
+          "detail": "no report; run `keryx health run` first",
+          "reason": "Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-12T20:11:17.027Z"
+        },
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/538-2026-12-12-desktop-navigation-stage-1-github-data-l/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-12T20:11:17.027Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-12T20:11:17.027Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-12T20:11:17.027Z"
+        },
+        {
+          "gate": "review",
+          "condition": "external-comments",
+          "detail": "the external-comment record does not answer for this pull request: MrCipherSmith/keryx#1492 was last collected against da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 (round 1), but the PR head is 95c984f7464514db44a06f5fdc358100e36c2259. Everything anyone said after da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 is missing from this record, so \"nothing outstanding\" would be a statement about a pull request that no longer exists. Re-run `keryx review comments collect --repo MrCipherSmith/keryx --pr 1492 --sha <pr-head>`.",
+          "reason": "Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-12T20:11:17.027Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-12T20:11:17.027Z"
+        }
+      ],
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba",
+      "headCommit": "95c984f7464514db44a06f5fdc358100e36c2259"
+    }
+  ],
+  "completionAttempts": [
+    {
+      "at": "2026-12-12T19:34:42.063Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "10 confirmed"
+        },
+        {
+          "name": "pull-request",
+          "status": "pass",
+          "detail": "PR exists, checks green"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "the pull request targets fix-/keryx-desktop-architecture-ux-91cce8, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "8 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "538-2026-12-12-desktop-navigation-stage-1-github-data-l is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "5 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/538-2026-12-12-desktop-navigation-stage-1-github-data-l/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | external-comments (violated): the external-comment record does not answer for this pull request: MrCipherSmith/keryx#1492 was last collected against da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 (round 1), but the PR head is 95c984f7464514db44a06f5fdc358100e36c2259. Everything anyone said after da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 is missing from this record, so \"nothing outstanding\" would be a statement about a pull request that no longer exists. Re-run `keryx review comments collect --repo MrCipherSmith/keryx --pr 1492 --sha <pr-head>`. | verifier-stats (unobserved): no ingested round to read verification stats from",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "unobserved",
+              "detail": "no managed review package exists under `.metaproject/flows/538-2026-12-12-desktop-navigation-stage-1-github-data-l/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed."
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "unobserved",
+              "detail": "no ingested round to read findings from"
+            },
+            {
+              "id": "head-commit",
+              "status": "unobserved",
+              "detail": "no ingested round to compare against the PR head"
+            },
+            {
+              "id": "external-comments",
+              "status": "violated",
+              "detail": "the external-comment record does not answer for this pull request: MrCipherSmith/keryx#1492 was last collected against da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 (round 1), but the PR head is 95c984f7464514db44a06f5fdc358100e36c2259. Everything anyone said after da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 is missing from this record, so \"nothing outstanding\" would be a statement about a pull request that no longer exists. Re-run `keryx review comments collect --repo MrCipherSmith/keryx --pr 1492 --sha <pr-head>`."
+            },
+            {
+              "id": "verifier-stats",
+              "status": "unobserved",
+              "detail": "no ingested round to read verification stats from"
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "fail",
+          "detail": "no report; run `keryx health run` first"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        },
+        {
+          "name": "confirmation",
+          "status": "fail",
+          "detail": "Gate review is not currently failing."
+        }
+      ],
+      "passed": false,
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba"
+    },
+    {
+      "at": "2026-12-12T20:11:17.028Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "10 confirmed"
+        },
+        {
+          "name": "pull-request",
+          "status": "pass",
+          "detail": "PR exists, checks green"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "the pull request targets fix-/keryx-desktop-architecture-ux-91cce8, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "8 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "538-2026-12-12-desktop-navigation-stage-1-github-data-l is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "5 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/538-2026-12-12-desktop-navigation-stage-1-github-data-l/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | external-comments (violated): the external-comment record does not answer for this pull request: MrCipherSmith/keryx#1492 was last collected against da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 (round 1), but the PR head is 95c984f7464514db44a06f5fdc358100e36c2259. Everything anyone said after da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 is missing from this record, so \"nothing outstanding\" would be a statement about a pull request that no longer exists. Re-run `keryx review comments collect --repo MrCipherSmith/keryx --pr 1492 --sha <pr-head>`. | verifier-stats (unobserved): no ingested round to read verification stats from",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "unobserved",
+              "detail": "no managed review package exists under `.metaproject/flows/538-2026-12-12-desktop-navigation-stage-1-github-data-l/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed."
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "unobserved",
+              "detail": "no ingested round to read findings from"
+            },
+            {
+              "id": "head-commit",
+              "status": "unobserved",
+              "detail": "no ingested round to compare against the PR head"
+            },
+            {
+              "id": "external-comments",
+              "status": "violated",
+              "detail": "the external-comment record does not answer for this pull request: MrCipherSmith/keryx#1492 was last collected against da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 (round 1), but the PR head is 95c984f7464514db44a06f5fdc358100e36c2259. Everything anyone said after da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 is missing from this record, so \"nothing outstanding\" would be a statement about a pull request that no longer exists. Re-run `keryx review comments collect --repo MrCipherSmith/keryx --pr 1492 --sha <pr-head>`."
+            },
+            {
+              "id": "verifier-stats",
+              "status": "unobserved",
+              "detail": "no ingested round to read verification stats from"
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "fail",
+          "detail": "no report; run `keryx health run` first"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        }
+      ],
+      "passed": true,
+      "acChecksum": "sha256:cc62efdd80d53b70ff325874c2c9e70c754f8e0c3d152a1de556f36efbfe5fba",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "health",
+          "detail": "no report; run `keryx health run` first",
+          "reason": "Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-12T20:11:17.027Z"
+        },
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/538-2026-12-12-desktop-navigation-stage-1-github-data-l/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-12T20:11:17.027Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-12T20:11:17.027Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-12T20:11:17.027Z"
+        },
+        {
+          "gate": "review",
+          "condition": "external-comments",
+          "detail": "the external-comment record does not answer for this pull request: MrCipherSmith/keryx#1492 was last collected against da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 (round 1), but the PR head is 95c984f7464514db44a06f5fdc358100e36c2259. Everything anyone said after da55e2936a7e035d0ffe1e6ba1dc3f5d35913e14 is missing from this record, so \"nothing outstanding\" would be a statement about a pull request that no longer exists. Re-run `keryx review comments collect --repo MrCipherSmith/keryx --pr 1492 --sha <pr-head>`.",
+          "reason": "Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-12T20:11:17.027Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "Owner decision 2026-12-12: «Да, закрыть». review: the owner ended the review after round 1; the parent session re-checked the three major fixes in 72d7f191f. health: no local keryx health run (project rule: tests run in CI); full green CI on 95c984f74 (29 pass, 1 skipping).",
+          "operatorWords": "yes",
+          "confirmedVia": "terminal",
+          "at": "2026-12-12T20:11:17.027Z"
+        }
+      ]
+    }
+  ]
+}

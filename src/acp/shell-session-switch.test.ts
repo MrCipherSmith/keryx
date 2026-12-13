@@ -643,7 +643,7 @@ describe(`shell profile — the idle cap of ${MAX_HELD_SESSIONS} held sessions (
       await h.initialize();
       const a = (await h.newSession()).sessionId;
       expect((await driveTurn(h, a, "count")).reply.error).toBeUndefined();
-      expect(sessionTally(a)).toEqual({ inputTokens: 10, outputTokens: 5 });
+      expect(sessionTally(a)).toEqual({ inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0 });
       const setId = h.request("session/set_mode", { sessionId: a, modeId: "ask" });
       expect((await h.waitFor((f) => f.id === setId)).error).toBeUndefined();
       expect(await setModel(a, m2.value)).toBe(m2.value);
@@ -664,7 +664,7 @@ describe(`shell profile — the idle cap of ${MAX_HELD_SESSIONS} held sessions (
       // A switch after the reload applies over the restore (the sequence did not restart).
       expect(await setModel(a, LAUNCH)).toBe(LAUNCH);
       expect((await driveTurn(h, a, "again")).reply.error).toBeUndefined();
-      expect(sessionTally(a)).toEqual({ inputTokens: 11, outputTokens: 6 });
+      expect(sessionTally(a)).toEqual({ inputTokens: 11, outputTokens: 6, cacheReadTokens: 0, cacheWriteTokens: 0 });
     } finally {
       await h.end();
     }

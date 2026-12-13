@@ -11,7 +11,6 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Added
 
-- Desktop: Settings → Integrations → Voice shows which parts of Kesha Voice Kit are installed on this Mac (the kesha command, the speech models and voices, pause detection) and installs a missing part with one button, showing the installer's output as it runs; a running step can be cancelled. Keryx runs Kesha's own installer and bundles nothing. The voices can be chosen for any of the nine languages Kesha speaks, not only the app's own two. On a network that inspects secure connections (Zscaler and the like), whose certificate Kesha's own downloader refuses, the download runs again through a mirror Keryx starts on 127.0.0.1 for that download: it fetches the same files from huggingface.co with macOS's `curl`, which trusts the system's certificates, and Kesha still checks each file against its pinned hash. Pause detection, which Kesha fetches from github.com, is placed in Kesha's cache the same way and checked against that hash. `kesha` is also found in Bun's own folder (`~/.bun/bin`) when the login shell's PATH does not name it, and the composer's voice buttons appear as soon as an installation ends. Not yet tried in the running application.
 - The browser panel offers Chrome's sign-in when the open page's site is signed in in Google Chrome but not in the panel: **Use Chrome's sign-in** copies that site's cookies and reloads the page. Deciding whether to offer reads only cookie names and hosts from Chrome, never values, and asks for no Keychain access; the copy itself asks as the cookie import does.
 - An **Open in Chrome** button in the browser panel's address bar opens the page in Google Chrome, where the user's own sign-ins are.
 
@@ -20,13 +19,31 @@ All notable changes to `keryx` are documented here. The format follows
 - Sites no longer see the browser panel's Chromium as a bot: it sends an ordinary Chrome user agent instead of `HeadlessChrome/…`, and `navigator.webdriver` is false. Sign-in pages and bot checks refused it before.
 - When Chrome cannot start, the browser panel now says why and offers **Try Chrome again**. Before, the project silently switched to WebKit until the app quit.
 
+## [0.5.3] - 2026-12-13
+
+**Keryx Desktop 0.3.2** bundles Keryx CLI 0.5.3.
+
+### Upgrading
+
+- Keryx Desktop 0.3.0 and older update through the keryx they run, so they get the password dialog of 0.5.2 only from a keryx of 0.5.2 or later. With the default **Automatic** source that is the `keryx` on your `PATH`: install or update it first (`npm i -g @mrciphersmith/keryx@latest`) and restart the app. An app set to the **Bundled** source still runs its old updater; switch it to **Automatic**, or update once from a terminal with `sudo keryx app update`.
+- A `Keryx.app` installed earlier through `sudo` stays owned by uid 501 until the next update replaces it.
+
+### Added
+
+- Desktop: every finished turn gets a row under it, as in Claude: copy the reply, hear its spoken recap with a button (Stop while it is written or read), and see what the turn spent — input, output and prompt-cache tokens, with when it ended. A recap, once written, stays under its turn as a collapsed quote and is read again without asking the model a second time. Reading every reply aloud as it finishes stays the choice of the composer's speaker button, off by default. keryx now reports the turn's prompt-cache reads and writes in its usage updates (parts of the input, as `keryx shell` shows them). Tokens appear for turns run in the open window; a session loaded from history shows the buttons only.
+- Desktop: Settings → Integrations → Voice shows which parts of Kesha Voice Kit are installed on this Mac (the kesha command, the speech models and voices, pause detection) and installs a missing part with one button, showing the installer's output as it runs; a running step can be cancelled. Keryx runs Kesha's own installer and bundles nothing. The voices can be chosen for any of the nine languages Kesha speaks, not only the app's own two. On a network that inspects secure connections (Zscaler and the like), whose certificate Kesha's own downloader refuses, the download runs again through a mirror Keryx starts on 127.0.0.1 for that download: it fetches the same files from huggingface.co with macOS's `curl`, which trusts the system's certificates, and Kesha still checks each file against its pinned hash. Pause detection, which Kesha fetches from github.com, is placed in Kesha's cache the same way and checked against that hash. `kesha` is also found in Bun's own folder (`~/.bun/bin`) when the login shell's PATH does not name it, and the composer's voice buttons appear as soon as an installation ends. Not yet tried in the running application. (#1490)
+- Review: the card of an open pull request you review (not your own) has a **Follow review** toggle. While it is on, the PR watcher keeps your Keryx review of that PR current: for each new base/head range it runs one update round (`keryx review advance`) once no attempt of the review is queued or running. Update rounds do not publish; publishing stays manual. `keryx review rules` takes the same setting as a `follow` action. Following updates an existing review only: a PR with no Keryx review yet is not reviewed automatically. (#1486)
+
+### Fixed
+
+- A Team Hub sync could fail with `index-update-failed` when it ran in the same millisecond as an earlier sync whose index write was cancelled: both kept the old `.metaproject/index.md` under one `index.md.pre-hub-<ms>` name, and the second backup refused to overwrite the first. A taken name now moves to the next suffix. This entry was listed under 0.5.2 by mistake; the fix landed after that release. (#1494)
+
 ## [0.5.2] - 2026-12-12
 
 **Keryx Desktop 0.3.1** bundles Keryx CLI 0.5.2.
 
 ### Fixed
 
-- A Team Hub sync could fail with `index-update-failed` when it ran in the same millisecond as an earlier sync whose index write was cancelled: both kept the old `.metaproject/index.md` under one `index.md.pre-hub-<ms>` name, and the second backup refused to overwrite the first. A taken name now moves to the next suffix.
 - A delegate result note (the answer of an external CLI agent run from the Desktop terminal) could no longer be read back from the stored history about once in 275 notes: its envelope nonce was plain random hex, and an all-digit one reads as a phone number to the history's redaction, which then masked the tag. It now takes the letter-first nonce a terminal result note already uses.
 - **Update and relaunch** in Keryx Desktop now works for an account outside the admin group, which cannot write `/Applications`. Before, `keryx app update` failed with `EACCES` after the app had already quit, and the old app came back with the error only in `app-update.log`. When the install folder is not writable, the update now asks for your password in a dialog and installs through `sudo` (`--elevate`, implied by the app's `--wait-pid`), and the app reopens as you, not as root. A Desktop app with this fix stays open until the download is verified and the password given, and shows a failure in its card instead of relaunching (`--ready-file`, `updateProtocol` 2 in `keryx app status --json`). After the app quits, the update now also waits up to 10 s for the app's helper processes to exit. A terminal `keryx app update` into such a folder now says to use `sudo` instead of failing with `EACCES`. (#1485)
 - A `sudo keryx app install`/`update` no longer leaves `Keryx.app` owned by uid 501, which is some other account on many Macs. Unpacking drops the owner recorded in the archive, and release archives now record `root:wheel`. (#1485)

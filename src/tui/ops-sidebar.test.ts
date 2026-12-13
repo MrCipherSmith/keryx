@@ -131,7 +131,9 @@ otuiTest("AC7: another process's record and report reach both sections on the ne
     ops.dispose();
     h.destroy();
   }
-});
+  // The real `keryx governance report` child above is a cold CLI start from source: under a second on arm64 and Linux,
+  // but several seconds on the darwin-x64 runner (the AC8 trigger-run test's child takes ~13 s there). Same ceiling as AC8.
+}, 60_000);
 
 otuiTest("AC7: afterTurn() — what the shell calls when a turn settles — picks up a change with no timer at all", async () => {
   const otui = OTUI!;

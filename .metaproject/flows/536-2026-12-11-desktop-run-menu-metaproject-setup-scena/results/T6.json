@@ -1,0 +1,62 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "536",
+  "dispatch_id": "536-T6",
+  "status": "DONE_WITH_CONCERNS",
+  "summary": "Implemented approach steps 1-5 of plan.md so the T5 red tests should pass. (1) src/commands/setup-scenarios.ts (new, no Node imports) holds the moved scenario types, definitions, buildSetupAgentPrompt, SETUP_SCENARIOS and setupScenario, plus `readonly diagnostic?: true` set on Repair's standard doctor, status and modules status only; setup-guide.ts re-exports every previously exported moved symbol and keeps detectSetupScenario, parseSetupArgs and the renderers. (2) apps/desktop/src/project/setupRun.ts (new): SetupRunStep, setupRunSteps, setupScript, setupRunArgv, setupTitle; the POSIX sh script reads keryx from $1, single-quotes every literal and calls a small `run` function once per step. (3) useProjectRunner.ts: tab/exit/toast logic moved into an internal useTerminalRuns hook; useProjectRunner keeps its signature and behaviour; new useSetupRunner. (4) projectCommands.ts gains graph-build, sync, status, doctor, standard-doctor and the Check group; ProjectMenu.tsx gains runSetup and the Setup/Project/Check/Wiki sections; App.tsx creates runSetup and passes it. (5) desktop-check.yml lists src/commands/setup-scenarios.ts in both paths lists with a one-line header comment; docs/docs/desktop-app.md has a `### Run menu` subsection. Desktop type-check (scratch tsconfig) and a full root type-check (scratch tsconfig) both exit 0 with no output. `keryx setup` (all, init, refresh, repair, --help) is byte-identical before and after. No test was run (operator rule); no test file was edited.",
+  "summary_markdown": "## Behavior changes\n\n- **Wording of the five new menu entries and the Run button tooltip.** Graph build: \"Rebuild the code graph from the working tree\"; Sync: \"Rebuild the graph, wiki and memory layers that drifted\"; Status: \"The manifest and the state of each layer\"; Doctor: \"Version, tools, providers, integrations and freshness\"; Standard doctor: \"What the Metaproject Standard finds missing or stale\". Tooltip: \"Run a setup scenario, a project command, a check or a wiki command in a terminal tab\". The menu row itself shows the command line (as before), the description is shown only in the command palette's detail. user_visible: true, needs_operator: true. Alternatives: reuse the setup steps' `why` sentences verbatim.\n- **Setup tab output wording.** The diagnostic line names the step (`keryx standard doctor: exit 1 (diagnostic, continuing)`), a blank line separates steps, and Init's refusal goes to stderr as `This project already has .metaproject/index.md. Init rewrites the scaffold: use Refresh or Repair instead.` (exit 2). user_visible: true, needs_operator: true. Alternatives: a bare `exit 1 (diagnostic, continuing)` line; no blank lines.\n- **Error-toast detail for a Setup entry.** In browser dev mode the toast has the same title and body as a project command; its copyable detail lists the scenario's required commands, one per line (a project command shows its one command line). A refused step (none exists today) would surface as the existing `Could not start Setup · <Tab>` toast with the reason, and no tab opens. user_visible: true, needs_operator: true. Alternatives: no detail; `keryx setup <id>` as the detail.\n- **Check entries use the existing `checklist` icon** (the dispatch left the choice open). user_visible: true, needs_operator: false. Alternatives: `shieldCheck`, `info`.",
+  "acceptance": [
+    { "criterion": "AC1", "status": "met", "evidence": "ProjectMenu.tsx: header Setup first, entries from SETUP_SCENARIOS (Init, Refresh, Repair), label = tab, description `<title> · <n> steps` with n = required count. Read against ProjectMenu.dom.test.tsx tests 19-20; not run (operator rule)." },
+    { "criterion": "AC2", "status": "met", "evidence": "setupRun.ts setupRunSteps: required steps in order, args = cli without `keryx` split on spaces; throws unless cli starts with `keryx ` and every word matches the plain-word allowlist /^[A-Za-z0-9._:/@+=-]+$/ (refuses <, >, quotes, ;, &, |, $, backtick, parentheses, and also globs and empty words). setupScript/setupRunArgv call it, so a refused step never gets a script. `keryx setup`, the modal and the Desktop all read src/commands/setup-scenarios.ts. Read against setupRun.test.ts tests 1-7 and ProjectMenu.dom.test.tsx test 21." },
+    { "criterion": "AC3", "status": "met", "evidence": "useSetupRunner opens ptyOpenRun(cwd, setupRunArgv(scenario, keryxPath), setupTitle(scenario), 100, 30) and showTerminalTab. setupRunArgv = [/bin/sh, -c, script, keryx-setup, keryxPath]; the script starts `k=${1:?…}` and never holds the path. Each step prints `▶ [i/n] keryx …` before it runs; a clean run ends `✓ <Tab>: n steps done`, exit 0. Generated scripts inspected and parsed with `/bin/sh -n` (no execution)." },
+    { "criterion": "AC4", "status": "met", "evidence": "run(): a non-diagnostic non-zero exit prints `✗ <Tab> stopped at step i/n: <line> (exit c)` and `exit \"$code\"`, so no later step runs and the tab exits with c; the shared hook toasts `Setup · <Tab> failed`. Read against setupRun.test.ts tests 12, 13, 16 and ProjectMenu.dom.test.tsx test 25." },
+    { "criterion": "AC5", "status": "met", "evidence": "run(): a diagnostic non-zero exit increments `found`, prints `<line>: exit c (diagnostic, continuing)` and returns 0; the final line adds ` (k diagnostics reported findings)` when k >= 1. Diagnostic flags only on Repair's three reads. Read against setupRun.test.ts tests 3, 14, 15." },
+    { "criterion": "AC6", "status": "met", "evidence": "Init's script checks `[ -e .metaproject/index.md ]` before defining or calling run, prints the refusal naming `rewrites the scaffold` and `Refresh or Repair`, and exits 2. Read against setupRun.test.ts tests 17-18." },
+    { "criterion": "AC7", "status": "met", "evidence": "useSetupRunner and useProjectRunner share useTerminalRuns, whose guards toast `Needs the Keryx app` (no Tauri) and `keryx has not started` (no keryx path) before any ptyOpenRun call. Read against ProjectMenu.dom.test.tsx tests 26-27." },
+    { "criterion": "AC8", "status": "met", "evidence": "projectCommands.ts: group widened to Project | Check | Wiki; graph-build [gdgraph build] and sync [sync --apply] after init/update; status, doctor, standard-doctor in Check; existing 8 entries untouched; ids unique. Menu order Setup, Project, Check, Wiki, Wiki enrich…. Read against projectCommands.test.ts tests 28-31 and ProjectMenu.dom.test.tsx tests 19, 22." },
+    { "criterion": "AC9", "status": "met", "evidence": "`bun run src/cli.ts setup`, `setup init|refresh|repair` and `setup --help` byte-identical before/after (16813, 6123, 4783, 5818 bytes; empty stderr; exit 0). A scratch script comparing the pre-change setup-guide.ts copy with the new one found identical export names, SETUP_SCENARIOS (ignoring the new diagnostic flag), agentPrompt and buildSetupAgentPrompt for every scenario and both includeOptional values, renderSetupScenario, renderSetupGuide, renderSetupSlash, parseSetupArgs and renderSetupUsage. setup-guide.test.ts, setup-modal.test.ts and project-inspection.test.ts not edited; not run (operator rule)." },
+    { "criterion": "AC10", "status": "met", "evidence": "Desktop web view type-check through the scratch tsconfig: tsc 5.9.3 exit 0, no output; --listFiles confirms setup-scenarios.ts, setupRun.ts, useProjectRunner.ts, ProjectMenu.tsx, projectCommands.ts, App.tsx and the three T5 tests were checked." },
+    { "criterion": "AC11", "status": "met", "evidence": ".github/workflows/desktop-check.yml: src/commands/setup-scenarios.ts added to both the push and the pull_request paths lists; header comment extended by one line saying why." }
+  ],
+  "artifacts": [
+    { "path": "src/commands/setup-scenarios.ts", "kind": "custom", "exists": true, "summary": "Shared, Node-free setup scenarios with the new diagnostic flag" },
+    { "path": "apps/desktop/src/project/setupRun.ts", "kind": "custom", "exists": true, "summary": "Pure Desktop module: steps, sh script, argv and title for a Setup entry" }
+  ],
+  "changed_files": [
+    { "path": "src/commands/setup-scenarios.ts", "change": "added: moved SETUP_SCENARIO_IDS, SetupScenarioId, SetupStep, SetupScenario, SetupPromptOptions, INDEX_PATH, PROMPT_RULES, buildSetupAgentPrompt, the scenario definitions, PROMPT_ROOT_PLACEHOLDER, SETUP_SCENARIOS and setupScenario; added SetupStep.diagnostic and set it on Repair's three reads; updated the stale 'Display only' doc on cli" },
+    { "path": "src/commands/setup-guide.ts", "change": "modified: the moved code removed; imports from and re-exports ./setup-scenarios; detectSetupScenario, parseSetupArgs and the renderers unchanged" },
+    { "path": "apps/desktop/src/project/setupRun.ts", "change": "added: SetupRunStep, setupRunSteps, setupScript, setupRunArgv, setupTitle" },
+    { "path": "apps/desktop/src/project/useProjectRunner.ts", "change": "modified: shared internal useTerminalRuns hook; useProjectRunner unchanged in signature and behaviour; new useSetupRunner and RunSetupScenario type" },
+    { "path": "apps/desktop/src/project/projectCommands.ts", "change": "modified: group Project | Check | Wiki; graph-build, sync, status, doctor, standard-doctor; header comment" },
+    { "path": "apps/desktop/src/project/ProjectMenu.tsx", "change": "modified: runSetup prop; Setup, Project, Check and Wiki sections; Check icon; button title" },
+    { "path": "apps/desktop/src/App.tsx", "change": "modified: runSetup = useSetupRunner(cwd, host && s.keryxPath ? \"keryx\" : s.keryxPath), passed to ProjectMenu" },
+    { "path": ".github/workflows/desktop-check.yml", "change": "modified: src/commands/setup-scenarios.ts in both paths lists; one header comment line" },
+    { "path": "docs/docs/desktop-app.md", "change": "modified: new ### Run menu subsection under Use" },
+    { "path": ".metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/results/T6.json", "change": "added: this result" }
+  ],
+  "findings": [],
+  "questions": [],
+  "errors": [],
+  "metrics": {
+    "duration_ms": null,
+    "prompt_tokens": null,
+    "output_tokens": null,
+    "retries": 0,
+    "local_test_runs": 0,
+    "type_check_desktop": "exit 0 (scratch tsconfig extending apps/desktop/tsconfig.json, packages from the main checkout)",
+    "type_check_root": "exit 0 in 18 s (scratch tsconfig extending tsconfig.json, packages from the main checkout)"
+  },
+  "timestamp_utc": "2026-12-11T21:46:13Z",
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "followed" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "followed" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "followed" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "followed" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "read" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "read" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "followed" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "followed" },
+    { "path": ".metaproject/rules/core/async-patterns.mdc", "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa", "how": "read" },
+    { "path": ".metaproject/rules/core/cli-interface-design.mdc", "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043", "how": "followed" }
+  ]
+}

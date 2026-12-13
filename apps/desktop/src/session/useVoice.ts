@@ -20,13 +20,15 @@ export interface Voice {
   speaking: boolean;
   /** The recap of a reply is being written; nothing is audible yet. */
   recapping: boolean;
+  /** The turn being read or recapped, when `speak` was given one; null otherwise. */
+  speakingKey: number | null;
   toggleDictation(): void;
   /**
    * Read a reply (Markdown) aloud, replacing whatever is being read. With `recap`, a reply long enough to
    * be retold is first turned into a short spoken recap, and that is what is read; when the recap cannot
    * be made the reply's own prose is read instead.
    */
-  speak(markdown: string, recap?: (markdown: string) => Promise<string>): void;
+  speak(markdown: string, recap?: (markdown: string) => Promise<string>, key?: number): void;
   stopSpeaking(): void;
 }
 
@@ -45,6 +47,7 @@ export function useVoice({ onText, onNotice }: Options): Voice {
   const [seconds, setSeconds] = useState(0);
   const [speaking, setSpeaking] = useState(false);
   const [recapping, setRecapping] = useState(false);
+  const [speakingKey, setSpeakingKey] = useState<number | null>(null);
   const callbacks = useRef({ onText, onNotice });
   callbacks.current = { onText, onNotice };
   const dictationRef = useRef<DictationState>("idle");
@@ -98,6 +101,7 @@ export function useVoice({ onText, onNotice }: Options): Voice {
     utterance.current += 1;
     setSpeaking(false);
     setRecapping(false);
+    setSpeakingKey(null);
     void voiceSpeakStop().catch(() => {});
   }, []);
 
@@ -119,24 +123,29 @@ export function useVoice({ onText, onNotice }: Options): Voice {
     ).finally(() => setDictating("idle"));
   }, [stopSpeaking]);
 
-  const speak = useCallback((markdown: string, recap?: (markdown: string) => Promise<string>) => {
+  const speak = useCallback((markdown: string, recap?: (markdown: string) => Promise<string>, key?: number) => {
     if (speakableChunks(markdown).length === 0) return;
     const mine = ++utterance.current;
     const current = () => utterance.current === mine;
+    const done = () => {
+      setSpeaking(false);
+      setSpeakingKey(null);
+    };
     const read = (text: string) => {
       setRecapping(false);
       const chunks = speakableChunks(text);
       if (chunks.length === 0) {
-        setSpeaking(false);
+        done();
         return;
       }
       voiceSpeak(chunks).catch((e) => {
         if (current()) callbacks.current.onNotice("error", "Could not read the reply aloud", message(e));
       }).finally(() => {
-        if (current()) setSpeaking(false);
+        if (current()) done();
       });
     };
     setSpeaking(true);
+    setSpeakingKey(key ?? null);
     if (!recap || !wantsRecap(markdown)) {
       read(markdown);
       return;
@@ -152,5 +161,5 @@ export function useVoice({ onText, onNotice }: Options): Voice {
     );
   }, []);
 
-  return { status, dictation, seconds, speaking, recapping, toggleDictation, speak, stopSpeaking };
+  return { status, dictation, seconds, speaking, recapping, speakingKey, toggleDictation, speak, stopSpeaking };
 }

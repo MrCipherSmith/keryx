@@ -1,0 +1,65 @@
+{
+  "task_id": "task-13",
+  "task_name": "Fix round 1 of the review of PR 1489",
+  "task_type": "fix",
+  "status": "success",
+  "description": "Six upheld review fixes for PR 1489. (1) useProjectRunner re-checks ptyList for every still-running tab after ptyOpenRun, not only when onExit is set, so Setup and Project toasts still fire when the process exits before the tab id is recorded. (2) Desktop setupScript and shell runSetupSteps treat diagnostic exit 126/127 (or a missing exit code in the shell) as a stop; exit 1..125 still continues with findings. (3) Stale stop-rule docs updated in cli-reference.md, desktop-app.md, and the SetupStep required/cli/diagnostic comments in setup-scenarios.ts. (4) stepCommand quotes each word after keryx with the file's quote(). (5) App.tsx computes windowKeryx once for both runners. (6) Tests: exit-before-reply DOM cases, Graph build argv/title/toast, onExit code pin, Repair exit 127 stop vs exit 1 continue (desktop script and shell), SEC-002 quoting, and Owner's refresh apostrophe escape.",
+  "files_modified": [
+    "apps/desktop/src/App.tsx",
+    "apps/desktop/src/project/ProjectMenu.dom.test.tsx",
+    "apps/desktop/src/project/setupRun.test.ts",
+    "apps/desktop/src/project/setupRun.ts",
+    "apps/desktop/src/project/useProjectRunner.ts",
+    "docs/docs/cli-reference.md",
+    "docs/docs/desktop-app.md",
+    "src/commands/setup-scenarios.ts",
+    "src/tui/setup-run.test.ts",
+    "src/tui/setup-run.ts"
+  ],
+  "files_created": [
+    ".metaproject/flows/536-2026-12-11-desktop-run-menu-metaproject-setup-scena/results/T13.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "not run (operator rule: no local suite; CI is the signal)",
+  "type_check_result": "pass: tsc -p scratchpad/tsconfig.desktop.json exit 0; tsc -p scratchpad/tsconfig.root-full.json exit 0",
+  "test_result": "skipped (operator rule: no local bun test; CI on PR 1489 is the runtime signal). Tests were written for AC14, AC15, SEC-002 and the apostrophe escape.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all",
+  "skill_drift": "none",
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "followed" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "followed" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "followed" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "followed" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "followed" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "read" },
+    { "path": ".metaproject/rules/core/async-patterns.mdc", "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa", "how": "read" },
+    { "path": ".metaproject/rules/core/concurrency-patterns.mdc", "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa", "how": "read" },
+    { "path": ".metaproject/rules/core/cli-interface-design.mdc", "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043", "how": "followed" }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "Menu headers are not grouped for screen readers; pre-existing Menu.tsx issue left for a later issue.",
+      "where": "apps/desktop/src/components/Menu.tsx"
+    },
+    {
+      "what": "The agent prompt still says stop at the first failed required step and does not mention diagnostic continuation; out of fix-round scope (AC9).",
+      "where": "src/commands/setup-scenarios.ts PROMPT_RULES"
+    },
+    {
+      "what": "PR body overclaim about standard doctor exit 1 is fixed outside this result file (gh/ManagePullRequest edit), not as a source change.",
+      "where": "https://github.com/MrCipherSmith/keryx/pull/1489"
+    }
+  ],
+  "assumptions": [
+    "Operator rule: no local bun test; CI on the PR is the test signal. Type-check and keryx setup byte-identity were the allowed checks.",
+    "A diagnostic exit code outside 1..125 (including null/undefined in the shell runner) follows the required-step stop path, matching AC15.",
+    "Attempt 1 of T13 was stopped before source edits; this result is the completed fix round on a resumed attempt."
+  ],
+  "behavior_changes": [],
+  "not_touched": [],
+  "notes": "keryx setup stdout sha256 stayed 62160b57472836b1717a340cfe9f49e4d3218782d64566eed3cf24f84c2ffffe (AC9). No commit from the implementer (boundary commit by the worker that owns the PR push)."
+}
