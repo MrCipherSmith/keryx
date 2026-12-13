@@ -42,9 +42,20 @@ export function saveSshGitHubPreference(identity: string, value: SshGitHubPrefer
   localStorage.setItem(sshPreferenceKey(identity), JSON.stringify(value));
 }
 
+/** The account this computer reads GitHub with: the preferred login when one is saved, else gh's active account. */
+export function chooseGitHubAccount(accounts: GitHubAccount[] | null, preferred?: string): GitHubAccount | undefined {
+  return accounts?.find(account => preferred ? account.login.toLowerCase() === preferred.toLowerCase() : account.active);
+}
+
+/** The chosen account's login (`chooseGitHubAccount`), unless GitHub reports that account in error or timed out. */
 export function browseGitHubLogin(accounts: GitHubAccount[] | null, preferred?: string): string | undefined {
-  const chosen = accounts?.find(account => preferred ? account.login.toLowerCase() === preferred.toLowerCase() : account.active);
+  const chosen = chooseGitHubAccount(accounts, preferred);
   return chosen?.state === "error" || chosen?.state === "timeout" ? undefined : chosen?.login;
+}
+
+/** The repository this computer reads GitHub from: the saved one, else the first one found on the SSH host. */
+export function browseGitHubRepository(preference: Pick<SshGitHubPreference, "repository">, repositories: string[] | null): string | undefined {
+  return preference.repository ?? repositories?.[0];
 }
 
 export async function discoverSshGitHubRepositories(cwd: string): Promise<string[]> {

@@ -3,9 +3,11 @@ import { useWindowWidth } from "../lib/useWindowWidth";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isTauri, listen } from "../platform/backend";
 import { basename } from "../lib/format";
-import { fitSidePanelWidth, SIDE_PANEL_MIN, SIDE_PANEL_MAX, getPrefs, MOD, setPrefs, usePrefs, type SidePanelTab } from "../lib/prefs";
-import { SidePanel } from "../panels/SidePanel";
-import { slotRef, useActivityRunning } from "../panels/sideSlots";
+import { fitSidePanelWidth, SIDE_PANEL_MIN, SIDE_PANEL_MAX, MOD, usePrefs, type SideGroup } from "../lib/prefs";
+import { SidePanel, type SideGitHubGroup } from "../panels/SidePanel";
+import { SideRail } from "../panels/SideRail";
+import { toggleSideGroup } from "../panels/sideGroups";
+import { slotRef } from "../panels/sideSlots";
 import { ConsentDialog } from "../panels/ConsentDialog";
 import { overlayOpen } from "../components/ui";
 import { Icon, type IconName } from "../components/Icon";
@@ -13,22 +15,22 @@ import { Menu, type MenuItem } from "../components/Menu";
 import { Kbd } from "../components/ui";
 import { projectHue, projectInitials, type ProjectActivity } from "./projectRail";
 import type { LiveProject } from "../platform/projects";
-import type { ReviewTabIndicator } from "../review/ReviewBoard";
 import type { ReviewsTabIndicator } from "../reviews/ReviewsView";
 
-export type View = "session" | "flows" | "reviews" | "review" | "issues" | "metaproject" | "settings";
+export type View = "session" | "flows" | "reviews" | "metaproject" | "settings";
 
-/** The project tabs in order (D4): Keryx work (Flows, Reviews) before the GitHub slices; `MOD`+digit follows the order. */
+/**
+ * The project menu in order (spec §3.2, D5): never hidden; `MOD`+digit follows the order. Pull requests and Issues are
+ * not modules: they live in the GitHub side-panel group, with the full boards in the board modal (navigation Stage 4).
+ */
 export const PROJECT_VIEWS = [
   { id: "session", label: "Sessions", icon: "chat", shortcut: `${MOD}1` },
   { id: "flows", label: "Flows", icon: "board", shortcut: `${MOD}2` },
   { id: "reviews", label: "Reviews", icon: "checklist", shortcut: `${MOD}3` },
-  { id: "review", label: "Pull requests", icon: "pr", shortcut: `${MOD}4` },
-  { id: "issues", label: "Issues", icon: "circleDot", shortcut: `${MOD}5` },
-  { id: "metaproject", label: "Metaproject", icon: "branch", shortcut: `${MOD}6` },
+  { id: "metaproject", label: "Metaproject", icon: "branch", shortcut: `${MOD}4` },
 ] as const;
 
-/** The project tab a `MOD`+digit key opens: the digit is the tab's position in `PROJECT_VIEWS`. */
+/** The project tab a `MOD`+digit key opens: the digit is the tab's position in `PROJECT_VIEWS`; a later digit opens nothing. */
 export function projectViewForKey(key: string): (typeof PROJECT_VIEWS)[number]["id"] | undefined {
   return /^[1-9]$/.test(key) ? PROJECT_VIEWS[Number(key) - 1]?.id : undefined;
 }
@@ -63,12 +65,12 @@ interface ShellProps {
   title: ReactNode;
   /** Links shown beside the session title (its Subject and Flow). */
   titleLinks?: ReactNode;
-  hasSession?: boolean;
   onOpenSourceIssue?: () => void;
   status: { tone: "ok" | "busy" | "warn" | "danger" | "idle"; label: string; detail?: string };
   flowsActive: number;
-  reviewIndicator?: ReviewTabIndicator;
   reviewsIndicator?: ReviewsTabIndicator;
+  /** The GitHub side-panel group, given only while GitHub is connected (§7.2); without it that group takes no room. */
+  github?: SideGitHubGroup | undefined;
   /** The projects on the rail, in the user's order; `cwd` is one of them. */
   projects: string[];
   /** This window's project's live state. */
@@ -87,12 +89,8 @@ interface ShellProps {
   children: ReactNode;
 }
 
+/** When the page last toggled a group from a shortcut; the native menu's echo of that key press is ignored. */
 let lastToggle = 0;
-
-export function toggleSidePanel(tab: SidePanelTab, current: SidePanelTab | null): void {
-  lastToggle = Date.now();
-  setPrefs({ sidePanel: current === tab ? null : tab });
-}
 
 /**
  * A panel shortcut from the native menu (`menu://panel`). The menu also sees keys the page already
@@ -101,11 +99,14 @@ export function toggleSidePanel(tab: SidePanelTab, current: SidePanelTab | null)
 export function onMenuPanel(id: string, openPalette: () => void): void {
   if (overlayOpen() && id !== "palette") return;
   if (id === "palette") openPalette();
-  else if ((id === "terminal" || id === "browser") && Date.now() - lastToggle > 250) toggleSidePanel(id, getPrefs().sidePanel);
+  else if ((id === "terminal" || id === "browser") && Date.now() - lastToggle > 250) {
+    lastToggle = Date.now();
+    toggleSideGroup(id);
+  }
 }
 
 /** `Ctrl+\`` toggles the terminal, `Cmd+Shift+B` the browser; caught before a focused terminal sees them. */
-export function sidePanelShortcut(e: Pick<KeyboardEvent, "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">): SidePanelTab | null {
+export function sidePanelShortcut(e: Pick<KeyboardEvent, "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">): SideGroup | null {
   if (e.altKey) return null;
   if (e.code === "Backquote" && e.ctrlKey && !e.metaKey) return "terminal";
   if (e.code === "KeyB" && e.metaKey && e.shiftKey && !e.ctrlKey) return "browser";
@@ -126,11 +127,12 @@ function useSidePanelShortcuts(openPalette: () => void): void {
   }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tab = sidePanelShortcut(e);
-      if (!tab || overlayOpen()) return;
+      const group = sidePanelShortcut(e);
+      if (!group || overlayOpen()) return;
       e.preventDefault();
       e.stopPropagation();
-      toggleSidePanel(tab, getPrefs().sidePanel);
+      lastToggle = Date.now();
+      toggleSideGroup(group);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -145,15 +147,16 @@ export function AppShell(p: ShellProps) {
   const prefs = usePrefs();
   const windowWidth = useWindowWidth();
   useSidePanelShortcuts(p.onPalette);
-  const side = prefs.sidePanel !== null && p.view !== "settings";
+  const showRail = p.view !== "settings";
+  // A remembered GitHub group is drawn only while the window gives it; the work area keeps the room otherwise.
+  const side = prefs.sidePanel !== null && (prefs.sidePanel !== "github" || !!p.github) && showRail;
   const sidebar = prefs.sessionSidebar && windowWidth >= SIDEBAR_WINDOW_MIN ? prefs.sessionSidebarWidth : 0;
   const sideWidth = fitSidePanelWidth(prefs.sidePanelWidth, windowWidth, sidebar);
-  const reviewNotice = p.reviewIndicator === "attention" ? "Review or changes requested" :
-    p.reviewIndicator === "watching" ? "PR watcher is on" : "";
+  // The Pull requests indicator is on the GitHub rail button since Stage 4; the menu keeps the Reviews one.
   const reviewsNotice = p.reviewsIndicator === "attention" ? "Review waiting on you" : "";
   return (
     <div
-      className={`app-shell${overlay ? " titlebar-overlay" : ""}${side ? " with-side" : ""}`}
+      className={`app-shell${overlay ? " titlebar-overlay" : ""}${showRail ? " with-side-rail" : ""}${side ? " with-side" : ""}`}
       style={side ? ({ "--side-w": `${sideWidth}px` } as React.CSSProperties) : undefined}
     >
       <TitleBar {...p} />
@@ -162,14 +165,13 @@ export function AppShell(p: ShellProps) {
         {p.view !== "settings" && (
           <nav className="project-views" aria-label={`Project views for ${basename(p.cwd)}`}>
             {PROJECT_VIEWS.map(({ id, label, icon, shortcut }) => {
-              const notice = id === "review" ? reviewNotice : id === "reviews" ? reviewsNotice : "";
+              const notice = id === "reviews" ? reviewsNotice : "";
               return <button key={id} aria-current={p.view === id ? "page" : undefined}
                 title={`${label} (${shortcut})${notice ? " · " + notice : ""}`} onClick={() => p.onView(id)}>
                 <Icon name={icon} size={15} />
                 {label}
                 {notice && <>
-                  <span className={id === "reviews" ? "review-tab-dot reviews-tab-dot" : "review-tab-dot"}
-                    data-indicator={id === "reviews" ? p.reviewsIndicator : p.reviewIndicator} aria-hidden="true" />
+                  <span className="review-tab-dot reviews-tab-dot" data-indicator={p.reviewsIndicator} aria-hidden="true" />
                   <span className="sr-only">, {notice}</span>
                 </>}
                 {id === "flows" && p.flowsActive > 0 && <span className="sr-only">, {p.flowsActive} active flows</span>}
@@ -179,60 +181,20 @@ export function AppShell(p: ShellProps) {
         )}
         <div className="project-content">{p.children}</div>
       </main>
-      <SidePanel minWidth={fitSidePanelWidth(SIDE_PANEL_MIN, windowWidth, sidebar)} maxWidth={fitSidePanelWidth(SIDE_PANEL_MAX, windowWidth, sidebar)} cwd={p.cwd} remoteHost={p.host} visible={p.view !== "settings"} />
+      <SidePanel
+        minWidth={fitSidePanelWidth(SIDE_PANEL_MIN, windowWidth, sidebar)}
+        maxWidth={fitSidePanelWidth(SIDE_PANEL_MAX, windowWidth, sidebar)}
+        cwd={p.cwd}
+        remoteHost={p.host}
+        visible={showRail}
+        showOpenInSessions={p.view !== "session"}
+        onOpenInSessions={() => p.onView("session")}
+        github={p.github}
+      />
+      <SideRail visible={showRail} />
       <ConsentDialog />
     </div>
   );
-}
-
-/** Title-bar toggles of the side panel's terminal and browser. */
-function SideToggles() {
-  const prefs = usePrefs();
-  const items: Array<{ tab: SidePanelTab; icon: IconName; label: string; keys: string }> = [
-    { tab: "terminal", icon: "terminal", label: "Terminal", keys: "Ctrl+`" },
-    { tab: "browser", icon: "globe", label: "Browser", keys: `${MOD}⇧B` },
-  ];
-  return (
-    <>
-      {items.map((i) => (
-        <IconButton
-          key={i.tab} className={`titlebar-toggle${prefs.sidePanel === i.tab ? " is-on" : ""}`} onClick={() => toggleSidePanel(i.tab, prefs.sidePanel)}
-          aria-pressed={prefs.sidePanel === i.tab}
-          title={`${prefs.sidePanel === i.tab ? "Hide" : "Show"} ${i.label.toLowerCase()} (${i.keys})`}
-          label={i.label}
->
-          <Icon name={i.icon} size={15} />
-        </IconButton>
-      ))}
-    </>
-  );
-}
-
-/** Shows or hides the session info (the side panel's Info tab; on the session view only). */
-function InfoToggle({ show }: { show: boolean }) {
-  const prefs = usePrefs();
-  if (!show) return null;
-  const on = prefs.sidePanel === "info";
-  return (
-    <IconButton className={`titlebar-toggle${on ? " is-on" : ""}`} onClick={() => toggleSidePanel("info", prefs.sidePanel)}
-      aria-pressed={on}
-      title={on ? "Hide session info" : "Show session info"}
-      label="Session info"
->
-      <Icon name="info" size={15} />
-    </IconButton>
-  );
-}
-
-function ActivityToggle() {
-  const { sidePanel } = usePrefs();
-  const running = useActivityRunning();
-  const on = sidePanel === "activity";
-  return <IconButton type="button" className={`titlebar-toggle titlebar-activity${on ? " is-on" : ""}`} onClick={() => toggleSidePanel("activity", sidePanel)} aria-pressed={on} label="Activity"
-    title={`${on ? "Hide" : "Show"} activity${running ? ` · ${running} running` : ""}`}>
-    <Icon name="checklist" size={15} />
-    {running > 0 && <span className="tab-count" aria-label={`${running} running`}>{running}</span>}
-  </IconButton>;
 }
 
 function TitleBar(p: ShellProps) {
@@ -284,9 +246,6 @@ function TitleBar(p: ShellProps) {
       <div className="titlebar-right" data-tauri-drag-region>
         {p.view === "session" && p.onOpenSourceIssue && <IconButton label="Open source issue"
           title="Open source issue" onClick={p.onOpenSourceIssue}><Icon name="circleDot" size={15} /></IconButton>}
-        <InfoToggle show={p.view === "session"} />
-        {p.view === "session" && p.hasSession && <ActivityToggle />}
-        <SideToggles />
         {p.actions}
         <button className="palette-btn" onClick={onPalette} aria-label="Commands and sessions" title="Commands and sessions">
           <Icon name="search" size={13} />

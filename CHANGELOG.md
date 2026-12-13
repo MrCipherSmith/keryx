@@ -7,6 +7,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Changed
 
+- Desktop: the project window's menu is now Sessions, Flows, Reviews and Metaproject, so ⌘4 opens Metaproject and ⌘5 and ⌘6 no longer open anything. Pull requests and Issues left the menu for the **GitHub** group, the last button of the side-panel rail, shown while the project's GitHub account is connected: compact lists in sections (waiting on you, yours, others; assigned to you, others) with the shown session's pull request or issue pinned on top, and **Expand** opens the full board over the window. The palette has Open pull requests, Open issues, Open pull request board and Open issue board while GitHub is connected, and the Pull requests indicator is on the GitHub button. Reviews now says why it has nothing to show: the project has no GitHub repository; GitHub is not connected, with **Choose an account**, now also for a project with no account chosen and no active `gh` account; or the SSH host's account cannot be read. Its **Choose a pull request** opens the GitHub group on Pull requests. On an SSH project the title's account button is on Reviews only; Project Settings stays in the project menu.
 - Keryx Desktop's browser panel keeps one browser storage for every local project by default, so a sign-in made in one project holds in all of them. **Settings → Browser panel → Sign-ins** brings back a storage per project; an SSH project always keeps its own. With the Chromium engine one Chrome serves every project on the same storage and stops when the last of them closes. Sign-ins made before this change are not carried over to the shared storage; they stay on disk, and choosing **Per project** brings them back unchanged.
 
 ### Added
@@ -32,6 +33,14 @@ All notable changes to `keryx` are documented here. The format follows
 - When Chrome cannot start, the browser panel now says why and offers **Try Chrome again**. Before, the project silently switched to WebKit until the app quit.
 - Cmd+A, Cmd+C, Cmd+X and Cmd+Z now work on a page in the browser panel with any keyboard layout, including Russian.
 
+## [Desktop 0.3.3] - 2026-12-13
+
+**Keryx Desktop 0.3.3** bundles Keryx CLI 0.5.3. The CLI and the Team Hub are unchanged.
+
+### Changed
+
+- Desktop: the side panel opens from a strip of group buttons at the window's right edge (Session, Code, Terminal, Browser) instead of the title-bar toggles, which are gone. Session has Overview, Agents, Tasks and Schedules tabs (schedule runs are listed under Schedules), Code has Changes and Files, and the panel remembers the open group and each group's tab; older saved panel choices carry over. The strip is hidden in Settings. (#1501)
+
 ## [0.5.3] - 2026-12-13
 
 **Keryx Desktop 0.3.2** bundles Keryx CLI 0.5.3.
@@ -43,13 +52,20 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Added
 
-- Desktop: every finished turn gets a row under it, as in Claude: copy the reply, hear its spoken recap with a button (Stop while it is written or read), and see what the turn spent — input, output and prompt-cache tokens, with when it ended. A recap, once written, stays under its turn as a collapsed quote and is read again without asking the model a second time. Reading every reply aloud as it finishes stays the choice of the composer's speaker button, off by default. keryx now reports the turn's prompt-cache reads and writes in its usage updates (parts of the input, as `keryx shell` shows them). Tokens appear for turns run in the open window; a session loaded from history shows the buttons only.
+- Desktop: every finished turn gets a row under it: copy the reply, hear its spoken recap with a button (Stop while it is written or read), and see what the turn spent — input, output and prompt-cache tokens, with when it ended. A recap, once written, stays under its turn as a collapsed quote and is read again without asking the model a second time. Reading every reply aloud as it finishes stays the choice of the composer's speaker button, off by default. keryx now reports the turn's prompt-cache reads and writes in its usage updates (parts of the input, as `keryx shell` shows them). Tokens appear for turns run in the open window; a session loaded from history shows the buttons only.
 - Desktop: Settings → Integrations → Voice shows which parts of Kesha Voice Kit are installed on this Mac (the kesha command, the speech models and voices, pause detection) and installs a missing part with one button, showing the installer's output as it runs; a running step can be cancelled. Keryx runs Kesha's own installer and bundles nothing. The voices can be chosen for any of the nine languages Kesha speaks, not only the app's own two. On a network that inspects secure connections (Zscaler and the like), whose certificate Kesha's own downloader refuses, the download runs again through a mirror Keryx starts on 127.0.0.1 for that download: it fetches the same files from huggingface.co with macOS's `curl`, which trusts the system's certificates, and Kesha still checks each file against its pinned hash. Pause detection, which Kesha fetches from github.com, is placed in Kesha's cache the same way and checked against that hash. `kesha` is also found in Bun's own folder (`~/.bun/bin`) when the login shell's PATH does not name it, and the composer's voice buttons appear as soon as an installation ends. Not yet tried in the running application. (#1490)
 - Review: the card of an open pull request you review (not your own) has a **Follow review** toggle. While it is on, the PR watcher keeps your Keryx review of that PR current: for each new base/head range it runs one update round (`keryx review advance`) once no attempt of the review is queued or running. Update rounds do not publish; publishing stays manual. `keryx review rules` takes the same setting as a `follow` action. Following updates an existing review only: a PR with no Keryx review yet is not reviewed automatically. (#1486)
+- Desktop: a pull request or issue opened from a session (the linked PR, **Open source issue**, a Flow card's source issue) opens in a window over the current screen instead of switching to the Pull requests or Issues screen. The window has **Open on GitHub**, **Copy link** and **Mention in chat**, a pull request shows the same panel as the board, ↑/↓ step through the list it was opened from, and Esc returns focus to where you started. (#1500)
+- Desktop: the **Run** menu has **Setup** scenarios (Init, Refresh, Repair) that run a scenario's required steps in one terminal tab, plus Project, Check and Wiki entries for graph build, sync, status, doctor and the wiki commands. Repair's diagnostic steps carry on after a non-zero exit that reports findings. (#1489)
 
 ### Fixed
 
 - A Team Hub sync could fail with `index-update-failed` when it ran in the same millisecond as an earlier sync whose index write was cancelled: both kept the old `.metaproject/index.md` under one `index.md.pre-hub-<ms>` name, and the second backup refused to overwrite the first. A taken name now moves to the next suffix. This entry was listed under 0.5.2 by mistake; the fix landed after that release. (#1494)
+- Desktop: the pull request / issue window keeps its focus trap while you step through a list, leaves the arrow keys to text fields and nested dialogs, reads an issue that is not in the current list on demand (with Retry on failure) and shows the source issue's title and link in its header. (#1503)
+
+### Documentation
+
+- New page [Team Hub: how it works](docs/docs/team-hub.md), with a Russian version ([Team Hub: как он устроен](docs/docs/team-hub.ru.md)): what the Hub stores and never runs, the topology, keys and roles, machine pairing, remote sessions and approvals, session sync, phone access and notifications, operations, the security model, common tasks and a command map, with diagrams. The architecture page, the documentation index and the Team Hub guides link to it.
 
 ## [0.5.2] - 2026-12-12
 

@@ -429,7 +429,8 @@ What is in it today:
   session that keeps its ancestry, without editing a transcript by hand.
   `keryx sessions sync|list --hub|pull|share|forget` copy sessions to a Team Hub
   and restore them on another machine
-  ([session sync guide](docs/docs/guides/team-hub-session-sync.md)).
+  ([session sync guide](docs/docs/guides/team-hub-session-sync.md); how the Hub
+  fits together: [Team Hub: how it works](docs/docs/team-hub.md)).
   `/status` is the session inspector (identity, context window and limits when
   the provider reported them); there is no `/session-info` or `/info`.
 - **`/rewind`: undo a turn.** Before the first mutating tool call of a turn,

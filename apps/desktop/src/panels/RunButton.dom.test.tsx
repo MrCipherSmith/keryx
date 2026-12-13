@@ -91,6 +91,7 @@ let bus: typeof import("./panelBus");
 let prefs: typeof import("../lib/prefs");
 let transcript: typeof import("../session/Transcript");
 let shell: typeof import("../shell/AppShell");
+let sideGroups: typeof import("./sideGroups");
 let TerminalPanel: typeof import("./TerminalPanel").TerminalPanel;
 let ToastProvider: typeof import("../components/Toasts").ToastProvider;
 
@@ -105,6 +106,7 @@ beforeAll(async () => {
   prefs = await import("../lib/prefs");
   transcript = await import("../session/Transcript");
   shell = await import("../shell/AppShell");
+  sideGroups = await import("./sideGroups");
   TerminalPanel = (await import("./TerminalPanel")).TerminalPanel;
   ToastProvider = (await import("../components/Toasts")).ToastProvider;
   host = document.createElement("div");
@@ -332,11 +334,11 @@ test("shortcuts: Ctrl+` is the terminal, Cmd+Shift+B the browser; toggling close
   expect(shell.sidePanelShortcut(k({ code: "Backquote", ctrlKey: true }))).toBe("terminal");
   expect(shell.sidePanelShortcut(k({ code: "KeyB", metaKey: true, shiftKey: true }))).toBe("browser");
   expect(shell.sidePanelShortcut(k({ code: "KeyB", metaKey: true }))).toBeNull();
-  shell.toggleSidePanel("terminal", null);
+  sideGroups.toggleSideGroup("terminal");
   expect(prefs.getPrefs().sidePanel).toBe("terminal");
-  shell.toggleSidePanel("browser", "terminal");
+  sideGroups.toggleSideGroup("browser");
   expect(prefs.getPrefs().sidePanel).toBe("browser");
-  shell.toggleSidePanel("browser", "browser");
+  sideGroups.toggleSideGroup("browser");
   expect(prefs.getPrefs().sidePanel).toBeNull();
 });
 
@@ -344,10 +346,20 @@ test("menu shortcuts: palette opens; a menu toggle right after the page's own to
   let palettes = 0;
   shell.onMenuPanel("palette", () => palettes++);
   expect(palettes).toBe(1);
-  shell.toggleSidePanel("terminal", null);
-  shell.onMenuPanel("terminal", () => {});
+  // The page's own Ctrl+` (AppShell's key handler) toggles first; the native menu then reports the same key press.
+  await act(async () =>
+    root.render(createElement(ToastProvider, null, createElement(shell.AppShell, {
+      cwd: "/proj", recents: [], projects: ["/proj"], live: [], view: "session", title: "Session",
+      status: { tone: "ok", label: "Ready" }, flowsActive: 0, activity: "idle",
+      onView: () => {}, onRemoveProject: () => {}, onOpenFolder: () => {}, onSwitchProject: () => {},
+      onNewWindow: () => {}, onCloseProject: () => {}, onPalette: () => {}, children: null,
+    }))),
+  );
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { code: "Backquote", ctrlKey: true, bubbles: true })));
+  expect(prefs.getPrefs().sidePanel).toBe("terminal");
+  await act(async () => shell.onMenuPanel("terminal", () => {}));
   expect(prefs.getPrefs().sidePanel).toBe("terminal");
   await new Promise((r) => setTimeout(r, 300));
-  shell.onMenuPanel("browser", () => {});
+  await act(async () => shell.onMenuPanel("browser", () => {}));
   expect(prefs.getPrefs().sidePanel).toBe("browser");
 });

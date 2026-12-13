@@ -641,6 +641,17 @@ The workspace is built and kept fresh by two idempotent lifecycle commands.
 
 Throughout, both commands honor data-vs-service: they regenerate service files and report "Data artifacts were left untouched."
 
+## Team Hub — a coordinator outside the process
+
+The Team Hub is a separate server that Keryx installations connect to. It stores
+projects, documents, Flows, evidence, code revisions and synced session copies,
+and it sends typed commands to paired machines; it never runs project code, a
+model or an agent. Each machine's `keryx serve` holds an outbound WebSocket to the
+Hub and runs the native agent locally, under the machine's own policy, which the
+Hub cannot widen. See [Team Hub: how it works](team-hub.md) for the topology,
+pairing, remote sessions, session sync and the security model, and
+[Self-hosting the Team Hub](team-hub-deployment.md) to run one.
+
 ## External integrations
 
 keryx shells out to external tools but hard-depends on none — all are optional and degrade gracefully.

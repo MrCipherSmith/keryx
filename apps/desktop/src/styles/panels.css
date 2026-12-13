@@ -1,7 +1,24 @@
-/* Side panel: terminal and browser (D-13). */
-:root { --term-bg: #111513; --term-fg: #e4ebe7; --term-selection: #3a5a50; }
+/* Side panel + group strip (navigation Stage 3). */
+:root { --term-bg: #111513; --term-fg: #e4ebe7; --term-selection: #3a5a50; --side-group-rail-w: 44px; }
 
-.app-shell.with-side { grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--side-w, 520px); }
+.app-shell.with-side-rail { grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--side-group-rail-w); }
+.app-shell.with-side-rail.with-side { grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--side-w, 520px) var(--side-group-rail-w); }
+.side-group-rail {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0;
+  background: var(--bg-canvas); border-left: 1px solid var(--border); min-height: 0;
+}
+.side-group-btn {
+  position: relative; width: 36px; height: 36px; border: 0; border-radius: var(--r-md);
+  background: none; color: var(--fg-muted); display: inline-flex; align-items: center; justify-content: center;
+  cursor: default;
+}
+.side-group-btn:hover { background: var(--bg-hover); color: var(--fg); }
+.side-group-btn.is-on { background: var(--bg-selected); color: var(--fg); }
+.side-group-count {
+  position: absolute; top: 2px; right: 2px; min-width: 14px; height: 14px; padding: 0 3px;
+  border-radius: 7px; background: var(--accent); color: var(--bg-canvas); font: 600 9px/14px var(--font);
+  text-align: center;
+}
 .side-panel {
   position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column;
   background: var(--bg-canvas); border-left: 1px solid var(--border);
@@ -9,20 +26,22 @@
 .side-resize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; }
 .side-resize:hover { background: var(--accent-soft); }
 .side-head { display: flex; align-items: center; gap: var(--sp-2); min-height: 36px; padding: 4px var(--sp-2); border-bottom: 1px solid var(--border); flex: none; }
-.side-switch { display: flex; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; gap: 2px; padding: 2px; background: var(--bg-hover); border-radius: var(--r-md); }
+.side-group-head { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.side-group-title { font-size: var(--fs-sm); font-weight: 600; color: var(--fg); }
+.side-group-meta { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs-xs); color: var(--fg-muted); }
+.side-group-meta-muted { font-size: var(--fs-xs); color: var(--fg-subtle); }
+.side-group-tabs { flex: none; padding: 0 var(--sp-2); border-bottom: 1px solid var(--border); }
 .side-head > .icon-btn { flex: none; }
-.side-switch-btn {
-  flex: none; display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border: 0; border-radius: var(--r-sm);
-  font-size: var(--fs-sm); font-weight: 500; color: var(--fg-muted); background: none; cursor: default;
-}
-.side-switch-btn.is-active { color: var(--fg); background: var(--bg-surface); box-shadow: 0 0 0 1px var(--border); }
 .side-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .side-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .side-pane[hidden] { display: none; }
-/* Activity and Info are portaled in by the session view; with no session shown the slot says so. */
+/* Session / Code panes are portaled in by the session view; with no session shown the slot says so. */
 .side-slot:empty { align-items: center; justify-content: center; padding: var(--sp-4); color: var(--fg-muted); font-size: var(--fs-sm); text-align: center; }
 .side-slot:empty::before { content: "Open a session to see this."; }
 .side-slot > .info-panel { width: auto; flex: 1; border-left: 0; }
+/* The Session group with no session shown: the kit's EmptyState, centred in the pane. */
+.side-empty { justify-content: center; overflow: auto; }
+.schedules-runs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 /* Changes tab: the changed files, then the selected file's diff with line-number gutters. */
 .changes-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }

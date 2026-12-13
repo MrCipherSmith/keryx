@@ -209,7 +209,7 @@ try {
   });
 
   await check("A peer project changes appearance while this project's panel stays open", async () => {
-    prefs.setPrefs({ sidePanel: "files" });
+    prefs.setPrefs({ sidePanel: "code", sidePanelSub: { code: "files" } });
     const stop = prefs.watchAppearance();
     const key = "keryx.prefs.v1";
     try {
@@ -220,12 +220,12 @@ try {
       assert.equal(document.documentElement.dataset.theme, "dark");
       assert.equal(document.documentElement.dataset.palette, dark.id);
       assert.equal(prefs.getPrefs().textSize, "large");
-      assert.equal(prefs.getPrefs().sidePanel, "files");
+      assert.equal(prefs.getPrefs().sidePanel, "code");
       assert.equal(radio("Dark")?.getAttribute("aria-checked"), "true");
       assert.equal(localStorage.getItem(key), peer, "Receiving another view's preference does not write it back");
 
       localStorage.setItem(key, JSON.stringify({ ...prefs.getPrefs(), theme: "light", font: "serif" }));
-      await act(() => prefs.setPrefs({ sidePanel: "activity" }));
+      await act(() => prefs.setPrefs({ sidePanel: "session", sidePanelSub: { session: "agents" } }));
       assert.equal(prefs.getPrefs().font, "serif", "A panel interaction preserves a newer theme before notification");
       assert.equal(document.documentElement.dataset.theme, "light");
     } finally {

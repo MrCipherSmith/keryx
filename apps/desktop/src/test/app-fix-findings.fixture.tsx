@@ -120,11 +120,35 @@ async function waitFor(what: string, ok: () => boolean, ms = 2000) {
     await React.act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   }
 }
+/** The board modal (Stage 4): the full Pull requests board over the window. */
+const boardModal = () => host.querySelector<HTMLElement>(".overlay.github-board-modal");
+async function closeBoard() {
+  const close = boardModal()?.querySelector<HTMLButtonElement>(".github-board-modal-close");
+  if (close) await React.act(() => close.click());
+  assert.equal(boardModal(), null, "The board modal closes");
+}
 async function go(label: string) {
+  // The board modal covers the menu: a scenario that moves on to a module leaves the board first.
+  await closeBoard();
   const button = [...host.querySelectorAll<HTMLButtonElement>("main nav button")].find(b => b.textContent?.startsWith(label));
   assert.ok(button, "Missing project view " + label);
   await React.act(() => button.click());
   await waitFor(label + " is the current view", () => button.getAttribute("aria-current") === "page");
+}
+/** Opens the full Pull requests board (Stage 4: it left the menu): the GitHub rail button, Pull requests, then Expand. */
+async function openBoard(title: "Pull requests") {
+  if (boardModal()?.querySelector("h2")?.textContent === title) return;
+  await closeBoard();
+  const github = () => host.querySelector<HTMLButtonElement>('.side-group-rail button[aria-label^="GitHub"]');
+  await waitFor("the GitHub rail button (GitHub connected)", () => !!github());
+  if (github()!.getAttribute("aria-pressed") !== "true") await React.act(() => github()!.click());
+  const tab = [...host.querySelectorAll<HTMLButtonElement>('.side-panel [role="tab"]')].find(b => b.textContent === title);
+  assert.ok(tab, "The GitHub group offers " + title);
+  if (tab.getAttribute("aria-selected") !== "true") await React.act(() => tab.click());
+  const expand = [...host.querySelectorAll<HTMLButtonElement>(".side-panel button")].find(b => b.textContent?.trim() === "Expand");
+  assert.ok(expand, "The GitHub group offers Expand");
+  await React.act(() => expand.click());
+  await waitFor(`the ${title} board modal`, () => boardModal()?.querySelector("h2")?.textContent === title);
 }
 function findButton(label: string) {
   return [...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.getAttribute("aria-label") === label || b.textContent?.trim() === label);
@@ -167,7 +191,7 @@ try {
   await React.act(async () => { window.dispatchEvent(new Event("focus")); });
   await go("Flows");
   await waitFor("the Flows board lists the new package", () => host.textContent?.includes("Flow 511-fix-twelve") === true);
-  await go("Pull requests");
+  await openBoard("Pull requests");
   await waitFor("#12 offers Flow #511", () => offers(12, "511-fix-twelve"));
   assert.deepEqual(flowWrites(), [], "Nothing is linked before Link");
   await React.act(() => namedButton(`Link ${offerName("511-fix-twelve")} for #12`).click());
@@ -222,7 +246,7 @@ try {
   await type(shownComposer()!, "Separate unsent note");
 
   // Complete only after opening another session. The reply must land in its owner's transcript.
-  await go("Pull requests");
+  await openBoard("Pull requests");
   await React.act(() => namedButton("Session for #12").click());
   await waitFor("#12 shows its own draft", () => shownComposer()?.value === fixRound);
   assert.equal(queueEditor(), null);
@@ -235,7 +259,7 @@ try {
   });
   assert.equal(shownComposer()?.value, fixRound);
   assert.ok(!host.textContent?.includes(summary));
-  await go("Pull requests");
+  await openBoard("Pull requests");
   await React.act(() => namedButton("Session for #16").click());
   await waitFor("#16 shows its fix summary", () => host.textContent?.includes(summary) === true);
   assert.equal(shownComposer()?.value, "Separate unsent note");

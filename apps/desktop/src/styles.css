@@ -53,8 +53,6 @@ button { font: inherit; }
 .titlebar-session-controls { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
 .titlebar-session-controls:empty { display: none; }
 .titlebar-session-controls .icon-btn, .project-switcher .icon { flex-shrink: 0; }
-.titlebar-activity { position: relative; }
-.titlebar-activity .tab-count { position: absolute; inset-block-start: -2px; inset-inline-end: -3px; pointer-events: none; }
 .project-switcher {
   display: inline-flex; align-items: center; gap: 6px; height: 26px; max-width: min(17rem, 48%); min-width: 0; padding: 0 var(--sp-2);
   font-weight: 600; color: var(--fg); background: transparent; border: 1px solid transparent; border-radius: var(--r-md); cursor: default;

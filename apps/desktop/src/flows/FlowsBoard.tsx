@@ -4,7 +4,7 @@ import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "re
 import { flowsCreate, type FlowCard } from "../platform/commands";
 import { prLabel, relativeTime, absoluteTime, errMessage } from "../lib/format";
 import { Icon } from "../components/Icon";
-import { EmptyState, Kbd, Spinner } from "../components/ui";
+import { EmptyState, Kbd, overlayOpen, Spinner } from "../components/ui";
 import { useToast } from "../components/Toasts";
 import { FlowDetailSheet, TextFormDialog, type LinkedSession } from "./FlowDetail";
 import { LANES, STATUS_LABEL, byUpdatedDesc, laneOf, matches, type LaneId } from "./model";
@@ -57,7 +57,8 @@ export function FlowsBoard({ cwd, initialOpenDir = null, filters, onFiltersChang
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      // The board stays mounted under the GitHub board modal and its own sheets: while an overlay is open, ⌘F is not ours.
+      if (!overlayOpen() && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
         search.current?.focus();
         search.current?.select();

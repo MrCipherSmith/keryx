@@ -51,7 +51,7 @@ Choose a value in the item's **Change Project Status** menu or drag the card to 
 
 ## Return to the source ticket
 
-Choose **Open source issue** beside a linked session's title or in the Flow detail header. Desktop opens the ticket even if it falls outside the current filters. In an issue session, select the GitHub account that created that session. A shared Flow can resolve its source for any selected account with access to the ticket.
+Choose **Open source issue** beside a linked session's title or in the Flow detail header. Desktop opens the ticket in a window over the current screen, even if it falls outside the current filters. **Open on GitHub**, **Copy link** and **Mention in chat** are in the window; Esc closes it. In an issue session, select the GitHub account that created that session. A shared Flow can resolve its source for any selected account with access to the ticket.
 
 From the project checkout, Shell can resolve either link against GitHub with the selected login. Use an exact session UUID or Flow package directory name.
 
