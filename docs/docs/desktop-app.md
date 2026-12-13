@@ -469,6 +469,17 @@ they do in `keryx shell`.
 - The toolbar above the composer switches the model and the permission mode.
 - The plan the agent keeps and the session's token usage are shown alongside
   the conversation.
+- A finished turn has a row under it. **Copy reply** copies the turn's closing
+  message. The speaker button reads a spoken recap of it aloud (the button then
+  becomes **Stop** while the recap is written and read). The row also shows what
+  the turn spent, as `12.4k in · 1.2k out · 10.1k cache`, and when it ended;
+  hover the numbers for the exact input, output and prompt-cache counts. The
+  cache count is part of the input, not an addition to it. A recap that was
+  written stays under the row as a collapsed **Recap** quote, and reading the
+  turn again uses it without a second model request. Tokens are shown for turns
+  run in the open window; a session loaded from history shows the buttons only.
+  The composer's speaker button, off by default, reads every reply aloud as it
+  finishes.
 
 ### Permission modes
 
@@ -556,6 +567,40 @@ keeps its spinner and the note "Still restoring: keryx has not answered yet.";
 you can restore another row meanwhile, and the late answer still opens its
 session. See
 [Continue a session on another machine](guides/team-hub-session-sync.md#continue-a-session-on-another-machine).
+
+### Voice
+
+Dictation and spoken replies run on this Mac through Kesha Voice Kit, which
+Keryx does not bundle. Open **Settings → Integrations → Voice** to see which
+parts are installed (the `kesha` command, the speech models and voices, pause
+detection) and to install a missing one with a button. The installer's output
+shows as it runs, and a running step can be cancelled. The composer's voice
+buttons appear once `kesha` is found, also in `~/.bun/bin` when the login
+shell's PATH does not name it. Voices can be chosen for any of the nine
+languages Kesha speaks.
+
+On a network that inspects secure connections, Kesha's own downloader can
+refuse the certificate. The download then runs again through a mirror Keryx
+starts on 127.0.0.1 for that download only: it fetches the same files from
+huggingface.co with macOS's `curl`, which trusts the system certificates, and
+Kesha still checks each file against its pinned hash. The pause-detection model
+is placed in Kesha's cache the same way. This installer is not yet tried in the
+running application.
+
+### Open a pull request or issue from a session
+
+In a session, a linked pull request, **Open source issue** and the
+source-issue button on a Flow card open the item in a window over the current
+screen instead of switching to Pull requests or Issues. A pull request shows
+the same panel as the board (discussion, checks, Review, work row, **Open in
+Reviews**). The window's header has **Open on GitHub** and **Copy link**, and
+its footer has **Mention in chat**, which puts the link in the open session's
+draft and closes the window. Where the item was opened from a list, the arrow
+buttons and ↑/↓ step to the previous or next item; the keys stay with a text
+field or a nested dialog while one has focus. Esc closes the window and
+returns focus to the control that opened it. Changing the project's GitHub
+account closes it. When GitHub is not connected, the window says so and offers
+**Choose an account**.
 
 ### Session info
 
