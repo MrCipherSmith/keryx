@@ -6,8 +6,8 @@ import { SIDE_GROUP_RAIL_W, toggleSideGroup } from "./sideGroups";
 import { useActivityRunning, useChangedFiles } from "./sideSlots";
 
 const GROUPS: Array<{ id: Exclude<SideGroup, "github">; label: string; icon: IconName; shortcut?: string }> = [
-  { id: "session", label: "Session", icon: "checklist" },
-  { id: "code", label: "Code", icon: "pencil" },
+  { id: "session", label: "Session", icon: "activity" },
+  { id: "code", label: "Code", icon: "fileDiff" },
   { id: "terminal", label: "Terminal", icon: "terminal", shortcut: "Ctrl+`" },
   { id: "browser", label: "Browser", icon: "globe", shortcut: "⌘⇧B" },
 ];
