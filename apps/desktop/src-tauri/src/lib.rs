@@ -224,6 +224,7 @@ pub fn run() {
             browser::browser_dialog_answer,
             browser::browser_select_pick,
             browser::browser_show_download,
+            browser::browser_picker_set,
             browser::browser_frames,
             browser::browser_frame,
             browser::browser_input,

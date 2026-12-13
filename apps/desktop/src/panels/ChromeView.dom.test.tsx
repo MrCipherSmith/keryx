@@ -140,3 +140,30 @@ test("a page's select opens over the canvas: keys choose, a press beside it clos
   await act(() => render(false));
   expect(host.querySelector('[role="listbox"]')).toBeNull();
 });
+
+test("a date picker opens over the canvas with the page's value: Enter applies the new one, a press beside it closes it", async () => {
+  const done: Array<string | null> = [];
+  const picker = { input: "date" as const, value: "2026-12-13", min: "2026-01-01", max: "", step: "" };
+  const render = (open: boolean) => root.render(createElement(ChromeView, { tab: 5, io, picker: open ? picker : null, onPickerDone: (v: string | null) => void done.push(v) }));
+  await act(() => render(true));
+  const field = host.querySelector<HTMLInputElement>('.chrome-picker input')!;
+  expect([field.type, field.value, field.min]).toEqual(["date", "2026-12-13", "2026-01-01"]);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "2027-01-02");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  sent.length = 0;
+  await act(async () => {
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  expect(done).toEqual(["2027-01-02"]);
+  // The picker's keys never reach the page.
+  expect(sent).toEqual([]);
+
+  await act(() => render(true));
+  host.querySelector("canvas")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 5, clientY: 5 }));
+  expect(done).toEqual(["2027-01-02", null]);
+  expect(sent).toEqual([]);
+  await act(() => render(false));
+  expect(host.querySelector(".chrome-picker")).toBeNull();
+});

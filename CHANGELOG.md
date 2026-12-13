@@ -17,6 +17,7 @@ All notable changes to `keryx` are documented here. The format follows
   - A page's select opens as a menu over the page, and arrows, typed letters, Enter and Esc work in it.
   - The cursor follows the page, for example a pointer over links and a text cursor over fields.
   - A file input opens the system's file picker.
+  - A color input, or the picker button of a date or time input, opens a picker drawn by the app: WebKit's calendar or the system color panel. The chosen value goes to the page's field, and typing into the field works as before.
   - An alert, confirm or prompt that the user's own action opened is asked in the app; unanswered, it is dismissed after two minutes. Dialogs opened by the agent's actions are still dismissed at once and logged for the agent.
 - Cmd+C and Cmd+X on a page in the browser panel put the selection on the Mac's clipboard. Before, the text stayed inside the panel's Chrome.
 - A right click on a page in the browser panel opens a context menu, unless the page has a menu of its own. It offers, depending on what is under the pointer:

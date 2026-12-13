@@ -89,6 +89,9 @@ pub enum BrowserEvent {
     /// The user opened the context menu on tab `id` where the page has none of its own: what is
     /// under the pointer (an http(s) link, a selection, a text field) decides the panel's items.
     ContextMenu { id: u64, link: Option<String>, selection: bool, editable: bool },
+    /// The user opened a date, time or color input's picker on tab `id`: the panel shows its own
+    /// (`browser_picker_set`). `input` is the input's type, the rest its current attributes.
+    Picker { id: u64, input: String, value: String, min: String, max: String, step: String },
     /// A download of tab `id` (the user's own: others are stopped): `started`, then `completed`
     /// (saved at `path`) or `canceled`.
     Download { id: u64, file: String, state: String, path: Option<String> },
@@ -881,6 +884,13 @@ pub async fn browser_dialog_answer(app: AppHandle, view: Webview, id: u64, accep
 pub async fn browser_select_pick(app: AppHandle, view: Webview, id: u64, index: Option<u32>) -> Result<(), String> {
     let label = view.label().to_string();
     blocking(move || engine::pick_option(&app, &label, id, index)).await
+}
+
+/// The value the user chose in tab `id`'s picker (Chromium engine); `None` closes it unchanged.
+#[tauri::command]
+pub async fn browser_picker_set(app: AppHandle, view: Webview, id: u64, value: Option<String>) -> Result<(), String> {
+    let label = view.label().to_string();
+    blocking(move || engine::set_picked(&app, &label, id, value)).await
 }
 
 /// Show a file the panel's browser downloaded in the Finder (no other file).

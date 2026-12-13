@@ -18,6 +18,7 @@ import {
   browserOpen,
   browserPick,
   browserPickCancel,
+  browserPickerSet,
   browserSelect,
   browserSelectPick,
   browserShowDownload,
@@ -157,6 +158,7 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
   const [menu, setMenu] = useState<Extract<BrowserEvent, { kind: "select" }> | null>(null);
   const [cursor, setCursor] = useState<Extract<BrowserEvent, { kind: "cursor" }> | null>(null);
   const [contextMenu, setContextMenu] = useState<Extract<BrowserEvent, { kind: "contextMenu" }> | null>(null);
+  const [valuePicker, setValuePicker] = useState<Extract<BrowserEvent, { kind: "picker" }> | null>(null);
   // The newest download the user started, until dismissed.
   const [download, setDownload] = useState<Extract<BrowserEvent, { kind: "download" }> | null>(null);
 
@@ -197,6 +199,7 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
       else if (e.kind === "select") setMenu(e);
       else if (e.kind === "cursor") setCursor(e);
       else if (e.kind === "contextMenu") setContextMenu(e);
+      else if (e.kind === "picker") setValuePicker(e);
       else if (e.kind === "download") setDownload(e);
       else setActive(e.id);
     }).then((u) => (live ? (off = u) : u()));
@@ -387,6 +390,18 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
   useEffect(() => {
     if (contextMenu && contextMenu.id !== active) setContextMenu(null);
   }, [contextMenu, active]);
+  // So does a picker: leaving its tab closes it unchanged.
+  useEffect(() => {
+    if (valuePicker && valuePicker.id !== active) {
+      void browserPickerSet(valuePicker.id, null).catch(() => {});
+      setValuePicker(null);
+    }
+  }, [valuePicker, active]);
+  const finishPicker = (value: string | null) => {
+    if (!valuePicker) return;
+    setValuePicker(null);
+    void browserPickerSet(valuePicker.id, value).catch((e) => setError(errText(e)));
+  };
   const contextItems = contextMenu ? contextMenuItems(contextMenu) : [];
   const runContextAction = (index: number | null) => {
     const at = contextMenu;
@@ -639,6 +654,8 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
                   : null
             }
             onMenuPick={menu?.id === activeTab.id ? pickOption : runContextAction}
+            picker={valuePicker?.id === activeTab.id ? valuePicker : null}
+            onPickerDone={finishPicker}
           />
         ) : null}
         {!activeTab ? (

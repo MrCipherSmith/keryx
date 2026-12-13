@@ -85,10 +85,15 @@ export type BrowserEvent =
   | { kind: "select"; id: number; options: SelectOption[]; selected: number }
   /** The cursor the page shows under the pointer on tab `id` (a CSS cursor keyword). */
   | { kind: "cursor"; id: number; cursor: string }
+  /** The user opened a date, time or color input's picker on tab `id`; answer with `browserPickerSet`. */
+  | { kind: "picker"; id: number; input: PickerInput; value: string; min: string; max: string; step: string }
   /** The user opened the context menu on tab `id` where the page has none: what is under the pointer. */
   | { kind: "contextMenu"; id: number; link: string | null; selection: boolean; editable: boolean }
   /** A download the user started on tab `id`: `started`, then `completed` (saved at `path`) or `canceled`. */
   | { kind: "download"; id: number; file: string; state: "started" | "completed" | "canceled"; path: string | null };
+
+/** The input types the panel draws a picker for. */
+export type PickerInput = "date" | "datetime-local" | "month" | "week" | "time" | "color";
 
 /** One option of a page's select (the page's own text). */
 export interface SelectOption {
@@ -154,6 +159,8 @@ export const browserInput = (id: number, event: BrowserInput) => invoke<void>("b
 /** The user's answer to tab `id`'s dialog: OK (`accept`, with `text` for a prompt) or Cancel. */
 export const browserDialogAnswer = (id: number, accept: boolean, text?: string) =>
   invoke<void>("browser_dialog_answer", { id, accept, text: text ?? null });
+/** The value the user chose in tab `id`'s date, time or color picker; `null` closes it unchanged. */
+export const browserPickerSet = (id: number, value: string | null) => invoke<void>("browser_picker_set", { id, value });
 /** Show a file the panel's browser downloaded in the Finder (the host refuses any other path). */
 export const browserShowDownload = (path: string) => invoke<void>("browser_show_download", { path });
 /** The option the user chose in tab `id`'s select menu (its index); `null` closes the menu unchanged. */

@@ -3,6 +3,7 @@
 // world can call. A screencast shows the page itself and nothing Chrome draws outside it, so what
 // the user would see there comes to the panel instead:
 // - a select's option list (the native popup is kept closed; `__kxUiPick` applies the choice);
+// - a date, time or color input's picker (`__kxUiSetValue` applies the value);
 // - the cursor under the pointer;
 // - the context menu, where the page has none of its own (what is under the pointer: a link, a
 //   selection, a text field).
@@ -47,6 +48,40 @@
   );
   // Keys are left alone: the agent chooses an option with the arrows and Enter, and a page script
   // cannot tell its keys from the user's.
+
+  // ---- date, time and color pickers ----
+  // Their native pickers are as invisible as a select's popup. A press on a color input, or on the
+  // picker button at the right edge of a date or time input, opens the panel's own picker instead;
+  // the fields themselves still take typing. `__kxUiSetValue` applies the choice.
+  const PICKED = ["date", "datetime-local", "month", "week", "time", "color"];
+  let pickerInput = null;
+  addEventListener(
+    "mousedown",
+    (e) => {
+      const t = e.target;
+      if (!e.isTrusted || e.button !== 0 || !(t instanceof HTMLInputElement) || !PICKED.includes(t.type) || t.disabled || t.readOnly) return;
+      if (t.type !== "color" && e.clientX < t.getBoundingClientRect().right - 28) return;
+      e.preventDefault();
+      t.focus();
+      pickerInput = t;
+      const attr = (k) => String(t.getAttribute(k) || "").slice(0, 64);
+      report({ kind: "picker", type: t.type, value: t.value.slice(0, 64), min: attr("min"), max: attr("max"), step: attr("step") });
+    },
+    true,
+  );
+  globalThis.__kxUiSetValue = (v) => {
+    const t = pickerInput;
+    pickerInput = null;
+    if (!t || !t.isConnected || typeof v !== "string") return false;
+    if (t.value !== v) {
+      // The native setter of this world: a framework's own value tracking (React's) sees a change.
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(t, v);
+      t.dispatchEvent(new Event("input", { bubbles: true }));
+      t.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    t.focus();
+    return true;
+  };
   globalThis.__kxUiPick = (i) => {
     const s = open;
     open = null;

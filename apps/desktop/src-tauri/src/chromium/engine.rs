@@ -291,6 +291,8 @@ struct ViewState {
     dialog_seq: u64,
     /// Tab → the context of the panel script whose select menu is open (`pick_option`).
     menus: HashMap<u64, i64>,
+    /// Tab → the context of the panel script whose date, time or color picker is open (`set_picked`).
+    pickers: HashMap<u64, i64>,
     /// Downloads the user started, by guid: their tab and file name.
     downloads: HashMap<String, (u64, String)>,
     /// Files those downloads saved, the only ones `show_download` reveals.
@@ -782,6 +784,17 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
                     v.state.lock().unwrap().menus.insert(id, context);
                     browser::emit_event(app, &v.label, BrowserEvent::Select { id, options, selected });
                 }
+                Some("picker") if user_recent(v, id, MENU_WINDOW) => {
+                    let Some(context) = p.get("executionContextId").and_then(Value::as_i64) else { return };
+                    let text = |k: &str| message.get(k).and_then(Value::as_str).unwrap_or("").chars().take(64).collect::<String>();
+                    let Some(input) = picker_type(&text("type")) else { return };
+                    v.state.lock().unwrap().pickers.insert(id, context);
+                    browser::emit_event(
+                        app,
+                        &v.label,
+                        BrowserEvent::Picker { id, input: input.into(), value: text("value"), min: text("min"), max: text("max"), step: text("step") },
+                    );
+                }
                 Some("contextmenu") if user_recent(v, id, MENU_WINDOW) => {
                     let link = context_link(message.get("link").and_then(Value::as_str));
                     let flag = |k: &str| message.get(k).and_then(Value::as_bool).unwrap_or(false);
@@ -849,6 +862,11 @@ const DIALOG_WAIT: Duration = Duration::from_secs(120);
 const MAX_OPTIONS: usize = 500;
 /// How many downloaded files the panel can still show in the Finder.
 const MAX_SAVED: usize = 100;
+
+/// The input types the panel draws a picker for.
+pub fn picker_type(t: &str) -> Option<&'static str> {
+    ["date", "datetime-local", "month", "week", "time", "color"].into_iter().find(|k| *k == t)
+}
 
 /// A link the context menu may offer: an http(s) address of sane length, nothing else.
 pub fn context_link(raw: Option<&str>) -> Option<String> {
@@ -1228,6 +1246,24 @@ pub fn show_download(app: &AppHandle, label: &str, path: &str) -> Result<(), Str
     }
 }
 
+/// Apply the value the user chose (`None`: no change) in tab `id`'s open date, time or color picker.
+pub fn set_picked(app: &AppHandle, label: &str, id: u64, value: Option<String>) -> Result<(), String> {
+    let v = existing(app, label).ok_or("The browser is not running")?;
+    let context = {
+        let mut s = v.state.lock().unwrap();
+        // What the page does on the change (an alert, say) answers the user.
+        s.last_input = Some((id, Instant::now()));
+        s.pickers.remove(&id).ok_or("No picker is open on this tab")?
+    };
+    let (_, page) = page(app, label, Some(id))?;
+    // As JSON: the value is the user's text, never script.
+    let arg = match value {
+        Some(text) => serde_json::to_string(&text.chars().take(64).collect::<String>()).map_err(|e| e.to_string())?,
+        None => "null".into(),
+    };
+    page.evaluate_in(context, &format!("globalThis.__kxUiSetValue ? globalThis.__kxUiSetValue({arg}) : false"), Duration::from_secs(5)).map(|_| ())
+}
+
 /// Apply the user's choice (`None`: no change) in tab `id`'s open select menu.
 pub fn pick_option(app: &AppHandle, label: &str, id: u64, index: Option<u32>) -> Result<(), String> {
     let v = existing(app, label).ok_or("The browser is not running")?;
@@ -1435,6 +1471,16 @@ mod tests {
         assert_eq!(unique_in(dir.path(), "a.txt"), dir.path().join("a (2).txt"));
         std::fs::write(dir.path().join("notes"), "x").unwrap();
         assert_eq!(unique_in(dir.path(), "notes"), dir.path().join("notes (1)"));
+    }
+
+    #[test]
+    fn pickers_are_drawn_for_date_time_and_color_inputs_only() {
+        for t in ["date", "datetime-local", "month", "week", "time", "color"] {
+            assert_eq!(picker_type(t), Some(t));
+        }
+        for t in ["text", "file", "Date", "", "range"] {
+            assert_eq!(picker_type(t), None, "{t}");
+        }
     }
 
     #[test]

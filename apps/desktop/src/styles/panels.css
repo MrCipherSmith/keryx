@@ -134,6 +134,13 @@
 .chrome-menu-option.is-current { background: var(--accent); color: var(--accent-fg); }
 .chrome-menu-option[aria-disabled="true"] { color: var(--fg-muted); opacity: 0.6; }
 .chrome-menu-group ~ div .chrome-menu-option, .chrome-menu-group + .chrome-menu-option { padding-left: 18px; }
+/* A page's date, time or color picker, drawn by the panel as an input of the same type. */
+.chrome-picker {
+  position: absolute; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 6px;
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-surface); box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+}
+.chrome-picker input { font: var(--fs-sm) var(--font); color: var(--fg); background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: 2px 6px; }
+.chrome-picker input[type="color"] { width: 44px; height: 26px; padding: 0 2px; }
 /* A page's alert, confirm or prompt. */
 .page-dialog-message { margin: 0 0 var(--sp-3); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
 /* The host's question before the agent acts on an outside site. */

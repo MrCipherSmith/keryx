@@ -65,6 +65,7 @@ mock.module("../platform/panels", () => ({
   browserDialogAnswer: async (id: number, accept: boolean, text?: string) => void calls.push(["answer", id, accept, text]),
   browserSelectPick: async (id: number, index: number | null) => void calls.push(["pick", id, index]),
   browserShowDownload: async (path: string) => void calls.push(["reveal", path]),
+  browserPickerSet: async (id: number, value: string | null) => void calls.push(["picked", id, value]),
   browserPick: async () => null,
   browserPickCancel: async () => {},
   isPicked: (r: unknown) => typeof r === "object" && r !== null,
@@ -353,6 +354,26 @@ test("a page's prompt is asked in the app under its tab's site; a select's menu 
     await act(async () => browserEvent!({ kind: "cursor", id: 9, cursor: "pointer" }));
     await flush();
     expect(host.querySelector<HTMLCanvasElement>("canvas")!.style.cursor).toBe("pointer");
+  } finally {
+    engineNow = "webkit";
+  }
+});
+
+test("a page's color picker is drawn by the app and its value goes back to the tab", async () => {
+  engineNow = "chromium";
+  try {
+    await renderBrowser();
+    await act(async () => browserEvent!(page("https://example.com/theme")));
+    await flush();
+    await act(async () => browserEvent!({ kind: "picker", id: 9, input: "color", value: "#336699", min: "", max: "", step: "" }));
+    await flush();
+    const field = host.querySelector<HTMLInputElement>('[aria-label="Choose a value for the page"] input')!;
+    expect([field.type, field.value]).toEqual(["color", "#336699"]);
+    calls.length = 0;
+    await act(async () => button("OK")!.click());
+    await flush();
+    expect(calls).toContainEqual(["picked", 9, "#336699"]);
+    expect(host.querySelector(".chrome-picker")).toBeNull();
   } finally {
     engineNow = "webkit";
   }

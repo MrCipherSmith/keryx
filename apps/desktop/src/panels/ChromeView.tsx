@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { browserFrame, browserFrames, browserInput, type BrowserFrame, type BrowserInput, type SelectOption } from "../platform/panels";
+import { Button } from "../components/Button";
+import { browserFrame, browserFrames, browserInput, type BrowserFrame, type BrowserInput, type PickerInput, type SelectOption } from "../platform/panels";
 import { chordLetter, isAppShortcut, keyInput, mouseInput, pagePoint, wheelInput } from "./chromeInput";
 import { framePump } from "./framePump";
 
@@ -23,6 +24,15 @@ export interface PageMenu {
   selected: number;
 }
 
+/** A date, time or color input whose picker the user opened on the page. */
+export interface PagePicker {
+  input: PickerInput;
+  value: string;
+  min: string;
+  max: string;
+  step: string;
+}
+
 const EDITABLE_MARKER = "​";
 
 const hostIo: ChromeViewIo = { frames: browserFrames, frame: browserFrame, input: browserInput };
@@ -33,6 +43,8 @@ export function ChromeView({
   cursor,
   menu = null,
   onMenuPick,
+  picker = null,
+  onPickerDone,
 }: {
   tab: number;
   io?: ChromeViewIo;
@@ -41,6 +53,9 @@ export function ChromeView({
   menu?: PageMenu | null;
   /** The option index chosen in `menu`, or `null` when the menu closes unchanged. */
   onMenuPick?: (index: number | null) => void;
+  picker?: PagePicker | null;
+  /** The value chosen in `picker`, or `null` when it closes unchanged. */
+  onPickerDone?: (value: string | null) => void;
 }) {
   const ioRef = useRef(io);
   const root = useRef<HTMLDivElement>(null);
@@ -53,10 +68,16 @@ export function ChromeView({
   const composing = useRef(false);
   // Where the last press on the page was, in the view's own coordinates: a select's menu opens there.
   const lastPress = useRef<{ x: number; y: number } | null>(null);
+  // Something of the panel's is open over the page (a select's menu or a picker): it takes the keys,
+  // and a press beside it only closes it.
   const menuOpen = useRef(false);
-  menuOpen.current = menu !== null;
+  menuOpen.current = menu !== null || picker !== null;
   const pickRef = useRef(onMenuPick);
   pickRef.current = onMenuPick;
+  const pickerDoneRef = useRef(onPickerDone);
+  pickerDoneRef.current = onPickerDone;
+  const pickerShown = useRef(false);
+  pickerShown.current = picker !== null;
 
   useEffect(() => {
     const c = canvas.current;
@@ -140,7 +161,8 @@ export function ChromeView({
       e.preventDefault();
       // A press beside an open menu closes it, as a click outside a native popup does, and goes no further.
       if (menuOpen.current) {
-        pickRef.current?.(null);
+        if (pickerShown.current) pickerDoneRef.current?.(null);
+        else pickRef.current?.(null);
         return;
       }
       flushInput();
@@ -278,12 +300,17 @@ export function ChromeView({
     pickRef.current?.(index);
     keys.current?.focus({ preventScroll: true });
   };
+  const pickValue = (value: string | null) => {
+    pickerDoneRef.current?.(value);
+    keys.current?.focus({ preventScroll: true });
+  };
 
   return (
     <div ref={root} className="chrome-view" tabIndex={-1}>
       <canvas key={tab} ref={canvas} aria-label="Page" data-testid="chrome-view" />
       <textarea ref={keys} className="chrome-keys" aria-label="Page keyboard input" autoCapitalize="off" autoCorrect="off" spellCheck={false} tabIndex={-1} />
       {menu ? <SelectMenu menu={menu} at={lastPress.current} onPick={pick} /> : null}
+      {picker && !menu ? <ValuePicker picker={picker} at={lastPress.current} onDone={pickValue} /> : null}
     </div>
   );
 }
@@ -376,6 +403,65 @@ export function SelectMenu({ menu, at, onPick }: { menu: PageMenu; at: { x: numb
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/**
+ * A date, time or color input's picker drawn by the panel where the user pressed: an input of the
+ * same type in the app, whose own picker (WebKit's calendar, the system color panel) is visible.
+ * Enter or OK applies the value to the page's input; Esc or Cancel closes it unchanged.
+ */
+export function ValuePicker({ picker, at, onDone }: { picker: PagePicker; at: { x: number; y: number } | null; onDone: (value: string | null) => void }) {
+  const [value, setValue] = useState(picker.value);
+  const box = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number }>({ left: at?.x ?? 0, top: at?.y ?? 0 });
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    const view = el?.parentElement;
+    if (!el || !view) return;
+    const x = at?.x ?? 0;
+    const y = at?.y ?? 0;
+    setPos({
+      left: Math.max(0, Math.min(x, view.clientWidth - el.offsetWidth)),
+      top: y + el.offsetHeight <= view.clientHeight ? y : Math.max(0, y - el.offsetHeight),
+    });
+    field.current?.focus({ preventScroll: true });
+  }, [at]);
+
+  return (
+    <div
+      ref={box}
+      className="chrome-picker"
+      role="dialog"
+      aria-label="Choose a value for the page"
+      style={{ left: pos.left, top: pos.top }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onDone(null);
+        else if (e.key === "Enter") onDone(value);
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+    >
+      <input
+        ref={field}
+        type={picker.input}
+        aria-label="Value"
+        value={value}
+        min={picker.min || undefined}
+        max={picker.max || undefined}
+        step={picker.step || undefined}
+        onChange={(e) => setValue(e.target.value)}
+      />
+      <Button type="button" size="sm" onClick={() => onDone(null)}>
+        Cancel
+      </Button>
+      <Button type="button" size="sm" variant="primary" onClick={() => onDone(value)}>
+        OK
+      </Button>
     </div>
   );
 }
