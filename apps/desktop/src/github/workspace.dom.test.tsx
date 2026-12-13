@@ -493,6 +493,45 @@ test("D7: gh with no active account gives no-account", async () => {
   expect(layer()).toMatchObject({ connected: false, reason: "no-account", reviewConnected: false, reviewReason: "no-account" });
 });
 
+test("the pull request store reads only while connected: nothing while the account loads, without an account, or after a failed first read", async () => {
+  // Loading: a local project with no binding decision waits for gh's answer (D7); then it is connected and reads.
+  const waiting = backend();
+  waiting.state.project = unbound;
+  waiting.holds.gh.close();
+  await mount(waiting.deps);
+  await waitFor("the project read", () => layer().account.project !== null && waiting.calls.ghReads === 1);
+  await settle();
+  expect(layer().account.state).toBe("loading");
+  expect(waiting.calls.board).toEqual([]);
+  expect(waiting.calls.watcher).toEqual([]);
+  expect(layer().pulls.loading).toBe(false);
+  await act(async () => { waiting.holds.gh.open(); });
+  await waitFor("the connected read", () => layer().connected && layer().pulls.snapshot !== null);
+  // D7 reads with gh's active account: no login is asked for, and the layer reports that login.
+  expect(waiting.calls.board).toEqual([{ state: "open", viewer: undefined }]);
+  expect(layer().account.ghLogin).toBe("ann");
+
+  // No active gh account: no-account, nothing read.
+  const noAccount = backend();
+  noAccount.state.project = unbound;
+  noAccount.state.ghAccounts = [{ login: "ann", active: false }];
+  await mount(noAccount.deps);
+  await waitFor("gh's answer", () => layer().account.state === "ready");
+  await settle();
+  expect(layer().reason).toBe("no-account");
+  expect(layer().account.ghLogin).toBeNull();
+  expect(noAccount.calls.board).toEqual([]);
+
+  // A failed first read of the project's account: state error, nothing read.
+  const failing = backend();
+  failing.state.projectFailure = "unavailable: keryx did not answer";
+  await mount(failing.deps);
+  await waitFor("the failed read", () => layer().account.state === "error");
+  await settle();
+  expect(failing.calls.board).toEqual([]);
+  expect(layer().pullsIndicator).toBeNull();
+});
+
 test("D7 reads gh with its own request: another reader's list in flight neither answers it nor holds it", async () => {
   const github = backend();
   github.state.project = unbound;

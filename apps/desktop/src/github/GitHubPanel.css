@@ -1,0 +1,57 @@
+/* The GitHub group (navigation Stage 4): its rail button, the panel's lists, and the board modal. */
+
+/* Rail: the separator before GitHub (spec 3.3) and the Pull requests indicator on its button. The dot is drawn only;
+   the button's name says what it means (DESIGN.md rule 7). */
+.side-group-sep { flex: none; width: var(--sp-5); height: 1px; margin: var(--sp-1) 0; background: var(--border); } /* 1px: a hairline */
+.side-group-dot {
+  position: absolute; top: var(--sp-1); right: var(--sp-1); width: 7px; height: 7px; /* the nav's review dot size */
+  border-radius: 50%; background: var(--info);
+}
+.side-group-dot[data-indicator="attention"] { background: var(--warn); }
+
+/* Panel: the sub-tab's pane scrolls; the lists are compact rows in folding sections. */
+.github-pane { overflow: auto; }
+.github-panel { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2); min-height: 0; }
+.github-panel-toolbar { display: flex; align-items: center; gap: var(--sp-2); }
+.github-panel-search { flex: 1; min-width: 0; }
+.github-panel-filters { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.github-panel-notice { margin: 0; }
+.github-panel-loading { padding: var(--sp-3) 0; }
+.github-panel-where { color: var(--fg-subtle); }
+.github-load-more { align-self: center; }
+
+.github-pinned { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-sunken); padding-top: var(--sp-1); }
+.github-pinned-head { margin: 0; padding: 0 var(--sp-2); font-size: var(--fs-xs); font-weight: 600; color: var(--fg-muted); }
+.github-section-title { margin: 0; font-size: var(--fs-xs); }
+.github-section-head {
+  display: flex; align-items: center; gap: var(--sp-1); width: 100%; padding: var(--sp-1) 0; border: 0; background: none;
+  color: var(--fg-muted); font: inherit; font-weight: 600; text-align: left; cursor: default;
+}
+.github-section-head:hover, .github-section-head[aria-expanded="true"]:hover { color: var(--fg); }
+.github-rows { list-style: none; margin: 0; padding: 0; }
+
+.github-row {
+  display: flex; flex-direction: column; gap: var(--sp-1); width: 100%; padding: var(--sp-1) var(--sp-2); border: 0;
+  border-radius: var(--r-md); background: none; color: var(--fg); font: inherit; text-align: left; cursor: default;
+}
+.github-row:hover { background: var(--bg-hover); }
+.github-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; } /* the app's focus ring */
+.github-row-main { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; font-size: var(--fs-sm); }
+.github-row-id { flex: none; color: var(--fg-muted); }
+.github-row-title { min-width: 0; }
+.github-row-state { flex: none; display: inline-flex; color: var(--ok); }
+.github-row-state[data-state="draft"], .github-row-state[data-state="closed"] { color: var(--fg-muted); }
+.github-row-state[data-state="merged"] { color: var(--accent-text); }
+.github-row-meta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding-left: var(--sp-4);
+  font-size: var(--fs-xs); color: var(--fg-muted);
+}
+
+/* Board modal: the board fills the body edge to edge, and its own toolbar title is read but not drawn, so the modal's
+   title is not doubled (its count stays). */
+.overlay.github-board-modal > .dialog > .dialog-head h2 { flex: 1; min-width: 0; }
+.overlay.github-board-modal > .dialog > .dialog-body { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.overlay.github-board-modal > .dialog > .dialog-body > * { flex: 1; min-height: 0; }
+.overlay.github-board-modal .flows-toolbar h1 {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; /* the .sr-only pattern */
+}

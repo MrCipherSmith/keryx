@@ -1,5 +1,5 @@
 import { IconButton, Button } from "../components/Button";
-import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { onAgentTerminal, onBrowserEvent } from "../platform/panels";
 import { Icon } from "../components/Icon";
 import { setPrefs, usePrefs, type SideGroup, type SideSub } from "../lib/prefs";
@@ -13,12 +13,24 @@ const TerminalPanel = lazy(() => import("./TerminalPanel").then((m) => ({ defaul
 const BrowserPanel = lazy(() => import("./BrowserPanel").then((m) => ({ default: m.BrowserPanel })));
 const FilesPanel = lazy(() => import("./FilesPanel").then((m) => ({ default: m.FilesPanel })));
 
-const GROUP_LABEL: Record<Exclude<SideGroup, "github">, string> = {
+const GROUP_LABEL: Record<SideGroup, string> = {
   session: "Session",
   code: "Code",
   terminal: "Terminal",
   browser: "Browser",
+  github: "GitHub",
 };
+
+const GITHUB_TABS: TabItem<SideSub["github"]>[] = [
+  { id: "pulls", label: "Pull requests" },
+  { id: "issues", label: "Issues" },
+];
+
+/** The GitHub group's head meta and its content, from the project window (it holds the GitHub layer's callers). */
+export interface SideGitHubGroup {
+  head: ReactNode;
+  content: ReactNode;
+}
 
 /** The panes the panel itself draws and keeps mounted once shown (the rest are the session view's portals). */
 type KeptPane = "terminal" | "browser" | "files";
@@ -47,7 +59,7 @@ function useAgentReveal(): void {
   }, []);
 }
 
-/** The right side panel: one open group, optional sub-tabs, content (navigation Stage 3). */
+/** The right side panel: one open group, optional sub-tabs, content (navigation Stage 3; GitHub since Stage 4). */
 export function SidePanel({
   cwd,
   visible = true,
@@ -56,6 +68,7 @@ export function SidePanel({
   maxWidth,
   showOpenInSessions = false,
   onOpenInSessions,
+  github,
 }: {
   minWidth: number;
   maxWidth: number;
@@ -64,6 +77,8 @@ export function SidePanel({
   remoteHost?: string;
   showOpenInSessions?: boolean;
   onOpenInSessions?: () => void;
+  /** The GitHub group, given only while GitHub is connected; without it the panel draws nothing for that group. */
+  github?: SideGitHubGroup | undefined;
 }) {
   const prefs = usePrefs();
   const sessionMeta = useSessionSideMeta();
@@ -83,15 +98,15 @@ export function SidePanel({
   const [shown, setShown] = useState<ReadonlySet<KeptPane>>(new Set());
   if (pane && !shown.has(pane)) setShown(new Set([...shown, pane]));
 
-  if (!group || group === "github") return null;
+  if (!group || (group === "github" && !github)) return null;
 
-  const activeSub = group === "session" ? view.session : view.code;
+  const activeSub = group === "session" ? view.session : group === "github" ? view.github : view.code;
   const sessionTabs: TabItem<SideSub["session"]>[] = sessionSubsFor(sessionMeta).map((id) => ({ id, label: SESSION_SUB_LABEL[id] }));
   const codeTabs: TabItem<SideSub["code"]>[] = [
     { id: "changes", label: "Changes" },
     { id: "files", label: "Files" },
   ];
-  const tabs = group === "session" ? sessionTabs : group === "code" ? codeTabs : null;
+  const tabs = group === "session" ? sessionTabs : group === "code" ? codeTabs : group === "github" ? GITHUB_TABS : null;
   // No session shown: every Session sub-tab is the same empty screen (AC6), so there is no row to choose from.
   const noSession = group === "session" && !sessionMeta.sessionId;
   const showTabs = !noSession && tabs !== null && tabs.length > 1;
@@ -130,6 +145,8 @@ export function SidePanel({
                 {codeBranch}
               </span>
             </span>
+          ) : group === "github" && github ? (
+            <span className="side-group-meta">{github.head}</span>
           ) : null}
         </div>
         <span className="grow" />
@@ -186,6 +203,11 @@ export function SidePanel({
         ) : null}
         {group === "code" && activeSub === "changes" ? (
           <div key="code:changes" className="side-pane side-slot" data-slot="code:changes" ref={slotRef("code:changes")} {...subPanel} />
+        ) : null}
+        {group === "github" && github ? (
+          <div key="github" className="side-pane github-pane" {...subPanel}>
+            {github.content}
+          </div>
         ) : null}
       </div>
     </aside>

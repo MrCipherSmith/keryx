@@ -61,6 +61,9 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
   // D7: a local project with no binding decision reads with `gh`'s active account, so the layer asks whether there is one.
   // The answer never delays the project account. A failed read keeps the answer held and reports in `ghError`.
   const [ghActive, setGhActive] = useState<boolean | null>(null);
+  // The active account's login from the same read: the panel's Issues and the item modal read with it where there is no
+  // binding (`boardViewer` is unset), as the Issues screen read with gh's active account before the GitHub group.
+  const [ghLogin, setGhLogin] = useState<string | null>(null);
   const [ghError, setGhError] = useState("");
   const ghRevision = useRef(0);
   const ghHeld = useRef(false);
@@ -73,7 +76,9 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
       if (revision !== ghRevision.current) return;
       ghReading.current = false;
       ghHeld.current = true;
-      setGhActive(list.accounts.some(account => account.active));
+      const active = list.accounts.find(account => account.active);
+      setGhActive(!!active);
+      setGhLogin(active?.login ?? null);
       setGhError("");
     }, (failure: unknown) => {
       if (revision !== ghRevision.current) return;
@@ -213,6 +218,6 @@ export function useGitHubAccountState({ identity, cwd, host, deps, onLocalIntegr
 
   return {
     state, source, project: githubAccount, error: githubAccountError, ssh: sshGitHub, browsing, reload, applySaved,
-    reviewViewer, boardViewer, localBrowsing, localGitHub, desktopLogin, ghActive: ghActive === true, ghError,
+    reviewViewer, boardViewer, localBrowsing, localGitHub, desktopLogin, ghActive: ghActive === true, ghLogin, ghError,
   };
 }

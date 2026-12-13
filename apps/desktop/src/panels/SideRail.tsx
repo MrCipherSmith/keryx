@@ -1,9 +1,12 @@
-// Vertical side-panel group strip at the window's right edge (navigation Stage 3). GitHub lands in Stage 4.
+// Vertical side-panel group strip at the window's right edge (navigation Stage 3; the GitHub group since Stage 4).
 
+import { useEffect } from "react";
 import { Icon, type IconName } from "../components/Icon";
+import { useOptionalGitHubWorkspace, type ReviewTabIndicator } from "../github/workspace";
 import { usePrefs, type SideGroup } from "../lib/prefs";
-import { SIDE_GROUP_RAIL_W, toggleSideGroup } from "./sideGroups";
+import { closeSidePanel, SIDE_GROUP_RAIL_W, toggleSideGroup } from "./sideGroups";
 import { useActivityRunning, useChangedFiles } from "./sideSlots";
+import "../github/GitHubPanel.css";
 
 const GROUPS: Array<{ id: Exclude<SideGroup, "github">; label: string; icon: IconName; shortcut?: string }> = [
   { id: "session", label: "Session", icon: "activity" },
@@ -12,14 +15,36 @@ const GROUPS: Array<{ id: Exclude<SideGroup, "github">; label: string; icon: Ico
   { id: "browser", label: "Browser", icon: "globe", shortcut: "⌘⇧B" },
 ];
 
+/** What the GitHub button says about the Pull requests indicator, as the Pull requests tab said it before Stage 4. */
+const INDICATOR_NOTICE: Record<Exclude<ReviewTabIndicator, null>, string> = {
+  attention: "Review or changes requested",
+  watching: "PR watcher is on",
+};
+
 export { SIDE_GROUP_RAIL_W };
 
-/** The always-visible group strip; Settings hides it with the panel. */
+/**
+ * The always-visible group strip; Settings hides it with the panel. The GitHub button shows only inside a project
+ * window's GitHub layer and only while GitHub is connected (§7.2, D3).
+ */
 export function SideRail({ visible = true }: { visible?: boolean }) {
   const prefs = usePrefs();
   const running = useActivityRunning();
   const changed = useChangedFiles();
+  const github = useOptionalGitHubWorkspace();
+  const connected = !!github?.connected;
+  const accountState = github?.account.state;
+  const githubOpen = prefs.sidePanel === "github";
+  // §7.9: the GitHub group closes when GitHub stops being connected. While the account is read, a remembered GitHub group
+  // is kept (and not drawn), so a window that opens on it shows it once the read settles connected.
+  useEffect(() => {
+    if (githubOpen && accountState !== undefined && accountState !== "loading" && !connected) closeSidePanel();
+  }, [githubOpen, accountState, connected]);
   if (!visible) return null;
+
+  const indicator = connected ? github?.pullsIndicator ?? null : null;
+  const notice = indicator ? INDICATOR_NOTICE[indicator] : "";
+  const githubTip = [githubOpen ? "Hide GitHub" : "Show GitHub", notice || undefined].filter(Boolean);
 
   return (
     <nav
@@ -62,6 +87,23 @@ export function SideRail({ visible = true }: { visible?: boolean }) {
           </button>
         );
       })}
+      {connected ? (
+        <>
+          <span className="side-group-sep" role="separator" />
+          <button
+            type="button"
+            className={`side-group-btn${githubOpen ? " is-on" : ""}`}
+            aria-pressed={githubOpen}
+            // The indicator is in the name, as the counts are: the dot is only drawn (§7.9, DESIGN.md rule 7).
+            aria-label={notice ? `GitHub, ${notice}` : "GitHub"}
+            title={githubTip.join(" · ")}
+            onClick={() => toggleSideGroup("github")}
+          >
+            <Icon name="github" size={16} />
+            {indicator ? <span className="side-group-dot" data-indicator={indicator} aria-hidden="true" /> : null}
+          </button>
+        </>
+      ) : null}
     </nav>
   );
 }

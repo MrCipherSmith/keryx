@@ -1,0 +1,66 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "539",
+  "dispatch_id": "539-T5",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "W2: wire the GitHub group and board modal into the project window; migrate the whole-app fixtures",
+    "description": "Implement plan.md section 'App wiring (W2)' plus the AppShell line of 'Rail and panel', consuming W1's exports (already in the working tree, uncommitted or committed: GitHubPanelHead, GitHubPanelContent, GitHubBoardModal, useOverlayOpen, SidePanel prop `github`, account.ghLogin, pullSections/issueSections). Files you own: apps/desktop/src/App.tsx, shell/AppShell.tsx, new reviews/reviewsGate.tsx (+ reviews/reviewsGate.dom.test.tsx), new shell/paletteNav.ts (+ shell/paletteNav.test.ts), CHANGELOG.md (root, [Unreleased] -> ### Changed), shell/ProjectNavigation.dom.test.tsx and the fixtures it runs under src/test (app-navigation, app-work-row, app-fix-findings, issue-question-resume, issue-permission-resume, ssh-project) plus test/window-title.fixture.tsx if it breaks. Do not edit W1's files except to fix a defect you hit (report it as a deviation). Key points: View/PROJECT_VIEWS lose review and issues (4 entries, Cmd+1..4, '5' and '6' give undefined); the nav loses the Pull requests dot; App removes the Pull requests and Issues screens; a board modal state ('pulls'|'issues'|null) set by githubNavigation.openBoard and the palette, closed when connected turns false and on navigation out of it (a showView helper used by the navigating setView calls); the board modal renders ProjectReviewBoard / IssuesView with the props the screens had; AppShell passes `github={connected ? {head, content} : undefined}` to SidePanel and shows the panel for the github group only then; Reviews per reviewsGate (loading: nothing; error: today's expression unchanged — owner decision 2026-12-13; ready+reviewConnected: ReviewsView; ready+reason: ReviewsEmpty), onChoosePullRequest = openSideGroup('github','pulls') only while connected; title-bar account button only on Reviews; item modal issueLogin/onIssueWork login fall back to github.account.ghLogin; palette per spec 6.2 via navigationPaletteItems. Fixture migration: replace go('Pull requests') / go('Issues') with a helper that opens the board modal (the GitHub rail button `.side-group-rail button[aria-label^=\"GitHub\"]`, choose the sub-tab, then 'Expand'; or the palette), close it where the scenario moved on (Esc or the Close button), and re-express assertions that depended on the screen (composer hidden, the Pull requests nav dot -> the GitHub rail button's accessible name, aria-current on the Pull requests tab, six views -> four, the SSH title account button now only on Reviews: reach Project Settings through the project menu where the old test used the Pull requests title button). Keep every assertion's intent about board behaviour, read counts and accounts; when an assertion no longer has a surface (e.g. an SSH this-computer blocked screen that is now 'no GitHub group'), replace it with the new observable (group absent, Reviews reason screen) and list each such change in your result. Tests to add: reviewsGate.dom.test.tsx (AC3: each reason screen, no-repository without an account button, loading renders nothing, error renders the legacy branch, ready+connected renders reviews), paletteNav.test.ts (AC2), ProjectNavigation.dom.test.tsx updates (AC1: four views in order, Cmd+4 Metaproject, Cmd+5/Cmd+6 do nothing). Typecheck with `cd apps/desktop && bun run build`. Project rule: do not run the suites; you MAY and should run each fixture/test file you migrated or wrote, one file at a time (fixtures run as `cd apps/desktop && bun src/test/<name>.fixture.tsx`; tests as `bun test <file>`), and report which ones you ran and their results.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC1: (spec AC1) The project window's menu is exactly Sessions, Flows, Reviews, Metaproject in that order; Cmd+4 opens Metaproject; Cmd+5 and Cmd+6 open nothing (projectViewForKey gives undefined and the view does not change).",
+    "AC2: (spec AC2) The palette has Go to items for the four modules and none for Pull requests or Issues; Show session panel and Show changed files are always there; Open pull requests, Open issues, Open pull request board and Open issue board are there only while GitHub is connected, and each does what section 6.2 says.",
+    "AC3: (spec AC3) Reviews follows section 3.2: with account.state ready, no-repository explains the reason with no account button, skipped and no-account show GitHub is not connected with Choose an account, ssh-host-unavailable shows the SSH screen, and on an SSH project reading through this computer Reviews works with the host account even without localGitHub; while loading it draws nothing; after the first-read error (including the owner-decision D7 case) it renders as today, not blocked; while connected, Choose a pull request opens the GitHub group on Pull requests and the module stays Reviews.",
+    "AC10: The Pull requests and Issues screens are gone from App.tsx: View and PROJECT_VIEWS have no review or issues, openBoard opens the board modal, the title-bar GitHub account button appears only on Reviews, the PR store reads only while connected, and the Desktop typecheck and build pass.",
+    "AC11: The whole-app fixtures (navigation, work row, fix findings, issue question and permission resume, SSH project, window title) pass after moving their Pull requests and Issues steps to the board modal, with the board behaviour they assert unchanged.",
+    "AC13: CHANGELOG.md [Unreleased] says that Cmd+4 is now Metaproject, Cmd+5 and Cmd+6 are free, where Pull requests and Issues live now (the GitHub rail group, Expand for the full boards), and that Reviews has the new empty screens."
+  ],
+  "context_refs": [
+    { "path": ".metaproject/flows/539-2026-12-13-desktop-navigation-stage-4-github-group-/context.md", "kind": "context", "exists": true },
+    { "path": ".metaproject/flows/539-2026-12-13-desktop-navigation-stage-4-github-group-/plan.md", "kind": "plan", "exists": true },
+    { "path": ".metaproject/flows/539-2026-12-13-desktop-navigation-stage-4-github-group-/acceptance-criteria.md", "kind": "custom", "exists": true },
+    { "path": ".metaproject/flows/539-2026-12-13-desktop-navigation-stage-4-github-group-/resolved/T5.implement.json", "kind": "custom", "exists": true },
+    { "path": ".metaproject/flows/539-2026-12-13-desktop-navigation-stage-4-github-group-/journal.md", "kind": "custom", "exists": true },
+    { "path": "docs/requirements/keryx-desktop-navigation/specification.md", "kind": "custom", "exists": true }
+  ],
+  "files_to_read": [
+    "apps/desktop/src/App.tsx",
+    "apps/desktop/src/shell/AppShell.tsx",
+    "apps/desktop/src/shell/CommandPalette.tsx",
+    "apps/desktop/src/github/GitHubPanel.tsx",
+    "apps/desktop/src/github/GitHubBoardModal.tsx",
+    "apps/desktop/src/github/workspace.tsx",
+    "apps/desktop/src/panels/SidePanel.tsx",
+    "apps/desktop/src/panels/sideGroups.ts",
+    "apps/desktop/src/reviews/ReviewsView.tsx",
+    "apps/desktop/src/project/GitHubSettings.tsx",
+    "apps/desktop/src/shell/ProjectNavigation.dom.test.tsx",
+    "apps/desktop/src/test/app-navigation.fixture.tsx",
+    "apps/desktop/src/test/app-work-row.fixture.tsx",
+    "apps/desktop/src/test/app-fix-findings.fixture.tsx",
+    "apps/desktop/src/test/ssh-project.fixture.tsx",
+    "apps/desktop/src/test/issue-question-resume.fixture.tsx",
+    "apps/desktop/src/test/issue-permission-resume.fixture.tsx",
+    "apps/desktop/src/test/window-title.fixture.tsx",
+    "CHANGELOG.md"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/539-2026-12-13-desktop-navigation-stage-4-github-group-/resolved/T5.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/keryx-routing-settings-tab-c23753. Before the first write run `cd <root> && pwd && git branch --show-current` (expect fix-/nav-stage4-github-group-aa3cd8); run every git command as `git -C <root>`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Spec D1-D13 and AC are frozen: if the spec contradicts the code, stop and report it as BLOCKED instead of rewording a criterion or inventing behaviour.",
+    "CHANGELOG style: follow the existing entries (one bullet, user-facing, 'Desktop:' prefix, no AI attribution).",
+    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`."
+  ],
+  "allowed_actions": ["read", "write", "run-command"],
+  "output_contract": { "schema": "subagent-result", "artifact_path": ".metaproject/flows/539-2026-12-13-desktop-navigation-stage-4-github-group-/journal.md" },
+  "budget": { "max_output_tokens": null },
+  "provenance": { "created_at": "2026-12-13T08:40:00Z", "created_by": "flow-orchestrator" }
+}

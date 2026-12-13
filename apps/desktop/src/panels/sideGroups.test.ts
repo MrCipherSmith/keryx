@@ -12,7 +12,8 @@ describe("sideGroups", () => {
   test("a Session sub-tab the shown session does not offer shows as Overview; the preference is not touched", () => {
     expect(sessionSubsFor({ supportsTasks: false, supportsSchedules: true })).toEqual(["overview", "agents", "schedules"]);
     const prefs = { sidePanel: "session" as const, sidePanelSub: { session: "tasks" as const, code: "files" as const } };
-    expect(shownSide(prefs, { supportsTasks: false, supportsSchedules: false })).toEqual({ group: "session", session: "overview", code: "files" });
+    expect(shownSide(prefs, { supportsTasks: false, supportsSchedules: false })).toEqual({ group: "session", session: "overview", code: "files", github: "pulls" });
+    expect(shownSide({ sidePanel: "github", sidePanelSub: { github: "issues" } }, { supportsTasks: false, supportsSchedules: false }).github).toBe("issues");
     expect(shownSide(prefs, { supportsTasks: true, supportsSchedules: false }).session).toBe("tasks");
     expect(prefs.sidePanelSub.session).toBe("tasks");
   });
