@@ -5,6 +5,9 @@ Hub, so that a copy of each conversation exists off your machine. It is off
 until you turn it on for a checkout, and it never slows a turn: the history is
 sent in the background, or when you ask.
 
+For how the Hub, machines, sessions and keys fit together, see
+[Team Hub: how it works](../team-hub.md).
+
 ## What it does, and what it does not
 
 It does:

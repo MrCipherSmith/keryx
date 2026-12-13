@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+
+- New page [Team Hub: how it works](docs/docs/team-hub.md), with a Russian version ([Team Hub: как он устроен](docs/docs/team-hub.ru.md)): what the Hub stores and never runs, the topology, keys and roles, machine pairing, remote sessions and approvals, session sync, phone access and notifications, operations, the security model, common tasks and a command map, with diagrams. The architecture page, the documentation index and the Team Hub guides link to it.
+
 ## [0.5.3] - 2026-12-13
 
 **Keryx Desktop 0.3.2** bundles Keryx CLI 0.5.3.
