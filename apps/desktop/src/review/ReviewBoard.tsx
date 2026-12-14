@@ -240,9 +240,11 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
       return;
     }
     const focusSearch = (e: KeyboardEvent) => {
-      if (!overlayAbove() && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      const input = search.current;
+      if (input && !input.closest("[hidden]") && !e.defaultPrevented && !overlayAbove() && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        search.current?.select();
+        input.focus();
+        input.select();
       }
     };
     window.addEventListener("keydown", focusSearch);
@@ -595,7 +597,7 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
         setFollowed(old => new Set([...old].filter(number => numbers.includes(number))));
       }} onClose={() => setSubscriptionNumber(null)} />}
     {tabActive && filtering && <ReviewFilters cards={snapshot?.cards ?? []} filters={filters} onClose={() => setFiltering(false)}
-      onApply={(next) => { applyFilters(next); setFiltering(false); setSelected(null); }} />}
+      onApply={(next) => { applyFilters(next); setFiltering(false); }} />}
 
   </div>;
 }

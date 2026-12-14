@@ -117,6 +117,12 @@ test("PR selection uses one workspace, preserves the board and restores focus af
   expect(document.querySelector(".review-board")).toBe(board);
   expect(cards[1]?.getAttribute("aria-current")).toBe("true");
   expect(detail?.textContent).toContain("Second PR");
+  await click(button("Filters"));
+  await click(option("Author", "lee"));
+  await click(button("Apply filters"));
+  expect(document.querySelector('[role="region"][aria-label="Pull request details"]')).toBe(detail);
+  expect(detail?.textContent).toContain("Second PR");
+  expect(cards[1]?.getAttribute("aria-current")).toBe("true");
   await click(button("Close details"));
   expect(document.activeElement).toBe(cards[0]);
 });

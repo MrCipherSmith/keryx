@@ -25,6 +25,17 @@ test("selecting a flow opens inline while the board remains available", async ()
   expect(host.querySelector('[role="region"][aria-label="Flow details"]')).not.toBeNull();
   expect(host.querySelector(".flow-card-main")).toBe(button);
   expect(host.querySelector('[role="dialog"]')).toBeNull();
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]');
+  expect(search?.closest("[hidden]")).not.toBeNull();
+  const find = () => new KeyboardEvent("keydown", { key: "f", ctrlKey: true, cancelable: true });
+  const hidden = find();
+  window.dispatchEvent(hidden);
+  expect(hidden.defaultPrevented).toBe(false);
+  await React.act(() => host.querySelector<HTMLButtonElement>('[aria-label="Close details"]')?.click());
+  const visible = find();
+  window.dispatchEvent(visible);
+  expect(visible.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(search);
 });
 
 test("navigation requests are consumed repeatedly and missing flows are explained only after a successful read", async () => {

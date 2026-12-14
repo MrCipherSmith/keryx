@@ -63,10 +63,11 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The board stays mounted under the GitHub board modal and its own sheets: while an overlay is open, ⌘F is not ours.
-      if (!overlayOpen() && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      const input = search.current;
+      if (input && !input.closest("[hidden]") && !e.defaultPrevented && !overlayOpen() && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        search.current?.focus();
-        search.current?.select();
+        input.focus();
+        input.select();
       }
     };
     window.addEventListener("keydown", onKey);
