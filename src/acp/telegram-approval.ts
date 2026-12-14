@@ -16,6 +16,12 @@ export async function raceProjectedApproval(options: {
   project?: (signal: AbortSignal, claim: (answer: PressedApproval) => boolean) => boolean;
   /** Hub projection. Its signal aborts as soon as the decision settles, whoever settled it. */
   projectHub?: (signal: AbortSignal, claim: (decision: LiveShellDecision) => boolean) => void;
+  /**
+   * Assistant leg (flow 540): present only for a session that opted in. The operator's answer arrives through the
+   * assistant's broker and may claim only `allow_once` or `reject_once`, like any other remote answer. Its signal
+   * aborts as soon as the decision settles, whoever settled it.
+   */
+  assistant?: (signal: AbortSignal, claim: (answer: { decision: "allow" | "deny" }) => boolean) => void;
   current: (source: DecisionSource) => boolean;
   turnSignal: AbortSignal;
   choices: readonly AcpPermissionOption[];
@@ -26,6 +32,7 @@ export async function raceProjectedApproval(options: {
   if (options.turnSignal.aborted) return undefined;
   const projection = new AbortController();
   const hubProjection = new AbortController();
+  const assistantProjection = new AbortController();
   const isResponse = (value: unknown): value is AcpRequestPermissionResponse => {
     if (typeof value !== "object" || value === null) return false;
     const outcome = (value as { outcome?: unknown }).outcome;
@@ -41,6 +48,7 @@ export async function raceProjectedApproval(options: {
     validate: isResponse,
     onSettled: (outcome) => {
       hubProjection.abort();
+      assistantProjection.abort();
       if (outcome.kind !== "answered" || outcome.source !== "telegram") {
         // "shell" is what the topic is told for an answer given at the desktop, and it says so in the topic.
         // An answer given in the Hub was not given there: its close is the plain one, which claims no origin.
@@ -75,6 +83,11 @@ export async function raceProjectedApproval(options: {
     if (answer !== "allow" && answer !== "deny") return false;
     const response = remoteChoice(answer === "allow");
     return response !== undefined && decision.claim("hub", response);
+  });
+  options.assistant?.(assistantProjection.signal, (answer) => {
+    if (answer.decision !== "allow" && answer.decision !== "deny") return false;
+    const response = remoteChoice(answer.decision === "allow");
+    return response !== undefined && decision.claim("assistant", response);
   });
   const result = await decision.result;
   options.turnSignal.removeEventListener("abort", abort);
