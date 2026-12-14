@@ -119,10 +119,18 @@ choose **Settings → Desktop → Bundled keryx**, then retry.
 
 ## Find a pull request
 
-Select a project in the left sidebar, then choose **Pull requests** in its navigation (**Sessions**, **Flows**, **Reviews**, **Pull requests**, **Issues**, **Metaproject**). Switching sections preserves the session draft. **Settings** at the bottom of the sidebar opens app-wide preferences. Pull requests starts
-with all open pull requests, including drafts and contributions from forks.
-When the project has several GitHub.com remotes, select the base repository
-whose pull requests you want to see.
+Select a project in the left sidebar. Its navigation is **Sessions**, **Flows**,
+**Reviews** and **Metaproject**; switching sections preserves the session draft.
+**Settings** at the bottom of the sidebar opens app-wide preferences. While the
+project's GitHub account is connected, the **GitHub** button on the side-panel
+rail (the last group) opens compact pull request and issue lists in the panel:
+waiting on you, yours, others for pull requests, and assigned to you / others
+for issues, with the shown session's item pinned on top. **Expand** opens the
+full board over the window. The command palette offers Open pull requests, Open
+issues, Open pull request board and Open issue board while GitHub is connected.
+The board starts with all open pull requests, including drafts and contributions
+from forks. When the project has several GitHub.com remotes, select the base
+repository whose pull requests you want to see.
 
 Search by number or title and combine author, assignee, requested reviewer
 (person or team), review decision, PR state and CI. For example, select your
@@ -592,24 +600,24 @@ running application.
 
 In a session, a linked pull request, **Open source issue** and the
 source-issue button on a Flow card open the item in a window over the current
-screen instead of switching to Pull requests or Issues. A pull request shows
-the same panel as the board (discussion, checks, Review, work row, **Open in
-Reviews**). The window's header has **Open on GitHub** and **Copy link**, and
-its footer has **Mention in chat**, which puts the link in the open session's
-draft and closes the window. Where the item was opened from a list, the arrow
-buttons and ↑/↓ step to the previous or next item; the keys stay with a text
-field or a nested dialog while one has focus. Esc closes the window and
-returns focus to the control that opened it. Changing the project's GitHub
-account closes it. When GitHub is not connected, the window says so and offers
-**Choose an account**.
+screen instead of leaving the session. A pull request shows the same panel as
+the board (discussion, checks, Review, work row, **Open in Reviews**). The
+window's header has **Open on GitHub** and **Copy link**, and its footer has
+**Mention in chat**, which puts the link in the open session's draft and closes
+the window. Where the item was opened from a list, the arrow buttons and ↑/↓
+step to the previous or next item; the keys stay with a text field or a nested
+dialog while one has focus. Esc closes the window and returns focus to the
+control that opened it. Changing the project's GitHub account closes it. When
+GitHub is not connected, the window says so and offers **Choose an account**.
 
 ### Side panel
 
 A narrow strip at the window's right edge opens the side panel, one group at a
-time: **Session**, **Code**, **Terminal** (Ctrl+`) and **Browser** (⌘⇧B).
-Select the open group again to close the panel. The strip stays visible while
-the panel is closed and is hidden in Settings. A badge on **Session** counts
-the running subagents and tasks.
+time: **Session**, **Code**, **Terminal** (Ctrl+`), **Browser** (⌘⇧B) and,
+while the project's GitHub account is connected, **GitHub**. Select the open
+group again to close the panel. The strip stays visible while the panel is
+closed and is hidden in Settings. A badge on **Session** counts the running
+subagents and tasks; the Pull requests indicator sits on the **GitHub** button.
 
 - **Session** has tabs: **Overview**, **Agents**, and **Tasks** and
   **Schedules** where the session supports them. Overview shows the shown
@@ -618,7 +626,14 @@ the running subagents and tasks.
   the whole session, the latest turn and the last model call. Schedule runs
   are listed under Schedules.
 - **Code** has **Changes** and **Files**.
-- **Terminal** and **Browser** are the same panels as before.
+- **Terminal** is the same panel as before.
+- **Browser** adds **Open in Chrome**, optional **Use Chrome's sign-in** for the
+  open site, and a connect control for the agent's own Chrome (remote debugging
+  in Chrome 144+). Local projects share browser storage by default; **Settings →
+  Browser panel → Sign-ins** restores per-project storage. An SSH project always
+  keeps its own.
+- **GitHub** shows compact pull request and issue lists; **Expand** opens the
+  full board over the window.
 
 The panel remembers the open group and each group's tab. The title bar no
 longer has the session info, activity, terminal and browser toggles; the menu
@@ -670,7 +685,7 @@ when the window gets focus.
 
 ### Explore Metaproject
 
-Open **Metaproject** in a project window or press **⌘6**. Search wiki text and
+Open **Metaproject** in a project window or press **⌘4**. Search wiki text and
 indexed names or paths, read a page in **Wiki**, and use **Graph** to trace
 its connections. The [Desktop Metaproject guide](guides/desktop-metaproject.md)
 walks through setup, optional symbol indexing, graph filters, keyboard
@@ -721,7 +736,7 @@ no tab and shows an error instead.
 |---|---|
 | ⌘K | Command palette: commands, sessions, views |
 | ⌘1 / ⌘2 / ⌘3 | Sessions / Flows / Reviews in the current project |
-| ⌘4 / ⌘5 / ⌘6 | Pull requests / Issues / Metaproject in the current project |
+| ⌘4 | Metaproject in the current project |
 | ⌘, | Settings |
 | ⌘N | New session |
 | ⌘O | Open folder |
