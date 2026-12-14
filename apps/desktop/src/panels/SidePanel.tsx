@@ -1,3 +1,4 @@
+import { panelSessionScope } from "./panelSessionScope";
 import { IconButton, Button } from "../components/Button";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { onAgentTerminal, onBrowserEvent } from "../platform/panels";
@@ -43,14 +44,16 @@ const SESSION_SUB_LABEL: Record<SideSub["session"], string> = {
 };
 
 /** The agent used a panel tool: show that group, even when the panel is closed. */
-function useAgentReveal(): void {
+function useAgentReveal(sessionId: string | null): void {
+  const shownSession = useRef(sessionId);
+  shownSession.current = sessionId;
   useEffect(() => {
     let live = true;
     const offs: Array<() => void> = [];
     const keep = (u: () => void) => (live ? offs.push(u) : u());
-    void onAgentTerminal(() => openSideGroup("terminal")).then(keep);
+    void onAgentTerminal((tab) => { if (live && (tab.sessionId ?? null) === shownSession.current) openSideGroup("terminal"); }).then(keep);
     void onBrowserEvent((e) => {
-      if (e.kind === "show") openSideGroup("browser");
+      if (live && e.kind === "show" && (e.sessionId ?? null) === shownSession.current) openSideGroup("browser");
     }).then(keep);
     return () => {
       live = false;
@@ -86,7 +89,8 @@ export function SidePanel({
   // The same resolved sub-tabs the session view portals into: a Session sub-tab the shown session lacks shows as
   // Overview without touching the remembered one.
   const view = useShownSide();
-  useAgentReveal();
+  const browserScope = panelSessionScope(sessionMeta.sessionId);
+  useAgentReveal(browserScope);
   const group = view.group;
   const panelId = useId();
   const panel = useRef<HTMLElement>(null);
@@ -168,12 +172,12 @@ export function SidePanel({
         <Suspense fallback={<Spinner size={14} />}>
           {(shown.has("terminal") || pane === "terminal") && (
             <div className="side-pane" hidden={pane !== "terminal"}>
-              <TerminalPanel cwd={cwd} />
+              <TerminalPanel cwd={cwd} sessionId={browserScope} visible={visible && pane === "terminal"} />
             </div>
           )}
           {(shown.has("browser") || pane === "browser") && (
             <div className="side-pane" hidden={pane !== "browser"}>
-              <BrowserPanel cwd={cwd} remoteHost={remoteHost} visible={visible && pane === "browser"} />
+              <BrowserPanel cwd={cwd} sessionId={sessionMeta.sessionId} remoteHost={remoteHost} visible={visible && pane === "browser"} />
             </div>
           )}
           {(shown.has("files") || pane === "files") && (

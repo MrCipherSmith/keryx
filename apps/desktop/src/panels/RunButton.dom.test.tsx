@@ -32,8 +32,8 @@ mock.module("../platform/panels", () => ({
     calls.push(["openrun", cwd, argv, title]);
     return tab(nextId++, title);
   },
-  ptyOpenCommand: async (cwd: string, command: string, title: string, cols: number, rows: number) => {
-    calls.push(["opencommand", cwd, command, title, cols, rows]);
+  ptyOpenCommand: async (cwd: string, command: string, title: string, cols: number, rows: number, sessionId: string | null) => {
+    calls.push(["opencommand", cwd, command, title, cols, rows, sessionId]);
     if (failOpenCommand !== null) throw new Error(failOpenCommand);
     const t = tab(nextId++, title);
     tabs = [...tabs, t];
@@ -230,7 +230,7 @@ async function mountSession() {
       createElement(
         ToastProvider,
         null,
-        createElement(TerminalPanel, { cwd: "/proj" }),
+        createElement(TerminalPanel, { cwd: "/proj", sessionId: "s1" }),
         createElement(transcript.Transcript, {
           items: [{ kind: "agent", id: 1, text: MESSAGE }, TOOL],
           busy: false, replaying: false, empty: null, sessionId: "s1",
@@ -249,7 +249,7 @@ test("AC1: Run on a message block and on an execute tool card each open a new ta
 
   await act(async () => host.querySelector<HTMLButtonElement>("button.code-run")!.click());
   await flush();
-  expect(calls).toContainEqual(["opencommand", "/proj", "bun run desktop:build", "bun run desktop:build", 80, 24]);
+  expect(calls).toContainEqual(["opencommand", "/proj", "bun run desktop:build", "bun run desktop:build", 80, 24, "s1"]);
   expect(t.requested).toEqual([{ command: "bun run desktop:build", origin: { sessionId: "s1" } }]);
   expect(t.opened).toEqual([["run-1", 2]]);
   expect(host.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toContain("bun run desktop:build");
@@ -260,7 +260,7 @@ test("AC1: Run on a message block and on an execute tool card each open a new ta
   await act(async () => host.querySelector<HTMLButtonElement>(".tool-row")!.click());
   await act(async () => host.querySelector<HTMLButtonElement>("button.tool-run")!.click());
   await flush();
-  expect(calls).toContainEqual(["opencommand", "/proj", "git status", "git status", 80, 24]);
+  expect(calls).toContainEqual(["opencommand", "/proj", "git status", "git status", 80, 24, "s1"]);
   expect(t.requested[1]).toEqual({ command: "git status", origin: { sessionId: "s1" } });
   expect(t.opened).toEqual([["run-1", 2], ["run-2", 3]]);
 
@@ -302,7 +302,7 @@ test("a Run outside a session (no origin) still opens its own tab, and nothing i
   await flush();
   await act(async () => host.querySelector<HTMLButtonElement>("button.code-run")!.click());
   await flush();
-  expect(calls).toContainEqual(["opencommand", "/proj", "bun run desktop:build", "bun run desktop:build", 80, 24]);
+  expect(calls).toContainEqual(["opencommand", "/proj", "bun run desktop:build", "bun run desktop:build", 80, 24, null]);
   expect(t.requested).toEqual([]);
   expect(t.opened).toEqual([]);
 });
@@ -310,10 +310,10 @@ test("a Run outside a session (no origin) still opens its own tab, and nothing i
 test("a Run that opens the panel opens only the run tab, not an extra shell tab", async () => {
   const t = tracker();
   bus.runInTerminal("bun test", { sessionId: "s1" });
-  await act(async () => root.render(createElement(ToastProvider, null, createElement(TerminalPanel, { cwd: "/proj" }))));
+  await act(async () => root.render(createElement(ToastProvider, null, createElement(TerminalPanel, { cwd: "/proj", sessionId: "s1" }))));
   await flush();
   expect(calls.filter((c) => c[0] === "open")).toEqual([]);
-  expect(calls).toContainEqual(["opencommand", "/proj", "bun test", "bun test", 80, 24]);
+  expect(calls).toContainEqual(["opencommand", "/proj", "bun test", "bun test", 80, 24, "s1"]);
   expect(host.querySelectorAll("[data-term]")).toHaveLength(1);
   expect(t.opened).toHaveLength(1);
 });

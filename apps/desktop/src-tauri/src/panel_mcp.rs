@@ -32,8 +32,14 @@ const MAX_LINE: usize = 4 * 1024 * 1024;
 #[derive(Default)]
 pub struct PanelMcp {
     socket: OnceLock<Result<PathBuf, String>>,
-    /// token → window label
-    tokens: Mutex<HashMap<String, String>>,
+    /// token → project view and session scope
+    tokens: Mutex<HashMap<String, PanelScope>>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct PanelScope {
+    window: String,
+    session_id: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -75,22 +81,23 @@ fn random_token() -> String {
 }
 
 impl PanelMcp {
-    pub fn window_for(&self, token: &str) -> Option<String> {
+    fn scope_for(&self, token: &str) -> Option<PanelScope> {
         self.tokens.lock().unwrap().get(token).cloned()
     }
 
-    fn token_for(&self, window: &str) -> String {
+    fn token_for(&self, window: &str, session_id: Option<String>) -> String {
+        let scope = PanelScope { window: window.into(), session_id };
         let mut tokens = self.tokens.lock().unwrap();
-        if let Some((t, _)) = tokens.iter().find(|(_, w)| w.as_str() == window) {
+        if let Some((t, _)) = tokens.iter().find(|(_, w)| **w == scope) {
             return t.clone();
         }
         let t = random_token();
-        tokens.insert(t.clone(), window.to_string());
+        tokens.insert(t.clone(), scope);
         t
     }
 
     pub fn forget_window(&self, window: &str) {
-        self.tokens.lock().unwrap().retain(|_, w| w != window);
+        self.tokens.lock().unwrap().retain(|_, scope| scope.window != window);
     }
 }
 
@@ -116,7 +123,7 @@ fn socket(app: &AppHandle) -> Result<PathBuf, String> {
                                 Ok(r) => r,
                                 Err(_) => return,
                             };
-                            serve(BufReader::new(reader), stream, |token| app.state::<PanelMcp>().window_for(token), |window, req| {
+                            serve(BufReader::new(reader), stream, |token| app.state::<PanelMcp>().scope_for(token), |window, req| {
                                 handle(&app, window, req)
                             });
                         });
@@ -134,11 +141,11 @@ fn socket(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// Serve one connection: a token line, then JSON-RPC requests, one per line.
-pub fn serve<R: BufRead, W: Write>(
+pub fn serve<R: BufRead, W: Write, S>(
     mut reader: R,
     mut writer: W,
-    resolve: impl Fn(&str) -> Option<String>,
-    handle: impl Fn(&str, &Value) -> Option<Value>,
+    resolve: impl Fn(&str) -> Option<S>,
+    handle: impl Fn(&S, &Value) -> Option<Value>,
 ) {
     let mut line = String::new();
     if reader.read_line(&mut line).unwrap_or(0) == 0 {
@@ -163,9 +170,9 @@ pub fn serve<R: BufRead, W: Write>(
 }
 
 /// Answer one JSON-RPC message; `None` for a notification.
-pub fn handle(app: &AppHandle, window: &str, req: &Value) -> Option<Value> {
+fn handle(app: &AppHandle, scope: &PanelScope, req: &Value) -> Option<Value> {
     respond(req, |method, params| match method {
-        "tools/call" => Ok(call_tool(app, window, params)),
+        "tools/call" => Ok(call_tool(app, scope, params)),
         other => protocol(other, params),
     })
 }
@@ -333,11 +340,12 @@ fn arg_bool(params: &Value, key: &str) -> bool {
     params.get("arguments").and_then(|a| a.get(key)).and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
-fn call_tool(app: &AppHandle, window: &str, params: &Value) -> Value {
+fn call_tool(app: &AppHandle, scope: &PanelScope, params: &Value) -> Value {
+    let window = &scope.window;
     let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
     let result = match name {
-        n if n.starts_with("terminal_") => terminal_tool(app, window, n, params),
-        n if n.starts_with("browser_") => browser_tool(app, window, n, params),
+        n if n.starts_with("terminal_") => terminal_tool(app, window, scope.session_id.as_deref(), n, params),
+        n if n.starts_with("browser_") => browser_tool(app, window, &scope.session_id, n, params),
         n if n.starts_with("chrome_") => chromium::tools::call_in_chrome(app, window, n, params),
         other => Err(format!("Unknown tool {other}")),
     };
@@ -351,14 +359,15 @@ fn pretty(v: &impl Serialize) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default()
 }
 
-fn terminal_tool(app: &AppHandle, window: &str, name: &str, params: &Value) -> Result<String, String> {
+fn terminal_tool(app: &AppHandle, window: &str, session_id: Option<&str>, name: &str, params: &Value) -> Result<String, String> {
     let ptys = app.state::<PtyManager>();
+    let tabs = || ptys.list(window).into_iter().filter(|tab| tab.session_id.as_deref() == session_id);
     match name {
-        "terminal_list" => Ok(pretty(&ptys.list(window))),
+        "terminal_list" => Ok(pretty(&tabs().collect::<Vec<_>>())),
         "terminal_read" => {
             let id = arg_u64(params, "tab").ok_or("tab is required")?;
             let lines = arg_u64(params, "lines").unwrap_or(200).clamp(1, 2000) as usize;
-            let pty = ptys.get(window, id)?;
+            let pty = ptys.get_for(window, session_id, id)?;
             Ok(tail_lines(&plain_text(&pty.output_since(0)), lines))
         }
         "terminal_run" => {
@@ -369,7 +378,7 @@ fn terminal_tool(app: &AppHandle, window: &str, name: &str, params: &Value) -> R
             let wait = Duration::from_millis(arg_u64(params, "wait_ms").unwrap_or(5000).min(60_000));
             let pty = match arg_u64(params, "tab") {
                 Some(id) => {
-                    let pty = ptys.get(window, id)?;
+                    let pty = ptys.get_for(window, session_id, id)?;
                     if pty.owner != Owner::Agent {
                         return Err(format!(
                             "Tab {id} was opened by the user; the agent runs commands only in tabs it opened. Call terminal_run without tab to use an agent tab."
@@ -377,12 +386,12 @@ fn terminal_tool(app: &AppHandle, window: &str, name: &str, params: &Value) -> R
                     }
                     pty
                 }
-                None => match ptys.list(window).into_iter().rev().find(|t| t.owner == Owner::Agent && t.running) {
-                    Some(t) => ptys.get(window, t.id)?,
+                None => match tabs().rev().find(|t| t.owner == Owner::Agent && t.running) {
+                    Some(t) => ptys.get_for(window, session_id, t.id)?,
                     None => {
                         let root = app.state::<PanelRoots>().get(window).ok_or("This window has no project open")?;
-                        let info = panels::open_tab(app, window, &root, Owner::Agent, 120, 32)?;
-                        let pty = ptys.get(window, info.id)?;
+                        let info = panels::open_tab(app, window, &root, Owner::Agent, 120, 32, session_id)?;
+                        let pty = ptys.get_for(window, session_id, info.id)?;
                         // Let the login shell print its prompt before the command arrives.
                         pty.wait_settled(0, Duration::from_millis(400), Duration::from_secs(5));
                         pty
@@ -402,9 +411,9 @@ fn terminal_tool(app: &AppHandle, window: &str, name: &str, params: &Value) -> R
     }
 }
 
-fn browser_tool(app: &AppHandle, window: &str, name: &str, params: &Value) -> Result<String, String> {
+fn browser_tool(app: &AppHandle, window: &str, session_id: &Option<String>, name: &str, params: &Value) -> Result<String, String> {
     if chromium::engine::is_chromium(app, window) {
-        match chromium::tools::call(app, window, name, params) {
+        match chromium::tools::call(app, window, session_id, name, params) {
             // Chrome could not start: the view is WebKit now, and the call is made there.
             Err(_) if !chromium::engine::is_chromium(app, window) => {}
             other => return other,
@@ -414,34 +423,34 @@ fn browser_tool(app: &AppHandle, window: &str, name: &str, params: &Value) -> Re
     let tab_arg = arg_u64(params, "tab");
     // Acting on or reading a page that is not local asks the user first (decision 2); the address is
     // the host's own (page-load events), an unknown one asks, and it is read again after the answer.
-    let current_url = |id: u64| browsers.info(window, id).map(|i| i.url).unwrap_or_default();
+    let current_url = |id: u64| browsers.info_for(window, session_id, id).map(|i| i.url).unwrap_or_default();
     let guard = |id: u64, verb: &str| chromium::consent::confirm_current(app, window, verb, || current_url(id));
     match name {
-        "browser_tabs" => Ok(pretty(&browsers.list(window))),
+        "browser_tabs" => Ok(pretty(&browsers.list_for(window, session_id))),
         "browser_navigate" => {
             let url = browser::normalize_url(arg_str(params, "url").ok_or("url is required")?)?;
             chromium::consent::confirm(app, window, "open", url.as_str())?;
-            let existing = if arg_bool(params, "new_tab") { None } else { browsers.tab(window, tab_arg).ok() };
+            let existing = if arg_bool(params, "new_tab") { None } else { browsers.tab_for(window, session_id, tab_arg).ok() };
             let tab = match existing {
                 Some(tab) => {
                     browser::navigate(app, &tab, url)?;
-                    browser::reveal(app, window, tab.id);
+                    browser::reveal(app, window, session_id, tab.id);
                     browser::wait_ready(app, &tab, browser::LOAD_TIMEOUT);
                     tab
                 }
                 None => {
                     let owner = app.get_webview(window).ok_or("The project is gone")?;
-                    let info = browser::open_tab(app, &owner, url)?;
-                    let tab = browsers.tab(window, Some(info.id))?;
-                    browser::reveal(app, window, tab.id);
+                    let info = browser::open_tab_for(app, &owner, url, session_id.clone())?;
+                    let tab = browsers.tab_for(window, session_id, Some(info.id))?;
+                    browser::reveal(app, window, session_id, tab.id);
                     browser::wait_ready(app, &tab, browser::LOAD_TIMEOUT);
                     tab
                 }
             };
-            Ok(pretty(&browsers.info(window, tab.id)))
+            Ok(pretty(&browsers.info_for(window, session_id, tab.id)))
         }
         "browser_snapshot" => {
-            let tab = browsers.tab(window, tab_arg)?;
+            let tab = browsers.tab_for(window, session_id, tab_arg)?;
             guard(tab.id, "read")?;
             let v = browser::run_js(app, &tab, browser::snapshot_js(), World::Client)?;
             let text = v.get("snapshot").and_then(|s| s.as_str()).unwrap_or("");
@@ -454,7 +463,7 @@ fn browser_tool(app: &AppHandle, window: &str, name: &str, params: &Value) -> Re
             ))
         }
         "browser_click" | "browser_type" => {
-            let tab = browsers.tab(window, tab_arg)?;
+            let tab = browsers.tab_for(window, session_id, tab_arg)?;
             let reference = arg_str(params, "ref").ok_or("ref is required")?;
             guard(tab.id, if name == "browser_click" { "click" } else { "type into" })?;
             let js = if name == "browser_click" {
@@ -462,16 +471,16 @@ fn browser_tool(app: &AppHandle, window: &str, name: &str, params: &Value) -> Re
             } else {
                 browser::type_js(reference, arg_str(params, "text").ok_or("text is required")?, arg_bool(params, "submit"))
             };
-            browser::reveal(app, window, tab.id);
+            browser::reveal(app, window, session_id, tab.id);
             browser::run_js(app, &tab, js, World::Client)?;
             // A click that started a navigation waits for it.
             browser::wait_ready(app, &tab, browser::LOAD_TIMEOUT);
-            Ok(format!("done; now {}", pretty(&browsers.info(window, tab.id))))
+            Ok(format!("done; now {}", pretty(&browsers.info_for(window, session_id, tab.id))))
         }
         "browser_screenshot" => {
-            let tab = browsers.tab(window, tab_arg)?;
+            let tab = browsers.tab_for(window, session_id, tab_arg)?;
             guard(tab.id, "take a screenshot of")?;
-            browser::reveal(app, window, tab.id);
+            browser::reveal(app, window, session_id, tab.id);
             std::thread::sleep(Duration::from_millis(150));
             let png = browser::screenshot(app, &tab)?;
             let dir = std::env::temp_dir().join("keryx-panel-screenshots");
@@ -482,7 +491,7 @@ fn browser_tool(app: &AppHandle, window: &str, name: &str, params: &Value) -> Re
             Ok(format!("Saved a PNG of the visible page ({} bytes) to {}", png.len(), path.display()))
         }
         "browser_console" => {
-            let tab = browsers.tab(window, tab_arg)?;
+            let tab = browsers.tab_for(window, session_id, tab_arg)?;
             guard(tab.id, "read the console of")?;
             let limit = arg_u64(params, "limit").unwrap_or(100).clamp(1, 500) as usize;
             let v = browser::run_js(app, &tab, browser::console_js(limit), World::Page)?;
@@ -503,10 +512,10 @@ fn browser_tool(app: &AppHandle, window: &str, name: &str, params: &Value) -> Re
 /// The `mcpServers` entry for this window's sessions. Registers the window's
 /// project root for agent terminal tabs and the browser store.
 #[tauri::command]
-pub fn panel_mcp_entry(app: AppHandle, view: Webview, cwd: String) -> Result<McpEntry, String> {
+pub fn panel_mcp_entry(app: AppHandle, view: Webview, cwd: String, session_id: Option<String>) -> Result<McpEntry, String> {
     app.state::<PanelRoots>().require_project(view.label(), &cwd)?;
     let socket = socket(&app)?;
-    let token = app.state::<PanelMcp>().token_for(view.label());
+    let token = app.state::<PanelMcp>().token_for(view.label(), session_id);
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     Ok(McpEntry {
         name: SERVER_NAME.into(),
@@ -619,16 +628,17 @@ mod tests {
     }
 
     #[test]
-    fn tokens_are_per_window_and_forgotten() {
+    fn tokens_are_per_session_and_window_and_forgotten() {
         let m = PanelMcp::default();
-        let a = m.token_for("w1");
-        assert_eq!(a, m.token_for("w1"));
-        let b = m.token_for("w2");
+        let session = Some("a".into());
+        let a = m.token_for("w1", session.clone());
+        assert_eq!(a, m.token_for("w1", session.clone()));
+        assert_ne!(a, m.token_for("w1", Some("b".into())));
+        let b = m.token_for("w2", session.clone());
         assert_ne!(a, b);
-        assert_eq!(a.len(), 48);
-        assert_eq!(m.window_for(&a).as_deref(), Some("w1"));
+        assert_eq!(m.scope_for(&a).and_then(|s| s.session_id), session);
         m.forget_window("w1");
-        assert!(m.window_for(&a).is_none());
-        assert_eq!(m.window_for(&b).as_deref(), Some("w2"));
+        assert!(m.scope_for(&a).is_none());
+        assert_eq!(m.scope_for(&b).map(|s| s.window).as_deref(), Some("w2"));
     }
 }

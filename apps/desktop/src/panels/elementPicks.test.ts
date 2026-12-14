@@ -20,6 +20,19 @@ const el = (over: Partial<PickedElement> = {}): PickedElement => ({
   ...over,
 });
 
+test("picks from two sessions in one project stay separate", () => {
+  const a = addPick("/same", el(), "session-a");
+  const b = addPick("/same", el({ name: "Other" }), "session-b");
+  try {
+    expect(picksOf("/same", "session-a")).toEqual([a]);
+    clearPicks("/same", [a], "session-a");
+    expect(picksOf("/same", "session-a")).toEqual([]);
+    expect(picksOf("/same", "session-b")).toEqual([b]);
+  } finally {
+    clearPicks("/same", undefined, "session-a");
+    clearPicks("/same", undefined, "session-b");
+  }
+});
 test("picks are kept per project, capped, removable, and cleared only for what was sent", () => {
   let changes = 0;
   const off = onPicksChange(() => changes++);

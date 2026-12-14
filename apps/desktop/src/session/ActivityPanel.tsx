@@ -300,6 +300,7 @@ function TasksTab({ sessionId, tasks, api, onRefresh, pollMs }: { sessionId: str
           <Button size="sm" data-open-task-terminal={current.id}
             onClick={() =>
               openStreamTab({
+                sessionId,
                 key: `task:${sessionId}:${current.id}`,
                 title: current.command.length > 28 ? `${current.command.slice(0, 27)}…` : current.command,
                 detail: current.command,

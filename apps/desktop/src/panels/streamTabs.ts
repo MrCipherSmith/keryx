@@ -7,6 +7,7 @@ import { openSideGroup } from "./sideGroups";
 export type StreamSource = (write: (text: string) => void, end: (note: string) => void) => () => void;
 
 export interface StreamTab {
+  sessionId?: string | null;
   /** Stable per source (e.g. `task:<session>:<id>`): opening it again shows the existing tab. */
   key: string;
   title: string;

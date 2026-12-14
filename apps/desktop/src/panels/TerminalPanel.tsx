@@ -1,3 +1,4 @@
+import { panelSessionScope } from "./panelSessionScope";
 import { Button, IconButton } from "../components/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
@@ -11,38 +12,44 @@ import { onStreamTab, type StreamTab } from "./streamTabs";
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Terminal tabs of the side panel. The PTYs belong to the window and outlive this view. */
-export function TerminalPanel({ cwd }: { cwd: string }) {
+export function TerminalPanel({ cwd, sessionId = null, visible = true }: { cwd: string; sessionId?: string | null; visible?: boolean }) {
   const toast = useToast();
   const [tabs, setTabs] = useState<PtyTab[]>([]);
-  const [active, setActive] = useState<number | null>(null);
+  const [selected, setSelected] = useState<ReadonlyMap<string | null, number | string>>(() => new Map());
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   // Read-only tabs fed by the app (a background task's output); one of them is shown when `activeStream` is set.
   const [streams, setStreams] = useState<Array<StreamTab & { ended: boolean }>>([]);
-  const [activeStream, setActiveStream] = useState<string | null>(null);
-  const state = useRef({ tabs, active });
-  state.current = { tabs, active };
-  const opening = useRef<Promise<PtyTab> | null>(null);
-  /** A Run reached this panel: its own tab is the panel's first, no extra shell tab. */
-  const runRequested = useRef(false);
+  const shownTabs = tabs.filter((t) => t.sessionId == null || t.sessionId === sessionId);
+  const shownStreams = streams.filter((t) => t.sessionId == null || panelSessionScope(t.sessionId) === sessionId);
+  const selection = selected.get(sessionId);
+  const activeStream = shownStreams.find((t) => t.key === selection)?.key ?? null;
+  const active = shownTabs.find((t) => t.id === selection)?.id ?? shownTabs.at(-1)?.id ?? null;
+  const currentScope = useRef(sessionId);
+  currentScope.current = sessionId;
+  const opening = useRef(new Map<string | null, Promise<PtyTab>>());
+  const runRequested = useRef(new Set<string | null>());
+  const openedShell = useRef(new Set<string | null>());
+  const focus = useCallback((scope: string | null, id: number | string) => {
+    setSelected((old) => new Map(old).set(scope, id));
+  }, []);
+  const receive = useCallback((tab: PtyTab) => {
+    setTabs((list) => list.some((t) => t.id === tab.id) ? list : [...list, tab]);
+    focus(tab.sessionId ?? currentScope.current, tab.id);
+  }, [focus]);
 
-  /** A new shell tab; `show` false keeps a shown stream tab in front (the panel's own first tab). */
-  const open = useCallback((show = true): Promise<PtyTab> => {
-    if (opening.current) return opening.current;
-    const p = ptyOpen(cwd, 80, 24)
-      .then((tab) => {
-        setTabs((t) => [...t.filter((x) => x.id !== tab.id), tab]);
-        setActive(tab.id);
-        if (show) setActiveStream(null);
-        setError(null);
-        return tab;
-      })
-      .finally(() => {
-        opening.current = null;
-      });
-    opening.current = p;
-    return p;
-  }, [cwd]);
+  /** A shell belongs to the session selected when it was requested. */
+  const open = useCallback((scope: string | null): Promise<PtyTab> => {
+    const pending = opening.current.get(scope);
+    if (pending) return pending;
+    const request = ptyOpen(cwd, 80, 24, scope).then((tab) => {
+      receive({ ...tab, sessionId: scope });
+      if (currentScope.current === scope) setError(null);
+      return tab;
+    }).finally(() => opening.current.delete(scope));
+    opening.current.set(scope, request);
+    return request;
+  }, [cwd, receive]);
 
   // Tabs that already run (the panel was closed and reopened), or a first one.
   useEffect(() => {
@@ -54,8 +61,7 @@ export function TerminalPanel({ cwd }: { cwd: string }) {
         if (list.length > 0) {
           // A run tab opened meanwhile stays (the list may have been taken before it existed).
           setTabs((t) => [...list, ...t.filter((x) => !list.some((y) => y.id === x.id))]);
-          setActive((a) => a ?? list[list.length - 1]!.id);
-        } else if (!runRequested.current) void open(false).catch((e) => live && setError(errText(e)));
+        }
       })
       .catch((e) => {
         if (!live) return;
@@ -65,21 +71,29 @@ export function TerminalPanel({ cwd }: { cwd: string }) {
     return () => {
       live = false;
     };
-  }, [open]);
+  }, [cwd]);
+
+  useEffect(() => {
+    setError(null);
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!visible || !loaded || shownTabs.length || shownStreams.length || runRequested.current.has(sessionId) || openedShell.current.has(sessionId)) return;
+    openedShell.current.add(sessionId);
+    void open(sessionId).catch((e) => { if (currentScope.current === sessionId) setError(errText(e)); });
+  }, [loaded, open, sessionId, shownStreams.length, shownTabs.length, visible]);
 
   useEffect(() => {
     let off: (() => void) | null = null;
     let live = true;
     void onAgentTerminal((tab) => {
-      setTabs((t) => (t.some((x) => x.id === tab.id) ? t : [...t, tab]));
-      setActive(tab.id);
-      setActiveStream(null);
+      if (live) receive(tab);
     }).then((u) => (live ? (off = u) : u()));
     return () => {
       live = false;
       off?.();
     };
-  }, []);
+  }, [receive]);
 
   // Run buttons (flow 523): a tab of its own whose process is the login shell running exactly the
   // command, in the project root; no other tab gets any input. Its end reaches the run tracker through
@@ -87,13 +101,12 @@ export function TerminalPanel({ cwd }: { cwd: string }) {
   useEffect(
     () =>
       onRunRequest((request) => {
-        runRequested.current = true;
-        void ptyOpenCommand(cwd, request.command, runTabTitle(request.command), 80, 24).then(
+        const scope = panelSessionScope(request.sessionId ?? null);
+        runRequested.current.add(scope ?? currentScope.current);
+        void ptyOpenCommand(cwd, request.command, runTabTitle(request.command), 80, 24, scope).then(
           (t) => {
-            setTabs((list) => (list.some((x) => x.id === t.id) ? list : [...list, t]));
-            setActive(t.id);
-            setActiveStream(null);
-            setError(null);
+            receive({ ...t, sessionId: scope });
+            if (currentScope.current === scope || scope === null) setError(null);
             runOpened(request, t);
           },
           (e: unknown) => {
@@ -102,30 +115,18 @@ export function TerminalPanel({ cwd }: { cwd: string }) {
           },
         );
       }),
-    [cwd, toast],
+    [cwd, receive, toast],
   );
 
   // `/delegate`: a tab opened by the app; shown and focused.
-  useEffect(
-    () =>
-      onShowTab((tab) => {
-        setTabs((t) => (t.some((x) => x.id === tab.id) ? t : [...t, tab]));
-        setActive(tab.id);
-        setActiveStream(null);
-      }),
-    [],
-  );
+  useEffect(() => onShowTab(receive), [receive]);
 
   const closeRef = useRef<(id: number) => void>(() => {});
-  const close = (id: number) => {
+  function close(id: number) {
     notifyTabClosed(id);
     void ptyClose(id).catch(() => {});
-    setTabs((t) => {
-      const rest = t.filter((x) => x.id !== id);
-      if (state.current.active === id) setActive(rest.length ? rest[rest.length - 1]!.id : null);
-      return rest;
-    });
-  };
+    setTabs((t) => t.filter((x) => x.id !== id));
+  }
 
   closeRef.current = close;
   // A model-started `/delegate` run that returned its answer: its tab closes like the user's close button.
@@ -137,27 +138,18 @@ export function TerminalPanel({ cwd }: { cwd: string }) {
     () =>
       onStreamTab((tab) => {
         setStreams((s) => (s.some((x) => x.key === tab.key) ? s : [...s, { ...tab, ended: false }]));
-        setActiveStream(tab.key);
+        focus(tab.sessionId == null ? currentScope.current : panelSessionScope(tab.sessionId), tab.key);
       }),
-    [],
+    [focus],
   );
-  const showPty = (id: number) => {
-    setActiveStream(null);
-    setActive(id);
-  };
-  const closeStream = (key: string) =>
-    setStreams((s) => {
-      const rest = s.filter((x) => x.key !== key);
-      if (activeStream === key) setActiveStream(rest.length ? rest[rest.length - 1]!.key : null);
-      return rest;
-    });
+  const closeStream = (key: string) => setStreams((s) => s.filter((x) => x.key !== key));
 
   return (
     <div className="term-panel">
       <div className="panel-tabs" role="tablist" aria-label="Terminal tabs">
-        {streams.map((s) => (
+        {shownStreams.map((s) => (
           <div key={s.key} className={`panel-tab${s.key === activeStream ? " is-active" : ""}${s.ended ? " is-exited" : ""}`}>
-            <button role="tab" aria-selected={s.key === activeStream} className="panel-tab-btn" onClick={() => setActiveStream(s.key)} title={s.detail ?? s.title}>
+            <button role="tab" aria-selected={s.key === activeStream} className="panel-tab-btn" onClick={() => focus(sessionId, s.key)} title={s.detail ?? s.title}>
               <Icon name="list" size={12} />
               <span className="truncate">{s.title}</span>
             </button>
@@ -166,9 +158,9 @@ export function TerminalPanel({ cwd }: { cwd: string }) {
             </IconButton>
           </div>
         ))}
-        {tabs.map((t) => (
+        {shownTabs.map((t) => (
           <div key={t.id} className={`panel-tab${t.id === active && activeStream === null ? " is-active" : ""}${t.running ? "" : " is-exited"}`}>
-            <button role="tab" aria-selected={t.id === active && activeStream === null} className="panel-tab-btn" onClick={() => showPty(t.id)} title={t.cwd}>
+            <button role="tab" aria-selected={t.id === active && activeStream === null} className="panel-tab-btn" onClick={() => focus(sessionId, t.id)} title={t.cwd}>
               <Icon name={t.owner === "agent" ? "sparkle" : "terminal"} size={12} />
               <span className="truncate">{t.title}</span>
             </button>
@@ -177,19 +169,19 @@ export function TerminalPanel({ cwd }: { cwd: string }) {
             </IconButton>
           </div>
         ))}
-        <IconButton size="sm" onClick={() => void open().catch((e) => setError(errText(e)))} label="New terminal" title="New terminal">
+        <IconButton size="sm" onClick={() => void open(sessionId).catch((e) => setError(errText(e)))} label="New terminal" title="New terminal">
           <Icon name="plus" size={13} />
         </IconButton>
       </div>
       <div className="term-body">
         {tabs.map((t) => (
-          <TermView key={t.id} id={t.id} active={t.id === active && activeStream === null} onExit={(code) => markExited(t.id, code)} onError={setError} />
+          <TermView key={t.id} id={t.id} active={visible && t.id === active && activeStream === null} onExit={(code) => markExited(t.id, code)} onError={setError} />
         ))}
         {streams.map((s) => (
           <StreamView
             key={s.key}
             source={s.source}
-            active={s.key === activeStream}
+            active={visible && s.key === activeStream}
             onEnd={() => setStreams((all) => all.map((x) => (x.key === s.key ? { ...x, ended: true } : x)))}
           />
         ))}
@@ -198,9 +190,9 @@ export function TerminalPanel({ cwd }: { cwd: string }) {
             <Icon name="alert" size={16} />
             <span>{error}</span>
           </div>
-        ) : loaded && tabs.length === 0 && streams.length === 0 ? (
+        ) : loaded && shownTabs.length === 0 && shownStreams.length === 0 ? (
           <div className="panel-empty">
-            <Button size="sm" onClick={() => void open().catch((e) => setError(errText(e)))}>
+            <Button size="sm" onClick={() => void open(sessionId).catch((e) => setError(errText(e)))}>
               <Icon name="plus" size={13} /> New terminal
             </Button>
           </div>

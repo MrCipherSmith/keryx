@@ -1,3 +1,4 @@
+import { bindPanelSessionScope, panelSessionScope } from "../panels/panelSessionScope";
 import { parseDeskReviewOptions, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import type { ManagedReviewTarget } from "../../../../src/review/review-state-id";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -249,7 +250,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   const delegates = useMemo(
     () =>
       createDelegateTerminals({
-        openRun: (launch) => ptyOpenRun(launch.cwd, launch.argv, launch.title, 80, 24),
+        openRun: (launch, sessionId) => ptyOpenRun(launch.cwd, launch.argv, launch.title, 80, 24, panelSessionScope(sessionId)),
         showTab: showTerminalTab,
         closeTab: closeTerminalTab,
         onChange: notifyDelegateChange,
@@ -715,7 +716,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       dispatch({ t: "loadStart", sessionId });
       try {
         const [r, archive] = await Promise.all([
-          client.request<LoadSessionResult>("session/load", { sessionId, cwd, mcpServers: remote ? [] : await panelMcpServers(cwd) }),
+          client.request<LoadSessionResult>("session/load", { sessionId, cwd, mcpServers: remote ? [] : await panelMcpServers(cwd, panelSessionScope(sessionId) ?? sessionId) }),
           readSubagentHistory(identity, sessionId),
         ]);
         if (l.gen !== gen) return false;
@@ -754,9 +755,11 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const intent = l.reg.beginCreate();
       dispatch({ t: "creating", delta: 1 });
       try {
-        const r = await client.request<NewSessionResult>("session/new", { cwd, mcpServers: remote ? [] : await panelMcpServers(cwd) });
+        const scope = !remote && isTauri() ? `new:${crypto.randomUUID()}` : null;
+        const r = await client.request<NewSessionResult>("session/new", { cwd, mcpServers: scope ? await panelMcpServers(cwd, scope) : [] });
         if (l.gen !== gen) return null;
         if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id");
+        if (scope) bindPanelSessionScope(r.sessionId, scope);
         const show = l.reg.created(r.sessionId, intent);
         dispatch({ t: "created", sessionId: r.sessionId, modes: r.modes, configOptions: r.configOptions, show });
         // Updates keryx may have sent for it before the reply was read.
@@ -1368,7 +1371,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     const answer = await rpc<unknown>(CHILD_RESUME_COMMAND, { sessionId, runId });
     const launch = readResumeCommand(answer);
     if (!launch) throw new Error(resumeRefusal(answer) ?? "keryx did not give a command to resume this child.");
-    showTerminalTab(await ptyOpenRun(launch.cwd, launch.argv, title, 80, 24));
+    showTerminalTab(await ptyOpenRun(launch.cwd, launch.argv, title, 80, 24, panelSessionScope(sessionId)));
   }, [remote, rpc]);
   const onLoginChallenge = useCallback((f: (c: LoginChallenge) => void) => {
     challengeListeners.current.add(f);

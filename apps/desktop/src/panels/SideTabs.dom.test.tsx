@@ -440,7 +440,9 @@ test("the agent's terminal opens the Terminal group from a closed panel, Details
   }
   expect(prefs.getPrefs().sidePanel).toBeNull();
   expect(agentTerminal.size).toBeGreaterThan(0);
-  await act(async () => agentTerminal.forEach((h) => h(tab(4))));
+  await act(async () => agentTerminal.forEach((h) => h({ ...tab(4), sessionId: "other" })));
+  expect(prefs.getPrefs().sidePanel).toBeNull();
+  await act(async () => agentTerminal.forEach((h) => h({ ...tab(5), sessionId: "s1" })));
   expect(prefs.getPrefs().sidePanel).toBe("terminal");
   expect(groupBtn("Terminal").getAttribute("aria-pressed")).toBe("true");
   // The context meter's Details, from another group and another Session sub-tab.

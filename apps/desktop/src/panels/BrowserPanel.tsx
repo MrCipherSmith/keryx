@@ -10,6 +10,8 @@ import {
   browserDialogAnswer,
   browserEngine,
   browserEngineRetry,
+  browserFrame,
+  browserFrames,
   browserGo,
   browserInput,
   browserLayout,
@@ -135,7 +137,14 @@ export function applyBrowserTab(tabs: BrowserTab[], tab: BrowserTab): BrowserTab
  * host lays over the body (hidden while a dialog or menu is open, which they would cover); on the
  * Chromium engine the host sizes the page to the body and this view draws it (`ChromeView`).
  */
-export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visible: boolean; remoteHost?: string }) {
+type BrowserPanelProps = { cwd: string; visible: boolean; remoteHost?: string; sessionId?: string | null; pickSessionId?: string | null };
+
+export function BrowserPanel({ sessionId = null, ...props }: BrowserPanelProps) {
+  // Async opens and page UI (dialogs, address drafts, picks) belong to this incarnation only.
+  return <SessionBrowserPanel key={JSON.stringify([props.cwd, sessionId])} {...props} sessionId={sessionId} />;
+}
+
+function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionId = sessionId }: BrowserPanelProps & { sessionId: string | null }) {
   const [tabs, setTabs] = useState<BrowserTab[]>([]);
   const [active, setActive] = useState<number | null>(null);
   const [address, setAddress] = useState("");
@@ -221,15 +230,10 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
 
   useEffect(() => {
     let live = true;
-    browserList()
-      .then((list) => {
-        if (!live) return;
-        setTabs(list);
-        setActive(list.find((t) => t.active)?.id ?? list[list.length - 1]?.id ?? null);
-      })
-      .catch((e) => live && setError(errText(e)));
     let off: (() => void) | null = null;
-    void onBrowserEvent((e) => {
+    const pending: BrowserEvent[] = [];
+    let loading = true;
+    const handle = (e: BrowserEvent) => {
       if (e.kind === "tab") {
         setTabs((t) => applyBrowserTab(t, e.tab));
         if (e.tab.active) setActive(e.tab.id);
@@ -249,12 +253,32 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
       else if (e.kind === "picker") setValuePicker(e);
       else if (e.kind === "download") setDownload(e);
       else setActive(e.id);
-    }).then((u) => (live ? (off = u) : u()));
+    };
+    void (async () => {
+      try {
+        const unlisten = await onBrowserEvent((e) => {
+          if (!live || (e.kind !== "engine" && e.sessionId !== sessionId)) return;
+          if (loading) pending.push(e);
+          else handle(e);
+        });
+        if (!live) return unlisten();
+        off = unlisten;
+        const list = await browserList(sessionId);
+        if (!live) return;
+        setTabs(list);
+        setActive(list.find((t) => t.active)?.id ?? list.at(-1)?.id ?? null);
+      } catch (e) {
+        if (live) setError(errText(e));
+      } finally {
+        loading = false;
+        if (live) pending.forEach(handle);
+      }
+    })();
     return () => {
       live = false;
       off?.();
     };
-  }, []);
+  }, [sessionId]);
 
   // The address bar follows the active page unless the user is typing in it.
   const shownUrl = activeTab ? (activeTab.url !== "about:blank" ? activeTab.url : "") : (opening ?? "");
@@ -290,22 +314,22 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
   // A select menu belongs to the tab it opened on: leaving that tab closes it unchanged.
   useEffect(() => {
     if (menu && menu.id !== active) {
-      void browserSelectPick(menu.id, null).catch(() => {});
+      void browserSelectPick(menu.id, null, sessionId).catch(() => {});
       setMenu(null);
     }
-  }, [menu, active]);
+  }, [menu, active, sessionId]);
 
   const pickOption = (index: number | null) => {
     if (!menu) return;
     setMenu(null);
-    void browserSelectPick(menu.id, index).catch((e) => setError(errText(e)));
+    void browserSelectPick(menu.id, index, sessionId).catch((e) => setError(errText(e)));
   };
 
   const pageDialog = pageDialogs.find((d) => d.id === active) ?? pageDialogs[0] ?? null;
   const answerDialog = (accept: boolean, text?: string) => {
     if (!pageDialog) return;
     setPageDialogs((list) => list.filter((d) => d !== pageDialog));
-    void browserDialogAnswer(pageDialog.id, accept, text).catch((e) => setError(errText(e)));
+    void browserDialogAnswer(pageDialog.id, accept, text, sessionId).catch((e) => setError(errText(e)));
   };
   // The dialog's site comes from its tab's address, never from the page.
   const dialogSite = pageDialog ? (tabs.find((t) => t.id === pageDialog.id)?.url ?? "") : "";
@@ -319,7 +343,7 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
       const r = await cookieImport(offer.profile, offer.domains);
       setHint(null);
       setNotice(`Copied Chrome's sign-in to ${site} (${offer.profileName}): ${r.imported} cookies.`);
-      void browserGo(tab, "reload").catch(() => {});
+      void browserGo(tab, "reload", sessionId).catch(() => {});
     } catch (e) {
       setError(`Could not copy the sign-in from Chrome: ${errText(e)}`);
     } finally {
@@ -348,12 +372,15 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
     const el = body.current;
     const show = visible && active !== null && !overlayOpen() && el !== null && el.offsetWidth > 0;
     if (!el || !show) {
-      void browserLayout(null, false).catch(() => {});
+      void browserLayout(null, false, sessionId).catch(() => {});
       return;
     }
     const r = el.getBoundingClientRect();
-    void browserLayout({ x: r.left, y: r.top, width: r.width, height: r.height }, true).catch(() => {});
-  }, [visible, active]);
+    void browserLayout({ x: r.left, y: r.top, width: r.width, height: r.height }, true, sessionId).catch(() => {});
+  }, [visible, active, sessionId]);
+
+  // Layout cleanup runs before the next scope reports its layout, not after it in a passive effect.
+  useLayoutEffect(() => () => void browserLayout(null, false, sessionId).catch(() => {}), [sessionId]);
 
   useLayoutEffect(() => {
     layout();
@@ -370,9 +397,6 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
     };
   }, [layout]);
 
-  // Leaving the panel hides the pages; they keep running for when it comes back.
-  useEffect(() => () => void browserLayout(null, false).catch(() => {}), []);
-
   const go = async (raw: string) => {
     // A second Enter while the new tab opens would open another one.
     if (!activeTab && opening !== null) return;
@@ -381,10 +405,10 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
     setEditing(false);
     input.current?.blur();
     try {
-      if (activeTab) await browserNavigate(activeTab.id, raw);
+      if (activeTab) await browserNavigate(activeTab.id, raw, sessionId);
       else {
         setOpening(raw.trim());
-        const t = await browserOpen(cwd, raw);
+        const t = await browserOpen(cwd, raw, sessionId);
         setTabs((list) => applyBrowserTab(list, t));
         setActive(t.id);
       }
@@ -405,7 +429,7 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
   const select = (id: number) => {
     setError(null);
     setActive(id);
-    void browserSelect(id).catch(() => {});
+    void browserSelect(id, sessionId).catch(() => {});
   };
 
   // The element picker: one at a time, on the active tab. It ends when the user clicks an element or
@@ -416,7 +440,7 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
   const togglePick = useCallback(async () => {
     const current = pickingRef.current;
     if (current !== null) {
-      void browserPickCancel(current).catch(() => {});
+      void browserPickCancel(current, sessionId).catch(() => {});
       return;
     }
     if (active === null) return;
@@ -424,14 +448,14 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
     setError(null);
     setPicking(id);
     try {
-      const result = await browserPick(id);
-      if (isPicked(result)) addPick(cwd, result);
+      const result = await browserPick(id, sessionId);
+      if (isPicked(result)) addPick(cwd, result, pickSessionId);
     } catch (e) {
       setError(`Could not pick an element: ${errText(e)}`);
     } finally {
       setPicking((p) => (p === id ? null : p));
     }
-  }, [active, cwd]);
+  }, [active, cwd, sessionId, pickSessionId]);
 
   // The context menu belongs to the tab it opened on, like a select's.
   useEffect(() => {
@@ -440,14 +464,14 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
   // So does a picker: leaving its tab closes it unchanged.
   useEffect(() => {
     if (valuePicker && valuePicker.id !== active) {
-      void browserPickerSet(valuePicker.id, null).catch(() => {});
+      void browserPickerSet(valuePicker.id, null, sessionId).catch(() => {});
       setValuePicker(null);
     }
-  }, [valuePicker, active]);
+  }, [valuePicker, active, sessionId]);
   const finishPicker = (value: string | null) => {
     if (!valuePicker) return;
     setValuePicker(null);
-    void browserPickerSet(valuePicker.id, value).catch((e) => setError(errText(e)));
+    void browserPickerSet(valuePicker.id, value, sessionId).catch((e) => setError(errText(e)));
   };
   const contextItems = contextMenu ? contextMenuItems(contextMenu) : [];
   const runContextAction = (index: number | null) => {
@@ -459,7 +483,7 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
     switch (item.action) {
       case "openLinkTab":
         if (at.link)
-          void browserOpen(cwd, at.link)
+          void browserOpen(cwd, at.link, sessionId)
             .then((t) => {
               setTabs((list) => applyBrowserTab(list, t));
               setActive(t.id);
@@ -474,12 +498,12 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
         break;
       case "cut":
       case "copy":
-        void browserInput(at.id, { kind: "copy", cut: item.action === "cut" }).catch(fail);
+        void browserInput(at.id, { kind: "copy", cut: item.action === "cut" }, sessionId).catch(fail);
         break;
       case "back":
       case "forward":
       case "reload":
-        void browserGo(at.id, item.action).catch(fail);
+        void browserGo(at.id, item.action, sessionId).catch(fail);
         break;
       case "pick":
         void togglePick();
@@ -488,9 +512,9 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
   };
   useEffect(() => {
     if (picking === null || (visible && active === picking)) return;
-    void browserPickCancel(picking).catch(() => {});
-  }, [picking, visible, active]);
-  useEffect(() => () => void (pickingRef.current !== null && browserPickCancel(pickingRef.current).catch(() => {})), []);
+    void browserPickCancel(picking, sessionId).catch(() => {});
+  }, [picking, visible, active, sessionId]);
+  useEffect(() => () => void (pickingRef.current !== null && browserPickCancel(pickingRef.current, sessionId).catch(() => {})), [sessionId]);
   // Cmd+Shift+C starts or stops it while the app (not the page) has focus.
   useEffect(() => {
     if (!visible) return;
@@ -504,7 +528,7 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
   }, [visible, togglePick]);
 
   const close = (id: number) => {
-    void browserClose(id).catch(() => {});
+    void browserClose(id, sessionId).catch(() => {});
     const rest = tabs.filter((t) => t.id !== id);
     setTabs(rest);
     if (active === id) setActive(rest.at(-1)?.id ?? null);
@@ -535,13 +559,13 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
           if (address.trim()) void go(address);
         }}
       >
-        <IconButton type="button" size="sm" disabled={!activeTab} onClick={() => activeTab && void browserGo(activeTab.id, "back")} label="Back" title="Back">
+        <IconButton type="button" size="sm" disabled={!activeTab} onClick={() => activeTab && void browserGo(activeTab.id, "back", sessionId)} label="Back" title="Back">
           <Icon name="arrowLeft" size={13} />
         </IconButton>
-        <IconButton type="button" size="sm" disabled={!activeTab} onClick={() => activeTab && void browserGo(activeTab.id, "forward")} label="Forward" title="Forward">
+        <IconButton type="button" size="sm" disabled={!activeTab} onClick={() => activeTab && void browserGo(activeTab.id, "forward", sessionId)} label="Forward" title="Forward">
           <Icon name="arrowRight" size={13} />
         </IconButton>
-        <IconButton type="button" size="sm" disabled={!activeTab} onClick={() => activeTab && void browserGo(activeTab.id, "reload")} label="Reload" title="Reload">
+        <IconButton type="button" size="sm" disabled={!activeTab} onClick={() => activeTab && void browserGo(activeTab.id, "reload", sessionId)} label="Reload" title="Reload">
           <Icon name={activeTab?.loading ? "loader" : "refresh"} size={13} />
         </IconButton>
         <input
@@ -706,7 +730,7 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
                 : `The download of ${download.file} stopped.`}
           </span>
           {download.state === "completed" && download.path ? (
-            <Button type="button" size="sm" onClick={() => download.path && void browserShowDownload(download.path).catch((e) => setError(errText(e)))}>
+            <Button type="button" size="sm" onClick={() => download.path && void browserShowDownload(download.path, sessionId).catch((e) => setError(errText(e)))}>
               Show in Finder
             </Button>
           ) : null}
@@ -728,6 +752,11 @@ export function BrowserPanel({ cwd, visible, remoteHost }: { cwd: string; visibl
         {engine === "chromium" && activeTab ? (
           <ChromeView
             tab={activeTab.id}
+            io={{
+              frames: (onFrame) => browserFrames(onFrame, sessionId),
+              frame: (id) => browserFrame(id, sessionId),
+              input: (id, e) => browserInput(id, e, sessionId),
+            }}
             cursor={cursor?.id === activeTab.id ? cursor.cursor : undefined}
             menu={
               menu?.id === activeTab.id

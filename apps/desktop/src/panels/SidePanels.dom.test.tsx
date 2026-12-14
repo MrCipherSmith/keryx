@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, mock, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
-import type { PtyTab } from "../platform/panels";
+import type { BrowserTab, PtyTab } from "../platform/panels";
 
 // The host side and xterm are replaced: this checks the panel's wiring, not the PTY. bun's module
 // mocks hold for the whole test run, so every export other files import is stubbed too.
@@ -11,6 +11,7 @@ let nextId = 1;
 // The browser panel's event handler, to send it page events; and a gate holding a new tab's open.
 let browserEvent: ((e: unknown) => void) | null = null;
 let openGate: Promise<void> | null = null;
+const browserTabs = new Map<string, BrowserTab[]>();
 // The engine the next browser panel starts on, and Chrome's sign-in the host offers for a page.
 let engineNow = "webkit";
 let hintOffer: unknown = null;
@@ -46,22 +47,24 @@ mock.module("../platform/panels", () => ({
   ptyResize: async () => {},
   ptyAttach: async () => tab(0),
   onAgentTerminal: async () => () => {},
-  onBrowserEvent: async (h: (e: unknown) => void) => ((browserEvent = h), () => {}),
+  onBrowserEvent: async (h: (e: unknown) => void) => ((browserEvent = (e) => h({ sessionId: null, ...(e as object) })), () => {}),
   browserEngine: async () => engineNow,
   onConsent: async () => () => {},
   onConsentClosed: async () => () => {},
   browserConsentAnswer: async () => {},
-  browserList: async () => [],
-  browserOpen: async (cwd: string, url: string) => {
-    calls.push(["bopen", cwd, url]);
+  browserList: async (sessionId?: string | null) => (sessionId ? browserTabs.get(sessionId) ?? [] : []),
+  browserOpen: async (cwd: string, url: string, sessionId?: string | null) => {
+    calls.push(sessionId ? ["bopen", cwd, url, sessionId] : ["bopen", cwd, url]);
     if (openGate) await openGate;
-    return { id: 9, url: "http://localhost:3000/", title: "", loading: true, active: true };
+    const t = { id: 9, url: "http://localhost:3000/", title: "", loading: true, active: true };
+    if (sessionId) browserTabs.set(sessionId, [t]);
+    return t;
   },
   browserNavigate: async (id: number, url: string) => void calls.push(["bnav", id, url]),
   browserGo: async (id: number, action: string) => void calls.push(["bgo", id, action]),
   browserClose: async () => {},
   browserSelect: async () => {},
-  browserLayout: async () => {},
+  browserLayout: async (bounds: unknown, visible: boolean, sessionId?: string | null) => void calls.push(["layout", bounds, visible, sessionId]),
   browserFrames: async () => {},
   browserFrame: async () => new ArrayBuffer(0),
   browserInput: async () => {},
@@ -170,6 +173,24 @@ test("reopening the panel reattaches to running tabs instead of starting a shell
   expect(host.querySelector('[data-term="7"]')).not.toBeNull();
 });
 
+test("Terminal restores the originating session's selection and keeps project tabs shared", async () => {
+  await act(() => root.render(null));
+  tabs = [{ ...tab(71), title: "Project setup" }, { ...tab(72), title: "A", sessionId: "a" }, { ...tab(73), title: "B", sessionId: "b" }];
+  const render = (sessionId: string) => act(() => root.render(createElement(ToastProvider, null,
+    createElement(TerminalPanel, { cwd: "/proj", sessionId }))));
+  const labels = () => Array.from(host.querySelectorAll('[role="tab"]'), (node) => node.textContent);
+  const selected = () => host.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+  await render("a");
+  expect(labels()).toEqual(["Project setup", "A"]);
+  await render("b");
+  expect(labels()).toEqual(["Project setup", "B"]);
+  const background = { ...tab(74), title: "Background A", sessionId: "a" };
+  await act(() => bus.showTerminalTab(background));
+  expect(selected()).toBe("B");
+  await render("a");
+  expect(selected()).toBe("Background A");
+});
+
 test("the browser opens a tab from the address bar, then navigates that tab", async () => {
   await act(() => root.render(createElement("div")));
   calls.length = 0;
@@ -211,6 +232,43 @@ async function typeInto(addr: HTMLInputElement, v: string) {
     addr.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+
+test("session changes ignore off-session events and late opens, then restore the original tab", async () => {
+  const render = async (sessionId: string) => {
+    await act(() => root.render(createElement(browser.BrowserPanel, { cwd: "/proj", visible: true, sessionId })));
+    await flush();
+  };
+  await act(() => root.render(createElement("div")));
+  let release = () => {};
+  openGate = new Promise<void>((r) => (release = r));
+  try {
+    await render("a");
+    await typeInto(host.querySelector<HTMLInputElement>('input[aria-label="Address"]')!, "localhost:3000");
+    await act(() => host.querySelector<HTMLFormElement>("form.browser-bar")!.requestSubmit());
+    expect(calls).toContainEqual(["bopen", "/proj", "localhost:3000", "a"]);
+
+    const oldHandler = browserEvent;
+    await render("b");
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Address"]')!.value).toBe("");
+    expect(calls.filter((c) => c[0] === "layout").at(-1)).toEqual(["layout", null, false, "b"]);
+    await act(() => {
+      release();
+      const update = { kind: "tab", sessionId: "a", tab: { id: 9, url: "http://localhost:3000/", title: "A", loading: false, active: true } };
+      oldHandler?.(update);
+      browserEvent?.(update);
+      browserEvent?.({ ...update, sessionId: null });
+    });
+    await flush();
+    expect(host.querySelector('[role="tab"]')).toBeNull();
+
+    await render("a");
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain("localhost:3000");
+  } finally {
+    await act(async () => release());
+    openGate = null;
+    browserTabs.clear();
+  }
+});
 
 test("a click into the address bar selects the whole address, and the page's events never replace a draft", async () => {
   const { addr, form } = await renderBrowser();

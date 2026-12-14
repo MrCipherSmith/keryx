@@ -1,3 +1,4 @@
+import { panelSessionScope } from "../panels/panelSessionScope";
 import { Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -316,13 +317,14 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     repository: repo?.cwd === cwd ? repo.name ?? undefined : undefined,
     openExternal: (url) => void openPullRequest(url).catch((e) =>
       toast({ level: "error", title: "Could not open pull request", body: errMessage(e) })),
-    openInternal: isTauri() ? (url) => void browserOpen(cwd, url).then(
-      () => openSideGroup("browser"),
-      (e) => toast({ level: "error", title: "Could not open Keryx Browser", body: errMessage(e) }),
-    ) : undefined,
-  }), [cwd, repo, toast]);
+    openInternal: isTauri() ? (url) => {
+      openSideGroup("browser");
+      void browserOpen(cwd, url, panelSessionScope(state.sessionId)).catch((e) =>
+        toast({ level: "error", title: "Could not open Keryx Browser", body: errMessage(e) }));
+    } : undefined,
+  }), [cwd, repo, toast, state.sessionId]);
   // Page elements picked in the browser panel go out with the next message (not with a command line).
-  const picks = useSyncExternalStore(onPicksChange, () => picksOf(cwd));
+  const picks = useSyncExternalStore(onPicksChange, () => picksOf(cwd, state.sessionId));
   const attachments = useMemo(() => picks.map((p) => ({ key: p.key, label: pickLabel(p), title: `${p.selector}\n${p.url}` })), [picks]);
   const send = async (text: string, imagePaths: readonly string[], local: readonly LocalAttachment[], lineComments: readonly LineComment[] = []) => {
     const hasLocal = imagePaths.length > 0 || local.length > 0 || lineComments.length > 0;
@@ -341,7 +343,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     // Line comments are plain text of the message itself: no resource block, nothing marked untrusted.
     const context = userPromptContext(imagePaths, local, sent.length ? { count: sent.length, block: picksBlock(sent) } : undefined);
     const ok = s.sendPrompt(textWithLineComments(text, lineComments), undefined, context, true);
-    if (ok && sent.length) clearPicks(cwd, sent);
+    if (ok && sent.length) clearPicks(cwd, sent, state.sessionId);
     else if (!ok && state.busy) toast({ level: "info", title: "Attachments wait for this turn", body: "Send again when keryx finishes; your draft is kept." });
     return ok;
   };
@@ -615,7 +617,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             pickAttachmentFolder={() => chooseFolder("Add folder to message")}
             searchFiles={(q) => projectFiles(cwd, q).then((r) => r.files.slice(0, 200))}
             attachments={attachments}
-            onRemoveAttachment={(key) => removePick(cwd, key)}
+            onRemoveAttachment={(key) => removePick(cwd, key, state.sessionId)}
             onStop={s.cancel}
             onMode={(id) => void s.setMode(id)}
             onModel={(c, v) => void s.setModel(c, v)}

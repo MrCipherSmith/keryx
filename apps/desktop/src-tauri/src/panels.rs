@@ -64,9 +64,9 @@ fn tab_env(app: &AppHandle, root: &Path) -> Result<HashMap<String, String>, Stri
 
 /// Open a tab for `owner` in `root`; the view attaches afterwards and gets the
 /// output so far replayed. Agent tabs are announced to the window.
-pub fn open_tab(app: &AppHandle, window: &str, root: &Path, owner: Owner, cols: u16, rows: u16) -> Result<TabInfo, String> {
+pub fn open_tab(app: &AppHandle, window: &str, root: &Path, owner: Owner, cols: u16, rows: u16, session_id: Option<&str>) -> Result<TabInfo, String> {
     let env = tab_env(app, root)?;
-    let pty = app.state::<PtyManager>().open(OpenSpec { window, owner, cwd: root, env: &env, cols, rows, program: None, title: None, on_exit: None })?;
+    let pty = app.state::<PtyManager>().open(OpenSpec { window, session_id, owner, cwd: root, env: &env, cols, rows, program: None, title: None, on_exit: None })?;
     let info = pty.info();
     if owner == Owner::Agent {
         let _ = app.emit_to(window, "panel://terminal", &info);
@@ -101,14 +101,14 @@ fn terminal_args(target: &RemoteProject, command: RemoteCommand<'_>) -> Result<V
     Ok(args)
 }
 
-fn open_remote_tab(app: &AppHandle, window: &str, target: &RemoteProject, command: RemoteCommand<'_>, title: Option<&str>, size: (u16, u16)) -> Result<TabInfo, String> {
+fn open_remote_tab(app: &AppHandle, window: &str, target: &RemoteProject, command: RemoteCommand<'_>, title: Option<&str>, size: (u16, u16), session_id: Option<&str>) -> Result<TabInfo, String> {
     let owned = terminal_args(target, command)?;
     let args = owned.iter().map(String::as_str).collect::<Vec<_>>();
     let env = app.state::<AppState>().environment().clone();
     let ssh = crate::locator::which("ssh", env.get("PATH").map(std::ffi::OsStr::new)).ok_or("OpenSSH was not found")?;
     let label = format!("SSH · {}", target.host);
     let pty = app.state::<PtyManager>().open_in(OpenSpec {
-        window, owner: Owner::User, cwd: Path::new(&target.path), env: &env,
+        window, session_id, owner: Owner::User, cwd: Path::new(&target.path), env: &env,
         cols: size.0, rows: size.1, program: Some((ssh.to_str().ok_or("Invalid SSH executable path")?, &args)),
         title: Some(title.unwrap_or(&label)), on_exit: Some(announce_exit(app, window)),
     }, Path::new("/"))?;
@@ -132,16 +132,17 @@ pub async fn pty_open(
     cwd: String,
     cols: u16,
     rows: u16,
+    session_id: Option<String>,
 ) -> Result<TabInfo, String> {
     if let Some(target) = terminal_target(&app, &view, &cwd)? {
         let label = view.label().to_owned();
-        return tauri::async_runtime::spawn_blocking(move || open_remote_tab(&app, &label, &target, RemoteCommand::Shell, None, (cols, rows)))
+        return tauri::async_runtime::spawn_blocking(move || open_remote_tab(&app, &label, &target, RemoteCommand::Shell, None, (cols, rows), session_id.as_deref()))
             .await.map_err(|e| e.to_string())?;
     }
     let root = project_dir(&cwd)?;
     let label = view.label().to_string();
     // The first call waits for the login-shell environment capture.
-    tauri::async_runtime::spawn_blocking(move || open_tab(&app, &label, &root, Owner::User, cols, rows))
+    tauri::async_runtime::spawn_blocking(move || open_tab(&app, &label, &root, Owner::User, cols, rows, session_id.as_deref()))
     .await
     .map_err(|e| e.to_string())?
 }
@@ -165,12 +166,12 @@ fn announce_exit(app: &AppHandle, window: &str) -> ExitHook {
 /// Open a tab whose process is `argv` itself (`/delegate`'s vendor CLI, D-14), in `root`, with the
 /// login-shell environment. The window gets `panel://pty-exit` when it ends, whether or not the tab is
 /// on screen. A program that cannot start is an error and no tab exists.
-pub fn open_run_tab(app: &AppHandle, window: &str, root: &Path, argv: &[String], title: &str, cols: u16, rows: u16) -> Result<TabInfo, String> {
+pub fn open_run_tab(app: &AppHandle, window: &str, root: &Path, argv: &[String], title: &str, cols: u16, rows: u16, session_id: Option<&str>) -> Result<TabInfo, String> {
     let Some((program, rest)) = argv.split_first() else { return Err("Nothing to run".into()) };
     let env = tab_env(app, root)?;
     let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
     let pty = app.state::<PtyManager>().open(OpenSpec {
-        window,
+        window, session_id,
         owner: Owner::User,
         cwd: root,
         env: &env,
@@ -187,11 +188,11 @@ pub fn open_run_tab(app: &AppHandle, window: &str, root: &Path, argv: &[String],
 /// <command>`, the Run button), in `root`, with a shell tab's login environment. Like a run tab, the
 /// window gets `panel://pty-exit` when it ends; an empty command or a shell that cannot start is an
 /// error and no tab exists.
-pub fn open_command_tab(app: &AppHandle, window: &str, root: &Path, command: &str, title: &str, cols: u16, rows: u16) -> Result<TabInfo, String> {
+pub fn open_command_tab(app: &AppHandle, window: &str, root: &Path, command: &str, title: &str, cols: u16, rows: u16, session_id: Option<&str>) -> Result<TabInfo, String> {
     let env = tab_env(app, root)?;
     let pty = app.state::<PtyManager>().open_command(
         OpenSpec {
-            window,
+            window, session_id,
             owner: Owner::User,
             cwd: root,
             env: &env,
@@ -215,15 +216,16 @@ pub async fn pty_open_run(
     title: String,
     cols: u16,
     rows: u16,
+    session_id: Option<String>,
 ) -> Result<TabInfo, String> {
     if let Some(target) = terminal_target(&app, &view, &cwd)? {
         let label = view.label().to_owned();
-        return tauri::async_runtime::spawn_blocking(move || open_remote_tab(&app, &label, &target, RemoteCommand::Argv(&argv), Some(&title), (cols, rows)))
+        return tauri::async_runtime::spawn_blocking(move || open_remote_tab(&app, &label, &target, RemoteCommand::Argv(&argv), Some(&title), (cols, rows), session_id.as_deref()))
             .await.map_err(|e| e.to_string())?;
     }
     let root = project_dir(&cwd)?;
     let label = view.label().to_string();
-    tauri::async_runtime::spawn_blocking(move || open_run_tab(&app, &label, &root, &argv, &title, cols, rows))
+    tauri::async_runtime::spawn_blocking(move || open_run_tab(&app, &label, &root, &argv, &title, cols, rows, session_id.as_deref()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -237,15 +239,16 @@ pub async fn pty_open_command(
     title: String,
     cols: u16,
     rows: u16,
+    session_id: Option<String>,
 ) -> Result<TabInfo, String> {
     if let Some(target) = terminal_target(&app, &view, &cwd)? {
         let label = view.label().to_owned();
-        return tauri::async_runtime::spawn_blocking(move || open_remote_tab(&app, &label, &target, RemoteCommand::Command(&command), Some(&title), (cols, rows)))
+        return tauri::async_runtime::spawn_blocking(move || open_remote_tab(&app, &label, &target, RemoteCommand::Command(&command), Some(&title), (cols, rows), session_id.as_deref()))
             .await.map_err(|e| e.to_string())?;
     }
     let root = project_dir(&cwd)?;
     let label = view.label().to_string();
-    tauri::async_runtime::spawn_blocking(move || open_command_tab(&app, &label, &root, &command, &title, cols, rows))
+    tauri::async_runtime::spawn_blocking(move || open_command_tab(&app, &label, &root, &command, &title, cols, rows, session_id.as_deref()))
         .await
         .map_err(|e| e.to_string())?
 }

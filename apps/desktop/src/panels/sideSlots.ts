@@ -103,4 +103,6 @@ export function setSessionSideMeta(next: SessionSideMeta): void {
   emit();
 }
 
+export const getSessionSideMeta = (): SessionSideMeta => sessionMeta;
+
 export const useSessionSideMeta = (): SessionSideMeta => useSyncExternalStore(subscribe, () => sessionMeta);

@@ -79,27 +79,27 @@ pub fn chrome_tool(name: &str) -> Option<String> {
     name.strip_prefix("chrome_").map(|rest| format!("browser_{rest}"))
 }
 
-fn tab_line(app: &AppHandle, window: &str, place: Place, id: u64) -> String {
+fn tab_line(app: &AppHandle, window: &str, place: Place, session_id: &Option<String>, id: u64) -> String {
     let tabs = match place {
-        Place::Panel => engine::list(app, window),
+        Place::Panel => engine::list_for(app, window, session_id),
         Place::UserChrome => external::list(app, window),
     };
     tabs.into_iter().find(|t| t.id == id).map(|t| pretty(&t)).unwrap_or_default()
 }
 
 /// Run one `browser_*` tool for project view `window` in the panel's browser.
-pub fn call(app: &AppHandle, window: &str, name: &str, params: &Value) -> Result<String, String> {
-    run(app, window, name, params, Place::Panel)
+pub fn call(app: &AppHandle, window: &str, session_id: &Option<String>, name: &str, params: &Value) -> Result<String, String> {
+    run(app, window, name, params, Place::Panel, session_id)
 }
 
 /// Run one `chrome_*` tool for project view `window`: the `browser_*` tool of the same name, in the
 /// user's own Chrome, on tabs the agent opened there.
 pub fn call_in_chrome(app: &AppHandle, window: &str, name: &str, params: &Value) -> Result<String, String> {
     let tool = chrome_tool(name).ok_or_else(|| format!("Unknown tool {name}"))?;
-    run(app, window, &tool, params, Place::UserChrome)
+    run(app, window, &tool, params, Place::UserChrome, &None)
 }
 
-fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place) -> Result<String, String> {
+fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, session_id: &Option<String>) -> Result<String, String> {
     let tab_arg = arg_u64(params, "tab");
     let chrome = place == Place::UserChrome;
     // Every action and every read on a page asks first when the page is not local (decision 2,
@@ -111,19 +111,19 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place) 
             consent::confirm_current_in_chrome(app, window, verb, || page.url())?;
             return Ok((id, page));
         }
-        let (id, page) = engine::page(app, window, tab_arg)?;
+        let (id, page) = engine::page_for(app, window, session_id, tab_arg)?;
         consent::confirm_current(app, window, verb, || engine::consent_url(app, window, id))?;
         if reveal {
-            engine::reveal(app, window, id);
+            engine::reveal(app, window, session_id, id);
         }
         Ok((id, page))
     };
     let act = |verb: &str| guarded(verb, true);
     let read = |verb: &str| guarded(verb, false);
-    let line = |id: u64| tab_line(app, window, place, id);
+    let line = |id: u64| tab_line(app, window, place, session_id, id);
     match name {
         "browser_tabs" => Ok(pretty(&match place {
-            Place::Panel => engine::list(app, window),
+            Place::Panel => engine::list_for(app, window, session_id),
             Place::UserChrome => external::list(app, window),
         })),
         "browser_navigate" => {
@@ -144,16 +144,16 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place) 
                 return Ok(line(id));
             }
             consent::confirm(app, window, "open", url.as_str())?;
-            let existing = if arg_bool(params, "new_tab") { None } else { engine::page(app, window, tab_arg).ok() };
+            let existing = if arg_bool(params, "new_tab") { None } else { engine::page_for(app, window, session_id, tab_arg).ok() };
             let id = match existing {
                 Some((id, page)) => {
-                    engine::reveal(app, window, id);
+                    engine::reveal(app, window, session_id, id);
                     page.navigate(url.as_str())?;
                     id
                 }
                 None => {
-                    let info = engine::open_tab(app, window, url.as_str())?;
-                    engine::reveal(app, window, info.id);
+                    let info = engine::open_tab_for(app, window, url.as_str(), session_id.clone())?;
+                    engine::reveal(app, window, session_id, info.id);
                     info.id
                 }
             };

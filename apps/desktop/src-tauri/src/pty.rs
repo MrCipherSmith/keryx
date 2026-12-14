@@ -48,6 +48,7 @@ pub enum Owner {
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct TabInfo {
+    pub session_id: Option<String>,
     pub id: u64,
     pub title: String,
     pub owner: Owner,
@@ -221,6 +222,7 @@ pub fn command_args(command: &str) -> Result<[&str; 4], String> {
 pub struct Pty {
     pub id: u64,
     pub window: String,
+    pub session_id: Option<String>,
     pub owner: Owner,
     title: String,
     cwd: String,
@@ -241,6 +243,7 @@ impl Pty {
         let exit = *self.exit.lock().unwrap();
         TabInfo {
             id: self.id,
+            session_id: self.session_id.clone(),
             title: self.title.clone(),
             owner: self.owner,
             cwd: self.cwd.clone(),
@@ -412,6 +415,7 @@ fn signal_all(sid: i32, members: &[i32], sig: i32) {
 
 pub struct OpenSpec<'a> {
     pub window: &'a str,
+    pub session_id: Option<&'a str>,
     pub owner: Owner,
     pub cwd: &'a Path,
     pub env: &'a HashMap<String, String>,
@@ -509,6 +513,7 @@ impl PtyManager {
         let pty = Arc::new(Pty {
             id,
             window: spec.window.to_string(),
+            session_id: spec.session_id.map(String::from),
             owner: spec.owner,
             title,
             cwd: spec.cwd.display().to_string(),
@@ -550,6 +555,14 @@ impl PtyManager {
             .filter(|p| p.window == window)
             .cloned()
             .ok_or_else(|| format!("No terminal tab {id} in this window"))
+    }
+
+    pub fn get_for(&self, window: &str, session_id: Option<&str>, id: u64) -> Result<Arc<Pty>, String> {
+        let tab = self.get(window, id)?;
+        if tab.session_id.as_deref() != session_id {
+            return Err(format!("No terminal tab {id} in this session"));
+        }
+        Ok(tab)
     }
 
     pub fn list(&self, window: &str) -> Vec<TabInfo> {
@@ -674,7 +687,7 @@ mod tests {
 
     fn open_sh(mgr: &PtyManager, window: &str, dir: &Path, owner: Owner) -> Arc<Pty> {
         mgr.open(OpenSpec {
-            window,
+            window, session_id: None,
             owner,
             cwd: dir,
             env: &env(),
@@ -822,7 +835,7 @@ mod tests {
         let args: [&str; 1] = ["hi there"];
         let pty = mgr
             .open(OpenSpec {
-                window: "w",
+                window: "w", session_id: None,
                 owner: Owner::User,
                 cwd: dir.path(),
                 env: &env(),
@@ -853,7 +866,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let args: [&str; 2] = ["-c", "exit 7"];
         mgr.open(OpenSpec {
-            window: "w",
+            window: "w", session_id: None,
             owner: Owner::User,
             cwd: dir.path(),
             env: &env(),
@@ -868,7 +881,7 @@ mod tests {
         .unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), Some(7));
         let missing = mgr.open(OpenSpec {
-            window: "w",
+            window: "w", session_id: None,
             owner: Owner::User,
             cwd: dir.path(),
             env: &env(),
@@ -889,7 +902,7 @@ mod tests {
         let mut env = env();
         env.insert("PAGER".into(), "less".into());
         let open = |owner| {
-            mgr.open(OpenSpec { window: "w", owner, cwd: dir.path(), env: &env, cols: 80, rows: 24, program: Some(("/bin/sh", &[])), title: None, on_exit: None })
+            mgr.open(OpenSpec { window: "w", session_id: None, owner, cwd: dir.path(), env: &env, cols: 80, rows: 24, program: Some(("/bin/sh", &[])), title: None, on_exit: None })
                 .unwrap()
         };
         let agent = open(Owner::Agent);
@@ -921,7 +934,7 @@ mod tests {
     ) -> (Result<Arc<Pty>, String>, mpsc::Receiver<Option<u32>>) {
         let (tx, rx) = mpsc::channel();
         let spec = OpenSpec {
-            window: "w",
+            window: "w", session_id: None,
             owner: Owner::User,
             cwd: dir,
             env,

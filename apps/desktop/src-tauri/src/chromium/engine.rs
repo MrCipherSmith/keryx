@@ -262,6 +262,7 @@ pub fn input_calls(ev: &InputEvent) -> Vec<(&'static str, Value)> {
 
 struct Tab {
     id: u64,
+    session_id: Option<String>,
     page: Arc<Page>,
     url: String,
     title: String,
@@ -275,7 +276,10 @@ struct Tab {
 #[derive(Default)]
 struct ViewState {
     tabs: Vec<Tab>,
-    active: Option<u64>,
+    selection: browser::SessionSelection,
+    shown_session: Option<String>,
+    frame_session: Option<String>,
+    frame_channel_seq: u64,
     /// CSS size and device scale of the panel body.
     viewport: Option<(f64, f64, f64)>,
     visible: bool,
@@ -294,9 +298,9 @@ struct ViewState {
     /// Tab → the context of the panel script whose date, time or color picker is open (`set_picked`).
     pickers: HashMap<u64, i64>,
     /// Downloads the user started, by guid: their tab and file name.
-    downloads: HashMap<String, (u64, String)>,
+    downloads: HashMap<String, (u64, String, Option<String>)>,
     /// Files those downloads saved, the only ones `show_download` reveals.
-    saved: Vec<PathBuf>,
+    saved: Vec<(PathBuf, Option<String>)>,
 }
 
 impl ViewState {
@@ -425,9 +429,9 @@ fn drop_dead(app: &AppHandle, v: &Arc<View>) {
             return;
         }
     }
-    let ids: Vec<u64> = v.state.lock().unwrap().tabs.drain(..).map(|t| t.id).collect();
-    for id in ids {
-        browser::emit_event(app, &v.label, BrowserEvent::Closed { id });
+    let ids: Vec<_> = v.state.lock().unwrap().tabs.drain(..).map(|t| (t.id, t.session_id)).collect();
+    for (id, scope) in ids {
+        browser::emit_event(app, &v.label, &scope, BrowserEvent::Closed { id });
     }
     // On this thread: a `view` call that follows starts the next browser only once this one is gone.
     release(&engines, &v.chrome);
@@ -454,7 +458,7 @@ fn view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
             // try Chrome again (`browser_engine_retry`), and the panel says why.
             engines.kinds.lock().unwrap().insert(label.to_string(), Kind::Webkit);
             let reason = format!("Chrome could not start: {e}");
-            browser::emit_event(app, label, BrowserEvent::Engine { engine: "webkit".into(), reason: Some(reason.clone()) });
+            browser::emit_event(app, label, &None, BrowserEvent::Engine { engine: "webkit".into(), reason: Some(reason.clone()) });
             Err(format!("{reason}. This project's browser uses WebKit until you try Chrome again"))
         }
     }
@@ -579,10 +583,20 @@ fn launch_view(app: &AppHandle, label: &str) -> Result<Arc<View>, String> {
 fn emit_tab(app: &AppHandle, v: &View, id: u64) {
     let info = {
         let s = v.state.lock().unwrap();
-        s.tabs.iter().find(|t| t.id == id).map(|t| tab_info(t, s.active))
+        s.tabs.iter().find(|t| t.id == id).map(|t| (tab_info(t, s.selection.active(&t.session_id)), t.session_id.clone()))
     };
-    if let Some(tab) = info {
-        browser::emit_event(app, &v.label, BrowserEvent::Tab { tab });
+    if let Some((tab, scope)) = info {
+        browser::emit_event(app, &v.label, &scope, BrowserEvent::Tab { tab });
+    }
+}
+
+fn tab_scope(v: &View, id: u64) -> Option<Option<String>> {
+    v.state.lock().unwrap().tabs.iter().find(|t| t.id == id).map(|t| t.session_id.clone())
+}
+
+fn emit_for_tab(app: &AppHandle, v: &View, id: u64, event: BrowserEvent) {
+    if let Some(scope) = tab_scope(v, id) {
+        browser::emit_event(app, &v.label, &scope, event);
     }
 }
 
@@ -630,19 +644,17 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
             // A popup or `target=_blank` from one of our tabs becomes a tab of its own.
             let info = p.get("targetInfo").cloned().unwrap_or(Value::Null);
             let opener = info.get("openerId").and_then(|o| o.as_str()).unwrap_or("");
-            let ours = !opener.is_empty() && v.state.lock().unwrap().tabs.iter().any(|t| t.page.target_id == opener);
-            if ours && info.get("type").and_then(|t| t.as_str()) == Some("page") {
-                if let Some(target) = target_of(p) {
-                    let opener_tab = v.state.lock().unwrap().tabs.iter().find(|t| t.page.target_id == opener).map(|t| (t.id, t.page.clone()));
-                    let opener_url = opener_tab.as_ref().map(|(_, page)| page.url());
-                    let opener_id = opener_tab.map(|(id, _)| id);
-                    let (app, v) = (app.clone(), v.clone());
-                    std::thread::spawn(move || {
-                        if let Ok(page) = Page::attach(v.browser.cdp.clone(), target) {
-                            let _ = adopt(&app, &v, page, true, opener_url, opener_id);
-                        }
-                    });
-                }
+            if opener.is_empty() || info.get("type").and_then(Value::as_str) != Some("page") { return; }
+            let opener_tab = v.state.lock().unwrap().tabs.iter().find(|t| t.page.target_id == opener)
+                .map(|t| (t.id, t.page.clone(), t.session_id.clone()));
+            if let (Some(target), Some((id, opener_page, scope))) = (target_of(p), opener_tab) {
+                let opener_url = Some(opener_page.url());
+                let (app, v) = (app.clone(), v.clone());
+                std::thread::spawn(move || {
+                    if let Ok(page) = Page::attach(v.browser.cdp.clone(), target) {
+                        let _ = adopt(&app, &v, page, scope, Some((id, opener_url)));
+                    }
+                });
             }
         }
         "Target.targetDestroyed" => {
@@ -652,14 +664,17 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
                 let pos = s.tabs.iter().position(|t| t.page.target_id == target);
                 pos.map(|i| {
                     let t = s.tabs.remove(i);
-                    if s.active == Some(t.id) {
-                        s.active = s.tabs.last().map(|t| t.id);
+                    let mut next = None;
+                    if s.selection.active(&t.session_id) == Some(t.id) {
+                        next = s.tabs.iter().rfind(|x| x.session_id == t.session_id).map(|x| x.id);
+                        s.selection.set(&t.session_id, next);
                     }
-                    t.id
+                    (t.id, t.session_id, next)
                 })
             };
-            if let Some(id) = gone {
-                browser::emit_event(app, &v.label, BrowserEvent::Closed { id });
+            if let Some((id, scope, next)) = gone {
+                browser::emit_event(app, &v.label, &scope, BrowserEvent::Closed { id });
+                if let Some(next) = next { emit_tab(app, v, next); }
                 refresh_screencast(v);
             }
         }
@@ -683,7 +698,7 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
             let ours = {
                 let mut s = v.state.lock().unwrap();
                 let tab = s.tabs.iter().find(|t| t.page.session == session).map(|t| t.id);
-                if let (true, Some(tab)) = (s.casting.as_deref() == Some(session), tab) {
+                if let (true, Some(tab)) = (s.casting.as_deref() == Some(session) && s.visible && s.frame_session == s.shown_session && tab == s.selection.active(&s.shown_session), tab) {
                     let meta = p.get("metadata").cloned().unwrap_or(Value::Null);
                     let data = p.get("data").and_then(|d| d.as_str()).unwrap_or("");
                     let width = meta.get("deviceWidth").and_then(|w| w.as_f64()).unwrap_or(0.0);
@@ -723,7 +738,7 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
                 seq
             };
             let text = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").chars().take(4000).collect::<String>();
-            browser::emit_event(app, &v.label, BrowserEvent::Dialog { id, dialog: kind, message: text("message"), default_prompt: text("defaultPrompt") });
+            emit_for_tab(app, v, id, BrowserEvent::Dialog { id, dialog: kind, message: text("message"), default_prompt: text("defaultPrompt") });
             // An unanswered dialog would hold the page (and every call to it) for good.
             let (app, v) = (app.clone(), v.clone());
             std::thread::spawn(move || {
@@ -738,14 +753,14 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
                 };
                 if still_open {
                     let _ = page.call_within("Page.handleJavaScriptDialog", json!({ "accept": false }), Duration::from_secs(5));
-                    browser::emit_event(&app, &v.label, BrowserEvent::DialogClosed { id });
+                    emit_for_tab(&app, &v, id, BrowserEvent::DialogClosed { id });
                 }
             });
         }
         "Page.javascriptDialogClosed" => {
             let Some((id, _)) = own_tab(v, session) else { return };
             v.state.lock().unwrap().dialogs.remove(&id);
-            browser::emit_event(app, &v.label, BrowserEvent::DialogClosed { id });
+            emit_for_tab(app, v, id, BrowserEvent::DialogClosed { id });
         }
         "Page.fileChooserOpened" => {
             let Some((id, page)) = own_tab(v, session) else { return };
@@ -772,7 +787,7 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
             match message.get("kind").and_then(Value::as_str) {
                 Some("cursor") => {
                     let cursor = cursor_keyword(message.get("cursor").and_then(Value::as_str).unwrap_or("")).to_string();
-                    browser::emit_event(app, &v.label, BrowserEvent::Cursor { id, cursor });
+                    emit_for_tab(app, v, id, BrowserEvent::Cursor { id, cursor });
                 }
                 // A select the agent's click opened gets no menu: the agent does not read the panel.
                 Some("select") if user_recent(v, id, MENU_WINDOW) => {
@@ -782,23 +797,24 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
                     let options = options.into_iter().take(MAX_OPTIONS).map(clean_option).collect();
                     let selected = message.get("selected").and_then(Value::as_i64).unwrap_or(-1);
                     v.state.lock().unwrap().menus.insert(id, context);
-                    browser::emit_event(app, &v.label, BrowserEvent::Select { id, options, selected });
+                    emit_for_tab(app, v, id, BrowserEvent::Select { id, options, selected });
                 }
                 Some("picker") if user_recent(v, id, MENU_WINDOW) => {
                     let Some(context) = p.get("executionContextId").and_then(Value::as_i64) else { return };
                     let text = |k: &str| message.get(k).and_then(Value::as_str).unwrap_or("").chars().take(64).collect::<String>();
                     let Some(input) = picker_type(&text("type")) else { return };
                     v.state.lock().unwrap().pickers.insert(id, context);
-                    browser::emit_event(
+                    emit_for_tab(
                         app,
-                        &v.label,
+                        v,
+                        id,
                         BrowserEvent::Picker { id, input: input.into(), value: text("value"), min: text("min"), max: text("max"), step: text("step") },
                     );
                 }
                 Some("contextmenu") if user_recent(v, id, MENU_WINDOW) => {
                     let link = context_link(message.get("link").and_then(Value::as_str));
                     let flag = |k: &str| message.get(k).and_then(Value::as_bool).unwrap_or(false);
-                    browser::emit_event(app, &v.label, BrowserEvent::ContextMenu { id, link, selection: flag("selection"), editable: flag("editable") });
+                    emit_for_tab(app, v, id, BrowserEvent::ContextMenu { id, link, selection: flag("selection"), editable: flag("editable") });
                 }
                 _ => {}
             }
@@ -818,8 +834,9 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
                 return;
             }
             let file: String = p.get("suggestedFilename").and_then(Value::as_str).unwrap_or("download").chars().take(200).collect();
-            v.state.lock().unwrap().downloads.insert(guid, (id, file.clone()));
-            browser::emit_event(app, &v.label, BrowserEvent::Download { id, file, state: "started".into(), path: None });
+            let Some(scope) = tab_scope(v, id) else { return };
+            v.state.lock().unwrap().downloads.insert(guid, (id, file.clone(), scope.clone()));
+            browser::emit_event(app, &v.label, &scope, BrowserEvent::Download { id, file, state: "started".into(), path: None });
         }
         // Browser-wide, with the saved file's path: each view answers only for its own downloads.
         "Browser.downloadProgress" => {
@@ -829,7 +846,7 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
             }
             let Some(guid) = p.get("guid").and_then(Value::as_str) else { return };
             let mine = v.state.lock().unwrap().downloads.remove(guid);
-            let Some((id, file)) = mine else { return };
+            let Some((id, file, scope)) = mine else { return };
             // The staged file, which must be in this browser's staging folder.
             let staged = p.get("filePath").and_then(Value::as_str).map(PathBuf::from).filter(|f| f.starts_with(&v.chrome.staging));
             let saved = match (state, staged) {
@@ -838,7 +855,7 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
             };
             if let Some(path) = &saved {
                 let mut s = v.state.lock().unwrap();
-                s.saved.push(path.clone());
+                s.saved.push((path.clone(), scope.clone()));
                 if s.saved.len() > MAX_SAVED {
                     let extra = s.saved.len() - MAX_SAVED;
                     s.saved = s.saved.split_off(extra);
@@ -847,7 +864,7 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
             // A download that could not be moved into Downloads is reported as stopped.
             let state = if saved.is_some() { "completed" } else { "canceled" };
             let path = saved.map(|p| p.to_string_lossy().into_owned());
-            browser::emit_event(app, &v.label, BrowserEvent::Download { id, file, state: state.to_string(), path });
+            browser::emit_event(app, &v.label, &scope, BrowserEvent::Download { id, file, state: state.to_string(), path });
         }
         _ => {}
     }
@@ -1000,7 +1017,7 @@ fn refresh_screencast(v: &View) {
 fn refresh_screencast_locked(v: &View) {
     let (want, current, viewport) = {
         let s = v.state.lock().unwrap();
-        let want = if s.visible && s.frames.is_some() { s.active.and_then(|a| s.tabs.iter().find(|t| t.id == a)).map(|t| t.page.clone()) } else { None };
+        let want = if s.visible && s.frames.is_some() && s.frame_session == s.shown_session { s.selection.active(&s.shown_session).and_then(|a| s.tabs.iter().find(|t| t.id == a)).map(|t| t.page.clone()) } else { None };
         (want, s.casting.clone(), s.viewport)
     };
     let want_session = want.as_ref().map(|p| p.session.clone());
@@ -1026,7 +1043,8 @@ fn refresh_screencast_locked(v: &View) {
 }
 
 /// Add an attached page as the view's new active tab.
-fn adopt(app: &AppHandle, v: &Arc<View>, page: Arc<Page>, reveal: bool, opener_url: Option<String>, opener_tab: Option<u64>) -> Result<BrowserTabInfo, String> {
+fn adopt(app: &AppHandle, v: &Arc<View>, page: Arc<Page>, session_id: Option<String>, opener: Option<(u64, Option<String>)>) -> Result<BrowserTabInfo, String> {
+    let (opener_tab, opener_url) = opener.map_or((None, None), |(id, url)| (Some(id), url));
     let id = browser::next_tab_id(app);
     let viewport = v.state.lock().unwrap().viewport;
     apply_viewport(&page, viewport);
@@ -1043,18 +1061,18 @@ fn adopt(app: &AppHandle, v: &Arc<View>, page: Arc<Page>, reveal: bool, opener_u
             return Err("This project's browser closed".into());
         }
         let mut s = v.state.lock().unwrap();
-        s.tabs.push(Tab { id, page, url, title, loading: false, opener_url, opener_tab });
-        s.active = Some(id);
+        s.tabs.push(Tab { id, page, url, title, loading: false, opener_url, opener_tab, session_id: session_id.clone() });
+        s.selection.set(&session_id, Some(id));
     }
     // Once the tab is the view's, so its dialogs (no longer answered by the page) reach `on_event`.
     let _ = ui_page.enable_panel_ui();
     refresh_screencast(v);
     emit_tab(app, v, id);
-    if reveal {
-        browser::emit_event(app, &v.label, BrowserEvent::Show { id });
+    if opener_tab.is_some() {
+        browser::emit_event(app, &v.label, &session_id, BrowserEvent::Show { id });
     }
     let s = v.state.lock().unwrap();
-    Ok(s.tabs.iter().find(|t| t.id == id).map(|t| tab_info(t, s.active)).expect("tab just added"))
+    s.tabs.iter().find(|t| t.id == id).map(|t| tab_info(t, s.selection.active(&session_id))).ok_or_else(|| "Browser tab closed while opening".into())
 }
 
 /// The CDP connection of the view's browser (started if needed), for browser-wide calls.
@@ -1069,9 +1087,13 @@ pub fn running_cdp(app: &AppHandle, label: &str) -> Option<Arc<super::cdp::Cdp>>
 
 /// Open a tab on `url` (already normalised and allowed).
 pub fn open_tab(app: &AppHandle, label: &str, url: &str) -> Result<BrowserTabInfo, String> {
+    open_tab_for(app, label, url, None)
+}
+
+pub(crate) fn open_tab_for(app: &AppHandle, label: &str, url: &str, session_id: Option<String>) -> Result<BrowserTabInfo, String> {
     let v = view(app, label)?;
     let page = v.browser.open_page()?;
-    let info = adopt(app, &v, page.clone(), false, None, None)?;
+    let info = adopt(app, &v, page.clone(), session_id.clone(), None)?;
     if let Err(e) = page.navigate(url) {
         // No blank tab is left behind.
         page.close();
@@ -1086,7 +1108,7 @@ pub fn open_tab(app: &AppHandle, label: &str, url: &str) -> Result<BrowserTabInf
         }
     }
     emit_tab(app, &v, info.id);
-    Ok(list(app, label).into_iter().find(|x| x.id == info.id).unwrap_or(info))
+    Ok(list_for(app, label, &session_id).into_iter().find(|x| x.id == info.id).unwrap_or(info))
 }
 
 /// The address consent judges for tab `id`, read from the browser: the tab's own, except that a
@@ -1109,47 +1131,59 @@ pub fn consent_url(app: &AppHandle, label: &str, id: u64) -> String {
 
 /// The page of tab `id` (or the active tab).
 pub fn page(app: &AppHandle, label: &str, id: Option<u64>) -> Result<(u64, Arc<Page>), String> {
+    page_for(app, label, &None, id)
+}
+
+pub(crate) fn page_for(app: &AppHandle, label: &str, session_id: &Option<String>, id: Option<u64>) -> Result<(u64, Arc<Page>), String> {
     let v = view(app, label)?;
     let s = v.state.lock().unwrap();
-    let id = id.or(s.active).ok_or("No browser tab is open; call browser_navigate first")?;
-    s.tabs.iter().find(|t| t.id == id).map(|t| (t.id, t.page.clone())).ok_or_else(|| format!("No browser tab {id} in this project"))
+    let id = id.or(s.selection.active(session_id)).ok_or("No browser tab is open; call browser_navigate first")?;
+    s.tabs.iter().find(|t| t.id == id && t.session_id == *session_id).map(|t| (t.id, t.page.clone())).ok_or_else(|| format!("No browser tab {id} in this session"))
 }
 
 pub fn list(app: &AppHandle, label: &str) -> Vec<BrowserTabInfo> {
-    let Some(v) = app.state::<Engines>().views.lock().unwrap().get(label).cloned() else { return Vec::new() };
-    let s = v.state.lock().unwrap();
-    s.tabs.iter().map(|t| tab_info(t, s.active)).collect()
+    list_for(app, label, &None)
 }
 
-pub fn select(app: &AppHandle, label: &str, id: u64) -> Result<(), String> {
+pub(crate) fn has_tabs(app: &AppHandle, label: &str) -> bool {
+    existing(app, label).is_some_and(|v| !v.state.lock().unwrap().tabs.is_empty())
+}
+
+pub(crate) fn list_for(app: &AppHandle, label: &str, session_id: &Option<String>) -> Vec<BrowserTabInfo> {
+    let Some(v) = app.state::<Engines>().views.lock().unwrap().get(label).cloned() else { return Vec::new() };
+    let s = v.state.lock().unwrap();
+    s.tabs.iter().filter(|t| t.session_id == *session_id).map(|t| tab_info(t, s.selection.active(session_id))).collect()
+}
+
+pub(crate) fn select(app: &AppHandle, label: &str, session_id: &Option<String>, id: u64) -> Result<(), String> {
     let v = view(app, label)?;
     {
         let mut s = v.state.lock().unwrap();
-        if !s.tabs.iter().any(|t| t.id == id) {
+        if !s.tabs.iter().any(|t| t.id == id && t.session_id == *session_id) {
             return Err(format!("No browser tab {id} in this project"));
         }
-        s.active = Some(id);
+        s.selection.set(session_id, Some(id));
     }
     refresh_screencast(&v);
     Ok(())
 }
 
 /// Show the panel on tab `id` (the agent acted on it).
-pub fn reveal(app: &AppHandle, label: &str, id: u64) {
-    if select(app, label, id).is_ok() {
-        browser::emit_event(app, label, BrowserEvent::Show { id });
+pub fn reveal(app: &AppHandle, label: &str, session_id: &Option<String>, id: u64) {
+    if select(app, label, session_id, id).is_ok() {
+        browser::emit_event(app, label, session_id, BrowserEvent::Show { id });
     }
 }
 
-pub fn close_tab(app: &AppHandle, label: &str, id: u64) -> Result<(), String> {
-    let (_, page) = page(app, label, Some(id))?;
+pub(crate) fn close_tab(app: &AppHandle, label: &str, session_id: &Option<String>, id: u64) -> Result<(), String> {
+    let (_, page) = page_for(app, label, session_id, Some(id))?;
     // `Target.targetDestroyed` removes it and tells the view.
     page.close();
     Ok(())
 }
 
-pub fn go(app: &AppHandle, label: &str, id: u64, action: &str) -> Result<(), String> {
-    let (_, page) = page(app, label, Some(id))?;
+pub(crate) fn go(app: &AppHandle, label: &str, session_id: &Option<String>, id: u64, action: &str) -> Result<(), String> {
+    let (_, page) = page_for(app, label, session_id, Some(id))?;
     match action {
         "back" => page.history(-1),
         "forward" => page.history(1),
@@ -1163,10 +1197,11 @@ pub fn go(app: &AppHandle, label: &str, id: u64, action: &str) -> Result<(), Str
 pub fn layout(app: &AppHandle, label: &str) {
     let Some(v) = existing(app, label) else { return };
     let _cast = v.cast.lock().unwrap();
-    let (bounds, visible, scale) = browser::chromium_layout(app, label);
+    let browser::PanelLayout { bounds, scale, session_id, .. } = browser::panel_layout(app, label);
     let (pages, changed) = {
         let mut s = v.state.lock().unwrap();
-        s.visible = visible && bounds.is_some();
+        s.visible = bounds.is_some();
+        s.shown_session = session_id;
         let next = bounds.filter(|b| b.width >= 1.0 && b.height >= 1.0).map(|b| (b.width, b.height, scale.clamp(1.0, 3.0)));
         let changed = next.is_some() && next != s.viewport;
         if next.is_some() {
@@ -1189,36 +1224,45 @@ pub fn layout(app: &AppHandle, label: &str) {
 }
 
 /// The view's canvas wants frames on `channel` (replacing any earlier one).
-pub fn attach_frames(app: &AppHandle, label: &str, channel: Channel<Frame>) -> Result<(), String> {
+pub(crate) fn attach_frames(app: &AppHandle, label: &str, session_id: Option<String>, seq: u64, channel: Channel<Frame>) -> Result<(), String> {
     let v = view(app, label)?;
     {
         let mut s = v.state.lock().unwrap();
+        if seq < s.frame_channel_seq { return Ok(()); }
+        s.frame_channel_seq = seq;
+        s.frame_session = session_id;
         s.frames = Some(channel);
-        s.casting = None;
     }
     refresh_screencast(&v);
     Ok(())
 }
 
 /// The JPEG of the newest screencast frame, if it is of tab `tab` (empty otherwise).
-pub fn frame(app: &AppHandle, label: &str, tab: u64) -> Arc<Vec<u8>> {
-    existing(app, label).and_then(|v| v.state.lock().unwrap().frame_of(tab)).unwrap_or_default()
+pub(crate) fn frame(app: &AppHandle, label: &str, session_id: &Option<String>, tab: u64) -> Arc<Vec<u8>> {
+    existing(app, label).and_then(|v| {
+        let s = v.state.lock().unwrap();
+        (s.shown_session == *session_id && s.selection.active(session_id) == Some(tab)).then(|| s.frame_of(tab)).flatten()
+    }).unwrap_or_default()
 }
 
 /// Queue the user's input for tab `id`; one worker per view applies it in arrival order.
-pub fn input(app: &AppHandle, label: &str, id: u64, ev: InputEvent) -> Result<(), String> {
+pub(crate) fn input(app: &AppHandle, label: &str, session_id: &Option<String>, id: u64, ev: InputEvent) -> Result<(), String> {
     let v = existing(app, label).ok_or("The browser is not running")?;
-    if ev.is_intent() {
-        v.state.lock().unwrap().last_input = Some((id, Instant::now()));
+    {
+        let mut s = v.state.lock().unwrap();
+        if !s.tabs.iter().any(|t| t.id == id && t.session_id == *session_id) {
+            return Err(format!("No browser tab {id} in this session"));
+        }
+        if ev.is_intent() { s.last_input = Some((id, Instant::now())); }
     }
     let tx = v.input.lock().unwrap().clone().ok_or("The browser is closing")?;
     tx.send((id, ev)).map_err(|_| "The browser is closing".to_string())
 }
 
 /// The user's answer to the dialog on tab `id`.
-pub fn answer_dialog(app: &AppHandle, label: &str, id: u64, accept: bool, text: Option<String>) -> Result<(), String> {
+pub(crate) fn answer_dialog(app: &AppHandle, label: &str, session_id: &Option<String>, id: u64, accept: bool, text: Option<String>) -> Result<(), String> {
     let v = existing(app, label).ok_or("The browser is not running")?;
-    let (_, page) = page(app, label, Some(id))?;
+    let (_, page) = page_for(app, label, session_id, Some(id))?;
     let mut params = json!({ "accept": accept });
     if let Some(t) = text {
         params["promptText"] = json!(t);
@@ -1232,10 +1276,10 @@ pub fn answer_dialog(app: &AppHandle, label: &str, id: u64, accept: bool, text: 
 }
 
 /// Show a file this view's browser downloaded in the Finder.
-pub fn show_download(app: &AppHandle, label: &str, path: &str) -> Result<(), String> {
+pub(crate) fn show_download(app: &AppHandle, label: &str, session_id: &Option<String>, path: &str) -> Result<(), String> {
     let v = existing(app, label).ok_or("The browser is not running")?;
     let path = PathBuf::from(path);
-    if !v.state.lock().unwrap().saved.contains(&path) {
+    if !v.state.lock().unwrap().saved.iter().any(|(p, scope)| p == &path && scope == session_id) {
         return Err("This is not a file the browser panel downloaded".into());
     }
     let status = std::process::Command::new("/usr/bin/open").arg("-R").arg(&path).status().map_err(|e| format!("Could not show the file: {e}"))?;
@@ -1247,15 +1291,15 @@ pub fn show_download(app: &AppHandle, label: &str, path: &str) -> Result<(), Str
 }
 
 /// Apply the value the user chose (`None`: no change) in tab `id`'s open date, time or color picker.
-pub fn set_picked(app: &AppHandle, label: &str, id: u64, value: Option<String>) -> Result<(), String> {
+pub(crate) fn set_picked(app: &AppHandle, label: &str, session_id: &Option<String>, id: u64, value: Option<String>) -> Result<(), String> {
     let v = existing(app, label).ok_or("The browser is not running")?;
+    let (_, page) = page_for(app, label, session_id, Some(id))?;
     let context = {
         let mut s = v.state.lock().unwrap();
         // What the page does on the change (an alert, say) answers the user.
         s.last_input = Some((id, Instant::now()));
         s.pickers.remove(&id).ok_or("No picker is open on this tab")?
     };
-    let (_, page) = page(app, label, Some(id))?;
     // As JSON: the value is the user's text, never script.
     let arg = match value {
         Some(text) => serde_json::to_string(&text.chars().take(64).collect::<String>()).map_err(|e| e.to_string())?,
@@ -1265,15 +1309,15 @@ pub fn set_picked(app: &AppHandle, label: &str, id: u64, value: Option<String>) 
 }
 
 /// Apply the user's choice (`None`: no change) in tab `id`'s open select menu.
-pub fn pick_option(app: &AppHandle, label: &str, id: u64, index: Option<u32>) -> Result<(), String> {
+pub(crate) fn pick_option(app: &AppHandle, label: &str, session_id: &Option<String>, id: u64, index: Option<u32>) -> Result<(), String> {
     let v = existing(app, label).ok_or("The browser is not running")?;
+    let (_, page) = page_for(app, label, session_id, Some(id))?;
     let context = {
         let mut s = v.state.lock().unwrap();
         // What the page does on the change (an alert, say) answers the user.
         s.last_input = Some((id, Instant::now()));
         s.menus.remove(&id).ok_or("No select menu is open on this tab")?
     };
-    let (_, page) = page(app, label, Some(id))?;
     let i = index.map_or(-1, i64::from);
     page.evaluate_in(context, &format!("globalThis.__kxUiPick ? globalThis.__kxUiPick({i}) : false"), Duration::from_secs(5)).map(|_| ())
 }
@@ -1285,8 +1329,8 @@ pub fn as_expression(body: &str) -> String {
 
 /// Let the user pick an element on tab `id` with the panel's picker script, run in an isolated
 /// world; a picked element gets a PNG of its visible part under `screenshot`.
-pub fn pick(app: &AppHandle, label: &str, id: u64, script: &str, timeout: Duration) -> Result<Value, String> {
-    let (_, page) = page(app, label, Some(id))?;
+pub(crate) fn pick(app: &AppHandle, label: &str, session_id: &Option<String>, id: u64, script: &str, timeout: Duration) -> Result<Value, String> {
+    let (_, page) = page_for(app, label, session_id, Some(id))?;
     let context = page.isolated_world("keryx-picker")?;
     let v = view(app, label)?;
     v.pickers.lock().unwrap().insert(id, context);
@@ -1317,8 +1361,8 @@ pub fn pick(app: &AppHandle, label: &str, id: u64, script: &str, timeout: Durati
 }
 
 /// Stop a running picker on tab `id`; its `pick` answers `{cancelled: true}`.
-pub fn pick_cancel(app: &AppHandle, label: &str, id: u64, cancel_body: &str) -> Result<(), String> {
-    let (_, page) = page(app, label, Some(id))?;
+pub(crate) fn pick_cancel(app: &AppHandle, label: &str, session_id: &Option<String>, id: u64, cancel_body: &str) -> Result<(), String> {
+    let (_, page) = page_for(app, label, session_id, Some(id))?;
     let context = view(app, label)?.pickers.lock().unwrap().get(&id).copied();
     if let Some(context) = context {
         page.evaluate_in(context, &format!("(() => {{ {cancel_body} }})()"), Duration::from_secs(5))?;
