@@ -1,0 +1,124 @@
+// Loading and validating the assistant's `config.json` (flow 540, task T5).
+//
+// The file holds settings, never a model id: models come from the routing tiers on every call
+// (src/assistant/model-tier.ts), so a tier name is the only model-shaped value accepted here.
+// Missing file means defaults. A file that exists and does not validate is a reason, not a quiet
+// fall back to defaults: an operator who wrote `deadlineSeconds: 5` and mistyped it must hear about
+// it, and the caller (the process) refuses to start rather than run on settings nobody chose.
+//
+// Unknown keys are rejected for the same reason: a `model` key would be a model id stored in the
+// assistant directory, which AC2 forbids.
+
+import { isDefiniteAbsence, readConfigFile } from "../lib/config-dir";
+import { assistantConfigPath } from "./paths";
+import { ASSISTANT_TIERS, type AssistantConfig, type AssistantTier } from "./types";
+
+export const DEFAULT_DEADLINE_SECONDS = 120;
+/** A session never waits longer than this for the assistant, whatever the file says. */
+export const MAX_DEADLINE_SECONDS = 3600;
+
+export function defaultAssistantConfig(): AssistantConfig {
+  return {
+    telegram: { topicName: null },
+    deadlineSeconds: DEFAULT_DEADLINE_SECONDS,
+    breaker: { consecutive: 3, flood: 20 },
+    tiers: { triage: "light", judgement: "standard" },
+  };
+}
+
+export type LoadConfigResult =
+  | { ok: true; config: AssistantConfig; source: "defaults" | "file" }
+  | { ok: false; reason: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function unknownKeys(value: Record<string, unknown>, allowed: readonly string[], where: string): string | undefined {
+  const extra = Object.keys(value).find((key) => !allowed.includes(key));
+  return extra === undefined ? undefined : `${where}: unknown key "${extra}"`;
+}
+
+function positiveInt(value: unknown, where: string, max: number): { ok: true; value: number } | { ok: false; reason: string } {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > max) {
+    return { ok: false, reason: `${where} must be a whole number from 1 to ${max}` };
+  }
+  return { ok: true, value };
+}
+
+function tier(value: unknown, where: string): { ok: true; value: AssistantTier } | { ok: false; reason: string } {
+  return typeof value === "string" && (ASSISTANT_TIERS as readonly string[]).includes(value)
+    ? { ok: true, value: value as AssistantTier }
+    : { ok: false, reason: `${where} must be "light" or "standard"` };
+}
+
+/** Validate a parsed `config.json` over the defaults. Pure. */
+export function parseAssistantConfig(raw: unknown): LoadConfigResult {
+  if (!isRecord(raw)) return { ok: false, reason: "config.json must be a JSON object" };
+  const config = defaultAssistantConfig();
+  const top = unknownKeys(raw, ["telegram", "deadlineSeconds", "breaker", "tiers"], "config.json");
+  if (top !== undefined) return { ok: false, reason: top };
+
+  if (raw.deadlineSeconds !== undefined) {
+    const parsed = positiveInt(raw.deadlineSeconds, "deadlineSeconds", MAX_DEADLINE_SECONDS);
+    if (!parsed.ok) return parsed;
+    config.deadlineSeconds = parsed.value;
+  }
+
+  if (raw.telegram !== undefined) {
+    if (!isRecord(raw.telegram)) return { ok: false, reason: "telegram must be an object" };
+    const extra = unknownKeys(raw.telegram, ["topicName"], "telegram");
+    if (extra !== undefined) return { ok: false, reason: extra };
+    const name = raw.telegram.topicName;
+    if (name !== undefined && name !== null) {
+      // Telegram caps a forum topic name at 128 characters.
+      if (typeof name !== "string" || name.trim().length === 0 || name.length > 128) {
+        return { ok: false, reason: "telegram.topicName must be a non-empty string of at most 128 characters" };
+      }
+      config.telegram.topicName = name;
+    }
+  }
+
+  if (raw.breaker !== undefined) {
+    if (!isRecord(raw.breaker)) return { ok: false, reason: "breaker must be an object" };
+    const extra = unknownKeys(raw.breaker, ["consecutive", "flood"], "breaker");
+    if (extra !== undefined) return { ok: false, reason: extra };
+    for (const key of ["consecutive", "flood"] as const) {
+      if (raw.breaker[key] === undefined) continue;
+      const parsed = positiveInt(raw.breaker[key], `breaker.${key}`, 10_000);
+      if (!parsed.ok) return parsed;
+      config.breaker[key] = parsed.value;
+    }
+  }
+
+  if (raw.tiers !== undefined) {
+    if (!isRecord(raw.tiers)) return { ok: false, reason: "tiers must be an object" };
+    const extra = unknownKeys(raw.tiers, ["triage", "judgement"], "tiers");
+    if (extra !== undefined) return { ok: false, reason: extra };
+    for (const key of ["triage", "judgement"] as const) {
+      if (raw.tiers[key] === undefined) continue;
+      const parsed = tier(raw.tiers[key], `tiers.${key}`);
+      if (!parsed.ok) return parsed;
+      config.tiers[key] = parsed.value;
+    }
+  }
+
+  return { ok: true, config, source: "file" };
+}
+
+/** Load `<assistant dir>/config.json`. Absent means defaults; anything else that fails is a reason. */
+export function loadAssistantConfig(dir?: string): LoadConfigResult {
+  const read = readConfigFile(assistantConfigPath(dir));
+  if (!read.ok) {
+    return isDefiniteAbsence(read.reason)
+      ? { ok: true, config: defaultAssistantConfig(), source: "defaults" }
+      : { ok: false, reason: `config.json cannot be read (${read.reason})` };
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(read.text);
+  } catch {
+    return { ok: false, reason: "config.json is not valid JSON" };
+  }
+  return parseAssistantConfig(raw);
+}

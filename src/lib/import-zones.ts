@@ -287,6 +287,12 @@ export const ZONE_TABLE: readonly ZoneEntry[] = [
   // `lib/config-dir` and the network only through its single HTTP client file,
   // and only the shell (`tui/`, `commands/`) imports it, so it is a client-zone leaf.
   { segment: "remote", zone: "client" },
+  // The operator assistant (flow 540): a per-machine process that answers or escalates the requests
+  // of opted-in sessions. It reads the remote registry, session leases and bus presence and runs one
+  // model turn through harness routing, and reaches the filesystem only through `lib/config-dir`.
+  // Client for the same reason `remote` is: only the shell and the commands layer import it, and it
+  // needs the harness and session modules a core zone may not import.
+  { segment: "assistant", zone: "client" },
   // The scheduled digest (flow 389): the serve-side ticker that fires the
   // stored digest schedule, builds its read-only GitHub + product-index report
   // and hands it to the remote hub. It builds ON the flow 295 agent-task and

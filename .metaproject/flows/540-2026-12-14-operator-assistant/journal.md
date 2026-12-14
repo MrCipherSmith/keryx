@@ -12,3 +12,13 @@
 - 2026-12-14T21:22:10.098Z - task-added: T8: A1.8: keryx assistant CLI, Shell /assistant view, read-only Desktop panel (AC14)
 - 2026-12-14T21:22:10.492Z - task-added: T9: Verify: focused tests, check:static, AC-to-test table, package and roadmap status (AC16, AC17)
 - 2026-12-14T21:30:45.242Z - task-done: T1: Collect remaining context
+- 2026-12-14T21:31:52.572Z - task-attempt: T5: started (attempt 1) — 540-T5 dispatched to a sonnet worker (general-purpose with brief)
+
+## T5 accepted (DONE_WITH_CONCERNS)
+- Verified independently: `bun test src/assistant/` 48 pass, 0 fail.
+- Concern: the `quick` and `default` routing categories default to mode `baseline`, so with no operator config `resolveAssistantModel` returns the saved session model; tier pools apply once the operator sets those categories to `auto`. Pinned by a test.
+- Concern: `unattended-adapter.ts` does not export its snapshot builder, so `model-tier.ts` carries an unpinned copy; the live catalogue path is covered only through the test seam.
+- For T8: the `run` verb must abort on SIGTERM (stopAssistant never sends SIGKILL); a hidden `--dir <dir>` flag is needed because spawn passes it for a dir override.
+- Gap: pending rows past their deadline are not expired in T5; expiry comes with A1.
+- Choices by the worker: a request whose args hold a credential-shaped string is refused (`secret-in-request`); an unreadable resolution file closes the row as `dropped`; `partial` feed sources count as covered; an absent remote registry file is `unavailable`.
+- Dispatch deviation: the brief was a prompt, not a validated subagent-dispatch JSON.
