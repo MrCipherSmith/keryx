@@ -39,6 +39,12 @@ const progressSchema = z.object({
   reservedTokens: count.optional(),
   stopReason: z.string().max(512).optional(),
   dispatchWaves: count.optional(),
+  settledAt: count.optional(),
+  usageReported: z.boolean().optional(),
+  lastProgressAt: count.optional(),
+  verifiedSlices: z.object({ verified: count, total: count }).optional(),
+  verifiedDispatch: hash.optional(),
+  verifiedAssignments: z.object({ verified: count, pending: count, total: count }).optional(),
   money: z.object({ spent: z.number().nonnegative(), reserved: z.number().nonnegative() }).optional(),
   receipts: z.array(assignment.extend({ bodyDigest: hash })).max(256).optional(),
   milestones: z.array(z.enum(["planned", "completion-gate"])).max(2).optional(),
@@ -190,22 +196,22 @@ export async function observeAutoReviewProgress(root: string, run: AutoReviewChe
 
 /** Only called at the host-verified planning or completion boundary, never on a PR status change. */
 export function recordAutoReviewMilestone(progress: AutoReviewProgress, milestone: "planned" | "completion-gate"): boolean {
-  if (!progress.slice) return false;
   const milestones = progress.milestones ??= [];
   if (milestones.includes(milestone)) return false;
   milestones.push(milestone);
-  progress.slice.advanced = true;
+  progress.lastProgressAt = Date.now();
+  if (progress.slice) progress.slice.advanced = true;
   return true;
 }
 
 /** Bind the native writer's receipt to this package (not to text from the parent or a tool reply). */
 export function recordSavedReviewAssignment(run: AutoReviewCheckpoint, receipt: { file: string; key: string; text: string }): boolean {
-  if (!run.package || !run.progress.slice) return false;
+  if (!run.package) return false;
   const ref = `raw/${path.basename(receipt.file)}`;
   const checked = assignment.safeParse({ key: receipt.key, ref });
   if (!checked.success || receipt.file !== path.join(run.package.dir, ref)) return false;
   const receipts = run.progress.receipts ??= [];
-  if (run.progress.results.some(result => result.key === receipt.key || result.ref === ref)) return false;
+  if (run.progress.slice && run.progress.results.some(result => result.key === receipt.key || result.ref === ref)) return false;
   const prior = receipts.findIndex(r => r.ref === ref);
   const next = { ...checked.data, bodyDigest: digest(splitUsage(receipt.text).body.trim()) };
   if (prior >= 0) receipts[prior] = next;
@@ -215,8 +221,9 @@ export function recordSavedReviewAssignment(run: AutoReviewCheckpoint, receipt: 
 }
 
 async function observeAssignments(root: string, dir: string, progress: AutoReviewProgress): Promise<void> {
-  const [planText, queue] = await Promise.all([
+  const [planText, queue, manifest] = await Promise.all([
     scopedFile(dir, "plan.json", 256 * 1024), scopedFile(dir, "desktop-dispatch.json", 256 * 1024),
+    scopedFile(dir, "slices/manifest.json", 256 * 1024),
   ]);
   if (planText && !progress.slice) progress.planRevision = digest(planText);
   if (!queue) return;
@@ -224,14 +231,14 @@ async function observeAssignments(root: string, dir: string, progress: AutoRevie
   try { raw = JSON.parse(queue); } catch { return; } // Keep prior evidence if the queue is unreadable.
   const checked = dispatch.safeParse(raw);
   if (!checked.success) return;
+  const routes = checked.data.modelRouting;
+  const revision = planText && digest(planText);
+  const fixed = revision && digest(JSON.stringify([revision, routes.map(route => JSON.stringify([
+    route.assignmentKey, route.result, [...route.slices].sort(),
+  ])).sort()]));
   if (progress.slice) {
-    if (!planText || !checked.data.modelRouting.length) return;
+    if (!revision || !fixed || !routes.length) return;
     // Fix the assignment identities and their coverage, not the queue order or status.
-    const revision = digest(planText);
-    const routes = checked.data.modelRouting.map(route => JSON.stringify([
-      route.assignmentKey, route.result, [...route.slices].sort(),
-    ])).sort();
-    const fixed = digest(JSON.stringify([revision, routes]));
     if (progress.fixedDispatch !== undefined && progress.fixedDispatch !== fixed) return;
     progress.fixedDispatch = fixed;
     progress.planRevision = revision;
@@ -240,29 +247,70 @@ async function observeAssignments(root: string, dir: string, progress: AutoRevie
   const usedRefs = new Set(progress.results.map(result => result.ref));
   const pending = new Map<string, z.infer<typeof assignment>>();
   const receipts = new Map(progress.receipts?.map(receipt => [receipt.ref, receipt]));
-  const observed = await mapBounded(checked.data.modelRouting, 4, async route => {
+  const observed = await mapBounded(routes, 4, async route => {
     const ref = `raw/${path.basename(route.result)}`;
     const file = path.join(dir, ref);
     if (!resultPath.safeParse(ref).success || (path.resolve(dir, route.result) !== file && path.resolve(root, route.result) !== file)) return;
-    if (progress.slice && (usedRefs.has(ref) || results.has(route.assignmentKey))) return;
     const receipt = receipts.get(ref);
-    if (progress.slice && receipt?.key !== route.assignmentKey) return { key: route.assignmentKey, ref, digest: undefined };
+    if (progress.slice && (usedRefs.has(ref) || results.has(route.assignmentKey))) {
+      const saved = results.get(route.assignmentKey);
+      // These results were already verified under this fixed dispatch.
+      return { ref, key: route.assignmentKey, digest: saved?.ref === ref ? saved.digest : undefined,
+        verified: saved?.ref === ref && receipt?.key === route.assignmentKey };
+    }
+    if (progress.slice && receipt?.key !== route.assignmentKey) return { key: route.assignmentKey, ref, digest: undefined, verified: false };
     const text = await scopedFile(dir, ref, 256 * 1024);
     const reviewer = path.basename(ref).replace(/-w[1-9]\d*\.txt$/, "");
     const key = route.assignmentKey;
-    const complete = text && (!progress.slice || receipt?.bodyDigest === digest(splitUsage(text).body.trim())) &&
-      finishedDesktopAssignment(text, reviewer, key, route.slices);
-    return { key, ref, digest: complete ? digest(text) : undefined };
+    const verified = !!text && receipt?.key === key && receipt.bodyDigest === digest(splitUsage(text).body.trim());
+    const complete = !!text && (!progress.slice || verified) && finishedDesktopAssignment(text, reviewer, key, route.slices);
+    return { key, ref, digest: complete ? digest(text) : undefined, verified: verified && complete };
   });
   for (const entry of observed) {
     if (!entry || (progress.slice && (results.has(entry.key) || usedRefs.has(entry.ref)))) continue;
     if (entry.digest) {
-      results.set(entry.key, { ...entry, digest: entry.digest });
+      results.set(entry.key, { key: entry.key, ref: entry.ref, digest: entry.digest });
       usedRefs.add(entry.ref);
     } else pending.set(entry.key, { key: entry.key, ref: entry.ref });
   }
   progress.results = [...results.values()];
   progress.pending = [...pending.values()];
+  if (fixed && routes.length && !observed.some(entry => !entry)) {
+    const verified = observed.flatMap(entry => entry?.verified ? [entry] : []);
+    const evidenceKey = digest(JSON.stringify([fixed, manifest && digest(manifest)]));
+    if (!progress.verifiedDispatch && verified.length) progress.verifiedDispatch = evidenceKey;
+    if (progress.verifiedDispatch && progress.verifiedDispatch !== evidenceKey) return;
+    if (new Set(observed.map(entry => entry?.ref)).size !== routes.length ||
+        new Set(routes.map(route => route.assignmentKey)).size !== routes.length) return;
+    if (verified.length > (progress.verifiedAssignments?.verified ?? 0)) progress.lastProgressAt = Date.now();
+    progress.verifiedAssignments = { verified: verified.length, pending: routes.length - verified.length, total: routes.length };
+    const coverage = manifest && verifiedRouteCoverage(manifest, routes, new Set(verified.map(entry => entry.key)));
+    if (coverage) progress.verifiedSlices = coverage;
+  }
+}
+
+const coveragePlan = z.object({ slices: z.array(z.object({ id: z.string(), roles: z.array(z.string()).optional(), retryOf: z.string().optional() })) });
+
+function verifiedRouteCoverage(text: string, routes: z.infer<typeof dispatch>["modelRouting"], verified: ReadonlySet<string>) {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { return; } // No readable plan means no verified denominator.
+  const checked = coveragePlan.safeParse(raw);
+  if (!checked.success) return;
+  const originals = checked.data.slices.filter(slice => !slice.retryOf);
+  if (!originals.length || new Set(originals.map(slice => slice.id)).size !== originals.length) return;
+  const assignments = new Map<string, string[]>();
+  for (const route of routes) {
+    const role = path.basename(route.result).replace(/-w[1-9]\d*\.txt$/, "");
+    for (const id of new Set(route.slices)) {
+      const key = JSON.stringify([id, role]);
+      const keys = assignments.get(key) ?? [];
+      keys.push(route.assignmentKey);
+      assignments.set(key, keys);
+    }
+  }
+  const covered = originals.filter(slice => slice.roles?.length && slice.roles.every(role =>
+    assignments.get(JSON.stringify([slice.id, role]))?.every(key => verified.has(key))));
+  return { verified: covered.length, total: originals.length };
 }
 
 /** Explicit Continue can open one more slice without erasing prior spend or empty slices. */
@@ -406,6 +454,7 @@ export function checkpointReviewProvider(provider: ProviderPort, run: AutoReview
             const reportedOutput = count.safeParse(usage.outputTokens);
             const reportedTotal = count.safeParse(usage.totalTokens);
             known ||= reportedTotal.success || (reportedInput.success && reportedOutput.success);
+            if (known) run.progress.usageReported = true;
             const nextInput = Math.max(input, reportedInput.data ?? 0);
             const nextOutput = Math.max(output, reportedOutput.data ?? 0);
             const nextTotal = Math.max(total, reportedTotal.data ?? 0, nextInput + nextOutput);

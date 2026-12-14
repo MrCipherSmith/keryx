@@ -1,5 +1,5 @@
 import type { DeskRunKey } from "../../../../src/review/desk-run-types";
-import { AUTO_REVIEW_UNAVAILABLE, type AutomaticReviewStart } from "../../../../src/acp/session-reviews-contract";
+import { AUTO_REVIEW_UNAVAILABLE, type AutomaticReviewStart, type AutoReviewBinding } from "../../../../src/acp/session-reviews-contract";
 import { parseDeskReviewOptions, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import type { ManagedReviewTarget } from "../../../../src/review/review-state-id";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -152,6 +152,7 @@ interface Live {
   reviewDeadline: boolean;
   automaticReviewStart?: boolean;
   automaticReviewContinue?: boolean;
+  automaticReviewStatus?: boolean;
   unlisten: (() => void) | null;
   /** Which sessions keryx holds for this window, their turns, and which one is shown. */
   reg: SessionRegistry<Turn>;
@@ -518,7 +519,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
 
   /** Starts a turn in the shown session; returns true only when the prompt was accepted (the caller may then clear its draft). */
   const sendPrompt = useCallback(
-    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions; automaticReviewStart?: AutomaticReviewStart; automaticReviewContinue?: true }): boolean => {
+    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions; automaticReviewStart?: AutomaticReviewStart; automaticReviewContinue?: true; automaticReviewBinding?: AutoReviewBinding }): boolean => {
       const extra = context?.blocks ?? [];
       const l = live.current;
       const client = l.client;
@@ -833,6 +834,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       l.reviewDeadline = false;
       l.automaticReviewStart = false;
       l.automaticReviewContinue = false;
+      l.automaticReviewStatus = false;
       setExtensions([]);
       setCanPrepareIssue(false);
       l.reg.reset();
@@ -982,6 +984,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         l.reviewDeadline = init._meta?.keryx?.reviewDeadline === true;
         l.automaticReviewStart = init._meta?.keryx?.automaticReviewStart === true;
         l.automaticReviewContinue = init._meta?.keryx?.automaticReviewContinue === true;
+        l.automaticReviewStatus = init._meta?.keryx?.automaticReviewStatus === true;
         setExtensions(l.extensions);
         setCanPrepareIssue(init._meta?.keryx?.issuePreparation === true);
 
@@ -1509,6 +1512,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     state,
     /** The shown session's dialogs; other sessions keep theirs queued. */
     supportsReviewDeadline: live.current.reviewDeadline,
+    supportsAutoReviewStatus: live.current.usable && live.current.automaticReviewStatus === true,
     supportsAutomaticReviewStart: () => live.current.usable && live.current.automaticReviewStart === true,
     queuedMessages: Object.values(win.convs).reduce((total, conversation) => total + conversation.queue.length, 0),
     reviewDraftRequest: reviewDrafts.find(request => request.sessionId === win.shownId) ?? null,
@@ -1532,11 +1536,11 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         ...(options && { reviewOptions: parseDeskReviewOptions(options) }),
         ...(options?.mode === "auto" && autoKey && { automaticReviewStart: { ...autoKey, sessionId: id, baseSha: managedReview.baseSha, headSha: managedReview.headSha } }) });
     },
-    sendAutomaticReviewContinue: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number) => {
+    sendAutomaticReviewContinue: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number, binding?: AutoReviewBinding) => {
       if (!live.current.usable || !live.current.automaticReviewContinue) throw new Error("The selected Keryx CLI cannot continue Auto review. Choose Manual or update the CLI.");
       if (deadline !== undefined && !live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit.");
       if (deadline !== undefined && Date.now() >= deadline) throw new Error("The review time limit has expired.");
-      return sendPrompt(text, id, undefined, false, undefined, { managedReview, automaticReviewContinue: true,
+      return sendPrompt(text, id, undefined, false, undefined, { managedReview, automaticReviewContinue: true, ...(binding && { automaticReviewBinding: binding }),
         ...(deadline !== undefined && { reviewDeadline: deadline }) });
     },
     sendDeadlinePrompt: (text: string, sessionId: string, deadline: number) => {

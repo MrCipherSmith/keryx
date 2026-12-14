@@ -471,9 +471,10 @@ test.each([
       const modelRouting = Array.from({ length: 24 }, (_, i) => ({
         result: `raw/review-logic-w${i + 1}.txt`, assignmentKey: (i + 1).toString(16).padStart(64, "0"), slices: [`slice-${i + 1}`],
       }));
-      await mkdir(path.join(pkg, "raw"));
+      await Promise.all([mkdir(path.join(pkg, "raw")), mkdir(path.join(pkg, "slices"))]);
       await Promise.all([
         writeFile(path.join(pkg, "plan.json"), JSON.stringify({ dispatches: 24 })),
+        writeFile(path.join(pkg, "slices", "manifest.json"), JSON.stringify({ slices: modelRouting.map(({ slices: [id] }) => ({ id, roles: ["review-logic"] })) })),
         writeFile(path.join(pkg, "desktop-dispatch.json"), JSON.stringify({ modelRouting })),
       ]);
       complete = async (i, ctx) => {
@@ -513,11 +514,14 @@ test.each([
       } else if (progress) {
         expect(saved?.counters.emptySlices).toBe(0);
         expect(saved?.results).toHaveLength(12);
+        expect(saved?.verifiedSlices).toEqual({ verified: 12, total: 24 });
+        expect(saved?.verifiedAssignments).toEqual({ verified: 12, pending: 12, total: 24 });
         expect(checked).toEqual([20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240]);
         expect(turn.output).toContain(fixtureFinal);
       } else {
         expect(saved?.counters.emptySlices).toBe(2);
         expect(saved?.results).toHaveLength(0);
+        expect(saved?.verifiedSlices).toEqual({ verified: 0, total: 24 });
         expect(saved?.lastDecision).toBe("paused");
         expect(turnDiagnostic(turn)).toMatch(/no[-_ ]progress|without progress|без прогресс/i);
         expect(turn.output).not.toContain(fixtureFinal);
@@ -718,6 +722,55 @@ test.each(["token", "monetary"] as const)("R7: $ limit refuses the first unfunda
       expect(readAutoReviewCheckpoints(dir, sessionId).get(scope.reviewId)?.progress).toMatchObject({
         lastDecision: "paused", counters: { requests: 0, tokens: 0 }, stopReason: expect.stringMatching(reason),
       });
+    });
+  });
+});
+
+
+test("Desktop Auto controls bind the checkpoint and persist Pause and Stop", async () => {
+  await withAutoClock(async () => {
+    const model = recordingProvider([textRound("Setup only."), toolRound("hold", "shell_job_output", { job_id: "1" }), textRound("Continued.")]);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await withReviewSession({ clientCapabilities: desktopCaps, serverOptions: {
+      provider: model.provider, buildShellRoster: () => [pollTool(async () => { entered.resolve(); await release.promise; })],
+    } }, async (h, sessionId) => {
+      const rpc = async (params: object = {}) => {
+        const id = h.request("_keryx/session_auto_review", { sessionId, ...params });
+        return h.waitFor(f => f.id === id);
+      };
+      const scope = await launchBoundReview(h, sessionId);
+      const continuation = continueReview(h, sessionId, scope);
+      try {
+        await entered.promise;
+        const status = await rpc();
+        expect(status.error).toBeUndefined();
+        const snapshot = (status.result as { runs: { binding: object }[] }).runs[0];
+        expect(snapshot).toMatchObject({ state: "running", deadline: AUTO_EPOCH.getTime() + 120 * 60_000, requests: 2 });
+        if (!snapshot) throw new Error("Missing host snapshot");
+        expect((await rpc({ action: "pause", binding: { ...snapshot.binding, generation: "stale" } })).error).toBeDefined();
+        expect((await rpc({ action: "stop", binding: { ...snapshot.binding, viewer: "other" } })).error).toBeDefined();
+        expect((await rpc({ action: "pause", binding: snapshot.binding })).error).toBeUndefined();
+        expect((await rpc()).result).toMatchObject({ runs: [{ state: "paused", actions: ["stop"] }] });
+        release.resolve();
+        expect((await continuation).reply.result).toMatchObject({ stopReason: "cancelled" });
+        expect((await rpc()).result).toMatchObject({ runs: [{ state: "paused", actions: ["continue", "stop"] }] });
+        const resume = (binding: object) => sendReviewProbe(h, sessionId, "Continue", {
+          managedReview: scope, automaticReviewContinue: true, automaticReviewBinding: binding,
+        });
+        expect((await resume({ ...snapshot.binding, attemptId: "foreign" })).reply.error).toBeDefined();
+        expect((await resume(snapshot.binding)).output).toContain("Continued.");
+        expect((await rpc({ action: "stop", binding: snapshot.binding })).error).toBeDefined();
+        const current = ((await rpc()).result as { runs: { binding: object }[] }).runs[0];
+        if (!current) throw new Error("Missing renewed checkpoint binding");
+        expect((await rpc({ action: "stop", binding: current.binding })).error).toBeUndefined();
+        expect((await rpc()).result).toMatchObject({ runs: [{ state: "stopped", actions: [] }] });
+        expect((await continueReview(h, sessionId, scope)).reply.error).toBeDefined();
+        expect(model.requests).toHaveLength(3);
+      } finally {
+        release.resolve();
+        await continuation;
+      }
     });
   });
 });

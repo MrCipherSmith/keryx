@@ -2,7 +2,7 @@ import { Button } from "./components/Button";
 import { reviewStateId } from "../../../src/review/review-state-id";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { DeskRevision, DeskRun, DeskRunKey, DeskRunSnapshot } from "../../../src/review/desk-run-types";
-import { SESSION_REVIEWS_METHOD, type SessionReviewSummary } from "../../../src/acp/session-reviews-contract";
+import { SESSION_AUTO_REVIEW_METHOD, SESSION_REVIEWS_METHOD, type AutoReviewAction, type AutoReviewBinding, type AutoReviewStatus, type SessionReviewSummary } from "../../../src/acp/session-reviews-contract";
 import type { DeskReviewOptions } from "../../../src/review/desk-run-options";
 import { isTauri } from "./platform/backend";
 import {
@@ -31,7 +31,8 @@ import type { FixFindingsFlow } from "./reviews/model";
 import { ReviewsView, type ReviewsFocus, type ReviewsTabIndicator } from "./reviews/ReviewsView";
 import { choosePullRequest, pullRequestsUnavailable, ReviewsGate } from "./reviews/reviewsGate";
 import { RoutingSettings } from "./shell/RoutingSettings";
-import { ReviewLaunchDialog, SessionReviewDeadlineSupport, reviewDeadlineUpgrade } from "./review/ReviewLaunchDialog";
+import { ReviewLaunchDialog, SessionAutoReviewSupport, SessionReviewDeadlineSupport, reviewDeadlineUpgrade } from "./review/ReviewLaunchDialog";
+import { AutoReviewPanel } from "./review/AutoReviewPanel";
 import { SessionReviewActivity, type ReviewCardMemory } from "./review/SessionReviewActivity";
 import { oneCardPerRange, reviewCardAnchors, reviewCardGroup, splitReviewCards, withReviewActive } from "./review/reviewPlacement";
 import { loadSessionReviewTargets, readSessionReviewLinks, reviewFlowId, reviewSessionTitle, type SessionReviewLink } from "./review/sessionReview";
@@ -767,7 +768,10 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const [sessionReviewLaunch, noteSessionReviewLaunch] = useState(0);
   const startSessionReview = useCallback(async (key: DeskRunKey, revision: DeskRevision, options?: DeskReviewOptions, owner?: string, prompt?: string,
     update?: Pick<UpdateRoundTurn, "mode" | "reopen" | "reviewedHead">): Promise<DeskRunSnapshot> => {
-    assertSessionReviewBudget(options);
+    if (options?.mode === "auto" && !acp.current.supportsAutoReviewStatus) {
+      throw new Error("This CLI does not support Desktop Auto review controls. Choose Manual or update the CLI.");
+    }
+    if (options?.mode !== "auto") assertSessionReviewBudget(options);
     if (options?.maxMinutes && !acp.current.supportsReviewDeadline) {
       throw new Error(reviewDeadlineUpgrade(host));
     }
@@ -862,6 +866,29 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const viewer = reviewViewer ?? pullsViewer;
   const [durableReviewLinks, setDurableReviewLinks] = useState<{ sessionId: string; viewer: string | undefined; links: SessionReviewSummary[] }>();
   const reviewSessionId = state.sessionId;
+  const readAutoReview = useCallback((sessionId: string) =>
+    s.rpc<{ runs: AutoReviewStatus[] }>(SESSION_AUTO_REVIEW_METHOD, { sessionId }, 5000), [s.rpc]);
+  const actOnAutoReview = useCallback(async (action: AutoReviewAction, binding: AutoReviewBinding) => {
+    const session = acp.current;
+    const account = reviewAccount.current;
+    if (!session.supportsAutoReviewStatus || !session.isShown(binding.sessionId) || account.disconnected ||
+        viewer?.toLowerCase() !== binding.viewer.toLowerCase() || (account.viewer && account.viewer.toLowerCase() !== binding.viewer.toLowerCase())) {
+      throw new Error("The session or GitHub account changed. Reopen the Auto review.");
+    }
+    if (action === "continue") {
+      const { sessionId, attemptId, reviewId, round, baseSha, headSha } = binding;
+      const revision = { baseSha, headSha };
+      const text = reviewContinueTurn({ key: binding, attemptId, revision, sessionId });
+      if (!session.sendAutomaticReviewContinue(text, sessionId, { reviewId, round, ...revision }, undefined, binding)) {
+        throw new Error("The session is busy. Try Continue when it finishes.");
+      }
+    } else {
+      await session.rpc(SESSION_AUTO_REVIEW_METHOD, { sessionId: binding.sessionId, action, binding }, 5000);
+    }
+  }, [viewer]);
+  const autoReviewPanel = s.supportsAutoReviewStatus && state.held && reviewSessionId && !reviewDisconnected && view === "session"
+    ? <AutoReviewPanel key={JSON.stringify([identity, reviewSessionId, viewer])} sessionId={reviewSessionId} viewer={viewer}
+      busy={state.busy} read={readAutoReview} actOnRun={actOnAutoReview} /> : undefined;
   const canReadSessionReviews = state.held && s.extensions.includes(SESSION_REVIEWS_METHOD);
   useEffect(() => {
     if (!reviewSessionId || !canReadSessionReviews || reviewDisconnected || view !== "session") return;
@@ -958,6 +985,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
 
   return (
     <GitHubWorkspaceContext.Provider value={github}>
+    <SessionAutoReviewSupport.Provider value={s.supportsAutoReviewStatus}>
     <SessionReviewDeadlineSupport.Provider value={s.supportsReviewDeadline}>
     <AppShell
       cwd={cwd}
@@ -1003,7 +1031,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       <div className="view" hidden={view !== "session"}>
         <SessionView ref={composer} onDraftsChange={setHasDrafts} s={s} cwd={cwd} host={host} projectName={projectName} sidePanelVisible={view !== "settings"} visible={view === "session"} onGoFlows={() => go("flows")} onGoSettings={() => go("settings")} onTelegramSettings={() => openSettings("integrations")} narrow={narrow} onProviders={providers.openProviders} onRouting={() => openSettings("routing")}
           reviewLinks={reviewLinks}
-          reviewCards={reviewSlots.cards} pinnedReviews={reviewSlots.pinned} pinnedReviewKeys={reviewSlots.pinnedKeys}
+          reviewCards={reviewSlots.cards} pinnedReviews={autoReviewPanel ? <>{autoReviewPanel}{reviewSlots.pinned}</> : reviewSlots.pinned} pinnedReviewKeys={reviewSlots.pinnedKeys}
           githubAccount={githubAccount?.eligible ? githubAccount : undefined} onProjectSettings={openProjectSettings} />
       </div>
       {workView === "flows" ? (
@@ -1159,6 +1187,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       {!s.fatal && !topPermission && topAsk ? <AskUserDialog key={topAsk.id} pending={topAsk} onAnswer={s.answerAsk} onSendToTelegram={s.projectTelegramQuestion} /> : null}
     </AppShell>
     </SessionReviewDeadlineSupport.Provider>
+    </SessionAutoReviewSupport.Provider>
     </GitHubWorkspaceContext.Provider>
   );
 }

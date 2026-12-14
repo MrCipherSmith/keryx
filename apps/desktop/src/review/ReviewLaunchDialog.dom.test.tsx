@@ -7,13 +7,13 @@ import type { ReviewLaunchDialogProps } from "./ReviewLaunchDialog";
 import { reviewLaunchTarget } from "./prWork";
 
 let root: Root;
-let render: (props: ReviewLaunchDialogProps, location?: { host?: string }) => Promise<void>;
+let render: (props: ReviewLaunchDialogProps, location?: { host?: string; auto?: boolean }) => Promise<void>;
 let act: (work: () => void | Promise<void>) => Promise<void>;
 beforeAll(async () => {
   registerDom();
   const React = await import("react");
   act = React.act as unknown as typeof act;
-  const { ReviewLaunchDialog, SessionReviewDeadlineSupport } = await import("./ReviewLaunchDialog");
+  const { ReviewLaunchDialog, SessionReviewDeadlineSupport, SessionAutoReviewSupport } = await import("./ReviewLaunchDialog");
   const { ProjectLocationProvider } = await import("../project/ProjectLocation");
   const host = document.body.appendChild(document.createElement("div"));
   root = (await import("react-dom/client")).createRoot(host);
@@ -21,7 +21,7 @@ beforeAll(async () => {
     const dialog = React.createElement(ReviewLaunchDialog, props);
     root.render(location ? React.createElement(ProjectLocationProvider, {
       host: location.host, cwd: "/project", identity: "/project",
-      children: React.createElement(SessionReviewDeadlineSupport.Provider, { value: false }, dialog),
+      children: React.createElement(SessionReviewDeadlineSupport.Provider, { value: location.auto === true }, React.createElement(SessionAutoReviewSupport.Provider, { value: location.auto }, dialog)),
     }) : dialog);
   });
 });
@@ -230,4 +230,14 @@ test("review launch escapes the board container and points legacy SSH sessions t
   expect(limit("Time limit (minutes)").disabled).toBe(true);
   await render(defaults, {});
   expect(document.body.textContent).toContain("Select a newer Keryx CLI in Desktop settings");
+});
+
+
+test("a live Auto launch shows the host default deadline before starting", async () => {
+  await render(defaults, { auto: true });
+  expect(document.body.textContent).toContain("120 min from start");
+  await changeText(limit("Time limit (minutes)"), "35");
+  expect(document.body.textContent).toContain("35 min from start");
+  await click(btn("Manual"));
+  expect(document.body.textContent).not.toContain("35 min from start");
 });

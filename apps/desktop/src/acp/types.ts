@@ -306,6 +306,7 @@ export interface InitializeResult {
       reviewDeadline?: boolean;
       automaticReviewStart?: boolean;
       automaticReviewContinue?: boolean;
+      automaticReviewStatus?: boolean;
       referenceFolders?: boolean;
     };
   } & Meta;

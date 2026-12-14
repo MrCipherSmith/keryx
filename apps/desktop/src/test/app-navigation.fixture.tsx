@@ -172,7 +172,7 @@ mockIPC(async (cmd, args) => {
         if (storesSubject) stored.set(sessionId, { sessionId, cwd, title: "PR session " + sessionId, updatedAt: new Date(Date.now() + stored.size).toISOString(), _meta: { keryx: flags } });
         result = flags;
       } else {
-        result = method === "initialize" ? { agentInfo: { version: "1.0.0" }, _meta: { keryx: { profile: "shell", liveSessions: true, automaticReviewStart: true, extensions: ["_keryx/session_reviews", "_keryx/session_review_request"] } } }
+        result = method === "_keryx/session_auto_review" ? { runs: [] } : method === "initialize" ? { agentInfo: { version: "1.0.0" }, _meta: { keryx: { profile: "shell", liveSessions: true, automaticReviewStart: true, automaticReviewStatus: true, extensions: ["_keryx/session_reviews", "_keryx/session_review_request"] } } }
           : method === "session/new" ? { sessionId: newSessions++ ? "nav-session-" + newSessions : "nav-session" }
           : method === "session/list" ? { sessions: [...stored.values()].reverse() } : { sessions: [] };
       }
@@ -832,13 +832,15 @@ try {
   let releaseBoardReviewStatus!: () => void;
   await React.act(() => namedButton("Run review for #14").click());
   await waitFor("the board launch dialog", () => !!document.querySelector('.review-launch-overlay [role="dialog"]')?.textContent?.includes("Run review"));
-  const startInDialog = () => [...document.querySelectorAll<HTMLButtonElement>('.review-launch-overlay [role="dialog"] button')].find(button => button.textContent === "Start review")!.click();
+  const selectInDialog = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.review-launch-overlay [role="dialog"] button')].find(button => button.textContent === label)!.click();
+  const startInDialog = () => selectInDialog("Start review");
   const tokenInput = [...document.querySelectorAll(".review-launch-overlay label")].find(label => label.textContent?.startsWith("Token limit"))!.querySelector("input")!;
   const setLimit = (value: string) => React.act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(tokenInput, value);
     tokenInput.dispatchEvent(new Event("input", { bubbles: true }));
   });
   const beforeCappedReview = prompted.length;
+  await React.act(() => selectInDialog("Manual"));
   await setLimit("8000");
   assert.equal(tokenInput.getAttribute("aria-invalid"), "true");
   assert.equal([...document.querySelectorAll<HTMLButtonElement>('.review-launch-overlay [role="dialog"] button')].find(button => button.textContent === "Start review")?.disabled, true);
@@ -846,6 +848,8 @@ try {
   assert.match(document.querySelector('.review-launch-overlay [role="dialog"]')?.textContent ?? "", /cannot enforce a hard token limit/);
   assert.equal(newSessions, openBeforeBoardLaunch);
   assert.equal(prompted.length, beforeCappedReview);
+  await React.act(() => selectInDialog("Auto"));
+  assert.equal(tokenInput.getAttribute("aria-invalid"), "false", "The negotiated Auto host enforces the token cap");
   await setLimit("0");
   holdBoardReviewStatus = new Promise(resolve => { releaseBoardReviewStatus = resolve; });
   await React.act(() => startInDialog());

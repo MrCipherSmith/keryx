@@ -3,7 +3,7 @@ import { Button, IconButton } from "../components/Button";
 import { createPortal } from "react-dom";
 import { useProjectLocation } from "../project/ProjectLocation";
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { AUTO_MAX_MINUTES } from "../../../../src/review/plan-limits";
+import { AUTO_MAX_MINUTES, DEFAULT_ACP_AUTO_REVIEW_MINUTES } from "../../../../src/review/plan-limits";
 import { defaultDeskReviewMinutes, DEFAULT_REVIEW_PARALLEL, DESK_MAX_PARALLEL, DESK_MAX_POOL_MODELS, DESK_REVIEW_POOLS, type DeskReviewModel, type DeskReviewOptions, type DeskReviewPool } from "../../../../src/review/desk-run-options";
 import type { DeskRevision, DeskRunKey } from "../../../../src/review/desk-run-types";
 import { Icon } from "../components/Icon";
@@ -17,6 +17,8 @@ import "./ReviewLaunchDialog.css";
 
 /** Absent in the detached-run launch form. Live session reviews have different execution limits. */
 export const SessionReviewDeadlineSupport = createContext<boolean | null>(null);
+
+export const SessionAutoReviewSupport = createContext<boolean | undefined>(undefined);
 
 export function reviewDeadlineUpgrade(host?: string): string {
   return host
@@ -208,6 +210,9 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
   const [adaptive, setAdaptive] = useState(true);
   const [autoPublish, setAutoPublish] = useState(false);
   const sessionDeadline = useContext(SessionReviewDeadlineSupport);
+  const autoSupport = useContext(SessionAutoReviewSupport);
+  const hostedAuto = mode === "auto" && autoSupport === true;
+  const unsupportedAuto = mode === "auto" && autoSupport === false;
   const { host } = useProjectLocation();
   const [draftLimits, setDraftLimits] = useState({ maxWaves: "0", maxMinutes: "0", maxParallel: String(DEFAULT_REVIEW_PARALLEL), maxTokens: "0" });
   const [chosenFlow, setChosenFlow] = useState<string>();
@@ -250,6 +255,10 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
   const limitFields = limits.filter(field => orchestrator || field.key === "maxTokens" || field.key === "maxMinutes")
     .map(field => {
       const parsed = limitHelp(draftLimits[field.key], field, defaultDeskReviewMinutes(mode, orchestrator));
+      if (hostedAuto && !parsed.invalid) {
+        if (field.key === "maxTokens") return { ...field, ...parsed, message: "0 = no added token limit; host limits still apply." };
+        if (field.key === "maxMinutes") return { ...field, ...parsed, message: `0 = host default (${DEFAULT_ACP_AUTO_REVIEW_MINUTES} min)` };
+      }
       if (sessionDeadline !== null && !parsed.invalid) {
         if (field.key === "maxTokens") return { ...field, ...parsed, invalid: parsed.number > 0,
           message: "Session reviews cannot enforce a hard token limit. 0 runs without a token limit." };
@@ -260,7 +269,8 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
         label: "Reported token threshold", message: parsed.invalid ? parsed.message : `0 = no threshold. ${reportedTokenHelp}` };
       return { ...field, ...parsed };
     });
-  const valid = flowValid && modelsValid && !limitFields.some(field => field.invalid);
+  const timeField = limitFields.find(field => field.key === "maxMinutes");
+  const valid = !unsupportedAuto && flowValid && modelsValid && !limitFields.some(field => field.invalid);
   async function apply() {
     if (applyingRef.current || !card || !subject || !valid || card.state !== "open" || !card.headSha || !card.baseSha) return;
     applyingRef.current = true;
@@ -342,8 +352,12 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
         {orchestrator && <small className="field-hint" id={id + "-approval"}>{mode === "auto"
           ? "Automatically approves plan expansions within the review budget and project policy."
           : "Asks for approval when the plan exceeds the project threshold."}</small>}
+        {unsupportedAuto && <Banner tone="warn" as="p">This CLI does not support Desktop Auto review controls. Choose Manual or update the CLI.</Banner>}
+        {hostedAuto && timeField && !timeField.invalid && <p className="field-hint">
+          Auto deadline: {timeField.number || DEFAULT_ACP_AUTO_REVIEW_MINUTES} min from start, including waiting and pauses. Host limits still apply.
+        </p>}
         <small className="field-hint" id={id + "-session-mode"}>{mode === "auto"
-          ? "The review session runs in Auto permission mode: only calls that touch credentials ask."
+          ? "Auto review does not elevate the session's permissions."
           : "The review session runs at least in Trust permission mode: destructive and escalated calls ask."}</small>
         <label className="review-launch-adaptive"><input type="checkbox" checked={orchestrator}
           aria-describedby={id + "-workflow"} onChange={e => setOrchestrator(e.currentTarget.checked)} /> Review orchestrator</label>
