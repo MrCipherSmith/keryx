@@ -276,11 +276,11 @@ export function spentSubagentPool(history: ReadonlyArray<HistoryMessage>): strin
 
 /**
  * `keryx review` subcommands that only look something up (a PR's linked Flow and review history, the board, the local
- * Reviews list, GitHub accounts, the help text) and never open, name or continue a managed review package. Running one
- * is not a review: a flow-preparation session that asks `pr-context` whether a Flow has a PR must not be held by the
- * completion gate.
+ * Reviews list, GitHub accounts, the help text) or run a diagnostic that never opens, names or continues a managed
+ * review package (`loop` checks a Flow's review budget). Running one is not a review: a flow-preparation or Flow-resume
+ * session that asks `pr-context` / `loop` must not be held by the completion gate.
  */
-const LOOKUP_SUBCOMMANDS: ReadonlySet<string> = new Set(["", "pr-context", "board", "reviews", "accounts", "help", "--help", "-h"]);
+const LOOKUP_SUBCOMMANDS: ReadonlySet<string> = new Set(["", "pr-context", "board", "reviews", "accounts", "loop", "help", "--help", "-h"]);
 
 /** Whether an executed `keryx review` command starts or continues a review: anything but a lookup or a help request. */
 function continuesReview(invocation: ReviewInvocation): boolean {
@@ -845,26 +845,19 @@ async function scanRoot(root: string, since: number, named: Partial<SessionRevie
 }
 
 /**
- * The package this session is reviewing. A candidate this session's own commands name comes first: the one the
- * active-review pointer names when it is among them, else the newest. Only when the session named none is the pointer a
- * tie-breaker — when it was written this session (a concurrent session's newer pointer never beats what this session
- * named, review CB-003) — else the newest open candidate. An older pointer alone never wins: an earlier session's
- * pointer to another PR is how the nudge was misdirected before (flow 460 C).
+ * The package this session is reviewing. Only a candidate this session's own commands name (by path or review id) is
+ * eligible — file mtime and a fresh active-review pointer are not ownership (a concurrent session in the same project
+ * can write both). Among those named, the one the active-review pointer names wins when it is among them, else the
+ * newest. With none named, return null: the gate keeps the "(no package yet)" placeholder rather than adopting a
+ * foreign package (review CB-003, PAI-FKQQ3KWL96).
  */
-async function pickPackage(roots: readonly string[], candidates: readonly PackageCandidate[], since: number, named: Partial<SessionReviewNames>): Promise<PackageCandidate | null> {
+async function pickPackage(roots: readonly string[], candidates: readonly PackageCandidate[], named: Partial<SessionReviewNames>): Promise<PackageCandidate | null> {
+  const sessionNamed = candidates.filter((candidate) => namedBySession(named, candidate.dir));
+  if (sessionNamed.length === 0) return null;
   const newest = (list: readonly PackageCandidate[]): PackageCandidate | null => list.reduce<PackageCandidate | null>((best, candidate) => (best === null || candidate.mtime > best.mtime ? candidate : best), null);
   const pointers = (await Promise.all(roots.map(async (root) => ({ root, pointer: await resolveActiveReview(root) })))).filter((entry) => entry.pointer !== undefined);
   const pointed = (candidate: PackageCandidate): boolean => pointers.some(({ pointer }) => path.resolve(pointer!.dir) === path.resolve(candidate.dir));
-  const sessionNamed = candidates.filter((candidate) => namedBySession(named, candidate.dir));
-  if (sessionNamed.length > 0) return sessionNamed.find(pointed) ?? newest(sessionNamed);
-  for (const { root, pointer } of pointers) {
-    if (Date.parse(pointer!.startedAt) < since) continue;
-    const head = await readManifestHead(pointer!.dir);
-    if (head === undefined || head.status === "closed") continue;
-    const mtime = await stat(path.join(pointer!.dir, "manifest.json")).then((i) => i.mtimeMs).catch(() => 0);
-    return { dir: pointer!.dir, mtime, id: path.basename(pointer!.dir), root };
-  }
-  return newest(candidates);
+  return sessionNamed.find(pointed) ?? newest(sessionNamed);
 }
 
 /** The review id as quoted in a harness nudge: an id that is not a plain token is replaced, never rendered raw. */
@@ -900,7 +893,7 @@ export async function findReviewGateState(
   const scanned = await Promise.all(roots.map(async (root) => ({ root, ...(await scanRoot(root, since, named)) })));
   throwIfAborted(signal);
   const candidates = scanned.flatMap((entry) => entry.open);
-  const picked = await pickPackage(roots, candidates, since, named);
+  const picked = await pickPackage(roots, candidates, named);
   // A session that named its package and closed it is done with it: an open package it never named is another run's (a
   // concurrent session's in the same checkout, opened after this session started), not this session's next review.
   const closedOwn = picked !== null && scanned.some((entry) => entry.root === picked.root && entry.closed.some((closed) => namedBySession(named, closed.dir)));
@@ -942,8 +935,8 @@ export async function findReviewGateState(
 /**
  * True when the transcript shows the review skill was loaded or a `keryx review` command was executed in this session:
  * the same definition the session tracker keeps (`SessionReviewNames.runSeen`), any subcommand — `status` and `attach`
- * continue a review as much as `start` does — except a lookup (`pr-context`, `board`, `reviews`, `accounts`) or a help
- * request, which reads without reviewing.
+ * continue a review as much as `start` does — except a lookup (`pr-context`, `board`, `reviews`, `accounts`, `loop`) or
+ * a help request, which reads without reviewing.
  */
 export function reviewRunSeenInHistory(history: ReadonlyArray<HistoryMessage>): boolean {
   return new SessionReviewTracker(process.cwd()).update(history).runSeen === true;
