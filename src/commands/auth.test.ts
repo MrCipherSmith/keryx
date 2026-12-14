@@ -68,6 +68,10 @@ test("canonical subscription login uses the device endpoint and preserves safe f
 });
 
 test("repeated Ctrl+C remains handled until login settles and then removes its listener", async () => {
+  // Same swallow as agents-external-run: keep a listener after production
+  // removes its own so a deferred emit cannot take the default SIGINT exit.
+  const swallow = (): void => {};
+  process.on("SIGINT", swallow);
   const originalFetch = globalThis.fetch;
   const originalError = console.error;
   const listenersBefore = process.listenerCount("SIGINT");
@@ -91,6 +95,8 @@ test("repeated Ctrl+C remains handled until login settles and then removes its l
   } finally {
     globalThis.fetch = originalFetch;
     console.error = originalError;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    process.off("SIGINT", swallow);
   }
 });
 
