@@ -29,6 +29,7 @@ import { runFlowOriginForShell } from "../tui/flow-origin-command";
 import { runExternalAgentsCommand, renderExternalStatusLines } from "../tui/external-command";
 import { runRenderingCommand } from "../tui/rendering-command";
 import { runDiagCommand } from "../tui/diag-command";
+import { runAssistantCommand } from "../tui/assistant-command";
 import { runNotesCommand, runTrailCommand } from "../tui/working-memory-command";
 import { runTasksCommand } from "../tui/tasks-command";
 import { conversationHistoryText } from "../tui/conversation-history";
@@ -393,6 +394,7 @@ const RUNNERS: Readonly<Record<string, Runner>> = {
   },
   trail: async (host, args) => text(await runTrailCommand(args, host.sessionDir())),
   notes: async (host, args) => text(await runNotesCommand(args, host.sessionDir())),
+  assistant: async (_host, args) => text(await runAssistantCommand(args)),
   diag: async () => text(runDiagCommand()),
   compact: async (host, args) => compact(host, args),
   rewind: async (host, args) => {

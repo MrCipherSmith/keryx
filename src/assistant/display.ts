@@ -1,0 +1,124 @@
+// The JSON shapes the Shell and the Desktop panel both render (flow 540, task T8, AC1, AC14, R17, R18).
+//
+// `keryx assistant status --json` prints an `AssistantStatusView` and `keryx assistant pending --json`
+// prints a `PendingView[]`, exactly. The Shell `/assistant` command builds its text from the same
+// builders, and the Desktop panel parses the same JSON, so the same state reads the same on every
+// surface. The shapes carry no secret: no token, no Telegram user id, no request arguments. The free
+// text fields that do come from a session (name, project, tool, kind) are redacted and clipped.
+
+import { redactSensitiveText } from "../security/service";
+import { listPending } from "./broker";
+import { assistantStatus, type AssistantStatusOptions } from "./process";
+import type { AssistantRequest } from "./types";
+
+/** Longest free text a view carries per field. */
+export const VIEW_TEXT_MAX = 200;
+/** The host the Telegram connection talks to; named so a failure view says where it failed. */
+export const TELEGRAM_HOST = "api.telegram.org";
+
+export interface PendingView {
+  id: string;
+  sessionId: string;
+  project: string;
+  class: string;
+  kind: string;
+  tool: string;
+  raisedAt: string;
+  status: string;
+}
+
+export interface SessionView {
+  sessionId: string;
+  name: string;
+  project: string;
+  source: string;
+  pendingCount: number;
+}
+
+export type TelegramView = "not-configured" | "configured" | { lastError?: { kind: string; host: string } };
+
+export interface AssistantStatusView {
+  running: boolean;
+  pid: number | null;
+  telegram: TelegramView;
+  sourcesCovered: string[];
+  sessions: SessionView[];
+  pending: PendingView[];
+}
+
+function clean(text: string): string {
+  const redacted = redactSensitiveText(text);
+  return redacted.length > VIEW_TEXT_MAX ? `${redacted.slice(0, VIEW_TEXT_MAX - 1)}…` : redacted;
+}
+
+export function pendingViewOf(request: AssistantRequest): PendingView {
+  return {
+    id: request.id,
+    sessionId: clean(request.sessionId),
+    project: clean(request.project),
+    class: request.class,
+    kind: clean(request.kind),
+    tool: clean(request.tool),
+    raisedAt: request.raisedAt,
+    // Only rows with no resolution file are listed, so every row shown here is still waiting.
+    status: "pending",
+  };
+}
+
+/** The pending requests, oldest first. */
+export function buildPendingView(dir?: string): PendingView[] {
+  return listPending(dir).map(pendingViewOf);
+}
+
+function telegramViewOf(state: "not-configured" | "configured" | "invalid"): TelegramView {
+  if (state === "invalid") return { lastError: { kind: "config-invalid", host: TELEGRAM_HOST } };
+  return state;
+}
+
+/** Read-only snapshot for the Shell and the Desktop: running, Telegram, sources, sessions, pending. */
+export async function buildStatusView(dir?: string, options: Omit<AssistantStatusOptions, "dir"> = {}): Promise<AssistantStatusView> {
+  const status = await assistantStatus({ ...options, ...(dir === undefined ? {} : { dir }) });
+  return {
+    running: status.running,
+    pid: status.pid,
+    telegram: telegramViewOf(status.telegram.state),
+    sourcesCovered: [...status.sourcesCovered],
+    sessions: status.sessions.map((row) => ({
+      sessionId: clean(row.sessionId),
+      name: clean(row.name),
+      project: clean(row.project),
+      source: row.source,
+      pendingCount: row.pendingCount,
+    })),
+    pending: status.pending.map(pendingViewOf),
+  };
+}
+
+/** Plain text of a status view, one line per fact. No emojis. */
+export function renderStatusText(view: AssistantStatusView): string {
+  const lines: string[] = [];
+  lines.push(`Assistant: ${view.running ? `running (pid ${view.pid ?? "unknown"})` : "not running"}`);
+  if (typeof view.telegram === "string") {
+    lines.push(`Telegram: ${view.telegram}`);
+  } else {
+    lines.push(`Telegram: ${view.telegram.lastError === undefined ? "configured" : `error ${view.telegram.lastError.kind} (${view.telegram.lastError.host})`}`);
+  }
+  lines.push(`Sources covered: ${view.sourcesCovered.length === 0 ? "none" : view.sourcesCovered.join(", ")}`);
+  lines.push(`Sessions: ${view.sessions.length}`);
+  for (const session of view.sessions) {
+    lines.push(`  ${session.name} (${session.sessionId}) ${session.project} [${session.source}] pending ${session.pendingCount}`);
+  }
+  lines.push(`Pending requests: ${view.pending.length}`);
+  for (const row of view.pending) lines.push(`  ${pendingLine(row)}`);
+  return `${lines.join("\n")}\n`;
+}
+
+function pendingLine(row: PendingView): string {
+  return `${row.id}  ${row.raisedAt}  ${row.class}  ${row.tool}  ${row.project}  session ${row.sessionId}`;
+}
+
+/** Plain text of the pending list. */
+export function renderPendingText(rows: readonly PendingView[]): string {
+  if (rows.length === 0) return "No pending requests.\n";
+  return `Pending requests: ${rows.length}\n${rows.map((row) => `  ${pendingLine(row)}`).join("\n")}\n`;
+}

@@ -24,6 +24,7 @@ pub mod pty;
 pub mod settings;
 pub mod telegram_serve;
 pub mod telegram_channel;
+pub mod assistant;
 pub mod shellenv;
 #[cfg(target_os = "macos")]
 mod session_menu;
@@ -146,6 +147,8 @@ pub fn run() {
             session_menu::decisions::menu_decision_close,
             telegram_channel::telegram_channel_status,
             telegram_channel::telegram_channel_action,
+            assistant::assistant_status,
+            assistant::assistant_pending,
             telegram_serve::telegram_serve_status,
             telegram_serve::telegram_serve_start,
             telegram_serve::telegram_serve_stop,

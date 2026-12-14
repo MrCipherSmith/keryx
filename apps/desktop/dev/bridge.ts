@@ -50,6 +50,16 @@ function readMinVersion(): string {
   }
 }
 
+/** `keryx assistant status|pending --json`: read-only, 64 KB of output, 20 s; the error text carries no process output. */
+async function assistantRead(sub: "status" | "pending"): Promise<unknown> {
+  try {
+    const { stdout } = await runFile(KERYX_CMD[0]!, [...KERYX_CMD.slice(1), "assistant", sub, "--json"], { cwd: REPO_ROOT, timeout: 20_000, maxBuffer: 65_536 });
+    return JSON.parse(String(stdout));
+  } catch {
+    throw new Error("The assistant status reader failed.");
+  }
+}
+
 // ---- settings --------------------------------------------------------------
 
 interface Settings {
@@ -695,6 +705,10 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
     case "local_image": {
       return chatStore.localImage(ws.data.attachmentOwner, ws.data.root, args.path);
     }
+    case "assistant_status":
+      return assistantRead("status");
+    case "assistant_pending":
+      return assistantRead("pending");
     case "settings_get":
       return loadSettings();
     case "settings_set": {

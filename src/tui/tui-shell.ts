@@ -243,6 +243,7 @@ import {
 import { isRenderingCommand, runRenderingCommand } from "./rendering-command";
 import { isRefSlashCommand, runRefSlashLine } from "../commands/ref";
 import { isNotesCommand, isTrailCommand, runNotesCommand, runTrailCommand } from "./working-memory-command";
+import { isAssistantCommand, runAssistantCommand } from "./assistant-command";
 import { isDiagCommand, maybeDumpOnInterrupt, runDiagCommand } from "./diag-command";
 import { resolveExternalSetting, writeUserExternalSetting, type ResolvedExternalSetting } from "../lib/external-switch";
 import { loadExternalProvidersConfig } from "../lib/external-providers";
@@ -10746,6 +10747,12 @@ export async function launchTuiAgentShell(opts: {
           trackCommandWork(() =>
             (isTrailCommand(command.name) ? runTrailCommand(arg, dir) : runNotesCommand(arg, dir)).then((text) => io.onSystem?.(text)),
           );
+          return;
+        }
+        if (isAssistantCommand(command.name)) {
+          // flow 540: the operator assistant's status and pending requests, as text.
+          const arg = line.trim().split(/\s+/).slice(1).join(" ");
+          trackCommandWork(() => runAssistantCommand(arg).then((text) => io.onSystem?.(text)));
           return;
         }
         if (isDiagCommand(command.name)) {

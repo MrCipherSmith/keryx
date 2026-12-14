@@ -272,6 +272,7 @@ import { runGoalCommand } from "./goal-command";
 import { journaledAskUser } from "../tui/ask-user-bridge";
 import { callDiagnostics } from "../lib/call-diagnostics";
 import { composerDockDiagnostics } from "../tui/composer-choice";
+import { isAssistantCommand, runAssistantCommand } from "../tui/assistant-command";
 import { isDiagCommand, maybeDumpOnInterrupt, runDiagCommand } from "../tui/diag-command";
 
 
@@ -353,6 +354,7 @@ const READLINE_AGENT_COMMANDS: readonly string[] = [
   "/trail",
   "/notes",
   "/diag",
+  "/assistant",
   "/theme",
   "/settings",
   "/mode",
@@ -3162,6 +3164,9 @@ export async function runAgentRepl(
         agentIo.onSystem?.(await runTrailCommand(rest, slateSession?.dir));
       } else if (isNotesCommand(command)) {
         agentIo.onSystem?.(await runNotesCommand(rest, slateSession?.dir));
+      } else if (isAssistantCommand(command)) {
+        // Flow 540: the operator assistant's status and pending requests, the same text as `keryx assistant`.
+        agentIo.onSystem?.(await runAssistantCommand(rest, configDir));
       } else if (isDiagCommand(command)) {
         agentIo.onSystem?.(runDiagCommand());
       } else if (isSessionInfoCommand(command)) {

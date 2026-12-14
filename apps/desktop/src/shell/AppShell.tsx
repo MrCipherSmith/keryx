@@ -17,7 +17,8 @@ import { projectHue, projectInitials, type ProjectActivity } from "./projectRail
 import type { LiveProject } from "../platform/projects";
 import type { ReviewsTabIndicator } from "../reviews/ReviewsView";
 
-export type View = "session" | "flows" | "reviews" | "metaproject" | "settings";
+/** `assistant` is global like `settings`: the operator assistant belongs to no project, so the project menu is not drawn there. */
+export type View = "session" | "flows" | "reviews" | "metaproject" | "assistant" | "settings";
 
 /**
  * The project menu in order (spec §3.2, D5): never hidden; `MOD`+digit follows the order. Pull requests and Issues are
@@ -162,7 +163,7 @@ export function AppShell(p: ShellProps) {
       <TitleBar {...p} />
       <ProjectRail {...p} cwd={p.identity ?? p.cwd} />
       <main className="app-main" id="main">
-        {p.view !== "settings" && (
+        {p.view !== "settings" && p.view !== "assistant" && (
           <nav className="project-views" aria-label={`Project views for ${basename(p.cwd)}`}>
             {PROJECT_VIEWS.map(({ id, label, icon, shortcut }) => {
               const notice = id === "reviews" ? reviewsNotice : "";
@@ -353,6 +354,11 @@ export function ProjectRail(p: RailProps) {
       </div>
       {menu ? <Menu anchor={menu.anchor} items={items} onClose={() => setMenu(null)} label="Project" width={300} /> : null}
       <div className="grow" />
+      {onView && <button className={`rail-btn${view === "assistant" ? " is-active" : ""}`} onClick={() => onView("assistant")}
+        aria-current={view === "assistant" ? "page" : undefined} title="Assistant">
+        <Icon name="bell" size={18} />
+        <span className="rail-label">Assistant</span>
+      </button>}
       {onView && <button className={`rail-btn${view === "settings" ? " is-active" : ""}`} onClick={() => onView("settings")}
         aria-current={view === "settings" ? "page" : undefined} title={`Settings (${MOD},)`}>
         <Icon name="settings" size={18} />

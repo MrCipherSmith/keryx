@@ -19,6 +19,7 @@ import { AppShell, PROJECT_VIEWS, projectViewForKey, type View } from "./shell/A
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
 import { navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
 import { SettingsView, type SettingsTab } from "./shell/SettingsView";
+import { AssistantView } from "./assistant/AssistantView";
 import { ProjectsSettings } from "./shell/ProjectsSettings";
 import { prepareProjectSettings, restoreProject, useProjectCatalog, watchProjectSettings } from "./shell/projectCatalog";
 import { Welcome } from "./shell/Welcome";
@@ -626,6 +627,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     const items: PaletteItem[] = [
       // Spec §6.2: the modules and Settings, the side-panel groups and, while GitHub is connected, its lists and boards.
       ...navigationPaletteItems({ project: basename(cwd), connected: githubConnected, go, openSideGroup: paletteSideGroup, openBoard: paletteBoard }),
+      { id: "v-assistant", group: "Go to", label: "Assistant", detail: "Sessions and pending requests across projects", icon: "bell", run: () => go("assistant") },
       {
         id: "a-new",
         group: "Session",
@@ -900,7 +902,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const sessionTitle = state.sessionId === null ? "No session open" :
     reviewSessionTitle(state.title?.trim(), sessionReviews.at(-1)) ||
     state.sessions.find(session => session.sessionId === state.sessionId)?.title?.trim() || "New session";
-  const viewTitle = view === "session" ? sessionTitle : PROJECT_VIEWS.find(item => item.id === view)?.label ?? "Settings";
+  const viewTitle = view === "session" ? sessionTitle : view === "assistant" ? "Assistant" : PROJECT_VIEWS.find(item => item.id === view)?.label ?? "Settings";
   const windowTitle = `${viewTitle} — ${projectName}${host ? ` (SSH: ${host})` : ""}`;
   useEffect(() => { void setWindowTitle(windowTitle); }, [windowTitle]);
   const leasedSessionId = s.fatal?.kind === "leased" ? s.fatal.sessionId : undefined;
@@ -959,7 +961,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       onView={go}
       onProjectSettings={openProjectSettings}
       onManageProjects={() => openSettings("projects")}
-      title={<span className="truncate">{view === "session" || view === "settings" ? viewTitle : `${projectName} · ${viewTitle}`}</span>}
+      title={<span className="truncate">{view === "session" || view === "settings" || view === "assistant" ? viewTitle : `${projectName} · ${viewTitle}`}</span>}
       titleLinks={showSshGitHub ? <ProjectGitHubAccountButton host={host}
         account={{ configured: true, login: reviewViewer ?? null }} onOpen={openProjectSettings} />
         : view === "session" && <SessionSubjectLinks subject={shownSubject} flow={shownFlow}
@@ -1040,6 +1042,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       ) : null}
       {/* After the board modal, so the issue work chooser opened from the Issues board is drawn over it. */}
       {issueWork.chooser}
+      {view === "assistant" ? <div className="view"><AssistantView /></div> : null}
       {view === "settings" ? (
         <div className="view">
           <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host

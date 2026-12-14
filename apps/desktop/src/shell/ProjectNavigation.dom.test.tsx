@@ -142,6 +142,29 @@ test("the GitHub group takes the side panel's room only while the window gives i
   }
 });
 
+test("Assistant is a global rail destination: it opens outside the project menu and returns to it", async () => {
+  function Window() {
+    const [view, onView] = React.useState<View>("session");
+    const noop = () => {};
+    return (
+      <AppShell cwd="/dev/alpha" projects={["/dev/alpha"]} view={view} onView={onView} title={view} status={{ tone: "ok", label: "Ready" }}
+        flowsActive={0} activity="idle" recents={[]} live={[]} onRemoveProject={noop} onOpenFolder={noop} onSwitchProject={noop}
+        onNewWindow={noop} onCloseProject={noop} onPalette={noop}>
+        <span>{view}</span>
+      </AppShell>
+    );
+  }
+  await React.act(() => root.render(<Window />));
+  const global = host.querySelector('nav[aria-label="Projects and settings"]')!;
+  const assistant = Array.from(global.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Assistant")!;
+  expect(assistant).toBeDefined();
+  await React.act(() => assistant.click());
+  expect(host.querySelector("main nav")).toBeNull();
+  expect(assistant.getAttribute("aria-current")).toBe("page");
+  await React.act(() => global.querySelector<HTMLButtonElement>('[aria-label="alpha"]')!.click());
+  expect(host.querySelector("main nav")?.getAttribute("aria-label")).toBe("Project views for alpha");
+});
+
 test("the project navigation can wrap to keep all its destinations in the visible pane", () => {
   const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
   const rule = css.match(/^\.project-views\s*\{([^}]*)\}/m)?.[1];

@@ -88,6 +88,7 @@ import { decisionsCommand, printDecisionsHelp } from "./commands/decisions";
 import { intakeCommand, printIntakeHelp } from "./commands/intake";
 import { researchCommand, printResearchHelp } from "./commands/research-sync";
 import { governanceCommand, printGovernanceHelp } from "./commands/governance";
+import { assistantCommand, printAssistantHelp } from "./commands/assistant";
 import { productCommand, readDigestBoard, readOpenIntents } from "./commands/product";
 import { registerBoardReader } from "./scheduler/digest-board";
 import { registerOpenIntentReader } from "./session/commands/open-intents";
@@ -202,6 +203,7 @@ export const CLI_ROUTES: Record<string, (rest: string[]) => Promise<void> | void
   worktree: worktreeCommand,
   schedule: scheduleCommand,
   governance: governanceCommand,
+  assistant: (args) => assistantCommand(args),
   decisions: decisionsCommand,
   intake: intakeCommand,
   research: researchCommand,
@@ -446,6 +448,13 @@ export const USAGE_BODY = `Usage:
                                                Spend, confirmations, signatures and gate outcomes,
                                                unified across flows; writes latest.md/latest.json
   keryx governance show [--json]                Reprint the most recently written governance report
+  keryx assistant start|stop|status [--json]|pending [--json]
+                                               The operator assistant: a per-machine background process that
+                                               hands the requests of opted-in sessions to you in its own Telegram topic
+  keryx assistant revoke <request-id> --reason "<why>"
+                                               Mark a recorded operator answer as revoked in the assistant's journal
+  keryx assistant telegram set-token|set-chat <chatId> <userId,...>
+                                               Set the assistant's own bot token and its chat and allowed users
   keryx decisions open|answer|reason|report [--json|--line]|import <file.jsonl> [--dry-run] [--json]
                                                Recommendation journal: record a question with options and its
                                                recommendation before showing it, the human's choice after;
@@ -558,6 +567,7 @@ Commands:
   trigger   Fire one declared project trigger (git hook, cron line, CI job) — one pass, one exit code
   schedule  Scheduled agent tasks in the background: create (with confirmation), list, pause, resume, remove
   governance Read-only report over already-recorded spend, confirmations, signatures and gate outcomes
+  assistant The operator assistant: start, stop, status, pending requests, revoke an answer, its Telegram setup
   decisions Recommendation journal: every agent question with options, what was recommended, what the human chose
   issues    Browse GitHub issues and projects, open linked sessions and prepare issue flows
   intake    GitHub work intake: tickets, reviews, failed CI and PR comments as Telegram cards, with a usefulness report
@@ -703,6 +713,7 @@ const RICH_GROUP_HELP: ReadonlyMap<string, (rest: readonly string[]) => void> = 
   ["trigger", () => printTriggerHelp()],
   ["serve-mcp", () => printServeMcpHelp()],
   ["governance", () => printGovernanceHelp()],
+  ["assistant", () => printAssistantHelp()],
   ["decisions", () => printDecisionsHelp()],
   ["intake", () => printIntakeHelp()],
   ["research", () => printResearchHelp()],
