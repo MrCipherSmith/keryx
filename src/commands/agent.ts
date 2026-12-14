@@ -2758,7 +2758,7 @@ export async function runAgentTurn(
     reviewRun === undefined ? options : { ...options, automaticReview, automaticReviewRun: reviewRun };
   if (reviewRun !== undefined) {
     io.onAutomaticReview?.(true);
-    const size = reviewRun.scoped ? options.automaticReviewSliceSize : undefined;
+    const size = reviewRun.scoped && reviewRun.packageDir !== undefined ? options.automaticReviewSliceSize : undefined;
     const notice = size === undefined ? describeAutomaticReviewTurn() :
       `[automatic review] this turn: progress checked in slices of up to ${size} model requests; permissions and hard limits still apply.`;
     io.onSystem?.(`\n${notice}\n`);
@@ -3469,10 +3469,9 @@ async function runAgentTurnCore(
   const currentPermissionMode = (): PermissionMode => io.permissionMode?.() ?? DEFAULT_PERMISSION_MODE;
   const automaticReview = asksForAutomaticReview(deps, options, userLine);
   const reviewRun = automaticReview ? (options.automaticReviewRun ?? new AutomaticReviewRun(deps.cwd ?? process.cwd())) : undefined;
-  const segmentedReview = reviewRun?.scoped === true && options.automaticReviewSliceSize !== undefined &&
+  const segmentedReview = () => reviewRun?.scoped === true && reviewRun.packageDir !== undefined && options.automaticReviewSliceSize !== undefined &&
     deps.subagentBudget === undefined && deps.unattended !== true;
-  // The scoped host meters actual requests at the provider port, including retries.
-  const maxRounds = explicitMaxRounds ?? (segmentedReview ? Infinity : resolveAgentMaxRounds(process.env, currentPermissionMode(), automaticReview));
+  const maxRounds = explicitMaxRounds ?? resolveAgentMaxRounds(process.env, currentPermissionMode(), automaticReview);
   const maxToolCalls = validateDirectBudget("maxToolCalls", deps.maxToolCalls, 0);
   // Flow 347 T7: a subagent's advisory call target (warning threshold only).
   const subagentBudget = deps.subagentBudget;
@@ -3788,7 +3787,7 @@ async function runAgentTurnCore(
    */
   const resetOnceSignatures = new Set<string>();
   const forgetHiddenHashes = (): void => {
-    if (segmentedReview || hashByCallId.size === 0) return;
+    if (segmentedReview() || hashByCallId.size === 0) return;
     const visible = new Set<string>();
     for (const m of history) {
       if (m.role !== "tool" || m.toolCallId === undefined || isClearedToolResult(m)) continue;
@@ -4076,6 +4075,10 @@ async function runAgentTurnCore(
   // retry that overflows a second time ends the turn instead of looping.
   let overflowRetried = false;
   for (;;) {
+    // A new Desktop run can bind its verified package during a tool call. Only then does the
+    // provider-side slice guard replace the legacy ceiling; an explicit host cap always wins.
+    const sliced = segmentedReview();
+    if (sliced && explicitMaxRounds === undefined) roundState.maxRounds = Infinity;
     if (roundState.round >= roundState.maxRounds) {
       if (subagentBudget !== undefined) {
         return finishSubagentWithSubmitResult("budget", {
@@ -4089,7 +4092,7 @@ async function runAgentTurnCore(
       }
       return { finishReason: "budget" };
     }
-    if (segmentedReview && reviewRun && deps.jobRegistry) {
+    if (sliced && reviewRun && deps.jobRegistry) {
       const outcome = await waitForReviewJobs(deps.jobRegistry, reviewRun, signal);
       if (outcome === "aborted") return { finishReason: "interrupted" };
       if (outcome === "timeout") {
@@ -4125,7 +4128,7 @@ async function runAgentTurnCore(
     const planSnapshot =
       snapshot !== undefined && planStale(currentPlan, roundState.round) ? `${snapshot}\n${EXECUTION_PLAN_STALE_NOTE}` : snapshot;
     // Keep the verified package/target available when history is compacted.
-    const boundReviewNote = segmentedReview ? reviewRun?.promptNote() : undefined;
+    const boundReviewNote = sliced ? reviewRun?.promptNote() : undefined;
     const roundSystemInstruction = [deps.systemInstruction, planSnapshot, boundReviewNote].filter(Boolean).join("\n\n");
     // Flow 267: compact BEFORE building the request, not after — once the
     // estimate crosses 85% of a KNOWN window (`deps.contextWindow`), splice a

@@ -509,19 +509,28 @@ function inputTokenBound(request: NormalizedRequest): number | undefined {
 
 /** Persist before dispatch and on usage; retries and child requests share the same ledger. */
 export function checkpointReviewProvider(provider: ProviderPort, run: AutoReviewCheckpoint, hooks: {
-  save(): void; observe(): Promise<void>; sliceSize?: number;
+  save(): void; observe(): Promise<void>; sliceSize?(): number | undefined;
   budget: ReturnType<typeof autoReviewRequestBudget>; childTokens?: number; child?: boolean;
 }): ProviderPort {
   let childRemaining = hooks.childTokens ?? Infinity;
+  let openedSlice = false;
   return {
     describe: () => provider.describe(),
     async *stream(request, options) {
       if (options.signal?.aborted) return;
+      const sliceSize = hooks.child ? undefined : hooks.sliceSize?.();
+      const firstSlice = sliceSize !== undefined && !run.progress.slice;
+      if (sliceSize !== undefined && !openedSlice) {
+        openAutoReviewSlice(run.progress, sliceSize);
+        openedSlice = true;
+      }
       if (!hooks.child) await hooks.observe();
       if (options.signal?.aborted) return;
       hooks.budget.check();
-      if (!hooks.child && hooks.sliceSize !== undefined) {
-        settleAutoReviewSlice(run.progress, hooks.sliceSize);
+      if (sliceSize !== undefined) {
+        // Validate pre-existing evidence under the slice rules without granting new progress for it.
+        if (firstSlice && run.progress.slice) run.progress.slice.advanced = false;
+        settleAutoReviewSlice(run.progress, sliceSize);
         if (run.progress.slice?.exhausted) {
           run.progress.lastDecision = "paused";
           hooks.save();
@@ -531,7 +540,7 @@ export function checkpointReviewProvider(provider: ProviderPort, run: AutoReview
       const reservation = hooks.budget.reserve(request, childRemaining);
       const { counters } = run.progress;
       if (!hooks.child) counters.requests += 1;
-      if (!hooks.child && hooks.sliceSize !== undefined && run.progress.slice) run.progress.slice.requests += 1;
+      if (sliceSize !== undefined && run.progress.slice) run.progress.slice.requests += 1;
       hooks.save();
       let input = 0, output = 0, total = 0;
       let known = false;

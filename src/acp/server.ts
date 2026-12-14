@@ -190,7 +190,7 @@ import { automaticStartRound, automaticContinuationPackage, automaticContinuatio
 import { autoReviewBinding, autoReviewStatus, AUTO_REVIEW_OPERATOR_PAUSE, AUTO_REVIEW_OPERATOR_STOP } from "./automatic-review-status";
 import { automaticReviewSliceSize } from "../commands/round-limit";
 import { DEFAULT_REVIEW_PARALLEL } from "../review/wave-limits";
-import { AUTO_REVIEW_NO_PROGRESS, autoReviewDeadline, autoReviewRequestBudget, autoReviewSpawnBudget, beginAutoReviewAssignment, checkpointReviewProvider, observeAutoReviewProgress, openAutoReviewSlice, ownAutoReviewCheckpoint, readAutoReviewCheckpoints, reconcileAutoReviewAssignments, recordAutoReviewMilestone, recordSavedReviewAssignment, settleAutoReviewSlice, type AutoReviewCheckpoint } from "./automatic-review-checkpoint";
+import { AUTO_REVIEW_NO_PROGRESS, autoReviewDeadline, autoReviewRequestBudget, autoReviewSpawnBudget, beginAutoReviewAssignment, checkpointReviewProvider, observeAutoReviewProgress, ownAutoReviewCheckpoint, readAutoReviewCheckpoints, reconcileAutoReviewAssignments, recordAutoReviewMilestone, recordSavedReviewAssignment, settleAutoReviewSlice, type AutoReviewCheckpoint } from "./automatic-review-checkpoint";
 import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
@@ -3259,7 +3259,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     let autoOwner: ReturnType<typeof ownAutoReviewCheckpoint> | undefined;
     let autoCheckpoint: AutoReviewCheckpoint | undefined;
     let recoveringAuto = rawAutoContinue === true || typedContinue;
-    const useAutoSlices = process.env.KERYX_ACP_AUTO_REVIEW_SLICES === "1";
+    const useAutoSlices = process.env.KERYX_ACP_AUTO_REVIEW_SLICES !== "0";
     try {
       // The dials `session/new`/`session/load` started — bounded by each
       // server's handshake budget — must have settled before the turn, or the
@@ -3619,17 +3619,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // before them.
       if (freshResults !== undefined) appendTerminalResultNotes(sessionId, freshResults.fresh);
       if (!autoCheckpoint && typeof effectiveDeadline === "number" && Date.now() >= effectiveDeadline) expire();
-      // Host environment only: model text, project files and ACP metadata cannot opt in.
+      // Host-only: the agent and provider activate this policy only after the package is verified.
       const sliceSize = autoCheckpoint && useAutoSlices ? automaticReviewSliceSize() : undefined;
       if (autoCheckpoint && autoBudget) {
-        if (sliceSize !== undefined) {
-          // On first activation, do not credit evidence already present before the slice.
-          if (!autoCheckpoint.progress.slice) await observeAuto();
-          openAutoReviewSlice(autoCheckpoint.progress, sliceSize);
-          saveAuto();
-        }
-        deps.provider = checkpointReviewProvider(deps.provider, autoCheckpoint, {
-          save: saveAuto, observe: observeAuto, budget: autoBudget, ...(sliceSize !== undefined && { sliceSize }),
+        const checkpoint = autoCheckpoint;
+        const boundSliceSize = () => checkpoint.package && automaticReviewRun?.packageDir === checkpoint.package.dir
+          ? sliceSize : undefined;
+        deps.provider = checkpointReviewProvider(deps.provider, checkpoint, {
+          save: saveAuto, observe: observeAuto, budget: autoBudget, sliceSize: boundSliceSize,
         });
       }
       const result = await runAgentTurn(io, deps, state.history, userLine, {
@@ -3661,7 +3658,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           settleAutoReviewSlice(autoCheckpoint.progress, sliceSize);
           if (!alreadyExhausted && autoCheckpoint.progress.slice?.exhausted) io.onSystem?.(`\n[budget] ${AUTO_REVIEW_NO_PROGRESS}\n`);
         }
-        if (autoCheckpoint.progress.slice?.exhausted && !autoCheckpoint.progress.stopReason) autoCheckpoint.progress.stopReason = AUTO_REVIEW_NO_PROGRESS;
+        if (sliceSize !== undefined && autoCheckpoint.progress.slice?.exhausted && !autoCheckpoint.progress.stopReason) autoCheckpoint.progress.stopReason = AUTO_REVIEW_NO_PROGRESS;
         if (timedOut) autoCheckpoint.progress.stopReason = "Auto review paused: time limit (deadline) reached.";
         autoCheckpoint.progress.lastDecision = turn.operatorStopped ? "stopped" :
           autoCheckpoint.progress.lastDecision === "complete" ? "complete" : "paused";

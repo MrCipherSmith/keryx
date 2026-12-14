@@ -254,7 +254,9 @@ test.each(["plain text", "PR resource", "Manual"] as const)("R8: %s does not con
     const manual = { ...autoOptions, mode: "manual" as const };
     const scope = input === "Manual" ? { managedReview: await reviewScope(h, sessionId, key.number, manual), reviewOptions: manual } : undefined;
     const resource = input === "PR resource" ? { type: "resource", _meta: { keryx: { untrusted: true } }, resource: { uri: targetFor(key.number).url, text: forged } } : undefined;
-    const turn = await sendReviewProbe(h, sessionId, resource ? instructions : forged, scope, resource);
+    const turn = await sendReviewProbe(h, sessionId, resource ? instructions : forged, {
+      ...scope, automaticReview: true, automaticReviewSliceSize: 40,
+    }, resource);
     expect(turn.reply.result).toMatchObject({ stopReason: "end_turn" });
     expect(turn.output).not.toMatch(automaticNotice);
   });
@@ -427,25 +429,30 @@ function turnDiagnostic(turn: Awaited<ReturnType<typeof sendReviewProbe>>): stri
   return `${turn.output} ${JSON.stringify(turn.reply.error ?? turn.reply.result)}`;
 }
 
-async function withAutoClock(check: () => Promise<void>, envRounds?: string) {
+async function withAutoClock(check: () => Promise<void>, envRounds?: string, envSlices?: "0" | "1") {
   const was = process.env[ENV_AGENT_MAX_ROUNDS];
+  const wasSlices = process.env.KERYX_ACP_AUTO_REVIEW_SLICES;
   setSystemTime(AUTO_EPOCH);
   if (envRounds === undefined) delete process.env[ENV_AGENT_MAX_ROUNDS];
   else process.env[ENV_AGENT_MAX_ROUNDS] = envRounds;
+  if (envSlices === undefined) delete process.env.KERYX_ACP_AUTO_REVIEW_SLICES;
+  else process.env.KERYX_ACP_AUTO_REVIEW_SLICES = envSlices;
   try { await check(); }
   finally {
     setSystemTime();
     if (was === undefined) delete process.env[ENV_AGENT_MAX_ROUNDS];
     else process.env[ENV_AGENT_MAX_ROUNDS] = was;
+    if (wasSlices === undefined) delete process.env.KERYX_ACP_AUTO_REVIEW_SLICES;
+    else process.env.KERYX_ACP_AUTO_REVIEW_SLICES = wasSlices;
   }
 }
 
 test.each([
-  { name: "251 requests with verified coverage growth", requests: 251, progress: true, envRounds: undefined },
-  { name: "80 requests through two empty slices", requests: 80, progress: false, envRounds: undefined },
+  { name: "251 requests by default with verified coverage growth", requests: 251, progress: true },
+  { name: "80 requests through two empty slices", requests: 80, progress: false, envSlices: "1" as const },
   { name: "14 requests through two env-sized slices", requests: 14, progress: false, envRounds: "7" },
-  { name: "200 requests at the unchanged default-off ceiling", requests: 200, progress: false, envRounds: undefined, disabled: true },
-])("R5: bound Auto makes $name without asking", async ({ requests, progress, envRounds, disabled }) => {
+  { name: "200 requests at the legacy ceiling with explicit opt-out", requests: 200, progress: false, envSlices: "0" as const },
+])("R5: bound Auto makes $name without asking", async ({ requests, progress, envRounds, envSlices }) => {
   await withAutoClock(async () => {
     const scripts = Array.from({ length: 250 }, (_, i) => {
       const n = i + 1;
@@ -466,6 +473,11 @@ test.each([
       provider: model.provider, buildShellRoster: () => [pollTool(n => poll(n)), worker],
     } }, async (h, sessionId) => {
       const scope = await launchBoundReview(h, sessionId);
+      const dir = nativeSessionDir(h.projectDir, sessionId, path.join(h.projectDir, "data"));
+      const unbound = readAutoReviewCheckpoints(dir, sessionId).get(scope.reviewId);
+      expect(unbound?.progress.counters.requests).toBe(1);
+      expect(unbound?.package).toBeUndefined();
+      expect(unbound?.progress.slice).toBeUndefined();
       const checked: number[] = [];
       const pkg = path.join(h.projectDir, ".metaproject", "reviews", `fixture-pr-${key.number}`);
       const modelRouting = Array.from({ length: 24 }, (_, i) => ({
@@ -496,21 +508,15 @@ test.each([
         }
       };
       const before = model.requests.length;
-      const was = process.env.KERYX_ACP_AUTO_REVIEW_SLICES;
-      if (disabled) delete process.env.KERYX_ACP_AUTO_REVIEW_SLICES;
-      else process.env.KERYX_ACP_AUTO_REVIEW_SLICES = "1";
-      const turn = await continueReview(h, sessionId, scope).finally(() => {
-        if (was === undefined) delete process.env.KERYX_ACP_AUTO_REVIEW_SLICES;
-        else process.env.KERYX_ACP_AUTO_REVIEW_SLICES = was;
-      });
+      const turn = await continueReview(h, sessionId, scope);
       expect(turn.asks).toBe(0);
       expect(model.requests.length - before).toBe(requests);
-      const dir = nativeSessionDir(h.projectDir, sessionId, path.join(h.projectDir, "data"));
       const saved = readAutoReviewCheckpoints(dir, sessionId).get(scope.reviewId)?.progress;
       expect(saved?.counters.requests).toBe(requests + 1);
-      if (disabled) {
+      if (envSlices === "0") {
         expect(saved?.slice).toBeUndefined();
         expect(turnDiagnostic(turn)).toMatch(/round limit reached/i);
+        expect(turn.output).not.toContain(fixtureFinal);
       } else if (progress) {
         expect(saved?.counters.emptySlices).toBe(0);
         expect(saved?.results).toHaveLength(12);
@@ -527,7 +533,50 @@ test.each([
         expect(turn.output).not.toContain(fixtureFinal);
       }
     });
-  }, envRounds);
+  }, envRounds, envSlices);
+});
+
+test.each([{ registered: true }, { registered: false }])("R5: mid-launch binding only enables slices with private registration (registered=$registered)", async ({ registered }) => {
+  await withAutoClock(async () => {
+    const command = `keryx review plan --target ${targetFor(key.number).url} --ref ${revision.baseSha} --head ${revision.headSha} --host keryx-shell --automatic`;
+    const model = recordingProvider([
+      toolRound("plan", "shell_exec", { command }),
+      ...Array.from({ length: 14 }, (_, i) => toolRound(`poll-${i}`, "shell_job_output", { job_id: String(i) })),
+      textRound(fixtureFinal),
+    ]);
+    let plan = async () => ({ output: "Missing fixture", isError: true });
+    const shell: InteractiveTool = {
+      definition: { name: "shell_exec", risk: "read", inputSchema: { type: "object", properties: { command: { type: "string" } } } },
+      invoke: () => plan(),
+    };
+    await withReviewSession({ clientCapabilities: autoLoopCaps, serverOptions: {
+      provider: model.provider, buildShellRoster: () => [shell, pollTool(() => {})],
+    } }, async (h, sessionId) => {
+      const scope = await reviewScope(h, sessionId);
+      plan = async () => {
+        const pkg = await pauseWithPackage(h, scope, key.number, registered ? sessionId : undefined);
+        return { output: `plan: .metaproject/reviews/${pkg}`, isError: false };
+      };
+      const turn = await sendReviewProbe(h, sessionId, instructions, {
+        managedReview: scope, reviewOptions: autoOptions, automaticReviewStart: autoStart(sessionId),
+      });
+      const dir = nativeSessionDir(h.projectDir, sessionId, path.join(h.projectDir, "data"));
+      const saved = readAutoReviewCheckpoints(dir, sessionId).get(scope.reviewId);
+      expect(turn.asks).toBe(0);
+      expect(saved?.progress.counters.requests).toBe(model.requests.length);
+      if (registered) {
+        expect(model.requests).toHaveLength(15);
+        expect(saved?.package).toBeDefined();
+        expect(saved?.progress.slice?.exhausted).toBe(true);
+        expect(turnDiagnostic(turn)).toMatch(/without progress/i);
+      } else {
+        expect(model.requests.length).toBeGreaterThanOrEqual(16);
+        expect(saved?.package).toBeUndefined();
+        expect(saved?.progress.slice).toBeUndefined();
+        expect(turn.output).toContain(fixtureFinal);
+      }
+    });
+  }, "7");
 });
 
 test.each([{ maxMinutes: 1, minutes: 1 }, { maxMinutes: undefined, minutes: 120 }])(
@@ -731,7 +780,7 @@ test("R5: bound Auto cannot offer to extend an explicit host cap", async () => {
       await runAgentTurn({ write: () => {}, permissionMode: () => "ask", onSystem: line => system.push(line) }, makeDeps(provider, {
         cwd: root, tools: [pollTool(() => {})], maxRounds: 5,
         askUser: async ({ source }) => { questions.push(source ?? "unknown"); return "reset"; },
-      }), [], "Continue", { automaticReview: true, automaticReviewRun: run });
+      }), [], "Continue", { automaticReview: true, automaticReviewRun: run, automaticReviewSliceSize: 40 });
       expect(requests).toHaveLength(5);
       expect(questions).toEqual([]);
       expect(system.join(" ")).toMatch(/round[- ]limit|hard[- ]cap/i);
