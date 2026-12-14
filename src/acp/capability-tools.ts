@@ -30,19 +30,20 @@
 //   `fs/write_text_file` in this flow, with or without the capability — a
 //   documented gap (see context.md's T11 section), not a silent one.
 //
-//   TERMINAL — `shell_exec` stays local UNCONDITIONALLY too, regardless of
-//   `terminal`. It already has a full-featured local implementation
+//   TERMINAL — `shell_exec` stays local for ordinary commands, regardless of
+//   ACP `terminal/*`. It already has a full-featured local implementation
 //   (background jobs, streaming, timeouts, the approval gate T9 wired) that
 //   ACP's `terminal/create` + `terminal/output` + `terminal/wait_for_exit` +
 //   `terminal/kill` + `terminal/release` surface does not match one-for-one —
 //   no approval-linked semantics, no background-job-registry parity — and
 //   rebuilding shell_exec against it would risk that existing, well-tested
-//   subsystem for a capability keryx does not need (it already runs commands
-//   locally, same machine, same process tree, as `keryx shell` always has).
-//   Consequence: `keryx acp` never calls any `terminal/*` method in ANY
-//   capability configuration. AC6's bar — "absent capability ⇒ never
-//   called" — holds unconditionally rather than only in the absent case,
-//   which is the stronger and simpler property to test and keep true.
+//   subsystem. Consequence: `keryx acp` still never calls any ACP `terminal/*`
+//   method. The one Desktop exception is orthogonal: when the client advertised
+//   `_meta.keryx.terminal` and the command is an interactive nested `keryx shell`,
+//   `withInteractiveKeryxShellPromotion` hands the argv to the client via
+//   `_keryx/delegate_terminal` (runtime `"terminal"`) instead of running it in
+//   pipes — see `terminal-child-shell.ts`. AC6's bar for ACP `terminal/*`
+//   ("absent capability ⇒ never called") still holds unconditionally.
 
 import {
   confineToRoot,

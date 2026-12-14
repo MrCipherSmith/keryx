@@ -1244,13 +1244,15 @@ version checks and the flows parsers and argv builder.
     `infoPanel` preferences are dropped (an old `infoPanel: true` opens the Info
     tab).
   - Badges for running subagents and tasks per session in the sidebar.
-  - Sidebar tree (owner decision 2026-11-18): every subagent of a held session,
-    native or external (`/delegate`), is a child row one level under its
-    session (label, status dot, `external` badge, model). The session row has a
-    chevron (`aria-expanded`); the fold is remembered per session and defaults
+  - Sidebar tree (owner decision 2026-11-18; D-16 2026-12-14): every subagent of a held session —
+    native, external (`/delegate`), or terminal (nested interactive `keryx shell`) —
+    is a child row one level under its session (label, status dot, `external` /
+    `terminal` badge, model). A terminal child is not a top-level sidebar session.
+    The session row has a chevron (`aria-expanded`); the fold is remembered per session and defaults
     to open while any subagent runs, else folded. Selecting a child shows its
-    session and opens the side panel's Activity tab on that subagent. Released sessions
-    show no children.
+    session and opens the side panel's Agents pane on that subagent; selecting a
+    terminal-backed child (external or terminal) also focuses its terminal tab while open.
+    Released sessions show no children.
 
 ### 4.3 Client capabilities sent at `initialize`
 
@@ -1260,8 +1262,9 @@ version checks and the flows parsers and argv builder.
 
 `askUser`, `prepareReview` and `operatorCards` are sent by every build. The
 last three `_meta.keryx` fields are sent by the app only (not the browser
-dev bridge, which has no terminal panel): `terminal` for `/delegate` in the
-terminal (D-14, §3.9.5a), `telegramSession` for the Telegram binding, and
+dev bridge, which has no terminal panel): `terminal` for `/delegate` and for
+promoting nested interactive `keryx shell` from `shell_exec` into a terminal
+child (D-14, D-16, §3.9.5a), `telegramSession` for the Telegram binding, and
 `terminalResults` because this build tracks Runs and returns their results
 (flow 523, §3.9.5b). The source of truth is the `initialize` call in
 `session/useAcpSession.ts`.
