@@ -161,4 +161,8 @@ test("Escape in a workspace inside a dialog yields to nested menus and higher di
   await act(() => root.render(render(false)));
   await escape(close);
   expect(closed).toBe(1);
+  const separator = host.querySelector('[role="separator"]');
+  if (!separator) throw new Error("Missing workspace separator");
+  await escape(separator);
+  expect(closed).toBe(2);
 });

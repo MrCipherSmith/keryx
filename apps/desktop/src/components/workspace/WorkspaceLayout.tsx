@@ -67,17 +67,18 @@ export function WorkspaceLayout({ module, selectionKey, main, detail, onClose, d
     if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || overlayAbove()) return;
     const target = event.target;
     if (!(target instanceof Element) || !event.currentTarget.contains(target)) return;
+    if (!open || (!detailRef.current?.contains(target) && !target.matches(".workspace-resize"))) return;
     const nested = target.closest('[role="menu"], [role="dialog"], [role="alertdialog"]');
     if (nested && event.currentTarget.contains(nested)) return;
     event.preventDefault();
     onClose();
   }
-  return <div ref={container} className="workspace-layout">
+  return <div ref={container} className="workspace-layout" onKeyDown={keyDown}>
     <div ref={mainRef} className="workspace-main" hidden={hideMain}>{main}</div>
     {open && <>
       {!hideMain && max > MIN_DETAIL_WIDTH && <ResizeHandle width={visibleWidth} preferredWidth={width} min={MIN_DETAIL_WIDTH} max={max} onChange={setWidth} onCommit={commitWidth} />}
       <section ref={detailRef} className="workspace-detail" role="region" aria-label={detailLabel} tabIndex={-1}
-        style={hideMain ? undefined : { width: visibleWidth }} onKeyDown={keyDown}
+        style={hideMain ? undefined : { width: visibleWidth }}
         onFocusCapture={event => { if (event.target instanceof HTMLElement) lastDetailFocus.current = event.target; }}
         onBlurCapture={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) lastDetailFocus.current = null; }}>
         <div className="workspace-controls">
