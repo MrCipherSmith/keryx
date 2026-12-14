@@ -274,6 +274,13 @@ export interface McpServerEntry {
 
 const entries = new Map<string, Promise<McpServerEntry[]>>();
 
+export async function discardPanelMcpScope(cwd: string, scope: string): Promise<void> {
+  const key = JSON.stringify([cwd, scope]);
+  const pending = entries.get(key);
+  entries.delete(key);
+  if ((await pending)?.length) await invoke<void>("panel_mcp_discard", { sessionId: scope });
+}
+
 /** `mcpServers` for session/new and session/load: the side panel's tools inside the app, none elsewhere. */
 export function panelMcpServers(cwd: string, scope: string): Promise<McpServerEntry[]> {
   if (!isTauri()) return Promise.resolve([]);

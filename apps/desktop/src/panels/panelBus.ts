@@ -94,7 +94,8 @@ type TabListener = (tab: PtyTab) => void;
 let tabListener: TabListener | null = null;
 let pendingTabs: PtyTab[] = [];
 
-/** Open the panel on Terminal and show `tab` (adding it when the panel does not list it yet), focused. */
+/** Add and select `tab` in its owning scope. Reveal Terminal only for the foreground scope;
+ * explicit cross-session navigation must select the owner before calling this. */
 export function showTerminalTab(tab: PtyTab): void {
   if (tab.sessionId == null || tab.sessionId === panelSessionScope(getSessionSideMeta().sessionId)) openSideGroup("terminal");
   if (tabListener) tabListener(tab);

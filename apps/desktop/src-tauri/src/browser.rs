@@ -149,6 +149,7 @@ pub(crate) struct PanelLayout {
     pub(crate) bounds: Option<Bounds>,
     pub(crate) scale: f64,
     seq: u64,
+    last_size: Option<(f64, f64)>,
 }
 
 impl PanelLayout {
@@ -158,13 +159,21 @@ impl PanelLayout {
         }
         self.seq = seq;
         self.session_id = session_id;
-        self.bounds = bounds;
+        self.bounds = bounds.filter(|b| b.width.is_finite() && b.height.is_finite() && b.width >= 1.0 && b.height >= 1.0);
+        if let Some(b) = self.bounds {
+            self.last_size = Some((b.width, b.height));
+        }
         if let Some(s) = scale { self.scale = s; }
         true
     }
 
     fn tab_bounds(&self, session_id: &Option<String>, id: u64, active: Option<u64>) -> Option<Bounds> {
-        self.bounds.filter(|b| self.session_id == *session_id && active == Some(id) && b.width >= 1.0 && b.height >= 1.0)
+        self.bounds.filter(|_| self.session_id == *session_id && active == Some(id))
+    }
+
+    // Use a desktop-sized viewport before the panel has ever been measured.
+    fn webkit_size(&self) -> (f64, f64) {
+        self.last_size.unwrap_or((800.0, 600.0))
     }
 }
 
@@ -277,20 +286,37 @@ pub fn store_id(project: &Path) -> [u8; 16] {
     h.to_be_bytes()
 }
 
+impl WindowTabs {
+    fn find_tab(&self, session_id: &Option<String>, id: Option<u64>) -> Option<Arc<BrowserTab>> {
+        let id = id.or_else(|| self.selection.active(session_id))?;
+        self.tabs.iter().find(|t| t.id == id && t.session_id == *session_id).cloned()
+    }
+}
+
+/// MCP navigation creates a tab only on request or when no active tab was named or found.
+pub(crate) fn navigation_target<T>(id: Option<u64>, new_tab: bool, lookup: impl FnOnce() -> Option<T>) -> Result<Option<T>, String> {
+    if new_tab { return Ok(None); }
+    match (id, lookup()) {
+        (Some(id), None) => Err(format!("No browser tab {id} in this session")),
+        (_, target) => Ok(target),
+    }
+}
+
 impl Browsers {
     fn with_window<T>(&self, window: &str, f: impl FnOnce(&mut WindowTabs) -> T) -> T {
         f(self.windows.lock().unwrap().entry(window.to_string()).or_default())
     }
 
     pub(crate) fn tab_for(&self, window: &str, session_id: &Option<String>, id: Option<u64>) -> Result<Arc<BrowserTab>, String> {
-        self.with_window(window, |w| {
-            let id = id.or(w.selection.active(session_id));
-            w.tabs.iter().find(|t| Some(t.id) == id && t.session_id == *session_id).cloned()
-        })
+        self.with_window(window, |w| w.find_tab(session_id, id))
         .ok_or_else(|| match id {
             Some(id) => format!("No browser tab {id} in this session"),
             None => "No browser tab is open; call browser_navigate first".into(),
         })
+    }
+
+    pub(crate) fn navigation_tab(&self, window: &str, session_id: &Option<String>, id: Option<u64>, new_tab: bool) -> Result<Option<Arc<BrowserTab>>, String> {
+        navigation_target(id, new_tab, || self.with_window(window, |w| w.find_tab(session_id, id)))
     }
 
     pub(crate) fn list_for(&self, window: &str, session_id: &Option<String>) -> Vec<BrowserTabInfo> {
@@ -365,16 +391,18 @@ pub fn apply_layout(app: &AppHandle, window: &str) {
     let _ = app.run_on_main_thread(move || {
         let app = handle;
         let front = app.state::<ProjectWindows>().is_front(&window);
-        let tabs = app.state::<Browsers>().with_window(&window, |w| {
-            w.tabs.iter().map(|t| {
+        let (size, tabs) = app.state::<Browsers>().with_window(&window, |w| {
+            let (width, height) = w.layout.webkit_size();
+            let tabs = w.tabs.iter().map(|t| {
                 let bounds = if front { w.layout.tab_bounds(&t.session_id, t.id, w.selection.active(&t.session_id)) } else { None };
                 (t.label.clone(), bounds)
-            }).collect::<Vec<_>>()
+            }).collect::<Vec<_>>();
+            (LogicalSize::new(width, height), tabs)
         });
         for (label, bounds) in tabs {
             let Some(wv) = app.get_webview(&label) else { continue };
             if let Some(bounds) = bounds { let _ = webkit::show_in_content(&wv, bounds); }
-            else { let _ = wv.hide(); }
+            else { let _ = wv.hide().and_then(|_| wv.set_size(size)); }
         }
     });
 }
@@ -494,14 +522,14 @@ pub(crate) fn open_tab_for(app: &AppHandle, owner: &Webview, url: Url, session_i
     };
 
     // Registered first: the page's first load and title events may arrive before `add_child` returns.
-    let previous = app.state::<Browsers>().with_window(&label, |w| {
+    let (previous, (width, height)) = app.state::<Browsers>().with_window(&label, |w| {
         w.tabs.push(tab.clone());
         let previous = w.selection.active(&session_id);
         w.selection.set(&session_id, Some(id));
-        previous
+        (previous, w.layout.webkit_size())
     });
-    // Keep the child small until layout can place it in the current window's content area.
-    if let Err(e) = owner.window().add_child(builder, LogicalPosition::new(-10000.0, -10000.0), LogicalSize::new(1.0, 1.0)) {
+    // Start offscreen, with a usable viewport before the layout decides whether to show it.
+    if let Err(e) = owner.window().add_child(builder, LogicalPosition::new(-10000.0, -10000.0), LogicalSize::new(width, height)) {
         app.state::<Browsers>().with_window(&label, |w| {
             w.tabs.retain(|t| t.id != id);
             if w.selection.active(&session_id) == Some(id) {
@@ -809,7 +837,11 @@ pub async fn browser_navigate(app: AppHandle, view: Webview, id: u64, url: Strin
             return Err(format!("The browser panel does not open {url}"));
         }
         let label = view.label().to_string();
-        return blocking(move || engine::page_for(&app, &label, &session_id, Some(id))?.1.navigate(url.as_str())).await;
+        return blocking(move || {
+            let (_, page) = engine::page_for(&app, &label, &session_id, Some(id))?;
+            engine::prepare_page(&app, &label, id);
+            page.navigate(url.as_str())
+        }).await;
     }
     let tab = app.state::<Browsers>().tab_for(view.label(), &session_id, Some(id))?;
     navigate(&app, &tab, url)
@@ -974,6 +1006,49 @@ pub fn browser_input(app: AppHandle, view: Webview, id: u64, event: engine::Inpu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webkit_navigation_rejects_an_explicit_tab_outside_the_scope() {
+        let browsers = Browsers::default();
+        let a = Some("a".into());
+        let b = Some("b".into());
+        browsers.with_window("project", |w| {
+            for (id, session_id) in [(1, a.clone()), (2, b)] {
+                w.selection.set(&session_id, Some(id));
+                w.tabs.push(Arc::new(BrowserTab {
+                    id, session_id, window: "project".into(), label: format!("tab-{id}"),
+                    load: Mutex::default(), changed: Condvar::new(),
+                }));
+            }
+        });
+        for missing in [2, 99] {
+            assert_eq!(browsers.navigation_tab("project", &a, Some(missing), false).err(), Some(format!("No browser tab {missing} in this session")));
+        }
+        assert_eq!(browsers.navigation_tab("project", &a, None, false).unwrap().unwrap().id, 1);
+        assert!(browsers.navigation_tab("project", &a, Some(2), true).unwrap().is_none());
+        assert!(browsers.navigation_tab("project", &None, None, false).unwrap().is_none());
+        let tabs = browsers.list_for("project", &a);
+        assert_eq!(tabs.len(), 1);
+        assert!(tabs[0].active);
+    }
+
+    #[test]
+    fn webkit_hidden_tabs_have_a_viewport_without_visible_bounds() {
+        let mut layout = PanelLayout::default();
+        let a = Some("a".into());
+        let b = Some("b".into());
+        assert_eq!(layout.webkit_size(), (800.0, 600.0));
+        let bounds = Bounds { x: 30.0, y: 40.0, width: 750.0, height: 500.0 };
+        assert!(layout.update(2, a.clone(), Some(bounds), None));
+        assert_eq!(layout.tab_bounds(&a, 1, Some(1)), Some(bounds));
+        assert_eq!(layout.tab_bounds(&b, 2, Some(2)), None);
+        assert_eq!(layout.webkit_size(), (750.0, 500.0));
+        assert!(layout.update(3, b.clone(), None, None));
+        assert_eq!(layout.tab_bounds(&b, 2, Some(2)), None);
+        assert!(!layout.update(1, a, Some(Bounds { width: 100.0, ..bounds }), None));
+        assert!(layout.update(4, b, Some(Bounds { height: 0.0, ..bounds }), None));
+        assert_eq!(layout.webkit_size(), (750.0, 500.0));
+    }
 
     #[test]
     fn addresses_get_a_scheme_and_only_http_loads() {

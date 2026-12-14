@@ -19,7 +19,7 @@ import {
 import { acpStart, acpTransport, acpStop, listenBridge, versionCheck } from "../platform/commands";
 import { isTauri } from "../platform/backend";
 import { buildUserPrompt, type UserPromptContext } from "./userPrompt";
-import { onPtyExit, panelMcpServers, ptyOpenRun, ptyTail } from "../platform/panels";
+import { discardPanelMcpScope, onPtyExit, panelMcpServers, ptyOpenRun, ptyTail } from "../platform/panels";
 import { notifyWorktreeChanged } from "../panels/useWorktreeRefresh";
 import { closeTerminalTab, onTabClosed, setRunTracker, showTerminalTab } from "../panels/panelBus";
 import { notifyDelegateChange, setDelegateApi } from "./delegateBus";
@@ -754,12 +754,14 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const l = live.current;
       const intent = l.reg.beginCreate();
       dispatch({ t: "creating", delta: 1 });
+      const scope = !remote && isTauri() ? `new:${crypto.randomUUID()}` : null;
+      let accepted = false;
       try {
-        const scope = !remote && isTauri() ? `new:${crypto.randomUUID()}` : null;
         const r = await client.request<NewSessionResult>("session/new", { cwd, mcpServers: scope ? await panelMcpServers(cwd, scope) : [] });
         if (l.gen !== gen) return null;
         if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id");
         if (scope) bindPanelSessionScope(r.sessionId, scope);
+        accepted = true;
         const show = l.reg.created(r.sessionId, intent);
         dispatch({ t: "created", sessionId: r.sessionId, modes: r.modes, configOptions: r.configOptions, show });
         // Updates keryx may have sent for it before the reply was read.
@@ -771,6 +773,9 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         dispatch({ t: "banner", level: "error", text: `${why}: ${errMessage(e)}` });
         return null;
       } finally {
+        if (scope && !accepted) void discardPanelMcpScope(cwd, scope).catch((error: unknown) => {
+          console.warn("Could not discard unused panel registration:", errMessage(error));
+        });
         if (l.gen === gen) {
           l.reg.endCreate();
           dispatch({ t: "creating", delta: -1 });

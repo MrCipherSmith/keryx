@@ -11,6 +11,9 @@ const calls: Array<[string, ...unknown[]]> = [];
 let tabs: PtyTab[] = [];
 let nextId = 1;
 let failOpenCommand: string | null = null;
+let shellGate: Promise<void> | null = null;
+let commandGate: Promise<void> | null = null;
+const attachErrors = new Map<number, (message: string) => void>();
 /** Holds the panel's tab list until released; the list is the one taken when it was asked for. */
 let listGate: Promise<void> | null = null;
 const tab = (id: number, title = "zsh"): PtyTab => ({ id, title, owner: "user", cwd: "/proj", running: true, exitCode: null });
@@ -22,8 +25,9 @@ mock.module("../platform/panels", () => ({
     if (listGate) await listGate;
     return taken;
   },
-  ptyOpen: async (cwd: string) => {
-    calls.push(["open", cwd]);
+  ptyOpen: async (cwd: string, _cols: number, _rows: number, sessionId: string | null) => {
+    calls.push(["open", cwd, sessionId]);
+    if (shellGate) await shellGate;
     const t = tab(nextId++);
     tabs = [...tabs, t];
     return t;
@@ -34,6 +38,7 @@ mock.module("../platform/panels", () => ({
   },
   ptyOpenCommand: async (cwd: string, command: string, title: string, cols: number, rows: number, sessionId: string | null) => {
     calls.push(["opencommand", cwd, command, title, cols, rows, sessionId]);
+    if (commandGate) await commandGate;
     if (failOpenCommand !== null) throw new Error(failOpenCommand);
     const t = tab(nextId++, title);
     tabs = [...tabs, t];
@@ -81,7 +86,8 @@ mock.module("../platform/panels", () => ({
   panelMcpServers: async () => [],
 }));
 mock.module("./TermView", () => ({
-  TermView: ({ id, active }: { id: number; active: boolean }) => {
+  TermView: ({ id, active, onError }: { id: number; active: boolean; onError: (message: string) => void }) => {
+    attachErrors.set(id, onError);
     const React = require("react") as typeof import("react");
     return React.createElement("div", { "data-term": id, hidden: !active });
   },
@@ -132,6 +138,9 @@ beforeEach(async () => {
   tabs = [];
   nextId = 1;
   failOpenCommand = null;
+  shellGate = null;
+  commandGate = null;
+  attachErrors.clear();
   listGate = null;
   bus.setRunTracker(null);
 });
@@ -244,7 +253,7 @@ async function mountSession() {
 test("AC1: Run on a message block and on an execute tool card each open a new tab running exactly that command; the active tab gets no input", async () => {
   const t = tracker();
   await mountSession();
-  expect(calls).toContainEqual(["open", "/proj"]); // the panel's own first shell tab
+  expect(calls).toContainEqual(["open", "/proj", null]); // the panel's shared first shell tab
   const shellTab = 1;
 
   await act(async () => host.querySelector<HTMLButtonElement>("button.code-run")!.click());
@@ -294,6 +303,94 @@ test("AC8: a shell that cannot start shows the 'Could not run the command' toast
   expect(t.failed).toEqual([["run-1", "no such file: /bin/zsh"]]);
   expect(t.opened).toEqual([]);
   expect(calls.filter((c) => c[0] === "write")).toEqual([]);
+});
+
+function deferred() {
+  let resolve = () => {};
+  let reject = (_reason: Error) => {};
+  const promise = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+const renderTerminal = (sessionId: string) => act(async () => root.render(createElement(ToastProvider, null,
+  createElement(TerminalPanel, { cwd: "/proj", sessionId }))));
+
+test("navigating visible Terminal across empty sessions never starts a shell", async () => {
+  tabs = [{ ...tab(90), sessionId: "a" }];
+  await renderTerminal("a");
+  for (const id of ["b", "c", "d"]) {
+    await renderTerminal(id);
+    expect(host.querySelector(".panel-empty button")?.textContent).toContain("New terminal");
+  }
+  expect(calls.filter(([kind]) => kind === "open")).toEqual([]);
+  await act(async () => host.querySelector<HTMLButtonElement>(".panel-empty button")?.click());
+  expect(calls.filter(([kind]) => kind === "open")).toEqual([["open", "/proj", "d"]]);
+});
+
+test("a session switch while the initial tab list is pending does not bootstrap a shell", async () => {
+  const list = deferred();
+  listGate = list.promise;
+  await renderTerminal("a");
+  await renderTerminal("b");
+  await act(async () => list.resolve());
+  expect(calls.filter(([kind]) => kind === "open")).toEqual([]);
+  expect(host.querySelector(".panel-empty button")?.textContent).toContain("New terminal");
+});
+
+for (const control of ['button[aria-label="New terminal"]', ".panel-empty button"]) {
+  test(`a late shell failure from ${control} belongs to its initiating session`, async () => {
+    tabs = [{ ...tab(90), sessionId: "elsewhere" }];
+    const shell = deferred();
+    shellGate = shell.promise;
+    await renderTerminal("a");
+    await act(async () => host.querySelector<HTMLButtonElement>(control)?.click());
+    await renderTerminal("b");
+    await act(async () => shell.reject(new Error("Cannot start shell A")));
+    expect(host.querySelector(".term-panel [role=alert]")?.textContent).toBeUndefined();
+    expect(calls.filter(([kind]) => kind === "open")).toEqual([["open", "/proj", "a"]]);
+    await renderTerminal("a");
+    expect(host.querySelector(".term-panel [role=alert]")?.textContent).toContain("Cannot start shell A");
+  });
+}
+
+test("a late attachment failure only shows on its own terminal tab", async () => {
+  tabs = [{ ...tab(90), sessionId: "a" }, { ...tab(91), sessionId: "b" }];
+  await renderTerminal("a");
+  await renderTerminal("b");
+  const rejectAttach = attachErrors.get(90);
+  expect(typeof rejectAttach).toBe("function");
+  await act(async () => rejectAttach?.("Cannot attach to A"));
+  expect(host.querySelector(".term-panel [role=alert]")?.textContent).toBeUndefined();
+  await renderTerminal("a");
+  expect(host.querySelector(".term-panel [role=alert]")?.textContent).toContain("Cannot attach to A");
+});
+
+test("a late Run failure reaches its tracker without toasting in another session", async () => {
+  const t = tracker();
+  const command = deferred();
+  commandGate = command.promise;
+  await renderTerminal("a");
+  await act(async () => bus.runInTerminal("bun test", { sessionId: "a" }));
+  await renderTerminal("b");
+  await act(async () => command.reject(new Error("Cannot start run A")));
+  expect(t.failed).toEqual([["run-1", "Cannot start run A"]]);
+  expect(host.querySelector(".toast-error")?.textContent).toBeUndefined();
+});
+
+test("closing a selected task stream chooses the remaining stream in that session", async () => {
+  const { openStreamTab } = await import("./streamTabs");
+  const source = () => () => {};
+  await act(async () => {
+    openStreamTab({ key: "a1", sessionId: "a", title: "Task A1", source });
+    openStreamTab({ key: "a2", sessionId: "a", title: "Task A2", source });
+    openStreamTab({ key: "b1", sessionId: "b", title: "Task B1", source });
+  });
+  await renderTerminal("a");
+  const selected = () => host.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+  expect(selected()).toBe("Task A2");
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Close Task A2"]')?.click());
+  expect(selected()).toBe("Task A1");
+  expect(calls.filter(([kind]) => kind === "open")).toEqual([]);
 });
 
 test("a Run outside a session (no origin) still opens its own tab, and nothing is tracked", async () => {

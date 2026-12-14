@@ -96,6 +96,10 @@ impl PanelMcp {
         t
     }
 
+    fn forget_scope(&self, window: &str, session_id: &str) {
+        self.tokens.lock().unwrap().retain(|_, scope| scope.window != window || scope.session_id.as_deref() != Some(session_id));
+    }
+
     pub fn forget_window(&self, window: &str) {
         self.tokens.lock().unwrap().retain(|_, scope| scope.window != window);
     }
@@ -361,7 +365,7 @@ fn pretty(v: &impl Serialize) -> String {
 
 fn terminal_tool(app: &AppHandle, window: &str, session_id: Option<&str>, name: &str, params: &Value) -> Result<String, String> {
     let ptys = app.state::<PtyManager>();
-    let tabs = || ptys.list(window).into_iter().filter(|tab| tab.session_id.as_deref() == session_id);
+    let tabs = || ptys.list_for(window, session_id).into_iter();
     match name {
         "terminal_list" => Ok(pretty(&tabs().collect::<Vec<_>>())),
         "terminal_read" => {
@@ -429,8 +433,8 @@ fn browser_tool(app: &AppHandle, window: &str, session_id: &Option<String>, name
         "browser_tabs" => Ok(pretty(&browsers.list_for(window, session_id))),
         "browser_navigate" => {
             let url = browser::normalize_url(arg_str(params, "url").ok_or("url is required")?)?;
+            let existing = browsers.navigation_tab(window, session_id, tab_arg, arg_bool(params, "new_tab"))?;
             chromium::consent::confirm(app, window, "open", url.as_str())?;
-            let existing = if arg_bool(params, "new_tab") { None } else { browsers.tab_for(window, session_id, tab_arg).ok() };
             let tab = match existing {
                 Some(tab) => {
                     browser::navigate(app, &tab, url)?;
@@ -527,6 +531,11 @@ pub fn panel_mcp_entry(app: AppHandle, view: Webview, cwd: String, session_id: O
         ],
         meta: json!({ "keryx": { "firstParty": true, "floorTools": FLOOR_TOOLS, "owns": OWNED_PREFIXES } }),
     })
+}
+
+#[tauri::command]
+pub fn panel_mcp_discard(app: AppHandle, view: Webview, session_id: String) {
+    app.state::<PanelMcp>().forget_scope(view.label(), &session_id);
 }
 
 /// Relay mode of the app binary: stdin → socket, socket → stdout. Returns the exit code.

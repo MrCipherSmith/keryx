@@ -16,44 +16,63 @@ export function TerminalPanel({ cwd, sessionId = null, visible = true }: { cwd: 
   const toast = useToast();
   const [tabs, setTabs] = useState<PtyTab[]>([]);
   const [selected, setSelected] = useState<ReadonlyMap<string | null, number | string>>(() => new Map());
-  const [error, setError] = useState<string | null>(null);
+  const [shellErrors, setShellErrors] = useState<ReadonlyMap<string | null, string>>(() => new Map());
+  const [attachErrors, setAttachErrors] = useState<ReadonlyMap<number, string>>(() => new Map());
+  const [listError, setListError] = useState<string | null>(null);
+  const [listenerError, setListenerError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   // Read-only tabs fed by the app (a background task's output); one of them is shown when `activeStream` is set.
   const [streams, setStreams] = useState<Array<StreamTab & { ended: boolean }>>([]);
   const shownTabs = tabs.filter((t) => t.sessionId == null || t.sessionId === sessionId);
   const shownStreams = streams.filter((t) => t.sessionId == null || panelSessionScope(t.sessionId) === sessionId);
   const selection = selected.get(sessionId);
-  const activeStream = shownStreams.find((t) => t.key === selection)?.key ?? null;
   const active = shownTabs.find((t) => t.id === selection)?.id ?? shownTabs.at(-1)?.id ?? null;
+  // After a stream closes, prefer another visible stream before falling back to a shell.
+  const activeStream = (typeof selection === "string" || active === null)
+    ? (shownStreams.find((t) => t.key === selection) ?? shownStreams.at(-1))?.key ?? null
+    : null;
+  const error = (active === null ? null : attachErrors.get(active)) ?? shellErrors.get(sessionId) ?? listError ?? listenerError;
   const currentScope = useRef(sessionId);
   currentScope.current = sessionId;
-  const opening = useRef(new Map<string | null, Promise<PtyTab>>());
-  const runRequested = useRef(new Set<string | null>());
-  const openedShell = useRef(new Set<string | null>());
+  const opening = useRef(new Set<string | null>());
+  const initialScope = useRef(sessionId);
+  const mayBootstrap = useRef(true);
   const focus = useCallback((scope: string | null, id: number | string) => {
     setSelected((old) => new Map(old).set(scope, id));
   }, []);
-  const receive = useCallback((tab: PtyTab) => {
+  const receive = useCallback((tab: PtyTab, focusScope = tab.sessionId ?? currentScope.current) => {
     setTabs((list) => list.some((t) => t.id === tab.id) ? list : [...list, tab]);
-    focus(tab.sessionId ?? currentScope.current, tab.id);
+    focus(focusScope, tab.id);
   }, [focus]);
 
-  /** A shell belongs to the session selected when it was requested. */
-  const open = useCallback((scope: string | null): Promise<PtyTab> => {
-    const pending = opening.current.get(scope);
-    if (pending) return pending;
-    const request = ptyOpen(cwd, 80, 24, scope).then((tab) => {
-      receive({ ...tab, sessionId: scope });
-      if (currentScope.current === scope) setError(null);
-      return tab;
-    }).finally(() => opening.current.delete(scope));
-    opening.current.set(scope, request);
-    return request;
+  // Store the failure under the initiating scope, even when a shared bootstrap shell was requested.
+  const openShell = useCallback(async (owner: string | null, scope: string | null) => {
+    if (opening.current.has(owner)) return;
+    opening.current.add(owner);
+    try {
+      const tab = await ptyOpen(cwd, 80, 24, owner);
+      receive({ ...tab, sessionId: owner }, scope);
+      setShellErrors((old) => {
+        const next = new Map(old);
+        next.delete(scope);
+        return next;
+      });
+    } catch (e) {
+      setShellErrors((old) => new Map(old).set(scope, errText(e)));
+    } finally {
+      opening.current.delete(owner);
+    }
   }, [cwd, receive]);
+  const newShell = () => {
+    mayBootstrap.current = false;
+    void openShell(sessionId, sessionId);
+  };
 
-  // Tabs that already run (the panel was closed and reopened), or a first one.
+  // PTY enumeration and its errors are project-wide, not a request for the selected session.
   useEffect(() => {
     let live = true;
+    setLoaded(false);
+    setListError(null);
     ptyList()
       .then((list) => {
         if (!live) return;
@@ -66,7 +85,7 @@ export function TerminalPanel({ cwd, sessionId = null, visible = true }: { cwd: 
       .catch((e) => {
         if (!live) return;
         setLoaded(true);
-        setError(errText(e));
+        setListError(errText(e));
       });
     return () => {
       live = false;
@@ -74,21 +93,13 @@ export function TerminalPanel({ cwd, sessionId = null, visible = true }: { cwd: 
   }, [cwd]);
 
   useEffect(() => {
-    setError(null);
-  }, [sessionId]);
-
-  useEffect(() => {
-    if (!visible || !loaded || shownTabs.length || shownStreams.length || runRequested.current.has(sessionId) || openedShell.current.has(sessionId)) return;
-    openedShell.current.add(sessionId);
-    void open(sessionId).catch((e) => { if (currentScope.current === sessionId) setError(errText(e)); });
-  }, [loaded, open, sessionId, shownStreams.length, shownTabs.length, visible]);
-
-  useEffect(() => {
     let off: (() => void) | null = null;
     let live = true;
     void onAgentTerminal((tab) => {
       if (live) receive(tab);
-    }).then((u) => (live ? (off = u) : u()));
+    }).then((u) => (live ? (off = u) : u())).catch((e) => {
+      if (live) setListenerError(errText(e));
+    });
     return () => {
       live = false;
       off?.();
@@ -98,25 +109,26 @@ export function TerminalPanel({ cwd, sessionId = null, visible = true }: { cwd: 
   // Run buttons (flow 523): a tab of its own whose process is the login shell running exactly the
   // command, in the project root; no other tab gets any input. Its end reaches the run tracker through
   // `panel://pty-exit`.
-  useEffect(
-    () =>
-      onRunRequest((request) => {
-        const scope = panelSessionScope(request.sessionId ?? null);
-        runRequested.current.add(scope ?? currentScope.current);
-        void ptyOpenCommand(cwd, request.command, runTabTitle(request.command), 80, 24, scope).then(
-          (t) => {
-            receive({ ...t, sessionId: scope });
-            if (currentScope.current === scope || scope === null) setError(null);
-            runOpened(request, t);
-          },
-          (e: unknown) => {
-            toast({ level: "error", title: "Could not run the command", body: errText(e) });
-            runFailed(request, errText(e));
-          },
-        );
-      }),
-    [cwd, receive, toast],
-  );
+  useEffect(() => {
+    let live = true;
+    const off = onRunRequest((request) => {
+      const owner = panelSessionScope(request.sessionId ?? null);
+      const scope = owner ?? currentScope.current;
+      mayBootstrap.current = false;
+      void ptyOpenCommand(cwd, request.command, runTabTitle(request.command), 80, 24, owner).then(
+        (tab) => {
+          if (live) receive({ ...tab, sessionId: owner }, scope);
+          runOpened(request, tab);
+        },
+        (e: unknown) => {
+          const message = errText(e);
+          if (live && currentScope.current === scope) toast({ level: "error", title: "Could not run the command", body: message });
+          runFailed(request, message);
+        },
+      );
+    });
+    return () => { live = false; off(); };
+  }, [cwd, receive, toast]);
 
   // `/delegate`: a tab opened by the app; shown and focused.
   useEffect(() => onShowTab(receive), [receive]);
@@ -126,6 +138,12 @@ export function TerminalPanel({ cwd, sessionId = null, visible = true }: { cwd: 
     notifyTabClosed(id);
     void ptyClose(id).catch(() => {});
     setTabs((t) => t.filter((x) => x.id !== id));
+    setAttachErrors((old) => {
+      if (!old.has(id)) return old;
+      const next = new Map(old);
+      next.delete(id);
+      return next;
+    });
   }
 
   closeRef.current = close;
@@ -142,6 +160,15 @@ export function TerminalPanel({ cwd, sessionId = null, visible = true }: { cwd: 
       }),
     [focus],
   );
+  // The first visible panel may bootstrap one shared shell for an empty project. Neither a
+  // session change nor closing an existing tab should ever trigger another shell.
+  useEffect(() => {
+    if (sessionId !== initialScope.current) mayBootstrap.current = false;
+    if (!mayBootstrap.current || !visible || !loaded) return;
+    mayBootstrap.current = false;
+    if (listError === null && tabs.length === 0 && streams.length === 0) void openShell(null, sessionId);
+  }, [listError, loaded, openShell, sessionId, streams.length, tabs.length, visible]);
+
   const closeStream = (key: string) => setStreams((s) => s.filter((x) => x.key !== key));
 
   return (
@@ -169,13 +196,14 @@ export function TerminalPanel({ cwd, sessionId = null, visible = true }: { cwd: 
             </IconButton>
           </div>
         ))}
-        <IconButton size="sm" onClick={() => void open(sessionId).catch((e) => setError(errText(e)))} label="New terminal" title="New terminal">
+        <IconButton size="sm" onClick={newShell} label="New terminal" title="New terminal">
           <Icon name="plus" size={13} />
         </IconButton>
       </div>
       <div className="term-body">
         {tabs.map((t) => (
-          <TermView key={t.id} id={t.id} active={visible && t.id === active && activeStream === null} onExit={(code) => markExited(t.id, code)} onError={setError} />
+          <TermView key={t.id} id={t.id} active={visible && t.id === active && activeStream === null}
+            onExit={(code) => markExited(t.id, code)} onError={(message) => setAttachErrors((old) => new Map(old).set(t.id, message))} />
         ))}
         {streams.map((s) => (
           <StreamView
@@ -192,7 +220,7 @@ export function TerminalPanel({ cwd, sessionId = null, visible = true }: { cwd: 
           </div>
         ) : loaded && shownTabs.length === 0 && shownStreams.length === 0 ? (
           <div className="panel-empty">
-            <Button size="sm" onClick={() => void open(sessionId).catch((e) => setError(errText(e)))}>
+            <Button size="sm" onClick={newShell}>
               <Icon name="plus" size={13} /> New terminal
             </Button>
           </div>

@@ -43,6 +43,7 @@ import { ChromeView } from "./ChromeView";
 import { CookieImportDialog } from "./CookieImportDialog";
 import { PageDialog } from "./PageDialog";
 import { addPick } from "./elementPicks";
+import type { BrowserActivity } from "./browserActivity";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -137,15 +138,24 @@ export function applyBrowserTab(tabs: BrowserTab[], tab: BrowserTab): BrowserTab
  * host lays over the body (hidden while a dialog or menu is open, which they would cover); on the
  * Chromium engine the host sizes the page to the body and this view draws it (`ChromeView`).
  */
-type BrowserPanelProps = { cwd: string; visible: boolean; remoteHost?: string; sessionId?: string | null; pickSessionId?: string | null };
+type BrowserPanelProps = {
+  cwd: string;
+  visible: boolean;
+  remoteHost?: string;
+  sessionId?: string | null;
+  pickSessionId?: string | null;
+  activity: BrowserActivity;
+};
 
 export function BrowserPanel({ sessionId = null, ...props }: BrowserPanelProps) {
-  // Async opens and page UI (dialogs, address drafts, picks) belong to this incarnation only.
+  // Async opens and transient page UI (address drafts, menus, picks) belong to this incarnation only.
   return <SessionBrowserPanel key={JSON.stringify([props.cwd, sessionId])} {...props} sessionId={sessionId} />;
 }
 
-function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionId = sessionId }: BrowserPanelProps & { sessionId: string | null }) {
+function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionId = sessionId, activity }: BrowserPanelProps & { sessionId: string | null }) {
   const [tabs, setTabs] = useState<BrowserTab[]>([]);
+  const [restore, setRestore] = useState<"loading" | "ready" | "failed">("loading");
+  const [listAttempt, setListAttempt] = useState(0);
   const [active, setActive] = useState<number | null>(null);
   const [address, setAddress] = useState("");
   const [editing, setEditing] = useState(false);
@@ -166,10 +176,8 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
   const [hint, setHint] = useState<{ site: string; tab: number; offer: SignInHint } | null>(null);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  // What the page shows outside its own pixels (Chromium): a dialog waiting for the user, an open
-  // select's options, and the cursor under the pointer.
-  // Dialogs wait per tab; the active tab's is asked first.
-  const [pageDialogs, setPageDialogs] = useState<Extract<BrowserEvent, { kind: "dialog" }>[]>([]);
+  // Transient UI the page shows outside its own pixels (Chromium).
+  const download = visible ? activity.download : null;
   const [menu, setMenu] = useState<Extract<BrowserEvent, { kind: "select" }> | null>(null);
   const [cursor, setCursor] = useState<Extract<BrowserEvent, { kind: "cursor" }> | null>(null);
   const [contextMenu, setContextMenu] = useState<Extract<BrowserEvent, { kind: "contextMenu" }> | null>(null);
@@ -215,8 +223,6 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
       setChromeBusy(false);
     }
   };
-  // The newest download the user started, until dismissed.
-  const [download, setDownload] = useState<Extract<BrowserEvent, { kind: "download" }> | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -243,21 +249,18 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
       } else if (e.kind === "closed") {
         setTabs((t) => t.filter((x) => x.id !== e.id));
         setActive((a) => (a === e.id ? null : a));
-        setPageDialogs((list) => list.filter((d) => d.id !== e.id));
         setMenu((m) => (m?.id === e.id ? null : m));
-      } else if (e.kind === "dialog") setPageDialogs((list) => [...list.filter((d) => d.id !== e.id), e]);
-      else if (e.kind === "dialogClosed") setPageDialogs((list) => list.filter((d) => d.id !== e.id));
-      else if (e.kind === "select") setMenu(e);
+      } else if (e.kind === "select") setMenu(e);
       else if (e.kind === "cursor") setCursor(e);
       else if (e.kind === "contextMenu") setContextMenu(e);
       else if (e.kind === "picker") setValuePicker(e);
-      else if (e.kind === "download") setDownload(e);
-      else setActive(e.id);
+      else if (e.kind === "show") setActive(e.id);
     };
     void (async () => {
       try {
         const unlisten = await onBrowserEvent((e) => {
           if (!live || (e.kind !== "engine" && e.sessionId !== sessionId)) return;
+          if (e.kind === "dialog" || e.kind === "dialogClosed" || e.kind === "download") return;
           if (loading) pending.push(e);
           else handle(e);
         });
@@ -267,8 +270,12 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
         if (!live) return;
         setTabs(list);
         setActive(list.find((t) => t.active)?.id ?? list.at(-1)?.id ?? null);
+        setRestore("ready");
       } catch (e) {
-        if (live) setError(errText(e));
+        if (live) {
+          setError(`Could not restore browser tabs: ${errText(e)}`);
+          setRestore("failed");
+        }
       } finally {
         loading = false;
         if (live) pending.forEach(handle);
@@ -278,7 +285,7 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
       live = false;
       off?.();
     };
-  }, [sessionId]);
+  }, [sessionId, listAttempt]);
 
   // The address bar follows the active page unless the user is typing in it.
   const shownUrl = activeTab ? (activeTab.url !== "about:blank" ? activeTab.url : "") : (opening ?? "");
@@ -325,10 +332,13 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
     void browserSelectPick(menu.id, index, sessionId).catch((e) => setError(errText(e)));
   };
 
-  const pageDialog = pageDialogs.find((d) => d.id === active) ?? pageDialogs[0] ?? null;
+  // Wait for tab metadata before attributing the dialog to its site; hidden panes must not trap focus.
+  const pageDialog = visible && restore === "ready"
+    ? activity.dialogs.find((d) => d.id === active) ?? activity.dialogs[0] ?? null
+    : null;
   const answerDialog = (accept: boolean, text?: string) => {
     if (!pageDialog) return;
-    setPageDialogs((list) => list.filter((d) => d !== pageDialog));
+    activity.dismissDialog(pageDialog);
     void browserDialogAnswer(pageDialog.id, accept, text, sessionId).catch((e) => setError(errText(e)));
   };
   // The dialog's site comes from its tab's address, never from the page.
@@ -399,7 +409,7 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
 
   const go = async (raw: string) => {
     // A second Enter while the new tab opens would open another one.
-    if (!activeTab && opening !== null) return;
+    if (restore !== "ready" || (!activeTab && opening !== null)) return;
     setError(null);
     // The page takes over: the bar shows its address from now on, not the draft.
     setEditing(false);
@@ -548,7 +558,7 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
             </IconButton>
           </div>
         ))}
-        <IconButton size="sm" onClick={newTab} label="New browser tab" title="New tab">
+        <IconButton size="sm" disabled={restore !== "ready"} onClick={newTab} label="New browser tab" title="New tab">
           <Icon name="plus" size={13} />
         </IconButton>
       </div>
@@ -571,6 +581,7 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
         <input
           ref={input}
           className="browser-address"
+          disabled={restore !== "ready"}
           value={address}
           placeholder="localhost:5173 or an address"
           spellCheck={false}
@@ -734,7 +745,7 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
               Show in Finder
             </Button>
           ) : null}
-          <IconButton type="button" size="sm" label="Dismiss download" title="Dismiss" onClick={() => setDownload(null)}>
+          <IconButton type="button" size="sm" label="Dismiss download" title="Dismiss" onClick={() => activity.dismissDownload(download)}>
             <Icon name="x" size={11} />
           </IconButton>
         </Banner>
@@ -770,7 +781,17 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
             onPickerDone={finishPicker}
           />
         ) : null}
-        {!activeTab ? (
+        {restore === "loading" ? (
+          <div className="panel-empty" role="status"><Spinner /> <span>Restoring browser tabs…</span></div>
+        ) : restore === "failed" ? (
+          <div className="panel-empty">
+            <Button type="button" onClick={() => {
+              setError(null);
+              setRestore("loading");
+              setListAttempt((n) => n + 1);
+            }}>Retry loading browser tabs</Button>
+          </div>
+        ) : !activeTab ? (
           <div className="panel-empty">
             <span>{remoteHost ? `Open a development server on ${remoteHost} using localhost:5173, or enter a web address.` : "Type a local dev server address (localhost:5173) or any http(s) address. Sign-ins made here stay in this browser; the ↗ button opens a page in Chrome with your own."}</span>
           </div>

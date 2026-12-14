@@ -161,7 +161,11 @@ function SubagentsTab({ sessionId, api, subagents, selected, onSelect }: { sessi
  * One subagent's detail. `live`: the session holds it on this connection, so a managed child's controls
  * (message, stop, older entries, terminal) are offered; the archive shows the same detail read-only.
  */
-export function SubagentDetail({ agent, live }: { agent: Subagent; live?: { sessionId: string; api: ActivityApi } }) {
+export function SubagentDetail({ agent, live, onOpenTerminal }: {
+  agent: Subagent;
+  live?: { sessionId: string; api: ActivityApi };
+  onOpenTerminal?: (runId: string) => void;
+}) {
   const task = agent.task?.trim() || agent.entries.find((e) => e.kind === "task")?.text.trim() || "";
   return (
     <div className="subagent-detail" data-subagent-detail={agent.id}>
@@ -181,7 +185,7 @@ export function SubagentDetail({ agent, live }: { agent: Subagent; live?: { sess
         </div>
       ) : null}
       {/* A managed child has no terminal tab (§8): a stopped one offers its resume command instead. */}
-      {isTerminalBackedRuntime(agent.runtime) && !agent.managed ? <OpenTerminal runId={agent.id} /> : null}
+      {isTerminalBackedRuntime(agent.runtime) && !agent.managed ? <OpenTerminal runId={agent.id} onOpen={onOpenTerminal} /> : null}
       {isTerminalBackedRuntime(agent.runtime) && agent.detail ? <div className="field-hint">{agent.detail === "closed" ? "Terminal closed." : agent.detail}</div> : null}
       {agent.managed ? <ChildFacts agent={agent} /> : null}
       {agent.managed && live ? <ContinueInTerminal key={`term:${agent.id}`} agent={agent} sessionId={live.sessionId} api={live.api} /> : null}
@@ -209,12 +213,12 @@ export function SubagentDetail({ agent, live }: { agent: Subagent; live?: { sess
 }
 
 /** A `/delegate` run's terminal tab, while it is still open: brings it forward in the side panel. */
-function OpenTerminal({ runId }: { runId: string }) {
+function OpenTerminal({ runId, onOpen = focusDelegateRun }: { runId: string; onOpen?: (id: string) => void }) {
   const [, tick] = useState(0);
   useEffect(() => onDelegateChange(() => tick((n) => n + 1)), []);
   if (!isDelegateRunOpen(runId)) return null;
   return (
-    <Button size="sm" data-open-terminal={runId} onClick={() => void focusDelegateRun(runId)}>
+    <Button size="sm" data-open-terminal={runId} onClick={() => onOpen(runId)}>
       <Icon name="terminal" size={13} /> Open terminal
     </Button>
   );

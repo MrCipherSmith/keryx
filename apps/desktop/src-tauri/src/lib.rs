@@ -244,6 +244,7 @@ pub fn run() {
             chromium::cookies::cookie_import,
             chromium::cookies::cookie_hint,
             panel_mcp::panel_mcp_entry,
+            panel_mcp::panel_mcp_discard,
             appupdate::app_update_check,
             appupdate::app_update_run,
             voice::voice_status,

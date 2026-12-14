@@ -3,7 +3,7 @@ import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { PtyTab } from "../platform/panels";
 import type { Subagent } from "../session/activity";
-import type { Item } from "../session/reducer";
+import type { Item, SessionMark } from "../session/reducer";
 
 // One right-hand panel with Terminal, Browser, Changes, Activity and Info tabs. The host side is replaced as in
 // SidePanels.dom.test.tsx (bun's module mocks hold for the whole run, so every export is stubbed).
@@ -125,12 +125,12 @@ const ITEMS: Item[] = [
   { kind: "tool", id: 2, toolCallId: "call-7", title: "spawn_subagent", toolKind: "other", status: "in_progress", content: [], autoApproved: false, startedAt: 1, endedAt: null },
 ];
 
-async function mount(over: { view?: "session" | "settings" | "flows"; onView?: (v: import("../shell/AppShell").View) => void; sessionId?: string | null; title?: string; usage?: import("../session/reducer").Usage; parentTurn?: number; subagents?: Subagent[]; items?: Item[]; host?: string; extensions?: string[]; note?: string; sessionSync?: import("../session/sessionSync").SessionSyncView; hubStore?: import("../session/hubSessions").HubSessions } = {}) {
-  const state = { ...reducer.shownView(reducer.initialState), phase: "ready" as const, sessionId: over.sessionId === undefined ? "s1" : over.sessionId, title: over.title ?? null, usage: over.usage ?? null, held: true, parentTurn: over.parentTurn ?? 0, items: over.items ?? [], subagents: over.subagents ?? [],
+async function mount(over: { view?: "session" | "settings" | "flows"; onView?: (v: import("../shell/AppShell").View) => void; sessionId?: string | null; title?: string; usage?: import("../session/reducer").Usage; parentTurn?: number; subagents?: Subagent[]; items?: Item[]; host?: string; extensions?: string[]; note?: string; sessionSync?: import("../session/sessionSync").SessionSyncView; hubStore?: import("../session/hubSessions").HubSessions; sessions?: ReturnType<typeof import("../session/reducer").shownView>["sessions"]; marks?: Record<string, SessionMark>; loadSession?: (id: string) => Promise<boolean> } = {}) {
+  const state = { ...reducer.shownView(reducer.initialState), phase: "ready" as const, sessionId: over.sessionId === undefined ? "s1" : over.sessionId, title: over.title ?? null, usage: over.usage ?? null, held: true, sessions: over.sessions ?? [], parentTurn: over.parentTurn ?? 0, items: over.items ?? [], subagents: over.subagents ?? [],
     ...(over.note ? { hubShare: { state: "off" as const, pending: false, note: over.note } } : {}),
     ...(over.sessionSync ? { sessionSync: over.sessionSync } : {}) };
   const s = new Proxy(
-    { state, permissions: [], asks: [], extensions: over.extensions ?? [] as string[], ...(over.hubStore ? { hubSessions: { store: over.hubStore } } : {}), rpc: async () => ({}), fatal: null, marks: {}, focusDelegateTerminal: () => false, refreshTasks: async () => {} },
+    { state, permissions: [], asks: [], extensions: over.extensions ?? [] as string[], ...(over.hubStore ? { hubSessions: { store: over.hubStore } } : {}), rpc: async () => ({}), fatal: null, marks: over.marks ?? {}, loadSession: over.loadSession, canOrganize: true, focusDelegateTerminal: () => false, refreshTasks: async () => {} },
     { get: (t, k) => (k in t ? (t as Record<string | symbol, unknown>)[k] : () => {}) },
   );
   await act(() =>
@@ -326,6 +326,60 @@ test("a delegate run's Open terminal button brings the side panel to Terminal", 
   expect(prefs.getPrefs().sidePanel).toBe("terminal");
   expect(groupBtn("Terminal").getAttribute("aria-pressed")).toBe("true");
   delegateBus.setDelegateApi(null);
+});
+
+test("opening a held session's archived delegate terminal selects its owner before reveal", async () => {
+  const agent: Subagent = { ...AGENT, id: "archive:1", runtime: "external", status: "done" };
+  const sessions = [
+    { sessionId: "a", cwd: "/p", title: "Alpha" },
+    { sessionId: "b", cwd: "/p", title: "Beta" },
+  ];
+  const mark = { busy: false, waiting: false, held: true, lostReason: null, title: null, running: 0, subagents: [] };
+  const marks = { a: { ...mark, subagents: [agent] }, b: mark };
+  const selected: string[] = [];
+  let finishSwitch = (_ok: boolean) => {};
+  const switchSession = new Promise<boolean>((resolve) => { finishSwitch = resolve; });
+  const loadSession = (id: string) => { selected.push(id); return switchSession; };
+  const draw = (sessionId: string) => mount({ sessionId, sessions, marks, loadSession });
+  const bus = await import("./panelBus");
+  const delegateTab = { ...tab(70), title: "Alpha delegate", sessionId: "a" };
+  await act(() => prefs.setPrefs({ sessionSidebar: true }));
+  await draw("b");
+  await act(() => delegateBus.setDelegateApi({
+    isOpen: (id) => id === agent.id,
+    focus: (id) => {
+      if (id !== agent.id) return false;
+      bus.showTerminalTab(delegateTab);
+      return true;
+    },
+  }));
+  try {
+    await act(() => bus.showTerminalTab(delegateTab)); // Background announcement stays silent.
+    expect(prefs.getPrefs().sidePanel).toBeNull();
+    await click(host.querySelector('[aria-label="More for Alpha"]') as HTMLElement);
+    const entry = Array.from(host.querySelectorAll('[role="menu"] button')).find((el) => el.textContent?.includes("Subagent archive"));
+    expect(Boolean(entry)).toBe(true);
+    if (!entry) return;
+    await click(entry);
+    expect(selected).toEqual([]); // Browsing a held archive need not switch the session.
+    const button = document.querySelector('[data-open-terminal="archive:1"]');
+    expect(button).not.toBeNull();
+    if (!button) return;
+    await click(button);
+    expect(selected).toEqual(["a"]);
+    expect(prefs.getPrefs().sidePanel).toBeNull();
+    await act(async () => finishSwitch(true)); // The load can resolve before React commits the switch.
+    expect(prefs.getPrefs().sidePanel).toBeNull();
+    await draw("a");
+    expect(prefs.getPrefs().sidePanel).toBe("terminal");
+    const focusedTab = await until(() => document.querySelector('.term-panel [role="tab"][aria-selected="true"]'));
+    expect(focusedTab?.textContent).toBe("Alpha delegate");
+    expect(Boolean(document.querySelector(".subagent-archive"))).toBe(false);
+  } finally {
+    await act(() => delegateBus.setDelegateApi(null));
+    const off = bus.onShowTab(() => {});
+    off();
+  }
 });
 
 test("toggling Session opens the panel on it and closes the panel when it is open", async () => {

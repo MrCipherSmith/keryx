@@ -395,8 +395,20 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   );
 
   const showSessions = useRef<HTMLButtonElement>(null);
-  const [archive, setArchive] = useState<{ cwd: string; id: string; title: string } | null>(null);
+  const [archive, setArchive] = useState<{ cwd: string; id: string; title: string; terminalRunId?: string } | null>(null);
   useEffect(() => setArchive(null), [cwd]);
+  useEffect(() => {
+    // Wait for the owning session to be committed and published to the side panel. A held
+    // session can finish loadSession before React has committed its selection.
+    if (archive?.cwd !== cwd || archive.id !== state.sessionId || !archive.terminalRunId) return;
+    const focused = focusDelegateRun(archive.terminalRunId);
+    setArchive((current) => current === archive ? (focused ? null : { ...archive, terminalRunId: undefined }) : current);
+  }, [archive, cwd, state.sessionId]);
+  async function openArchivedTerminal(runId: string) {
+    const target = archive;
+    if (!target || (target.id !== state.sessionId && !(await s.loadSession(target.id)))) return;
+    setArchive((current) => current === target ? { ...target, terminalRunId: runId } : current);
+  }
   function openArchive(id: string, title: string) {
     // Its row disappears with the floating sidebar. Give the dialog a mounted focus return target.
     if (!sidebarOpen) showSessions.current?.focus();
@@ -446,7 +458,8 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
       style={{ "--sidebar-w": `${prefs.sessionSidebarWidth}px` } as React.CSSProperties}>
       {archive?.cwd === cwd && <SubagentArchive key={archive.id} title={archive.title}
         subagents={s.marks[archive.id]?.subagents ?? []} loading={state.loadingIds.includes(archive.id)}
-        unavailable={!s.marks[archive.id]?.held} onRetry={() => void s.loadSession(archive.id)} onClose={() => setArchive(null)} />}
+        unavailable={!s.marks[archive.id]?.held} onRetry={() => void s.loadSession(archive.id)}
+        onOpenTerminal={(runId) => void openArchivedTerminal(runId)} onClose={() => setArchive(null)} />}
       {sidebarOpen ? sidebar : null}
       {!sidebarOpen && floating === null ? (
         <div className="sidebar-hover-zone" aria-hidden="true" onMouseEnter={() => setFloating("hover")} />

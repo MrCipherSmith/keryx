@@ -260,10 +260,15 @@ pub fn input_calls(ev: &InputEvent) -> Vec<(&'static str, Value)> {
     }
 }
 
+/// CSS width, height and device scale of the panel body.
+type Viewport = (f64, f64, f64);
+
 struct Tab {
     id: u64,
     session_id: Option<String>,
     page: Arc<Page>,
+    /// Serializes metric changes for this tab without blocking layouts of other tabs.
+    applied_viewport: Arc<Mutex<Option<Viewport>>>,
     url: String,
     title: String,
     loading: bool,
@@ -281,7 +286,7 @@ struct ViewState {
     frame_session: Option<String>,
     frame_channel_seq: u64,
     /// CSS size and device scale of the panel body.
-    viewport: Option<(f64, f64, f64)>,
+    viewport: Option<Viewport>,
     visible: bool,
     frames: Option<Channel<Frame>>,
     /// The session the screencast runs on.
@@ -304,6 +309,15 @@ struct ViewState {
 }
 
 impl ViewState {
+    fn find_page(&self, session_id: &Option<String>, id: Option<u64>) -> Option<(u64, Arc<Page>)> {
+        let id = id.or_else(|| self.selection.active(session_id))?;
+        self.tabs.iter().find(|t| t.id == id && t.session_id == *session_id).map(|t| (t.id, t.page.clone()))
+    }
+
+    fn navigation_tab(&self, session_id: &Option<String>, id: Option<u64>, new_tab: bool) -> Result<Option<(u64, Arc<Page>)>, String> {
+        browser::navigation_target(id, new_tab, || self.find_page(session_id, id))
+    }
+
     /// Keep a screencast frame (`data`: base64 JPEG) of tab `tab` as the newest, and return the
     /// notice for the panel; `None` for data that does not decode.
     fn keep_frame(&mut self, tab: u64, data: &str, width: f64, height: f64) -> Option<Frame> {
@@ -998,13 +1012,33 @@ fn choose_files(app: &AppHandle, multiple: bool) -> Vec<String> {
     picked.into_iter().filter(|f| !f.is_empty()).collect()
 }
 
-/// Size the page's viewport to the panel body.
-fn apply_viewport(page: &Page, viewport: Option<(f64, f64, f64)>) {
-    if let Some((w, h, scale)) = viewport {
-        let _ = page.call(
-            "Emulation.setDeviceMetricsOverride",
-            json!({ "width": w.round() as i64, "height": h.round() as i64, "deviceScaleFactor": scale, "mobile": false }),
-        );
+/// Update one tab to the latest panel size, if its metrics are out of date.
+fn update_tab_viewport(v: &View, id: u64) {
+    let (page, applied) = {
+        let s = v.state.lock().unwrap();
+        let Some(tab) = s.tabs.iter().find(|t| t.id == id) else { return };
+        (tab.page.clone(), tab.applied_viewport.clone())
+    };
+    let mut applied = applied.lock().unwrap();
+    // Read after acquiring the tab lock: an older request must not overwrite a newer size.
+    let Some((w, h, scale)) = v.state.lock().unwrap().viewport else { return };
+    if *applied == Some((w, h, scale)) { return; }
+    let result = page.call_within(
+        "Emulation.setDeviceMetricsOverride",
+        json!({ "width": w.round() as i64, "height": h.round() as i64, "deviceScaleFactor": scale, "mobile": false }),
+        Duration::from_secs(5),
+    );
+    // Keep the last usable viewport if Chrome cannot resize now (for example, a page dialog
+    // blocks it). Do not cache the failed size so the next refresh can retry.
+    if result.is_ok() {
+        *applied = Some((w, h, scale));
+    }
+}
+
+/// Call after a scoped lookup and before operations that depend on page geometry.
+pub(crate) fn prepare_page(app: &AppHandle, label: &str, id: u64) {
+    if let Some(v) = existing(app, label) {
+        update_tab_viewport(&v, id);
     }
 }
 
@@ -1015,11 +1049,16 @@ fn refresh_screencast(v: &View) {
 }
 
 fn refresh_screencast_locked(v: &View) {
-    let (want, current, viewport) = {
+    let (shown, want, current, viewport) = {
         let s = v.state.lock().unwrap();
-        let want = if s.visible && s.frames.is_some() && s.frame_session == s.shown_session { s.selection.active(&s.shown_session).and_then(|a| s.tabs.iter().find(|t| t.id == a)).map(|t| t.page.clone()) } else { None };
-        (want, s.casting.clone(), s.viewport)
+        let shown = s.visible.then(|| s.selection.active(&s.shown_session)).flatten();
+        let want = shown.filter(|_| s.frames.is_some() && s.frame_session == s.shown_session)
+            .and_then(|id| s.tabs.iter().find(|t| t.id == id)).map(|t| t.page.clone());
+        (shown, want, s.casting.clone(), s.viewport)
     };
+    if let Some(id) = shown {
+        update_tab_viewport(v, id);
+    }
     let want_session = want.as_ref().map(|p| p.session.clone());
     if want_session == current {
         return;
@@ -1046,8 +1085,6 @@ fn refresh_screencast_locked(v: &View) {
 fn adopt(app: &AppHandle, v: &Arc<View>, page: Arc<Page>, session_id: Option<String>, opener: Option<(u64, Option<String>)>) -> Result<BrowserTabInfo, String> {
     let (opener_tab, opener_url) = opener.map_or((None, None), |(id, url)| (Some(id), url));
     let id = browser::next_tab_id(app);
-    let viewport = v.state.lock().unwrap().viewport;
-    apply_viewport(&page, viewport);
     let (url, title) = page.url_and_title();
     let ui_page = page.clone();
     {
@@ -1061,9 +1098,13 @@ fn adopt(app: &AppHandle, v: &Arc<View>, page: Arc<Page>, session_id: Option<Str
             return Err("This project's browser closed".into());
         }
         let mut s = v.state.lock().unwrap();
-        s.tabs.push(Tab { id, page, url, title, loading: false, opener_url, opener_tab, session_id: session_id.clone() });
+        s.tabs.push(Tab {
+            id, page, url, title, loading: false, opener_url, opener_tab, session_id: session_id.clone(),
+            applied_viewport: Default::default(),
+        });
         s.selection.set(&session_id, Some(id));
     }
+    update_tab_viewport(v, id);
     // Once the tab is the view's, so its dialogs (no longer answered by the page) reach `on_event`.
     let _ = ui_page.enable_panel_ui();
     refresh_screencast(v);
@@ -1137,8 +1178,18 @@ pub fn page(app: &AppHandle, label: &str, id: Option<u64>) -> Result<(u64, Arc<P
 pub(crate) fn page_for(app: &AppHandle, label: &str, session_id: &Option<String>, id: Option<u64>) -> Result<(u64, Arc<Page>), String> {
     let v = view(app, label)?;
     let s = v.state.lock().unwrap();
-    let id = id.or(s.selection.active(session_id)).ok_or("No browser tab is open; call browser_navigate first")?;
-    s.tabs.iter().find(|t| t.id == id && t.session_id == *session_id).map(|t| (t.id, t.page.clone())).ok_or_else(|| format!("No browser tab {id} in this session"))
+    s.find_page(session_id, id).ok_or_else(|| match id {
+        Some(id) => format!("No browser tab {id} in this session"),
+        None => "No browser tab is open; call browser_navigate first".into(),
+    })
+}
+
+pub(crate) fn navigation_tab(app: &AppHandle, label: &str, session_id: &Option<String>, id: Option<u64>, new_tab: bool) -> Result<Option<(u64, Arc<Page>)>, String> {
+    match existing(app, label) {
+        Some(v) => v.state.lock().unwrap().navigation_tab(session_id, id, new_tab),
+        // A failed lookup should not start a browser just to learn that there are no tabs.
+        None => browser::navigation_target(id, new_tab, || None),
+    }
 }
 
 pub fn list(app: &AppHandle, label: &str) -> Vec<BrowserTabInfo> {
@@ -1184,6 +1235,7 @@ pub(crate) fn close_tab(app: &AppHandle, label: &str, session_id: &Option<String
 
 pub(crate) fn go(app: &AppHandle, label: &str, session_id: &Option<String>, id: u64, action: &str) -> Result<(), String> {
     let (_, page) = page_for(app, label, session_id, Some(id))?;
+    prepare_page(app, label, id);
     match action {
         "back" => page.history(-1),
         "forward" => page.history(1),
@@ -1193,34 +1245,32 @@ pub(crate) fn go(app: &AppHandle, label: &str, session_id: &Option<String>, id: 
 }
 
 /// Apply the panel body's latest size, scale and visibility (read from the panel's layout state, so
-/// layouts that arrive out of order still end on the newest): the size becomes the pages' viewport.
+/// layouts that arrive out of order still end on the newest). Only the displayed tab resizes now.
 pub fn layout(app: &AppHandle, label: &str) {
     let Some(v) = existing(app, label) else { return };
     let _cast = v.cast.lock().unwrap();
     let browser::PanelLayout { bounds, scale, session_id, .. } = browser::panel_layout(app, label);
-    let (pages, changed) = {
+    apply_panel_layout_locked(&v, bounds, scale, session_id);
+}
+
+fn apply_panel_layout_locked(v: &View, bounds: Option<browser::Bounds>, scale: f64, session_id: Option<String>) {
+    let restart = {
         let mut s = v.state.lock().unwrap();
         s.visible = bounds.is_some();
         s.shown_session = session_id;
-        let next = bounds.filter(|b| b.width >= 1.0 && b.height >= 1.0).map(|b| (b.width, b.height, scale.clamp(1.0, 3.0)));
-        let changed = next.is_some() && next != s.viewport;
-        if next.is_some() {
+        let next = bounds.map(|b| (b.width.round(), b.height.round(), scale.clamp(1.0, 3.0)));
+        if next.is_some() && next != s.viewport {
             s.viewport = next;
+            // Restart the screencast at the new size.
+            s.casting.take()
+        } else {
+            None
         }
-        (s.tabs.iter().map(|t| t.page.clone()).collect::<Vec<_>>(), changed)
     };
-    if changed {
-        let viewport = v.state.lock().unwrap().viewport;
-        for p in &pages {
-            apply_viewport(p, viewport);
-        }
-        // Restart the screencast at the new size.
-        let current = v.state.lock().unwrap().casting.take();
-        if let Some(old) = current {
-            let _ = v.browser.cdp.call_within(Some(&old), "Page.stopScreencast", json!({}), Duration::from_secs(5));
-        }
+    if let Some(old) = restart {
+        let _ = v.browser.cdp.call_within(Some(&old), "Page.stopScreencast", json!({}), Duration::from_secs(5));
     }
-    refresh_screencast_locked(&v);
+    refresh_screencast_locked(v);
 }
 
 /// The view's canvas wants frames on `channel` (replacing any earlier one).
@@ -1331,6 +1381,7 @@ pub fn as_expression(body: &str) -> String {
 /// world; a picked element gets a PNG of its visible part under `screenshot`.
 pub(crate) fn pick(app: &AppHandle, label: &str, session_id: &Option<String>, id: u64, script: &str, timeout: Duration) -> Result<Value, String> {
     let (_, page) = page_for(app, label, session_id, Some(id))?;
+    prepare_page(app, label, id);
     let context = page.isolated_world("keryx-picker")?;
     let v = view(app, label)?;
     v.pickers.lock().unwrap().insert(id, context);
@@ -1415,6 +1466,97 @@ pub fn close_all(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Fake only the browser at the CDP boundary; the engine owns real scoped tabs and selection.
+    #[cfg(unix)]
+    fn with_test_view(test: impl FnOnce(&View, &Mutex<Vec<(String, u64)>>)) {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::Shutdown;
+        use std::os::unix::net::UnixStream;
+
+        let (app, browser) = UnixStream::pair().unwrap();
+        let shutdown = browser.try_clone().unwrap();
+        let cdp = super::super::cdp::Cdp::over(app.try_clone().unwrap(), app);
+        let metrics = Arc::new(Mutex::new(Vec::new()));
+        let calls = metrics.clone();
+        let worker = std::thread::spawn(move || {
+            let mut read = BufReader::new(browser.try_clone().unwrap());
+            let mut write = browser;
+            let mut buf = Vec::new();
+            while read.read_until(0, &mut buf).unwrap_or(0) > 0 {
+                buf.pop();
+                let call: Value = serde_json::from_slice(&buf).unwrap();
+                let result = match call["method"].as_str() {
+                    Some("Target.attachToTarget") => json!({ "sessionId": call["params"]["targetId"] }),
+                    Some("Emulation.setDeviceMetricsOverride") => {
+                        calls.lock().unwrap().push((call["sessionId"].as_str().unwrap().into(), call["params"]["width"].as_u64().unwrap()));
+                        json!({})
+                    }
+                    _ => json!({}),
+                };
+                let reply = json!({ "id": call["id"], "result": result });
+                if write!(write, "{reply}\0").is_err() { break; }
+                buf.clear();
+            }
+        });
+        let mut state = ViewState::default();
+        for (id, scope) in [(1, "a"), (3, "a"), (2, "b")] {
+            let session_id = Some(scope.into());
+            let page = Page::attach(cdp.clone(), id.to_string()).unwrap();
+            if state.selection.active(&session_id).is_none() {
+                state.selection.set(&session_id, Some(id));
+            }
+            state.tabs.push(Tab {
+                id, session_id, page, url: String::new(), title: String::new(), loading: false,
+                opener_url: None, opener_tab: None, applied_viewport: Default::default(),
+            });
+        }
+        let view = View {
+            label: "project".into(), browser: Browser::new(cdp.clone()),
+            chrome: Arc::new(Proc { cdp, process: Mutex::default(), staging: PathBuf::new() }),
+            state: Mutex::new(state), pickers: Mutex::default(), cast: Mutex::default(), input: Mutex::default(),
+        };
+        test(&view, &metrics);
+        shutdown.shutdown(Shutdown::Both).unwrap();
+        worker.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chromium_navigation_rejects_an_explicit_tab_outside_the_scope() {
+        with_test_view(|view, _| {
+            let state = view.state.lock().unwrap();
+            let a = Some("a".into());
+            for missing in [2, 99] {
+                assert_eq!(state.navigation_tab(&a, Some(missing), false).err(), Some(format!("No browser tab {missing} in this session")));
+            }
+            assert_eq!(state.navigation_tab(&a, None, false).unwrap().unwrap().0, 1);
+            assert!(state.navigation_tab(&a, Some(2), true).unwrap().is_none());
+            assert!(state.navigation_tab(&None, None, false).unwrap().is_none());
+            assert_eq!(state.selection.active(&a), Some(1));
+            assert_eq!(state.tabs.len(), 3);
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chromium_resize_updates_only_the_selected_tab_and_refreshes_other_tabs_on_demand() {
+        with_test_view(|view, calls| {
+            let a = Some("a".into());
+            let b = Some("b".into());
+            let layout = |width, scope| apply_panel_layout_locked(view,
+                Some(browser::Bounds { x: 0.0, y: 0.0, width, height: 600.0 }), 2.0, scope);
+            layout(800.0, a.clone());
+            layout(700.0, a.clone());
+            layout(700.0, a);
+            let updates = || calls.lock().unwrap().clone();
+            assert_eq!(updates(), vec![("1".into(), 800), ("1".into(), 700)]);
+            update_tab_viewport(view, 3); // A geometry-sensitive tool targets an unselected tab.
+            update_tab_viewport(view, 3);
+            layout(700.0, b);
+            assert_eq!(updates(), vec![("1".into(), 800), ("1".into(), 700), ("3".into(), 700), ("2".into(), 700)]);
+        });
+    }
 
     #[test]
     fn the_newest_frame_is_kept_and_only_a_small_notice_is_sent() {

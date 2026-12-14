@@ -565,6 +565,10 @@ impl PtyManager {
         Ok(tab)
     }
 
+    pub fn list_for(&self, window: &str, session_id: Option<&str>) -> Vec<TabInfo> {
+        self.list(window).into_iter().filter(|tab| tab.session_id.as_deref() == session_id).collect()
+    }
+
     pub fn list(&self, window: &str) -> Vec<TabInfo> {
         let mut out: Vec<TabInfo> =
             self.tabs.lock().unwrap().values().filter(|p| p.window == window).map(|p| p.info()).collect();

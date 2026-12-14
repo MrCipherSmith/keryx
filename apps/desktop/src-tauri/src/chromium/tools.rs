@@ -118,7 +118,14 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
         }
         Ok((id, page))
     };
-    let act = |verb: &str| guarded(verb, true);
+    let with_geometry = |verb: &str, reveal| {
+        let target = guarded(verb, reveal)?;
+        if !chrome {
+            engine::prepare_page(app, window, target.0);
+        }
+        Ok::<_, String>(target)
+    };
+    let act = |verb: &str| with_geometry(verb, true);
     let read = |verb: &str| guarded(verb, false);
     let line = |id: u64| tab_line(app, window, place, session_id, id);
     match name {
@@ -143,11 +150,12 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
                 };
                 return Ok(line(id));
             }
+            let existing = engine::navigation_tab(app, window, session_id, tab_arg, arg_bool(params, "new_tab"))?;
             consent::confirm(app, window, "open", url.as_str())?;
-            let existing = if arg_bool(params, "new_tab") { None } else { engine::page_for(app, window, session_id, tab_arg).ok() };
             let id = match existing {
                 Some((id, page)) => {
                     engine::reveal(app, window, session_id, id);
+                    engine::prepare_page(app, window, id);
                     page.navigate(url.as_str())?;
                     id
                 }
@@ -160,7 +168,7 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
             Ok(line(id))
         }
         "browser_snapshot" => {
-            let (id, page) = read("read")?;
+            let (id, page) = with_geometry("read", false)?;
             let snap = page.snapshot()?;
             let (url, title) = page.url_and_title();
             let more = if snap.truncated { "\n[snapshot truncated]" } else { "" };
@@ -195,7 +203,7 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
             Ok(format!("done; now {}", line(id)))
         }
         "browser_screenshot" => {
-            let (id, page) = read("take a screenshot of")?;
+            let (id, page) = with_geometry("take a screenshot of", false)?;
             let format = arg_str(params, "format").unwrap_or("png");
             let shot = match (arg_str(params, "ref"), arg_bool(params, "full_page")) {
                 (Some(r), _) => Shot::Element(r.to_string()),
