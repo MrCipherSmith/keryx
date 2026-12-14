@@ -40,6 +40,11 @@
         "closed"
       ]
     },
+    "automatic": {
+      "type": "boolean",
+      "const": true,
+      "description": "Present only for reviews started with --automatic."
+    },
     "target": {
       "type": "object",
       "additionalProperties": false,

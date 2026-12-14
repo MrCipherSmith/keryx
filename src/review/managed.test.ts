@@ -834,6 +834,24 @@ test("validation is driven by the committed JSON Schema (accepts valid, rejects 
   expect((await validateManagedReviewManifest(ROOT, badCoverage)).valid).toBe(false);
 });
 
+test("the committed manifest schema accepts the automatic review marker only as true", async () => {
+  await fresh();
+  await useRealSchema();
+  const manifest: ManagedReviewManifest = {
+    ...validManifest(),
+    mode: "review-flow",
+    target: { kind: "branch", ref: "feature/automatic-review" },
+    automatic: true,
+  };
+
+  expect(await validateManagedReviewManifest(ROOT, manifest)).toEqual({ valid: true, errors: [] });
+
+  const invalid = { ...manifest, automatic: false } as unknown as ManagedReviewManifest;
+  const result = await validateManagedReviewManifest(ROOT, invalid);
+  expect(result.valid).toBe(false);
+  expect(result.errors.map((error) => error.path)).toContain("$.automatic");
+});
+
 // ---------------------------------------------------------------------------
 // AC14: the instrumentation that makes precision measurable later
 //
