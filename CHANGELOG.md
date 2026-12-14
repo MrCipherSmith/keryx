@@ -5,6 +5,15 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-14
+
+Keryx Desktop is unchanged at 0.3.4 (still bundles CLI 0.5.3 until the next Desktop cut).
+
+### Fixed
+
+- Managed review: orchestrator-log tool calls are attributed only to the session that owns the package binding, so another session in the same project no longer writes into a foreign review journal via the project-wide `active-review` pointer. (#1514)
+- Managed review: with a session id set, package mutations (`complete`, `review next` / wave-events) require that session's active-review binding or a matching caller token — path alone is not enough. (#1514)
+
 ## [0.5.4] - 2026-12-14
 
 Keryx Desktop is unchanged at 0.3.4 (still bundles CLI 0.5.3 until the next Desktop cut).
