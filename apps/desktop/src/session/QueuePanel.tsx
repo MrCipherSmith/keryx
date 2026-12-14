@@ -13,6 +13,7 @@ interface Props {
   onForce: (index: number) => void;
   onEdit: (id: number, edit: QueueEdit) => void;
   onRemove: (index: number) => void;
+  onSide?: (index: number) => void;
 }
 
 /**
@@ -20,7 +21,7 @@ interface Props {
  * each with Send now, Edit and Delete. A message the app queued itself (an issue launch, resumed issue questions)
  * carries more than its text, so it has no Edit.
  */
-export function QueuePanel({ queue, busy, paused = false, onResume, onForce, onEdit, onRemove }: Props) {
+export function QueuePanel({ queue, busy, paused = false, onResume, onForce, onEdit, onRemove, onSide }: Props) {
   if (queue.length === 0) return null;
   return (
     <section className="queue-panel" aria-label="Queued messages">
@@ -33,14 +34,14 @@ export function QueuePanel({ queue, busy, paused = false, onResume, onForce, onE
       </header>
       <ol className="queue-panel-list">
         {queue.map((item, index) => (
-          <QueueRow key={item.id} item={item} index={index} busy={busy} onEdit={onEdit} onForce={onForce} onRemove={onRemove} />
+          <QueueRow key={item.id} item={item} index={index} busy={busy} onSide={onSide} onEdit={onEdit} onForce={onForce} onRemove={onRemove} />
         ))}
       </ol>
     </section>
   );
 }
 
-function QueueRow({ item, index, busy, onEdit, onForce, onRemove }: Omit<Props, "queue"> & { item: QueuedPrompt; index: number }) {
+function QueueRow({ item, index, busy, onSide, onEdit, onForce, onRemove }: Omit<Props, "queue"> & { item: QueuedPrompt; index: number }) {
   const n = index + 1;
   const editing = item.editDraft !== undefined;
   const editButton = useRef<HTMLButtonElement>(null);
@@ -75,6 +76,10 @@ function QueueRow({ item, index, busy, onEdit, onForce, onRemove }: Omit<Props, 
               title={busy ? "Stop the current turn and send this message" : "Send this message next"}>
               <Icon name="arrowUp" size={12} />Send now
             </Button>
+          {busy && onSide && !item.issueLaunchId && !item.resumeIssueQuestions ? (
+            <Button onClick={() => onSide(index)} aria-label={`Ask queued message ${index + 1} as Side`}
+              title="Ask separately without stopping the current turn">Side</Button>
+          ) : null}
             {!item.issueLaunchId && !item.resumeIssueQuestions ? (
               <Button ref={editButton} size="sm" onClick={() => onEdit(item.id, "begin")} aria-label={`Edit queued message ${n}`}>
                 <Icon name="pencil" size={12} />Edit

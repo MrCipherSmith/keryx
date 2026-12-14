@@ -44,13 +44,13 @@ mockIPC(async (cmd, args) => {
 }, {shouldMockEvents:true});
 
 const { useAcpSession } = await import("../session/useAcpSession");
-const { AskUserDialog } = await import("../session/Approvals");
+const { AskUserCard } = await import("../session/Approvals");
 
 function Workspace() {
   const session = useAcpSession(cwd);
   const question = session.asks[0];
   return <><button onClick={() => void session.openIssueSession(sessionId, undefined, true)}>Reopen</button>
-    {question && <AskUserDialog key={question.id} pending={question} onAnswer={session.answerAsk} />}
+    {question && <AskUserCard key={question.id} pending={question} onAnswer={session.answerAsk} />}
     <output>{session.state.busy ? "busy" : "idle"}</output></>;
 }
 const host = document.createElement("div");
@@ -67,7 +67,9 @@ try {
     assert.equal(host.querySelector("output")?.textContent, "busy");
     // Reopening an already held session cannot submit a duplicate resume turn.
     await React.act(() => host.querySelector("button")!.click());
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const { overlayOpen } = await import("../components/ui");
+    assert.equal(overlayOpen(), false, "the active browser must not be hidden by a question");
+    const dialog = document.querySelector<HTMLElement>(".ask-card")!;
     await React.act(() => dialog.querySelector<HTMLInputElement>('input[type="radio"]')!.click());
     await React.act(() => dialog.querySelector<HTMLButtonElement>(".btn-primary")!.click());
   }

@@ -36,6 +36,7 @@ interface Props {
   busy: boolean;
   /** Why sending is impossible right now; null when it is possible. */
   disabledReason: string | null;
+  onSide?: (text: string) => boolean;
   commands: AvailableCommand[];
   modes: SessionModeState | null;
   model: ConfigOption | undefined;
@@ -148,7 +149,7 @@ export function modelChoices(option: ConfigOption | undefined): ConfigSelectOpti
 }
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { sessionId, projectIdentity, busy, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, sendKey, onSend, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails, onDraftsChange, voice },
+  { sessionId, projectIdentity, busy, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, sendKey, onSend, onSide, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails, onDraftsChange, voice },
   ref,
 ) {
   const [drafts, setDrafts, draftSaveFailed] = useDraftStorage(projectIdentity, "text", decodeDraftText);
@@ -652,6 +653,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             onClick={voice.dictation.onToggle} />
         ) : null}
         {onCompact && onDetails ? <ContextMeter usage={usage} busy={busy} onCompact={onCompact} onDetails={onDetails} /> : null}
+        {busy && onSide && !disabled && !localDraft.pending && !hasAttachments && !text.trimStart().startsWith("/") ? (
+          <button type="button" className="btn btn-sm" title="Ask without stopping the current turn" disabled={!text.trim()}
+            onClick={() => { if (onSide(text)) setText(""); }}>Side</button>
+        ) : null}
         {busy ? (
           <RoundButton className="send-btn" tone="inverse" glyph="stop" label="Stop" title="Stop the current turn (Esc)" onClick={onStop} />
         ) : (

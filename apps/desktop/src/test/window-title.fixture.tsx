@@ -185,7 +185,7 @@ try {
   });
   const statusOfSaved = () => activityReports.at(-1)?.sessions.find(s => s.id === saved.sessionId)?.status;
   assert.equal(statusOfSaved(), "question");
-  await click("Decline", '[role="dialog"] button');
+  await click("Decline", ".ask-card button");
   assert.equal(statusOfSaved(), "working", "settling the question clears the menu marker during the same turn");
   await React.act(async () => { finishTurn(); });
   assert.deepEqual(activityReports.at(-1)?.sessions, []);
