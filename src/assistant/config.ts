@@ -67,8 +67,22 @@ export function parseAssistantConfig(raw: unknown): LoadConfigResult {
 
   if (raw.telegram !== undefined) {
     if (!isRecord(raw.telegram)) return { ok: false, reason: "telegram must be an object" };
-    const extra = unknownKeys(raw.telegram, ["topicName"], "telegram");
+    const extra = unknownKeys(raw.telegram, ["topicName", "chatId", "allowedUserIds"], "telegram");
     if (extra !== undefined) return { ok: false, reason: extra };
+    const chatId = raw.telegram.chatId;
+    if (chatId !== undefined) {
+      if (typeof chatId !== "number" || !Number.isSafeInteger(chatId) || chatId === 0) {
+        return { ok: false, reason: "telegram.chatId must be a non-zero whole number" };
+      }
+      config.telegram.chatId = chatId;
+    }
+    const allowed = raw.telegram.allowedUserIds;
+    if (allowed !== undefined) {
+      if (!Array.isArray(allowed) || allowed.length === 0 || allowed.length > 100 || !allowed.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
+        return { ok: false, reason: "telegram.allowedUserIds must be a non-empty list of positive whole numbers" };
+      }
+      config.telegram.allowedUserIds = [...new Set(allowed as number[])];
+    }
     const name = raw.telegram.topicName;
     if (name !== undefined && name !== null) {
       // Telegram caps a forum topic name at 128 characters.

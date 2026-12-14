@@ -65,3 +65,21 @@ export function assistantPidPath(dir?: string): string {
 export function assistantLockPath(dir?: string): string {
   return path.join(assistantDirPath(dir), ASSISTANT_LOCK_FILE);
 }
+
+/** The assistant's own bot token, owner-only. Never the RemoteHub's `remote/bot-token`. */
+export const ASSISTANT_BOT_TOKEN_FILE = "bot-token";
+/** Exclusive lock of the assistant's own getUpdates loop. Never the RemoteHub's `remote/poller.lock`. */
+export const ASSISTANT_TELEGRAM_LOCK_FILE = "telegram-poller.lock";
+export const ASSISTANT_JOURNAL_FILE = "decisions.jsonl";
+
+export function assistantBotTokenPath(dir?: string): string {
+  return path.join(assistantDirPath(dir), ASSISTANT_BOT_TOKEN_FILE);
+}
+
+export function assistantTelegramLockPath(dir?: string): string {
+  return path.join(assistantDirPath(dir), ASSISTANT_TELEGRAM_LOCK_FILE);
+}
+
+export function assistantJournalPath(dir?: string): string {
+  return path.join(assistantJournalDir(dir), ASSISTANT_JOURNAL_FILE);
+}

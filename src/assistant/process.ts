@@ -24,11 +24,16 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { linkSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+import type { BotApi } from "../remote/types";
+import { createAssistantProvider, type AnswerProvider } from "./answer-provider";
 import { listPending, recoverPending } from "./broker";
+import { startTelegramPoller } from "./callbacks";
 import { loadAssistantConfig } from "./config";
+import { escalatePending, type EscalationReport } from "./escalation";
 import { resolveAssistantModel, type AssistantModelDeps, type AssistantModelResolution } from "./model-tier";
 import { assistantLockPath, assistantPidPath, ensureAssistantDir } from "./paths";
 import { listLiveSessions, type FeedRow, type FeedSource, type FeedSourceReport, type SessionFeedDeps } from "./session-feed";
+import { loadAssistantBot, telegramStatus, type AssistantTelegramConfig, type TelegramStatus } from "./telegram-config";
 import type { AssistantRequest } from "./types";
 
 export const DEFAULT_POLL_MS = 1_000;
@@ -141,6 +146,17 @@ export interface AssistantTick {
   /** True on the first poll after start: the rows shown are the ones recovered from disk (AC11). */
   recovered: boolean;
   error?: string;
+  /** Where the Telegram side stands this poll. `not-configured` means the assistant is idle on Telegram. */
+  telegram?: TelegramTick;
+}
+
+export interface TelegramTick {
+  state: "not-configured" | "invalid" | "lock-held" | "active" | "conflict";
+  detail?: string;
+  /** What the escalation step did this poll. */
+  escalation?: EscalationReport;
+  /** Request ids closed because their deadline passed with no press. */
+  expired?: string[];
 }
 
 export interface RunAssistantOptions {
@@ -152,6 +168,15 @@ export interface RunAssistantOptions {
   signal?: AbortSignal;
   isAlive?: (pid: number) => boolean;
   onTick?: (tick: AssistantTick) => void;
+  /** Test seam: replaces the HTTP Bot API client (the token file is then not read). */
+  bot?: BotApi;
+  /** Test seam: replaces the answer provider the escalation step asks for suggestions. */
+  provider?: AnswerProvider;
+  /** Test seam: the machine name used for the default topic name. */
+  hostname?: () => string;
+  /** Long-poll seconds of the Telegram loop. Default 25. */
+  telegramTimeoutSec?: number;
+  onTelegramEvent?: (kind: string, detail: string) => void;
 }
 
 export type RunAssistantResult =
@@ -176,16 +201,68 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
 
   const pollMs = Math.max(1, options.pollMs ?? DEFAULT_POLL_MS);
   let ticks = 0;
+  let telegram: TelegramRuntime | undefined;
+  let telegramBase: TelegramTick;
   try {
     writeOwnerOnlyFileAtomic(assistantPidPath(options.dir), `${pid}\n`);
+
+    const bot = loadAssistantBot(options.dir, {
+      ...(options.bot === undefined ? {} : { api: options.bot }),
+      ...(options.hostname === undefined ? {} : { hostname: options.hostname }),
+    });
+    if (bot.ok) {
+      const started = startTelegramPoller({
+        bot: bot.bot,
+        telegram: bot.telegram,
+        deadlineMs: config.config.deadlineSeconds * 1000,
+        pid,
+        isAlive,
+        ...(options.dir === undefined ? {} : { dir: options.dir }),
+        ...(options.telegramTimeoutSec === undefined ? {} : { timeoutSec: options.telegramTimeoutSec }),
+        ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
+      });
+      if (started.ok) {
+        telegram = { bot: bot.bot, config: bot.telegram, started };
+        telegramBase = { state: "active" };
+      } else {
+        telegramBase = { state: "lock-held", detail: started.reason };
+      }
+    } else {
+      telegramBase = { state: bot.reason === "invalid" ? "invalid" : "not-configured", detail: bot.detail };
+    }
+    const provider = options.provider ?? createAssistantProvider({ ...(options.dir === undefined ? {} : { dir: options.dir }), isStopped: aborted });
+
     while (!aborted()) {
       const first = ticks === 0;
       let tick: AssistantTick;
       try {
         const { rows, malformed } = recoverPending(options.dir);
-        tick = { at: new Date().toISOString(), pending: rows, malformed, recovered: first };
+        tick = { at: new Date().toISOString(), pending: rows, malformed, recovered: first, telegram: telegramBase };
       } catch (error) {
-        tick = { at: new Date().toISOString(), pending: [], malformed: [], recovered: first, error: error instanceof Error ? error.message : String(error) };
+        tick = { at: new Date().toISOString(), pending: [], malformed: [], recovered: first, error: error instanceof Error ? error.message : String(error), telegram: telegramBase };
+      }
+      if (telegram !== undefined && tick.error === undefined) {
+        try {
+          const escalation = await escalatePending({
+            bot: telegram.bot,
+            telegram: telegram.config,
+            provider,
+            deadlineMs: config.config.deadlineSeconds * 1000,
+            isStopped: aborted,
+            ...(options.dir === undefined ? {} : { dir: options.dir }),
+            ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
+          });
+          const swept = await telegram.started.handler.sweep();
+          const poller = telegram.started.poller.status();
+          tick.telegram = {
+            state: poller.state === "conflict" ? "conflict" : "active",
+            ...(poller.reason === undefined ? {} : { detail: poller.reason }),
+            escalation,
+            expired: swept.expired,
+          };
+        } catch (error) {
+          tick.error = error instanceof Error ? error.message : String(error);
+        }
       }
       ticks += 1;
       options.onTick?.(tick);
@@ -193,9 +270,17 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
     }
     return { ok: true, ticks };
   } finally {
+    // The Telegram loop stops first: it holds its own lock, and no press may land after this process is gone.
+    await telegram?.started.stop();
     removeIfOwnedBy(assistantPidPath(options.dir), pid);
     removeIfOwnedBy(assistantLockPath(options.dir), pid);
   }
+}
+
+interface TelegramRuntime {
+  bot: BotApi;
+  config: AssistantTelegramConfig;
+  started: Extract<ReturnType<typeof startTelegramPoller>, { ok: true }>;
 }
 
 export interface AssistantStatusOptions {
@@ -215,6 +300,8 @@ export interface AssistantStatus {
   sources: FeedSourceReport[];
   sourcesCovered: FeedSource[];
   pending: AssistantRequest[];
+  /** Whether the assistant's own Telegram bot is set up. `not-configured` means it is idle on Telegram. */
+  telegram: TelegramStatus;
   models?: { light: AssistantModelResolution; standard: AssistantModelResolution };
 }
 
@@ -234,6 +321,7 @@ export async function assistantStatus(options: AssistantStatusOptions = {}): Pro
     sources: feed.sources,
     sourcesCovered: feed.sourcesCovered,
     pending: listPending(options.dir),
+    telegram: telegramStatus(options.dir),
   };
   if (options.models !== undefined) {
     const modelDeps = { ...(options.dir === undefined ? {} : { dir: options.dir }), ...options.models };

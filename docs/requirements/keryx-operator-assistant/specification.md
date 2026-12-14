@@ -1,5 +1,5 @@
 # Keryx Operator Assistant: Specification
-Version: 0.1.3
+Version: 0.1.4
 
 Status: draft. No part of this specification is implemented. File names named below are planned; where an existing seam is named, it was found in the code on main at bde606294 and is the integration point, not a promise that it already fits.
 
@@ -89,6 +89,18 @@ Kind, tool name, arguments, project name, session name, and the stated reason. I
 - Rate: one budget per chat with a priority lane for escalations and a background lane for status.
 - Corporate networks: the bot connection uses long polling only and needs no inbound endpoint. It honours `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, and trusts extra root certificates from `NODE_EXTRA_CA_CERTS` or the system store, because a TLS-inspecting proxy re-signs `api.telegram.org`. Errors are classified as `proxy-blocked` (the proxy refused or returned a block page), `tls-untrusted` (certificate chain not trusted, with the issuer named), `token-invalid` (Telegram answered 401) or `network-down`; each names the host that failed. No code path tunnels around or disables the proxy; if the proxy blocks the host, the fix is an allow rule or a trusted certificate, and the assistant says so.
 - Voice replies: not in scope for A0-A2.
+
+### 5.1 Files created by phase A1 (Telegram and journal)
+
+Added in 0.1.4 to record what flow 540 task T7 built; no requirement above changed.
+
+- `<assistant dir>/bot-token`: the assistant's own bot token, owner-only. It is never the serve-side hub's `remote/bot-token`.
+- `<assistant dir>/config.json`, `telegram` block: `chatId`, `allowedUserIds`, `topicName` (default `<hostname> assistant`). Without `chatId` and `allowedUserIds`, or without the token file, the assistant stays idle on Telegram and `status` shows `telegram: not-configured`.
+- `<assistant dir>/telegram-poller.lock`: the assistant's own `getUpdates` lock. The hub's `remote/poller.lock` is never read or written.
+- `<assistant dir>/inbox/<id>.escalation.json`: the posted message id, topic id and the text as sent, kept beside the row. It is a separate file so the request and resolution formats do not change.
+- `<assistant dir>/journal/decisions.jsonl`: the assistant's own append-only decision journal (records of `AssistantDecision` plus session, project and class, and revocation records). Mirroring into `src/decisions` is deferred.
+- The topic id is stored in `<keryx-global-dir>/remote/service-topics.json` through `ServiceTopics`, under the topic's name, and is read again on every send. The probe is `sendChatAction` with `messageThreadId`; a refusal that names the topic makes the assistant forget the id, create the topic again and retry once.
+- Source: `src/assistant/telegram-config.ts`, `telegram-topic.ts`, `telegram-lock.ts`, `escalation.ts`, `callbacks.ts`, `journal.ts`; wired into `process.ts`.
 
 ## 6. Data contracts
 

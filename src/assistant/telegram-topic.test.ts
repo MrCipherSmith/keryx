@@ -1,0 +1,131 @@
+// AC10: the assistant's topic is verified to exist before each send, and its id is read again from the
+// store on every send. A topic Telegram no longer has is forgotten, created again, and the send retried
+// once.
+
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { rmSync } from "node:fs";
+import { FakeBotApi } from "../remote/fake-bot-api";
+import { ServiceTopics } from "../remote/service-topics";
+import { BotApiError } from "../remote/types";
+import { defaultTopicName, telegramFromConfig } from "./telegram-config";
+import { ensureAssistantTopic, forgetAssistantTopic, isTopicGone, readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
+import { defaultAssistantConfig } from "./config";
+import { makeDir, TELEGRAM } from "./telegram.test-helpers";
+
+let dir: string;
+let api: FakeBotApi;
+
+beforeEach(() => {
+  dir = makeDir("topic");
+  api = new FakeBotApi();
+});
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const context = () => ({ bot: api, dir, telegram: TELEGRAM });
+const gone = (method: string): BotApiError => new BotApiError("rejected", `${method}: 400 Bad Request: message thread not found`, { status: 400 });
+
+describe("ensureAssistantTopic", () => {
+  test("creates the topic with the configured name on first use and stores its id", async () => {
+    const id = await ensureAssistantTopic(api, dir, TELEGRAM);
+    expect(api.topic(id)?.name).toBe("testhost assistant");
+    expect(readAssistantTopicId(dir, TELEGRAM)).toBe(id);
+    // It lives in the service-topics store, under the topic's name.
+    const store = new ServiceTopics({ dir });
+    store.load();
+    expect(store.get("testhost assistant", TELEGRAM.chatId)?.threadId).toBe(id);
+  });
+
+  test("uses the stored topic afterwards instead of creating another", async () => {
+    const first = await ensureAssistantTopic(api, dir, TELEGRAM);
+    const second = await ensureAssistantTopic(api, dir, TELEGRAM);
+    expect(second).toBe(first);
+    expect(api.callCount("createForumTopic")).toBe(1);
+  });
+
+  test("the default name is `<hostname> assistant`", () => {
+    expect(defaultTopicName("alpha")).toBe("alpha assistant");
+    const resolved = telegramFromConfig({ ...defaultAssistantConfig(), telegram: { topicName: null, chatId: TELEGRAM.chatId, allowedUserIds: [1] } }, "alpha");
+    expect(resolved?.topicName).toBe("alpha assistant");
+    const named = telegramFromConfig({ ...defaultAssistantConfig(), telegram: { topicName: "Ops", chatId: TELEGRAM.chatId, allowedUserIds: [1] } }, "alpha");
+    expect(named?.topicName).toBe("Ops");
+  });
+});
+
+describe("sendToAssistantTopic", () => {
+  test("probes the topic before it sends", async () => {
+    const sent = await sendToAssistantTopic(context(), { text: "one" });
+    expect(api.calls.map((call) => call.method).filter((method) => method !== "getUpdates")).toEqual(["createForumTopic", "sendChatAction", "sendMessage"]);
+    expect(api.chatActions[0]).toMatchObject({ chatId: TELEGRAM.chatId, messageThreadId: sent.threadId });
+    expect(api.sentTo(sent.threadId)).toHaveLength(1);
+  });
+
+  test("reads the topic id from the store again on every send", async () => {
+    const first = await sendToAssistantTopic(context(), { text: "one" });
+    // Another process points the name at a different topic between two sends.
+    const other = await api.createForumTopic({ chatId: TELEGRAM.chatId, name: "moved" });
+    const store = new ServiceTopics({ dir });
+    store.load();
+    store.put({ name: TELEGRAM.topicName, chatId: TELEGRAM.chatId, threadId: other.message_thread_id });
+
+    const second = await sendToAssistantTopic(context(), { text: "two" });
+    expect(second.threadId).toBe(other.message_thread_id);
+    expect(second.threadId).not.toBe(first.threadId);
+    expect(api.sentTo(first.threadId).map((entry) => entry.text)).toEqual(["one"]);
+    expect(api.sentTo(second.threadId).map((entry) => entry.text)).toEqual(["two"]);
+    // Nothing was created beyond the first topic and the one the test made.
+    expect(api.callCount("createForumTopic")).toBe(2);
+  });
+
+  test("recreates the topic after it was deleted, and delivers there", async () => {
+    const first = await sendToAssistantTopic(context(), { text: "one" });
+    await api.deleteForumTopic({ chatId: TELEGRAM.chatId, messageThreadId: first.threadId });
+
+    const second = await sendToAssistantTopic(context(), { text: "two" });
+    expect(second.threadId).not.toBe(first.threadId);
+    expect(api.topic(second.threadId)?.name).toBe("testhost assistant");
+    expect(api.sentTo(second.threadId).map((entry) => entry.text)).toEqual(["two"]);
+    expect(api.callCount("createForumTopic")).toBe(2);
+    expect(readAssistantTopicId(dir, TELEGRAM)).toBe(second.threadId);
+  });
+
+  test("a send that is refused for a missing topic recreates it and retries once", async () => {
+    const first = await sendToAssistantTopic(context(), { text: "one" });
+    api.failNext("sendMessage", gone("sendMessage"));
+    const second = await sendToAssistantTopic(context(), { text: "two" });
+    expect(second.threadId).not.toBe(first.threadId);
+    expect(api.sentTo(second.threadId).map((entry) => entry.text)).toEqual(["two"]);
+  });
+
+  test("a second refusal is thrown, not retried again", async () => {
+    await sendToAssistantTopic(context(), { text: "one" });
+    api.failNext("sendChatAction", gone("sendChatAction"), 2);
+    await expect(sendToAssistantTopic(context(), { text: "two" })).rejects.toBeInstanceOf(BotApiError);
+    // One topic from the first send, one recreated; never a third.
+    expect(api.callCount("createForumTopic")).toBe(2);
+  });
+
+  test("a network error does not recreate the topic", async () => {
+    const first = await sendToAssistantTopic(context(), { text: "one" });
+    api.failNext("sendChatAction", new BotApiError("network", "sendChatAction: request failed"));
+    await expect(sendToAssistantTopic(context(), { text: "two" })).rejects.toBeInstanceOf(BotApiError);
+    expect(api.callCount("createForumTopic")).toBe(1);
+    expect(readAssistantTopicId(dir, TELEGRAM)).toBe(first.threadId);
+  });
+
+  test("forgetting the stored id makes the next send create the topic again", async () => {
+    const first = await sendToAssistantTopic(context(), { text: "one" });
+    forgetAssistantTopic(dir, TELEGRAM);
+    expect(readAssistantTopicId(dir, TELEGRAM)).toBeUndefined();
+    const second = await sendToAssistantTopic(context(), { text: "two" });
+    expect(second.threadId).not.toBe(first.threadId);
+  });
+
+  test("only a refusal that names the topic counts as gone", () => {
+    expect(isTopicGone(gone("sendMessage"))).toBe(true);
+    expect(isTopicGone(new BotApiError("rejected", "sendMessage: 400 Bad Request: chat not found", { status: 400 }))).toBe(false);
+    expect(isTopicGone(new BotApiError("network", "message thread not found"))).toBe(false);
+    expect(isTopicGone(new Error("message thread not found"))).toBe(false);
+  });
+});

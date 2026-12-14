@@ -100,6 +100,10 @@ export interface AssistantConfig {
   telegram: {
     /** Topic name; null means the default `<host> assistant`, derived at send time. */
     topicName: string | null;
+    /** The supergroup (forum) the assistant's topic lives in. Absent: Telegram stays idle (T7). */
+    chatId?: number;
+    /** Telegram user ids whose button presses and replies count. Absent or empty: nobody is allowed. */
+    allowedUserIds?: number[];
   };
   /** Seconds a session waits for the assistant before falling back to its human legs. */
   deadlineSeconds: number;
