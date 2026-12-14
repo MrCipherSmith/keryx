@@ -9,7 +9,9 @@ import { DEFAULT_MAX_ROUNDS, ModelRequestBudgetStop } from "../commands/round-li
 import { MAX_CONFIG_FILE_BYTES, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { acquireLeaseSync, isNotFound, processIsAlive } from "../lib/fs";
 import { mapBounded } from "../lib/map-bounded";
-import type { ProviderPort } from "../harness/provider/types";
+import type { InteractiveTool, InteractiveToolContext } from "../harness/tool/builtin/interactive-tools";
+import type { NormalizedRequest, ProviderPort } from "../harness/provider/types";
+import { DEFAULT_ACP_AUTO_REVIEW_MINUTES } from "../review/plan-limits";
 import { deskOptionsKey } from "../review/desk-run-options";
 import { splitUsage } from "../review/dispatch-usage";
 import { finishedDesktopAssignment } from "../review/desktop-assignment-result";
@@ -34,6 +36,10 @@ const progressSchema = z.object({
   counters: z.object({ requests: count, inputTokens: count, outputTokens: count, tokens: count, waves: count, emptySlices: count }),
   lastDecision: z.enum(["running", "paused", "stopped", "complete"]), verdict: verdict.nullable(),
   slice: sliceSchema.optional(), fixedDispatch: hash.optional(),
+  reservedTokens: count.optional(),
+  stopReason: z.string().max(512).optional(),
+  dispatchWaves: count.optional(),
+  money: z.object({ spent: z.number().nonnegative(), reserved: z.number().nonnegative() }).optional(),
   receipts: z.array(assignment.extend({ bodyDigest: hash })).max(256).optional(),
   milestones: z.array(z.enum(["planned", "completion-gate"])).max(2).optional(),
 });
@@ -41,6 +47,11 @@ const progressSchema = z.object({
 export type AutoReviewProgress = z.infer<typeof progressSchema>;
 export type AutoReviewCheckpoint = HostedAutomaticReview & { generation: string; progress: AutoReviewProgress };
 export const automaticReviewCheckpointPath = (dir: string): string => path.join(dir, "automatic-review-checkpoint.json");
+
+export function autoReviewDeadline(run: AutoReviewCheckpoint): number {
+  const duration = (run.settings.maxMinutes ?? DEFAULT_ACP_AUTO_REVIEW_MINUTES) * 60_000;
+  return Math.min(run.progress.startedAt + duration, run.deadline ?? Infinity);
+}
 
 const packageRef = z.object({ id: z.string().regex(/^[a-z0-9][a-z0-9.-]*$/i), dir: z.string(), attemptId: z.string().min(1) });
 const storedRun = z.object({ start: z.unknown(), target: z.unknown(), settings: z.unknown(), deadline: count.optional(),
@@ -274,17 +285,105 @@ export function settleAutoReviewSlice(progress: AutoReviewProgress, nextSize: nu
 
 export const AUTO_REVIEW_NO_PROGRESS = "Auto review paused: two consecutive slices without progress. Use Continue to resume.";
 
-/** Persist before dispatch and on usage; neither compaction nor provider retries reset the slice. */
+/** Keep reserve and actual separate so a crash never refunds an unsettled call. */
+export function autoReviewRequestBudget(run: AutoReviewCheckpoint, save: () => void, host: {
+  maxTokens?: number; maxCostUsd?: number;
+  costUsd?: (request: NormalizedRequest, input: number, output: number) => number | undefined;
+} = {}) {
+  const { progress } = run;
+  const deadline = autoReviewDeadline(run);
+  const cap = Math.min(run.settings.maxTokens ?? Infinity, host.maxTokens ?? Infinity);
+  const costCap = host.maxCostUsd;
+  const remaining = () => cap - progress.counters.tokens - (progress.reservedTokens ?? 0);
+  const stop = (reason: string): never => {
+    progress.stopReason = `Auto review paused: ${reason}.`;
+    if (progress.lastDecision !== "stopped") progress.lastDecision = "paused";
+    save();
+    throw new ModelRequestBudgetStop(progress.stopReason);
+  };
+  const check = () => {
+    if (Date.now() >= deadline) stop("time limit (deadline) reached");
+    if (progress.stopReason) throw new ModelRequestBudgetStop(progress.stopReason);
+  };
+  return { check, stop, remaining, reserve(request: NormalizedRequest, childRemaining = Infinity) {
+    check();
+    const available = Math.min(remaining(), childRemaining);
+    if (available === Infinity && costCap === undefined) return { request, settle: () => 0 };
+    let input = inputTokenBound(request);
+    if (input !== undefined && input >= available && request.tools?.length) {
+      request = { ...request, tools: request.tools.map(({ description: _description, ...tool }) => ({
+        ...tool, inputSchema: withoutSchemaDocumentation(tool.inputSchema),
+      })) };
+      input = inputTokenBound(request);
+    }
+    if (input === undefined || !Number.isSafeInteger(request.budget.maxOutputTokens) || request.budget.maxOutputTokens < 1) {
+      return stop("no reliable input/output token estimate");
+    }
+    const output = Math.min(request.budget.maxOutputTokens, available - input);
+    if (output < 1) return stop("token limit cannot fund the next request");
+    const reserved = input + output;
+    const money = costCap === undefined ? undefined : (progress.money ??= { spent: 0, reserved: 0 });
+    const rate = money && host.costUsd?.(request, input, output);
+    if (money) {
+      if (rate === undefined || !Number.isFinite(rate) || rate < 0) return stop("unknown model pricing at the monetary ceiling");
+      if (money.spent + money.reserved + rate > (costCap ?? 0)) return stop("monetary limit cannot fund the next request");
+      money.reserved += rate;
+    }
+    progress.reservedTokens = (progress.reservedTokens ?? 0) + reserved;
+    save();
+    return { request: { ...request, budget: { maxOutputTokens: output, runReservation: reserved } }, settle(actual?: { input: number; output: number; total: number }) {
+      if (!actual) return reserved;
+      progress.reservedTokens = (progress.reservedTokens ?? 0) - reserved;
+      if (money && rate !== undefined) {
+        const billed = actual.total === actual.input + actual.output ? host.costUsd?.(request, actual.input, actual.output) : undefined;
+        if (billed !== undefined && Number.isFinite(billed) && billed >= 0) {
+          money.spent += billed;
+          money.reserved = Math.max(0, money.reserved - rate);
+        }
+      }
+      save();
+      return actual.total;
+    } };
+  } };
+}
+
+function withoutSchemaDocumentation(schema: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(schema).flatMap(([key, value]) => {
+    if (key === "description" || key === "title") return [];
+    if (key === "properties" && value && typeof value === "object") {
+      return [[key, Object.fromEntries(Object.entries(value).map(([name, property]) => [name,
+        property && typeof property === "object" ? withoutSchemaDocumentation(property) : property]))]];
+    }
+    if ((key === "items" || key === "additionalProperties") && value && typeof value === "object" && !Array.isArray(value)) {
+      return [[key, withoutSchemaDocumentation(value as Record<string, unknown>)]];
+    }
+    return [[key, value]];
+  }));
+}
+
+/** UTF-8 byte bound plus framing headroom for text/tool payloads; opaque replay cannot be bounded here. */
+function inputTokenBound(request: NormalizedRequest): number | undefined {
+  if (request.messages.some(message => message.reasoning?.replay?.length)) return;
+  const messages = request.messages.map(({ role, content, toolCalls, toolCallId, reasoning }) =>
+    Buffer.byteLength(content) + Buffer.byteLength(JSON.stringify([role, toolCalls, toolCallId, reasoning?.text])) + 16);
+  return Buffer.byteLength(request.systemInstruction) + messages.reduce((sum, n) => sum + n, 0) +
+    Buffer.byteLength(JSON.stringify(request.tools ?? [])) + 128;
+}
+
+/** Persist before dispatch and on usage; retries and child requests share the same ledger. */
 export function checkpointReviewProvider(provider: ProviderPort, run: AutoReviewCheckpoint, hooks: {
   save(): void; observe(): Promise<void>; sliceSize?: number;
+  budget: ReturnType<typeof autoReviewRequestBudget>; childTokens?: number; child?: boolean;
 }): ProviderPort {
+  let childRemaining = hooks.childTokens ?? Infinity;
   return {
     describe: () => provider.describe(),
     async *stream(request, options) {
       if (options.signal?.aborted) return;
-      await hooks.observe();
+      if (!hooks.child) await hooks.observe();
       if (options.signal?.aborted) return;
-      if (hooks.sliceSize !== undefined) {
+      hooks.budget.check();
+      if (!hooks.child && hooks.sliceSize !== undefined) {
         settleAutoReviewSlice(run.progress, hooks.sliceSize);
         if (run.progress.slice?.exhausted) {
           run.progress.lastDecision = "paused";
@@ -292,24 +391,81 @@ export function checkpointReviewProvider(provider: ProviderPort, run: AutoReview
           throw new ModelRequestBudgetStop(AUTO_REVIEW_NO_PROGRESS);
         }
       }
+      const reservation = hooks.budget.reserve(request, childRemaining);
       const { counters } = run.progress;
-      counters.requests += 1;
-      if (hooks.sliceSize !== undefined && run.progress.slice) run.progress.slice.requests += 1;
+      if (!hooks.child) counters.requests += 1;
+      if (!hooks.child && hooks.sliceSize !== undefined && run.progress.slice) run.progress.slice.requests += 1;
       hooks.save();
       let input = 0, output = 0, total = 0;
-      for await (const event of provider.stream(request, options)) {
-        const usage = event.kind === "usage_update" ? event.usage : undefined;
-        if (usage) {
-          const nextInput = Math.max(input, count.safeParse(usage.inputTokens).data ?? 0);
-          const nextOutput = Math.max(output, count.safeParse(usage.outputTokens).data ?? 0);
-          const nextTotal = Math.max(total, count.safeParse(usage.totalTokens).data ?? 0, nextInput + nextOutput);
-          counters.inputTokens += nextInput - input;
-          counters.outputTokens += nextOutput - output;
-          counters.tokens += nextTotal - total;
-          [input, output, total] = [nextInput, nextOutput, nextTotal];
-          hooks.save();
+      let known = false;
+      try {
+        for await (const event of provider.stream(reservation.request, options)) {
+          const usage = event.kind === "usage_update" ? event.usage : undefined;
+          if (usage) {
+            const reportedInput = count.safeParse(usage.inputTokens);
+            const reportedOutput = count.safeParse(usage.outputTokens);
+            const reportedTotal = count.safeParse(usage.totalTokens);
+            known ||= reportedTotal.success || (reportedInput.success && reportedOutput.success);
+            const nextInput = Math.max(input, reportedInput.data ?? 0);
+            const nextOutput = Math.max(output, reportedOutput.data ?? 0);
+            const nextTotal = Math.max(total, reportedTotal.data ?? 0, nextInput + nextOutput);
+            counters.inputTokens += nextInput - input;
+            counters.outputTokens += nextOutput - output;
+            counters.tokens += nextTotal - total;
+            [input, output, total] = [nextInput, nextOutput, nextTotal];
+            hooks.save();
+          }
+          yield event;
         }
-        yield event;
+      } finally {
+        childRemaining -= reservation.settle(known ? { input, output, total } : undefined);
+      }
+    },
+  };
+}
+
+
+/** Split an actual scheduler wave before its first child can spend from it. */
+export function autoReviewSpawnBudget(run: AutoReviewCheckpoint, budget: ReturnType<typeof autoReviewRequestBudget>, save: () => void, maxOutputTokens?: number) {
+  const { progress } = run;
+  const weight = (input: Record<string, unknown>) => Math.max(1, Array.isArray(input.context_files) ? new Set(input.context_files).size : 0);
+  let prepared = new Map<string, number>();
+  let wave: { admitted: boolean } = { admitted: false };
+  return {
+    prepare(inputs: readonly Record<string, unknown>[]) {
+      wave = { admitted: false };
+      prepared = new Map();
+      const remaining = budget.remaining();
+      const total = inputs.reduce((sum, input) => sum + weight(input), 0);
+      for (const input of inputs) prepared.set(JSON.stringify(input), Math.floor(remaining * (weight(input) / total)));
+    },
+    async invoke(tool: InteractiveTool, input: Record<string, unknown>, ctx: InteractiveToolContext) {
+      const key = JSON.stringify(input);
+      const tokens = prepared.get(key);
+      const selected = tokens === undefined ? { admitted: false } : wave;
+      // Valid duplicate calls still have the same weight/share, but a sequential call must never reuse a past wave.
+      if (ctx.signal?.aborted) return { isError: true, output: "Auto review child was cancelled." };
+      try {
+        budget.check();
+        if (typeof input.runtime === "object" && input.runtime !== null && Reflect.get(input.runtime, "kind") === "external") {
+          return budget.stop("external child cannot enforce this Auto review budget");
+        }
+        if (!selected.admitted) {
+          if ((progress.dispatchWaves ?? 0) >= (run.settings.maxWaves ?? Infinity)) return budget.stop("wave limit reached");
+          selected.admitted = true;
+          progress.dispatchWaves = (progress.dispatchWaves ?? 0) + 1;
+          save();
+        }
+        return await tool.invoke(input, {
+          ...ctx,
+          ...(maxOutputTokens === undefined ? {} : { autoReviewMaxOutputTokens: maxOutputTokens }),
+          autoReviewChildProvider: provider => checkpointReviewProvider(provider, run, {
+            budget, child: true, childTokens: tokens ?? budget.remaining(), save, observe: async () => {},
+          }),
+        });
+      } catch (error) {
+        if (!(error instanceof ModelRequestBudgetStop)) throw error;
+        return { isError: true, output: error.message };
       }
     },
   };

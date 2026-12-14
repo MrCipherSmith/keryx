@@ -107,7 +107,7 @@ export async function automaticContinuationPackage(root: string, run: HostedAuto
     if (!pkg || (run.package && (run.package.id !== id || run.package.dir !== dir || run.package.attemptId !== pkg.attemptId))) return;
     const savedDeadline = sessionRoundDeadline(round.openedAt, settings, round.deadline);
     const deadline = Math.min(savedDeadline ?? Infinity, run.deadline ?? Infinity);
-    if (deadline !== Infinity && (!Number.isSafeInteger(deadline) || deadline <= Date.now())) return;
+    if (deadline !== Infinity && !Number.isSafeInteger(deadline)) return;
     return { pkg, deadline: deadline === Infinity ? undefined : deadline };
   } catch {
     // Unreadable or changed workspace state cannot authorize continuation.

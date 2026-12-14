@@ -50,6 +50,9 @@ export interface InteractiveToolResult {
  * says "stop waiting", never "stop the work".
  */
 export interface InteractiveToolContext {
+  /** Native Auto-review child I/O must use the owning run's provider budget. */
+  autoReviewMaxOutputTokens?: number;
+  autoReviewChildProvider?: (provider: import("../../provider/types").ProviderPort) => import("../../provider/types").ProviderPort;
   /** Native reviewer only: the operator owns this wait, independently of tool permission or approval. */
   onReviewerWait?: (waiting: boolean) => void;
   /** Host-only receipt of a completed native review assignment persisted by spawn_subagent. */

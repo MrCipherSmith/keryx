@@ -30,6 +30,7 @@ import { ACP_TELEGRAM_SESSION_METHOD, TelegramSessionBindings, parseTelegramSess
 import {
   agentContextWindow,
   buildAgentSystemInstruction,
+  buildBudgetedAutoReviewInstruction,
   generateControlNonce,
   harnessEnvelopePrefix,
   isReasoningEffortLevel,
@@ -187,7 +188,8 @@ import { AutomaticReviewRun } from "../commands/automatic-review";
 import { automaticReviewStart, AUTO_REVIEW_UNAVAILABLE, clientStartsAutomaticReview, managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
 import { automaticStartRound, automaticContinuationPackage, automaticContinuationPublicationProblem, verifyAutomaticContinuationTarget, verifiesAutomaticPackage, readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
 import { automaticReviewSliceSize } from "../commands/round-limit";
-import { AUTO_REVIEW_NO_PROGRESS, checkpointReviewProvider, observeAutoReviewProgress, openAutoReviewSlice, ownAutoReviewCheckpoint, readAutoReviewCheckpoints, recordAutoReviewMilestone, recordSavedReviewAssignment, settleAutoReviewSlice, verifyCheckpointResults, type AutoReviewCheckpoint } from "./automatic-review-checkpoint";
+import { DEFAULT_REVIEW_PARALLEL } from "../review/wave-limits";
+import { AUTO_REVIEW_NO_PROGRESS, autoReviewDeadline, autoReviewRequestBudget, autoReviewSpawnBudget, checkpointReviewProvider, observeAutoReviewProgress, openAutoReviewSlice, ownAutoReviewCheckpoint, readAutoReviewCheckpoints, recordAutoReviewMilestone, recordSavedReviewAssignment, settleAutoReviewSlice, verifyCheckpointResults, type AutoReviewCheckpoint } from "./automatic-review-checkpoint";
 import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
@@ -227,6 +229,7 @@ import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 
 export interface AcpServerOptions {
   /** Host dependencies of scoped Auto continuation; tests substitute the GitHub boundary and private store. */
+  readonly automaticReviewBudget?: Parameters<typeof autoReviewRequestBudget>[2];
   readonly automaticReviewContinuation?: { storeRoot: string; verifyTarget: typeof verifyAutomaticContinuationTarget };
   /** Test-only binding seam. Production keeps Telegram session control disabled. */
   readonly telegramBindingTestOnly?: { create?: TelegramBindingDependencies["create"] };
@@ -3361,12 +3364,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         autoCheckpoint = autoOwner.claim({ ...run, package: pkg,
           ...(selected.deadline !== undefined && { deadline: selected.deadline }) }, run);
         autoCheckpoint.progress.lastDecision = "running";
-        saveAuto();
-        if (selected.deadline !== undefined && (typeof effectiveDeadline !== "number" || selected.deadline < effectiveDeadline)) {
-          effectiveDeadline = selected.deadline;
-          clearTimeout(timer);
-          timer = setTimeout(expire, Math.min(2_147_483_647, Math.max(0, effectiveDeadline - Date.now())));
+        if (Date.now() >= autoReviewDeadline(autoCheckpoint)) {
+          autoCheckpoint.progress.lastDecision = "paused";
+          autoCheckpoint.progress.stopReason = "Auto review paused: active round time limit (deadline) reached.";
+          saveAuto();
+          refuse(invalidParams(autoCheckpoint.progress.stopReason));
         }
+        saveAuto();
         turn.managedReview = target;
         saveHostedReview(settings);
         automaticReviewRun = new AutomaticReviewRun(root, {
@@ -3377,6 +3381,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       }
       if (autoCheckpoint) {
         const checkpoint = autoCheckpoint;
+        effectiveDeadline = Math.min(autoReviewDeadline(checkpoint), typeof effectiveDeadline === "number" ? effectiveDeadline : Infinity);
+        checkpoint.deadline = effectiveDeadline;
+        saveAuto();
+        clearTimeout(timer);
+        // Let the provider gate report an already-expired restored deadline synchronously.
+        timer = effectiveDeadline > Date.now() ? setTimeout(expire, effectiveDeadline - Date.now()) : undefined;
         turn.revokeAutoReview = () => {
           checkpoint.progress.lastDecision = "stopped";
           saveAuto();
@@ -3384,7 +3394,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       }
       await sessionMcp.get(sessionId)?.mcp.ready;
       // Read here and not in the prologue: an await between the busy check and the slot would admit a second turn.
-      const deps = depsWith(await loadLinkedProjectsPromptBlock(state.resolvedRoot));
+      const linkedProjects = await loadLinkedProjectsPromptBlock(state.resolvedRoot);
+      const deps = depsWith(linkedProjects);
+      if (autoCheckpoint && (autoCheckpoint.settings.maxTokens !== undefined || options.automaticReviewBudget?.maxTokens !== undefined)) {
+        deps.systemInstruction = buildBudgetedAutoReviewInstruction(linkedProjects);
+      }
       if (telegram !== undefined && !telegramBindings.isCurrent(sessionId, telegram.generation)) throw new Error("Telegram attachment is no longer active");
       if (launchId !== undefined || resumePreparation) {
         const missing = ["ask_user", "spawn_subagent", "shell_exec", "apply_patch"].filter(name => !toolNames.includes(name));
@@ -3438,17 +3452,24 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // A turn a remote surface started always asks: the mode is a grant the desktop operator gave their own prompts.
         shellProfile ? { permissionMode: () => telegram === undefined && hubText === undefined ? modeOf(sessionId) : "ask", permissionReasons: true } : {},
       );
+      const autoBudget = autoCheckpoint && autoReviewRequestBudget(autoCheckpoint, saveAuto, options.automaticReviewBudget);
+      const autoSpawn = autoCheckpoint && autoBudget && autoReviewSpawnBudget(autoCheckpoint, autoBudget, saveAuto, deps.maxOutputTokens);
+      if (autoSpawn && autoCheckpoint) {
+        const maxParallel = autoCheckpoint.settings.maxParallel;
+        if (maxParallel !== undefined) deps.maxSubagentConcurrency = Math.min(maxParallel, deps.maxSubagentConcurrency ?? DEFAULT_REVIEW_PARALLEL);
+        deps.onAutoReviewSpawnWave = autoSpawn.prepare;
+      }
       if (shellProfile) {
         // `spawn_subagent` links its subagents to THIS call: the id the client was shown is minted by
         // the turn's IO, so the tool gets it through its context (`InteractiveToolContext.toolCallId`).
         deps.tools = deps.tools.map((tool) =>
           tool.definition.name === "spawn_subagent" ? withHostToolCallId({
             ...tool,
-            invoke: (input, ctx) => useAutoSlices && autoCheckpoint ? tool.invoke(input, {
+            invoke: (input, ctx) => autoSpawn ? autoSpawn.invoke(tool, input, {
               ...ctx,
-              onSavedReviewAssignment: receipt => {
+              ...(useAutoSlices && { onSavedReviewAssignment: receipt => {
                 if (autoCheckpoint && !turn.cancelled && writable() && recordSavedReviewAssignment(autoCheckpoint, receipt)) saveAuto();
-              },
+              } }),
             }) : tool.invoke(input, ctx),
           }, io.toolCallIdFor) : tool,
         );
@@ -3572,10 +3593,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Only the new results are stored: a resumed turn's notes (R3-LG-005, R4-LG-003) are the stored ones
       // before them.
       if (freshResults !== undefined) appendTerminalResultNotes(sessionId, freshResults.fresh);
-      if (typeof effectiveDeadline === "number" && Date.now() >= effectiveDeadline) expire();
+      if (!autoCheckpoint && typeof effectiveDeadline === "number" && Date.now() >= effectiveDeadline) expire();
       // Host environment only: model text, project files and ACP metadata cannot opt in.
       const sliceSize = autoCheckpoint && useAutoSlices ? automaticReviewSliceSize() : undefined;
-      if (autoCheckpoint) {
+      if (autoCheckpoint && autoBudget) {
         if (sliceSize !== undefined) {
           // On first activation, do not credit evidence already present before the slice.
           if (!autoCheckpoint.progress.slice) await observeAuto();
@@ -3583,7 +3604,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           saveAuto();
         }
         deps.provider = checkpointReviewProvider(deps.provider, autoCheckpoint, {
-          save: saveAuto, observe: observeAuto, ...(sliceSize !== undefined && { sliceSize }),
+          save: saveAuto, observe: observeAuto, budget: autoBudget, ...(sliceSize !== undefined && { sliceSize }),
         });
       }
       const result = await runAgentTurn(io, deps, state.history, userLine, {
@@ -3615,6 +3636,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           settleAutoReviewSlice(autoCheckpoint.progress, sliceSize);
           if (!alreadyExhausted && autoCheckpoint.progress.slice?.exhausted) io.onSystem?.(`\n[budget] ${AUTO_REVIEW_NO_PROGRESS}\n`);
         }
+        if (timedOut) autoCheckpoint.progress.stopReason = "Auto review paused: time limit (deadline) reached.";
         autoCheckpoint.progress.lastDecision = turn.operatorStopped ? "stopped" :
           autoCheckpoint.progress.lastDecision === "complete" ? "complete" : "paused";
         saveAuto();

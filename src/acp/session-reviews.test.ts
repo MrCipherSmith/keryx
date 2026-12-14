@@ -544,7 +544,7 @@ test.each([{ maxMinutes: 1, minutes: 1 }, { maxMinutes: undefined, minutes: 120 
   },
 );
 
-test.each(["intact", "corrupt", "unknown version"] as const)("R6: fresh ACP host opens the %s private Auto record", async record => {
+test.each(["intact", "corrupt", "unknown version", "expired"] as const)("R6: fresh ACP host opens the %s private Auto record", async record => {
   await withAutoClock(async () => {
     const committedPlan = { slices: 2, waves: 1, assignments: { done: 1, total: 2 } };
     let commit: () => Promise<void> = async () => {};
@@ -594,6 +594,7 @@ test.each(["intact", "corrupt", "unknown version"] as const)("R6: fresh ACP host
         };
         await h.end();
         if (bytes !== original) await writeFile(file, bytes, "utf8");
+        if (record === "expired") setSystemTime(new Date(AUTO_EPOCH.getTime() + 120 * 60_000));
         expect((await load()).error).toBeUndefined();
         const turn = await continueReview(restarted, sessionId, scope);
         if (record === "intact") {
@@ -603,6 +604,10 @@ test.each(["intact", "corrupt", "unknown version"] as const)("R6: fresh ACP host
           const resumed = readAutoReviewCheckpoints(dir, sessionId).get(scope.reviewId);
           expect(resumed?.generation).not.toBe(savedGeneration);
           expect(resumed?.progress.counters.requests).toBe(4);
+        } else if (record === "expired") {
+          expect(model.requests).toHaveLength(0);
+          expect(turnDiagnostic(turn)).toMatch(/deadline|time limit/i);
+          expect(readAutoReviewCheckpoints(dir, sessionId).get(scope.reviewId)?.progress.counters.requests).toBe(3);
         } else {
           expect(model.requests).toHaveLength(0);
           expect(await readFile(file, "utf8")).toBe(bytes);
@@ -670,6 +675,49 @@ test("R7: two real child loops share the token reserve, then return unused capac
       const childOutputCaps = child.requests.reduce((sum, request) => sum + request.budget.maxOutputTokens, 0);
       expect(childOutputCaps + 2 * (parentUsage.inputTokens + parentUsage.outputTokens)).toBeLessThanOrEqual(maxTokens);
       expect(turn.output).toContain(fixtureFinal);
+    });
+  });
+});
+
+
+test("R7: maxParallel 1 and maxWaves 1 prevent the second child in a two-call batch", async () => {
+  await withAutoClock(async () => {
+    const model = recordingProvider([textRound("Setup only."), [
+      ...toolRound("child-a", "spawn_subagent", { job_id: "1" }).slice(0, -1),
+      ...toolRound("child-b", "spawn_subagent", { job_id: "2" }),
+    ], textRound(fixtureFinal)]);
+    const launched: number[] = [];
+    const probe = pollTool(n => { launched.push(n); });
+    await withReviewSession({ clientCapabilities: desktopCaps, storedMode: "trust", serverOptions: {
+      provider: model.provider, buildShellRoster: () => [{ ...probe, definition: { ...probe.definition, name: "spawn_subagent" } }],
+    } }, async (h, sessionId) => {
+      const scope = await launchBoundReview(h, sessionId, { ...autoOptions, maxWaves: 1, maxParallel: 1 });
+      const turn = await continueReview(h, sessionId, scope);
+      expect(launched).toEqual([1]);
+      expect(model.requests).toHaveLength(2);
+      expect(turnDiagnostic(turn)).toMatch(/wave limit/i);
+    });
+  });
+});
+
+
+test.each(["token", "monetary"] as const)("R7: $ limit refuses the first unfundable request and persists pause", async ceiling => {
+  await withAutoClock(async () => {
+    const model = recordingProvider([textRound(fixtureFinal)]);
+    await withReviewSession({ clientCapabilities: desktopCaps, serverOptions: {
+      provider: model.provider, buildShellRoster: () => [],
+      ...(ceiling === "monetary" && { automaticReviewBudget: { maxCostUsd: 1 } }),
+    } }, async (h, sessionId) => {
+      const settings = { ...autoOptions, ...(ceiling === "token" && { maxTokens: 1 }) };
+      const scope = await launchBoundReview(h, sessionId, settings);
+      const turn = await continueReview(h, sessionId, scope);
+      expect(model.requests).toHaveLength(0);
+      const reason = ceiling === "token" ? /token limit/i : /unknown model pricing/i;
+      expect(turnDiagnostic(turn)).toMatch(reason);
+      const dir = nativeSessionDir(h.projectDir, sessionId, path.join(h.projectDir, "data"));
+      expect(readAutoReviewCheckpoints(dir, sessionId).get(scope.reviewId)?.progress).toMatchObject({
+        lastDecision: "paused", counters: { requests: 0, tokens: 0 }, stopReason: expect.stringMatching(reason),
+      });
     });
   });
 });
