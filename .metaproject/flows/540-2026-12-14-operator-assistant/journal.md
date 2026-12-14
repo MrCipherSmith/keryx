@@ -22,3 +22,8 @@
 - Gap: pending rows past their deadline are not expired in T5; expiry comes with A1.
 - Choices by the worker: a request whose args hold a credential-shaped string is refused (`secret-in-request`); an unreadable resolution file closes the row as `dropped`; `partial` feed sources count as covered; an absent remote registry file is `unavailable`.
 - Dispatch deviation: the brief was a prompt, not a validated subagent-dispatch JSON.
+- 2026-12-14T21:44:04.523Z - task-done: T5: A0: assistant process, store, session feed, model tier (AC1, AC2, AC11)
+- 2026-12-14T21:44:32.067Z - task-attempt: T6: started (attempt 1) — 540-T6 dispatched to a sonnet worker
+- 2026-12-14T21:54:40.903Z - ac-updated: AC18: "(new)" -> "The assistant's Telegram connection uses long polling only, honours HTTPS_PROXY and NO_PROXY, trusts extra root certificates from NODE_EXTRA_CA_CERTS or the system store, and reports a blocked or intercepted connection (proxy-blocked, tls-untrusted) distinctly from an invalid token and from a network outage, naming the host; no code path tunnels around or disables the proxy. [verify: exec `bun test src/assistant/telegram-proxy.test.ts`]" (Operator asked (msg 317768) to support a work machine behind a TLS-inspecting corporate proxy; added as requirement R19)
+- 2026-12-14T21:54:41.384Z - task-added: T10: A1.9: corporate proxy and certificate support for the assistant bot connection, classified errors (AC18)
+- 2026-12-14T21:54:52.139Z - task-depends-set: T9: dependsOn T8, T10 (was T8) — T10 (proxy support) must finish before final verification

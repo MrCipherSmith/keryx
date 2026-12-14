@@ -11,12 +11,12 @@
   "title": "Operator assistant: persistent per-machine agent that answers or escalates session requests",
   "status": "in-progress",
   "createdAt": "2026-12-14T21:14:58.200Z",
-  "updatedAt": "2026-12-14T21:30:45.242Z",
+  "updatedAt": "2026-12-14T21:54:52.139Z",
   "source": {
     "type": "description",
     "ref": null
   },
-  "acChecksum": "sha256:7d41ed301d664b888829d3dc244bc4dd523279fe97bfc090dd37af876685f00e",
+  "acChecksum": "sha256:05437835ed49627729e40c6510b7013d0c057bdadd0bc0fbf9f8212e223a607c",
   "acConfirmed": {},
   "pr": {
     "url": null
@@ -97,17 +97,24 @@
       "id": "T5",
       "title": "A0: assistant process, store, session feed, model tier (AC1, AC2, AC11)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T1"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-14T21:31:52.571Z",
+            "outcome": "started",
+            "detail": "540-T5 dispatched to a sonnet worker (general-purpose with brief)"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T6",
@@ -118,8 +125,14 @@
         "T5"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-14T21:44:32.067Z",
+            "outcome": "started",
+            "detail": "540-T6 dispatched to a sonnet worker"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
@@ -163,7 +176,24 @@
       "kind": "verify",
       "status": "todo",
       "dependsOn": [
-        "T8"
+        "T8",
+        "T10"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T10",
+      "title": "A1.9: corporate proxy and certificate support for the assistant bot connection, classified errors (AC18)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T7"
       ],
       "attempts": {
         "count": 0,
@@ -232,6 +262,36 @@
       "at": "2026-12-14T21:30:45.242Z",
       "event": "task-done",
       "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-14T21:31:52.572Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 540-T5 dispatched to a sonnet worker (general-purpose with brief)"
+    },
+    {
+      "at": "2026-12-14T21:44:04.523Z",
+      "event": "task-done",
+      "detail": "T5: A0: assistant process, store, session feed, model tier (AC1, AC2, AC11)"
+    },
+    {
+      "at": "2026-12-14T21:44:32.067Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 540-T6 dispatched to a sonnet worker"
+    },
+    {
+      "at": "2026-12-14T21:54:40.903Z",
+      "event": "ac-updated",
+      "detail": "AC18: \"(new)\" -> \"The assistant's Telegram connection uses long polling only, honours HTTPS_PROXY and NO_PROXY, trusts extra root certificates from NODE_EXTRA_CA_CERTS or the system store, and reports a blocked or intercepted connection (proxy-blocked, tls-untrusted) distinctly from an invalid token and from a network outage, naming the host; no code path tunnels around or disables the proxy. [verify: exec `bun test src/assistant/telegram-proxy.test.ts`]\" (Operator asked (msg 317768) to support a work machine behind a TLS-inspecting corporate proxy; added as requirement R19)"
+    },
+    {
+      "at": "2026-12-14T21:54:41.384Z",
+      "event": "task-added",
+      "detail": "T10: A1.9: corporate proxy and certificate support for the assistant bot connection, classified errors (AC18)"
+    },
+    {
+      "at": "2026-12-14T21:54:52.139Z",
+      "event": "task-depends-set",
+      "detail": "T9: dependsOn T8, T10 (was T8) — T10 (proxy support) must finish before final verification"
     }
   ],
   "origin": {
@@ -306,6 +366,10 @@
     },
     "AC17": {
       "kind": "judged"
+    },
+    "AC18": {
+      "kind": "exec",
+      "check": "bun test src/assistant/telegram-proxy.test.ts"
     }
   }
 }

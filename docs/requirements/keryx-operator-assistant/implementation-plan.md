@@ -1,5 +1,5 @@
 # Keryx Operator Assistant: Implementation Plan
-Version: 0.1.2
+Version: 0.1.3
 
 Status: draft. Nothing here is built. Each phase ends with a state the operator can use and stop at.
 
@@ -24,6 +24,7 @@ Exit: `keryx assistant status` lists the machine's sessions and shows the model 
 - A1.5 Telegram escalation message, callbacks, idempotence, topic verification, `undelivered`. Covers R13, R14.
 - A1.6 Decision journal writes and revoke. Covers R16.
 - A1.7 Stale-state re-check. Covers R10.
+- A1.9 Corporate network support for the assistant bot connection: proxy variables, extra root certificates, classified errors (`proxy-blocked`, `tls-untrusted`, `token-invalid`, `network-down`). Covers R19.
 - A1.8 Read-only surfaces: `keryx assistant pending`, the Shell `/assistant` view, and a read-only Desktop panel with the session list and pending requests. This is the slice of A3 that flow 540 needs; the chat, settings and rights editor stay in A3. Covers R17 in part.
 
 Exit: every request of an opted-in session reaches the operator in Telegram with a suggested answer. Nothing is answered without a button press.
@@ -79,6 +80,7 @@ Entry condition: one week of suggest-only data and the operator's decision on wh
 | R16 | A1.6 |
 | R17 | A1.8 (read-only slice), A3.1, A3.3 |
 | R18 | A3.4 |
+| R19 | A1.9 |
 
 ## Decisions from context collection (flow 540, T1)
 

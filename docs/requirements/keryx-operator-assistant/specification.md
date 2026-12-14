@@ -1,5 +1,5 @@
 # Keryx Operator Assistant: Specification
-Version: 0.1.1
+Version: 0.1.3
 
 Status: draft. No part of this specification is implemented. File names named below are planned; where an existing seam is named, it was found in the code on main at bde606294 and is the integration point, not a promise that it already fits.
 
@@ -87,6 +87,7 @@ Kind, tool name, arguments, project name, session name, and the stated reason. I
 - A button press is handled only when the request row is `pending`, the chat matches, and the user passes the single allow-check. That check tests both the sender id and the chat id and denies when its config is missing.
 - A send failure or a timeout sets the row `undelivered`. The request is not answered; it stays with the other channels.
 - Rate: one budget per chat with a priority lane for escalations and a background lane for status.
+- Corporate networks: the bot connection uses long polling only and needs no inbound endpoint. It honours `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, and trusts extra root certificates from `NODE_EXTRA_CA_CERTS` or the system store, because a TLS-inspecting proxy re-signs `api.telegram.org`. Errors are classified as `proxy-blocked` (the proxy refused or returned a block page), `tls-untrusted` (certificate chain not trusted, with the issuer named), `token-invalid` (Telegram answered 401) or `network-down`; each names the host that failed. No code path tunnels around or disables the proxy; if the proxy blocks the host, the fix is an allow rule or a trusted certificate, and the assistant says so.
 - Voice replies: not in scope for A0-A2.
 
 ## 6. Data contracts

@@ -1,5 +1,5 @@
 # Keryx Operator Assistant
-Version: 0.1.0
+Version: 0.1.1
 
 **Status: draft.** Nothing in this package is implemented. Every capability below is `future` until code proves otherwise.
 
@@ -13,7 +13,7 @@ It is not another session. It carries no task context of the sessions it serves.
 
 | File | Content |
 |---|---|
-| [prd.md](prd.md) | Problem, goal, users, requirements R1-R18 with verification fields, release and outcome criteria, risks, recommendation |
+| [prd.md](prd.md) | Problem, goal, users, requirements R1-R19 with verification fields, release and outcome criteria, risks, recommendation |
 | [specification.md](specification.md) | Identity, storage, config and rights file, request pipeline, Telegram contract, data contracts, integration points, acceptance criteria |
 | [implementation-plan.md](implementation-plan.md) | Phases A0-A4, tasks, dependencies, open decisions |
 

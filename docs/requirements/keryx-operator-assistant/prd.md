@@ -1,5 +1,5 @@
 # Keryx Operator Assistant: PRD
-Version: 0.1.1
+Version: 0.1.3
 
 Status: draft. All requirements are `future`.
 
@@ -73,6 +73,9 @@ Verification: exec `bun test src/assistant/telegram-callbacks.test.ts`
 
 **R15.** Pending requests survive a restart of the assistant or of Keryx: each request has a durable row with a status, and the assistant resumes the pending ones.
 Verification: exec `bun test src/assistant/restart-recovery.test.ts`
+
+**R19.** The assistant's Telegram connection works from a machine behind a TLS-inspecting corporate proxy. It uses long polling (outbound HTTPS only, no inbound endpoint), honours `HTTPS_PROXY` and the usual proxy variables, and trusts extra root certificates named by `NODE_EXTRA_CA_CERTS` or the system store. A failure caused by a blocked or intercepted connection is reported distinctly from an invalid token and from a network outage, with the host that failed. It does not tunnel around, disguise or disable the proxy.
+Verification: exec `bun test src/assistant/telegram-proxy.test.ts`
 
 ### Audit and control
 
