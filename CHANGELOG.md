@@ -5,6 +5,14 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-14
+
+Keryx Desktop is unchanged at 0.3.4 (still bundles CLI 0.5.3 until the next Desktop cut).
+
+### Fixed
+
+- Managed-review completion gate: `keryx review loop` on Flow resume no longer arms the gate, and a review package opened by another session in the same project is not selected by manifest mtime or a fresh `active-review` pointer alone — only packages this session named (path or review id) are gated. (#1511)
+
 ## [Desktop 0.3.4] - 2026-12-14
 
 **Keryx Desktop 0.3.4** bundles Keryx CLI 0.5.3. The CLI and the Team Hub are unchanged.
