@@ -3,6 +3,8 @@
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { resolveProjectRoot } from "../lib/contained-path";
 import { parsePullRequestUrl, reviewStateId } from "../review/review-state-id";
+import { deskReviewOptions } from "../review/autonomous-profile";
+import { parseDeskReviewOptions } from "../review/desk-run-options";
 import {
   appendNote,
   listReviewStates,
@@ -199,6 +201,25 @@ function parse(verb: Verb, args: string[]) {
   }
 }
 
+/**
+ * `--settings` that carries model pools which are not the pools this Desktop session was launched with. The pools of a
+ * session are fixed at launch (`KERYX_DESK_REVIEW_OPTIONS`, read by `spawn_subagent`); a later `state open` cannot
+ * change them, so saying they apply would be false. A plain key, or a session with no launch options, is not judged.
+ */
+export function launchPoolsRefusal(settings: string | undefined, env: NodeJS.ProcessEnv): string | undefined {
+  if (settings === undefined) return undefined;
+  let requested: ReturnType<typeof parseDeskReviewOptions>;
+  try {
+    requested = parseDeskReviewOptions(JSON.parse(settings));
+  } catch {
+    return undefined;
+  }
+  if (!Object.values(requested.modelPools).some((pool) => pool.length > 0)) return undefined;
+  const launched = deskReviewOptions(env);
+  if (launched === undefined || JSON.stringify(launched.modelPools) === JSON.stringify(requested.modelPools)) return undefined;
+  return "the model pools in --settings are not the ones this session was launched with, and a running session cannot change them (spawn_subagent reads them from the launch). Nothing was opened. Start a new review session to use these pools, or run `state open` with the launch's own settings to continue.";
+}
+
 async function runVerb(verb: Verb, args: string[], seams: ReviewStateSeams): Promise<void> {
   const v = parse(verb, args);
   const str = (name: string): string | undefined => v[name] as string | undefined;
@@ -209,6 +230,8 @@ async function runVerb(verb: Verb, args: string[], seams: ReviewStateSeams): Pro
   switch (verb) {
     case "open": {
       const env = seams.env ?? process.env;
+      const poolsRefused = launchPoolsRefusal(str("settings"), env);
+      if (poolsRefused !== undefined) throw new ReviewStateError("refused", poolsRefused);
       const result = await openReviewRound(projectRoot, {
         pr: pullRequest(required(str("pr"), "--pr", verb)),
         viewer: str("viewer") ?? null,

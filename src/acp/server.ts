@@ -3790,6 +3790,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // sends the client nothing for it either.
         if (isRestoreOriginNoteLine(message)) continue;
         const injected = isInjectedUserMessage(message);
+        // Harness control messages are context for the model, not operator input.
+        // Injected delegate and terminal notes retain their replay contracts below.
+        if (message.provenance === "harness" && message.injected !== true) continue;
         if (!injected) parentTurn++;
         const note = injected ? parseDelegateNote(message.content) : undefined;
         if (note !== undefined) {
