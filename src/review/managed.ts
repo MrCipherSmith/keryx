@@ -1106,6 +1106,8 @@ export async function completeManagedReview(
   options: CompleteManagedReviewOptions = {},
 ): Promise<CompleteManagedReviewResult> {
   const packageDir = await resolveReviewPackagePath(cwd, ref);
+  const { assertPackageWriteAuthorized } = await import("./package-write-auth");
+  await assertPackageWriteAuthorized(packageDir, process.env, { cwd });
   return withCompletionLock(packageDir, () => completeManagedReviewLocked(cwd, packageDir, options));
 }
 
