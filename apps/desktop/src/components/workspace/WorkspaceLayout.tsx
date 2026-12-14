@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { overlayOpen } from "../ui";
+import { useOverlayOpen } from "../ui";
 import { ResizeHandle } from "./ResizeHandle";
 import { MIN_DETAIL_WIDTH, MIN_MAIN_WIDTH, usePanelWidth, type WorkspaceModule } from "./usePanelWidth";
 import "./workspace.css";
@@ -20,6 +20,7 @@ export function WorkspaceLayout({ module, selectionKey, main, detail, onClose, d
   const initiator = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(false);
   const lastDetailFocus = useRef<HTMLElement | null>(null);
+  const overlayAbove = useOverlayOpen();
   const [available, setAvailable] = useState(0);
   const [maximized, setMaximized] = useState(false);
   const { width, setWidth, commitWidth } = usePanelWidth(module);
@@ -63,9 +64,11 @@ export function WorkspaceLayout({ module, selectionKey, main, detail, onClose, d
     }
   }, [hideMain]);
   function keyDown(event: KeyboardEvent<HTMLElement>) {
-    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || overlayOpen()) return;
+    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || overlayAbove()) return;
     const target = event.target;
-    if (!(target instanceof Element) || !event.currentTarget.contains(target) || target.closest('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
+    if (!(target instanceof Element) || !event.currentTarget.contains(target)) return;
+    const nested = target.closest('[role="menu"], [role="dialog"], [role="alertdialog"]');
+    if (nested && event.currentTarget.contains(nested)) return;
     event.preventDefault();
     onClose();
   }

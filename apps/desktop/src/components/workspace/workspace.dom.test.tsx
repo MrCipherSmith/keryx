@@ -8,6 +8,7 @@ let act: (fn: () => void | Promise<void>) => Promise<void>;
 let React: typeof import("react");
 let WorkspaceLayout: typeof import("./WorkspaceLayout").WorkspaceLayout;
 let DetailPanel: typeof import("./DetailPanel").DetailPanel;
+let Dialog: typeof import("../ui").Dialog;
 let resize: (width: number) => void;
 
 beforeAll(async () => {
@@ -17,6 +18,7 @@ beforeAll(async () => {
   const client = await import("react-dom/client");
   ({ WorkspaceLayout } = await import("./WorkspaceLayout"));
   ({ DetailPanel } = await import("./DetailPanel"));
+  ({ Dialog } = await import("../ui"));
   globalThis.ResizeObserver = class {
     constructor(private callback: ResizeObserverCallback) {}
     observe(target: Element) { resize = width => this.callback([{ target, contentRect: { width } } as ResizeObserverEntry], this); resize(1200); }
@@ -125,5 +127,38 @@ test("narrow and maximize hide main, restore split and Escape respects composing
   await act(() => { action.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true })); });
   expect(closed).toBe(0);
   await act(() => { action.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  expect(closed).toBe(1);
+});
+
+
+test("Escape in a workspace inside a dialog yields to nested menus and higher dialogs", async () => {
+  let closed = 0;
+  let upperClosed = 0;
+  const render = (upper: boolean) => <Dialog title="Board" onClose={() => {}}>
+    <WorkspaceLayout module="flows" selectionKey="a" onClose={() => { closed++; }} main={<button>Row</button>}
+      detail={<div role="menu"><button>Menu item</button></div>} />
+    {upper && <Dialog title="Above" onClose={() => { upperClosed++; }}><button>Above action</button></Dialog>}
+  </Dialog>;
+  const escape = (element: Element, composing = false) => act(() => {
+    element.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: composing }));
+  });
+  await act(() => root.render(render(false)));
+  const menuItem = host.querySelector('[role="menu"] button');
+  const close = host.querySelector('[aria-label="Close details"]');
+  if (!menuItem || !close) throw new Error("Missing workspace controls");
+  // A menu consumes Escape after the workspace handler has had a chance to yield to it.
+  const menuEscape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  const consumeMenuEscape = (event: Event) => event.stopPropagation();
+  document.addEventListener("keydown", consumeMenuEscape, { once: true });
+  await act(() => { menuItem.dispatchEvent(menuEscape); });
+  expect(menuEscape.defaultPrevented).toBe(false);
+  await escape(close, true);
+  expect(closed).toBe(0);
+  await act(() => root.render(render(true)));
+  await escape(close);
+  expect(closed).toBe(0);
+  expect(upperClosed).toBe(1);
+  await act(() => root.render(render(false)));
+  await escape(close);
   expect(closed).toBe(1);
 });

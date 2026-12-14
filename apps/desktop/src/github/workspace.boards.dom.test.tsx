@@ -168,7 +168,7 @@ test("a board attached after the layer loaded, with nothing saved for its key, h
   await render(github.deps, { review: true });
   const buttons = [...document.body.querySelectorAll("button")];
   expect(buttons.find(button => button.getAttribute("aria-label") === "Filters")?.disabled).toBe(false);
-  expect(buttons.find(button => button.textContent === "Mine")?.disabled).toBe(false);
+  expect(buttons.find(button => button.getAttribute("aria-label") === "Mine")?.disabled).toBe(false);
   expect(text()).toContain(bobs.title);
 });
 
