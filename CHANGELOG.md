@@ -5,6 +5,14 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.8] - 2026-12-14
+
+Keryx Desktop is unchanged at 0.3.6 (bundles CLI 0.5.7).
+
+### Fixed
+
+- CLI release validation: cancel tests call their registered Ctrl+C handlers directly instead of signaling the Bun test runner. This release includes the managed-review fixes from 0.5.7, which did not reach npm. (#1521, #1516)
+
 ## [0.5.7] - 2026-12-14
 
 **Keryx Desktop 0.3.6** bundles Keryx CLI 0.5.7.
