@@ -5,6 +5,26 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-14
+
+**Keryx Desktop 0.3.6** bundles Keryx CLI 0.5.7.
+
+### Added
+
+- `keryx review consolidate` deduplicates saved reviewer findings using the same rules as ingest, preserves existing dispositions, and leaves unfinished follow-ups open. (#1516)
+
+### Fixed
+
+- Managed review reminders require a session-owned package or Desktop review round. Diagnostic commands no longer trigger reminders, and closing one package does not hide another explicitly named open package. (#1516)
+
+## [Desktop 0.3.6] - 2026-12-14
+
+**Keryx Desktop 0.3.6** bundles Keryx CLI 0.5.7.
+
+### Fixed
+
+- Restored conversations no longer display internal control reminders as messages from the operator. Managed review state is resolved in the session's own project root. (#1516)
+
 ## [0.5.6] - 2026-12-14
 
 **Keryx Desktop 0.3.5** bundles Keryx CLI 0.5.6.
