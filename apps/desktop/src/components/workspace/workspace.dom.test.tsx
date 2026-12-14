@@ -49,6 +49,15 @@ test("opens inline, focuses heading and preserves main across selection changes"
   expect(document.activeElement).toBe(row);
 });
 
+test("focus moves to the new heading when a focused keyed detail is replaced", async () => {
+  const keyed = (key: string) => <WorkspaceLayout module="flows" selectionKey={key} onClose={() => {}} main={<button>Row</button>}
+    detail={<DetailPanel key={key} title={`Detail ${key}`}><button>Action {key}</button></DetailPanel>} />;
+  await act(() => root.render(keyed("a")));
+  host.querySelector<HTMLElement>(".workspace-panel-body button")?.focus();
+  await act(() => root.render(keyed("b")));
+  expect(document.activeElement?.textContent).toBe("Detail b");
+});
+
 test("resizes with keys, persists manual preference but not automatic compression", async () => {
   await act(() => root.render(view("a")));
   const separator = host.querySelector('[role="separator"]') as HTMLElement;

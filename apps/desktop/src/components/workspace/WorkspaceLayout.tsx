@@ -19,6 +19,7 @@ export function WorkspaceLayout({ module, selectionKey, main, detail, onClose, d
   const detailRef = useRef<HTMLElement>(null);
   const initiator = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(false);
+  const lastDetailFocus = useRef<HTMLElement | null>(null);
   const [available, setAvailable] = useState(0);
   const [maximized, setMaximized] = useState(false);
   const { width, setWidth, commitWidth } = usePanelWidth(module);
@@ -52,6 +53,11 @@ export function WorkspaceLayout({ module, selectionKey, main, detail, onClose, d
     wasOpen.current = open;
   }, [open]);
   useLayoutEffect(() => {
+    if (open && lastDetailFocus.current && !lastDetailFocus.current.isConnected && document.activeElement === document.body) {
+      (detailRef.current?.querySelector<HTMLElement>("[data-workspace-heading]") ?? detailRef.current)?.focus();
+    }
+  }, [selectionKey]);
+  useLayoutEffect(() => {
     if (hideMain && mainRef.current?.contains(document.activeElement)) {
       (detailRef.current?.querySelector<HTMLElement>("[data-workspace-heading]") ?? detailRef.current)?.focus();
     }
@@ -68,7 +74,9 @@ export function WorkspaceLayout({ module, selectionKey, main, detail, onClose, d
     {open && <>
       {!hideMain && max > MIN_DETAIL_WIDTH && <ResizeHandle width={visibleWidth} preferredWidth={width} min={MIN_DETAIL_WIDTH} max={max} onChange={setWidth} onCommit={commitWidth} />}
       <section ref={detailRef} className="workspace-detail" role="region" aria-label={detailLabel} tabIndex={-1}
-        style={hideMain ? undefined : { width: visibleWidth }} onKeyDown={keyDown}>
+        style={hideMain ? undefined : { width: visibleWidth }} onKeyDown={keyDown}
+        onFocusCapture={event => { if (event.target instanceof HTMLElement) lastDetailFocus.current = event.target; }}
+        onBlurCapture={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) lastDetailFocus.current = null; }}>
         <div className="workspace-controls">
           {narrow && <button type="button" onClick={onClose}>Back</button>}
           {!narrow && <button type="button" aria-label={maximized ? "Restore details" : "Maximize details"} onClick={() => setMaximized(value => !value)}>{maximized ? "Restore" : "Maximize"}</button>}

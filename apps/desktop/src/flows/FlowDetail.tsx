@@ -327,7 +327,7 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
           tone="danger"
           hint="The flow keeps its lane and shows a Blocked badge until it is unblocked."
           onCancel={() => setForm(null)}
-          onSubmit={async (reason) => (await run({ type: "block", reason }, "Flow blocked")) && setForm(null)}
+          onSubmit={async (reason) => (await run({ type: "block", reason }, "Flow blocked")) && setForm(current => current === form ? null : current)}
         />
       ) : null}
       {form?.kind === "freeze" ? (
@@ -343,8 +343,8 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
               </Button>
               <Button variant="primary" data-autofocus
                 disabled={busy !== null}
-                onClick={() => void run({ type: "freeze" }, "Criteria frozen").then((ok) => ok && setForm(null))}
->
+                onClick={() => void run({ type: "freeze" }, "Criteria frozen").then((ok) => ok && setForm(current => current === form ? null : current))}
+              >
                 {busy === "freeze" ? <Spinner /> : null} Freeze criteria
               </Button>
             </>
@@ -368,7 +368,7 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
           flowId={c.id}
           busy={busy === "taskAdd"}
           onCancel={() => setForm(null)}
-          onSubmit={async (title, kind) => (await run({ type: "taskAdd", title, kind }, "Task added")) && setForm(null)}
+          onSubmit={async (title, kind) => (await run({ type: "taskAdd", title, kind }, "Task added")) && setForm(current => current === form ? null : current)}
         />
       ) : null}
       {form?.kind === "attempt" ? (
