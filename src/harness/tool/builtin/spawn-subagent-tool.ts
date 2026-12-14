@@ -24,7 +24,7 @@ import { tracePhase } from "../../../lib/phase-trace";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { InteractiveTool, InteractiveToolContext } from "./interactive-tools";
@@ -68,7 +68,8 @@ import {
 import { openSlate, type SlateSessionRef } from "../../../session/slate-lifecycle";
 import { composeAbortSignals } from "../../../lib/abort-compose";
 import { writeOwnerOnlyFileAtomic } from "../../../lib/config-dir";
-import { withFileLock } from "../../../lib/fs";
+import { acquireLeaseSync, isNotFound, processIsAlive, withFileLock, type LeaseHandle } from "../../../lib/fs";
+import { scopedFile } from "../../../review/report-overlay";
 import {
   buildTierMap,
   TIER_RANK_HINTS,
@@ -344,6 +345,43 @@ export async function resolveSaveResultPath(
   return { ok: true, abs };
 }
 
+const NATIVE_ASSIGNMENT_PATH = /^\.metaproject\/(?:flows\/[^/]+\/)?reviews\/[a-z0-9][a-z0-9.-]*\/raw\/[\w-]+-w[1-9]\d*\.txt$/i;
+
+async function isOpenAutomaticPackage(dir: string): Promise<boolean> {
+  const text = await scopedFile(dir, "manifest.json", 256 * 1024);
+  if (text === undefined) return false;
+  let manifest: unknown;
+  try { manifest = JSON.parse(text); }
+  catch { return false; } // An invalid manifest cannot identify an open package; an existing lease still fences it.
+  return manifest !== null && typeof manifest === "object" && "automatic" in manifest && manifest.automatic === true &&
+    "status" in manifest && (manifest.status === "draft" || manifest.status === "reviewed");
+}
+
+/** The canonical destination is shared by native callers, independent of session or routing metadata. */
+async function ownNativeAssignmentResult(root: string, file: string, automatic: boolean): Promise<LeaseHandle | undefined> {
+  const realRoot = await realpath(root);
+  if (!NATIVE_ASSIGNMENT_PATH.test(path.relative(realRoot, file).split(path.sep).join("/"))) return;
+  const dir = path.dirname(file);
+  const lockPath = path.join(dir, `.${path.basename(file)}.spawn.lease`);
+  // Plain Manual results outside an open Auto package keep their existing behavior. Still respect a lease if
+  // the package was changed or closed after its owner started.
+  if (!automatic && !await isOpenAutomaticPackage(path.dirname(dir))) {
+    const existing = await lstat(lockPath).catch((cause: unknown) => { if (!isNotFound(cause)) throw cause; });
+    if (existing === undefined) return;
+  }
+  if (confineToRoot(realRoot, file) !== file || confineToRoot(realRoot, lockPath) !== lockPath) {
+    throw new Error("Native review assignment result path changed.");
+  }
+  const host = hostname();
+  const owner = acquireLeaseSync(lockPath, { host, pid: process.pid, token: randomUUID(), heartbeatAt: new Date().toISOString() }, {
+    // Never steal from a live PID on age alone. A local crash need not wait for a lease timeout.
+    staleMs: Number.MAX_SAFE_INTEGER,
+    reclaimIf: holder => holder.host === host && !processIsAlive(holder.pid),
+  });
+  if (!owner.ok) throw new Error(`Another native dispatch owns the review assignment result: ${path.basename(file)}.`);
+  return owner.handle;
+}
+
 /** `value` when it is a finite number, else undefined: narrows without a cast. */
 const finiteNumber = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
 
@@ -355,7 +393,7 @@ async function writeRecordFile(abs: string, text: string, beforeWrite?: (body: s
     const body = text.endsWith("\n") ? text : `${text}\n`;
     if (beforeWrite) {
       // No await between the generation fence and replacement: Stop cannot
-      // interleave, and the exclusive Auto lease cannot transfer mid-write.
+      // interleave, and a live destination owner cannot be reclaimed on age.
       if (confineToRoot(path.dirname(path.dirname(abs)), abs) !== abs) return "the assignment path changed";
       beforeWrite(body);
       writeOwnerOnlyFileAtomic(abs, body);
@@ -2676,11 +2714,21 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       /** Whether this dispatch's record is already written: a later throw must not save (and count) the same dispatch twice. */
       let recordSaved = false;
       let autoAssignment: Awaited<ReturnType<NonNullable<InteractiveToolContext["beginAutoReviewAssignment"]>>>;
+      let resultOwner: LeaseHandle | undefined;
+      let resultAdmitted = false;
       /** Save this dispatch's record at `save_result_to` (saveDispatchRecord), when the parent asked for one. */
       const saveRecord = async (text: string, options: { final: boolean; partial?: boolean }): Promise<DispatchRecordSave | undefined> => {
-        if (saveTarget.abs === undefined || (toolCtx?.beginAutoReviewAssignment && !autoAssignment)) return undefined;
+        if (saveTarget.abs === undefined || !resultAdmitted) return undefined;
+        // A Manual child may have started before this destination became part of an open Auto package.
+        if (!resultOwner) {
+          try { resultOwner = await ownNativeAssignmentResult(deps.cwd, saveTarget.abs, false); }
+          catch (cause) { return { error: cause instanceof Error ? cause.message : String(cause) }; }
+        }
         const saved = await saveDispatchRecord(saveTarget.abs, { text, final: options.final, usage: measuredUsage(options),
-          ...(autoAssignment && { beforeWrite: (body: string) => autoAssignment.beforeWrite(body, options.final) }),
+          ...((resultOwner || autoAssignment) && { beforeWrite: (body: string) => {
+            if (resultOwner && !resultOwner.holds()) throw new Error("Native review assignment no longer owns the result write.");
+            autoAssignment?.beforeWrite(body, options.final);
+          } }),
           ...(desktopRoute?.assignmentKey && { assignment: { key: desktopRoute.assignmentKey, model: `${runModel.provider}/${runModel.model}` } }) });
         recordSaved = true;
         if (!("error" in saved)) autoAssignment?.committed(options.final);
@@ -3036,9 +3084,14 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           "Return a concise summary of findings and any recommended next steps for the parent agent.";
         // A parent that already read untrusted content hands the child a tainted session: its
         // mutating calls are asked as untrusted-origin calls, as the parent's own would be.
-        if (toolCtx?.beginAutoReviewAssignment && saveTarget.abs !== undefined) {
-          autoAssignment = await toolCtx.beginAutoReviewAssignment(saveTarget.abs, desktopRoute?.assignmentKey, toolCtx.signal);
+        if (saveTarget.abs !== undefined) {
+          resultOwner = await ownNativeAssignmentResult(deps.cwd, saveTarget.abs, toolCtx?.beginAutoReviewAssignment !== undefined);
+          if (toolCtx?.beginAutoReviewAssignment) {
+            autoAssignment = await toolCtx.beginAutoReviewAssignment(saveTarget.abs, desktopRoute?.assignmentKey, toolCtx.signal);
+          }
         }
+        if (resultOwner && !resultOwner.holds()) throw new Error("Native review assignment no longer owns the result destination.");
+        resultAdmitted = true;
         if (composed.signal.aborted) throw new Error("Subagent cancelled before launch.");
         const turn = runAgentTurn(io, childDeps, history, userLine, {
           signal: composed.signal,
@@ -3257,6 +3310,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           : await saveRecord(failedText, { final: false, partial: true }).catch((error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
         const failedSaveNote = recordSaveNote(failedSaved, failedText.length > 0 ? "partial result" : "empty result", String(input.save_result_to), { quietWhenSaved: failedText.length === 0 });
         return { status: "Error", output: `subagent ${label} failed: ${msg}${failedSaveNote}`, isError: true };
+      } finally {
+        resultOwner?.release();
       }
       } catch (cause) {
         emitFleetEvent({ kind: "upsert", id: workerId, label, status: "failed", detail: "setup-error", task });
