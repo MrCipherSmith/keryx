@@ -5,6 +5,22 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-14
+
+**Keryx Desktop 0.3.5** bundles Keryx CLI 0.5.6.
+
+### Added
+
+- Desktop: a nested interactive `keryx shell` started from a parent session via `shell_exec` (for example `cd .keryx-flow-025 && keryx shell`) opens in the built-in terminal and appears under +agents as a **terminal** child, not as an ordinary sidebar chat session; selecting it focuses the terminal tab. (#1517)
+
+## [Desktop 0.3.5] - 2026-12-14
+
+**Keryx Desktop 0.3.5** bundles Keryx CLI 0.5.6.
+
+### Added
+
+- Nested interactive `keryx shell` from `shell_exec` registers under +agents as a terminal child and focuses the terminal tab when selected. (#1517)
+
 ## [0.5.5] - 2026-12-14
 
 Keryx Desktop is unchanged at 0.3.4 (still bundles CLI 0.5.3 until the next Desktop cut).
