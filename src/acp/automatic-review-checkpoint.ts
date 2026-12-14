@@ -4,11 +4,14 @@ import { hostname } from "node:os";
 import path from "node:path";
 import { z } from "zod";
 
+import { DEFAULT_MAX_ROUNDS, ModelRequestBudgetStop } from "../commands/round-limit";
+
 import { MAX_CONFIG_FILE_BYTES, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { acquireLeaseSync, isNotFound, processIsAlive } from "../lib/fs";
 import { mapBounded } from "../lib/map-bounded";
 import type { ProviderPort } from "../harness/provider/types";
 import { deskOptionsKey } from "../review/desk-run-options";
+import { splitUsage } from "../review/dispatch-usage";
 import { finishedDesktopAssignment } from "../review/desktop-assignment-result";
 import { scopedFile } from "../review/report-overlay";
 import { readReviewState } from "../review/review-state";
@@ -23,11 +26,16 @@ const plan = z.object({ slices: count, waves: count, assignments: z.object({ don
 const resultPath = z.string().regex(/^raw\/[\w-]+-w[1-9]\d*\.txt$/);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const assignment = z.object({ key: z.string().min(1).max(256), ref: resultPath });
+const sliceSchema = z.object({ size: count.min(1).max(DEFAULT_MAX_ROUNDS), requests: count.max(DEFAULT_MAX_ROUNDS), advanced: z.boolean(), exhausted: z.boolean() });
+const EMPTY_SLICE_LIMIT = 2;
 const progressSchema = z.object({
   startedAt: count, stage, plan: plan.nullable(), planRevision: hash.nullable(),
   results: z.array(assignment.extend({ digest: hash })), pending: z.array(assignment),
   counters: z.object({ requests: count, inputTokens: count, outputTokens: count, tokens: count, waves: count, emptySlices: count }),
   lastDecision: z.enum(["running", "paused", "stopped", "complete"]), verdict: verdict.nullable(),
+  slice: sliceSchema.optional(), fixedDispatch: hash.optional(),
+  receipts: z.array(assignment.extend({ bodyDigest: hash })).max(256).optional(),
+  milestones: z.array(z.enum(["planned", "completion-gate"])).max(2).optional(),
 });
 
 export type AutoReviewProgress = z.infer<typeof progressSchema>;
@@ -153,7 +161,7 @@ export async function observeAutoReviewProgress(root: string, run: AutoReviewChe
   const phase = stage.safeParse(round.state);
   if (!phase.success) return;
   progress.stage = phase.data;
-  if (phase.data === "ready") progress.lastDecision = "complete";
+  if (phase.data === "ready" && progress.lastDecision !== "stopped") progress.lastDecision = "complete";
   const parsed = plan.safeParse(round.plan);
   if (parsed.success) {
     progress.plan = parsed.data;
@@ -161,49 +169,132 @@ export async function observeAutoReviewProgress(root: string, run: AutoReviewChe
   }
   progress.verdict = verdict.safeParse(round.verdict).data ?? progress.verdict;
   if (run.package && round.package && path.resolve(root, round.package) === run.package.dir) {
-    await observeAssignments(run.package.dir, progress);
+    const before = progress.results.length;
+    await observeAssignments(root, run.package.dir, progress);
+    // PR round counters and stages are display data. Only validated results in
+    // the fixed package dispatch earn continuation credit.
+    if (progress.slice && progress.results.length > before) progress.slice.advanced = true;
   }
 }
 
-async function observeAssignments(dir: string, progress: AutoReviewProgress): Promise<void> {
+/** Only called at the host-verified planning or completion boundary, never on a PR status change. */
+export function recordAutoReviewMilestone(progress: AutoReviewProgress, milestone: "planned" | "completion-gate"): boolean {
+  if (!progress.slice) return false;
+  const milestones = progress.milestones ??= [];
+  if (milestones.includes(milestone)) return false;
+  milestones.push(milestone);
+  progress.slice.advanced = true;
+  return true;
+}
+
+/** Bind the native writer's receipt to this package (not to text from the parent or a tool reply). */
+export function recordSavedReviewAssignment(run: AutoReviewCheckpoint, receipt: { file: string; key: string; text: string }): boolean {
+  if (!run.package || !run.progress.slice) return false;
+  const ref = `raw/${path.basename(receipt.file)}`;
+  const checked = assignment.safeParse({ key: receipt.key, ref });
+  if (!checked.success || receipt.file !== path.join(run.package.dir, ref)) return false;
+  const receipts = run.progress.receipts ??= [];
+  if (run.progress.results.some(result => result.key === receipt.key || result.ref === ref)) return false;
+  const prior = receipts.findIndex(r => r.ref === ref);
+  const next = { ...checked.data, bodyDigest: digest(splitUsage(receipt.text).body.trim()) };
+  if (prior >= 0) receipts[prior] = next;
+  else if (receipts.length < 256) receipts.push(next);
+  else return false;
+  return true;
+}
+
+async function observeAssignments(root: string, dir: string, progress: AutoReviewProgress): Promise<void> {
   const [planText, queue] = await Promise.all([
     scopedFile(dir, "plan.json", 256 * 1024), scopedFile(dir, "desktop-dispatch.json", 256 * 1024),
   ]);
-  if (planText) progress.planRevision = digest(planText);
+  if (planText && !progress.slice) progress.planRevision = digest(planText);
   if (!queue) return;
   let raw: unknown;
   try { raw = JSON.parse(queue); } catch { return; } // Keep prior evidence if the queue is unreadable.
   const checked = dispatch.safeParse(raw);
   if (!checked.success) return;
+  if (progress.slice) {
+    if (!planText || !checked.data.modelRouting.length) return;
+    // Fix the assignment identities and their coverage, not the queue order or status.
+    const revision = digest(planText);
+    const routes = checked.data.modelRouting.map(route => JSON.stringify([
+      route.assignmentKey, route.result, [...route.slices].sort(),
+    ])).sort();
+    const fixed = digest(JSON.stringify([revision, routes]));
+    if (progress.fixedDispatch !== undefined && progress.fixedDispatch !== fixed) return;
+    progress.fixedDispatch = fixed;
+    progress.planRevision = revision;
+  }
   const results = new Map(progress.results.map(result => [result.key, result]));
+  const usedRefs = new Set(progress.results.map(result => result.ref));
   const pending = new Map<string, z.infer<typeof assignment>>();
+  const receipts = new Map(progress.receipts?.map(receipt => [receipt.ref, receipt]));
   const observed = await mapBounded(checked.data.modelRouting, 4, async route => {
     const ref = `raw/${path.basename(route.result)}`;
-    if (!resultPath.safeParse(ref).success || path.resolve(dir, route.result) !== path.join(dir, ref)) return;
+    const file = path.join(dir, ref);
+    if (!resultPath.safeParse(ref).success || (path.resolve(dir, route.result) !== file && path.resolve(root, route.result) !== file)) return;
+    if (progress.slice && (usedRefs.has(ref) || results.has(route.assignmentKey))) return;
+    const receipt = receipts.get(ref);
+    if (progress.slice && receipt?.key !== route.assignmentKey) return { key: route.assignmentKey, ref, digest: undefined };
     const text = await scopedFile(dir, ref, 256 * 1024);
     const reviewer = path.basename(ref).replace(/-w[1-9]\d*\.txt$/, "");
     const key = route.assignmentKey;
-    const complete = text && finishedDesktopAssignment(text, reviewer, key, route.slices);
+    const complete = text && (!progress.slice || receipt?.bodyDigest === digest(splitUsage(text).body.trim())) &&
+      finishedDesktopAssignment(text, reviewer, key, route.slices);
     return { key, ref, digest: complete ? digest(text) : undefined };
   });
   for (const entry of observed) {
-    if (entry?.digest) results.set(entry.key, { ...entry, digest: entry.digest });
-    else if (entry) pending.set(entry.key, { key: entry.key, ref: entry.ref });
+    if (!entry || (progress.slice && (results.has(entry.key) || usedRefs.has(entry.ref)))) continue;
+    if (entry.digest) {
+      results.set(entry.key, { ...entry, digest: entry.digest });
+      usedRefs.add(entry.ref);
+    } else pending.set(entry.key, { key: entry.key, ref: entry.ref });
   }
   progress.results = [...results.values()];
   progress.pending = [...pending.values()];
 }
 
-/** Persist before dispatch and on reported usage; independent of transcript compaction. No limit extension here. */
-export function checkpointReviewProvider(provider: ProviderPort, run: AutoReviewCheckpoint, hooks: { save(): void; observe(): Promise<void> }): ProviderPort {
+/** Explicit Continue can open one more slice without erasing prior spend or empty slices. */
+export function openAutoReviewSlice(progress: AutoReviewProgress, size: number): void {
+  if (!progress.slice || progress.slice.exhausted) {
+    progress.slice = { size, requests: 0, advanced: false, exhausted: false };
+  }
+}
+
+/** Only a full slice changes the consecutive-empty count. */
+export function settleAutoReviewSlice(progress: AutoReviewProgress, nextSize: number): void {
+  const { slice, counters } = progress;
+  if (!slice || slice.exhausted || slice.requests < slice.size) return;
+  counters.emptySlices = slice.advanced ? 0 : counters.emptySlices + 1;
+  slice.exhausted = counters.emptySlices >= EMPTY_SLICE_LIMIT;
+  slice.requests = 0;
+  slice.size = nextSize;
+  slice.advanced = false;
+}
+
+export const AUTO_REVIEW_NO_PROGRESS = "Auto review paused: two consecutive slices without progress. Use Continue to resume.";
+
+/** Persist before dispatch and on usage; neither compaction nor provider retries reset the slice. */
+export function checkpointReviewProvider(provider: ProviderPort, run: AutoReviewCheckpoint, hooks: {
+  save(): void; observe(): Promise<void>; sliceSize?: number;
+}): ProviderPort {
   return {
     describe: () => provider.describe(),
     async *stream(request, options) {
       if (options.signal?.aborted) return;
       await hooks.observe();
       if (options.signal?.aborted) return;
+      if (hooks.sliceSize !== undefined) {
+        settleAutoReviewSlice(run.progress, hooks.sliceSize);
+        if (run.progress.slice?.exhausted) {
+          run.progress.lastDecision = "paused";
+          hooks.save();
+          throw new ModelRequestBudgetStop(AUTO_REVIEW_NO_PROGRESS);
+        }
+      }
       const { counters } = run.progress;
       counters.requests += 1;
+      if (hooks.sliceSize !== undefined && run.progress.slice) run.progress.slice.requests += 1;
       hooks.save();
       let input = 0, output = 0, total = 0;
       for await (const event of provider.stream(request, options)) {

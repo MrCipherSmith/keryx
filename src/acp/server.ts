@@ -16,6 +16,7 @@ import { callerSessionEnv } from "../lib/caller-session";
 // launches of the CLI) never see each other's state.
 
 import { randomBytes, randomUUID } from "node:crypto";
+import { resolve } from "node:path";
 import { RemoteClient } from "../remote/client";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
@@ -185,7 +186,8 @@ import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { AutomaticReviewRun } from "../commands/automatic-review";
 import { automaticReviewStart, AUTO_REVIEW_UNAVAILABLE, clientStartsAutomaticReview, managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
 import { automaticStartRound, automaticContinuationPackage, automaticContinuationPublicationProblem, verifyAutomaticContinuationTarget, verifiesAutomaticPackage, readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
-import { checkpointReviewProvider, observeAutoReviewProgress, ownAutoReviewCheckpoint, readAutoReviewCheckpoints, verifyCheckpointResults, type AutoReviewCheckpoint } from "./automatic-review-checkpoint";
+import { automaticReviewSliceSize } from "../commands/round-limit";
+import { AUTO_REVIEW_NO_PROGRESS, checkpointReviewProvider, observeAutoReviewProgress, openAutoReviewSlice, ownAutoReviewCheckpoint, readAutoReviewCheckpoints, recordAutoReviewMilestone, recordSavedReviewAssignment, settleAutoReviewSlice, verifyCheckpointResults, type AutoReviewCheckpoint } from "./automatic-review-checkpoint";
 import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
@@ -3249,6 +3251,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     turnMark.open(registry.canPersist(sessionId) ? state.handle.dir : undefined);
     let autoOwner: ReturnType<typeof ownAutoReviewCheckpoint> | undefined;
     let autoCheckpoint: AutoReviewCheckpoint | undefined;
+    const useAutoSlices = process.env.KERYX_ACP_AUTO_REVIEW_SLICES === "1";
     try {
       // The dials `session/new`/`session/load` started — bounded by each
       // server's handshake budget — must have settled before the turn, or the
@@ -3318,6 +3321,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             const pkg = await verifiesAutomaticPackage(root, start, hosted.target, id, dir, storeRoot);
             if (!pkg || turn.cancelled || !writable()) return false;
             hosted.package = pkg;
+            // The first package binding is a host-verified planning milestone.
+            if (useAutoSlices) recordAutoReviewMilestone(hosted.progress, "planned");
             saveAuto();
             return true;
           },
@@ -3437,8 +3442,30 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // `spawn_subagent` links its subagents to THIS call: the id the client was shown is minted by
         // the turn's IO, so the tool gets it through its context (`InteractiveToolContext.toolCallId`).
         deps.tools = deps.tools.map((tool) =>
-          tool.definition.name === "spawn_subagent" ? withHostToolCallId(tool, io.toolCallIdFor) : tool,
+          tool.definition.name === "spawn_subagent" ? withHostToolCallId({
+            ...tool,
+            invoke: (input, ctx) => useAutoSlices && autoCheckpoint ? tool.invoke(input, {
+              ...ctx,
+              onSavedReviewAssignment: receipt => {
+                if (autoCheckpoint && !turn.cancelled && writable() && recordSavedReviewAssignment(autoCheckpoint, receipt)) saveAuto();
+              },
+            }) : tool.invoke(input, ctx),
+          }, io.toolCallIdFor) : tool,
         );
+        if (useAutoSlices && autoCheckpoint) {
+          deps.tools = deps.tools.map(tool => tool.definition.name !== "review_complete" ? tool : {
+            ...tool,
+            invoke: async (input, ctx) => {
+              const result = await tool.invoke(input, ctx);
+              const pkg = autoCheckpoint?.package;
+              const ref = input.package;
+              if (!result.isError && !turn.cancelled && writable() && autoCheckpoint && pkg && typeof ref === "string" &&
+                  (ref === pkg.id || resolve(root, ref) === pkg.dir) &&
+                  recordAutoReviewMilestone(autoCheckpoint.progress, "completion-gate")) saveAuto();
+              return result;
+            },
+          });
+        }
         // A turn starts with a fresh subagent budget, as the shell's turn driver does.
         subagentBudgetResets.get(sessionId)?.();
         // `/plan on`: read fresh by every gated call, as the readline shell's own flag is.
@@ -3546,7 +3573,19 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // before them.
       if (freshResults !== undefined) appendTerminalResultNotes(sessionId, freshResults.fresh);
       if (typeof effectiveDeadline === "number" && Date.now() >= effectiveDeadline) expire();
-      if (autoCheckpoint) deps.provider = checkpointReviewProvider(deps.provider, autoCheckpoint, { save: saveAuto, observe: observeAuto });
+      // Host environment only: model text, project files and ACP metadata cannot opt in.
+      const sliceSize = autoCheckpoint && useAutoSlices ? automaticReviewSliceSize() : undefined;
+      if (autoCheckpoint) {
+        if (sliceSize !== undefined) {
+          // On first activation, do not credit evidence already present before the slice.
+          if (!autoCheckpoint.progress.slice) await observeAuto();
+          openAutoReviewSlice(autoCheckpoint.progress, sliceSize);
+          saveAuto();
+        }
+        deps.provider = checkpointReviewProvider(deps.provider, autoCheckpoint, {
+          save: saveAuto, observe: observeAuto, ...(sliceSize !== undefined && { sliceSize }),
+        });
+      }
       const result = await runAgentTurn(io, deps, state.history, userLine, {
         signal: turn.controller.signal,
         reviewSessionId: sessionId,
@@ -3559,6 +3598,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ...(rendered.untrusted ? { untrustedPrompt: true, operatorText: rendered.trustedText } : {}),
         automaticReview: automaticReviewRun !== undefined,
         ...(automaticReviewRun && { automaticReviewRun }),
+        ...(sliceSize !== undefined && { automaticReviewSliceSize: sliceSize }),
         allowTextReviewSystem: false,
         ...(telegram === undefined ? {} : { source: "telegram" }),
         ...(slate !== undefined ? { slateSession: slate.ref, ...(goalTurn ? { skipCloseTrigger: true } : {}) } : {}),
@@ -3570,6 +3610,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       });
       if (autoCheckpoint && writable()) {
         await observeAuto();
+        if (sliceSize !== undefined && !turn.cancelled && autoCheckpoint.progress.lastDecision !== "complete") {
+          const alreadyExhausted = autoCheckpoint.progress.slice?.exhausted;
+          settleAutoReviewSlice(autoCheckpoint.progress, sliceSize);
+          if (!alreadyExhausted && autoCheckpoint.progress.slice?.exhausted) io.onSystem?.(`\n[budget] ${AUTO_REVIEW_NO_PROGRESS}\n`);
+        }
         autoCheckpoint.progress.lastDecision = turn.operatorStopped ? "stopped" :
           autoCheckpoint.progress.lastDecision === "complete" ? "complete" : "paused";
         saveAuto();

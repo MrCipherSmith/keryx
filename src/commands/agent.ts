@@ -37,6 +37,7 @@ import { AutomaticReviewRun, describeAutomaticReviewTurn, isAutomaticReviewReque
 import {
   ENV_AGENT_MAX_ROUNDS,
   MAX_AGENT_MAX_ROUNDS,
+  ModelRequestBudgetStop,
   extendsWithoutAsking,
   resolveAgentMaxRounds,
 } from "./round-limit";
@@ -1059,6 +1060,8 @@ export interface RunAgentTurnOptions {
    * the counts afterwards or to point it at a project root.
    */
   automaticReviewRun?: AutomaticReviewRun;
+  /** Set only by a host whose provider enforces durable review slice limits. */
+  automaticReviewSliceSize?: number;
   /**
    * SLATE-2/SLATE-5 open/close wiring (Phase 2). Absent whenever the caller
    * has no session dir to anchor a slate to (sessions disabled, or a caller
@@ -1587,6 +1590,33 @@ function resolveNonNegative(env: Record<string, string | undefined>, key: string
 
 export function resolveShellHoldMs(env: Record<string, string | undefined> = process.env): number {
   return resolveNonNegative(env, ENV_SHELL_HOLD_MS, DEFAULT_SHELL_HOLD_MS);
+}
+
+/** Native subagents are already awaited by their tool; separately hold scoped shell jobs that yielded. */
+async function waitForReviewJobs(registry: JobRegistry, review: AutomaticReviewRun, signal?: AbortSignal): Promise<"ready" | "aborted" | "timeout"> {
+  const running = () => registry.list().some(job => job.status === "running" && job.phase === "background" && review.approvesShell(job.command));
+  if (signal?.aborted) return "aborted";
+  if (!running()) return "ready";
+  let unsubscribe: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let abort: (() => void) | undefined;
+  try {
+    return await new Promise(resolve => {
+      const check = () => { if (!running()) resolve("ready"); };
+      unsubscribe = registry.onCompletion(check);
+      abort = () => resolve("aborted");
+      signal?.addEventListener("abort", abort, { once: true });
+      const hold = Math.min(resolveShellHoldMs() || DEFAULT_SHELL_HOLD_MS, DEFAULT_SHELL_HOLD_MS);
+      timer = setTimeout(() => resolve("timeout"), hold);
+      timer.unref?.();
+      if (signal?.aborted) abort();
+      else check(); // Recheck after subscribing so a finished job is never missed.
+    });
+  } finally {
+    unsubscribe?.();
+    if (timer !== undefined) clearTimeout(timer);
+    if (abort !== undefined) signal?.removeEventListener("abort", abort);
+  }
 }
 
 export function resolveMaxAutoWake(env: Record<string, string | undefined> = process.env): number {
@@ -2715,7 +2745,22 @@ export async function runAgentTurn(
     reviewRun === undefined ? options : { ...options, automaticReview, automaticReviewRun: reviewRun };
   if (reviewRun !== undefined) {
     io.onAutomaticReview?.(true);
-    io.onSystem?.(`\n${describeAutomaticReviewTurn()}\n`);
+    const size = reviewRun.scoped ? options.automaticReviewSliceSize : undefined;
+    const notice = size === undefined ? describeAutomaticReviewTurn() :
+      `[automatic review] this turn: progress checked in slices of up to ${size} model requests; permissions and hard limits still apply.`;
+    io.onSystem?.(`\n${notice}\n`);
+    if (reviewRun.scoped && deps.subagentBudget === undefined) {
+      const limit = validateDirectBudget("maxRounds", deps.maxRounds, 0);
+      if (limit !== undefined) {
+        const provider = turnDeps.provider;
+        let requests = 0;
+        turnDeps.provider = { describe: () => provider.describe(), async *stream(request, streamOptions) {
+          if (requests >= limit) throw new ModelRequestBudgetStop(`Auto review stopped: host model-round limit (${limit}) reached.`);
+          requests += 1;
+          yield* provider.stream(request, streamOptions);
+        } };
+      }
+    }
   }
   try {
     const coreResult = await runAgentTurnCore(io, turnDeps, history, userLine, turnOptions, caughtToolErrors);
@@ -3411,7 +3456,10 @@ async function runAgentTurnCore(
   const currentPermissionMode = (): PermissionMode => io.permissionMode?.() ?? DEFAULT_PERMISSION_MODE;
   const automaticReview = asksForAutomaticReview(deps, options, userLine);
   const reviewRun = automaticReview ? (options.automaticReviewRun ?? new AutomaticReviewRun(deps.cwd ?? process.cwd())) : undefined;
-  const maxRounds = explicitMaxRounds ?? resolveAgentMaxRounds(process.env, currentPermissionMode(), automaticReview);
+  const segmentedReview = reviewRun?.scoped === true && options.automaticReviewSliceSize !== undefined &&
+    deps.subagentBudget === undefined && deps.unattended !== true;
+  // The scoped host meters actual requests at the provider port, including retries.
+  const maxRounds = explicitMaxRounds ?? (segmentedReview ? Infinity : resolveAgentMaxRounds(process.env, currentPermissionMode(), automaticReview));
   const maxToolCalls = validateDirectBudget("maxToolCalls", deps.maxToolCalls, 0);
   // Flow 347 T7: a subagent's advisory call target (warning threshold only).
   const subagentBudget = deps.subagentBudget;
@@ -3727,7 +3775,7 @@ async function runAgentTurnCore(
    */
   const resetOnceSignatures = new Set<string>();
   const forgetHiddenHashes = (): void => {
-    if (hashByCallId.size === 0) return;
+    if (segmentedReview || hashByCallId.size === 0) return;
     const visible = new Set<string>();
     for (const m of history) {
       if (m.role !== "tool" || m.toolCallId === undefined || isClearedToolResult(m)) continue;
@@ -3810,8 +3858,7 @@ async function runAgentTurnCore(
       );
       return "stop";
     }
-    const resolution = await offerRoundLimitReset(deps, roundState, system, currentPermissionMode());
-    if (resolution === "reset") {
+    if (reviewRun?.scoped !== true && await offerRoundLimitReset(deps, roundState, system, currentPermissionMode()) === "reset") {
       return "reset";
     }
     system(
@@ -4029,6 +4076,19 @@ async function runAgentTurnCore(
       }
       return { finishReason: "budget" };
     }
+    if (segmentedReview && reviewRun && deps.jobRegistry) {
+      const outcome = await waitForReviewJobs(deps.jobRegistry, reviewRun, signal);
+      if (outcome === "aborted") return { finishReason: "interrupted" };
+      if (outcome === "timeout") {
+        system("\n[budget] Auto review paused: timed out waiting for a review job. Reconcile it before continuing.\n");
+        return { finishReason: "budget" };
+      }
+      const completed = deps.jobRegistry.drainUndelivered();
+      if (completed.length > 0) {
+        history.push({ role: "user", content: scrub(buildTaskNotification(completed)), provenance: "tool", ts: now() });
+        io.onHistoryChange?.("tool");
+      }
+    }
     roundState.round += 1;
     let currentPlan: ExecutionPlan | undefined;
     // Read whenever this session's dir is KNOWN — deliberately not gated on
@@ -4051,8 +4111,9 @@ async function runAgentTurnCore(
     const snapshot = renderExecutionPlanSnapshot(currentPlan);
     const planSnapshot =
       snapshot !== undefined && planStale(currentPlan, roundState.round) ? `${snapshot}\n${EXECUTION_PLAN_STALE_NOTE}` : snapshot;
-    const roundSystemInstruction =
-      planSnapshot === undefined ? deps.systemInstruction : `${deps.systemInstruction}\n\n${planSnapshot}`;
+    // Keep the verified package/target available when history is compacted.
+    const boundReviewNote = segmentedReview ? reviewRun?.promptNote() : undefined;
+    const roundSystemInstruction = [deps.systemInstruction, planSnapshot, boundReviewNote].filter(Boolean).join("\n\n");
     // Flow 267: compact BEFORE building the request, not after — once the
     // estimate crosses 85% of a KNOWN window (`deps.contextWindow`), splice a
     // shrunk `history` in place so this round's own request cannot 400 on
@@ -4334,6 +4395,10 @@ async function runAgentTurnCore(
           }
           system(TURN_INTERRUPTED_LINE);
           return recovery === undefined ? {} : { finishReason: "interrupted" };
+        }
+        if (cause instanceof ModelRequestBudgetStop) {
+          system(`\n[budget] ${cause.message}\n`);
+          return { finishReason: "budget" };
         }
         transportCause = cause;
         retryable = isTransportFailure(cause);

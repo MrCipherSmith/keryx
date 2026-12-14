@@ -2668,6 +2668,9 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         const saved = await saveDispatchRecord(saveTarget.abs, { text, final: options.final, usage: measuredUsage(options),
           ...(desktopRoute?.assignmentKey && { assignment: { key: desktopRoute.assignmentKey, model: `${runModel.provider}/${runModel.model}` } }) });
         recordSaved = true;
+        if (options.final && desktopRoute?.assignmentKey && !("error" in saved) && !saved.kept && !toolCtx?.signal?.aborted) {
+          toolCtx?.onSavedReviewAssignment?.({ file: saveTarget.abs, key: desktopRoute.assignmentKey, text });
+        }
         return saved;
       };
       // AC6 (flow 352 audit): `internalAbort` is triggered by THIS function's

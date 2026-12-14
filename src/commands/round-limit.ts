@@ -72,6 +72,14 @@ export function resolveAgentMaxRounds(
   return Math.min(n, MAX_AGENT_MAX_ROUNDS);
 }
 
+/** Host-side stop before a model request, including retries and wrap-up requests. */
+export class ModelRequestBudgetStop extends Error {}
+
+/** The host override may shrink the Auto review slice, but not enlarge it. */
+export function automaticReviewSliceSize(env: Record<string, string | undefined> = process.env): number {
+  return Math.min(DEFAULT_MAX_ROUNDS, resolveAgentMaxRounds(env, "ask"));
+}
+
 /** The split for `/help`: the limit in `ask`, then the ones in `trust` and `auto`. */
 export function describeRoundLimitSplit(env: Record<string, string | undefined> = process.env): string {
   return (

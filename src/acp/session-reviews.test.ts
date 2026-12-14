@@ -2,6 +2,7 @@ import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { formatRecordLine } from "../review/dispatch-usage";
 import { DeskRunStore } from "../review/desk-run-store";
 import type { DeskRun, DeskRunKey } from "../review/desk-run-types";
 import { SESSION_ATTEMPT_FILE, sessionAttemptId } from "../review/session-attempt";
@@ -443,33 +444,81 @@ test.each([
   { name: "251 requests with verified coverage growth", requests: 251, progress: true, envRounds: undefined },
   { name: "80 requests through two empty slices", requests: 80, progress: false, envRounds: undefined },
   { name: "14 requests through two env-sized slices", requests: 14, progress: false, envRounds: "7" },
-])("R5: bound Auto makes $name without asking", async ({ requests, progress, envRounds }) => {
+  { name: "200 requests at the unchanged default-off ceiling", requests: 200, progress: false, envRounds: undefined, disabled: true },
+])("R5: bound Auto makes $name without asking", async ({ requests, progress, envRounds, disabled }) => {
   await withAutoClock(async () => {
-    const scripts = Array.from({ length: 250 }, (_, i) => toolRound(`poll-${i + 1}`, "shell_job_output", { job_id: String(i + 1) }));
+    const scripts = Array.from({ length: 250 }, (_, i) => {
+      const n = i + 1;
+      return toolRound(`step-${n}`, progress && n % 20 === 0 ? "spawn_subagent" : "shell_job_output", { job_id: String(n) });
+    });
     const model = recordingProvider([textRound("Setup only."), ...scripts, textRound(fixtureFinal)]);
+    type Context = Parameters<InteractiveTool["invoke"]>[1];
+    let complete: (index: number, ctx?: Context) => Promise<void> = async () => {};
     let poll: (n: number) => Promise<void> = async () => {};
+    const worker: InteractiveTool = {
+      definition: { ...pollTool(() => {}).definition, name: "spawn_subagent" },
+      invoke: async (input, ctx) => {
+        await complete(Number(input.job_id) / 20 - 1, ctx);
+        return { output: "Assignment saved.", isError: false };
+      },
+    };
     await withReviewSession({ clientCapabilities: autoLoopCaps, serverOptions: {
-      provider: model.provider, buildShellRoster: () => [pollTool(n => poll(n))],
+      provider: model.provider, buildShellRoster: () => [pollTool(n => poll(n)), worker],
     } }, async (h, sessionId) => {
       const scope = await launchBoundReview(h, sessionId);
       const checked: number[] = [];
-      const plan = { slices: 24, waves: 1, assignments: { done: 0, total: 24 } };
-      await updateReviewRound(h.projectDir, scope.reviewId, { round: scope.round, plan });
-      poll = async (n) => {
-        if (progress && n % 20 === 0) {
+      const pkg = path.join(h.projectDir, ".metaproject", "reviews", `fixture-pr-${key.number}`);
+      const modelRouting = Array.from({ length: 24 }, (_, i) => ({
+        result: `raw/review-logic-w${i + 1}.txt`, assignmentKey: (i + 1).toString(16).padStart(64, "0"), slices: [`slice-${i + 1}`],
+      }));
+      await mkdir(path.join(pkg, "raw"));
+      await Promise.all([
+        writeFile(path.join(pkg, "plan.json"), JSON.stringify({ dispatches: 24 })),
+        writeFile(path.join(pkg, "desktop-dispatch.json"), JSON.stringify({ modelRouting })),
+      ]);
+      complete = async (i, ctx) => {
+        const route = modelRouting[i];
+        if (!route) throw new Error("Missing fixture assignment");
+        const text = `STATUS: DONE\nREVIEW_RESULT: ${JSON.stringify({ reviewer: "review-logic", status: "DONE", summary: "Checked", findings: [], slices: route.slices })}`;
+        const file = path.join(pkg, route.result);
+        const footer = formatRecordLine(undefined, { incomplete: false, assignment: { key: route.assignmentKey, model: "fixture/model" } });
+        await writeFile(file, `${text}\n${footer}\n`);
+        ctx?.onSavedReviewAssignment?.({ file, key: route.assignmentKey, text });
+        if (ctx) checked.push((i + 1) * 20);
+      };
+      // A PR summary and even a matching file footer are not host receipts.
+      poll = async n => {
+        if (!progress && n <= modelRouting.length) {
           await updateReviewRound(h.projectDir, scope.reviewId, { round: scope.round,
-            plan: { ...plan, assignments: { ...plan.assignments, done: n / 20 } } });
-          checked.push(n);
+            plan: { slices: 24, waves: 1, assignments: { done: n, total: 24 } } });
+          await complete(n - 1);
         }
       };
       const before = model.requests.length;
-      const turn = await continueReview(h, sessionId, scope);
+      const was = process.env.KERYX_ACP_AUTO_REVIEW_SLICES;
+      if (disabled) delete process.env.KERYX_ACP_AUTO_REVIEW_SLICES;
+      else process.env.KERYX_ACP_AUTO_REVIEW_SLICES = "1";
+      const turn = await continueReview(h, sessionId, scope).finally(() => {
+        if (was === undefined) delete process.env.KERYX_ACP_AUTO_REVIEW_SLICES;
+        else process.env.KERYX_ACP_AUTO_REVIEW_SLICES = was;
+      });
       expect(turn.asks).toBe(0);
       expect(model.requests.length - before).toBe(requests);
-      if (progress) {
+      const dir = nativeSessionDir(h.projectDir, sessionId, path.join(h.projectDir, "data"));
+      const saved = readAutoReviewCheckpoints(dir, sessionId).get(scope.reviewId)?.progress;
+      expect(saved?.counters.requests).toBe(requests + 1);
+      if (disabled) {
+        expect(saved?.slice).toBeUndefined();
+        expect(turnDiagnostic(turn)).toMatch(/round limit reached/i);
+      } else if (progress) {
+        expect(saved?.counters.emptySlices).toBe(0);
+        expect(saved?.results).toHaveLength(12);
         expect(checked).toEqual([20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240]);
         expect(turn.output).toContain(fixtureFinal);
       } else {
+        expect(saved?.counters.emptySlices).toBe(2);
+        expect(saved?.results).toHaveLength(0);
+        expect(saved?.lastDecision).toBe("paused");
         expect(turnDiagnostic(turn)).toMatch(/no[-_ ]progress|without progress|без прогресс/i);
         expect(turn.output).not.toContain(fixtureFinal);
       }

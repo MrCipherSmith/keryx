@@ -52,6 +52,8 @@ export interface InteractiveToolResult {
 export interface InteractiveToolContext {
   /** Native reviewer only: the operator owns this wait, independently of tool permission or approval. */
   onReviewerWait?: (waiting: boolean) => void;
+  /** Host-only receipt of a completed native review assignment persisted by spawn_subagent. */
+  onSavedReviewAssignment?: (result: { file: string; key: string; text: string }) => void;
   /** Aborted when the operator interrupts the turn this call belongs to. */
   signal?: AbortSignal;
   /**
