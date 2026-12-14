@@ -1,6 +1,6 @@
 import { Badge, Banner } from "../components/Status";
 import { Button } from "../components/Button";
-import { useEffect, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useMemo, useState, type ReactNode, type Ref } from "react";
 import { DESK_RUN_SCOPE, hasDeskWorker, type DeskRevision, type DeskRun, type DeskRunKey } from "../../../../src/review/desk-run-types";
 import { SOURCE_LABEL } from "../reviews/model";
 import { Spinner } from "../components/ui";
@@ -16,10 +16,11 @@ import { ReviewSessions, type LoadReviewAttempt, type ActivitySubscription } fro
 import type { AnswerReviewQuestion } from "./ReviewQuestion";
 import { ReviewUsage } from "./ReviewUsage";
 import { runLimits } from "./ReviewRuleInfo";
-import { ReviewPublishDialog, type reviewPublish } from "./ReviewPublishDialog";
+import { ReviewPublishDialog, reviewPublish } from "./ReviewPublishDialog";
 import { ReviewLifecycle, reviewIsArchived, type ReviewLifecycleCommand } from "./ReviewLifecycle";
 import { ReviewOutcome } from "./ReviewOutcome";
 import { ReviewReportMarkdown } from "./ReviewReportMarkdown";
+import { createReviewPublication, useReviewPublication, type ReviewPublication } from "./reviewPublication";
 
 function Range({ value }: { value: DeskRevision }) {
   if (!value.baseSha && !value.headSha) return <>Unrecorded</>;
@@ -89,6 +90,8 @@ interface PublicationTarget {
   target: DeskRunKey;
   url: string;
   publishCommand?: typeof reviewPublish | undefined;
+  /** The session card hosts this dialog as a sibling of the run details dialog. */
+  dialog?: ReviewPublication | undefined;
   /** Starts the next round of the same Review on `revision`, the PR's current range, after `reviewed`. */
   onUpdateReview?: ((reviewed: DeskRun, revision: DeskRevision) => void) | undefined;
 }
@@ -102,7 +105,12 @@ export function RunAttempt({ run, card, onCancel, working, loadAttempt, onAccess
   showOutcome?: boolean;
   activity: ActivitySubscription; run: DeskRun; card: Pick<ReviewCard, "number" | "baseSha" | "headSha">; working: boolean; onCancel: (id: string) => void;
 }) {
-  const [publishOpen, setPublishOpen] = useState(false);
+  const scope = JSON.stringify([publication?.cwd, publication?.target.repositoryId, publication?.target.repo,
+    publication?.target.number, publication?.target.viewer, run.id, run.baseSha, run.headSha]);
+  // The Reviews surface keeps its existing retry interaction; backend authorization still requires a current digest.
+  const localPublication = useMemo(() => createReviewPublication({ requireFreshPreviewAfterRefusal: false }), [scope]);
+  const dialog = publication?.dialog ?? localPublication;
+  const publishOpen = useReviewPublication(dialog).open;
   const active = runActive(run);
   const questions = pendingManualQuestions(run);
   const question = questions[0];
@@ -115,6 +123,9 @@ export function RunAttempt({ run, card, onCancel, working, loadAttempt, onAccess
     result?.reviewed && /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[1-9]\d*\/?$/i.test(publication.url) ? publication : undefined;
   const publicationPending = draft && !historic && run.publication === "pending";
   const updateReview = draft?.onUpdateReview;
+  function openPublication() {
+    if (draft) dialog.open(request => (draft.publishCommand ?? reviewPublish)(draft.cwd, draft.target, request), run.id);
+  }
   return <article className="desk-run" aria-label={'Review attempt ' + run.id}>
     <header className="desk-run-head">
       <div className="desk-run-state">
@@ -134,7 +145,7 @@ export function RunAttempt({ run, card, onCancel, working, loadAttempt, onAccess
     </header>
     {publicationPending && <div className="review-publish-actions">
       <span>Choose whether to publish on GitHub.</span>
-      <Button size="sm" type="button" aria-haspopup="dialog" onClick={() => setPublishOpen(true)}>Review publication</Button>
+      <Button size="sm" type="button" aria-haspopup="dialog" onClick={openPublication}>Review publication</Button>
     </div>}
     <div className="review-detail-meta">
       <span>{SOURCE_LABEL[run.source]}</span>
@@ -178,17 +189,17 @@ export function RunAttempt({ run, card, onCancel, working, loadAttempt, onAccess
     {hasDeskWorker(run) || run.reviewerProgress ? <ReviewSessions onAnswer={onAnswer} working={working} answerError={answerError} run={run} activity={activity} loadAttempt={loadAttempt} onAccessLost={onAccessLost} /> : null}
     <ReviewReport run={run} loadAttempt={loadAttempt} onAccessLost={onAccessLost} />
     {draft && !publicationPending && <div className="review-publish-actions">
-      <Button size="sm" type="button" aria-haspopup="dialog" onClick={() => setPublishOpen(true)}>
+      <Button size="sm" type="button" aria-haspopup="dialog" onClick={openPublication}>
         {run.publication === "published" ? "View publication" : "Publish to GitHub"}
       </Button>
       {run.publication === "skipped" && <span className="review-detail-muted">Publication skipped</span>}
     </div>}
-    {draft && publishOpen && <ReviewPublishDialog cwd={draft.cwd} target={draft.target} id={run.id} desktopRound={run.round} command={draft.publishCommand}
-      onAccessLost={onAccessLost} onDecision={onPublicationDecision} onClose={() => setPublishOpen(false)}
+    {draft && !draft.dialog && publishOpen && <ReviewPublishDialog cwd={draft.cwd} target={draft.target} id={run.id} desktopRound={run.round} command={draft.publishCommand}
+      publication={dialog} publishedVerdict={run.publishedVerdict} onDecision={onPublicationDecision} onAccessLost={onAccessLost}
       // Another action of this review is in flight: an update round could not start until it answers.
       updateDisabled={working}
       {...(updateReview && { onUpdateReview: (currentHead: string) => {
-        setPublishOpen(false);
+        dialog.close();
         // The as-is variant exists only while the base is unchanged, so the current range keeps this attempt's base.
         updateReview(run, { baseSha: run.baseSha, headSha: currentHead });
       } })} />}

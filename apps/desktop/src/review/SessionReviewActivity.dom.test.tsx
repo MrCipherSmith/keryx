@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import type { Root } from "react-dom/client";
+import type { PublicationRequest, PublicationState } from "../../../../src/review/desk-publication-types";
 import type { DeskRun, DeskRunSnapshot } from "../../../../src/review/desk-run-types";
 import type { ReviewAttemptSummary } from "../../../../src/review/review-entity";
 import type { ReviewRunAction, reviewRun as ReviewRun } from "../platform/reviewRuns";
@@ -182,6 +183,236 @@ test("a session card's publish dialog offers Update review once the pull request
   expect(document.querySelector(".review-publish-footer")?.textContent).toContain("Publish as is for");
   expect(document.querySelector(".review-publish-footer")?.textContent).not.toContain("Update review to");
   await act(() => root.render(null));
+});
+
+const publishableRun: DeskRun = {
+  ...partial, state: "completed", phase: "Session review", reason: "", publication: "pending", round: 1,
+  result: { reviewed: link.revision, verdict: "request-changes", coverage: "complete", findings: { blocker: 0, major: 1, minor: 0, info: 0 }, report: "Report" },
+};
+const draft: PublicationState = {
+  version: 1, settings: { inline: false, general: true, keryxTemplate: true, overlay: false, verdict: "comment", verdictOverride: "comment", answers: {} },
+  body: "Private draft finding.", inlineCount: 0, questions: [], overlayAvailable: false,
+  canSubmit: true, digest: "d".repeat(64),
+};
+const publicationUrl = "https://github.com/org/project/pull/12#pullrequestreview-101";
+const receipt = { ...draft, canSubmit: false, publishedUrl: publicationUrl } satisfies PublicationState;
+
+function publicationReply() {
+  let resolve: ((value: PublicationState) => void) | undefined;
+  const promise = new Promise<PublicationState>(yes => { resolve = yes; });
+  if (!resolve) throw new Error("Publication reply was not initialized");
+  return { promise, resolve };
+}
+
+function publicationHarness(reply: (request: PublicationRequest) => PublicationState | Promise<PublicationState>) {
+  const rig = harness(true, publishableRun);
+  let memory: import("./SessionReviewActivity").ReviewCardMemory = new Map();
+  let runs = [publishableRun];
+  const requests: PublicationRequest[] = [];
+  const publishCommand: NonNullable<Parameters<typeof SessionReviewActivity>[0]["publishCommand"]> = async (_cwd, _target, request) => {
+    requests.push(request);
+    return reply(request);
+  };
+  const runCommand: typeof ReviewRun = async (_cwd, _target, action) => {
+    rig.actions.push(action);
+    return { version: 1, runs };
+  };
+  const show = async (pinned: boolean, target = link) => {
+    // Same memory above the two slots; switching keys recreates the card as App does.
+    await act(async () => root.render(createElement(SessionReviewActivity, {
+      cwd: "/dev/project", links: [target], visible: true, pinned, memory, onContinueTurn: rig.onContinueTurn,
+      runCommand, publishCommand, key: pinned ? "pinned" : "timeline",
+    })));
+  };
+  return {
+    show, requests, submissions: () => requests.filter(request => request.kind === "submit"),
+    setRuns(next: DeskRun[]) { runs = next; },
+    async restart() { await act(() => root.render(null)); memory = new Map(); },
+    async refreshRun() { await act(async () => { window.dispatchEvent(new Event("focus")); }); },
+  };
+}
+
+function buttonNamed(scope: ParentNode | undefined, label: string) {
+  return [...(scope?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(button =>
+    button.textContent?.trim() === label || button.getAttribute("aria-label") === label);
+}
+
+function publicationDialog() {
+  return [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find(dialog => dialog.querySelector("h2")?.textContent === "Publish to GitHub");
+}
+
+async function pressButton(scope: ParentNode | undefined, label: string) {
+  const button = buttonNamed(scope, label);
+  if (!button || button.disabled) throw new Error(`Expected an enabled ${label} button`);
+  await act(async () => { button.click(); });
+}
+
+async function openPublication(label = "Review publication", detailsLabel = label) {
+  await pressButton(host, label);
+  await pressButton(document.querySelector<HTMLElement>(".review-session-overlay") ?? undefined, detailsLabel);
+}
+
+test("AC3 a submit remains in flight when the card moves from pinned to timeline", async () => {
+  const reply = publicationReply();
+  const rig = publicationHarness(request => request.kind === "submit" ? reply.promise : draft);
+  await rig.show(true);
+  await openPublication();
+  await pressButton(publicationDialog(), "Submit review");
+  expect(rig.submissions()).toEqual([expect.objectContaining({ id: link.id, digest: draft.digest })]);
+
+  try {
+    await rig.show(false);
+    const dialog = publicationDialog();
+    expect(dialog?.textContent ?? "").toMatch(/Submitting review|Confirm publication/);
+    expect(buttonNamed(dialog, "Submit review")?.disabled ?? true).toBe(true);
+    expect(rig.requests.map(request => request.kind)).toEqual(["preview", "submit"]);
+  } finally {
+    await act(async () => { reply.resolve(receipt); });
+  }
+  expect(publicationDialog()?.textContent).toContain("Review published on GitHub");
+});
+
+async function expectPublicationReceipt() {
+  const dialog = publicationDialog();
+  expect(dialog?.textContent ?? "").toMatch(/Review published on GitHub/i);
+  // Do not count the "General comment preview" heading as a verdict.
+  const summary = dialog?.textContent?.replace(/general comment preview/gi, "");
+  expect(summary).toMatch(/\bcomment(?: only)?\b/i);
+  expect(summary).not.toMatch(/request changes/i);
+  expect(buttonNamed(dialog, "Submit review")?.disabled ?? true).toBe(true);
+  const href = dialog?.querySelector('a[href*="#pullrequestreview-"]')?.getAttribute("href");
+  if (href !== undefined) {
+    expect(href).toBe(publicationUrl);
+  } else {
+    const open = spyOn(window, "open").mockReturnValue(null);
+    try {
+      await pressButton(dialog, "Open published review");
+      expect(open.mock.calls.map(([url]) => url)).toEqual([publicationUrl]);
+    } finally { open.mockRestore(); }
+  }
+}
+
+test("AC3 a successful publication keeps its verdict, link and Done through unpinning and is readable again from history", async () => {
+  let posted = false;
+  const rig = publicationHarness(request => {
+    if (request.kind === "submit") {
+      posted = true;
+      rig.setRuns([{ ...publishableRun, publication: "published", publishedVerdict: "comment" }]);
+    }
+    return posted ? receipt : draft;
+  });
+  await rig.show(true);
+  await openPublication();
+  await pressButton(publicationDialog(), "Submit review");
+  expect(publicationDialog()?.textContent).toContain("Review published on GitHub");
+
+  await rig.show(false);
+  await expectPublicationReceipt();
+  expect(buttonNamed(publicationDialog(), "Done")?.disabled).toBe(false);
+  await rig.refreshRun();
+  await pressButton(publicationDialog(), "Done");
+  expect(publicationDialog()).toBeUndefined();
+
+  await rig.restart();
+  await rig.show(false);
+  await openPublication("View review result", "View publication");
+  await expectPublicationReceipt();
+  expect(rig.submissions()).toHaveLength(1);
+});
+
+test("AC11 access loss hides publication data and preserves the sign-in outcome after unpinning and refresh", async () => {
+  const reason = "GitHub authorization expired";
+  const rig = publicationHarness(request => {
+    if (request.kind === "submit") throw new Error(`access: ${reason}`);
+    return draft;
+  });
+  await rig.show(true);
+  await openPublication();
+  expect(publicationDialog()?.textContent).toContain("Private draft finding");
+  await pressButton(publicationDialog(), "Submit review");
+  await rig.show(false);
+  await rig.refreshRun();
+
+  const dialog = publicationDialog();
+  expect(dialog?.querySelector('[role="alert"]')?.textContent ?? "").toContain(reason);
+  expect(dialog?.textContent).toMatch(/sign in|reconnect/i);
+  expect(dialog?.textContent).not.toMatch(/Private draft finding|org\/project|@me|Review verdict/i);
+  expect(buttonNamed(dialog, "Open published review")).toBeUndefined();
+  expect(buttonNamed(dialog, "Submit review")?.disabled ?? true).toBe(true);
+  expect(rig.submissions()).toHaveLength(1);
+});
+
+test("AC11 a stale submission requires a fresh preview and explicit resubmission after unpinning", async () => {
+  const reason = "The review preview changed. Refresh it before submitting.";
+  const refresh = publicationReply();
+  const freshDraft = { ...draft, digest: "e".repeat(64), body: "Fresh preview" };
+  let stale = false;
+  const rig = publicationHarness(request => {
+    if (request.kind === "preview") return stale ? refresh.promise : draft;
+    if (request.kind === "submit" && request.digest === freshDraft.digest) return receipt;
+    stale = true;
+    throw new Error(`stale: ${reason}`);
+  });
+  await rig.show(true);
+  await openPublication();
+  await pressButton(publicationDialog(), "Submit review");
+  await rig.show(false);
+  await rig.refreshRun();
+
+  expect(publicationDialog()?.querySelector('[role="alert"]')?.textContent ?? "").toContain(reason);
+  expect(buttonNamed(publicationDialog(), "Submit review")?.disabled ?? true).toBe(true);
+  await pressButton(publicationDialog(), "Refresh preview");
+  expect(rig.requests.at(-1)).toMatchObject({ kind: "preview", id: link.id, refresh: true });
+  expect(publicationDialog()?.querySelector('[role="alert"]')?.textContent ?? "").toContain(reason);
+  expect(rig.submissions()).toHaveLength(1);
+  await act(async () => { refresh.resolve(freshDraft); });
+  expect(publicationDialog()?.textContent).toContain(freshDraft.body);
+  expect(rig.submissions()).toHaveLength(1);
+  await pressButton(publicationDialog(), "Submit review");
+  expect(rig.submissions().at(-1)).toMatchObject({ id: link.id, digest: freshDraft.digest });
+});
+
+test("AC11 a confirmed refusal cannot reuse the previous authorization", async () => {
+  const reason = "GitHub refused the review.";
+  const freshDraft = { ...draft, digest: "a".repeat(64) };
+  let refused = false;
+  const rig = publicationHarness(request => {
+    if (request.kind === "preview") return refused ? freshDraft : draft;
+    if (request.kind === "submit" && request.digest === freshDraft.digest) return receipt;
+    refused = true;
+    throw new Error(`permission: ${reason}`);
+  });
+  await rig.show(true);
+  await openPublication();
+  await pressButton(publicationDialog(), "Submit review");
+  expect(publicationDialog()?.querySelector('[role="alert"]')?.textContent ?? "").toContain(reason);
+  expect(buttonNamed(publicationDialog(), "Submit review")?.disabled ?? true).toBe(true);
+
+  await pressButton(publicationDialog(), "Refresh preview");
+  expect(rig.submissions()).toHaveLength(1);
+  await pressButton(publicationDialog(), "Submit review");
+  expect(rig.submissions().map(request => request.digest)).toEqual([draft.digest, freshDraft.digest]);
+});
+
+test("AC3 a late submit response for the pinned attempt cannot replace a different attempt's preview", async () => {
+  const oldSubmit = publicationReply();
+  const next = { ...link, id: "run-2", round: 2 };
+  const nextDraft = { ...draft, body: "Draft for attempt two", digest: "f".repeat(64) };
+  const rig = publicationHarness(request => request.id === next.id ? nextDraft : request.kind === "submit" ? oldSubmit.promise : draft);
+  rig.setRuns([publishableRun, { ...publishableRun, id: next.id, round: next.round }]);
+  await rig.show(true);
+  await openPublication();
+  await pressButton(publicationDialog(), "Submit review");
+  expect(rig.submissions()).toEqual([expect.objectContaining({ id: link.id })]);
+  await rig.show(false, next);
+  await openPublication();
+  expect(rig.requests.at(-1)).toMatchObject({ kind: "preview", id: next.id });
+  await act(async () => { oldSubmit.resolve(receipt); });
+
+  expect(publicationDialog()?.textContent).toContain(nextDraft.body);
+  expect(publicationDialog()?.textContent).not.toContain("Review published on GitHub");
+  expect(buttonNamed(publicationDialog(), "Submit review")?.disabled).toBe(false);
+  expect(rig.submissions()).toHaveLength(1);
 });
 
 test("AC7 Continue review sends the continue turn into the shown session and no review_run continue", async () => {

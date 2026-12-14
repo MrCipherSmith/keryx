@@ -24,7 +24,17 @@ declare module "bun:test" {
   export function beforeAll(fn: TestFn): void;
   export function afterAll(fn: TestFn): void;
   export function beforeEach(fn: TestFn): void;
-  export function expect(actual: unknown): Matchers;
+  export const expect: {
+    (actual: unknown): Matchers;
+    objectContaining(expected: object): unknown;
+  };
+  interface TestSpy<Args extends unknown[], Result> {
+    mockReturnValue(value: Result): TestSpy<Args, Result>;
+    mock: { calls: Args[] };
+    mockRestore(): void;
+  }
+  export function spyOn<T, K extends keyof T>(object: T, key: K):
+    T[K] extends (...args: infer Args) => infer Result ? TestSpy<Args, Result> : never;
   /** Pins `Date.now()` and `new Date()` to one instant; no argument restores the real clock. */
   export function setSystemTime(now?: Date | number): void;
   export const mock: { module(path: string, factory: () => Record<string, unknown>): void };

@@ -1,14 +1,15 @@
 import { Badge, Banner } from "../components/Status";
 import { Button } from "../components/Button";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
-import type { PublicationAnswer, PublicationRequest, PublicationSettings, PublicationState } from "../../../../src/review/desk-publication-types";
+import type { PublicationAnswer, PublicationRequest, PublicationSettings, PublicationState, PublicationVerdict } from "../../../../src/review/desk-publication-types";
 import type { DeskRunKey } from "../../../../src/review/desk-run-types";
 import { Dialog, Spinner } from "../components/ui";
 import { absoluteTime, errMessage } from "../lib/format";
 import { invoke, isTauri } from "../platform/backend";
 import { openExternal } from "../platform/commands";
 import { ReviewReportMarkdown } from "./ReviewReportMarkdown";
+import { createReviewPublication, useReviewPublication, type ReviewPublication } from "./reviewPublication";
 
 export function reviewPublish(cwd: string, target: DeskRunKey, request: PublicationRequest) {
   return invoke<PublicationState>("review_publish", { cwd, target, request });
@@ -20,8 +21,6 @@ const verdicts: ReadonlyArray<{ value: PublicationSettings["verdict"]; label: st
   { value: "changes", label: "Request changes" },
   { value: "comment", label: "Comment only" },
 ];
-
-const unsupportedCli = "The selected Keryx CLI does not support review publishing. Update it or select Bundled in Settings → Desktop.";
 
 const findingActions = [
   { id: "uphold", label: "Keep finding" },
@@ -38,148 +37,83 @@ function Preview({ text, label = "Review comment preview" }: { text: string; lab
 
 const shortSha = (sha: string) => sha.slice(0, 7);
 
-export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = reviewPublish, onAccessLost, onDecision, onUpdateReview, updateDisabled = false, onClose }: {
+/** Keep the external link on the exact pull request, regardless of repository-name casing. */
+function publishedReviewLink(url: string | undefined, target: DeskRunKey): string | undefined {
+  if (!url) return;
+  const match = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)\/pull\/([1-9]\d*)#pullrequestreview-([1-9]\d*)$/.exec(url);
+  if (match?.[0] === url && match[1]?.toLowerCase() === target.repo.toLowerCase() && match[2] === String(target.number) &&
+      Number.isSafeInteger(Number(match[3]))) return url;
+}
+
+interface Props {
   cwd: string;
   target: DeskRunKey;
   id: string;
   desktopRound?: number | undefined;
   command?: typeof reviewPublish | undefined;
-  onAccessLost?: ((message: string) => void) | undefined;
+  publishedVerdict?: PublicationVerdict | undefined;
+  publication?: ReviewPublication | undefined;
   onDecision?: (() => void) | undefined;
+  onAccessLost?: ((message: string) => void) | undefined;
   /** Starts an update round on the current head it is given; offered only while the head has moved. */
   onUpdateReview?: ((currentHead: string) => void) | undefined;
   /** The update round cannot start now, because another action of the same review is in flight. */
   updateDisabled?: boolean | undefined;
-  onClose: () => void;
-}) {
-  const [draft, setDraft] = useState<PublicationState>();
-  const [settings, setSettings] = useState<PublicationSettings>();
-  const [pending, setPending] = useState<PublicationRequest["kind"] | null>("preview");
-  const [previewStale, setPreviewStale] = useState(false);
-  const [questionIndex, setQuestionIndex] = useState(0);
-  const [inlineOpen, setInlineOpen] = useState(false);
-  const [error, setError] = useState("");
-  /** The general comment being edited here, not yet applied; null while the editor is closed. */
-  const [editing, setEditing] = useState<string | null>(null);
-  const currentSettings = useRef<PublicationSettings>();
-  /**
-   * The edit this dialog made: undefined until the operator edits or resets here. Until then a request names no edit, so
-   * the draft keeps one an agent saved after this dialog opened, and Refresh preview shows it.
-   */
-  const localEdit = useRef<string | null | undefined>(undefined);
-  const requestNumber = useRef(0);
-  const activeRequest = useRef<PublicationRequest["kind"] | null>(null);
-  const queuedPreview = useRef<Extract<PublicationRequest, { kind: "preview" }>>();
-  const decision = useRef(onDecision);
-  decision.current = onDecision;
+  onClose?: (() => void) | undefined;
+  keepReceiptUntilDone?: boolean | undefined;
+}
+
+export function ReviewPublishDialog(props: Props) {
+  const { cwd, target, id, command = reviewPublish, publication } = props;
+  const scope = JSON.stringify([cwd, target.repositoryId, target.repo, target.number, target.viewer, id]);
+  const owner = useMemo(createReviewPublication, [scope]);
+  useEffect(() => {
+    if (!publication) owner.open(request => command(cwd, target, request), id);
+  }, [publication, owner, command, cwd, target, id]);
+  return <PublicationDialog key={scope} {...props} publication={publication ?? owner} />;
+}
+
+function PublicationDialog({ cwd, target, id, desktopRound, publishedVerdict, publication, command = reviewPublish,
+  onDecision, onAccessLost, onUpdateReview, updateDisabled = false, onClose, keepReceiptUntilDone = false }: Props & { publication: ReviewPublication }) {
+  const { draft, settings, pending, stale: previewStale, questionIndex, inlineOpen, error, editing, accessLost,
+    checking, decisions, submittedVerdict } = useReviewPublication(publication);
+  useEffect(() => {
+    if (accessLost) onAccessLost?.(error);
+  }, [accessLost, error, onAccessLost]);
+  function close() {
+    publication.close();
+    onClose?.();
+  }
+  const lastDecision = useRef(decisions);
+  useEffect(() => {
+    if (lastDecision.current !== decisions) {
+      lastDecision.current = decisions;
+      onDecision?.();
+    }
+  }, [decisions, onDecision]);
   const verdictName = useId();
   const answerName = useId();
   const headMovedNotice = useId();
   const updateReasonId = useId();
-
-  const send = useCallback(async (initialRequest: PublicationRequest) => {
-    if (activeRequest.current) {
-      if (activeRequest.current === "preview" && initialRequest.kind === "preview") queuedPreview.current = initialRequest;
-      return;
-    }
-    const number = ++requestNumber.current;
-    let request: PublicationRequest | undefined = initialRequest;
-    try {
-      while (request) {
-        activeRequest.current = request.kind;
-        setPending(request.kind);
-        setError("");
-        try {
-          const result = await command(cwd, target, request);
-          if (number !== requestNumber.current) return;
-          if (result?.version !== 1) throw new Error(unsupportedCli);
-          if (!queuedPreview.current) {
-            currentSettings.current = result.settings;
-            setDraft(result);
-            setSettings(result.settings);
-            setPreviewStale(false);
-          }
-          if (request.kind === "skip" || request.kind === "submit") decision.current?.();
-        } catch (cause) {
-          if (number !== requestNumber.current) return;
-          const reason = errMessage(cause);
-          if (/^access:/i.test(reason)) {
-            queuedPreview.current = undefined;
-            setPreviewStale(true);
-            onAccessLost?.(reason);
-          }
-          if (!queuedPreview.current) {
-            setError(/\bunknown review command:\s*desk-publish\b/i.test(reason) ? unsupportedCli : reason);
-            if (/^(stale|unavailable):/i.test(reason)) setPreviewStale(true);
-          }
-        }
-        request = queuedPreview.current;
-        queuedPreview.current = undefined;
-      }
-    } finally {
-      if (number === requestNumber.current) {
-        activeRequest.current = null;
-        setPending(null);
-      }
-    }
-  }, [command, cwd, onAccessLost, target]);
-
-  useEffect(() => {
-    currentSettings.current = undefined;
-    localEdit.current = undefined;
-    setEditing(null);
-    setDraft(undefined);
-    setSettings(undefined);
-    setQuestionIndex(0);
-    setInlineOpen(false);
-    setPreviewStale(true);
-    void send({ kind: "preview", id, refresh: true });
-    return () => {
-      requestNumber.current++;
-      activeRequest.current = null;
-      queuedPreview.current = undefined;
-    };
-  }, [send, id]);
-
-  /** Settings for a request: the dialog's own edit when it made one, otherwise none, so the saved draft's edit stands. */
-  function outgoing(value: PublicationSettings): PublicationSettings {
-    const { bodyOverride: _saved, ...rest } = value;
-    return localEdit.current === undefined ? rest : { ...rest, bodyOverride: localEdit.current };
-  }
-
-  function applyEdit(text: string | null) {
-    const current = currentSettings.current;
-    if (!current || (activeRequest.current && activeRequest.current !== "preview")) return;
-    localEdit.current = text === null || text.trim() === "" ? null : text;
-    setEditing(null);
-    setPreviewStale(true);
-    void send({ kind: "preview", id, settings: outgoing(current) });
-  }
-
-  function update(changes: Partial<PublicationSettings>) {
-    const current = currentSettings.current;
-    if (!current || (activeRequest.current && activeRequest.current !== "preview")) return;
-    const options = { ...current, verdictOverride: current.verdictOverride ?? null, ...changes };
-    currentSettings.current = options;
-    setSettings(options);
-    setPreviewStale(true);
-    void send({ kind: "preview", id, settings: outgoing(options) });
-  }
-
-  function refreshPreview() {
-    const latest = currentSettings.current;
-    setPreviewStale(true);
-    void send({ kind: "preview", id, refresh: true, ...(latest && { settings: outgoing(latest) }) });
-  }
+  const invokeCommand = (request: PublicationRequest) => command(cwd, target, request);
+  const send = (request: PublicationRequest) => publication.send(invokeCommand, request);
+  const applyEdit = (text: string | null) => publication.applyEdit(invokeCommand, id, text);
+  const update = (changes: Partial<PublicationSettings>) => publication.update(invokeCommand, id, changes);
+  const refreshPreview = () => publication.refresh(invokeCommand, id);
 
   const busy = pending !== null;
   const writing = pending !== null && pending !== "preview";
-  const posted = Boolean(draft?.publishedUrl);
+  const publishedUrl = draft?.publishedUrl;
+  const receiptLink = publishedReviewLink(publishedUrl, target);
+  const posted = Boolean(publishedUrl);
+  const done = posted && keepReceiptUntilDone;
+  const actualVerdict = submittedVerdict ?? publishedVerdict;
+  const publishedLabel = actualVerdict && verdicts.find(option => option.value === actualVerdict)?.label;
   const questions = draft?.questions ?? [];
   const question = questions[Math.min(questionIndex, questions.length - 1)];
   const unanswered = questions.filter(item => !choicesFor(item).some(choice => choice.id === settings?.answers[item.id])).length;
   // An edit still open in the editor is not what the preview shows, so nothing is saved or sent until it is applied.
-  const canUsePreview = !!draft && !!settings && !busy && !previewStale && !posted && editing === null;
+  const canUsePreview = !!draft && !!settings && !busy && !previewStale && !checking && !posted && editing === null;
   const headMoved = draft?.headMoved;
   // Merged at the reviewed commit: the review is a Comment only, so the verdict is not a choice.
   const merged = !!draft?.merged;
@@ -191,11 +125,11 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
     : busy ? "The preview is updating." : previewStale ? "Refresh the preview to update this review." : undefined;
   const publishButton = <Button type="button" variant={updateOffered ? "default" : "primary"}
     disabled={!canUsePreview || !draft.canSubmit || unanswered > 0}
-    onClick={() => { if (canUsePreview && draft.canSubmit && !unanswered) void send({ kind: "submit", id, settings: outgoing(settings), digest: draft.digest }); }}>
+    onClick={() => { if (canUsePreview && draft.canSubmit && !unanswered) void send({ kind: "submit", id, settings: publication.outgoing(settings), digest: draft.digest }); }}>
     {headMoved ? <>Publish as is for <code>{shortSha(headMoved.reviewedHead)}</code></> : merged ? "Publish comment" : "Submit review"}</Button>;
 
-  return createPortal(<Dialog title="Publish to GitHub" width={780} focusRoot
-    onClose={writing ? null : onClose} footer={
+  return createPortal(<Dialog title="Publish to GitHub" width={780} focusRoot={!done}
+    onClose={writing || done ? null : close} footer={
       <div className="review-publish-footer">
         {/* The two head-moved alternatives stay next to each other, so a wrapping footer keeps them on one row. */}
         {updateOffered && headMoved && onUpdateReview && <>
@@ -204,23 +138,24 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
             onClick={() => { if (!updateReason) onUpdateReview(headMoved.currentHead); }}>Update review to <code>{shortSha(headMoved.currentHead)}</code></Button>
           {publishButton}
         </>}
-        <Button type="button" disabled={writing} onClick={onClose}>Close</Button>
-        {!posted && <>
+        <Button type="button" disabled={writing} onClick={close} data-autofocus={done || undefined}>{done ? "Done" : "Close"}</Button>
+        {!posted && !accessLost && !checking && <>
           {!draft?.skipped && <Button type="button" disabled={busy || !draft}
             onClick={() => void send({ kind: "skip", id })}>Skip publication</Button>}
           <Button type="button" disabled={!canUsePreview}
-            onClick={() => { if (canUsePreview) void send({ kind: "save", id, settings: outgoing(settings) }); }}>Save locally</Button>
+            onClick={() => { if (canUsePreview) void send({ kind: "save", id, settings: publication.outgoing(settings) }); }}>Save locally</Button>
           {!updateOffered && publishButton}
         </>}
       </div>
     }>
     <div className="review-publish" aria-busy={writing}>
-      <p className="review-detail-meta">{target.repo} #{target.number} · @{target.viewer}
-        {desktopRound !== undefined && ` · Desktop round ${desktopRound}`}</p>
+      {!accessLost && <p className="review-detail-meta">{target.repo} #{target.number} · @{target.viewer}
+        {desktopRound !== undefined && ` · Desktop round ${desktopRound}`}</p>}
       {draft?.skipped && <p className="review-detail-muted" role="status">Publication skipped. This review is saved locally.</p>}
       {error && <Banner tone="warn" role="alert">
         <span>{error}</span>
-        {!draft && <Button type="button" size="sm" disabled={busy} onClick={refreshPreview}>Refresh preview</Button>}
+        {accessLost && <span> Sign in or reconnect GitHub in Project Settings, then refresh.</span>}
+        {!draft && <Button type="button" size="sm" disabled={busy} onClick={refreshPreview}>{checking ? "Check publication status" : "Refresh preview"}</Button>}
       </Banner>}
       {settings && draft && !posted && <>
         {headMoved && <Banner id={headMovedNotice} tone="warn" className="review-publish-head-moved" role="status"><span>
@@ -270,7 +205,7 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
             {!question.recommendation && <small className="review-detail-muted">The report has no recommendation.</small>}
             {choicesFor(question).map(choice => <label key={choice.id}>
               <input type="radio" name={answerName} value={choice.id} checked={settings.answers[question.id] === choice.id}
-                onChange={() => update({ answers: { ...currentSettings.current?.answers, [question.id]: choice.id } })} />
+                onChange={() => update({ answers: { ...publication.getSnapshot().settings?.answers, [question.id]: choice.id } })} />
               <span className="review-publish-choice">{choice.label}
                 {choice.id === question.recommendation && <> <Badge>Recommended</Badge></>}
               </span>
@@ -278,33 +213,33 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
           </fieldset>
           <div className="review-publish-navigation">
             <Button type="button" size="sm" disabled={questionIndex === 0}
-              onClick={() => setQuestionIndex(index => index - 1)}>Previous question</Button>
+              onClick={() => publication.moveQuestion(-1)}>Previous question</Button>
             <Button type="button" size="sm" disabled={questionIndex >= questions.length - 1}
-              onClick={() => setQuestionIndex(index => index + 1)}>Next question</Button>
+              onClick={() => publication.moveQuestion(1)}>Next question</Button>
           </div>
         </section>}
       </>}
-      {draft && <section className="review-publish-preview" aria-label="Draft preview" aria-busy={pending === "preview"}>
+      {draft && !posted && <section className="review-publish-preview" aria-label="Draft preview" aria-busy={pending === "preview"}>
         <div className="review-detail-meta review-publish-preview-header">
           <strong>General comment preview</strong><span>{draft.inlineCount} inline comments</span>
           {draft.edited && <Badge title="The general comment was edited. Reset to generated brings back the text Keryx wrote.">Edited</Badge>}
           {!posted && settings?.general && editing === null && <>
-            <Button type="button" size="sm" disabled={busy} onClick={() => setEditing(draft.body)}>Edit</Button>
+            <Button type="button" size="sm" disabled={busy} onClick={() => publication.setEditing(draft.body)}>Edit</Button>
             {draft.edited && <Button type="button" size="sm" disabled={busy} onClick={() => applyEdit(null)}>Reset to generated</Button>}
           </>}
-          {!posted && editing === null && <Button type="button" size="sm" disabled={busy} onClick={refreshPreview}>Refresh preview</Button>}
+          {!posted && editing === null && <Button type="button" size="sm" disabled={busy} onClick={refreshPreview}>{checking ? "Check publication status" : "Refresh preview"}</Button>}
         </div>
         {editing !== null ? <div className="review-publish-editor">
           <textarea aria-label="Edit the general comment" value={editing} spellCheck
-            onChange={event => setEditing(event.currentTarget.value)} />
+            onChange={event => publication.setEditing(event.currentTarget.value)} />
           <small className="review-detail-muted">Markdown. This text replaces the generated general comment. It is checked again before it is published.</small>
           <div className="review-publish-navigation">
             <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => applyEdit(editing)}>Apply</Button>
-            <Button type="button" size="sm" onClick={() => setEditing(null)}>Cancel</Button>
+            <Button type="button" size="sm" onClick={() => publication.setEditing(null)}>Cancel</Button>
           </div>
         </div> : <Preview text={draft.body} />}
         {!!draft.inlineComments?.length && <details className="review-publish-inline" open={inlineOpen}
-          onToggle={event => setInlineOpen(event.currentTarget.open)}>
+          onToggle={event => publication.setInlineOpen(event.currentTarget.open)}>
           <summary>Preview inline comments</summary>
           {inlineOpen && <ol>{draft.inlineComments.map((comment, index) => {
             const location = `${comment.path}:${comment.line}`;
@@ -322,11 +257,11 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
       }</p>}
       {!busy && !error && !posted && draft?.blockedReason && <p className="review-detail-muted" role="status">{draft.blockedReason}</p>}
       {!posted && !previewStale && draft?.savedAt && <p className="review-detail-muted" role="status">Last saved locally · {absoluteTime(draft.savedAt)}</p>}
-      {draft?.publishedUrl && <p className="review-detail-meta" role="status">
-        Review published on GitHub.
-        {draft.publishedUrl.startsWith(`https://github.com/${target.repo}/pull/${target.number}#pullrequestreview-`) &&
+      {publishedUrl && <p className="review-detail-meta" role="status">
+        Review published on GitHub.{publishedLabel && <> Verdict: {publishedLabel}.</>}
+        {receiptLink &&
           <button type="button" className="link-btn"
-            onClick={() => void openExternal(draft.publishedUrl!).catch(cause => setError(errMessage(cause)))}>Open published review</button>}
+            onClick={() => void openExternal(receiptLink).catch(cause => publication.setError(errMessage(cause)))}>Open published review</button>}
       </p>}
     </div>
   </Dialog>, document.body);

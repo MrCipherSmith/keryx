@@ -1,6 +1,6 @@
 import { Badge } from "../components/Status";
 import { Button } from "../components/Button";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { canContinueDeskRun, type CoordinatorEvent, type DeskRevision, type DeskRun } from "../../../../src/review/desk-run-types";
 import { absoluteTime, errMessage } from "../lib/format";
 import { Icon } from "../components/Icon";
@@ -8,7 +8,8 @@ import { publishSessionReview, reviewRun, type ReviewRunAction } from "../platfo
 import { assertSessionReviewBudget, REVIEW_SESSION_BUSY } from "./reviewTurn";
 import { pendingManualQuestions, ReviewProgress, RUN_STATE_LABEL, runStatusLabel } from "./ReviewProgress";
 import { ReviewRunDialog } from "./ReviewRunDialog";
-import type { reviewPublish } from "./ReviewPublishDialog";
+import { ReviewPublishDialog, type reviewPublish } from "./ReviewPublishDialog";
+import { createReviewPublication, useReviewPublication, type ReviewPublication } from "./reviewPublication";
 import { ReviewQuestion } from "./ReviewQuestion";
 import { ReviewTranscript } from "./ReviewTranscript";
 import { ReviewPlanSummary, reviewPlanEvidence } from "./ReviewPlanSummary";
@@ -84,10 +85,14 @@ export function statusTone(run: DeskRun | null, awaitingAnswer: boolean): "activ
 
 /**
  * What a round's card keeps when it moves between the pinned slot and the timeline (a move mounts it anew): whether it
- * is expanded, its open dialog, the unsent Continue note and the last run it read. Keyed `sessionId:id`; the caller
- * holds one map for the window.
+ * is expanded, its open dialogs, the unsent Continue note and the last run it read. The caller owns
+ * the map above both slots; each entry is scoped to the session, target, revision and attempt.
  */
-export type ReviewCardMemory = Map<string, { expanded?: boolean; open?: boolean; guidance?: string; run?: DeskRun | null }>;
+export type ReviewCardMemory = Map<string, { expanded?: boolean; open?: boolean; guidance?: string; run?: DeskRun | null; publication?: ReviewPublication }>;
+
+function cardKey(cwd: string, { sessionId, id, key, revision }: SessionReviewLink): string {
+  return JSON.stringify([cwd, sessionId, id, key.repositoryId, key.repo, key.number, key.viewer, revision.baseSha, revision.headSha]);
+}
 
 type RememberedField<K extends "expanded" | "open" | "guidance" | "run"> = Exclude<NonNullable<ReturnType<ReviewCardMemory["get"]>>[K], undefined>;
 
@@ -156,7 +161,7 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
     aria-label={pinned ? "Review in progress" : "Review activity"}>
     {links.map(link => link.savedRound ? <SavedSessionRound key={`${link.sessionId}:${link.id}`} link={link} attempt={link.savedRound}
       current={currentReviewLink(allLinks, link)} onActiveChange={onActiveChange} onOpenInReviews={onOpenInReviews} />
-      : <FollowedReview cwd={cwd} link={link} visible={visible} key={`${link.sessionId}:${link.id}`}
+      : <FollowedReview cwd={cwd} link={link} visible={visible} key={cardKey(cwd, link)}
       current={currentReviewLink(allLinks, link)} canContinue={continuableLink(allLinks, link)} onContinueTurn={onContinueTurn} onActiveChange={onActiveChange}
       memory={memory} reviewRun={runCommand} onOpenInReviews={onOpenInReviews} onUpdateReview={onUpdateReview} publishCommand={publishCommand} />).reverse()}
   </section>;
@@ -198,7 +203,14 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
   publishCommand?: typeof reviewPublish | undefined;
   reviewRun: typeof import("../platform/reviewRuns").reviewRun;
 }) {
-  const remembered = `${link.sessionId}:${link.id}`;
+  const remembered = cardKey(cwd, link);
+  const publication = useMemo(() => {
+    const entry = memory?.get(remembered);
+    const owner = entry?.publication ?? createReviewPublication();
+    if (memory && !entry?.publication) memory.set(remembered, { ...entry, publication: owner });
+    return owner;
+  }, [memory, remembered]);
+  const publicationState = useReviewPublication(publication);
   const [run, setRun] = useRemembered(memory, remembered, "run", null);
   const [expanded, setExpanded] = useRemembered(memory, remembered, "expanded", false);
   const [open, setOpen] = useRemembered(memory, remembered, "open", false);
@@ -213,9 +225,10 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
   const writing = useRef(false);
   const generation = useRef(0);
   const publishedState = useRef<string>();
+  const refreshAfterRead = useRef(false);
   useEffect(() => () => { generation.current++; }, [cwd, link]);
   useEffect(() => { if (!visible) setOpen(false); }, [visible]);
-  const refresh = useCallback(async (automatic = false) => {
+  const refresh = useCallback(async function refresh(automatic = false): Promise<void> {
     if (inFlight.current || writing.current) return;
     const current = generation.current;
     inFlight.current = true;
@@ -225,12 +238,18 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       const found = snapshot.runs.find(item => item.id === link.id);
       setRun(found ?? null);
       if (!found) setHistory(undefined);
-      if (found?.source === "session" && publishedState.current !== found.state) {
-        publishedState.current = found.state;
-        publishSessionReview(cwd, link.key, snapshot);
+      if (found?.source === "session") {
+        const state = JSON.stringify([found.state, found.publication, found.publishedVerdict]);
+        if (publishedState.current !== state) {
+          publishedState.current = state;
+          publishSessionReview(cwd, link.key, snapshot);
+        }
       }
       setError(found ? "" : "This review attempt is no longer available.");
-      if (!found) setOpen(false);
+      if (!found) {
+        setOpen(false);
+        publication.accessLost("This review attempt is no longer available.");
+      }
     } catch (failure) {
       if (current !== generation.current) return;
       const message = errMessage(failure);
@@ -238,10 +257,21 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
         setRun(null);
         setHistory(undefined);
         setOpen(false);
+        publication.accessLost(message);
       }
       setError(message);
-    } finally { inFlight.current = false; }
-  }, [cwd, link, reviewRun]);
+    } finally {
+      inFlight.current = false;
+      if (refreshAfterRead.current) {
+        refreshAfterRead.current = false;
+        if (current === generation.current) void refresh();
+      }
+    }
+  }, [cwd, link, reviewRun, publication]);
+  function refreshPublication() {
+    if (inFlight.current) refreshAfterRead.current = true;
+    else void refresh();
+  }
   // The round in review.json outlives what the run store says of its attempt: a report registered half way settles the
   // attempt while the session goes on reviewing. Until the round itself is finished the card stays live and pinned.
   const joined = link.joinedRound;
@@ -298,6 +328,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
         setRun(null);
         setHistory(undefined);
         setOpen(false);
+        publication.accessLost(message);
       }
       setError(message);
       if (/^stale:/i.test(message)) window.setTimeout(() => void refresh(), 0);
@@ -346,6 +377,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
 
   // Only the session's latest round of the pull request can be followed by another: an earlier one already was.
   const updateReview = onUpdateReview && current ? (reviewed: DeskRun, revision: DeskRevision) => {
+    publication.close();
     setOpen(false);
     setError("");
     void onUpdateReview(link, revision, reviewed.id).catch(failure => setError(errMessage(failure)));
@@ -468,8 +500,8 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
     {questions.map(question => <ReviewQuestion key={question.id} question={question} working={working}
       legend={question.reviewer ?? "Review coordinator"}
       onAnswer={answer => void mutate({ kind: "answer", id: link.id, questionId: question.id, answer })} />)}
-    {visible && open && run && <ReviewRunDialog run={run} card={{ number: link.key.number, ...link.revision }}
-      publication={{ ...sessionReviewPublication(cwd, link.key), ...(publishCommand && { publishCommand }), ...(updateReview && { onUpdateReview: updateReview }) }}
+    {visible && open && run && !publicationState.accessLost && <ReviewRunDialog run={run} card={{ number: link.key.number, ...link.revision }}
+      publication={{ ...sessionReviewPublication(cwd, link.key), dialog: publication, publishCommand }}
       working={working} activity={{ follow: PASSIVE_FOLLOW, loaded: run.id, error }}
       error={error} onClose={() => setOpen(false)} onRefresh={() => void refresh()}
       loadAttempt={async id => {
@@ -480,6 +512,9 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       onLifecycle={lifecycle}
       onAnswer={(id, questionId, answer) => void mutate({ kind: "answer", id, questionId, answer })}
       onCancel={id => void mutate({ kind: "cancel", id })} />}
+    {visible && publicationState.open && <ReviewPublishDialog cwd={cwd} target={link.key} id={link.id} desktopRound={run?.round}
+      command={publishCommand} publication={publication} publishedVerdict={run?.publishedVerdict} onDecision={refreshPublication} keepReceiptUntilDone
+      updateDisabled={working} onUpdateReview={updateReview && run ? headSha => updateReview(run, { baseSha: run.baseSha, headSha }) : undefined} />}
   </>;
 }
 

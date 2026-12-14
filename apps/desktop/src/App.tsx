@@ -879,14 +879,14 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   // One card per review round: pinned above the composer while it runs or waits, in the timeline where it started after.
   const [activeReviews, setActiveReviews] = useState<ReadonlySet<string>>(() => new Set());
   const markReviewActive = useCallback((id: string, active: boolean) => setActiveReviews(previous => withReviewActive(previous, id, active)), []);
-  // A card that moves between the pinned slot and the timeline mounts anew; this keeps its dialog, expansion and draft.
-  const reviewCardMemory = useRef<ReviewCardMemory>(new Map());
+  // Both placements share this memory, but a different project, session or account cannot reuse it.
+  const reviewCardMemory = useMemo<ReviewCardMemory>(() => new Map(), [identity, reviewSessionId, viewer, reviewDisconnected]);
   const reviewSlots = useMemo(() => {
     if (reviewDisconnected || !sessionReviews.length) return { pinned: undefined, pinnedKeys: undefined, cards: undefined };
     const { pinned, timeline } = splitReviewCards(oneCardPerRange(sessionReviews), activeReviews);
     const placeKey = (link: SessionReviewLink) => host ? JSON.stringify([identity, link.sessionId, link.id]) : `${link.sessionId}:${link.id}`;
     const common = { cwd, allLinks: sessionReviews, visible: view === "session", onContinueTurn: continueSessionReview, onActiveChange: markReviewActive,
-      memory: reviewCardMemory.current, onOpenInReviews: (key: DeskRunKey) => openInReviews({ repo: key.repo, repositoryId: key.repositoryId, number: key.number }),
+      memory: reviewCardMemory, onOpenInReviews: (key: DeskRunKey) => openInReviews({ repo: key.repo, repositoryId: key.repositoryId, number: key.number }),
       onUpdateReview: (link: SessionReviewLink, revision: DeskRevision, id: string) => advanceSessionReview(link.key, revision, id) };
     return {
       pinned: pinned.length ? <SessionReviewActivity {...common} links={pinned} pinned /> : undefined,
@@ -895,7 +895,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       cards: [...timeline].reverse().map(link => ({ key: placeKey(link), group: reviewCardGroup(link), anchors: reviewCardAnchors(link),
         node: <SessionReviewActivity {...common} links={[link]} /> })),
     };
-  }, [reviewDisconnected, sessionReviews, activeReviews, cwd, host, identity, view, continueSessionReview, markReviewActive, openInReviews, advanceSessionReview]);
+  }, [reviewDisconnected, sessionReviews, activeReviews, reviewCardMemory, cwd, host, identity, view, continueSessionReview, markReviewActive, openInReviews, advanceSessionReview]);
   const sessionTitle = state.sessionId === null ? "No session open" :
     reviewSessionTitle(state.title?.trim(), sessionReviews.at(-1)) ||
     state.sessions.find(session => session.sessionId === state.sessionId)?.title?.trim() || "New session";
