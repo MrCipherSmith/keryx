@@ -18,6 +18,7 @@ import { statSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { createHttpBotApi, type HttpBotApiOptions } from "../remote/bot-api-http";
+import { createAssistantFetch, createLastErrorRecorder, readTelegramLastError, type TelegramLastError } from "./telegram-proxy";
 import { isBotTokenShape } from "../remote/config";
 import type { BotApi } from "../remote/types";
 import { loadAssistantConfig, parseAssistantConfig } from "./config";
@@ -100,6 +101,8 @@ export interface LoadAssistantBotDeps {
   api?: BotApi;
   hostname?: () => string;
   fetchImpl?: HttpBotApiOptions["fetchImpl"];
+  /** Environment read for proxy and certificate settings; default `process.env`. */
+  env?: Record<string, string | undefined>;
   baseUrl?: string;
 }
 
@@ -120,9 +123,12 @@ export function loadAssistantBot(dir?: string, deps: LoadAssistantBotDeps = {}):
   if (!token.ok) {
     return { ok: false, reason: token.reason === "absent" ? "not-configured" : "invalid", detail: token.detail };
   }
+  // Without an injected fetch the real one honours the machine's proxy and extra root certificate
+  // settings and records a classified failure for `status` (R19).
+  const fetchImpl = deps.fetchImpl ?? createAssistantFetch(deps.env ?? process.env, createLastErrorRecorder(dir));
   const bot = createHttpBotApi({
     token: token.value,
-    ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
+    fetchImpl,
     ...(deps.baseUrl === undefined ? {} : { baseUrl: deps.baseUrl }),
   });
   return { ok: true, bot, telegram };
@@ -135,6 +141,8 @@ export interface TelegramStatus {
   chatId?: number;
   topicName?: string;
   allowedUsers?: number;
+  /** The last classified connection failure (kind, host, one-sentence remedy); absent while the connection works. No secrets. */
+  lastError?: TelegramLastError;
 }
 
 export function telegramStatus(dir?: string, hostname: () => string = osHostname): TelegramStatus {
@@ -144,7 +152,14 @@ export function telegramStatus(dir?: string, hostname: () => string = osHostname
   if (telegram === undefined) return { state: "not-configured", detail: "telegram.chatId and telegram.allowedUserIds are not set in config.json" };
   const token = loadAssistantBotToken(dir);
   if (!token.ok) return { state: token.reason === "absent" ? "not-configured" : "invalid", detail: token.detail };
-  return { state: "configured", chatId: telegram.chatId, topicName: telegram.topicName, allowedUsers: telegram.allowedUserIds.length };
+  const lastError = readTelegramLastError(dir);
+  return {
+    state: "configured",
+    chatId: telegram.chatId,
+    topicName: telegram.topicName,
+    allowedUsers: telegram.allowedUserIds.length,
+    ...(lastError === undefined ? {} : { lastError }),
+  };
 }
 
 export type SaveResult = { ok: true } | { ok: false; reason: string };
