@@ -65,6 +65,62 @@ test("the modal overlay is mounted outside the session pane", async () => {
   expect(layer?.classList.contains("telegram-session-overlay")).toBe(true);
 });
 
+test("Close and Open Integrations dismiss the unsupported Desktop-sessions dialog", async () => {
+  let settings = 0;
+  let closed = 0;
+  function Host() {
+    const [show, setShow] = useState(true);
+    if (!show) return null;
+    return createElement(TelegramSessionDialog, {
+      supported: false,
+      attachment: null,
+      onClose: () => { closed += 1; setShow(false); },
+      onSettings: () => { settings += 1; },
+      onControl: async () => false,
+    });
+  }
+  await act(() => root.render(createElement(Host)));
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(document.querySelector(".telegram-session-overlay")?.parentElement === document.body).toBe(true);
+  expect(button("Close").type).toBe("button");
+  expect(button("Open Integrations").type).toBe("button");
+
+  await act(() => button("Open Integrations").click());
+  // Open Integrations dismisses first, then navigates — never leave a portaled overlay over Settings.
+  expect(closed).toBe(1);
+  expect(settings).toBe(1);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+  closed = 0;
+  settings = 0;
+  await act(() => root.render(createElement(Host, { key: "close-pass" })));
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  await act(() => button("Close").click());
+  expect(closed).toBe(1);
+  expect(settings).toBe(0);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+test("a parent that only navigates on Open Integrations still loses the portaled dialog", async () => {
+  let open = true;
+  let settings = 0;
+  function Session() {
+    return open ? createElement(TelegramSessionDialog, {
+      supported: false,
+      attachment: null,
+      // Parent forgets to clear — the dialog must dismiss itself before navigating.
+      onClose: () => { open = false; },
+      onSettings: () => { settings += 1; },
+      onControl: async () => false,
+    }) : null;
+  }
+  await act(() => root.render(createElement(Session)));
+  await act(() => button("Open Integrations").click());
+  expect(settings).toBe(1);
+  await act(() => root.render(createElement(Session)));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
 test("sharing keeps keyboard focus inside the dialog when the topic form disappears", async () => {
   const operations: string[] = [];
   const trigger = await open({ state: "detached" }, operations);

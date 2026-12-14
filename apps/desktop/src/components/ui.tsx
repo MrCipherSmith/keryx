@@ -1,7 +1,14 @@
 // Shared primitives: overlays with focus management, empty states, spinners.
 
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type DependencyList, type EffectCallback, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
+
+// Same pattern as Tabs: choose on every call, not at module load. The kit gallery SSRs Dialogs where a layout
+// effect only prints a warning; a test process may load this module with a document and later render without one.
+function useIsomorphicLayoutEffect(effect: EffectCallback, deps: DependencyList): void {
+  const useChosenEffect = typeof document === "undefined" ? useEffect : useLayoutEffect;
+  useChosenEffect(effect, deps);
+}
 
 // Every alternative leaves out tabindex="-1": a control the Tab key skips (one tab of a roving-tabindex row, a Retry
 // button kept out of the order) is not where the trap starts or ends, nor where focus lands on open.
@@ -68,12 +75,15 @@ function onEscapeKey(e: KeyboardEvent) {
 /**
  * Register a layer; `null` holds the layer (it blocks lower ones) without closing. Returns the layer's stack entry, made
  * once per mount, so a `Dialog` can hand it to its content (`useOverlayOpen`).
+ *
+ * Registration is a layout effect so `overlayOpen()` is true before paint: native Browser webviews that hide under an
+ * overlay must not cover the dialog's buttons for a frame (or for the whole time a late effect + async layout leave them up).
  */
 export function useEscape(handler: (() => void) | null): OverlayLayer {
   const ref = useRef(handler);
   ref.current = handler;
   const [entry] = useState<OverlayLayer>(() => ({ get current() { return ref.current; } }));
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!escapeStack.length) window.addEventListener("keydown", onEscapeKey);
     escapeStack.push(entry);
     overlayListeners.forEach((l) => l());
