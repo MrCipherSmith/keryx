@@ -582,10 +582,18 @@ test("previews a GitHub draft, collects finding answers and only publishes the c
   expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("permission to submit reviews");
   expect(field("Approve with suggestions").checked).toBe(true);
   expect(field("Dismiss finding").checked).toBe(true);
+  expect(btn("Submit review").disabled).toBe(true);
+  await click("Refresh preview");
+  expect(actions.at(-1)).toMatchObject({ kind: "preview", refresh: true, settings: { answers } });
+  const refreshedDigest = actions.length.toString(16).padStart(64, "0");
+  expect(refreshedDigest).not.toBe(digest);
   await click("Submit review");
-  expect(actions.at(-1)).toMatchObject({ kind: "submit", digest, settings: { answers } });
+  expect(actions.at(-1)).toMatchObject({ kind: "submit", digest: refreshedDigest, settings: { answers } });
   expect(dialog.textContent).toContain("Review published on GitHub.");
-  await click("Close");
+  expect(document.activeElement).toBe(btn("Done"));
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(dialog.isConnected).toBe(true);
+  await click("Done");
 });
 
 test("updates automatic verdicts and only enables submission after the latest coalesced preview", async () => {

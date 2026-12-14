@@ -51,6 +51,10 @@ export interface PublicationState {
   digest: string;
   savedAt?: string;
   publishedUrl?: string;
+  /** From a confirmed receipt, never the draft recommendation. */
+  publishedVerdict?: PublicationVerdict;
+  /** Durable publication evidence exists, but does not establish the outcome. */
+  publicationUncertain?: true;
   skipped?: true;
   /** Present when the pull request moved past the reviewed commit on the same base: this draft is
    * the as-is variant, a Comment for the reviewed commit only. */

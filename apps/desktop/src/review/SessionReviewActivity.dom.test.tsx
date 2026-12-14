@@ -309,6 +309,9 @@ test("AC3 a successful publication keeps its verdict, link and Done through unpi
   await rig.show(false);
   await expectPublicationReceipt();
   expect(buttonNamed(publicationDialog(), "Done")?.disabled).toBe(false);
+  expect(document.activeElement).toBe(buttonNamed(publicationDialog(), "Done"));
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(publicationDialog()).not.toBeUndefined();
   await rig.refreshRun();
   await pressButton(publicationDialog(), "Done");
   expect(publicationDialog()).toBeUndefined();
@@ -385,6 +388,7 @@ test("AC11 a confirmed refusal cannot reuse the previous authorization", async (
   await rig.show(true);
   await openPublication();
   await pressButton(publicationDialog(), "Submit review");
+  await rig.show(false);
   expect(publicationDialog()?.querySelector('[role="alert"]')?.textContent ?? "").toContain(reason);
   expect(buttonNamed(publicationDialog(), "Submit review")?.disabled ?? true).toBe(true);
 
@@ -392,6 +396,43 @@ test("AC11 a confirmed refusal cannot reuse the previous authorization", async (
   expect(rig.submissions()).toHaveLength(1);
   await pressButton(publicationDialog(), "Submit review");
   expect(rig.submissions().map(request => request.digest)).toEqual([draft.digest, freshDraft.digest]);
+});
+
+test("AC9 an unknown submit stays read-only across card movement and restart until a receipt is verified", async () => {
+  const reason = "A previous submission has an unknown result. Check the pull request before sending another review.";
+  let submitted = false;
+  let verified = false;
+  let interrupted = true;
+  const rig = publicationHarness(request => {
+    if (request.kind === "submit") {
+      submitted = true;
+      throw new Error("Timed out while submitting the review");
+    }
+    if (!submitted) return { ...draft, headMoved: { reviewedHead: link.revision.headSha, currentHead: "c".repeat(40) } };
+    if (verified) return { ...receipt, publishedVerdict: "comment" };
+    if (interrupted) return draft; // An ordinary preview is not proof of the outcome.
+    return { ...draft, blockedReason: reason, canSubmit: false };
+  });
+  await rig.show(true);
+  await openPublication();
+  await pressButton(publicationDialog(), "Publish as is for aaaaaaa");
+  await rig.show(false);
+  await rig.refreshRun();
+  await pressButton(publicationDialog(), "Check publication status");
+  expect(publicationDialog()?.querySelector('[role="alert"]')?.textContent).toContain("Timed out");
+  expect(Array.from(publicationDialog()?.querySelectorAll("button") ?? [], button => button.textContent)).toEqual(["Check publication status", "Close"]);
+  expect(rig.requests.at(-1)).toEqual({ kind: "preview", id: link.id, refresh: true });
+
+  interrupted = false;
+  await rig.restart();
+  await rig.show(false);
+  await openPublication();
+  expect(publicationDialog()?.querySelector('[role="alert"]')?.textContent).toContain(reason);
+  expect(buttonNamed(publicationDialog(), "Submit review")).toBeUndefined();
+  verified = true;
+  await pressButton(publicationDialog(), "Check publication status");
+  await expectPublicationReceipt();
+  expect(rig.requests.map(request => request.kind)).toEqual(["preview", "submit", "preview", "preview", "preview"]);
 });
 
 test("AC3 a late submit response for the pinned attempt cannot replace a different attempt's preview", async () => {

@@ -1176,7 +1176,7 @@ test("flow 521 round 3 / AC10: an imported URL-only receipt blocks submit until 
     expect(JSON.parse(readFileSync(receipt, "utf8"))).toEqual({ url });
 
     json(path.join(root, "remote-review.json"), { ...remote, commit_id: revision.headSha });
-    expect(await preview()).toMatchObject({ canSubmit: false, publishedUrl: url, blockedReason: "This review has already been published." });
+    expect(await preview()).toMatchObject({ canSubmit: false, publishedUrl: url, publishedVerdict: "comment", blockedReason: "This review has already been published." });
     expect(JSON.parse(readFileSync(receipt, "utf8"))).toEqual({ url, event: "COMMENT", at: T5_AT });
     expect(store.history(key, attemptId).runs[0]).toMatchObject({ publication: "published", publishedVerdict: "comment" });
     await expect(submit()).rejects.toThrow("This review has already been published.");
@@ -1416,6 +1416,7 @@ test.each([
   }
   expect(pending.canSubmit).toBe(false);
   expect(pending).not.toHaveProperty("publishedUrl");
+  expect(pending).toHaveProperty("publicationUncertain", true);
   expect(pending.blockedReason).toMatch(/unknown|uncertain|could not be confirmed/i);
   expect((await fixture.review())?.publications).toEqual([]);
 });

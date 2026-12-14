@@ -1,6 +1,6 @@
 import { Badge, Banner } from "../components/Status";
 import { Button } from "../components/Button";
-import { useEffect, useMemo, useState, type ReactNode, type Ref } from "react";
+import { useContext, useEffect, useMemo, useState, type ReactNode, type Ref } from "react";
 import { DESK_RUN_SCOPE, hasDeskWorker, type DeskRevision, type DeskRun, type DeskRunKey } from "../../../../src/review/desk-run-types";
 import { SOURCE_LABEL } from "../reviews/model";
 import { Spinner } from "../components/ui";
@@ -16,7 +16,7 @@ import { ReviewSessions, type LoadReviewAttempt, type ActivitySubscription } fro
 import type { AnswerReviewQuestion } from "./ReviewQuestion";
 import { ReviewUsage } from "./ReviewUsage";
 import { runLimits } from "./ReviewRuleInfo";
-import { ReviewPublishDialog, reviewPublish } from "./ReviewPublishDialog";
+import { ReviewPublicationHost, ReviewPublishDialog, reviewPublish } from "./ReviewPublishDialog";
 import { ReviewLifecycle, reviewIsArchived, type ReviewLifecycleCommand } from "./ReviewLifecycle";
 import { ReviewOutcome } from "./ReviewOutcome";
 import { ReviewReportMarkdown } from "./ReviewReportMarkdown";
@@ -107,10 +107,10 @@ export function RunAttempt({ run, card, onCancel, working, loadAttempt, onAccess
 }) {
   const scope = JSON.stringify([publication?.cwd, publication?.target.repositoryId, publication?.target.repo,
     publication?.target.number, publication?.target.viewer, run.id, run.baseSha, run.headSha]);
-  // The Reviews surface keeps its existing retry interaction; backend authorization still requires a current digest.
-  const localPublication = useMemo(() => createReviewPublication({ requireFreshPreviewAfterRefusal: false }), [scope]);
+  const localPublication = useMemo(createReviewPublication, [scope]);
   const dialog = publication?.dialog ?? localPublication;
   const publishOpen = useReviewPublication(dialog).open;
+  const hostPublication = useContext(ReviewPublicationHost);
   const active = runActive(run);
   const questions = pendingManualQuestions(run);
   const question = questions[0];
@@ -123,8 +123,18 @@ export function RunAttempt({ run, card, onCancel, working, loadAttempt, onAccess
     result?.reviewed && /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[1-9]\d*\/?$/i.test(publication.url) ? publication : undefined;
   const publicationPending = draft && !historic && run.publication === "pending";
   const updateReview = draft?.onUpdateReview;
+  const publicationProps = draft && !draft.dialog ? { cwd: draft.cwd, target: draft.target, id: run.id, desktopRound: run.round,
+    command: draft.publishCommand, publication: dialog, keepReceiptUntilDone: true, publishedVerdict: run.publishedVerdict,
+    onDecision: onPublicationDecision, onAccessLost, updateDisabled: working,
+    ...(updateReview && { onUpdateReview: (currentHead: string) => {
+      dialog.close();
+      // The as-is variant exists only while the base is unchanged.
+      updateReview(run, { baseSha: run.baseSha, headSha: currentHead });
+    } }) } : undefined;
   function openPublication() {
-    if (draft) dialog.open(request => (draft.publishCommand ?? reviewPublish)(draft.cwd, draft.target, request), run.id);
+    if (!draft) return;
+    dialog.open(request => (draft.publishCommand ?? reviewPublish)(draft.cwd, draft.target, request), run.id);
+    if (publicationProps) hostPublication?.(publicationProps);
   }
   return <article className="desk-run" aria-label={'Review attempt ' + run.id}>
     <header className="desk-run-head">
@@ -194,15 +204,7 @@ export function RunAttempt({ run, card, onCancel, working, loadAttempt, onAccess
       </Button>
       {run.publication === "skipped" && <span className="review-detail-muted">Publication skipped</span>}
     </div>}
-    {draft && !draft.dialog && publishOpen && <ReviewPublishDialog cwd={draft.cwd} target={draft.target} id={run.id} desktopRound={run.round} command={draft.publishCommand}
-      publication={dialog} publishedVerdict={run.publishedVerdict} onDecision={onPublicationDecision} onAccessLost={onAccessLost}
-      // Another action of this review is in flight: an update round could not start until it answers.
-      updateDisabled={working}
-      {...(updateReview && { onUpdateReview: (currentHead: string) => {
-        dialog.close();
-        // The as-is variant exists only while the base is unchanged, so the current range keeps this attempt's base.
-        updateReview(run, { baseSha: run.baseSha, headSha: currentHead });
-      } })} />}
+    {!hostPublication && publicationProps && publishOpen && <ReviewPublishDialog {...publicationProps} />}
   </article>;
 }
 

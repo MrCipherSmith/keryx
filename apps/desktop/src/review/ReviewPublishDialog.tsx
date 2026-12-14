@@ -1,6 +1,6 @@
 import { Badge, Banner } from "../components/Status";
 import { Button } from "../components/Button";
-import { useEffect, useId, useMemo, useRef } from "react";
+import { createContext, useEffect, useId, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { PublicationAnswer, PublicationRequest, PublicationSettings, PublicationState, PublicationVerdict } from "../../../../src/review/desk-publication-types";
 import type { DeskRunKey } from "../../../../src/review/desk-run-types";
@@ -45,7 +45,7 @@ function publishedReviewLink(url: string | undefined, target: DeskRunKey): strin
       Number.isSafeInteger(Number(match[3]))) return url;
 }
 
-interface Props {
+export interface ReviewPublishDialogProps {
   cwd: string;
   target: DeskRunKey;
   id: string;
@@ -63,7 +63,10 @@ interface Props {
   keepReceiptUntilDone?: boolean | undefined;
 }
 
-export function ReviewPublishDialog(props: Props) {
+/** Reviews renders the dialog above its replaceable latest attempt and private panel. */
+export const ReviewPublicationHost = createContext<((props: ReviewPublishDialogProps & { publication: ReviewPublication }) => void) | null>(null);
+
+export function ReviewPublishDialog(props: ReviewPublishDialogProps) {
   const { cwd, target, id, command = reviewPublish, publication } = props;
   const scope = JSON.stringify([cwd, target.repositoryId, target.repo, target.number, target.viewer, id]);
   const owner = useMemo(createReviewPublication, [scope]);
@@ -74,7 +77,7 @@ export function ReviewPublishDialog(props: Props) {
 }
 
 function PublicationDialog({ cwd, target, id, desktopRound, publishedVerdict, publication, command = reviewPublish,
-  onDecision, onAccessLost, onUpdateReview, updateDisabled = false, onClose, keepReceiptUntilDone = false }: Props & { publication: ReviewPublication }) {
+  onDecision, onAccessLost, onUpdateReview, updateDisabled = false, onClose, keepReceiptUntilDone = false }: ReviewPublishDialogProps & { publication: ReviewPublication }) {
   const { draft, settings, pending, stale: previewStale, questionIndex, inlineOpen, error, editing, accessLost,
     checking, decisions, submittedVerdict } = useReviewPublication(publication);
   useEffect(() => {
@@ -119,7 +122,7 @@ function PublicationDialog({ cwd, target, id, desktopRound, publishedVerdict, pu
   const merged = !!draft?.merged;
   const verdictFixed = !!headMoved || merged;
   // The update round is the primary action while it is offered; publishing as is becomes the alternative.
-  const updateOffered = !!headMoved && !!onUpdateReview && !posted;
+  const updateOffered = !!headMoved && !!onUpdateReview && !posted && !checking;
   // The current head comes from the latest preview: a preview in flight or out of date may name an intermediate head.
   const updateReason = updateDisabled ? "Another action of this review is still running. Update review is available when it finishes."
     : busy ? "The preview is updating." : previewStale ? "Refresh the preview to update this review." : undefined;
@@ -155,9 +158,9 @@ function PublicationDialog({ cwd, target, id, desktopRound, publishedVerdict, pu
       {error && <Banner tone="warn" role="alert">
         <span>{error}</span>
         {accessLost && <span> Sign in or reconnect GitHub in Project Settings, then refresh.</span>}
-        {!draft && <Button type="button" size="sm" disabled={busy} onClick={refreshPreview}>{checking ? "Check publication status" : "Refresh preview"}</Button>}
+        {(!draft || checking) && <Button type="button" size="sm" disabled={busy} onClick={refreshPreview}>{checking ? "Check publication status" : "Refresh preview"}</Button>}
       </Banner>}
-      {settings && draft && !posted && <>
+      {settings && draft && !posted && !checking && <>
         {headMoved && <Banner id={headMovedNotice} tone="warn" className="review-publish-head-moved" role="status"><span>
           Reviewed commit <code title={headMoved.reviewedHead}>{shortSha(headMoved.reviewedHead)}</code>. The pull request has moved
           to <code title={headMoved.currentHead}>{shortSha(headMoved.currentHead)}</code> since. Publishing as is posts a Comment
@@ -219,7 +222,7 @@ function PublicationDialog({ cwd, target, id, desktopRound, publishedVerdict, pu
           </div>
         </section>}
       </>}
-      {draft && !posted && <section className="review-publish-preview" aria-label="Draft preview" aria-busy={pending === "preview"}>
+      {draft && !posted && !checking && <section className="review-publish-preview" aria-label="Draft preview" aria-busy={pending === "preview"}>
         <div className="review-detail-meta review-publish-preview-header">
           <strong>General comment preview</strong><span>{draft.inlineCount} inline comments</span>
           {draft.edited && <Badge title="The general comment was edited. Reset to generated brings back the text Keryx wrote.">Edited</Badge>}
@@ -227,7 +230,7 @@ function PublicationDialog({ cwd, target, id, desktopRound, publishedVerdict, pu
             <Button type="button" size="sm" disabled={busy} onClick={() => publication.setEditing(draft.body)}>Edit</Button>
             {draft.edited && <Button type="button" size="sm" disabled={busy} onClick={() => applyEdit(null)}>Reset to generated</Button>}
           </>}
-          {!posted && editing === null && <Button type="button" size="sm" disabled={busy} onClick={refreshPreview}>{checking ? "Check publication status" : "Refresh preview"}</Button>}
+          {!posted && editing === null && <Button type="button" size="sm" disabled={busy} onClick={refreshPreview}>Refresh preview</Button>}
         </div>
         {editing !== null ? <div className="review-publish-editor">
           <textarea aria-label="Edit the general comment" value={editing} spellCheck
@@ -250,8 +253,8 @@ function PublicationDialog({ cwd, target, id, desktopRound, publishedVerdict, pu
           })}</ol>}
         </details>}
       </section>}
-      {pending !== null && <p className="review-detail-meta"><Spinner />{
-        pending === "preview" ? "Updating preview…" : pending === "save" ? "Saving draft locally…"
+      {pending !== null && <p className="review-detail-meta" role="status"><Spinner />{
+        pending === "preview" ? checking ? "Checking publication status…" : "Updating preview…" : pending === "save" ? "Saving draft locally…"
           : pending === "skip" ? "Saving your decision…"
           : import.meta.env?.DEV && !isTauri() ? "Confirm publication in the dev server terminal." : "Submitting review…"
       }</p>}

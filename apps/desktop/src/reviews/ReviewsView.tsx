@@ -12,7 +12,8 @@ import { reviewRules } from "../platform/reviewRules";
 import { subscribeSessionReview, type reviewRun } from "../platform/reviewRuns";
 import { ProjectReviewRules } from "../review/ProjectReviewRules";
 import type { ReviewLaunchModel } from "../review/ReviewLaunchDialog";
-import type { reviewPublish } from "../review/ReviewPublishDialog";
+import { ReviewPublicationHost, ReviewPublishDialog, type ReviewPublishDialogProps, type reviewPublish } from "../review/ReviewPublishDialog";
+import type { ReviewPublication } from "../review/reviewPublication";
 import type { ReviewCard } from "../review/types";
 import type { ReviewIntent } from "../review/ReviewWorkspace";
 import type { RunObserver } from "../review/useReviewRuns";
@@ -154,6 +155,13 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
   const [notice, setNotice] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const restoreFocus = useRef(false);
+  type HostedPublication = ReviewPublishDialogProps & { publication: ReviewPublication };
+  const hosted = useRef<HostedPublication | null>(null);
+  const [publication, setPublication] = useState<HostedPublication | null>(null);
+  const hostPublication = useCallback((next: HostedPublication | null) => {
+    hosted.current = next;
+    setPublication(next);
+  }, []);
 
   const resetView = useCallback(() => {
     setFilters(EMPTY_REVIEW_FILTERS);
@@ -164,6 +172,8 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
   }, []);
 
   const accessLost = useCallback((message: string) => {
+    const owner = hosted.current?.publication;
+    if (owner && !owner.getSnapshot().accessLost) owner.accessLost(message);
     sequence.current++;
     identity.current = "";
     resetView();
@@ -206,9 +216,9 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
   }, [read.snapshot, onVerifiedList]);
 
   useEffect(() => {
-    if (restoreFocus.current && !overlayOpen()) search.current?.focus();
+    if (restoreFocus.current && !overlayOpen() && document.activeElement === document.body) search.current?.focus();
     restoreFocus.current = false;
-  }, [read]);
+  }, [read, publication]);
 
   // Read again whenever the tab is shown again.
   const wasActive = useRef(active);
@@ -318,6 +328,14 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
   const target = useMemo(() => snapshot ? { repo: snapshot.repo, repositoryId: snapshot.repositoryId, viewer: snapshot.viewer } : null,
     [snapshot?.repo, snapshot?.repositoryId, snapshot?.viewer]);
   const review = selected && snapshot?.reviews.find(item => item.id === selected.id);
+  const publicationInScope = publication && publication.cwd === cwd &&
+    (!expectedViewer || expectedViewer.toLowerCase() === publication.target.viewer.toLowerCase()) &&
+    (!repo || repo.toLowerCase() === publication.target.repo.toLowerCase()) &&
+    (target ? target.repositoryId === publication.target.repositoryId && target.viewer === publication.target.viewer &&
+      review?.number === publication.target.number : accessProblem(read.error));
+  useEffect(() => {
+    if (publication && !publicationInScope) hostPublication(null);
+  }, [publication, publicationInScope, hostPublication]);
   const fixFindings = useMemo(() => onFixFindings && target
     ? (card: ReviewCard, prompt: string, fixRoundPrompt: (flow: FixFindingsFlow) => string) =>
       onFixFindings(card, { repo: target.repo, repositoryId: target.repositoryId }, prompt, fixRoundPrompt) : undefined,
@@ -412,10 +430,21 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
             : pullRequestsUnavailable?.text ?? "Start a review from a pull request; its rounds appear here."}
         </EmptyState>)}
     </section>
-    {active && review && target && <ReviewPanel key={review.id} cwd={cwd} target={target} review={review} reviewIntent={selected?.intent} onIntentConsumed={consumeIntent}
-      onOpenOriginSession={onOpenOriginSession} onResumeReview={onResumeReview} onCheckReviewRouting={onCheckReviewRouting} flows={flows} reviewModels={reviewModels} runCommand={runCommand} publishCommand={publishCommand} onRunSnapshot={observeRuns}
-      onAccessLost={accessLost} onOpenReviewSession={onOpenReviewSession} onOpenFlow={onOpenFlow} onFixFindings={fixFindings} onRefresh={refresh}
-      width={panelWidth} onResize={setPanelWidth} onClose={() => setSelected(null)} />}
+    <ReviewPublicationHost.Provider value={hostPublication}>
+      {active && review && target && <ReviewPanel key={review.id} cwd={cwd} target={target} review={review} reviewIntent={selected?.intent} onIntentConsumed={consumeIntent}
+        onOpenOriginSession={onOpenOriginSession} onResumeReview={onResumeReview} onCheckReviewRouting={onCheckReviewRouting} flows={flows} reviewModels={reviewModels} runCommand={runCommand} publishCommand={publishCommand} onRunSnapshot={observeRuns}
+        onAccessLost={accessLost} onOpenReviewSession={onOpenReviewSession} onOpenFlow={onOpenFlow} onFixFindings={fixFindings} onRefresh={refresh}
+        width={panelWidth} onResize={setPanelWidth} onClose={() => setSelected(null)} />}
+    </ReviewPublicationHost.Provider>
+    {active && publication && publicationInScope && <ReviewPublishDialog {...publication}
+      onUpdateReview={publication.onUpdateReview && (head => {
+        hostPublication(null);
+        publication.onUpdateReview?.(head);
+      })}
+      onClose={() => {
+        restoreFocus.current = true;
+        hostPublication(null);
+      }} />}
   </div>;
 }
 

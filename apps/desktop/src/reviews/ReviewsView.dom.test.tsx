@@ -290,6 +290,47 @@ test("state matrix: a failed first load offers Try again, a failed refresh keeps
   expect(indicator).toBeNull();
 });
 
+test("AC3/11 Reviews keeps the receipt through a new latest attempt and scrubs it if refresh loses access", async () => {
+  let denied = false;
+  let posted = false;
+  const item = review(4);
+  const { baseSha, headSha } = card(4);
+  const revision = { baseSha, headSha };
+  const run: DeskRun = { ...revision, id: "run-4", source: "session", scope: DESK_RUN_SCOPE, state: "completed",
+    phase: "Completed", reason: "", createdAt: time, startedAt: time, finishedAt: time, publication: "pending",
+    result: { coverage: "complete", verdict: "request-changes", findings: { blocker: 0, major: 0, minor: 0, info: 0 }, reviewed: revision, report: "Private report" } };
+  let submits = 0;
+  await render(async () => {
+    if (denied) throw new Error("access: GitHub authorization expired");
+    return snapshot([item]);
+  }, {
+    runCommand: async () => ({ version: 1, runs: posted ? [{ ...run, id: "new-attempt" }, { ...run, publication: "published" }] : [run] }),
+    publishCommand: async (_cwd, _key, request) => {
+      expect(request.id).toBe(run.id);
+      if (request.kind === "submit") { submits++; posted = true; }
+      return { version: 1, body: "Private publication draft", settings: { inline: false, general: true, verdict: "changes",
+        answers: {}, keryxTemplate: true, overlay: false }, inlineCount: 0, questions: [], overlayAvailable: false,
+        digest: "d".repeat(64), canSubmit: !posted, ...(posted && { publishedUrl: item.card?.url + "#pullrequestreview-44", publishedVerdict: "comment" }) };
+    },
+  });
+  const dialog = () => document.querySelector<HTMLElement>(".review-publish")?.closest('[role="dialog"]');
+  await click(tile(4));
+  await click(button("Review publication"));
+  await click(button("Submit review"));
+  expect(document.querySelector('article[aria-label="Review attempt new-attempt"]')).not.toBeNull();
+  expect(dialog()?.textContent).toContain("Verdict: Comment only");
+  expect(document.activeElement).toBe(button("Done"));
+  expect(has("Open published review")).toBe(true);
+  denied = true;
+  await click(button("Refresh reviews"));
+  expect(document.querySelector("aside.review-panel")).toBeNull();
+  expect(dialog()?.textContent).toContain("GitHub authorization expired");
+  expect(dialog()?.textContent).toContain("Sign in or reconnect");
+  expect(dialog()?.textContent).not.toMatch(/Private publication draft|org\/repo|@ann/);
+  expect(has("Open published review")).toBe(false);
+  expect(submits).toBe(1);
+});
+
 test("state matrix: refresh keeps the selection while the Review exists; an account change closes it and resets the filters", async () => {
   let reviews = [review(4), review(5, { state: "stopped" })];
   let viewer = "ann";

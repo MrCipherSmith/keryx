@@ -7,7 +7,7 @@ import { parseDiffHunks, type ReviewComment } from "./bot/post";
 import { screenCommentBody } from "./bot/redaction";
 import { verifyDeskSubject } from "./desk-run-service";
 import { DeskRunStore } from "./desk-run-store";
-import { PUBLICATION_DRAFT, PUBLICATION_REQUEST_LIMIT, PUBLICATION_SKIPPED, type PublicationAnswer, type PublicationOptionId, type PublicationRequest, type PublicationSettings, type PublicationState } from "./desk-publication-types";
+import { PUBLICATION_DRAFT, PUBLICATION_REQUEST_LIMIT, PUBLICATION_SKIPPED, receiptVerdict, type PublicationAnswer, type PublicationOptionId, type PublicationRequest, type PublicationSettings, type PublicationState } from "./desk-publication-types";
 import type { DeskRunKey } from "./desk-run-types";
 import { applyReviewOverlay, DESK_TEMPLATE_SELECTION, deskReportEvidence, deskReportFinding, deskReportRecommendation, projectReportSlots, projectReviewOverlay, renderDeskFinding,
   renderDeskReviewReport, reportFindingMetadata, reportTemplateFingerprint, scopedFile, type DeskReportFinding } from "./desk-review-report";
@@ -448,6 +448,9 @@ async function prepare(input: {
   }
   if (request.kind === "preview" && link && confirmed) await projectConfirmed({ cwd, key, run, link, receipt: confirmed, auth });
   const publishedUrl = confirmed?.url;
+  const publishedVerdict = confirmed && receiptVerdict({ event: confirmed.event,
+    verdict: event === confirmed.event ? receipt?.verdict : undefined });
+  const publicationUncertain = !confirmed && (copies.conflict || !!receipt);
   // A further push changes the current head, so it must make an earlier as-is preview stale.
   const digest = hash([request.id, key, run.headSha, settings, body, comments, questions, discussion, rejection,
     ...(headMoved ? [headMoved.currentHead] : []), ...(merged ? ["merged", mergedHead ?? run.headSha] : [])]);
@@ -483,6 +486,7 @@ async function prepare(input: {
     canSubmit: !blockedReason, digest, ...(blockedReason ? { blockedReason } : {}),
     ...(overlayWarning ? { overlayWarning } : emptyOverlay ? { overlayWarning: "This draft has no project overlay content. Only the Keryx template is shown." } : {}),
     ...(draft ? { savedAt: draft.savedAt } : {}), ...(publishedUrl ? { publishedUrl } : skipped ? { skipped: true } : {}),
+    ...(publishedVerdict && { publishedVerdict }), ...(publicationUncertain && { publicationUncertain: true as const }),
     ...(headMoved && { headMoved }), ...(merged && { merged: true as const }) },
     comments, publicationBody: body, visibleBody, ...(discussion && { discussion }) };
 }
@@ -696,5 +700,5 @@ async function publicationLocked(input: { cwd: string; key: DeskRunKey; request:
   for (const dir of receiptDirs) await confirmPublicationReceipt(dir, publishedUrl, receipt);
   if (link) await projectConfirmed({ cwd, key, run, link, receipt, auth });
   const { skipped: _skipped, ...published } = state;
-  return { ...published, savedAt, publishedUrl, canSubmit: false, blockedReason: "This review has already been published." };
+  return { ...published, savedAt, publishedUrl, publishedVerdict: receipt.verdict, canSubmit: false, blockedReason: "This review has already been published." };
 }
