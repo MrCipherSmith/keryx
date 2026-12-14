@@ -456,19 +456,25 @@ describe("flow 370 — `run claude-cli --write` stores a patch for review", () =
   });
 
   test("a SIGINT before the child spawns aborts the run: no child, no leftover worktree, handler removed", async () => {
-    // Hold a no-op SIGINT listener for the whole test. Bun can turn
-    // process.emit("SIGINT") into a real signal; once production removes its
-    // handler in `finally`, a deferred second Ctrl-C would take the default
-    // disposition and kill the suite with exit 130 (release.yml flake on
-    // v0.5.6). The swallow stays registered until after a tick so any deferred
-    // delivery still has a listener.
-    const swallow = (): void => {};
-    process.on("SIGINT", swallow);
+    // Do not process.emit("SIGINT"): under the full release suite that notifies
+    // Bun's own suite handler and kills `bun run check` with exit 130 (v0.5.6
+    // and v0.5.7). Invoke only the production listener this command registered.
+    const project = gitProject();
+    const sp = fakeSpawn([]);
+    const listenersBefore = process.listenerCount("SIGINT");
+    let outcome: ExternalChildOutcome | undefined;
+    const tracked = new Set<() => void>();
+    const originalOn = process.on.bind(process);
+    const originalOff = process.off.bind(process);
+    const onSpy = spyOn(process, "on").mockImplementation(((event: string | symbol, listener: (...args: unknown[]) => void) => {
+      if (event === "SIGINT") tracked.add(listener as () => void);
+      return originalOn(event, listener as never);
+    }) as typeof process.on);
+    const offSpy = spyOn(process, "off").mockImplementation(((event: string | symbol, listener: (...args: unknown[]) => void) => {
+      if (event === "SIGINT") tracked.delete(listener as () => void);
+      return originalOff(event, listener as never);
+    }) as typeof process.off);
     try {
-      const project = gitProject();
-      const sp = fakeSpawn([]);
-      const listenersBefore = process.listenerCount("SIGINT");
-      let outcome: ExternalChildOutcome | undefined;
       await agentsExternalCommand(
         ["run", "claude-cli", "--task", "edit", "--write"],
         deps({
@@ -479,8 +485,9 @@ describe("flow 370 — `run claude-cli --write` stores a patch for review", () =
             dataDir: path.join(root, "data"),
             spawn: sp.port,
             detect: async () => {
-              process.emit("SIGINT");
-              process.emit("SIGINT");
+              const handlers = [...tracked];
+              for (const h of handlers) h();
+              for (const h of handlers) h();
               return { binaryFound: true };
             },
             onOutcome: (o) => {
@@ -496,8 +503,8 @@ describe("flow 370 — `run claude-cli --write` stores a patch for review", () =
       const worktrees = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: project, env: withoutGitDiscoveryOverrides(process.env), encoding: "utf8" });
       expect(worktrees.match(/^worktree /gm)).toHaveLength(1);
     } finally {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      process.off("SIGINT", swallow);
+      onSpy.mockRestore();
+      offSpy.mockRestore();
     }
   });
 
