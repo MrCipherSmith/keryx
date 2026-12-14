@@ -56,17 +56,24 @@ export function TelegramSessionDialog({ supported, attachment, onControl, onSett
     event.preventDefault();
     void run("attach", name.current?.value.trim());
   };
+  // Dismiss first so Open Integrations cannot leave a portaled overlay over Settings if a parent only navigates.
+  const openIntegrations = () => {
+    onClose();
+    onSettings();
+  };
 
+  // Portal to document.body so the overlay sits above the session pane; overlay registration (useEscape layout
+  // effect) hides the native Browser webview before paint so Close is not covered on the right edge.
   return createPortal(<Dialog title="Telegram session" icon="telegram" overlayClassName="telegram-session-overlay" onClose={onClose}
-    footer={<Button ref={closeButton} onClick={onClose}>Close</Button>}>
+    footer={<Button ref={closeButton} type="button" onClick={onClose}>Close</Button>}>
     {!supported ? <>
       <p>This version of Keryx does not support sharing Desktop sessions. In the terminal, use <code>/channels</code> to connect the bot and <code>/remote-control</code> to share a shell session.</p>
-      <Button onClick={onSettings}>Open Integrations</Button>
+      <Button type="button" onClick={openIntegrations}>Open Integrations</Button>
     </> : state === "active" || state === "reconnecting" || state === "attaching" ? <>
       <p role="status">{state === "active" ? "This session is shared in Telegram." : state === "reconnecting" ? "Reconnecting to the Telegram topic…" : "Creating a Telegram topic…"}</p>
       <div className="settings-actions">
-        {attachment?.topicUrl ? <Button onClick={() => void openExternal(attachment.topicUrl!).catch(() => setError("Could not open the Telegram topic."))}>Open topic</Button> : null}
-        <Button disabled={busy} onClick={() => void run("detach")}>Detach</Button>
+        {attachment?.topicUrl ? <Button type="button" onClick={() => void openExternal(attachment.topicUrl!).catch(() => setError("Could not open the Telegram topic."))}>Open topic</Button> : null}
+        <Button type="button" disabled={busy} onClick={() => void run("detach")}>Detach</Button>
       </div>
     </> : <>
       {state === "unavailable" || attachment?.reason ? <p role="status">{unavailableMessages[attachment?.reason ?? ""] ?? "Telegram is unavailable for this session."}</p> : null}
@@ -74,7 +81,7 @@ export function TelegramSessionDialog({ supported, attachment, onControl, onSett
         <label className="field"><span className="field-label">Topic name (optional)</span><input ref={name} type="text" maxLength={100} disabled={busy} /></label>
         <div className="settings-actions">
           <Button variant="primary" type="submit" disabled={busy}>Share in Telegram</Button>
-          <Button type="button" onClick={onSettings}>Open Integrations</Button>
+          <Button type="button" onClick={openIntegrations}>Open Integrations</Button>
         </div>
       </form>
     </>}

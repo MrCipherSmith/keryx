@@ -1,6 +1,6 @@
 import { Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
-import { forwardRef, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { lookupWithRetry } from "../lib/repoLookup";
 import { BrandMark } from "../components/BrandMark";
 import { createPortal } from "react-dom";
@@ -121,7 +121,8 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   const changesSlot = useSlot("code:changes");
   const sessionControls = useSlot("sessionControls");
   const [telegramDialog, setTelegramDialog] = useState<string | null>(null);
-  useEffect(() => { setTelegramDialog(null); }, [state.sessionId, visible]);
+  // Layout effect so a portaled Telegram dialog cannot paint over Settings for a frame after leaving the session view.
+  useLayoutEffect(() => { setTelegramDialog(null); }, [state.sessionId, visible]);
   // A sidebar click on another session's subagent loads that session first; the panel opens on it once it is shown.
   const pendingSubagent = useRef<{ sessionId: string; id: string } | null>(null);
   useEffect(() => {
@@ -485,7 +486,9 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
         {visible && ready && telegramDialog !== null && telegramDialog === state.sessionId && (
           <TelegramSessionDialog key={telegramDialog} supported={s.extensions.includes(TELEGRAM_SESSION)} attachment={state.telegram}
             onControl={(operation, name) => s.telegramSession(telegramDialog, operation, name)}
-            onClose={() => setTelegramDialog(null)} onSettings={() => { setTelegramDialog(null); (onTelegramSettings ?? onGoSettings)(); }} />
+            onClose={() => setTelegramDialog(null)}
+            // Dialog calls onClose before onSettings; still clear here so a direct onSettings path cannot stick.
+            onSettings={() => { setTelegramDialog(null); (onTelegramSettings ?? onGoSettings)(); }} />
         )}
 
         {state.banners.length > 0 ? (
