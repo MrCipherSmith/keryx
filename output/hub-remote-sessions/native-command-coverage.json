@@ -15259,7 +15259,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "3380f715c58f2bab6da7d86b5f9c266795cda25b71149322042d06e3776746d5"
+      "receiptDigest": "af8e76f0e803bee0c70dca4395a00d582a4027eb1786438643d19651cb652b1f"
     },
     {
       "variantId": "add-ref.folder",

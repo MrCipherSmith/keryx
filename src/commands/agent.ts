@@ -1005,6 +1005,8 @@ function retryStructuredError(error: NormalizedError | undefined): boolean {
 export interface RunAgentTurnOptions {
   /** Host validation of this turn's saved, single-reviewer Desktop verdict. */
   hasReadySoloReview?: () => Promise<boolean>;
+  /** Identity supplied by the host, independent of hooks and Slate. */
+  reviewSessionId?: string;
   /** Host-verified transport label, stored with the operator's transcript entry. */
   source?: "telegram";
   /** Interactive hosts only. Absent for print, unattended and child runs. */
@@ -3903,7 +3905,9 @@ async function runAgentTurnCore(
   // Tool calls the session ran, counted where they are dispatched: the history is rewritten in place by compaction, so
   // counting its tool-call messages would drop below the remembered baseline and hide real progress.
   const toolCallRounds = (): number => gateSession.executed;
-  const gateSessionIds = (): string[] => reviewGateSessionIds(options.slateSession?.dir, deps.hooks?.sessionId);
+  const gateSessionIds = (): string[] => options.reviewSessionId === undefined
+    ? reviewGateSessionIds(options.slateSession?.dir, deps.hooks?.sessionId)
+    : [options.reviewSessionId];
   /**
    * Whether this session ran a managed review, and the package state `review complete` waits on. One tracker answers
    * both: what the session's executed `keryx review` commands named, kept (with the session's start) across a
