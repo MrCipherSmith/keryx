@@ -5,15 +5,19 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [Desktop 0.3.4] - 2026-12-14
+
+**Keryx Desktop 0.3.4** bundles Keryx CLI 0.5.3. The CLI and the Team Hub are unchanged.
+
 ### Changed
 
-- Desktop: the project window's menu is now Sessions, Flows, Reviews and Metaproject, so ⌘4 opens Metaproject and ⌘5 and ⌘6 no longer open anything. Pull requests and Issues left the menu for the **GitHub** group, the last button of the side-panel rail, shown while the project's GitHub account is connected: compact lists in sections (waiting on you, yours, others; assigned to you, others) with the shown session's pull request or issue pinned on top, and **Expand** opens the full board over the window. The palette has Open pull requests, Open issues, Open pull request board and Open issue board while GitHub is connected, and the Pull requests indicator is on the GitHub button. Reviews now says why it has nothing to show: the project has no GitHub repository; GitHub is not connected, with **Choose an account**, now also for a project with no account chosen and no active `gh` account; or the SSH host's account cannot be read. Its **Choose a pull request** opens the GitHub group on Pull requests. On an SSH project the title's account button is on Reviews only; Project Settings stays in the project menu.
-- Keryx Desktop's browser panel keeps one browser storage for every local project by default, so a sign-in made in one project holds in all of them. **Settings → Browser panel → Sign-ins** brings back a storage per project; an SSH project always keeps its own. With the Chromium engine one Chrome serves every project on the same storage and stops when the last of them closes. Sign-ins made before this change are not carried over to the shared storage; they stay on disk, and choosing **Per project** brings them back unchanged.
+- Desktop: the project window's menu is now Sessions, Flows, Reviews and Metaproject, so ⌘4 opens Metaproject and ⌘5 and ⌘6 no longer open anything. Pull requests and Issues left the menu for the **GitHub** group, the last button of the side-panel rail, shown while the project's GitHub account is connected: compact lists in sections (waiting on you, yours, others; assigned to you, others) with the shown session's pull request or issue pinned on top, and **Expand** opens the full board over the window. The palette has Open pull requests, Open issues, Open pull request board and Open issue board while GitHub is connected, and the Pull requests indicator is on the GitHub button. Reviews now says why it has nothing to show: the project has no GitHub repository; GitHub is not connected, with **Choose an account**, now also for a project with no account chosen and no active `gh` account; or the SSH host's account cannot be read. Its **Choose a pull request** opens the GitHub group on Pull requests. On an SSH project the title's account button is on Reviews only; Project Settings stays in the project menu. (#1507, #1509)
+- Keryx Desktop's browser panel keeps one browser storage for every local project by default, so a sign-in made in one project holds in all of them. **Settings → Browser panel → Sign-ins** brings back a storage per project; an SSH project always keeps its own. With the Chromium engine one Chrome serves every project on the same storage and stops when the last of them closes. Sign-ins made before this change are not carried over to the shared storage; they stay on disk, and choosing **Per project** brings them back unchanged. (#1496)
 
 ### Added
 
-- The browser panel offers Chrome's sign-in when the open page's site is signed in in Google Chrome but not in the panel: **Use Chrome's sign-in** copies that site's cookies and reloads the page. Deciding whether to offer reads only cookie names and hosts from Chrome, never values, and asks for no Keychain access; the copy itself asks as the cookie import does.
-- An **Open in Chrome** button in the browser panel's address bar opens the page in Google Chrome, where the user's own sign-ins are.
+- The browser panel offers Chrome's sign-in when the open page's site is signed in in Google Chrome but not in the panel: **Use Chrome's sign-in** copies that site's cookies and reloads the page. Deciding whether to offer reads only cookie names and hosts from Chrome, never values, and asks for no Keychain access; the copy itself asks as the cookie import does. (#1496)
+- An **Open in Chrome** button in the browser panel's address bar opens the page in Google Chrome, where the user's own sign-ins are. (#1496)
 - The agent can work in the user's own Google Chrome, signed in as them, for sites that need their sign-in. This takes two steps by the user:
   - turn on remote debugging at `chrome://inspect/#remote-debugging` in Chrome 144 or later;
   - connect with the new button by the browser panel's address bar, and allow the connection when Chrome asks.
@@ -22,25 +26,25 @@ All notable changes to `keryx` are documented here. The format follows
   - Each project's agent works only on tabs it opened there, its first in a window of its own.
   - Every site it opens, reads or acts on asks the user first, with grants kept apart from the panel browser's.
   - Once the turn has seen untrusted content, its actions there (open, click, type, keys, hover) also need the operator's approval, as terminal commands do.
-  - Disconnecting drops the connection and leaves Chrome and its tabs as they are.
-- The browser panel's Chromium engine now shows what its screencast used to leave out:
+  - Disconnecting drops the connection and leaves Chrome and its tabs as they are. (#1506)
+- The browser panel's Chromium engine now shows what its screencast used to leave out (#1502):
   - A page's select opens as a menu over the page, and arrows, typed letters, Enter and Esc work in it.
   - The cursor follows the page, for example a pointer over links and a text cursor over fields.
   - A file input opens the system's file picker.
   - A color input, or the picker button of a date or time input, opens a picker drawn by the app: WebKit's calendar or the system color panel. The chosen value goes to the page's field, and typing into the field works as before.
   - An alert, confirm or prompt that the user's own action opened is asked in the app; unanswered, it is dismissed after two minutes. Dialogs opened by the agent's actions are still dismissed at once and logged for the agent.
-- Cmd+C and Cmd+X on a page in the browser panel put the selection on the Mac's clipboard. Before, the text stayed inside the panel's Chrome.
-- A right click on a page in the browser panel opens a context menu, unless the page has a menu of its own. It offers, depending on what is under the pointer:
+- Cmd+C and Cmd+X on a page in the browser panel put the selection on the Mac's clipboard. Before, the text stayed inside the panel's Chrome. (#1502)
+- A right click on a page in the browser panel opens a context menu, unless the page has a menu of its own. It offers, depending on what is under the pointer (#1502):
   - for a link: open it in a new tab or in Chrome, or copy its address;
   - for selected text: copy it, or cut it in a text field;
   - always: back, forward, reload, and picking an element for the chat.
-- The browser panel saves a file to the Downloads folder when the user's own action on that tab, or on the tab that opened it, started the download. A line under the address bar then offers **Show in Finder**. Chrome first writes every download into a private folder of the panel's browser profile. A download started by the agent's actions, or by the page on its own, never leaves that folder, which is removed when the browser stops. Before, every download was refused.
+- The browser panel saves a file to the Downloads folder when the user's own action on that tab, or on the tab that opened it, started the download. A line under the address bar then offers **Show in Finder**. Chrome first writes every download into a private folder of the panel's browser profile. A download started by the agent's actions, or by the page on its own, never leaves that folder, which is removed when the browser stops. Before, every download was refused. (#1502)
 
 ### Fixed
 
-- Sites no longer see the browser panel's Chromium as a bot: it sends an ordinary Chrome user agent instead of `HeadlessChrome/…`, and `navigator.webdriver` is false. Sign-in pages and bot checks refused it before.
-- When Chrome cannot start, the browser panel now says why and offers **Try Chrome again**. Before, the project silently switched to WebKit until the app quit.
-- Cmd+A, Cmd+C, Cmd+X and Cmd+Z now work on a page in the browser panel with any keyboard layout, including Russian.
+- Sites no longer see the browser panel's Chromium as a bot: it sends an ordinary Chrome user agent instead of `HeadlessChrome/…`, and `navigator.webdriver` is false. Sign-in pages and bot checks refused it before. (#1502)
+- When Chrome cannot start, the browser panel now says why and offers **Try Chrome again**. Before, the project silently switched to WebKit until the app quit. (#1502)
+- Cmd+A, Cmd+C, Cmd+X and Cmd+Z now work on a page in the browser panel with any keyboard layout, including Russian. (#1502)
 
 ## [Desktop 0.3.3] - 2026-12-13
 
