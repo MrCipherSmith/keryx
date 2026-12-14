@@ -51,9 +51,20 @@ export interface ProjectTools {
  * `index-incomplete` — in a session whose operator reads emptiness as a finding — is
  * the defect this filter exists to close.
  */
-export function buildProjectTools(cwd: string, metaprojectPort: MetaprojectPort): ProjectTools {
+export type ProjectToolsOptions = {
+  /** ACP / shell session id: orchestrator-log recording uses only this session's active-review binding. */
+  getSessionId?: () => string | undefined;
+  getCallerToken?: () => string | undefined;
+};
+
+export function buildProjectTools(cwd: string, metaprojectPort: MetaprojectPort, options: ProjectToolsOptions = {}): ProjectTools {
   const all = builtinMetaprojectTools(cwd, makeKeryxRunner(cwd), metaprojectPort).map((tool) =>
-    withOrchestratorLog(tool, { cwd, caller: CALLER_ORCHESTRATOR }),
+    withOrchestratorLog(tool, {
+      cwd,
+      caller: CALLER_ORCHESTRATOR,
+      ...(options.getSessionId === undefined ? {} : { getSessionId: options.getSessionId }),
+      ...(options.getCallerToken === undefined ? {} : { getCallerToken: options.getCallerToken }),
+    }),
   );
   const offered = offersIndexTools(cwd) ? all : all.filter((tool) => METAPROJECT_FREE_TOOLS.has(tool.definition.name));
   return { all, offered };

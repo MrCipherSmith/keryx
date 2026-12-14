@@ -765,6 +765,8 @@ export interface SpawnSubagentToolDeps {
    * and never from tool input or from a file the agent writes.
    */
   getSessionReview?: () => { readonly options?: DeskReviewOptions } | undefined;
+  /** PAI-FKQQ3KWL96: parent session id so child memory calls record into the same active-review binding. */
+  getSessionId?: () => string | undefined;
   /** Isolated Desktop workers dispatch only assignments from their active review plan. */
   preparedReviewOnly?: boolean;
   /** Parent provider/model (inherited by child unless MAE resolves otherwise). */
@@ -2327,18 +2329,23 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       // Flow 454: a child's memory calls are recorded under its own id, and its keryx subprocesses carry
       // `KERYX_REVIEW_CALLER` — the child has no shell, so that runner is its whole "command environment".
       const reviewCaller = reviewerCallerId(labelRaw, workerId);
+      const logBind = {
+        cwd,
+        caller: reviewCaller,
+        ...(deps.getSessionId === undefined ? {} : { getSessionId: deps.getSessionId }),
+      };
       const buildTools = (): InteractiveTool[] => deps.childTools !== undefined ? deps.childTools(cwd) :
         mode === "read_only"
           ? [
               ...builtinReadOnlyTools(cwd),
               ...builtinMetaprojectTools(cwd, makeKeryxRunner(cwd, undefined, reviewCaller), createMetaprojectAdapter(cwd)).map((tool) =>
-                withOrchestratorLog(tool, { cwd, caller: reviewCaller }),
+                withOrchestratorLog(tool, logBind),
               ),
             ]
           : [
               ...builtinReadOnlyTools(cwd),
               ...builtinMetaprojectTools(cwd, makeKeryxRunner(cwd, undefined, reviewCaller), createMetaprojectAdapter(cwd)).map((tool) =>
-                withOrchestratorLog(tool, { cwd, caller: reviewCaller }),
+                withOrchestratorLog(tool, logBind),
               ),
               // General with the parent's gate: the mutating tools, each call approved as the parent's
               // would be. Without the gate, general stays read-only (the parent owns mutations).

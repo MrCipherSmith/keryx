@@ -176,6 +176,8 @@ export type WaveRecord = { event?: NextEvent; idle: IdleEvent[]; written: boolea
 export async function recordWaveEvents(result: NextResult, options: { now?: Date; warn?: (line: string) => void; thresholds?: IdleThresholds } = {}): Promise<WaveRecord> {
   const file = waveEventsPath(result.package);
   try {
+    const { assertPackageWriteAuthorized } = await import("./package-write-auth");
+    await assertPackageWriteAuthorized(result.package, process.env);
     const now = options.now ?? new Date();
     const previous = [...(await readWaveEvents(result.package))].reverse().find((event): event is NextEvent => event.event === "next");
     const event = buildNextEvent(result, { now, previous, confirmedAt: readPlanConfirmation(result.package)?.at });

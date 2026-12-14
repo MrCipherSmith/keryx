@@ -22,6 +22,8 @@ export interface SessionSpawnDepsInput {
   readonly getParentModel: SpawnSubagentToolDeps["getParentModel"];
   /** The review this session runs, as its host started it; read at each dispatch. */
   readonly getSessionReview?: SpawnSubagentToolDeps["getSessionReview"];
+  /** PAI-FKQQ3KWL96: session id for child orchestrator-log isolation. */
+  readonly getSessionId?: SpawnSubagentToolDeps["getSessionId"];
   /** The host's provider factory; a child on the parent's provider inherits the parent's endpoint. */
   readonly providerFactory: (providerId: string, modelId: string, baseUrl?: string) => ProviderPort;
   /** Credentialed providers a child may route to, with their models (see `getDetectedProviders`). */
@@ -55,6 +57,7 @@ export function buildSessionSpawnDeps(input: SessionSpawnDepsInput): SpawnSubage
     ...(input.onLedgerReady !== undefined ? { onLedgerReady: input.onLedgerReady } : {}),
     getParentModel: input.getParentModel,
     ...(input.getSessionReview !== undefined ? { getSessionReview: input.getSessionReview } : {}),
+    ...(input.getSessionId !== undefined ? { getSessionId: input.getSessionId } : {}),
     makeProvider: (providerId, modelId, childBaseUrl) =>
       input.providerFactory(providerId, modelId, baseUrlFor(providerId, childBaseUrl)),
     describeProvider: (providerId, modelId, childBaseUrl) =>

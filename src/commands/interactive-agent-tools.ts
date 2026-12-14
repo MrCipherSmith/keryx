@@ -60,6 +60,13 @@ export type InteractiveAgentToolsInput = {
    * rather than being silently dropped from the tool list.
    */
   getSessionDir?: () => string | undefined;
+  /**
+   * PAI-FKQQ3KWL96: the ACP / shell session id for orchestrator-log isolation. When set, memory
+   * calls record only into this session's active-review binding — never another session's package
+   * via the project-wide pointer.
+   */
+  getSessionId?: () => string | undefined;
+  getCallerToken?: () => string | undefined;
   referenceFolders?: readonly string[];
   /** Injected id source for `slate_write_seed` — defaults to `randomUUID`. */
   idSeq?: () => string;
@@ -223,7 +230,11 @@ export function buildInteractiveAgentTools(input: InteractiveAgentToolsInput): I
   const jobRegistry = input.jobRegistry;
   // The project tools and their gate (K-009), assembled by the one function
   // `keryx acp` also calls — so the two rosters cannot drift (flow 288, AC1).
-  const project = buildProjectTools(input.cwd, input.metaprojectPort);
+  const logBind = {
+    ...(input.getSessionId === undefined ? {} : { getSessionId: input.getSessionId }),
+    ...(input.getCallerToken === undefined ? {} : { getCallerToken: input.getCallerToken }),
+  };
+  const project = buildProjectTools(input.cwd, input.metaprojectPort, logBind);
   // Flow 387 T14: `search_code` is wrapped (not widened in its three backings) so an
   // absolute path inside this session's spilled-output dir is searchable. `offered`
   // is rebuilt from the wrapped objects so the project filter below still matches.
@@ -235,7 +246,7 @@ export function buildInteractiveAgentTools(input: InteractiveAgentToolsInput): I
     ...metaprojectTools,
     webFetchTool({ cwd: input.cwd, pageFetcher: input.searchController }),
     webSearchTool(input.searchController, { cwd: input.cwd }),
-    withOrchestratorLog(shellExecTool(input.cwd, undefined, jobRegistry), { cwd: input.cwd, caller: CALLER_ORCHESTRATOR }),
+    withOrchestratorLog(shellExecTool(input.cwd, undefined, jobRegistry), { cwd: input.cwd, caller: CALLER_ORCHESTRATOR, ...logBind }),
     // Flow 266: the task tools proper, plus the two old names kept as
     // deprecated aliases for one release. `observer` is what decides whether a
     // read counts as delivery — this roster is the MAIN session's, so its copy

@@ -2235,6 +2235,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Flow 287 (AC3/AC4): the client's own MCP servers for THIS session —
       // offered only when the session has any.
       clientMcpTools: sessionMcp.get(sessionId)?.mcp.tools ?? [],
+      sessionId,
     });
   }
 
@@ -2369,6 +2370,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       ...(clientRunsTerminal(state.clientCapabilities) ? { runExternal: (request) => externalRunsFor(sessionId, state).startForModel(request) } : {}),
       // Read through the registry, not captured: `persistHistory` replaces the handle.
       getSessionDir: () => registry.get(sessionId)?.handle.dir,
+      sessionId,
       referenceFolders,
       metaprojectPort: metaprojectFor(root),
       ...(clientAnswersAskUser(state.clientCapabilities) ? { askUser: askUserFor(sessionId) } : {}),

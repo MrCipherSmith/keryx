@@ -6,6 +6,9 @@
 // Three layers record, one each: the `keryx memory` CLI, the keryx MCP memory tools and the keryx shell's tool
 // executor. Which package is being recorded is named by the active-review pointer (./active-review.ts); with no
 // pointer, or a stale one, nothing is recorded and no file is created.
+//
+// PAI-FKQQ3KWL96: when the caller has a session id, only that session's binding is used — never the project-wide
+// pointer another concurrent session may hold. Path / checkout / PR alone never authorize a log write.
 
 import { constants } from "node:fs";
 import { mkdir, open } from "node:fs/promises";
@@ -24,6 +27,8 @@ export const ENV_REVIEW_RECORDED = "KERYX_REVIEW_RECORDED";
  * orchestrator's commands exports it; a CLI or MCP call that carries the pointer's token is the orchestrator's.
  */
 export const ENV_REVIEW_CALLER_TOKEN = "KERYX_REVIEW_CALLER_TOKEN";
+/** ACP / shell session that owns the review binding; mirrors `KERYX_REVIEW_SESSION_ID` on child processes. */
+export const ENV_REVIEW_SESSION_ID = "KERYX_REVIEW_SESSION_ID";
 
 export const CALLER_ORCHESTRATOR = "orchestrator";
 export const CALLER_UNATTRIBUTED = "unattributed";
@@ -75,6 +80,11 @@ function boundedInput(input: Record<string, unknown> | undefined): Record<string
     bounded[key] = typeof value === "string" ? clip(value, MAX_INPUT_CHARS) : value;
   }
   return bounded;
+}
+
+function sessionIdFrom(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed !== undefined && trimmed !== "" ? trimmed : undefined;
 }
 
 /**
@@ -131,29 +141,52 @@ export async function recordLogStart(packageDir: string, options: { now?: Date; 
 }
 
 /**
- * `review start|attach`: writes the log's first line and points the project at the package, so every keryx layer
- * that sees a memory call from now until `review complete` knows where to put it. Never throws.
+ * `review start|attach`: writes the log's first line and points the project (and, when known, this session) at the
+ * package, so every keryx layer that sees a memory call from now until `review complete` knows where to put it.
+ * Never throws.
  */
-export async function startOrchestratorLog(cwd: string, reviewId: string, packagePath: string, callerToken?: string): Promise<boolean> {
+export async function startOrchestratorLog(
+  cwd: string,
+  reviewId: string,
+  packagePath: string,
+  callerToken?: string,
+  options: { sessionId?: string | undefined; env?: NodeJS.ProcessEnv } = {},
+): Promise<boolean> {
   try {
     const root = resolveProjectRoot(cwd);
     const dir = path.resolve(cwd, packagePath);
     await recordLogStart(dir);
-    return await writeActiveReview(root, { id: reviewId, dir, callerToken });
+    const sessionId = options.sessionId ?? sessionIdFrom((options.env ?? process.env)[ENV_REVIEW_SESSION_ID]);
+    return await writeActiveReview(root, { id: reviewId, dir, callerToken, sessionId });
   } catch {
     return false;
   }
 }
 
-/** Records into the package the project's pointer names; nothing, silently, when there is none. Never throws. */
+/** Records into the package this caller is bound to; nothing, silently, when there is none. Never throws. */
 export async function recordActiveCall(
   startDir: string,
   entry: OrchestratorLogEntry,
-  options: { warn?: (line: string) => void; callerToken?: string | undefined } = {},
+  options: {
+    warn?: (line: string) => void;
+    callerToken?: string | undefined;
+    sessionId?: string | undefined;
+  } = {},
 ): Promise<boolean> {
   try {
-    const active = await resolveActiveReview(resolveProjectRoot(startDir));
+    const root = resolveProjectRoot(startDir);
+    // Session callers resolve only their own binding — never the project-wide pointer another session may hold.
+    const active = await resolveActiveReview(root, options.sessionId);
     if (active === undefined) return false;
+    // Token mismatch: a session (or CLI) that carries a different review's token must not write here.
+    if (
+      options.callerToken !== undefined &&
+      active.callerToken !== undefined &&
+      options.callerToken !== active.callerToken &&
+      entry.caller === CALLER_ORCHESTRATOR
+    ) {
+      return false;
+    }
     // A call that carries the review's own token is the orchestrator's, whatever caller the process could name.
     const attributed =
       entry.caller === CALLER_UNATTRIBUTED && options.callerToken !== undefined && active.callerToken !== undefined && options.callerToken === active.callerToken
@@ -182,7 +215,15 @@ export async function recordProcessCall(
 ): Promise<boolean> {
   if (env[ENV_REVIEW_RECORDED] === "1") return false;
   const token = env[ENV_REVIEW_CALLER_TOKEN]?.trim();
-  return recordActiveCall(startDir, { ...entry, caller: callerFromEnv(env) }, token === undefined || token === "" ? {} : { callerToken: token });
+  const sessionId = sessionIdFrom(env[ENV_REVIEW_SESSION_ID]);
+  return recordActiveCall(
+    startDir,
+    { ...entry, caller: callerFromEnv(env) },
+    {
+      ...(token === undefined || token === "" ? {} : { callerToken: token }),
+      ...(sessionId === undefined ? {} : { sessionId }),
+    },
+  );
 }
 
 /** The id a review child is recorded under: its label, or its worker id when the label is empty or collides with a reserved caller. */
@@ -198,19 +239,35 @@ export function memoryCliCommand(args: readonly string[], quote: (value: string)
   return ["keryx", "memory", ...args.map((arg) => (/^[\w./:@=,-]+$/.test(arg) ? arg : quote(arg)))].join(" ");
 }
 
+export type OrchestratorLogToolOptions = {
+  cwd: string;
+  caller: string;
+  /** Lazy: ACP builds tools once per session; the id is fixed, but shell may read env later. */
+  getSessionId?: () => string | undefined;
+  getCallerToken?: () => string | undefined;
+};
+
 /**
  * Wraps the tools of one session so the memory calls they make are recorded under `caller`:
  * the built-in `memory_search`, and a `shell_exec` command that is a memory call. A recorded shell command runs
  * with `KERYX_REVIEW_RECORDED=1`, so the `keryx memory` process it starts does not record it a second time.
  * Every other tool is returned as it is.
  */
-export function withOrchestratorLog(tool: InteractiveTool, options: { cwd: string; caller: string }): InteractiveTool {
+export function withOrchestratorLog(tool: InteractiveTool, options: OrchestratorLogToolOptions): InteractiveTool {
+  const auth = () => {
+    const sessionId = sessionIdFrom(options.getSessionId?.());
+    const callerToken = options.getCallerToken?.()?.trim();
+    return {
+      ...(sessionId === undefined ? {} : { sessionId }),
+      ...(callerToken === undefined || callerToken === "" ? {} : { callerToken }),
+    };
+  };
   const name = tool.definition.name;
   if (name === "memory_search") {
     return {
       ...tool,
       invoke: async (input, ctx) => {
-        await recordActiveCall(options.cwd, { source: "tool", caller: options.caller, tool: name, input });
+        await recordActiveCall(options.cwd, { source: "tool", caller: options.caller, tool: name, input }, auth());
         return tool.invoke(input, ctx);
       },
     };
@@ -221,7 +278,7 @@ export function withOrchestratorLog(tool: InteractiveTool, options: { cwd: strin
       invoke: async (input, ctx) => {
         const command = typeof input.command === "string" ? input.command : "";
         if (command === "" || !classifyToolCall(command).includes("memory")) return tool.invoke(input, ctx);
-        const recorded = await recordActiveCall(options.cwd, { source: "shell", caller: options.caller, command });
+        const recorded = await recordActiveCall(options.cwd, { source: "shell", caller: options.caller, command }, auth());
         return tool.invoke(recorded ? { ...input, command: `export ${ENV_REVIEW_RECORDED}=1; ${command}` } : input, ctx);
       },
     };
