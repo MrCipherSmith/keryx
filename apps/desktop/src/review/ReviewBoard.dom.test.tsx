@@ -72,6 +72,29 @@ function option(group: string, name: string) {
   return label.querySelector("input")!;
 }
 
+test("PR selection uses one workspace, preserves the board and restores focus after switching", async () => {
+  const second = { ...pr, number: 102, title: "Second PR" };
+  const loadDetail: typeof fetchReviewDetail = async (_cwd, _repo, number) => ({ version: 1, repositoryId: "repo1", viewer: "ann",
+    number, headSha: pr.headSha, fetchedAt: pr.updatedAt, threads: [], reviews: [], comments: [], checks: [], warnings: [] });
+  const runCommand: typeof reviewRun = async () => ({ version: 1, runs: [] });
+  await render(async () => snapshot([pr, second]), "/project", ++renderKey, undefined, loadDetail, runCommand);
+  const board = document.querySelector(".review-board");
+  const cards = Array.from(document.querySelectorAll<HTMLButtonElement>(".review-card"));
+  await act(async () => { cards[0]?.focus(); cards[0]?.click(); });
+  const workspace = document.querySelector(".workspace-layout");
+  const detail = document.querySelector('[role="region"][aria-label="Pull request details"]');
+  expect(workspace).not.toBeNull();
+  expect(detail?.contains(document.activeElement)).toBe(true);
+  expect(cards[0]?.getAttribute("aria-current")).toBe("true");
+  await click(cards[1]!);
+  expect(document.querySelector(".workspace-layout")).toBe(workspace);
+  expect(document.querySelector(".review-board")).toBe(board);
+  expect(cards[1]?.getAttribute("aria-current")).toBe("true");
+  expect(detail?.textContent).toContain("Second PR");
+  await click(button("Close details"));
+  expect(document.activeElement).toBe(cards[0]);
+});
+
 test("shows unassigned colleagues and drafts; board and list share author, team, decision and CI filters", async () => {
   const cards: ReviewCard[] = [
     pr,
@@ -718,6 +741,11 @@ test("an offline return from merged history restores only the earlier open query
 
 test("details can be resized and stay closed if a removed PR later returns", async () => {
   let cards = [pr];
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    return this.classList.contains("workspace-layout") ? { width: 1200 } as DOMRect : originalRect.call(this);
+  };
+  try {
   await render(async () => snapshot(cards), "/project", ++renderKey, undefined, async () => ({
     version: 1, viewer:"ann", repositoryId:"repo1", number: pr.number, headSha:pr.headSha, fetchedAt:pr.updatedAt,
     comments:[],reviews:[],threads:[],checks:[],warnings:[],
@@ -725,15 +753,17 @@ test("details can be resized and stay closed if a removed PR later returns", asy
   await click(document.body.querySelector<HTMLElement>(".review-card")!);
   const panel = document.body.querySelector<HTMLElement>(".review-detail-panel")!;
   expect(panel.tagName).toBe("ASIDE");
-  const divider = document.body.querySelector<HTMLElement>('[aria-label="Resize pull request details"]')!;
+  const divider = document.body.querySelector<HTMLElement>('[aria-label="Resize details"]')!;
   await act(async () => { divider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
-  expect(panel.style.width).toBe("528px");
+  expect(divider.getAttribute("aria-valuenow")).toBe("544");
+  expect(localStorage.getItem("desktop.workspace.v1.pull-requests.width")).toBe("544");
   cards = [];
   await click(button("Refresh pull requests"));
   expect(document.body.querySelector(".review-detail-panel")).toBeNull();
   cards = [pr];
   await click(button("Refresh pull requests"));
   expect(document.body.querySelector(".review-detail-panel")).toBeNull();
+  } finally { HTMLElement.prototype.getBoundingClientRect = originalRect; }
 });
 
 test("clearing filters preserves the independently entered search", async () => {

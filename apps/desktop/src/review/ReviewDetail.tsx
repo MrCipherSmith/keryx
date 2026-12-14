@@ -37,6 +37,7 @@ interface Props {
   repositoryId: string;
   viewer: string;
   card: ReviewCard;
+  inline?: boolean;
   width?: number;
   onResize?: (width: number) => void;
   /**
@@ -136,7 +137,7 @@ export function ReviewDetail(props: Props) {
   return <ReviewDetailSheet key={JSON.stringify([props.cwd, props.repo, props.repositoryId, props.viewer, props.card.number])} {...props} />;
 }
 
-function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, width = 560, onResize, embedded, reviewIntent, openBrowser, onOpenSession, savedAttempt, onOpenReviewSession, onOpenInReviews, flow, projectFlows, reviewModels, onOpenFlow, onClose, onCancelBoardLaunch, onAccessLost, load = fetchReviewDetail, runCommand = reviewRun, onRunSnapshot, onRefreshBoard, rulesCommand, onDiscussionLoaded, sessionMarks }: Props) {
+function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, inline = false, width = 560, onResize, embedded, reviewIntent, openBrowser, onOpenSession, savedAttempt, onOpenReviewSession, onOpenInReviews, flow, projectFlows, reviewModels, onOpenFlow, onClose, onCancelBoardLaunch, onAccessLost, load = fetchReviewDetail, runCommand = reviewRun, onRunSnapshot, onRefreshBoard, rulesCommand, onDiscussionLoaded, sessionMarks }: Props) {
   const toast = useToast();
   const panel = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -150,13 +151,13 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, wi
     }
     const before = document.activeElement as HTMLElement | null;
     const pane = panel.current;
-    closeButton.current?.focus();
+    if (!inline) closeButton.current?.focus();
     mounted.current = true;
     return () => {
       mounted.current = false;
-      if (pane?.contains(document.activeElement) && before?.isConnected) before.focus();
+      if (!inline && pane?.contains(document.activeElement) && before?.isConnected) before.focus();
     };
-  }, [embedded]);
+  }, [embedded, inline]);
 
   function followLink(event: MouseEvent<HTMLElement>) {
     if (event.button > 1) return;
@@ -243,10 +244,10 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, wi
   }, [cwd, repo, repositoryId, viewer, card.number, card.headSha, card.updatedAt, refresh, load, onAccessLost, onDiscussionLoaded]);
 
   return <aside id={panelId} ref={panel}
-    className={embedded ? "review-detail-panel review-detail-embedded" : "side-panel review-detail-panel"}
-    style={embedded ? undefined : { width }}
+    className={embedded ? "review-detail-panel review-detail-embedded" : inline ? "review-detail-panel review-detail-inline" : "side-panel review-detail-panel"}
+    style={embedded || inline ? undefined : { width }}
     aria-label={`Pull request #${card.number}`}
-    onKeyDown={embedded ? undefined : event => {
+    onKeyDown={embedded || inline ? undefined : event => {
       // A dialog opened from the detail (a form) keeps its own Esc. A dialog that holds the panel (the board modal) does
       // not: Esc closes the detail first, and the modal on the next Esc.
       const dialog = event.target instanceof Element ? event.target.closest('[role="dialog"]') : null;
@@ -255,14 +256,14 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, wi
         onClose();
       }
     }}>
-    {!embedded && onResize && <PanelResizer panel={panel} panelId={panelId} width={width} label="Resize pull request details" onResize={onResize} />}
+    {!embedded && !inline && onResize && <PanelResizer panel={panel} panelId={panelId} width={width} label="Resize pull request details" onResize={onResize} />}
     <header className="sheet-head">
       {!embedded && <div className="sheet-head-row">
         <span className="flow-id">{repo} #{card.number}</span>
         <span className="grow" />
-        <IconButton ref={closeButton} onClick={onClose} label="Close details"><Icon name="x" size={16} /></IconButton>
+        {!inline && <IconButton ref={closeButton} onClick={onClose} label="Close details"><Icon name="x" size={16} /></IconButton>}
       </div>}
-      {!embedded && <h2 className="sheet-title">{card.title}</h2>}
+      {!embedded && <h2 className="sheet-title" tabIndex={inline ? -1 : undefined} data-workspace-heading={inline ? "" : undefined}>{card.title}</h2>}
       <div className="sheet-actions review-detail-actions" onClick={followLink} onAuxClick={followLink}>
         {!viewOnly && (hasReview && onOpenInReviews ? <Button size="sm" variant="primary" onClick={primary === "update" && !launchBlocked && !revisionChanged && local.loaded ? () => start(false) : onOpenInReviews}>{reviewLinkLabel}</Button>
           : card.state === "open" && <Button size="sm" variant="primary" onClick={() => start(false)}

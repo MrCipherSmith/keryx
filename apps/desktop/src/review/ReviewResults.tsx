@@ -15,6 +15,7 @@ import type { ReviewCard } from "./types";
 
 interface ReviewActions {
   onOpen: (number: number) => void;
+  selectedNumber?: number | undefined;
   onReview: (card: ReviewCard, trigger: HTMLButtonElement) => void;
   onSubscribe?: (card: ReviewCard) => void;
   subscriptions?: ReadonlySet<number>;
@@ -93,9 +94,9 @@ function PrSavedOutcome({ card, work }: { card: ReviewCard; work: PrWork }) {
   </div>;
 }
 
-function ReviewTile({ card, viewer, onOpen, onReview, work, ...actions }: ReviewActions & { card: ReviewCard; viewer: string }) {
+function ReviewTile({ card, viewer, onOpen, onReview, work, selectedNumber, ...actions }: ReviewActions & { card: ReviewCard; viewer: string }) {
   return <article className="flow-card">
-    <button className="review-card" onClick={() => onOpen(card.number)}>
+    <button className="review-card" aria-current={selectedNumber === card.number ? "true" : undefined} onClick={() => onOpen(card.number)}>
       <span className="flow-card-top">
         <span className="flow-id">#{card.number}</span>
         <span className="grow" />
@@ -136,7 +137,7 @@ interface ResultsProps extends ReviewActions {
   viewer: string;
 }
 
-export const ReviewResults = memo(function ReviewResults({ cards, view, grouping, filters, viewer, onOpen, onReview, work, ...actions }: ResultsProps) {
+export const ReviewResults = memo(function ReviewResults({ cards, view, grouping, filters, viewer, onOpen, onReview, work, selectedNumber, ...actions }: ResultsProps) {
   const [limit, setLimit] = useState(150);
   const ordered = useMemo(() => newestFirst(cards), [cards]);
   if (view === "board") {
@@ -151,15 +152,15 @@ export const ReviewResults = memo(function ReviewResults({ cards, view, grouping
     const possible = new Set(drawnLanes(grouping, filters, viewer));
     const drawn = (Object.keys(LANES) as Lane[]).filter((lane) => possible.has(lane) || lanes.has(lane));
     return <div className="board review-lanes">{drawn.map((lane) =>
-      <ReviewLane key={lane} lane={lane} cards={lanes.get(lane) ?? []} viewer={viewer} onOpen={onOpen} onReview={onReview} work={work} {...actions} />)}</div>;
+      <ReviewLane key={lane} lane={lane} cards={lanes.get(lane) ?? []} viewer={viewer} onOpen={onOpen} onReview={onReview} work={work} selectedNumber={selectedNumber} {...actions} />)}</div>;
   }
   return <div className="flow-list-wrap">
     <table className="flow-list review-table"><thead><tr>
       <th>Pull request</th><th>Author</th><th>State</th><th>Reason</th><th>Checks</th><th>Keryx work</th><th>Actions</th>
     </tr></thead><tbody>{ordered.slice(0, limit).map((c) => {
       const reason = laneReason(c);
-      return <tr key={c.number}>
-        <td><button className="review-list-link" onClick={() => onOpen(c.number)}><span className="flow-id">#{c.number}</span> {c.title}</button></td>
+      return <tr key={c.number} aria-current={selectedNumber === c.number ? "true" : undefined}>
+        <td><button className="review-list-link" aria-current={selectedNumber === c.number ? "true" : undefined} onClick={() => onOpen(c.number)}><span className="flow-id">#{c.number}</span> {c.title}</button></td>
         <td>{c.author || "Unknown author"}</td><td><ReviewTags card={c} /></td><td title={reason}><span>{reason}</span></td>
         <td><span className={'review-ci ci-' + c.ci}>{CI_LABEL[c.ci]}</span></td>
         <td><PrWorkRow card={c} work={work} onReview={onReview} /><PrSavedOutcome card={c} work={work} /></td>

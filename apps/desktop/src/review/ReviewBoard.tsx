@@ -3,6 +3,7 @@ import { Button, IconButton } from "../components/Button";
 import { useProjectLocation } from "../project/ProjectLocation";
 import { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "../components/Toasts";
+import { WorkspaceLayout } from "../components/workspace/WorkspaceLayout";
 import { Icon } from "../components/Icon";
 import { EmptyState, Spinner, useOverlayOpen } from "../components/ui";
 import { absoluteTime, errMessage } from "../lib/format";
@@ -372,7 +373,6 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
   const hiddenText = `Show ${hiddenAttention} waiting on you`;
 
   const openDetails = useCallback((number: number) => setSelected({ number }), []);
-  const [detailWidth, setDetailWidth] = useState(560);
   const reviewTrigger = useRef<HTMLButtonElement | null>(null);
   const restoreReviewFocus = useRef(false);
   useLayoutEffect(() => {
@@ -465,7 +465,8 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
   const panelFlow = (item: ReviewCard) => index.flows(item, index.sessions(prSubject(item, workRepo, repositoryId)))[0];
 
   return <div className="review-workspace" hidden={!tabActive}>
-    <section className="flows review-board" aria-label="Pull requests">
+    <WorkspaceLayout module="pull-requests" selectionKey={tabActive && card && snapshot ? JSON.stringify([cwd, snapshot.repositoryId, snapshot.viewer, card.number]) : null}
+      detailLabel="Pull request details" onClose={() => setSelected(null)} main={<section className="flows review-board" aria-label="Pull requests">
     <div className="flows-toolbar">
       <div className="flows-heading"><h1>Pull requests</h1>{snapshot && <span className="count-label">
         {visible.length}<span className="count-word"> {visible.length === 1 ? "pull request" : "pull requests"}</span>
@@ -546,14 +547,21 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
       </IconButton>
     </Banner>}
     {!snapshot && loading && <div className="review-loading" role="status"><Spinner /> Loading pull requests…</div>}
-    {tabActive && snapshot && (visible.length ? <ReviewResults view={view} cards={visible} grouping={grouping} filters={filters} viewer={snapshot.viewer} onOpen={openDetails} onReview={openReview} work={work}
+    {tabActive && snapshot && (visible.length ? <ReviewResults view={view} cards={visible} grouping={grouping} filters={filters} viewer={snapshot.viewer} selectedNumber={selected?.number} onOpen={openDetails} onReview={openReview} work={work}
         {...(watcherTarget && { onSubscribe: subscribe, subscriptions, onFollow: follow, followed, followPending })} /> :
       <EmptyState icon={q || active.length ? "search" : "pr"}
         title={q || active.length ? "No matching pull requests" : snapshot.warnings.length ? "No pull requests in the available data" : "No open pull requests"}
         actions={q || active.length ? <Button onClick={reset}>Reset search and filters</Button> : undefined}>
         {q || active.length ? "Try another title, number, or filter." : undefined}
       </EmptyState>)}
-    </section>
+    </section>} detail={tabActive && card && snapshot && <ReviewDetail
+      cwd={cwd} repo={snapshot.repo} repositoryId={snapshot.repositoryId} viewer={snapshot.viewer} card={card} reviewIntent={selected?.reviewIntent} viewOnly={viewOnly}
+      inline onCancelBoardLaunch={() => { restoreReviewFocus.current = true; setSelected(null); }}
+      reviewModels={reviewModels} onOpenSession={openPanelSession(card)}
+      onOpenInReviews={onOpenInReviews && (() => onOpenInReviews({ repo: snapshot.repo, repositoryId: snapshot.repositoryId, viewer: snapshot.viewer, number: card.number }))}
+      projectFlows={flows} flow={panelFlow(card)} sessionMarks={sessionMarks}
+      savedAttempt={savedForCard(card)} onOpenReviewSession={onOpenReviewSession}
+      load={loadDetail} rulesCommand={rulesCommand} runCommand={runCommand} onRunSnapshot={pulls.noteRunSnapshot} onDiscussionLoaded={pulls.noteDiscussion} onRefreshBoard={refresh} onAccessLost={accessLost} onOpenFlow={onOpenFlow} onClose={() => setSelected(null)} />} />
     {tabActive && watcherTarget && subscriptionNumber !== null && <PrSubscriptionDialog key={subscriptionNumber}
       cwd={cwd} target={watcherTarget} command={rulesCommand} number={subscriptionNumber}
       owned={snapshot?.cards.some(item => item.number === subscriptionNumber && item.state === "open" &&
@@ -566,15 +574,7 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
       }} onClose={() => setSubscriptionNumber(null)} />}
     {tabActive && filtering && <ReviewFilters cards={snapshot?.cards ?? []} filters={filters} onClose={() => setFiltering(false)}
       onApply={(next) => { applyFilters(next); setFiltering(false); setSelected(null); }} />}
-    {tabActive && card && snapshot && <ReviewDetail key={JSON.stringify([snapshot.repositoryId, snapshot.viewer, card.number])}
-      cwd={cwd} repo={snapshot.repo} repositoryId={snapshot.repositoryId} viewer={snapshot.viewer} card={card} reviewIntent={selected?.reviewIntent} viewOnly={viewOnly}
-      onCancelBoardLaunch={() => { restoreReviewFocus.current = true; setSelected(null); }}
-      width={detailWidth} onResize={setDetailWidth}
-      reviewModels={reviewModels} onOpenSession={openPanelSession(card)}
-      onOpenInReviews={onOpenInReviews && (() => onOpenInReviews({ repo: snapshot.repo, repositoryId: snapshot.repositoryId, viewer: snapshot.viewer, number: card.number }))}
-      projectFlows={flows} flow={panelFlow(card)} sessionMarks={sessionMarks}
-      savedAttempt={savedForCard(card)} onOpenReviewSession={onOpenReviewSession}
-      load={loadDetail} rulesCommand={rulesCommand} runCommand={runCommand} onRunSnapshot={pulls.noteRunSnapshot} onDiscussionLoaded={pulls.noteDiscussion} onRefreshBoard={refresh} onAccessLost={accessLost} onOpenFlow={onOpenFlow} onClose={() => setSelected(null)} />}
+
   </div>;
 }
 
