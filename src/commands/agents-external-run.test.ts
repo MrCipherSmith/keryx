@@ -456,36 +456,49 @@ describe("flow 370 — `run claude-cli --write` stores a patch for review", () =
   });
 
   test("a SIGINT before the child spawns aborts the run: no child, no leftover worktree, handler removed", async () => {
-    const project = gitProject();
-    const sp = fakeSpawn([]);
-    const listenersBefore = process.listenerCount("SIGINT");
-    let outcome: ExternalChildOutcome | undefined;
-    await agentsExternalCommand(
-      ["run", "claude-cli", "--task", "edit", "--write"],
-      deps({
-        cwd: project,
-        run: {
-          config: ENABLED,
-          isTTY: false,
-          dataDir: path.join(root, "data"),
-          spawn: sp.port,
-          detect: async () => {
-            process.emit("SIGINT");
-            process.emit("SIGINT");
-            return { binaryFound: true };
+    // Hold a no-op SIGINT listener for the whole test. Bun can turn
+    // process.emit("SIGINT") into a real signal; once production removes its
+    // handler in `finally`, a deferred second Ctrl-C would take the default
+    // disposition and kill the suite with exit 130 (release.yml flake on
+    // v0.5.6). The swallow stays registered until after a tick so any deferred
+    // delivery still has a listener.
+    const swallow = (): void => {};
+    process.on("SIGINT", swallow);
+    try {
+      const project = gitProject();
+      const sp = fakeSpawn([]);
+      const listenersBefore = process.listenerCount("SIGINT");
+      let outcome: ExternalChildOutcome | undefined;
+      await agentsExternalCommand(
+        ["run", "claude-cli", "--task", "edit", "--write"],
+        deps({
+          cwd: project,
+          run: {
+            config: ENABLED,
+            isTTY: false,
+            dataDir: path.join(root, "data"),
+            spawn: sp.port,
+            detect: async () => {
+              process.emit("SIGINT");
+              process.emit("SIGINT");
+              return { binaryFound: true };
+            },
+            onOutcome: (o) => {
+              outcome = o;
+            },
           },
-          onOutcome: (o) => {
-            outcome = o;
-          },
-        },
-      }),
-    );
-    expect(sp.calls).toHaveLength(0);
-    expect(outcome?.status).not.toBe("Completed");
-    expect(process.exitCode).toBe(1);
-    expect(process.listenerCount("SIGINT")).toBe(listenersBefore);
-    const worktrees = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: project, env: withoutGitDiscoveryOverrides(process.env), encoding: "utf8" });
-    expect(worktrees.match(/^worktree /gm)).toHaveLength(1);
+        }),
+      );
+      expect(sp.calls).toHaveLength(0);
+      expect(outcome?.status).not.toBe("Completed");
+      expect(process.exitCode).toBe(1);
+      expect(process.listenerCount("SIGINT")).toBe(listenersBefore);
+      const worktrees = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: project, env: withoutGitDiscoveryOverrides(process.env), encoding: "utf8" });
+      expect(worktrees.match(/^worktree /gm)).toHaveLength(1);
+    } finally {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      process.off("SIGINT", swallow);
+    }
   });
 
   test("renderWriteRun prints agent-controlled paths with control characters escaped and says so", () => {
