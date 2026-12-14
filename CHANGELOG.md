@@ -5,6 +5,14 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.8] - 2026-12-14
+
+Keryx Desktop is unchanged at 0.3.6 (already published). `v0.5.7` was tagged but never published to npm (release suite exit 130); this is the first npm cut of the 0.5.7 changelog plus the suite fix.
+
+### Fixed
+
+- Release `bun run check` no longer exits 130 when external-agent / auth tests simulate Ctrl-C: those tests invoke the production SIGINT listener directly instead of `process.emit("SIGINT")`. (#1521)
+
 ## [0.5.7] - 2026-12-14
 
 **Keryx Desktop 0.3.6** bundles Keryx CLI 0.5.7.
