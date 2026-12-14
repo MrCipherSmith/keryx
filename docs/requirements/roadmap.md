@@ -1,5 +1,5 @@
 # Requirements Roadmap
-Version: 0.29.45
+Version: 0.29.46
 
 ## Status
 
@@ -811,6 +811,7 @@ carrying the measurement that found it and the reason it was not done then.
 | [Keryx Audit Remediation](keryx-audit-remediation/README.md) | R1, R2 implemented (flow 354, PR #774, 0.3.18); R3–R5 draft | 22 confirmed findings from the 2026-09-27 audit left open: provider stream contracts (EOF mid tool-call, in-stream errors, call ids), harness/shell error boundaries, redaction entropy and injection evasions, outbound URL screening, eight import cycles, the secret scan and health gates on keryx's own tree. Same-day fixes (0.3.14–0.3.16) recorded as closed. |
 | [Keryx P0 Improvements](keryx-p0-improvements/README.md) | W5 implemented (flow 353, PR #773, 0.3.17); W1–W4 draft | Five workstreams from the 2026-09-27 functional review: external agents run live (W1), `/rewind` file snapshots (W2), review as a GitHub Action with verifier status (W3), remote approval transport (W4), first-hour fixes — `keryx doctor`, did-you-mean, `mcp list` exit codes, memory search, health detection (W5). Package carries the review and the P1/P2 backlog. |
 | [Keryx Antigravity Agent](keryx-antigravity-agent/README.md) | **implemented (read-only, flow 357, 0.3.26)**; live run through keryx recorded | Google's Antigravity CLI (`agy`) as a line-stream external agent: registry row, stream-json codec, empty credential allowlist, `/external` block-list default, one-time consent, tool denials reported as `Denied`. `worktree-write` refused until line-stream writes exist. |
+| [Keryx Operator Assistant](keryx-operator-assistant/README.md) | draft (PRD, specification and plan written; nothing implemented) | A persistent per-machine assistant that answers granted approval requests and questions for sessions, escalates the rest to the operator in a Telegram topic with a suggested answer, and journals every decision; Desktop panel and Shell command; suggest-only first. |
 
 ## Collaborative Hub work metadata — implementation started 2026-11-01
 
