@@ -3,10 +3,10 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { withFileLock, writeFileAtomic } from "../lib/fs";
+import { writeFileAtomic } from "../lib/fs";
 import { readJsonFileOr } from "../lib/json";
 import { firstLineSaysMoved, isPrBound, type PrSnapshot } from "./complete-head-gate";
-import { beginPublicationReceipt, confirmPublicationReceipt, dropPublicationReceipt, headMovedLine, publicationMarker, readPublicationReceipt, receiptPublished } from "./publication-guard";
+import { beginPublicationReceipt, confirmPublicationReceipt, headMovedLine, publicationMarker, publicationRejection, publicationReviewId, readPublicationCopies, receiptPath, receiptPublished, rejectPublication, withPublicationLock } from "./publication-guard";
 import { readRunProfile } from "./run-profile";
 import { publicProjectReport } from "./report-overlay";
 import { renderRoundBlock, ROUND_BLOCK_VERSION, type RoundBlock, type RoundBlockFinding } from "./pr-comments";
@@ -16,6 +16,8 @@ import { computeVerdict, premiseRecords, type VerdictFinding } from "./verdict";
 import { withSpendSection } from "./dispatch-usage";
 import type { PremiseQuestionDecision } from "./operator-decisions";
 import { computeReadiness, failingItems, readinessRefusal, type ReadinessOptions, type ReadinessReport } from "./readiness";
+import { pullRequestPath } from "./session-publish-github";
+import { readSessionAttemptBinding } from "./session-attempt";
 import { cardPressFields, type CardPress, type ConfirmedVia, type ManagedReviewManifest } from "./types";
 
 export const REVIEW_EVENTS = ["COMMENT", "REQUEST_CHANGES", "APPROVE"] as const;
@@ -39,7 +41,7 @@ export type PublishOptions = {
    * The Desktop Attempt this package is registered as (./session-attempt.ts): its directory holds the receipt and the
    * lock Desktop's `desk-publish` also uses, and its id is the marker, so either path refuses what the other posted.
    */
-  publication?: { directory: string; id: string } | undefined;
+  publication?: { directory: string; id: string; verify?: () => Promise<void> } | undefined;
   /**
    * The round of the same Review that follows this package's Attempt, if any. Desktop refuses to publish an Attempt a
    * later round superseded (that round may already cover the new head), and so does the session path.
@@ -52,7 +54,7 @@ export type PublishOptions = {
    */
   reviewedHeadInPull?: ((ref: string, reviewed: string, current: string) => Promise<HeadInPull>) | undefined;
   /** Shows the body to the operator and answers whether to post it. */
-  confirm: (body: string, ref: string, event: ReviewEvent) => Promise<boolean>;
+  confirm: (body: string, ref: string, event: ReviewEvent, authorization: string) => Promise<boolean>;
   now?: (() => Date) | undefined;
   /** Set when the operator's yes came from a card instead of the terminal prompt; recorded in published.json. */
   confirmedVia?: ConfirmedVia | undefined;
@@ -254,6 +256,22 @@ export function buildRoundBlock(input: { body: string; round: number; reviewId: 
 }
 
 export async function publishReview(packageDir: string, options: PublishOptions): Promise<PublishResult> {
+  const attempt = options.publication;
+  return withPublicationLock(packageDir, async () => {
+    const verify = async () => {
+      const binding = await readSessionAttemptBinding(packageDir);
+      if (binding && binding.attemptId !== attempt?.id) throw new Error("access: Session publication binding changed. Publish again to verify the attempt.");
+      await attempt?.verify?.();
+    };
+    const publish = async () => {
+      await verify();
+      return publishReviewLocked(packageDir, options, verify);
+    };
+    return !attempt || attempt.directory === packageDir ? publish() : withPublicationLock(attempt.directory, publish);
+  });
+}
+
+async function publishReviewLocked(packageDir: string, options: PublishOptions, verify: () => Promise<void>): Promise<PublishResult> {
   const manifest = await readJsonFileOr<ManagedReviewManifest | undefined>(path.join(packageDir, "manifest.json"), undefined);
   if (manifest === undefined) throw new Error(`Managed review package has no readable manifest.json: ${packageDir}`);
   if (!isPrBound(manifest.target)) {
@@ -315,25 +333,35 @@ export async function publishReview(packageDir: string, options: PublishOptions)
   // Every receipt write goes to the Attempt's directory (Desktop's) and to the package's own, so neither a deleted Attempt
   // nor a later registration loses a publication.
   const receiptDirs = [...new Set([receiptDir, packageDir])];
-  const each = (write: (dir: string) => Promise<void>) => Promise.all(receiptDirs.map(write));
-  // Shared with Desktop (./publication-guard.ts): one publication per package, guarded by a receipt and the marker. The
-  // package's lock is always taken first, so two session publishers serialize whichever Attempt each one resolved.
-  const locked = <T>(fn: () => Promise<T>): Promise<T> => withFileLock(path.join(packageDir, "publication.lock"),
-    () => receiptDir === packageDir ? fn() : withFileLock(path.join(receiptDir, "publication.lock"), fn));
-  const url = await locked(async () => {
-    // A package published before it was registered keeps its receipt beside it: both places are read.
-    const receipts = await Promise.all(receiptDirs.map((dir) => readPublicationReceipt(dir)));
-    const receipt = receipts.find(receiptPublished) ?? receipts.find((item) => item !== undefined);
-    if (receiptPublished(receipt)) throw new Error(`Review ${manifest.reviewId} round ${roundBlock.round} has already been published${receipt!.url === undefined ? "" : `: ${receipt!.url}`}.`);
+  const each = async (write: (dir: string) => Promise<void>) => {
+    for (const dir of receiptDirs) await write(dir);
+  };
+  const key = pullRequestPath(ref);
+  const authorization = (await publicationRejection(receiptDirs)).join(":");
+  const url = await (async () => {
+    const copies = await readPublicationCopies(receiptDirs, key);
+    if (copies.conflict) throw new Error("The publication receipts disagree. The result is unknown; check the pull request.");
+    const receipt = copies.receipt;
+    if (receiptPublished(receipt)) {
+      const url = key && publicationReviewId(receipt?.url, key) !== undefined ? receipt?.url : undefined;
+      throw new Error(`Review ${manifest.reviewId} round ${roundBlock.round} has already been published${url ? `: ${url}` : "; its details could not be confirmed"}.`);
+    }
     if (receipt !== undefined) {
       const found = await options.findPublished?.(ref, marker);
-      if (typeof found === "string") {
+      if (typeof found === "string" && key && publicationReviewId(found, key) !== undefined) {
+        await verify();
         await each((dir) => confirmPublicationReceipt(dir, found));
         throw new Error(`Review ${manifest.reviewId} round ${roundBlock.round} has already been published: ${found}.`);
       }
-      throw new Error(`A previous publish of review ${manifest.reviewId} round ${roundBlock.round} has an unknown result. Check the pull request before sending another review; if it is not there, remove ${receiptDirs.map((dir) => path.join(dir, "publication-receipt.json")).join(" and ")} and publish again.`);
+      throw new Error(`A previous publish of review ${manifest.reviewId} round ${roundBlock.round} has an unknown result. Check the pull request without posting again. Do not remove ${receiptDirs.map(receiptPath).join(" and ")} to retry.`);
     }
-    if (!(await options.confirm(body, ref, event))) return null;
+    if (!(await options.confirm(body, ref, event, authorization))) return null;
+    await verify();
+    const current = await readJsonFileOr<ManagedReviewManifest | undefined>(path.join(packageDir, "manifest.json"), undefined);
+    if (!current || current.reviewId !== manifest.reviewId || JSON.stringify(current.target) !== JSON.stringify(manifest.target) ||
+      (readRoundNumber(packageDir) ?? 1) !== roundBlock.round || await readFile(path.join(packageDir, "report.md"), "utf8") !== stored) {
+      throw new Error("stale: The review package changed during confirmation. Publish again to see the current draft.");
+    }
     // The operator read the body for the head shown; a push while they read makes it stale.
     if (options.readiness?.prLookup !== undefined) {
       const now = await readPullRequest(options, ref);
@@ -355,14 +383,14 @@ export async function publishReview(packageDir: string, options: PublishOptions)
       if (result.uncertain === true) {
         throw new Error(`The review could not be confirmed (${result.detail}). Check the pull request before publishing again.`);
       }
-      await each(dropPublicationReceipt);
+      await rejectPublication(receiptDirs);
       throw new Error(`GitHub refused the review: ${result.detail}`);
     }
     // Desktop counts a receipt as published only with a URL: without GitHub's, the pull request's own stands in.
     const posted = result.url ?? (/^https:\/\/github\.com\//.test(ref) ? ref : undefined);
     await each((dir) => confirmPublicationReceipt(dir, posted, { event }));
     return posted ?? "";
-  });
+  })();
   if (url === null) return { readiness, body, event, partial, posted: false };
   await writeFileAtomic(
     path.join(packageDir, "published.json"),

@@ -8,16 +8,17 @@
 
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { cp, mkdir, readFile, realpath, rm } from "node:fs/promises";
+import { cp, lstat, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import path from "node:path";
-import { withFileLock, writeFileAtomic } from "../lib/fs";
+import { writeFileAtomic } from "../lib/fs";
 import { readJsonFileOr } from "../lib/json";
 import { knownFindingList } from "./autonomous-summary";
 import { isPrBound } from "./complete-head-gate";
 import { DeskRunStore, deskRunRoot } from "./desk-run-store";
-import { readPublicationReceipt, receiptPath } from "./publication-guard";
+import { readPublicationReceipt, receiptPath, withPublicationLock } from "./publication-guard";
 import { DESK_RUN_SCOPE, type DeskRun, type DeskRunKey } from "./desk-run-types";
 import { computeReadiness, failingItems, type ReadinessOptions } from "./readiness";
+import { scopedFile } from "./report-overlay";
 import { readRoundNumber } from "./round-record";
 import { pullRequestPath } from "./session-publish-github";
 import { newerRoundOf } from "./update-round";
@@ -26,6 +27,7 @@ import type { ManagedReviewManifest } from "./types";
 import { ingestedFindingCounts } from "./verdict";
 
 export const SESSION_ATTEMPT_FILE = "desk-attempt.json";
+const SESSION_SOURCE = "session-publication-source.json";
 const FULL_SHA = /^[0-9a-f]{40}$/i;
 
 export type SessionAttemptRecord = { attemptId: string; repositoryId: string; viewer: string; number: number };
@@ -45,7 +47,7 @@ export function sessionAttemptId(key: DeskRunKey, reviewId: string, round: numbe
 
 const ATTEMPT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Directories Desktop publication never reads; copying them made every registration move tens of megabytes. */
-const NOT_COPIED = new Set([SESSION_ATTEMPT_FILE, "publication.lock", "publication-receipt.json", "layers", "payloads", "node_modules"]);
+const NOT_COPIED = new Set([SESSION_ATTEMPT_FILE, "publication.lock", "publication-receipt.json", "publication-rejection", SESSION_SOURCE, "layers", "payloads", "node_modules"]);
 
 /**
  * Whether `source`, a path inside the session package `own`, goes into the Attempt's copy. Left out, beside
@@ -66,12 +68,48 @@ function copiedToAttempt(source: string, own: string): boolean {
  * pull request.
  */
 export async function readSessionAttempt(packageDir: string): Promise<SessionAttemptRecord | undefined> {
-  const value = await readJsonFileOr<Partial<SessionAttemptRecord> | undefined>(path.join(packageDir, SESSION_ATTEMPT_FILE), undefined);
-  if (!value || typeof value.attemptId !== "string" || !ATTEMPT_ID.test(value.attemptId) || typeof value.repositoryId !== "string" ||
-      typeof value.viewer !== "string" || typeof value.number !== "number") return undefined;
+  // Compatibility for callers only probing for a session. Publishers use the strict reader.
+  return readSessionAttemptBinding(packageDir).catch(() => undefined);
+}
+
+export async function readSessionAttemptBinding(packageDir: string): Promise<SessionAttemptRecord | undefined> {
+  const file = path.join(packageDir, SESSION_ATTEMPT_FILE);
+  try { await lstat(file); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new Error("access: Session publication binding could not be read.", { cause: error });
+  }
+  const raw = await scopedFile(packageDir, SESSION_ATTEMPT_FILE, 4096);
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw ?? ""); }
+  catch (error) { throw new Error("access: Invalid session publication attempt binding.", { cause: error }); }
+  const value = parsed as Partial<SessionAttemptRecord> | null;
+  if (!value || typeof value.attemptId !== "string" || !ATTEMPT_ID.test(value.attemptId) ||
+      typeof value.repositoryId !== "string" || !value.repositoryId || typeof value.viewer !== "string" || !value.viewer ||
+      typeof value.number !== "number" || !Number.isSafeInteger(value.number) || value.number < 1) {
+    throw new Error("access: Invalid session publication attempt binding.");
+  }
   const manifest = await readJsonFileOr<ManagedReviewManifest | undefined>(path.join(packageDir, "manifest.json"), undefined);
-  const pr = manifest === undefined ? undefined : pullRequestPath(manifest.target.ref);
-  return pr !== undefined && pr.number === value.number ? value as SessionAttemptRecord : undefined;
+  const pr = typeof manifest?.target?.ref === "string" ? pullRequestPath(manifest.target.ref) : undefined;
+  if (pr?.number !== value.number) throw new Error("access: Session publication binding targets a different pull request.");
+  return { attemptId: value.attemptId, repositoryId: value.repositoryId, viewer: value.viewer, number: value.number };
+}
+
+/** The original source, not a path inferred from untrusted metadata in the copied package. */
+export async function readSessionPublicationSource(directory: string): Promise<string | undefined> {
+  try { await lstat(path.join(directory, SESSION_SOURCE)); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new Error("access: Session publication source could not be read.", { cause: error });
+  }
+  const raw = await scopedFile(directory, SESSION_SOURCE, 4096);
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw ?? ""); }
+  catch (error) { throw new Error("access: Invalid session publication source.", { cause: error }); }
+  if (typeof parsed !== "string" || !path.isAbsolute(parsed) || path.normalize(parsed) !== parsed) {
+    throw new Error("access: Invalid session publication source.");
+  }
+  return parsed;
 }
 
 export type RegisterSessionInput = {
@@ -110,7 +148,7 @@ export async function registerSessionPackage(input: RegisterSessionInput): Promi
 
   const store = input.store ?? new DeskRunStore();
   try {
-    return await register(input, store, manifest, pr, headSha, report);
+    return await withPublicationLock(input.packageDir, () => register(input, store, manifest, pr, headSha, report));
   } finally {
     if (input.store === undefined) store.close();
   }
@@ -123,7 +161,7 @@ async function register(input: RegisterSessionInput, store: DeskRunStore, manife
   const own = await realpath(input.packageDir);
   if (own === storeRoot || own.startsWith(`${storeRoot}${path.sep}`)) return { skipped: "the package belongs to a Desktop review attempt" };
   const { baseRefOid, ...key } = await input.resolveKey(pr.repo, pr.number);
-  const bound = await readSessionAttempt(input.packageDir);
+  const bound = await readSessionAttemptBinding(input.packageDir);
   if (bound && (bound.repositoryId !== key.repositoryId || bound.viewer.toLowerCase() !== key.viewer.toLowerCase())) {
     return { skipped: "the package belongs to a different GitHub account or repository" };
   }
@@ -138,16 +176,17 @@ async function register(input: RegisterSessionInput, store: DeskRunStore, manife
   // `review start --target <pr>` without --base records the base branch (`origin/main`): the PR's base commit at the first
   // registration stands in, and later registrations keep it, so a retargeted PR never re-pins a base nobody reviewed.
   const recorded = manifest.target.base ?? "";
-  const registeredBase = store.byId(id)?.run.baseSha;
+  const registered = store.byId(id);
+  if (registered && (registered.cwd !== input.cwd || registered.run.source !== "session" ||
+      registered.key.repo.toLowerCase() !== key.repo.toLowerCase() || registered.key.repositoryId !== key.repositoryId ||
+      registered.key.number !== key.number || registered.key.viewer.toLowerCase() !== key.viewer.toLowerCase())) {
+    return { skipped: "the attempt belongs to a different project or GitHub target" };
+  }
+  const registeredBase = registered?.run.baseSha;
   const baseSha = FULL_SHA.test(recorded) ? recorded : registeredBase ?? baseRefOid ?? "";
   if (!FULL_SHA.test(baseSha)) return { skipped: "neither the package nor the pull request gives the full base commit it was reviewed against" };
   const record: SessionAttemptRecord = { attemptId: id, repositoryId: key.repositoryId, viewer: key.viewer, number: key.number };
   const directory = store.directory(id);
-  // An attempt the operator decided on (completed, closed, archived, deleted) keeps the evidence it was decided on.
-  if (store.byId(id)?.run.decision) {
-    await writeFileAtomic(path.join(input.packageDir, SESSION_ATTEMPT_FILE), `${JSON.stringify(record, null, 2)}\n`);
-    return { record };
-  }
   const readiness = await computeReadiness(input.packageDir, input.readiness ?? {});
   const hasReport = input.sessionId === undefined && report.trim() !== "" && !report.includes("No reviewer findings recorded yet.");
   const complete = hasReport && failingItems(readiness).length === 0;
@@ -185,9 +224,19 @@ async function register(input: RegisterSessionInput, store: DeskRunStore, manife
   await mkdir(directory, { recursive: true, mode: 0o700 });
   // Under the lock Desktop's save, skip and submit hold, so none of them reads a half-copied package (a preview reads
   // without the lock and may fail once while a copy runs; it is read again on refresh).
-  await withFileLock(path.join(directory, "publication.lock"), async () => {
+  const outcome = await withPublicationLock(directory, async () => {
+    const source = await readSessionPublicationSource(directory);
+    if (source && source !== own) return { skipped: "the attempt already belongs to another session package" };
+    if (bound && bound.attemptId !== id) return { skipped: "the package is already bound to a different attempt" };
+    const bind = async () => {
+      await writeFileAtomic(path.join(directory, SESSION_SOURCE), JSON.stringify(own), { mode: 0o600 });
+      await writeFileAtomic(path.join(own, SESSION_ATTEMPT_FILE), `${JSON.stringify(record, null, 2)}\n`);
+    };
     // Decided while this registration read the package: the decision stands and the copy stays.
-    if (store.byId(id)?.run.decision) return;
+    if (store.byId(id)?.run.decision) {
+      await bind();
+      return { record };
+    }
     // The copy is refreshed in place: the attempt directory keeps Desktop's own files (receipt, draft) beside it.
     const target = path.join(directory, "package");
     await rm(target, { recursive: true, force: true });
@@ -203,13 +252,14 @@ async function register(input: RegisterSessionInput, store: DeskRunStore, manife
     if (earlier !== undefined && await readPublicationReceipt(directory) === undefined) {
       await writeFileAtomic(receiptPath(directory), JSON.stringify(earlier), { mode: 0o600 });
     }
+    await bind();
     store.atomic(() => {
       store.recordSession(input.cwd, key, run, input.sessionOwner ?? store.byId(id)?.workerIdentity, input.taskToken ?? store.byId(id)?.taskToken);
       if (input.sessionId !== undefined && run.state === "running") store.supersedeSessionDrafts(input.cwd, key, input.sessionId, id, { baseSha: base, headSha: head });
     });
+    return { record };
   });
-  await writeFileAtomic(path.join(input.packageDir, SESSION_ATTEMPT_FILE), `${JSON.stringify(record, null, 2)}\n`);
-  return { record };
+  return outcome;
 }
 
 async function gitCommonDir(dir: string): Promise<string | undefined> {
@@ -260,25 +310,85 @@ export async function registerSessionPackageForProject(cwd: string, packageDir: 
   throw new Error(result.skipped);
 }
 
+export type SessionPublication = {
+  directory: string; id: string; verify: () => Promise<void>;
+  github: () => Promise<{ cwd: string; connection: import("./board-github").GithubConnection; head: string }>;
+};
+
 export type SessionRegistrar = (packageDir: string) => Promise<SessionAttemptRecord | undefined>;
 
 /**
  * Where `keryx review publish` keeps the receipt and which marker it writes: the package's Attempt, registered (or
- * refreshed) now, else the one it was registered as before. A registration that fails is a warning, not a refusal: the
- * package then publishes with its own receipt, as before flow 521.
+ * refreshed) now, else the one it was registered as before. An existing link must still resolve to the same project,
+ * account, target and round; an unbound package can still publish using its own receipt.
  */
 export async function sessionPublication(packageDir: string, register: SessionRegistrar | undefined, warn: (text: string) => void,
-  root: string = deskRunRoot()): Promise<{ directory: string; id: string } | undefined> {
-  let record: SessionAttemptRecord | undefined;
+  root: string = deskRunRoot(), requireRegistration = false): Promise<SessionPublication | undefined> {
+  const own = await realpath(packageDir);
+  const storeRoot = await realpath(root).catch(() => path.resolve(root));
+  if (own.startsWith(`${path.join(storeRoot, "attempts")}${path.sep}`)) {
+    throw new Error("access: Publish a Desktop-owned package through desk-publish, not review publish.");
+  }
+  const saved = await readSessionAttemptBinding(packageDir);
+  if (saved) await verifySessionPublication(packageDir, saved, root);
+  let record = saved;
   if (register !== undefined) {
     try {
       record = await register(packageDir);
     } catch (error) {
+      if (saved || requireRegistration) throw new Error("access: The session publication owner could not be verified.", { cause: error });
       warn(`not registered as a Desktop review attempt: ${error instanceof Error ? error.message : String(error)}`);
     }
+    if (saved && !record) throw new Error("access: The linked session publication is no longer available.");
   }
-  record ??= await readSessionAttempt(packageDir);
-  return record === undefined ? undefined : { directory: path.join(root, "attempts", record.attemptId), id: record.attemptId };
+  if (record === undefined) {
+    if (requireRegistration) throw new Error("access: The session publication owner could not be verified.");
+    return undefined;
+  }
+  await verifySessionPublication(packageDir, record, root);
+  return { directory: path.join(root, "attempts", record.attemptId), id: record.attemptId,
+    github: async () => {
+      const { cwd, key, run } = await verifySessionPublication(packageDir, record, root);
+      const { projectGithubConnection } = await import("./board-github");
+      const { namedGithubEnvironment } = await import("./github-cli");
+      const { verifyDeskSubject } = await import("./desk-run-service");
+      const auth = await projectGithubConnection(cwd, process.env, key.viewer);
+      await verifyDeskSubject(cwd, key, undefined, auth);
+      const connection = auth.login ? auth : { ...auth, login: key.viewer, env: await namedGithubEnvironment(cwd, key.viewer, auth.env) };
+      if (connection !== auth) await verifyDeskSubject(cwd, key, undefined, connection);
+      return { cwd, connection, head: run.headSha };
+    },
+    verify: async () => {
+      const current = await readSessionAttemptBinding(packageDir);
+      if (!current || current.attemptId !== record.attemptId) throw new Error("access: Session publication binding changed.");
+      await verifySessionPublication(packageDir, current, root);
+    } };
+}
+
+async function verifySessionPublication(packageDir: string, record: SessionAttemptRecord, root: string) {
+  const manifest = await readJsonFileOr<ManagedReviewManifest | undefined>(path.join(packageDir, "manifest.json"), undefined);
+  const pr = typeof manifest?.target?.ref === "string" ? pullRequestPath(manifest.target.ref) : undefined;
+  const store = new DeskRunStore(root, true);
+  try {
+    const attempt = store.byId(record.attemptId);
+    if (!attempt || !manifest || !pr) throw new Error("access: Session publication attempt identity could not be verified.");
+    const { key, run } = attempt;
+    const round = readRoundNumber(packageDir) ?? 1;
+    const own = await realpath(packageDir);
+    const project = await realpath(attempt.cwd);
+    const source = await readSessionPublicationSource(store.directory(record.attemptId));
+    const sameProject = own.startsWith(`${project}${path.sep}`) || await sessionProjectRoot(own, {
+      KERYX_REVIEW_SESSION_ID: "publication-binding", KERYX_REVIEW_SESSION_PROJECT_ROOT: project,
+    }) !== undefined;
+    if ((source && source !== own) || !sameProject || run.source !== "session" || run.id !== record.attemptId || key.repositoryId !== record.repositoryId ||
+        key.viewer.toLowerCase() !== record.viewer.toLowerCase() || key.number !== record.number || key.number !== pr.number ||
+        key.repo.toLowerCase() !== pr.repo.toLowerCase() || run.headSha !== manifest.target.head?.toLowerCase() ||
+        (FULL_SHA.test(manifest.target.base ?? "") && run.baseSha !== manifest.target.base?.toLowerCase()) ||
+        (run.id !== sessionAttemptId(key, manifest.reviewId, round) && run.id !== sessionAttemptId(key, manifest.reviewId, round, run.headSha))) {
+      throw new Error("access: Session publication attempt identity could not be verified.");
+    }
+    return attempt;
+  } finally { store.close(); }
 }
 
 /** The round of the same Review that follows the Attempt `attemptId`, read from the Desktop store; undefined when none does. */

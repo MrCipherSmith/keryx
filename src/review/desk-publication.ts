@@ -1,22 +1,26 @@
 import { createHash } from "node:crypto";
+import { realpath } from "node:fs/promises";
 import path from "node:path";
-import { withFileLock, writeFileAtomic } from "../lib/fs";
+import { isPathInside, writeFileAtomic } from "../lib/fs";
 import { boardGh, projectGithubConnection, verifyGithubBindingUnchanged, withCurrentGithubBinding, type GithubConnection } from "./board-github";
 import { parseDiffHunks, type ReviewComment } from "./bot/post";
 import { screenCommentBody } from "./bot/redaction";
 import { verifyDeskSubject } from "./desk-run-service";
 import { DeskRunStore } from "./desk-run-store";
-import { PUBLICATION_DRAFT, PUBLICATION_RECEIPT, PUBLICATION_REQUEST_LIMIT, PUBLICATION_SKIPPED, type PublicationAnswer, type PublicationOptionId, type PublicationRequest, type PublicationSettings, type PublicationState } from "./desk-publication-types";
+import { PUBLICATION_DRAFT, PUBLICATION_REQUEST_LIMIT, PUBLICATION_SKIPPED, type PublicationAnswer, type PublicationOptionId, type PublicationRequest, type PublicationSettings, type PublicationState } from "./desk-publication-types";
 import type { DeskRunKey } from "./desk-run-types";
 import { applyReviewOverlay, DESK_TEMPLATE_SELECTION, deskReportEvidence, deskReportFinding, deskReportRecommendation, projectReportSlots, projectReviewOverlay, renderDeskFinding,
   renderDeskReviewReport, reportFindingMetadata, reportTemplateFingerprint, scopedFile, type DeskReportFinding } from "./desk-review-report";
 import { namedGithubEnvironment, reviewCommandOptions, reviewTool } from "./github-cli";
-import { callGitHub, createGhPort, parseGhJson, renderRoundBlock } from "./pr-comments";
+import { callGitHub, createGhPort, renderRoundBlock } from "./pr-comments";
 import { premiseHoldState } from "./premise";
-import { beginPublicationReceipt, confirmPublicationReceipt, dropPublicationReceipt, headMovedLine, mergedLine, publicationMarker } from "./publication-guard";
+import { beginPublicationReceipt, confirmPublicationReceipt, dropPublicationReceipt, headMovedLine, mergedLine, publicationMarker, publicationRejection, publicationReviewId, readPublicationCopies, rejectPublication, withPublicationLock } from "./publication-guard";
 import { buildRoundBlock, PUBLISHED_BODY_LIMIT, type ReviewEvent } from "./publish";
 import { computeReadiness, failingItems } from "./readiness";
 import { readRoundNumber } from "./round-record";
+import { projectReviewPublication, readReviewState, type Verdict } from "./review-state";
+import { reviewStateId } from "./review-state-id";
+import { readSessionAttemptBinding, readSessionPublicationSource, SESSION_ATTEMPT_FILE, sessionAttemptId, sessionProjectRoot } from "./session-attempt";
 import type { ManagedReviewManifest } from "./types";
 import { earlierRoundAttempts, newerRoundOf, type NewerRound } from "./update-round";
 import { computeVerdict, premiseRecords, type VerdictFinding } from "./verdict";
@@ -30,8 +34,8 @@ type Draft = { settings: PublicationSettings; savedAt: string };
 /** How many earlier attempts an update round looks through for a draft to take answers from. */
 const answerSourceLimit = 8;
 type Operation = PublicationRequest | { kind: "automatic"; id: string; settings: PublicationSettings };
-type Receipt = { url?: string };
-type Prepared = { state: PublicationState; comments: ReviewComment[]; publicationBody: string; visibleBody: string; discussion?: string };
+type Confirmed = { url: string; event: ReviewEvent; at?: string | undefined; registered?: boolean | undefined };
+type Prepared = { receiptDirs: readonly string[]; link?: Awaited<ReturnType<typeof linkedRound>>; state: PublicationState; comments: ReviewComment[]; publicationBody: string; visibleBody: string; discussion?: string };
 type Subject = Awaited<ReturnType<typeof verifyDeskSubject>>;
 type HeadMoved = NonNullable<PublicationState["headMoved"]>;
 type PreviewCache = { key: string; expires: number; subject: Subject; placements?: [string, number[]][]; discussion?: string;
@@ -65,20 +69,119 @@ async function previewSubject(cwd: string, directory: string, key: DeskRunKey, a
   return { key: cacheKey, expires: Date.now() + 15_000, subject };
 }
 
+const projectedVerdict: Record<ReviewEvent, Verdict> = { APPROVE: "approve", COMMENT: "comment", REQUEST_CHANGES: "request-changes" };
+
+async function linkedRound(input: { cwd: string; key: DeskRunKey;
+  run: NonNullable<ReturnType<DeskRunStore["byId"]>>["run"]; manifest: ManagedReviewManifest; round: number }) {
+  const { cwd, key, run, manifest, round } = input;
+  if (run.source !== "session") return;
+  if (run.id !== sessionAttemptId(key, manifest.reviewId, round) && run.id !== sessionAttemptId(key, manifest.reviewId, round, run.headSha)) {
+    throw new Error("access: The stored package does not match the publication attempt ID.");
+  }
+  const id = reviewStateId(key.repo, key.number, key.viewer);
+  const review = await readReviewState(cwd, id);
+  if (!review) return;
+  const rounds = review.rounds.filter(row => row.number === round);
+  const candidate = rounds[0];
+  const packagePath = candidate?.package;
+  if (!packagePath || path.isAbsolute(packagePath) || path.normalize(packagePath) !== packagePath ||
+      !isPathInside(cwd, path.resolve(cwd, packagePath))) return;
+  const [original, binding] = await Promise.all([
+    json<ManagedReviewManifest>(cwd, `${packagePath}/manifest.json`, 2 * 1024 * 1024),
+    json<Record<string, unknown>>(cwd, `${packagePath}/${SESSION_ATTEMPT_FILE}`, 4096),
+  ]);
+  if (!original || original.reviewId !== manifest.reviewId) return;
+  if (!candidate || rounds.length !== 1 || review.id !== id || review.pr.repositoryId !== key.repositoryId ||
+      text(review.pr.repo).toLowerCase() !== key.repo.toLowerCase() || review.pr.number !== key.number ||
+      text(review.viewer).toLowerCase() !== key.viewer.toLowerCase() ||
+      candidate.baseSha !== run.baseSha || candidate.headSha !== run.headSha ||
+      text(original.target?.ref).toLowerCase() !== manifest.target.ref.toLowerCase() || original.target.head !== run.headSha ||
+      (sha.test(original.target.base ?? "") && original.target.base !== run.baseSha) ||
+      binding?.attemptId !== run.id || binding.repositoryId !== key.repositoryId || binding.number !== key.number ||
+      text(binding.viewer).toLowerCase() !== key.viewer.toLowerCase()) {
+    throw new Error("access: The package does not match the linked publication attempt.");
+  }
+  return { packagePath, round };
+}
+
+function publicationTime(value: unknown): string | undefined {
+  if (typeof value === "string" && Number.isFinite(Date.parse(value))) return new Date(value).toISOString();
+}
+
 function publicationLink(key: DeskRunKey, id: unknown): string | undefined {
   return typeof id === "number" && Number.isSafeInteger(id) && id > 0
     ? `https://github.com/${key.repo}/pull/${key.number}#pullrequestreview-${id}` : undefined;
 }
 
-async function findPreviousPublication(cwd: string, key: DeskRunKey, auth: GithubConnection, marker: string) {
-  const args = ["api", "--hostname", "github.com", "--paginate", `repos/${key.repo}/pulls/${key.number}/reviews?per_page=100`];
-  const data = parseGhJson(await boardGh(cwd, args, auth));
-  if (!Array.isArray(data)) return;
-  for (const item of data) {
-    const row = object(item);
-    if (text(object(row?.user)?.login).toLowerCase() === key.viewer.toLowerCase() &&
-        typeof row?.body === "string" && row.body.includes(marker)) return publicationLink(key, row.id);
+async function publicationDirectories(input: { cwd: string; directory: string; key: DeskRunKey;
+  run: NonNullable<ReturnType<DeskRunStore["byId"]>>["run"]; manifest: ManagedReviewManifest; round: number;
+  link: Awaited<ReturnType<typeof linkedRound>> }): Promise<readonly string[]> {
+  const { cwd, directory, key, run, manifest, round, link } = input;
+  if (run.source !== "session") return [directory];
+  const source = await readSessionPublicationSource(directory);
+  const linked = link && await realpath(path.join(cwd, link.packagePath));
+  const original = source ?? linked;
+  if (!original || (linked && original !== linked) || await realpath(original).catch(() => undefined) !== original) {
+    throw new Error("access: The original session publication package could not be verified.");
   }
+  const project = await realpath(cwd);
+  const sameProject = isPathInside(project, original) || await sessionProjectRoot(original, {
+    KERYX_REVIEW_SESSION_ID: "publication-binding", KERYX_REVIEW_SESSION_PROJECT_ROOT: project,
+  }) !== undefined;
+  if (!sameProject) throw new Error("access: The original publication package belongs to a different project.");
+  const [binding, recorded] = await Promise.all([
+    readSessionAttemptBinding(original), json<ManagedReviewManifest>(original, "manifest.json", 2 * 1024 * 1024),
+  ]);
+  if (binding?.attemptId !== run.id || binding.repositoryId !== key.repositoryId || binding.number !== key.number ||
+      binding.viewer.toLowerCase() !== key.viewer.toLowerCase() || recorded?.reviewId !== manifest.reviewId ||
+      text(recorded.target?.ref).toLowerCase() !== manifest.target.ref.toLowerCase() ||
+      text(recorded.target.head).toLowerCase() !== run.headSha || (sha.test(recorded.target.base ?? "") &&
+        recorded.target.base?.toLowerCase() !== run.baseSha) || (readRoundNumber(original) ?? 1) !== round) {
+    throw new Error("access: The original package does not match this publication attempt.");
+  }
+  return [directory, original];
+}
+
+const remoteEvent = (state: unknown): ReviewEvent | undefined =>
+  state === "APPROVED" ? "APPROVE" : state === "COMMENTED" ? "COMMENT" : state === "CHANGES_REQUESTED" ? "REQUEST_CHANGES" : undefined;
+
+async function findPreviousPublication(input: { cwd: string; key: DeskRunKey; auth: GithubConnection;
+  marker: string; head: string; id?: number | undefined }): Promise<Confirmed | undefined> {
+  const { cwd, key, auth, marker, head, id } = input;
+  // Do not use the preview cache for recovery. Pin even an unbound account after checking its effective viewer.
+  await verifyDeskSubject(cwd, key, undefined, auth);
+  const pinned = auth.login ? auth : { ...auth, login: key.viewer, env: await namedGithubEnvironment(cwd, key.viewer, auth.env) };
+  if (pinned !== auth) await verifyDeskSubject(cwd, key, undefined, pinned);
+  const resource = `repos/${key.repo}/pulls/${key.number}/reviews`;
+  const args = id === undefined ? ["--paginate", `${resource}?per_page=100`, "--slurp"] : [`${resource}/${id}`];
+  let response: unknown;
+  try {
+    response = JSON.parse(await boardGh(cwd, ["api", "--hostname", "github.com", ...args], pinned)) as unknown;
+  } catch {
+    // A missing review (or failed read) is not proof that nothing was posted. Recheck the project binding before returning.
+    verifyGithubBindingUnchanged(pinned);
+    return undefined;
+  }
+  const rows: unknown[] = id !== undefined ? [response] : Array.isArray(response) ? response.flat(1) : [];
+  const matches = rows.flatMap(item => {
+    const row = object(item);
+    const event = remoteEvent(row?.state);
+    const url = publicationLink(key, row?.id);
+    if (!url || !event || publicationReviewId(row?.html_url, key) !== row?.id ||
+        text(object(row?.user)?.login).toLowerCase() !== key.viewer.toLowerCase() || row?.commit_id !== head ||
+        (id === undefined ? typeof row.body !== "string" || row.body.trimEnd().split(/\r?\n/).at(-1) !== marker : row.id !== id)) return [];
+    return [{ url, event, at: publicationTime(row.submitted_at) }];
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+async function projectConfirmed(input: { cwd: string; key: DeskRunKey; run: NonNullable<ReturnType<DeskRunStore["byId"]>>["run"];
+  link: NonNullable<Awaited<ReturnType<typeof linkedRound>>>; receipt: Confirmed; auth: GithubConnection }) {
+  const { cwd, key, run, link, receipt, auth } = input;
+  await verifyDeskSubject(cwd, key, undefined, auth);
+  verifyGithubBindingUnchanged(auth);
+  await projectReviewPublication(cwd, { key, ...link, baseSha: run.baseSha, headSha: run.headSha,
+    url: receipt.url, verdict: projectedVerdict[receipt.event], at: receipt.at, registered: receipt.registered });
 }
 
 async function publicationDiscussion(cwd: string, key: DeskRunKey, auth: GithubConnection) {
@@ -159,17 +262,24 @@ async function prepare(input: {
   const packageDir = path.join(directory, "package");
   const target = `https://github.com/${key.repo}/pull/${key.number}`;
   const manifest = await json<ManagedReviewManifest>(directory, "package/manifest.json", 2 * 1024 * 1024);
-  if (manifest?.target?.ref.toLowerCase() !== target.toLowerCase() ||
-      manifest.target.base !== run.baseSha || manifest.target.head !== run.headSha) {
+  if (text(manifest?.target?.ref).toLowerCase() !== target.toLowerCase() ||
+      manifest?.target?.base !== run.baseSha || manifest.target.head !== run.headSha) {
     throw new Error("configuration: This review has no matching local package to publish.");
   }
-  const [recorded, verdict, draft, receipt, skipped, { overlay, overlayWarning }, readiness, report] = await Promise.all([
+  if (!manifest || typeof manifest.reviewId !== "string" || !manifest.reviewId) {
+    throw new Error("configuration: This review has no matching local package identity.");
+  }
+  const roundNumber = readRoundNumber(packageDir) ?? 1;
+  const [recorded, verdict, draft, skipped, { overlay, overlayWarning }, readiness, report, link] = await Promise.all([
     premiseRecords(packageDir), computeVerdict(packageDir),
     json<Draft>(directory, PUBLICATION_DRAFT, draftLimit),
-    json<Receipt>(directory, PUBLICATION_RECEIPT, 4096),
     scopedFile(directory, PUBLICATION_SKIPPED, 64),
     projectReviewOverlay(cwd), computeReadiness(packageDir), scopedFile(directory, "package/report.md", 2 * 1024 * 1024),
+    linkedRound({ cwd, key, run, manifest, round: roundNumber }),
   ]);
+  const receiptDirs = await publicationDirectories({ cwd, directory, key, run, manifest, round: roundNumber, link });
+  const [copies, rejection] = await Promise.all([readPublicationCopies(receiptDirs, key), publicationRejection(receiptDirs)]);
+  const receipt = copies.conflict ? undefined : copies.receipt;
   const recordFor = (entry: VerdictFinding) => recorded.records.find(row =>
     row.id === entry.id && (!row.reviewer || row.reviewer === entry.reviewer));
   const questionId = (entry: VerdictFinding) => text(recordFor(entry)?.global_id) || entry.id;
@@ -285,7 +395,6 @@ async function prepare(input: {
       await writeFileAtomic(path.join(directory, previewCacheFile), encoded, { mode: 0o600 }).catch(() => undefined);
     }
   }
-  const roundNumber = readRoundNumber(packageDir) ?? 1;
   const solo = run.options?.orchestrator === false;
   const slots = projectReportSlots(overlay, report, roundNumber, settings.verdict, !solo);
   const emptyOverlay = overlay?.kind === "slots" && Object.keys(slots).length === 0;
@@ -324,14 +433,30 @@ async function prepare(input: {
   body += `\n\n${renderRoundBlock(round)}`;
   const marker = publicationMarker(request.id);
   body += `\n\n${marker}`;
-  const publishedUrl = receipt && (receipt.url ?? await findPreviousPublication(cwd, key, auth, marker));
+  const id = publicationReviewId(receipt?.url, key);
+  const event = receipt?.event;
+  let confirmed: Confirmed | undefined = typeof receipt?.url === "string" && id !== undefined && event
+    ? { url: receipt.url, event, at: publicationTime(receipt.at), registered: receipt.registered === true } : undefined;
+  if (request.kind === "preview" && receipt && !confirmed && (receipt.url === undefined || id !== undefined)) {
+    confirmed = await findPreviousPublication({ cwd, key, auth, marker, head: run.headSha, id });
+    if (confirmed) {
+      confirmed.registered = confirmed.at === undefined;
+      confirmed.at ??= new Date().toISOString();
+      verifyGithubBindingUnchanged(auth);
+      for (const dir of receiptDirs) await confirmPublicationReceipt(dir, confirmed.url, confirmed);
+    }
+  }
+  if (request.kind === "preview" && link && confirmed) await projectConfirmed({ cwd, key, run, link, receipt: confirmed, auth });
+  const publishedUrl = confirmed?.url;
   // A further push changes the current head, so it must make an earlier as-is preview stale.
-  const digest = hash([request.id, key, run.headSha, settings, body, comments, questions, discussion,
+  const digest = hash([request.id, key, run.headSha, settings, body, comments, questions, discussion, rejection,
     ...(headMoved ? [headMoved.currentHead] : []), ...(merged ? ["merged", mergedHead ?? run.headSha] : [])]);
   const approval = eventFor[settings.verdict] === "APPROVE";
   const templateChanged = request.kind === "automatic" &&
     await json<string>(directory, DESK_TEMPLATE_SELECTION, 128) !== reportTemplateFingerprint(overlay);
   const blockedReason = publishedUrl ? "This review has already been published."
+    : copies.conflict ? "The publication receipts disagree. The result is unknown; check the pull request."
+    : receipt?.url !== undefined || receipt?.posted === true ? "Publication was recorded, but its details could not be confirmed."
     : receipt ? "A previous submission has an unknown result. Check the pull request before sending another review."
     // A closed pull request or a changed base comes first: no round of this review can publish then (T16 B2).
     : !current && !merged && (!open || !headMoved && newerRound === undefined)
@@ -340,7 +465,7 @@ async function prepare(input: {
     : answerLimitExceeded ? "This review has too many answers to submit together. Split the review into smaller runs."
     : !answered ? "Answer each finding question before publishing."
     : overlay?.kind === "slots" && !settings.general ? "Enable General comment to include the project report overlay."
-    : request.kind === "automatic" && (headMoved || skipped || !complete || overlayWarning || emptyOverlay || templateChanged || overlay?.requiresApproval)
+    : request.kind === "automatic" && (headMoved || skipped || rejection.length > 0 || !complete || overlayWarning || emptyOverlay || templateChanged || overlay?.requiresApproval)
       ? "This review needs a publication decision in Desktop."
     : !englishReviewText([visibleBody, ...comments.map(comment => comment.body)].join("\n"))
       ? "GitHub reviews must be written in English. This draft contains non-English prose."
@@ -351,7 +476,7 @@ async function prepare(input: {
     : !settings.general && !comments.length ? headMoved || mergedHead
       ? "Enable General comment. Inline comments are not available when publishing for an earlier commit."
       : "Enable General comment or select inline comments that are on the diff." : undefined;
-  return { state: { version: 1, settings, body: visibleBody, ...(edited && { edited: true as const, generatedBody }),
+  return { link, receiptDirs, state: { version: 1, settings, body: visibleBody, ...(edited && { edited: true as const, generatedBody }),
     inlineCount: comments.length, inlineComments: comments,
     questions: answerLimitExceeded ? [] : questions, overlayAvailable: !!overlay && !emptyOverlay,
     ...(overlay?.requiresApproval && { overlayRequiresApproval: true }),
@@ -396,6 +521,16 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
   const connection = await projectGithubConnection(cwd, process.env, key.viewer);
   const store = new DeskRunStore(undefined, true);
   const directory = store.directory(request.id);
+  try {
+    if (!store.byId(request.id)) throw new Error("access: A verified local review for this account and pull request was not found.");
+  } finally { store.close(); }
+  return withPublicationLock(directory, () => publicationLocked({ cwd, key, request, confirmSubmit, connection, directory }));
+}
+
+async function publicationLocked(input: { cwd: string; key: DeskRunKey; request: Operation;
+  confirmSubmit: ((state: PublicationState) => Promise<void>) | undefined; connection: GithubConnection; directory: string }): Promise<PublicationState> {
+  const { cwd, key, request, confirmSubmit, connection, directory } = input;
+  const store = new DeskRunStore(undefined, true);
   const { attempt, earlier, newerRound } = (() => {
     try {
       const found = store.byId(request.id);
@@ -410,7 +545,7 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
   const run = attempt?.run;
   if (!attempt || !run?.result?.reviewed || run.source === "existing" ||
       (run.state !== "completed" && run.state !== "partial") ||
-      (request.kind === "automatic" && (!run.options?.autoPublish || run.state !== "completed" || run.decision || attempt.cwd !== cwd)) ||
+      attempt.cwd !== cwd || (request.kind === "automatic" && (!run.options?.autoPublish || run.state !== "completed" || run.decision)) ||
       attempt.key.number !== key.number || attempt.key.repositoryId !== key.repositoryId ||
       attempt.key.repo.toLowerCase() !== key.repo.toLowerCase() || attempt.key.viewer.toLowerCase() !== key.viewer.toLowerCase() ||
       !sha.test(run.baseSha) || !sha.test(run.headSha) ||
@@ -459,104 +594,107 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
       throw new Error("stale: The pull request changed. Refresh the preview and check the draft before publishing.");
     }
   };
+  const { state, comments, publicationBody, visibleBody, discussion, link, receiptDirs } = await render();
   if (request.kind === "preview") {
-    const { state } = await render();
     verifyGithubBindingUnchanged(connection);
     return state;
   }
-  return withFileLock(path.join(directory, "publication.lock"), async () => {
-    const { state, comments, publicationBody, visibleBody, discussion } = await render();
-    if (request.kind === "skip") {
-      if (state.publishedUrl) return state;
-      await writeFileAtomic(path.join(directory, PUBLICATION_SKIPPED), "true", { mode: 0o600 });
-      return { ...state, skipped: true };
-    }
-    const savedAt = new Date().toISOString();
-    if (request.kind === "edit") {
-      verifyGithubBindingUnchanged(connection);
-      const { bodyOverride: _previous, ...kept } = state.settings;
-      const body = request.body === null || request.body.trim() === "" ? undefined : request.body;
-      const edited: Draft = { settings: body === undefined ? kept : { ...kept, bodyOverride: body }, savedAt };
-      const encoded = JSON.stringify(edited);
-      if (Buffer.byteLength(encoded) > draftLimit) throw new Error("configuration: The edited review is too large to save. Shorten it.");
-      await writeFileAtomic(path.join(directory, "publication-draft.json"), encoded, { mode: 0o600 });
-      return { ...(await render()).state, savedAt };
-    }
-    const draft: Draft = { settings: state.settings, savedAt };
-    const encoded = JSON.stringify(draft);
-    if (Buffer.byteLength(encoded) > draftLimit) throw new Error("configuration: The review settings are too large to save. Split the review.");
-    const save = () => writeFileAtomic(path.join(directory, PUBLICATION_DRAFT), encoded, { mode: 0o600 });
-    if (request.kind === "save") {
-      // A posted review's settings are its record: a later save would change the verdict the board shows for it.
-      if (state.publishedUrl) throw new Error("configuration: This review has already been published.");
-      verifyGithubBindingUnchanged(connection);
-      await save();
-      return { ...state, savedAt };
-    }
-    if (request.kind === "submit" && request.digest !== state.digest) throw new Error("stale: The review preview changed. Refresh it before submitting.");
-    if (!state.canSubmit) throw new Error(`configuration: ${state.blockedReason}`);
-    if (request.kind === "submit" && !confirmSubmit) throw new Error("permission: Confirm the exact review before publishing.");
-    const outbound = { event: eventFor[state.settings.verdict], body: publicationBody, comments, commit_id: mergedHead ?? run.headSha };
-    // The text a person reads is screened: the visible body and each inline comment. The round block and the marker
-    // appended to it are generated from ids, paths and line numbers the visible body already prints, plus commit and
-    // quote hashes, and those hashes and numeric ids read as secrets and phone numbers to the screen.
-    for (const body of [visibleBody, ...comments.map(comment => comment.body)]) {
-      if (!(await screenCommentBody(cwd, body)).ok) {
-        throw new Error("configuration: The security output check withheld this draft. Review the selected content before submitting.");
-      }
-    }
-    if (request.kind === "submit") await confirmSubmit?.(state);
-    await verifySubject(connection);
-    // Pin only after independently verifying the active viewer with the default connection.
-    const auth: GithubConnection = connection.login ? connection : {
-      ...connection, login: key.viewer, env: await namedGithubEnvironment(cwd, key.viewer, connection.env),
-    };
-    if (auth !== connection) await verifySubject(auth);
-    if (discussion && discussion !== await publicationDiscussion(cwd, key, auth)) {
-      throw new Error("stale: The pull request discussion changed. Refresh the preview and check the draft before publishing.");
-    }
+  if (request.kind === "skip") {
+    if (state.publishedUrl) return state;
+    await writeFileAtomic(path.join(directory, PUBLICATION_SKIPPED), "true", { mode: 0o600 });
+    return { ...state, skipped: true };
+  }
+  const savedAt = new Date().toISOString();
+  if (request.kind === "edit") {
+    verifyGithubBindingUnchanged(connection);
+    const { bodyOverride: _previous, ...kept } = state.settings;
+    const body = request.body === null || request.body.trim() === "" ? undefined : request.body;
+    const edited: Draft = { settings: body === undefined ? kept : { ...kept, bodyOverride: body }, savedAt };
+    const encoded = JSON.stringify(edited);
+    if (Buffer.byteLength(encoded) > draftLimit) throw new Error("configuration: The edited review is too large to save. Shorten it.");
+    await writeFileAtomic(path.join(directory, "publication-draft.json"), encoded, { mode: 0o600 });
+    return { ...(await render()).state, savedAt };
+  }
+  const draft: Draft = { settings: state.settings, savedAt };
+  const encoded = JSON.stringify(draft);
+  if (Buffer.byteLength(encoded) > draftLimit) throw new Error("configuration: The review settings are too large to save. Split the review.");
+  const save = () => writeFileAtomic(path.join(directory, PUBLICATION_DRAFT), encoded, { mode: 0o600 });
+  if (request.kind === "save") {
+    // A posted review's settings are its record: a later save would change the verdict the board shows for it.
+    if (state.publishedUrl) throw new Error("configuration: This review has already been published.");
+    verifyGithubBindingUnchanged(connection);
     await save();
-    // Persist the intent before the network call. A lost response must not cause a duplicate review.
-    await beginPublicationReceipt(directory);
-    const options = reviewCommandOptions(cwd, auth.env);
-    let rejected: number | undefined;
-    let postStarted = false;
-    const port = createGhPort(async (argv, stdin) => {
-      const proc = withCurrentGithubBinding(auth, () => Bun.spawn([reviewTool("gh", auth.env), "api", "--hostname", "github.com", ...argv.slice(2)], {
-        cwd, env: options.env, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
-        stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(options.timeout),
-      }));
-      postStarted = true;
-      const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-      if (exitCode !== 0) {
-        const status = /\(HTTP (400|401|403|404|422)\)/.exec(stderr)?.[1];
-        if (status) rejected = Number(status);
-      }
-      return { stdout, stderr: "", exitCode };
-    });
-    let posted: unknown;
-    try {
-      posted = await callGitHub(port, { method: "POST", path: `repos/${key.repo}/pulls/${key.number}/reviews`, body: outbound });
-    } catch (error) {
-      if (rejected !== undefined || !postStarted) {
-        await dropPublicationReceipt(directory);
-        // eslint-disable-next-line preserve-caught-error -- GitHub errors can contain private review bodies.
-        if (rejected === 422) throw new Error("configuration: GitHub rejected this review. Check the verdict and inline comments. Authors cannot approve their own pull requests.");
-        // eslint-disable-next-line preserve-caught-error -- GitHub errors can contain private review bodies.
-        if (rejected !== undefined) throw new Error("permission: GitHub refused the review. Check the project's account and its permission to submit reviews.");
-        if (error instanceof Error && /^(access|configuration):/.test(error.message)) throw error;
-        // eslint-disable-next-line preserve-caught-error -- Subprocess errors can include private arguments.
-        throw new Error("unavailable: GitHub CLI could not start. Retry when it is available.");
-      }
-      // eslint-disable-next-line preserve-caught-error -- GitHub subprocess errors may contain private response bodies.
-      throw new Error("unavailable: Submission could not be confirmed. Check the pull request before sending another review.");
+    return { ...state, savedAt };
+  }
+  if (request.kind === "submit" && request.digest !== state.digest) throw new Error("stale: The review preview changed. Refresh it before submitting.");
+  if (!state.canSubmit) throw new Error(`configuration: ${state.blockedReason}`);
+  if (request.kind === "submit" && !confirmSubmit) throw new Error("permission: Confirm the exact review before publishing.");
+  const outbound = { event: eventFor[state.settings.verdict], body: publicationBody, comments, commit_id: mergedHead ?? run.headSha };
+  // The text a person reads is screened: the visible body and each inline comment. The round block and the marker
+  // appended to it are generated from ids, paths and line numbers the visible body already prints, plus commit and
+  // quote hashes, and those hashes and numeric ids read as secrets and phone numbers to the screen.
+  for (const body of [visibleBody, ...comments.map(comment => comment.body)]) {
+    if (!(await screenCommentBody(cwd, body)).ok) {
+      throw new Error("configuration: The security output check withheld this draft. Review the selected content before submitting.");
     }
-    const publishedUrl = publicationLink(key, object(posted)?.id);
-    if (!publishedUrl) {
-      throw new Error("unavailable: Submission could not be confirmed. Check the pull request before sending another review.");
+  }
+  if (request.kind === "submit") await confirmSubmit?.(state);
+  await verifySubject(connection);
+  // Pin only after independently verifying the active viewer with the default connection.
+  const auth: GithubConnection = connection.login ? connection : {
+    ...connection, login: key.viewer, env: await namedGithubEnvironment(cwd, key.viewer, connection.env),
+  };
+  if (auth !== connection) await verifySubject(auth);
+  if (discussion && discussion !== await publicationDiscussion(cwd, key, auth)) {
+    throw new Error("stale: The pull request discussion changed. Refresh the preview and check the draft before publishing.");
+  }
+  await save();
+  // Persist the intent before the network call. A lost response must not cause a duplicate review.
+  for (const dir of receiptDirs) await beginPublicationReceipt(dir);
+  const options = reviewCommandOptions(cwd, auth.env);
+  let rejected: number | undefined;
+  let postStarted = false;
+  const port = createGhPort(async (argv, stdin) => {
+    const proc = withCurrentGithubBinding(auth, () => Bun.spawn([reviewTool("gh", auth.env), "api", "--hostname", "github.com", ...argv.slice(2)], {
+      cwd, env: options.env, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
+      stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(options.timeout),
+    }));
+    postStarted = true;
+    const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    if (exitCode !== 0) {
+      const status = /\(HTTP (400|401|403|404|422)\)/.exec(stderr)?.[1];
+      if (status) rejected = Number(status);
     }
-    await confirmPublicationReceipt(directory, publishedUrl, { event: outbound.event, verdict: state.settings.verdict });
-    const { skipped: _skipped, ...published } = state;
-    return { ...published, savedAt, publishedUrl, canSubmit: false, blockedReason: "This review has already been published." };
+    return { stdout, stderr: "", exitCode };
   });
+  let posted: unknown;
+  try {
+    posted = await callGitHub(port, { method: "POST", path: `repos/${key.repo}/pulls/${key.number}/reviews`, body: outbound });
+  } catch (error) {
+    if (rejected !== undefined || !postStarted) {
+      if (rejected !== undefined) await rejectPublication(receiptDirs);
+      else for (const dir of receiptDirs) await dropPublicationReceipt(dir);
+      // eslint-disable-next-line preserve-caught-error -- GitHub errors can contain private review bodies.
+      if (rejected === 422) throw new Error("configuration: GitHub rejected this review. Check the verdict and inline comments. Authors cannot approve their own pull requests.");
+      // eslint-disable-next-line preserve-caught-error -- GitHub errors can contain private review bodies.
+      if (rejected !== undefined) throw new Error("permission: GitHub refused the review. Check the project's account and its permission to submit reviews.");
+      if (error instanceof Error && /^(access|configuration):/.test(error.message)) throw error;
+      // eslint-disable-next-line preserve-caught-error -- Subprocess errors can include private arguments.
+      throw new Error("unavailable: GitHub CLI could not start. Retry when it is available.");
+    }
+    // eslint-disable-next-line preserve-caught-error -- GitHub subprocess errors may contain private response bodies.
+    throw new Error("unavailable: Submission could not be confirmed. Check the pull request before sending another review.");
+  }
+  const response = object(posted);
+  const publishedUrl = publicationLink(key, response?.id);
+  if (!publishedUrl || (response?.html_url !== undefined && publicationReviewId(response.html_url, key) !== response.id)) {
+    throw new Error("unavailable: Submission could not be confirmed. Check the pull request before sending another review.");
+  }
+  const submittedAt = publicationTime(response?.submitted_at);
+  const receipt = { url: publishedUrl, event: outbound.event, verdict: state.settings.verdict,
+    at: submittedAt ?? new Date().toISOString(), registered: submittedAt === undefined };
+  for (const dir of receiptDirs) await confirmPublicationReceipt(dir, publishedUrl, receipt);
+  if (link) await projectConfirmed({ cwd, key, run, link, receipt, auth });
+  const { skipped: _skipped, ...published } = state;
+  return { ...published, savedAt, publishedUrl, canSubmit: false, blockedReason: "This review has already been published." };
 }

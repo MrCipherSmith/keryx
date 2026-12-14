@@ -8,7 +8,8 @@ import type { ReviewBoardSnapshot } from "./board-types";
 import { ensureKeryxConfigDir, keryxDataDir, readConfigFile } from "../lib/config-dir";
 import { processPresence, type ProcessIdentity } from "../lib/hub-machine/process-identity";
 import { deskOptionsKey, parseDeskReviewOptions, type DeskReviewOptions } from "./desk-run-options";
-import { isPublicationVerdict, PUBLICATION_DRAFT, PUBLICATION_RECEIPT, PUBLICATION_SKIPPED, receiptVerdict, type PublicationOutcome, type PublicationVerdict } from "./desk-publication-types";
+import { publicationEvent, publicationReviewId } from "./publication-guard";
+import { PUBLICATION_RECEIPT, PUBLICATION_SKIPPED, receiptVerdict, type PublicationOutcome, type PublicationVerdict } from "./desk-publication-types";
 import { canContinueDeskRun, DESK_RUN_SCOPE, type DeskReviewAction } from "./desk-run-types";
 import { summarizeReviewerAssignments } from "./reviewer-activity";
 import type { ReviewAttemptSummary, ReviewOnHeadMove, ReviewRow, ReviewSource } from "./review-entity";
@@ -506,22 +507,15 @@ export class DeskRunStore {
     return state === "completed" && coverage === "complete" ? "pending" : undefined;
   }
 
-  /**
-   * The verdict of a published attempt, from its receipt: every publisher records what it posted there. A receipt
-   * written before that falls back to Desktop's draft, which Desktop saves with the exact settings right before a post.
-   */
-  private publishedVerdict(id: string): PublicationVerdict | undefined {
-    const parse = (file: string): unknown => {
-      const read = readConfigFile(path.join(this.directory(id), file));
-      if (!read.ok) return undefined;
-      try { return JSON.parse(read.text) as unknown; } catch { return undefined; }
-    };
-    const receipt = parse(PUBLICATION_RECEIPT);
-    const recorded = receiptVerdict(receipt);
-    if (recorded) return recorded;
-    const legacy = receipt && typeof receipt === "object" && !("event" in receipt);
-    const draft = legacy ? (parse(PUBLICATION_DRAFT) as { settings?: { verdict?: unknown } } | undefined)?.settings?.verdict : undefined;
-    return isPublicationVerdict(draft) ? draft : undefined;
+  /** The verdict takes a valid event and an exact PR review URL; a coarse publication marker is not evidence. */
+  private publishedVerdict(id: string, key: Pick<DeskRunKey, "repo" | "number">): PublicationVerdict | undefined {
+    const read = readConfigFile(path.join(this.directory(id), PUBLICATION_RECEIPT));
+    if (!read.ok) return undefined;
+    let receipt: unknown;
+    try { receipt = JSON.parse(read.text) as unknown; } catch { return undefined; }
+    return receipt && typeof receipt === "object" && "event" in receipt && publicationEvent(receipt.event) &&
+      "url" in receipt && publicationReviewId(receipt.url, key) !== undefined
+      ? receiptVerdict(receipt) : undefined;
   }
 
   history(key: DeskRunKey, id?: string): DeskRunSnapshot {
@@ -567,7 +561,7 @@ export class DeskRunStore {
           this.publication(run.id, run.state, run.result.coverage);
         if (publication) run.publication = publication;
         if (publication === "published") {
-          const verdict = this.publishedVerdict(run.id);
+          const verdict = this.publishedVerdict(run.id, key);
           if (verdict) run.publishedVerdict = verdict;
         }
         run.result.report = row.report;
@@ -611,7 +605,7 @@ export class DeskRunStore {
   attachBadges(snapshot: { repositoryId: string; viewer: string; cards: BadgeCard[] }, sessionRuns?: ReadonlyMap<number, BadgeRun[]>) {
     type Row = { id: string; createdAt: string; sessionId: string | null; pr: number; awaitingAnswer: number; state: DeskRun["state"]; source: DeskRun["source"]; base: string | null; coverage: string | null;
       head: string | null; baseSha: string; headSha: string; planned: number | null; finished: number | null; completed: number | null; wave: number | null;
-      round: number | null };
+      round: number | null; repositoryName: string | null };
     // Join the requested cards using the (repo,viewer,pr) index. Historical rows for other PRs never
     // cross the SQLite boundary; of other revisions only active runs and, per card, the single newest
     // finished run with a recorded result (the outdated badge) do. No reports or session histories are returned.
@@ -648,7 +642,8 @@ export class DeskRunStore {
           row_number() OVER (PARTITION BY card,finished ORDER BY created DESC,seq DESC)=1) AS wanted
         FROM picked
       )
-      SELECT r.id,r.pr,p.created AS createdAt,json_extract(r.details,'$.sessionId') AS sessionId, CASE WHEN r.state='running' THEN ${pending} ELSE 0 END AS awaitingAnswer,
+      SELECT r.id,r.pr,p.created AS createdAt,json_extract(r.request,'$.repo') AS repositoryName,
+        json_extract(r.details,'$.sessionId') AS sessionId, CASE WHEN r.state='running' THEN ${pending} ELSE 0 END AS awaitingAnswer,
         CASE WHEN r.state='recoverable' THEN 'failed' ELSE r.state END AS state,
         json_extract(r.details,'$.source') AS source,
         json_extract(r.details,'$.result.coverage') AS coverage,
@@ -681,9 +676,12 @@ export class DeskRunStore {
         const card = cardByPr.get(row.pr);
         const publication = row.base && row.head && card?.baseSha === row.base && card.headSha === row.head &&
           this.publication(row.id, row.state, row.coverage);
-        runs.push({ ...row, awaitingAnswer: !!row.awaitingAnswer,
+        const { repositoryName, ...badge } = row;
+        const verdict = publication === "published" && typeof repositoryName === "string"
+          ? this.publishedVerdict(row.id, { repo: repositoryName, number: row.pr }) : undefined;
+        runs.push({ ...badge, awaitingAnswer: !!row.awaitingAnswer,
           ...(publication && { publication }),
-          ...(publication === "published" && (() => { const verdict = this.publishedVerdict(row.id); return verdict ? { publishedVerdict: verdict } : {}; })()),
+          ...(verdict && { publishedVerdict: verdict }),
           lastActivityAt: row.state === "running" ? this.transcriptUpdatedAt(row.id) : undefined,
           result: row.base && row.head ? { reviewed: { baseSha: row.base, headSha: row.head } } : null,
           reviewerProgress: row.finished === null ? undefined : { planned: row.planned, finished: row.finished, wave: row.wave,

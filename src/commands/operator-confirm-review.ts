@@ -203,7 +203,7 @@ function chunksAnswerSpec(): OperatorConfirmSpec<ChunksPrepared> {
 // ---------------------------------------------------------------------------------------------------------------------
 // 2. review_publish
 
-type PublishPrepared = { dir: string; body: string; ref: string; event: ReviewEvent; partial: boolean };
+type PublishPrepared = { dir: string; body: string; ref: string; event: ReviewEvent; partial: boolean; authorization: string };
 
 function publishSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<PublishPrepared> {
   const readiness = (): ReadinessOptions => ({ prLookup: seams.prLookup ?? trackerPrLookup, prFiles: seams.prFiles ?? githubPrFiles });
@@ -241,6 +241,7 @@ function publishSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<PublishPrep
         const warnings: string[] = [];
         const publication = await attemptOf(dir, ctx.projectRoot, (text) => warnings.push(text));
         let target = "";
+        let authorization = "";
         // A dry run of the real function: it checks readiness, builds the body and asks `confirm`, which declines. Its
         // readiness reads the pull request, so it runs with the project's account too.
         const result = await asProject(ctx.projectRoot, () => publishReview(dir, {
@@ -250,8 +251,9 @@ function publishSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<PublishPrep
           publication,
           ...acceptance(publication),
           post: async () => ({ ok: false, detail: "dry run" }),
-          confirm: async (_body, targetRef) => {
+          confirm: async (_body, targetRef, _event, epoch) => {
             target = targetRef;
+            authorization = epoch;
             return false;
           },
         }));
@@ -272,7 +274,7 @@ function publishSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<PublishPrep
             "yes: the review is posted to GitHub and cannot be taken back from here",
           ],
           subject: `${cardSafe(target)} (package ${name})`,
-          prepared: { dir, body: result.body, ref: target, event: result.event, partial: result.partial },
+          prepared: { dir, body: result.body, ref: target, event: result.event, partial: result.partial, authorization },
         };
       } catch (error) {
         return failed(error);
@@ -297,8 +299,8 @@ function publishSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<PublishPrep
         ...cardPressFields(confirmation),
         // Only the body, the target and the verdict the operator saw are posted. The event is fixed from `prepared`
         // above; the target is re-read from the manifest, which a background job may have retargeted.
-        confirm: async (body, targetRef) => {
-          changed = body !== prepared.body || targetRef !== prepared.ref;
+        confirm: async (body, targetRef, _event, authorization) => {
+          changed = body !== prepared.body || targetRef !== prepared.ref || authorization !== prepared.authorization;
           return !changed;
         },
       }));

@@ -2,12 +2,13 @@
 // «Состояние Review», «Состояние раунда», «Правило номера раунда (R5)»): the durable review.json of one pull request's
 // review and the only code that writes it. Every write holds the review directory's file lock, replaces review.json
 // atomically, sets updatedAt and appends exactly one line to journal.md beside it.
-import { appendFile, readdir, readFile } from "node:fs/promises";
+import { appendFile, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { isPathInside, toPosix, withFileLock, writeFileAtomic } from "../lib/fs";
 import { readDeskOptionsJson } from "./desk-run-options";
+import { publicationReviewId } from "./publication-guard";
 import { sessionBudget, sessionRoundDeadline } from "./session-round-budget";
-import { REVIEW_STATE_DIR, REVIEW_STATE_FILE, REVIEW_STATE_JOURNAL, reviewStateId, reviewStateRelativeDir, type ManagedReviewTarget } from "./review-state-id";
+import { REVIEW_STATE_DIR, REVIEW_STATE_FILE, REVIEW_STATE_JOURNAL, parsePullRequestUrl, reviewStateId, reviewStateRelativeDir, type ManagedReviewTarget } from "./review-state-id";
 
 export const REVIEW_SCHEMA = "keryx.review";
 export const REVIEW_SCHEMA_VERSION = 1;
@@ -162,14 +163,14 @@ function oneLine(text: string): string {
 
 /**
  * Read-modify-write of one review under its lock: `change` returns the next record (or null for "write nothing to
- * review.json") and the journal summary. Exactly one journal line is appended per call.
+ * review.json") and an optional journal summary. An idempotent projection writes neither.
  */
 async function writeReview<T>(
   projectRoot: string,
   id: string,
   verb: string,
   options: ReviewStateOptions | undefined,
-  change: (current: ReviewRecord | null, at: string) => { next: ReviewRecord | null; summary: string; result: T },
+  change: (current: ReviewRecord | null, at: string) => { next: ReviewRecord | null; summary?: string; result: T },
 ): Promise<T> {
   const dir = reviewDir(projectRoot, id);
   return withFileLock(path.join(dir, ".lock"), async () => {
@@ -181,7 +182,7 @@ async function writeReview<T>(
       await writeFileAtomic(path.join(dir, REVIEW_STATE_FILE), `${JSON.stringify(next, null, 2)}\n`);
     }
     // One append is one line: the journal stays readable when two processes write in turn.
-    await appendFile(path.join(dir, REVIEW_STATE_JOURNAL), `- ${at} ${verb} ${oneLine(summary)}\n`, "utf8");
+    if (summary !== undefined) await appendFile(path.join(dir, REVIEW_STATE_JOURNAL), `- ${at} ${verb} ${oneLine(summary)}\n`, "utf8");
     return result;
   });
 }
@@ -494,6 +495,42 @@ export async function recordPublication(
     current.publications.push({ round: round.number, headSha: round.headSha, verdict: input.verdict, ...(input.url && { url: input.url }), at });
     if (round === currentRound(current)) current.state = "published";
     return { next: current, summary: `round ${round.number} ${input.verdict}${input.url ? ` ${input.url}` : ""}`, result: { review: current, round } };
+  });
+}
+
+/** Apply a confirmed receipt without changing the round's recommendation or an out-of-round mark. */
+export async function projectReviewPublication(projectRoot: string, input: {
+  key: { repo: string; number: number; viewer: string; repositoryId: string };
+  round: number; baseSha: string; headSha: string; packagePath: string;
+  url: string; verdict: Verdict; at?: string | undefined; registered?: boolean | undefined;
+}): Promise<void> {
+  const { key } = input;
+  const id = reviewStateId(key.repo, key.number, key.viewer);
+  const reviewId = publicationReviewId(input.url, key);
+  if (reviewId === undefined) throw new ReviewStateError("invalid", "Invalid publication receipt URL.");
+  const [project, file] = await Promise.all([realpath(projectRoot), realpath(reviewStatePath(projectRoot, id))]);
+  if (file !== path.join(project, reviewStateRelativeDir(id), REVIEW_STATE_FILE)) {
+    throw new ReviewStateError("refused", "Publication receipt does not point to a local review record.");
+  }
+  await writeReview(projectRoot, id, "reconcile publication", undefined, (review, at) => {
+    const matches = review?.rounds.filter(round => round.number === input.round) ?? [];
+    const round = matches[0];
+    const pr = typeof review?.pr.url === "string" ? parsePullRequestUrl(review.pr.url) : undefined;
+    if (!review || review.id !== id || !samePullRequest(review, key.repo, key.number, key.viewer) ||
+        pr?.repo.toLowerCase() !== key.repo.toLowerCase() || pr.number !== key.number || review.pr.repositoryId !== key.repositoryId || matches.length !== 1 || !round || round.package !== input.packagePath ||
+        round.baseSha !== input.baseSha || round.headSha !== input.headSha) {
+      throw new ReviewStateError("refused", "Publication receipt does not match the linked review round.");
+    }
+    const existing = review.publications.filter(row => publicationReviewId(row.url, key) === reviewId);
+    if (existing.length) {
+      if (existing.length !== 1 || existing.some(row => row.round !== round.number || row.headSha !== round.headSha || row.verdict !== input.verdict)) {
+        throw new ReviewStateError("refused", "Publication receipt conflicts with a recorded publication.");
+      }
+      return { next: null, result: undefined };
+    }
+    review.publications.push({ round: round.number, headSha: round.headSha, url: input.url, verdict: input.verdict, at: input.at ?? at });
+    if (round === currentRound(review) && review.state === "ready") review.state = "published";
+    return { next: review, result: undefined, summary: `round ${round.number} ${input.verdict}${!input.at || input.registered ? " (publication time registered locally)" : ""}` };
   });
 }
 

@@ -4,6 +4,9 @@
 
 import { githubPostReview } from "../flow/tracker/github";
 import { githubEnv } from "../lib/github-env-scope";
+import { withCurrentGithubBinding, type GithubConnection } from "./board-github";
+import { reviewCommandOptions, reviewTool } from "./github-cli";
+import { publicationReviewId } from "./publication-guard";
 import { parseGhJson } from "./pr-comments";
 import type { HeadInPull, PostResult, ReviewEvent } from "./publish";
 
@@ -40,6 +43,23 @@ export function ghRunner(env?: NodeJS.ProcessEnv): GhRun {
 
 const runGh: GhRun = ghRunner();
 
+/** The bound runner pins the verified viewer and fences CLI spawn against a project-account switch. */
+export function publicationGh(cwd: string, connection: GithubConnection): GhRun {
+  return async (args, stdin) => {
+    const options = reviewCommandOptions(cwd, connection.env);
+    const proc = withCurrentGithubBinding(connection, () => Bun.spawn([reviewTool("gh", connection.env), ...args], {
+      cwd, env: options.env, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
+      stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(options.timeout),
+    }));
+    try {
+      const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      return { stdout, stderr, exitCode };
+    } catch {
+      return { stdout: "", stderr: "", exitCode: 1 }; // The subprocess started; its result cannot be established.
+    }
+  };
+}
+
 /** The account `gh` answers as with this runner, for a refusal's message; undefined when it cannot be read. */
 async function viewerOf(gh: GhRun): Promise<string | undefined> {
   try {
@@ -70,7 +90,7 @@ export async function githubPostPullReview(ref: string, event: ReviewEvent, body
   }
   if (result.exitCode !== 0) {
     // GitHub answered with a refusal only when gh reports a 4xx status; anything else may have landed.
-    const status = /\(HTTP (4\d\d)\)/.exec(result.stderr)?.[1];
+    const status = /\(HTTP (400|401|403|404|422)\)/.exec(result.stderr)?.[1];
     if (status === undefined) return { ok: false, detail: `gh exited ${result.exitCode}`, uncertain: true };
     // GitHub answers 404, not 403, to an account that cannot see a private repository: name the account it answered as,
     // so "HTTP 404" is not read as a missing pull request.
@@ -96,7 +116,7 @@ export async function githubPostPullReview(ref: string, event: ReviewEvent, body
  * The URL of the viewer's review of `ref` whose body carries `marker`; undefined when none does; null when GitHub could
  * not be read, so the caller cannot tell.
  */
-export async function githubFindPublished(ref: string, marker: string, gh: GhRun = runGh): Promise<string | undefined | null> {
+export async function githubFindPublished(ref: string, marker: string, gh: GhRun = runGh, reviewedHead?: string): Promise<string | undefined | null> {
   const pr = pullRequestPath(ref);
   if (pr === undefined || (realRunners.has(gh) && !Bun.which("gh"))) return null;
   try {
@@ -107,14 +127,17 @@ export async function githubFindPublished(ref: string, marker: string, gh: GhRun
     if (reviews.exitCode !== 0) return null;
     const data = parseGhJson(reviews.stdout);
     if (!Array.isArray(data)) return null;
+    const matches: string[] = [];
     for (const item of data) {
       const row = object(item);
       const author = object(row?.user)?.login;
       if (typeof author === "string" && author.toLowerCase() === login && typeof row?.body === "string" && row.body.includes(marker)) {
-        return typeof row.html_url === "string" ? row.html_url : `https://github.com/${pr.repo}/pull/${pr.number}`;
+        if (reviewedHead !== undefined && (row.commit_id !== reviewedHead || row.body.trimEnd().split(/\r?\n/).at(-1) !== marker ||
+            publicationReviewId(row.html_url, pr) !== row.id || publicationReviewId(row.html_url, pr) === undefined)) continue;
+        matches.push(typeof row.html_url === "string" ? row.html_url : `https://github.com/${pr.repo}/pull/${pr.number}`);
       }
     }
-    return undefined;
+    return matches.length === 1 ? matches[0] : matches.length === 0 ? undefined : null;
   } catch {
     return null;
   }
