@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { PtyTab } from "../platform/panels";
-import { createDelegateTerminals, taskOf, type DelegateLaunch } from "./delegateTerminals";
+import { createDelegateTerminals, isTerminalBackedRuntime, runtimeOf, taskOf, type DelegateLaunch } from "./delegateTerminals";
 import { initialState, reducer, type Action } from "./reducer";
 
 const launch: DelegateLaunch = { runId: "ext:1", agentId: "claude-cli", title: "Claude · fix the build", argv: ["claude", "--", "fix the build"], cwd: "/proj" };
@@ -205,5 +205,31 @@ describe("auto-close: only a model-started run's tab closes", () => {
     await human.d.start("s1", launch);
     human.d.exited(1, 0);
     expect(human.closed).toEqual([]);
+  });
+});
+
+describe("nested keryx shell as a terminal child", () => {
+  test("runtime terminal registers under +agents with the terminal kind and task override", async () => {
+    const nested: DelegateLaunch = {
+      runId: "term:1",
+      agentId: "keryx-shell",
+      title: "keryx shell · .keryx-flow-025",
+      argv: ["keryx", "shell"],
+      cwd: "/proj/.keryx-flow-025",
+      runtime: "terminal",
+      task: "nested keryx shell in .keryx-flow-025",
+    };
+    expect(runtimeOf(nested)).toBe("terminal");
+    expect(isTerminalBackedRuntime("terminal")).toBe(true);
+    expect(taskOf(nested)).toBe("nested keryx shell in .keryx-flow-025");
+    const r = rig();
+    await r.d.start("s1", nested);
+    expect(r.agents()[0]).toMatchObject({
+      id: "term:1",
+      runtime: "terminal",
+      agentId: "keryx-shell",
+      status: "running",
+      task: "nested keryx shell in .keryx-flow-025",
+    });
   });
 });

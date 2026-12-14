@@ -6,7 +6,7 @@
 import type { PtyTab } from "../platform/panels";
 import type { Action } from "./reducer";
 
-/** What keryx answers `/delegate` with (`_meta.keryx.terminal`); the argv's last element is the task. */
+/** What keryx answers `/delegate` or a promoted nested `keryx shell` with (`_meta.keryx.terminal` / `_keryx/delegate_terminal`). */
 export interface DelegateLaunch {
   runId: string;
   agentId: string;
@@ -15,6 +15,14 @@ export interface DelegateLaunch {
   cwd: string;
   /** Started by the model (trust/auto mode): the tab closes when its first turn is returned or the process exits. */
   autoClose?: boolean;
+  /**
+   * Child kind under +agents.
+   * - omitted / `"external"`: vendor CLI `/delegate`
+   * - `"terminal"`: nested interactive `keryx shell` (not a sidebar chat session)
+   */
+  runtime?: "external" | "terminal";
+  /** Fleet task; when omitted, the argv's last element (vendor `/delegate`). */
+  task?: string;
 }
 
 export interface DelegateDeps {
@@ -60,7 +68,15 @@ export interface DelegateTerminals {
   finish(runId: string): void;
 }
 
-export const taskOf = (launch: DelegateLaunch): string => launch.argv[launch.argv.length - 1] ?? "";
+export const taskOf = (launch: DelegateLaunch): string => launch.task ?? launch.argv[launch.argv.length - 1] ?? "";
+
+/** Runtime registered on the session's child list for this launch. */
+export const runtimeOf = (launch: DelegateLaunch): "external" | "terminal" =>
+  launch.runtime === "terminal" ? "terminal" : "external";
+
+/** True when selecting the child should focus a terminal tab (vendor CLI or nested keryx shell). */
+export const isTerminalBackedRuntime = (runtime: string | undefined): boolean =>
+  runtime === "external" || runtime === "terminal";
 
 export function createDelegateTerminals(deps: DelegateDeps): DelegateTerminals {
   const runs = new Map<string, Run>();
@@ -80,7 +96,7 @@ export function createDelegateTerminals(deps: DelegateDeps): DelegateTerminals {
         status,
         detail,
         task: taskOf(run.launch),
-        runtime: "external",
+        runtime: runtimeOf(run.launch),
         agentId: run.launch.agentId,
       },
     });

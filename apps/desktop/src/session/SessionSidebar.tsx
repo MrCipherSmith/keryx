@@ -1,5 +1,7 @@
 import { Button, IconButton } from "../components/Button";
 import { ExternalBadge } from "./ExternalBadge";
+import { TerminalChildBadge } from "./TerminalChildBadge";
+import { isTerminalBackedRuntime } from "./delegateTerminals";
 import { memo, useCallback, useMemo, useState, useId, useRef } from "react";
 import { sessionFlags, type SessionInfo } from "../acp/types";
 import { absoluteTime, relativeTime } from "../lib/format";
@@ -386,7 +388,7 @@ export const SessionSidebar = memo(function SessionSidebar({
                           {kids.map((a) => (
                             <li key={a.id}>
                               <button
-                                className={"session-child" + (a.runtime === "external" ? " is-external" : "")}
+                                className={"session-child" + (isTerminalBackedRuntime(a.runtime) ? " is-external" : "")}
                                 title={a.managed ? [a.brief?.title ?? a.task, a.branch].filter(Boolean).join(" · ") || a.label : (a.task ?? a.detail ?? a.label)}
                                 data-child={a.managed ? a.name : undefined}
                                 onClick={() => onShowSubagent(s.sessionId, a.id)}
@@ -404,9 +406,8 @@ export const SessionSidebar = memo(function SessionSidebar({
                                 {a.managed && branchState(a) ? (
                                   <span className="session-child-meta" data-branch-state>{branchState(a)}</span>
                                 ) : null}
-                                {a.runtime === "external" ? (
-                                  <ExternalBadge />
-                                ) : null}
+                                {a.runtime === "external" ? <ExternalBadge /> : null}
+                                {a.runtime === "terminal" ? <TerminalChildBadge /> : null}
                                 {a.model ? (
                                   <span className="session-child-model truncate">
                                     {a.model}

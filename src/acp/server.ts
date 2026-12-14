@@ -2367,7 +2367,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       jobRegistry: jobsFor(sessionId, root),
       spawn: spawnInputFor(sessionId, ownsBudget),
       // A model-chosen external run needs the client's terminal (the desktop); without one it stays native-only.
-      ...(clientRunsTerminal(state.clientCapabilities) ? { runExternal: (request) => externalRunsFor(sessionId, state).startForModel(request) } : {}),
+      // The same capability promotes interactive nested `keryx shell` from shell_exec into a terminal child.
+      ...(clientRunsTerminal(state.clientCapabilities)
+        ? {
+            runExternal: (request) => externalRunsFor(sessionId, state).startForModel(request),
+            promoteInteractiveKeryxShell: (launch) => {
+              if (!stopping) {
+                writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.delegateTerminal, { sessionId, ...launch }));
+              }
+            },
+          }
+        : {}),
       // Read through the registry, not captured: `persistHistory` replaces the handle.
       getSessionDir: () => registry.get(sessionId)?.handle.dir,
       sessionId,

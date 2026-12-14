@@ -13,6 +13,8 @@ import { Dialog, Kbd, Spinner } from "../components/ui";
 import { Composer, type ComposerHandle } from "./Composer";
 import { ActivityPanel } from "./ActivityPanel";
 import { runningSubagents } from "./activity";
+import { isTerminalBackedRuntime } from "./delegateTerminals";
+import { focusDelegateRun } from "./delegateBus";
 import { isRunning, supportsTasks } from "../acp/providers";
 import { setActivityRunning, setChangedFiles, setCodeBranch, setSessionSideMeta, useSlot } from "../panels/sideSlots";
 import { openSideGroup, useShownSide } from "../panels/sideGroups";
@@ -162,13 +164,15 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     });
     return () => setSessionSideMeta({ sessionId: null, title: null, supportsTasks: false, supportsSchedules: false });
   }, [state.sessionId, state.title, state.sessions, s.extensions]);
-  // A subagent's entry opens the side panel on Session · Agents.
+  // A subagent's entry opens Session · Agents; a terminal-backed child also focuses its terminal tab.
   const showSubagent = useCallback(
     (id: string) => {
       setSubagentId(id);
       openAgents();
+      const agent = state.subagents.find((s) => s.id === id);
+      if (agent && isTerminalBackedRuntime(agent.runtime)) focusDelegateRun(id);
     },
-    [openAgents],
+    [openAgents, state.subagents],
   );
   const refreshTasks = useCallback(() => {
     if (state.sessionId) void s.refreshTasks(state.sessionId);

@@ -1,6 +1,7 @@
 import { Badge } from "../components/Status";
 import { Button } from "../components/Button";
 import { ExternalBadge } from "./ExternalBadge";
+import { TerminalChildBadge } from "./TerminalChildBadge";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TASKS_KILL, TASKS_OUTPUT, isRunning, supportsTasks, type TaskInfo, type TaskOutputResult } from "../acp/providers";
 import { Icon } from "../components/Icon";
@@ -9,6 +10,7 @@ import { Dialog, Spinner } from "../components/ui";
 import { partitionSubagents, statusLabel, type Subagent } from "./activity";
 import { SchedulesTab } from "./SchedulesTab";
 import { RunsTab } from "./RunsTab";
+import { isTerminalBackedRuntime } from "./delegateTerminals";
 import { focusDelegateRun, isDelegateRunOpen, onDelegateChange } from "./delegateBus";
 import { COMMAND_METHOD } from "../acp/commands";
 import { openStreamTab } from "../panels/streamTabs";
@@ -134,7 +136,7 @@ function SubagentsTab({ sessionId, api, subagents, selected, onSelect }: { sessi
     <ul className="activity-list">
       {recent.map((a) => (
         <li key={a.id}>
-          <button className={"activity-row" + (a.runtime === "external" ? " is-external" : "")} onClick={() => onSelect(a.id)} data-subagent={a.id}>
+          <button className={"activity-row" + (isTerminalBackedRuntime(a.runtime) ? " is-external" : "")} onClick={() => onSelect(a.id)} data-subagent={a.id}>
             <span className={`activity-status status-${a.status}`} title={statusLabel(a.status)}>
               <StatusDot status={a.status} />
             </span>
@@ -147,6 +149,7 @@ function SubagentsTab({ sessionId, api, subagents, selected, onSelect }: { sessi
             {a.managed ? <TierBadge tier={a.tier} /> : null}
             {a.model ? <Badge tone="neutral" className="truncate activity-model">{a.model}</Badge> : null}
             {a.runtime === "external" ? <ExternalBadge /> : null}
+            {a.runtime === "terminal" ? <TerminalChildBadge /> : null}
           </button>
         </li>
       ))}
@@ -170,6 +173,7 @@ export function SubagentDetail({ agent, live }: { agent: Subagent; live?: { sess
         <Badge tone="neutral">{statusLabel(agent.status)}</Badge>
         {agent.managed ? <TierBadge tier={agent.tier} /> : null}
         {agent.runtime === "external" ? <ExternalBadge /> : null}
+        {agent.runtime === "terminal" ? <TerminalChildBadge /> : null}
       </div>
       {agent.model || agent.runtime ? (
         <div className="field-hint">
@@ -177,8 +181,8 @@ export function SubagentDetail({ agent, live }: { agent: Subagent; live?: { sess
         </div>
       ) : null}
       {/* A managed child has no terminal tab (§8): a stopped one offers its resume command instead. */}
-      {agent.runtime === "external" && !agent.managed ? <OpenTerminal runId={agent.id} /> : null}
-      {agent.runtime === "external" && agent.detail ? <div className="field-hint">{agent.detail === "closed" ? "Terminal closed." : agent.detail}</div> : null}
+      {isTerminalBackedRuntime(agent.runtime) && !agent.managed ? <OpenTerminal runId={agent.id} /> : null}
+      {isTerminalBackedRuntime(agent.runtime) && agent.detail ? <div className="field-hint">{agent.detail === "closed" ? "Terminal closed." : agent.detail}</div> : null}
       {agent.managed ? <ChildFacts agent={agent} /> : null}
       {agent.managed && live ? <ContinueInTerminal key={`term:${agent.id}`} agent={agent} sessionId={live.sessionId} api={live.api} /> : null}
       {agent.managed && live ? <ChildControls key={`ctl:${agent.id}`} agent={agent} sessionId={live.sessionId} api={live.api} /> : null}

@@ -863,7 +863,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
           const p = params as { sessionId?: unknown; event?: unknown } | null;
           if (typeof p?.sessionId === "string" && p.event) dispatch({ t: "subagent", sessionId: p.sessionId, event: p.event });
         } else if (!remote && method === DELEGATE_TERMINAL) {
-          // The model started an external run (trust/auto mode): the same terminal tab as `/delegate`, closed when it returns.
+          // Model-started external `/delegate` (autoClose) or a nested interactive `keryx shell` (runtime terminal).
           const p = params as Partial<DelegateLaunch> & { sessionId?: unknown } | null;
           if (typeof p?.sessionId === "string" && typeof p.runId === "string" && Array.isArray(p.argv) && typeof p.cwd === "string") {
             openTerminal(p.sessionId, {
@@ -872,7 +872,9 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
               title: typeof p.title === "string" ? p.title : p.runId,
               argv: p.argv.filter((a): a is string => typeof a === "string"),
               cwd: p.cwd,
-              autoClose: true,
+              ...(p.autoClose === true ? { autoClose: true } : {}),
+              ...(p.runtime === "terminal" ? { runtime: "terminal" as const } : {}),
+              ...(typeof p.task === "string" ? { task: p.task } : {}),
             });
           }
         } else if (method === CHILD_WAKE) {

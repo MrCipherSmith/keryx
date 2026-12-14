@@ -53,6 +53,7 @@ import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 import { acpAwareReadFileTool, type AcpFsReader } from "./capability-tools";
 import { prepareReviewTool, type RequestReviewDraft } from "./prepare-review";
 import type { AcpClientCapabilities } from "./protocol";
+import { withInteractiveKeryxShellPromotion, type TerminalChildLaunch } from "./terminal-child-shell";
 
 /**
  * What `spawn_subagent` needs from the ACP host, per session. `nativeOnly` and `runExternal` are not here: a
@@ -93,6 +94,11 @@ export interface AcpShellRosterInput {
    * offers native children only and refuses `runtime.kind: "external"` by name.
    */
   readonly runExternal?: SpawnSubagentToolDeps["runExternal"];
+  /**
+   * Desktop terminal: promote `shell_exec` of an interactive nested `keryx shell` into a terminal child.
+   * Absent → `shell_exec` stays fully local (editors, and Desktop before this wiring).
+   */
+  readonly promoteInteractiveKeryxShell?: (launch: TerminalChildLaunch) => void;
 }
 
 /**
@@ -137,11 +143,15 @@ export function buildAcpShellSessionTools(input: AcpShellRosterInput): Interacti
   });
   if (input.requestReviewDraft) tools.push(prepareReviewTool(input.requestReviewDraft));
   if (input.sessionReviews) tools.push(input.sessionReviews);
-  return tools.map((tool) =>
-    tool.definition.name === "read_file"
-      ? acpAwareReadFileTool(tool, root, input.clientCapabilities, input.readViaClient)
-      : tool,
-  );
+  return tools.map((tool) => {
+    if (tool.definition.name === "read_file") {
+      return acpAwareReadFileTool(tool, root, input.clientCapabilities, input.readViaClient);
+    }
+    if (tool.definition.name === "shell_exec" && input.promoteInteractiveKeryxShell !== undefined) {
+      return withInteractiveKeryxShellPromotion(tool, root, { openTerminal: input.promoteInteractiveKeryxShell });
+    }
+    return tool;
+  });
 }
 
 /**

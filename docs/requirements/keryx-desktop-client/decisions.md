@@ -296,6 +296,33 @@ Rejected: running it headless and mirroring its output into the terminal tab
 (the user could not talk to the agent, and the mirror would hide the CLI's own
 prompts).
 
+## D-16 Nested `keryx shell` as a terminal child — decided 2026-12-14
+
+Owner / operator request (Flow-025 nested shell for worktree hooks/graph): a
+parent Desktop session that starts an interactive nested `keryx shell` via
+`shell_exec` (e.g. `cd .keryx-flow-025 && keryx shell`) must show that process
+under +agents as a **child of a different kind**, not as an ordinary sidebar
+chat session, and selecting it must focus the terminal tab.
+
+Chosen:
+- **Detect and promote.** When the client advertised `_meta.keryx.terminal`,
+  `shell_exec` of a command that is only optional `cd` steps plus one
+  interactive `keryx shell` (same M3b rule as scheduler control: not `-p` /
+  `--print`, not `bash -c '…'`) does not run in ACP pipes. keryx sends
+  `_keryx/delegate_terminal` with `runtime: "terminal"`, `agentId: "keryx-shell"`,
+  and the peeled argv / resolved cwd. Ordinary `shell_exec` stays local
+  (capability-tools TERMINAL note unchanged for ACP `terminal/*`).
+- **Child kind.** Desktop registers the run as a subagent with
+  `runtime: "terminal"` (badge `terminal`), distinct from `external` (vendor
+  `/delegate`) and native `spawn_subagent`. It is not added as a top-level
+  sidebar session.
+- **Selection.** Clicking the child opens Session · Agents and focuses the
+  terminal tab while it is open (same focus path as external). The tab stays
+  open until the process exits or the operator closes it (no autoClose).
+
+Rejected: inventing a second session list entry for the nested shell; routing
+all of `shell_exec` through ACP `terminal/*`.
+
 ## D-15 keryx from npm by default; the CLI installs and updates the app — decided 2026-11-17
 
 Numbered D-15 because D-10 to D-14 were taken by the M2 work (PR #1230),

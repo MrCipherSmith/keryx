@@ -53,6 +53,14 @@ export interface DelegateTerminalLaunch {
   readonly cwd: string;
   /** A model-started run: the client closes the tab (kills the process) once the first turn is returned or the process exits. */
   readonly autoClose?: true;
+  /**
+   * Child kind the Desktop registers under +agents.
+   * - omitted / `"external"`: a vendor CLI `/delegate` run
+   * - `"terminal"`: a nested interactive `keryx shell` promoted from `shell_exec`
+   */
+  readonly runtime?: "external" | "terminal";
+  /** Fleet task text; when omitted the client uses the argv's last element (vendor `/delegate`). */
+  readonly task?: string;
 }
 
 /** True when the client advertised `initialize.clientCapabilities._meta.keryx.terminal === true` (the desktop). */
