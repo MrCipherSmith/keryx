@@ -1,11 +1,11 @@
 # Keryx Desktop: навигация, правая панель и GitHub
-Version: 0.3.0
+Version: 0.4.0
 
-**Статус — spec ready.** Требования и спецификация новой навигации Keryx Desktop. Ничего из описанного не реализовано, Flow не создан. Владелец 2026-12-12 принял все решения D1–D13 ([спецификация §10](specification.md#10-решения)) и заморозил критерии приёмки AC1–AC20; среди решений — вертикальная полоса групп, полные доски в модалке «Развернуть» и группа GitHub, скрытая без подключения. Всё, что названо «сегодня», проверено по коду ветки на коммите `925cff9fa` (Keryx 0.5.1, Desktop 0.3.0).
+**Статус — implemented on `main` (stages 0–4); Stage 5 cleanup + built-app acceptance open.** Stages 0–4 shipped (kit, GitHub data layer, item modal, side rail, GitHub group / four main modules). Stage 5 removes leftover module wiring and records the operator checklist for a built Desktop app; that checklist is not filled until a person runs it. Owner two-week benefit note (PRD) stays empty until two weeks after Stage 4 is in a shipped Desktop build. Decisions D1–D13 and AC1–AC20 remain frozen (owner 2026-12-12); AC1–AC20 are covered by Desktop tests in CI — not by a built-app run unless the operator table says so.
 
 ## Назначение
 
-В окне проекта шесть основных модулей, и два из них, Pull requests и Issues, — срезы GitHub, а не работа Keryx. Вместе с Reviews они остаются в меню и в проекте без GitHub-репозитория или без аккаунта, где работать не могут. Правая панель держит шесть вкладок трёх разных областей (инструменты окна, рабочая копия, сессия) в одном ряду, который переносится на вторую строку, а заголовок окна дублирует её кнопками. Ссылка на PR или issue из сессии или из Flow уводит на другой модуль, и пользователь теряет место, где работал.
+В окне проекта четыре основных модуля (Sessions, Flows, Reviews, Metaproject). Pull requests и Issues живут в группе GitHub правой панели (пока GitHub подключён): компактные списки, детали в модалке поверх текущего экрана, полные доски в модалке «Развернуть». Правая панель — вертикальная полоса групп (Session, Code, Terminal, Browser, GitHub). Данные GitHub, опрос состояния наблюдения и индикатор Pull requests — в слое окна проекта; сам опрос GitHub по-прежнему делает keryx на хосте.
 
 Пакет:
 
@@ -21,6 +21,7 @@ Version: 0.3.0
 | [PRD](prd.md) | Продукт и разработка. Проблема, пользователи, требования R1–R14, критерии выпуска и пользы, риски |
 | [Спецификация](specification.md) | Разработка и QA. Текущее состояние по коду, целевая структура, настройки и их перенос, условие «GitHub подключён», слой данных, модалки, критерии приёмки AC1–AC20, решения D1–D13 |
 | [План реализации](implementation-plan.md) | Команда поставки. Шесть этапов, каждый — отдельный PR, порядок и проверки |
+| [Built-app acceptance](built-app-acceptance.md) | Оператор. Ручная проверка в собранном Desktop; таблица пуста, пока не прогнали |
 
 ## Область и не-цели
 
