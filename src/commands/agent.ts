@@ -4550,7 +4550,10 @@ async function runAgentTurnCore(
     }
     if (calls.length > 0 || assistantText.length > 0) gateSession.emptyRounds = 0;
     if (calls.length === 0) {
-      if (deps.hasPendingUserInput?.() === true) return {};
+      if (deps.hasPendingUserInput?.() === true) {
+        system("\nA message from the operator is waiting; no reminder is queued ahead of it.\n");
+        return {};
+      }
       // A round that ended in nothing runnable (cut off at the output limit, or empty) leaves no tool call and, when it
       // had no text, no message in `history`: the model would repeat it blind. Say so, and in a managed review hand
       // back the one concrete step instead of another general reminder.
