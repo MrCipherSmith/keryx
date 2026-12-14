@@ -6,6 +6,7 @@
 //
 // Pure: importing this reads nothing and spawns nothing.
 
+import { SIDE_QUESTION_METHOD } from "./side-question-contract";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
 import { PERMISSION_MODES, type PermissionMode } from "../commands/permission-mode";
@@ -174,6 +175,7 @@ export function acpProfileExtensions(profile: AcpProfile): string[] {
     ? [
         KERYX_ACP_EXTENSION_METHODS.info,
         KERYX_ACP_EXTENSION_METHODS.askUser,
+        SIDE_QUESTION_METHOD,
         KERYX_ACP_EXTENSION_METHODS.sessionReleased,
         KERYX_ACP_EXTENSION_METHODS.sessionShown,
         KERYX_ACP_EXTENSION_METHODS.command,

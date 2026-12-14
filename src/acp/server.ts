@@ -191,6 +191,8 @@ import { createChildPermissionGate } from "./child-channel-gate";
 import { childChannelTools } from "./child-channel-tools";
 import { ChildWakeController } from "./child-channel-wake";
 import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
+import { answerSideQuestion, SideQuestions } from "./side-question";
+import { MAX_SIDE_QUESTION_LENGTH, SIDE_QUESTION_METHOD } from "./side-question-contract";
 import { capResultText, delegateResultNote, parseDelegateNote } from "./delegate-turn-hook";
 import {
   clientTakesTerminalResults,
@@ -635,6 +637,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     /** What started the turn, when the server knows better than the share: a wake from a child agent is nobody's. */
     readonly hubTurnOrigin?: "automatic";
   }
+  const sideQuestions = new SideQuestions();
   const activeTurns = new Map<string, AcpActiveTurn>();
 
   /** Who started a turn, when it was not the client's own `session/prompt`. */
@@ -2960,6 +2963,29 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
   }
 
+  async function handleSideQuestion(params: unknown): Promise<{ answer: string }> {
+    const method = SIDE_QUESTION_METHOD;
+    requireInitialized(method);
+    refuseIfStopping(method);
+    const obj = requireObjectParams(params, method);
+    const sessionId = requireStringField(obj, "sessionId", method);
+    const question = requireStringField(obj, "question", method).trim();
+    if (!question || question.length > MAX_SIDE_QUESTION_LENGTH) {
+      refuse(invalidParams(`${method}: question must have 1–${MAX_SIDE_QUESTION_LENGTH} characters`));
+    }
+    const state = registry.get(sessionId);
+    if (!state || !registry.canPersist(sessionId) || !activeTurns.has(sessionId)) {
+      refuse(invalidRequest({ reason: "Side requires a running session held by this client", method, sessionId }));
+    }
+    const { provider, providerId, modelId } = sessionModel(sessionId, method).binding;
+    const recentHistory = state.history.slice(-10);
+    const answer = await withSessionWork(sessionId, () => sideQuestions.enqueue(sessionId, (signal) =>
+      answerSideQuestion({ provider, providerId, modelId, recentHistory, signal, question, requestId: idSeq(),
+        snapshot: { phase: "main turn running" },
+      })));
+    return { answer };
+  }
+
   async function handleSessionPrompt(
     params: unknown,
     origin?: PromptOrigin,
@@ -4101,6 +4127,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ...(shellProfile
           ? {
               [ACP_AGENT_METHODS.sessionSetMode]: (params: unknown, context: { id: JsonRpcId }) => handleSetMode(params, context.id),
+              [SIDE_QUESTION_METHOD]: handleSideQuestion,
               [KERYX_ACP_EXTENSION_METHODS.command]: (params: unknown) => handleKeryxCommand(params),
               [ACP_TELEGRAM_SESSION_METHOD]: (params: unknown) => handleTelegramSession(params),
               ["_keryx/telegram/project-question"]: (params: unknown) => handleProjectTelegramQuestion(params),
@@ -4270,6 +4297,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // any more. Every question still open settles as a denial NOW rather than
     // waiting on a pipe that is closed — that is the difference between a turn
     // that finishes refusing a tool call and a process that hangs holding one.
+    sideQuestions.close();
     clientRequests.close("the client closed the connection before answering");
     // Nobody reads a Hub list or restore any more: each stops and answers as cancelled, so neither wait below
     // lasts as long as its deadline, and a request dispatched from here on asks the Hub nothing.
@@ -4316,6 +4344,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     stopping = true;
     // Again for a read loop that threw before the close above.
     hubSessions?.close();
+    sideQuestions.close();
     providers?.close();
     // Flow 306 (W6, T15): ACP advertises no `session/close` (see the
     // `SharedMcpSet` doc comment above) — the connection itself is the only

@@ -843,3 +843,12 @@ button { font: inherit; }
 
 .issues-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .issues-account { display: flex; gap: var(--sp-2); align-items: center; padding: var(--sp-2) var(--sp-4); color: var(--fg-muted); font-size: var(--fs-sm); }
+
+/* Inline interactions stay in the composer dock, never in the overlay stack. */
+.ask-card { margin-bottom: var(--sp-2); border: 1px solid var(--border); border-radius: 10px; padding: var(--sp-3); }
+.ask-card-head, .ask-card-actions, .side-question-head { display: flex; align-items: center; gap: var(--sp-2); }
+.ask-card-actions { justify-content: flex-end; margin-top: var(--sp-2); }
+.ask-card-body, .side-questions .queue-panel-list { max-height: min(30vh, 18rem); overflow: auto; }
+.side-questions summary { cursor: pointer; }
+.side-question { padding: var(--sp-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.side-question-head { justify-content: space-between; }
