@@ -7,7 +7,7 @@ import { constants, readFileSync, type Dirent, type Stats } from "node:fs";
 import { lstat, opendir, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { resolveActiveReview } from "./active-review";
+import { resolveProjectActiveReview } from "./active-review";
 import { reviewCompletionBlockers, reviewsRoot } from "./managed";
 import { SCRATCH_DIR } from "./mutate";
 import { readManifestHead } from "./package-location";
@@ -855,7 +855,7 @@ async function pickPackage(roots: readonly string[], candidates: readonly Packag
   const sessionNamed = candidates.filter((candidate) => namedBySession(named, candidate.dir));
   if (sessionNamed.length === 0) return null;
   const newest = (list: readonly PackageCandidate[]): PackageCandidate | null => list.reduce<PackageCandidate | null>((best, candidate) => (best === null || candidate.mtime > best.mtime ? candidate : best), null);
-  const pointers = (await Promise.all(roots.map(async (root) => ({ root, pointer: await resolveActiveReview(root) })))).filter((entry) => entry.pointer !== undefined);
+  const pointers = (await Promise.all(roots.map(async (root) => ({ root, pointer: await resolveProjectActiveReview(root) })))).filter((entry) => entry.pointer !== undefined);
   const pointed = (candidate: PackageCandidate): boolean => pointers.some(({ pointer }) => path.resolve(pointer!.dir) === path.resolve(candidate.dir));
   return sessionNamed.find(pointed) ?? newest(sessionNamed);
 }

@@ -68,6 +68,8 @@ export interface AcpShellRosterInput {
   readonly jobRegistry: JobRegistry;
   readonly spawn: AcpShellSpawnInput;
   readonly getSessionDir: () => string | undefined;
+  /** PAI-FKQQ3KWL96: this ACP session's id for orchestrator-log / package-write isolation. */
+  readonly sessionId?: string;
   readonly referenceFolders?: readonly string[];
   /** Present only when the client advertised `_meta.keryx.askUser`; absent → `ask_user` is denied. */
   readonly askUser?: AskUserFn;
@@ -113,8 +115,14 @@ export function buildAcpShellSessionTools(input: AcpShellRosterInput): Interacti
     cwd: root,
     metaprojectPort: input.metaprojectPort ?? createMetaprojectAdapter(root),
     searchController: input.searchController,
-    spawnTool: createSpawnSubagentTool(buildSessionSpawnDeps({ ...input.spawn, cwd: root, ...(input.runExternal !== undefined ? { runExternal: input.runExternal } : { nativeOnly: true }) })),
+    spawnTool: createSpawnSubagentTool(buildSessionSpawnDeps({
+      ...input.spawn,
+      cwd: root,
+      ...(input.runExternal !== undefined ? { runExternal: input.runExternal } : { nativeOnly: true }),
+      ...(input.sessionId === undefined ? {} : { getSessionId: () => input.sessionId }),
+    })),
     getSessionDir: input.getSessionDir,
+    ...(input.sessionId === undefined ? {} : { getSessionId: () => input.sessionId }),
     ...(input.referenceFolders ? { referenceFolders: input.referenceFolders } : {}),
     jobRegistry: input.jobRegistry,
     ...(input.askUser !== undefined ? { askUser: input.askUser } : {}),

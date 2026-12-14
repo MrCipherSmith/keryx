@@ -2,12 +2,19 @@
 // `review start|attach` writes it, `review complete` removes it. It lives in the project's data
 // directory and is not committed. It is honoured only while the manifest it names exists and is not
 // closed, so a review that crashed leaves a stale pointer that records nothing.
+//
+// PAI-FKQQ3KWL96 / session isolation: when a session id is known, the binding is per-session under
+// `sessions/<sessionId>.json`. A concurrent session in the same checkout must not record into, or
+// adopt, another session's package via the legacy project-wide `active-review.json` pointer.
 
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export const ACTIVE_REVIEW_DIR = path.join(".metaproject", "data", "review-active");
 const POINTER_FILE = "active-review.json";
+const SESSIONS_DIR = "sessions";
+/** Session ids are UUIDs from the session store / ACP; refuse anything else as a path segment. */
+const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export interface ActiveReview {
   id: string;
@@ -16,10 +23,16 @@ export interface ActiveReview {
   startedAt: string;
   /** Flow 457: the token `review start` recorded; a CLI call carrying it in KERYX_REVIEW_CALLER_TOKEN is the orchestrator's. */
   callerToken?: string;
+  /** The ACP / shell session that opened this binding; absent on pre-isolation pointers and CLI hosts with no session. */
+  sessionId?: string;
 }
 
 function pointerPath(projectRoot: string): string {
   return path.join(projectRoot, ACTIVE_REVIEW_DIR, POINTER_FILE);
+}
+
+function sessionPointerPath(projectRoot: string, sessionId: string): string {
+  return path.join(projectRoot, ACTIVE_REVIEW_DIR, SESSIONS_DIR, `${sessionId}.json`);
 }
 
 function inside(root: string, candidate: string): boolean {
@@ -27,22 +40,54 @@ function inside(root: string, candidate: string): boolean {
   return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
+function parsePointer(raw: string): ActiveReview | undefined {
+  try {
+    const parsed = JSON.parse(raw) as Partial<ActiveReview>;
+    if (typeof parsed.id !== "string" || typeof parsed.dir !== "string" || typeof parsed.startedAt !== "string") return undefined;
+    return {
+      id: parsed.id,
+      dir: parsed.dir,
+      startedAt: parsed.startedAt,
+      ...(typeof parsed.callerToken === "string" && parsed.callerToken !== "" ? { callerToken: parsed.callerToken } : {}),
+      ...(typeof parsed.sessionId === "string" && SESSION_ID.test(parsed.sessionId) ? { sessionId: parsed.sessionId } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+async function readPointerFile(file: string): Promise<ActiveReview | undefined> {
+  try {
+    return parsePointer(await readFile(file, "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
 /** Points the project at `packageDir`. Never throws: a review that cannot write its pointer is simply not recorded. */
 export async function writeActiveReview(
   projectRoot: string,
-  review: { id: string; dir: string; callerToken?: string | undefined },
+  review: { id: string; dir: string; callerToken?: string | undefined; sessionId?: string | undefined },
   now: Date = new Date(),
 ): Promise<boolean> {
   try {
-    const file = pointerPath(projectRoot);
-    await mkdir(path.dirname(file), { recursive: true });
     const body: ActiveReview = {
       id: review.id,
       dir: path.resolve(projectRoot, review.dir),
       startedAt: now.toISOString(),
       ...(review.callerToken === undefined ? {} : { callerToken: review.callerToken }),
+      ...(review.sessionId !== undefined && SESSION_ID.test(review.sessionId) ? { sessionId: review.sessionId } : {}),
     };
-    await writeFile(file, `${JSON.stringify(body)}\n`, { mode: 0o600 });
+    const text = `${JSON.stringify(body)}\n`;
+    // Project-wide pointer: completion-gate tie-break and CLI hosts without a session id.
+    const file = pointerPath(projectRoot);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, text, { mode: 0o600 });
+    if (body.sessionId !== undefined) {
+      const sessionFile = sessionPointerPath(projectRoot, body.sessionId);
+      await mkdir(path.dirname(sessionFile), { recursive: true });
+      await writeFile(sessionFile, text, { mode: 0o600 });
+    }
     return true;
   } catch {
     return false;
@@ -52,29 +97,33 @@ export async function writeActiveReview(
 /** Removes the pointer; with `id`, only when it names that review (another review may have taken over since). */
 export async function clearActiveReview(projectRoot: string, id?: string): Promise<void> {
   try {
-    if (id !== undefined) {
-      const current = await readPointer(projectRoot);
-      if (current !== undefined && current.id !== id) return;
-    }
+    const current = await readPointerFile(pointerPath(projectRoot));
+    if (id !== undefined && current !== undefined && current.id !== id) return;
+    const sessionId = current?.sessionId;
     await rm(pointerPath(projectRoot), { force: true });
+    if (sessionId !== undefined) await rm(sessionPointerPath(projectRoot, sessionId), { force: true });
   } catch {
     // Nothing to clear, or nothing that can be cleared.
   }
 }
 
-async function readPointer(projectRoot: string): Promise<ActiveReview | undefined> {
-  try {
-    const parsed = JSON.parse(await readFile(pointerPath(projectRoot), "utf8")) as Partial<ActiveReview>;
-    if (typeof parsed.id !== "string" || typeof parsed.dir !== "string" || typeof parsed.startedAt !== "string") return undefined;
-    return { id: parsed.id, dir: parsed.dir, startedAt: parsed.startedAt, ...(typeof parsed.callerToken === "string" && parsed.callerToken !== "" ? { callerToken: parsed.callerToken } : {}) };
-  } catch {
-    return undefined;
-  }
-}
-
-/** The package being recorded, or undefined: no pointer, one that names a missing or closed package, or one that leaves the project. */
-export async function resolveActiveReview(projectRoot: string): Promise<ActiveReview | undefined> {
-  const pointer = await readPointer(projectRoot);
+/**
+ * The package being recorded for this caller.
+ *
+ * - With `sessionId`: only that session's own binding. Never falls back to the project-wide pointer —
+ *   another session's active review in the same checkout must not receive this session's calls
+ *   (PAI-FKQQ3KWL96 attribution).
+ * - Without `sessionId`: the legacy project-wide pointer (CLI / single-operator hosts).
+ *
+ * Returns undefined when there is no pointer, or one that names a missing/closed package, or one that leaves the project.
+ */
+export async function resolveActiveReview(projectRoot: string, sessionId?: string): Promise<ActiveReview | undefined> {
+  const pointer =
+    sessionId !== undefined && SESSION_ID.test(sessionId)
+      ? await readPointerFile(sessionPointerPath(projectRoot, sessionId))
+      : sessionId !== undefined
+        ? undefined
+        : await readPointerFile(pointerPath(projectRoot));
   if (pointer === undefined) return undefined;
   const dir = path.resolve(projectRoot, pointer.dir);
   if (!inside(projectRoot, dir)) return undefined;
@@ -85,4 +134,12 @@ export async function resolveActiveReview(projectRoot: string): Promise<ActiveRe
     return undefined;
   }
   return { ...pointer, dir };
+}
+
+/**
+ * The project-wide pointer only — used by completion-gate as a tie-break among packages this session
+ * already named. Never used to attribute tool calls for a session that has its own id.
+ */
+export async function resolveProjectActiveReview(projectRoot: string): Promise<ActiveReview | undefined> {
+  return resolveActiveReview(projectRoot);
 }

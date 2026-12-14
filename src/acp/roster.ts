@@ -59,17 +59,22 @@ export interface AcpRosterInput {
   readonly clientMcpTools?: readonly InteractiveTool[];
   /** Test seam; `createMetaprojectAdapter(root)` otherwise — what `keryx shell` builds. */
   readonly metaprojectPort?: MetaprojectPort;
+  /** PAI-FKQQ3KWL96: this ACP session's id for orchestrator-log isolation. */
+  readonly sessionId?: string;
 }
 
 export function buildAcpSessionTools(input: AcpRosterInput): InteractiveTool[] {
   const { root } = input;
+  const getSessionId = input.sessionId === undefined ? undefined : () => input.sessionId;
   return [
     ...builtinReadOnlyTools(root).map((tool) =>
       tool.definition.name === "read_file"
         ? acpAwareReadFileTool(tool, root, input.clientCapabilities, input.readViaClient)
         : tool,
     ),
-    ...buildProjectTools(root, input.metaprojectPort ?? createMetaprojectAdapter(root)).offered,
+    ...buildProjectTools(root, input.metaprojectPort ?? createMetaprojectAdapter(root), {
+      ...(getSessionId === undefined ? {} : { getSessionId }),
+    }).offered,
     shellExecTool(root),
     applyPatchTool(root),
     ...(input.clientMcpTools ?? []),
