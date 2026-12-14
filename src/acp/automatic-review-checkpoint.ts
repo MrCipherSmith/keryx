@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
+import { lstat } from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
 import { z } from "zod";
@@ -28,6 +29,8 @@ const plan = z.object({ slices: count, waves: count, assignments: z.object({ don
 const resultPath = z.string().regex(/^raw\/[\w-]+-w[1-9]\d*\.txt$/);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const assignment = z.object({ key: z.string().min(1).max(256), ref: resultPath });
+const journalEntry = assignment.extend({ state: z.enum(["started", "writing", "committed", "incomplete"]), digest: hash.optional() })
+  .refine(entry => (entry.state === "started") === (entry.digest === undefined));
 const sliceSchema = z.object({ size: count.min(1).max(DEFAULT_MAX_ROUNDS), requests: count.max(DEFAULT_MAX_ROUNDS), advanced: z.boolean(), exhausted: z.boolean() });
 const EMPTY_SLICE_LIMIT = 2;
 const progressSchema = z.object({
@@ -46,6 +49,7 @@ const progressSchema = z.object({
   verifiedDispatch: hash.optional(),
   verifiedAssignments: z.object({ verified: count, pending: count, total: count }).optional(),
   money: z.object({ spent: z.number().nonnegative(), reserved: z.number().nonnegative() }).optional(),
+  journal: z.array(journalEntry).max(256).optional(),
   receipts: z.array(assignment.extend({ bodyDigest: hash })).max(256).optional(),
   milestones: z.array(z.enum(["planned", "completion-gate"])).max(2).optional(),
 });
@@ -101,6 +105,11 @@ export function readAutoReviewCheckpoints(dir: string, sessionId: string): Map<s
       const run = decodeRun(value, sessionId);
       return [run.target.reviewId, run] as const;
     }));
+    for (const run of decoded.values()) {
+      const journal = run.progress.journal ?? [];
+      if ((journal.length && !run.package) || new Set(journal.map(entry => entry.ref)).size !== journal.length ||
+          new Set(journal.map(entry => entry.key)).size !== journal.length) throw new Error("Invalid assignment journal.");
+    }
     if (decoded.size !== runs.length) throw new Error("Duplicate saved launch binding.");
     return decoded;
   } catch (cause) {
@@ -150,6 +159,83 @@ export function ownAutoReviewCheckpoint(dir: string, sessionId: string, writable
 }
 
 const digest = (text: string): string => createHash("sha256").update(text).digest("hex");
+
+const EVIDENCE_BYTES = 256 * 1024;
+const planChanged = "Auto review plan revision changed or is unreadable. Refresh and explicitly update the review.";
+
+/** Reconcile only durable host evidence. A missing or mismatched in-flight write stays fenced. */
+export async function reconcileAutoReviewAssignments(run: AutoReviewCheckpoint): Promise<string | undefined> {
+  const { package: pkg, progress } = run;
+  if (!pkg) return;
+  if (progress.planRevision) {
+    const planText = await scopedFile(pkg.dir, "plan.json", EVIDENCE_BYTES);
+    if (planText === undefined || digest(planText) !== progress.planRevision) return planChanged;
+  }
+  const entries = progress.journal ?? [];
+  const problems = await mapBounded(entries, 4, async entry => {
+    if (!entry.digest) return false;
+    const text = await scopedFile(pkg.dir, entry.ref, EVIDENCE_BYTES);
+    if (text === undefined || digest(text) !== entry.digest) return entry.state === "committed" || entry.state === "incomplete";
+    if (entry.state === "writing") entry.state = splitUsage(text).incomplete === true ? "incomplete" : "committed";
+    return false;
+  });
+  if (problems.some(Boolean) || !await verifyCheckpointResults(run)) {
+    return "Auto review checkpoint results changed or are unreadable. Reconcile the saved assignments before continuing.";
+  }
+}
+
+/** Only the real native spawn calls this, after admission and before running a child. */
+export async function beginAutoReviewAssignment(run: AutoReviewCheckpoint, save: () => void, file: string,
+  options: { key?: string | undefined; signal?: AbortSignal | undefined }) {
+  const { package: pkg, progress } = run;
+  const ref = pkg && path.relative(pkg.dir, file).split(path.sep).join("/");
+  if (!pkg || !ref || !resultPath.safeParse(ref).success) throw new Error("Auto review requires a bound native assignment result path.");
+  const key = options.key ?? digest(ref);
+  const [planText, existing] = await Promise.all([
+    scopedFile(pkg.dir, "plan.json", EVIDENCE_BYTES),
+    lstat(file).catch((cause: unknown) => { if (!isNotFound(cause)) throw cause; }),
+  ]);
+  if (options.signal?.aborted || progress.lastDecision !== "running") throw new Error("Auto review assignment was cancelled.");
+  const revision = planText === undefined ? undefined : digest(planText);
+  if (progress.planRevision && progress.planRevision !== revision) throw new Error(planChanged);
+  const entries = progress.journal ??= [];
+  const prior = entries.find(entry => entry.ref === ref || entry.key === key);
+  const retry = prior?.state === "incomplete" && prior.ref === ref && prior.key === key;
+  if (retry) {
+    const text = await scopedFile(pkg.dir, ref, EVIDENCE_BYTES);
+    if (text === undefined || digest(text) !== prior.digest) throw new Error("Auto review partial assignment record changed or is unreadable.");
+    if (options.signal?.aborted || progress.lastDecision !== "running" || !entries.includes(prior)) {
+      throw new Error("Auto review assignment no longer owns this retry.");
+    }
+  }
+  if (progress.results.some(entry => entry.ref === ref || entry.key === key) ||
+      progress.receipts?.some(entry => entry.ref === ref || entry.key === key) ||
+      (prior && !retry) || (existing && !retry)) {
+    throw new Error("Auto review assignment is already confirmed or its previous execution is uncertain; not dispatched again.");
+  }
+  if (!prior && entries.length >= 256) throw new Error("Auto review assignment journal is full.");
+  const entry: z.infer<typeof journalEntry> = { ref, key, state: "started" };
+  if (prior) entries.splice(entries.indexOf(prior), 1, entry);
+  else entries.push(entry);
+  if (revision) progress.planRevision = revision;
+  save();
+  return {
+    beforeWrite(text: string, final: boolean) {
+      if (options.signal?.aborted || !["running", "paused"].includes(progress.lastDecision) || entry.state !== "started") {
+        throw new Error("Auto review assignment no longer owns the result write.");
+      }
+      if (Buffer.byteLength(text) > EVIDENCE_BYTES) throw new Error("Auto review assignment result exceeds its evidence limit.");
+      entry.digest = digest(text);
+      entry.state = "writing";
+      if (final && options.key) recordSavedReviewAssignment(run, { file, key, text });
+      save();
+    },
+    committed(final: boolean) {
+      entry.state = final ? "committed" : "incomplete";
+      save();
+    },
+  };
+}
 
 /** A lost or replaced result is uncertain, not permission to replay its assignment. */
 export async function verifyCheckpointResults(run: AutoReviewCheckpoint): Promise<boolean> {
@@ -225,8 +311,8 @@ async function observeAssignments(root: string, dir: string, progress: AutoRevie
     scopedFile(dir, "plan.json", 256 * 1024), scopedFile(dir, "desktop-dispatch.json", 256 * 1024),
     scopedFile(dir, "slices/manifest.json", 256 * 1024),
   ]);
-  if (planText && !progress.slice) progress.planRevision = digest(planText);
-  if (!queue) return;
+  if (planText && !progress.planRevision && !progress.slice) progress.planRevision = digest(planText);
+  if (!queue || (progress.planRevision && (planText === undefined || digest(planText) !== progress.planRevision))) return;
   let raw: unknown;
   try { raw = JSON.parse(queue); } catch { return; } // Keep prior evidence if the queue is unreadable.
   const checked = dispatch.safeParse(raw);
@@ -247,6 +333,7 @@ async function observeAssignments(root: string, dir: string, progress: AutoRevie
   const usedRefs = new Set(progress.results.map(result => result.ref));
   const pending = new Map<string, z.infer<typeof assignment>>();
   const receipts = new Map(progress.receipts?.map(receipt => [receipt.ref, receipt]));
+  const journal = new Map(progress.journal?.map(entry => [entry.ref, entry]));
   const observed = await mapBounded(routes, 4, async route => {
     const ref = `raw/${path.basename(route.result)}`;
     const file = path.join(dir, ref);
@@ -262,8 +349,10 @@ async function observeAssignments(root: string, dir: string, progress: AutoRevie
     const text = await scopedFile(dir, ref, 256 * 1024);
     const reviewer = path.basename(ref).replace(/-w[1-9]\d*\.txt$/, "");
     const key = route.assignmentKey;
-    const verified = !!text && receipt?.key === key && receipt.bodyDigest === digest(splitUsage(text).body.trim());
-    const complete = !!text && (!progress.slice || verified) && finishedDesktopAssignment(text, reviewer, key, route.slices);
+    const entry = journal.get(ref);
+    const verified = !!text && receipt?.key === key && receipt.bodyDigest === digest(splitUsage(text).body.trim()) &&
+      (!entry || (entry.key === key && entry.digest === digest(text)));
+    const complete = !!text && verified && finishedDesktopAssignment(text, reviewer, key, route.slices);
     return { key, ref, digest: complete ? digest(text) : undefined, verified: verified && complete };
   });
   for (const entry of observed) {
@@ -448,6 +537,7 @@ export function checkpointReviewProvider(provider: ProviderPort, run: AutoReview
       let known = false;
       try {
         for await (const event of provider.stream(reservation.request, options)) {
+          if (options.signal?.aborted) break;
           const usage = event.kind === "usage_update" ? event.usage : undefined;
           if (usage) {
             const reportedInput = count.safeParse(usage.inputTokens);

@@ -67,6 +67,7 @@ import {
 } from "../../../session/slate";
 import { openSlate, type SlateSessionRef } from "../../../session/slate-lifecycle";
 import { composeAbortSignals } from "../../../lib/abort-compose";
+import { writeOwnerOnlyFileAtomic } from "../../../lib/config-dir";
 import { withFileLock } from "../../../lib/fs";
 import {
   buildTierMap,
@@ -347,11 +348,18 @@ export async function resolveSaveResultPath(
 const finiteNumber = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
 
 /** Write `text`, newline-terminated, to the path `resolveSaveResultPath` approved; a symlink put there since is refused. */
-async function writeRecordFile(abs: string, text: string): Promise<string | undefined> {
+async function writeRecordFile(abs: string, text: string, beforeWrite?: (body: string) => void): Promise<string | undefined> {
   try {
     await mkdir(path.dirname(abs), { recursive: true });
     if ((await lstat(abs).catch(() => undefined))?.isSymbolicLink() === true) return "the path is now a symbolic link";
-    await writeFile(abs, text.endsWith("\n") ? text : `${text}\n`, "utf8");
+    const body = text.endsWith("\n") ? text : `${text}\n`;
+    if (beforeWrite) {
+      // No await between the generation fence and replacement: Stop cannot
+      // interleave, and the exclusive Auto lease cannot transfer mid-write.
+      if (confineToRoot(path.dirname(path.dirname(abs)), abs) !== abs) return "the assignment path changed";
+      beforeWrite(body);
+      writeOwnerOnlyFileAtomic(abs, body);
+    } else await writeFile(abs, body, "utf8");
     return undefined;
   } catch (err) {
     return (err as Error).message;
@@ -362,6 +370,7 @@ async function writeRecordFile(abs: string, text: string): Promise<string | unde
 export type DispatchRecord = {
   text: string;
   assignment?: HostAssignmentReceipt | undefined;
+  beforeWrite?: (body: string) => void;
   /** True only for a child that completed with text: its record replaces whatever is at the path. */
   final: boolean;
   usage?: DispatchUsage | undefined;
@@ -417,7 +426,7 @@ async function saveDispatchRecordNow(abs: string, record: DispatchRecord): Promi
     const others = [...(prior.others ?? []), record.usage].map(formatOtherUsageLine);
     const priorLine = formatRecordLine(prior.usage, { incomplete: !priorComplete, assignment: prior.assignment });
     const before = await stat(abs).catch(() => undefined);
-    const error = await writeRecordFile(abs, [prior.body, ...others, ...(priorLine === undefined ? [] : [priorLine])].join("\n"));
+    const error = await writeRecordFile(abs, [prior.body, ...others, ...(priorLine === undefined ? [] : [priorLine])].join("\n"), record.beforeWrite);
     if (error !== undefined) return { error };
     if (before !== undefined) await utimes(abs, before.atime, before.mtime).catch(() => undefined);
     return { kept: priorComplete ? "complete" : "partial" };
@@ -425,7 +434,7 @@ async function saveDispatchRecordNow(abs: string, record: DispatchRecord): Promi
   // A blank file with no usage line records no dispatch (nothing ran into it), so it adds no `unknown` one.
   const priorRan = prior !== undefined && (prior.body.trim() !== "" || prior.usage !== undefined || prior.others !== undefined || prior.incomplete === true);
   const others = priorRan ? [...(prior.others ?? []), prior.usage].map(formatOtherUsageLine) : [];
-  const error = await writeRecordFile(abs, [body === "" ? NO_TEXT_PLACEHOLDER : body, ...others, ...(ownLine === undefined ? [] : [ownLine])].join("\n"));
+  const error = await writeRecordFile(abs, [body === "" ? NO_TEXT_PLACEHOLDER : body, ...others, ...(ownLine === undefined ? [] : [ownLine])].join("\n"), record.beforeWrite);
   if (error !== undefined) return { error };
   return priorHasReply && !priorComplete ? { replaced: "partial" } : {};
 }
@@ -2666,13 +2675,16 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         childUsage.known ? { tokens_in: childUsage.tokens_in, tokens_out: childUsage.tokens_out, model: `${runModel.provider}/${runModel.model}`, ...(options.partial === true ? { partial: true as const } : {}) } : undefined;
       /** Whether this dispatch's record is already written: a later throw must not save (and count) the same dispatch twice. */
       let recordSaved = false;
+      let autoAssignment: Awaited<ReturnType<NonNullable<InteractiveToolContext["beginAutoReviewAssignment"]>>>;
       /** Save this dispatch's record at `save_result_to` (saveDispatchRecord), when the parent asked for one. */
       const saveRecord = async (text: string, options: { final: boolean; partial?: boolean }): Promise<DispatchRecordSave | undefined> => {
-        if (saveTarget.abs === undefined) return undefined;
+        if (saveTarget.abs === undefined || (toolCtx?.beginAutoReviewAssignment && !autoAssignment)) return undefined;
         const saved = await saveDispatchRecord(saveTarget.abs, { text, final: options.final, usage: measuredUsage(options),
+          ...(autoAssignment && { beforeWrite: (body: string) => autoAssignment.beforeWrite(body, options.final) }),
           ...(desktopRoute?.assignmentKey && { assignment: { key: desktopRoute.assignmentKey, model: `${runModel.provider}/${runModel.model}` } }) });
         recordSaved = true;
-        if (options.final && desktopRoute?.assignmentKey && !("error" in saved) && !saved.kept && !toolCtx?.signal?.aborted) {
+        if (!("error" in saved)) autoAssignment?.committed(options.final);
+        if (!autoAssignment && options.final && desktopRoute?.assignmentKey && !("error" in saved) && !saved.kept && !toolCtx?.signal?.aborted) {
           toolCtx?.onSavedReviewAssignment?.({ file: saveTarget.abs, key: desktopRoute.assignmentKey, text });
         }
         return saved;
@@ -3024,6 +3036,10 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           "Return a concise summary of findings and any recommended next steps for the parent agent.";
         // A parent that already read untrusted content hands the child a tainted session: its
         // mutating calls are asked as untrusted-origin calls, as the parent's own would be.
+        if (toolCtx?.beginAutoReviewAssignment && saveTarget.abs !== undefined) {
+          autoAssignment = await toolCtx.beginAutoReviewAssignment(saveTarget.abs, desktopRoute?.assignmentKey, toolCtx.signal);
+        }
+        if (composed.signal.aborted) throw new Error("Subagent cancelled before launch.");
         const turn = runAgentTurn(io, childDeps, history, userLine, {
           signal: composed.signal,
           ...(inheritsGate && toolCtx?.untrustedContentSeen === true ? { untrustedPrompt: true } : {}),

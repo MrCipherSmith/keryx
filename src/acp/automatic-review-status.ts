@@ -23,10 +23,12 @@ export function autoReviewStatus(run: AutoReviewCheckpoint, context: {
   const actions: AutoReviewStatus["actions"] = [];
   if (context.writable && state !== "stopped" && state !== "complete") {
     if (context.ownTurn && state === "running") actions.push("pause");
-    if (!context.sessionBusy && state === "paused" && run.package && remainingMs > 0) actions.push("continue");
+    if (!context.sessionBusy && (state === "paused" || state === "interrupted") && run.package && remainingMs > 0) actions.push("continue");
     if (context.ownTurn || !context.sessionBusy) actions.push("stop");
   }
-  const reason = progress.stopReason ?? (state === "interrupted" ? "No active Auto turn owns this checkpoint."
+  const uncertain = progress.journal?.some(entry => entry.state === "started" || entry.state === "writing");
+  const reason = progress.stopReason ?? (!context.ownTurn && uncertain
+    ? "An Auto assignment may have run without a confirmed result. Uncertain assignments will not be replayed." : undefined) ?? (state === "interrupted" ? "No active Auto turn owns this checkpoint."
     : state === "paused" && remainingMs === 0 ? "Time limit reached."
     : state === "paused" && !run.package ? "No verified package is bound to this checkpoint."
     : state === "paused" ? "The turn ended before the review completed." : undefined);

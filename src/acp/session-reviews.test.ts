@@ -626,6 +626,94 @@ test.each(["intact", "corrupt", "unknown version", "expired"] as const)("R6: fre
   });
 });
 
+test.each(["committed", "interrupted", "changed plan", "Stop"] as const)("R6: native assignment recovery (%s)", async outcome => {
+  await withAutoClock(async () => {
+    const ref = `.metaproject/reviews/fixture-pr-${key.number}/raw/review-logic-w1.txt`;
+    const freshRef = ref.replace("w1.txt", "w2.txt");
+    const call = (id: string, file = ref) => toolRound(id, "spawn_subagent", {
+      task: `Inspect the assignment (${id}).`, mode: "read_only", save_result_to: file,
+    });
+    const parent = recordingProvider([textRound("Setup."), call("first"), textRound("Settled.")]);
+    const child = recordingProvider([textRound("Saved by the first owner.")]);
+    const entered = Promise.withResolvers<void>();
+    const abortSeen = Promise.withResolvers<void>();
+    const hold = outcome === "interrupted" || outcome === "Stop";
+    const roster: NonNullable<Parameters<typeof shellHarness>[0]>["serverOptions"] = {
+      providerId: "ollama", modelId: "fixture",
+      buildShellRoster: input => buildAcpShellSessionTools(input).filter(tool => tool.definition.name === "spawn_subagent"),
+    };
+    await withReviewSession({ clientCapabilities: desktopCaps, storedMode: "trust", serverOptions: {
+      ...roster, provider: parent.provider, makeProvider: () => !hold ? child.provider : {
+        describe: child.provider.describe,
+        async *stream(_request, { signal }) {
+          entered.resolve();
+          if (signal && !signal.aborted) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+          if (signal?.aborted) abortSeen.resolve();
+        },
+      },
+    } }, async (h, sessionId) => {
+      const scope = await launchBoundReview(h, sessionId);
+      const file = path.join(h.projectDir, ref);
+      const planFile = path.join(path.dirname(path.dirname(file)), "plan.json");
+      const dataDir = path.join(h.projectDir, "data");
+      const dir = nativeSessionDir(h.projectDir, sessionId, dataDir);
+      const checkpoint = automaticReviewCheckpointPath(dir);
+      await writeFile(planFile, '{"revision":1}');
+      const first = continueReview(h, sessionId, scope);
+      let crashBytes: string | undefined;
+      if (hold) {
+        await Promise.race([entered.promise, first.then(() => { throw new Error("No native child started"); })]);
+        expect(readAutoReviewCheckpoints(dir, sessionId).get(scope.reviewId)?.progress.journal?.[0]).toMatchObject({ state: "started" });
+        const competing = await continueReview(h, sessionId, scope);
+        expect(competing.reply.error).toBeDefined();
+        if (outcome === "Stop") {
+          const id = h.request("_keryx/session_auto_review", { sessionId });
+          const snapshot = (await h.waitFor(f => f.id === id)).result as { runs: { binding: object }[] };
+          const stop = h.request("_keryx/session_auto_review", { sessionId, action: "stop", binding: snapshot.runs[0]?.binding });
+          expect((await h.waitFor(f => f.id === stop)).result).toMatchObject({ accepted: true });
+        } else {
+          // Preserve the exact on-disk image that a SIGKILL at the child I/O boundary leaves.
+          crashBytes = await readFile(checkpoint, "utf8");
+          await h.end();
+        }
+        await abortSeen.promise;
+      }
+      await first;
+      if (!hold) expect(child.requests).toHaveLength(1);
+      const original = hold ? undefined : await readFile(file, "utf8");
+      await h.end();
+      if (crashBytes !== undefined) await writeFile(checkpoint, crashBytes);
+      const model = recordingProvider([call("duplicate"), call("fresh", freshRef), textRound("Resumed.")]);
+      const replacement = recordingProvider([textRound("New work only.")]);
+      const restarted = shellHarness({ storedMode: "trust", clientCapabilities: desktopCaps, serverOptions: {
+        ...roster, dataDir, provider: model.provider, makeProvider: () => replacement.provider,
+        automaticReviewContinuation: { storeRoot: h.storeRoot, verifyTarget: async () => true },
+      } });
+      try {
+        if (outcome === "changed plan") await writeFile(planFile, '{"revision":2}');
+        await restarted.initialize();
+        const id = restarted.request(ACP_AGENT_METHODS.sessionLoad, { sessionId, cwd: h.projectDir, mcpServers: [] });
+        expect((await restarted.waitFor(f => f.id === id)).error).toBeUndefined();
+        const turn = await continueReview(restarted, sessionId, scope);
+        if (outcome === "changed plan" || outcome === "Stop") {
+          expect(turn.reply.error?.message).toMatch(outcome === "Stop" ? /active round/i : /plan revision/i);
+          expect(model.requests).toHaveLength(0);
+          expect(replacement.requests).toHaveLength(0);
+        } else {
+          expect(turn.output).toContain("Resumed.");
+          expect(replacement.requests).toHaveLength(1);
+          expect(await readFile(path.join(h.projectDir, freshRef), "utf8")).toContain("New work only.");
+        }
+        if (original !== undefined) expect(await readFile(file, "utf8")).toBe(original);
+        else expect(await Bun.file(file).exists()).toBe(false);
+      } finally {
+        await restarted.end();
+        await rm(restarted.projectDir, { recursive: true, force: true });
+      }
+    });
+  });
+});
+
 test("R5: bound Auto cannot offer to extend an explicit host cap", async () => {
   await withAutoClock(async () => {
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "keryx-auto-hard-cap-")));

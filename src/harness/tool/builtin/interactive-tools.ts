@@ -55,6 +55,11 @@ export interface InteractiveToolContext {
   autoReviewChildProvider?: (provider: import("../../provider/types").ProviderPort) => import("../../provider/types").ProviderPort;
   /** Native reviewer only: the operator owns this wait, independently of tool permission or approval. */
   onReviewerWait?: (waiting: boolean) => void;
+  /** Durable admission and write fence for a native Auto review assignment. */
+  beginAutoReviewAssignment?: (file: string, key: string | undefined, signal?: AbortSignal) => Promise<{
+    beforeWrite(text: string, final: boolean): void;
+    committed(final: boolean): void;
+  }>;
   /** Host-only receipt of a completed native review assignment persisted by spawn_subagent. */
   onSavedReviewAssignment?: (result: { file: string; key: string; text: string }) => void;
   /** Aborted when the operator interrupts the turn this call belongs to. */

@@ -190,7 +190,7 @@ import { automaticStartRound, automaticContinuationPackage, automaticContinuatio
 import { autoReviewBinding, autoReviewStatus, AUTO_REVIEW_OPERATOR_PAUSE, AUTO_REVIEW_OPERATOR_STOP } from "./automatic-review-status";
 import { automaticReviewSliceSize } from "../commands/round-limit";
 import { DEFAULT_REVIEW_PARALLEL } from "../review/wave-limits";
-import { AUTO_REVIEW_NO_PROGRESS, autoReviewDeadline, autoReviewRequestBudget, autoReviewSpawnBudget, checkpointReviewProvider, observeAutoReviewProgress, openAutoReviewSlice, ownAutoReviewCheckpoint, readAutoReviewCheckpoints, recordAutoReviewMilestone, recordSavedReviewAssignment, settleAutoReviewSlice, verifyCheckpointResults, type AutoReviewCheckpoint } from "./automatic-review-checkpoint";
+import { AUTO_REVIEW_NO_PROGRESS, autoReviewDeadline, autoReviewRequestBudget, autoReviewSpawnBudget, beginAutoReviewAssignment, checkpointReviewProvider, observeAutoReviewProgress, openAutoReviewSlice, ownAutoReviewCheckpoint, readAutoReviewCheckpoints, reconcileAutoReviewAssignments, recordAutoReviewMilestone, recordSavedReviewAssignment, settleAutoReviewSlice, type AutoReviewCheckpoint } from "./automatic-review-checkpoint";
 import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
@@ -3258,6 +3258,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     turnMark.open(registry.canPersist(sessionId) ? state.handle.dir : undefined);
     let autoOwner: ReturnType<typeof ownAutoReviewCheckpoint> | undefined;
     let autoCheckpoint: AutoReviewCheckpoint | undefined;
+    let recoveringAuto = rawAutoContinue === true || typedContinue;
     const useAutoSlices = process.env.KERYX_ACP_AUTO_REVIEW_SLICES === "1";
     try {
       // The dials `session/new`/`session/load` started — bounded by each
@@ -3274,7 +3275,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       let savedAuto: ReturnType<typeof readCheckpoints> | undefined;
       if (autoScope || (directReviewInput && (typedContinue || managedReview?.round !== undefined))) {
         try {
+          if (directReviewInput && managedReview?.round !== undefined) recoveringAuto = true;
           savedAuto = readCheckpoints();
+          if (!rawAutoContinue && !typedContinue && !autoScope) recoveringAuto = !!managedReview && savedAuto.has(managedReview.reviewId);
           if (autoScope || savedAuto.size) {
             if (!writable()) throw new Error("Auto review needs a writable session.");
             autoOwner = ownCheckpoint();
@@ -3293,7 +3296,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         try {
           const prior = readCheckpoints().get(managedReview.reviewId);
           if (prior && (managedReview.round === undefined || managedReview.round === prior.target.round)) {
-            autoOwner = ownCheckpoint();
+            autoOwner ??= ownCheckpoint();
             const retired = autoOwner.claim(prior, prior);
             retired.progress.lastDecision = "stopped";
             autoOwner.save(retired);
@@ -3342,7 +3345,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           if (turn.cancelled || !writable() || run.progress.lastDecision === "stopped" || run.progress.lastDecision === "complete") return;
           if (managedReview && (managedReview.round !== target.round || managedReview.baseSha !== target.baseSha || managedReview.headSha !== target.headSha)) return;
           if (run.progress.stopReason === AUTO_REVIEW_OPERATOR_PAUSE && rawAutoContinue !== true && !typedContinue) return;
-          if (rawAutoBinding !== undefined && (!run.package || run.progress.lastDecision !== "paused" ||
+          if (rawAutoBinding !== undefined && (!run.package ||
               !matchesAutoReviewBinding(rawAutoBinding, autoReviewBinding(run)))) return;
           const binding = await automaticContinuationPackage(root, run, storeRoot);
           if (!binding) return;
@@ -3362,13 +3365,15 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         if (sessionJobs.get(sessionId)?.activeTaskTokens?.().length) {
           refuse(invalidParams("Auto review has live session jobs. Wait for their results before continuing."));
         }
-        const [publicationProblem, resultsIntact] = await Promise.all([
-          automaticContinuationPublicationProblem(start, pkg, storeRoot), verifyCheckpointResults(run),
+        const recovered = { ...run, package: pkg };
+        const [publicationProblem, assignmentProblem] = await Promise.all([
+          automaticContinuationPublicationProblem(start, pkg, storeRoot),
+          reconcileAutoReviewAssignments(recovered).catch(() => "Auto review assignment evidence is unreadable. Reconcile the saved assignments before continuing."),
         ]);
         if (turn.cancelled) return { stopReason: "cancelled" };
         if (publicationProblem) refuse(invalidParams(publicationProblem));
-        if (!resultsIntact) refuse(invalidParams("Auto review checkpoint results changed or are unreadable. Reconcile the saved assignments before continuing."));
-        autoCheckpoint = autoOwner.claim({ ...run, package: pkg,
+        if (assignmentProblem) refuse(invalidParams(assignmentProblem));
+        autoCheckpoint = autoOwner.claim({ ...recovered,
           ...(selected.deadline !== undefined && { deadline: selected.deadline }) }, run);
         autoCheckpoint.progress.lastDecision = "running";
         delete autoCheckpoint.progress.settledAt;
@@ -3483,6 +3488,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             ...tool,
             invoke: (input, ctx) => autoSpawn ? autoSpawn.invoke(tool, input, {
               ...ctx,
+              beginAutoReviewAssignment: (file, key, signal) => {
+                if (!autoCheckpoint) throw new Error("Auto review assignment has no owner.");
+                return beginAutoReviewAssignment(autoCheckpoint, saveAuto, file, { key, signal });
+              },
               onSavedReviewAssignment: receipt => {
                 if (autoCheckpoint && !turn.cancelled && writable() && recordSavedReviewAssignment(autoCheckpoint, receipt)) saveAuto();
               },
@@ -3728,7 +3737,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           catch (error) { options.logError(`acp: could not mark the session review stopped: ${error instanceof Error ? error.message : String(error)}`); }
         }
         // A refused Auto turn must not settle work owned by another connection.
-        if (autoCheckpoint || (!autoScope && rawAutoContinue === undefined && !typedContinue)) {
+        if (autoCheckpoint || (!autoScope && rawAutoContinue === undefined && !recoveringAuto)) {
           settleSessionReviews(state.resolvedRoot, sessionId, sessionJobs.get(sessionId)?.activeTaskTokens?.());
         }
         activeTurns.delete(sessionId);
