@@ -11,8 +11,10 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { DeskRunStore } from "../review/desk-run-store";
-import { readReviewState } from "../review/review-state";
+import { isReviewPackageDir } from "../review/package-location";
+import { readReviewState, type ReviewRound } from "../review/review-state";
 import { readSessionAttemptBinding, readSessionPublicationSource, sessionAttemptId } from "../review/session-attempt";
+import { sessionRoundDeadline } from "../review/session-round-budget";
 import { readRoundNumber } from "../review/round-record";
 import { deskOptionsKey } from "../review/desk-run-options";
 import type { ManagedReviewTarget } from "../review/review-state-id";
@@ -63,48 +65,106 @@ export function readHostedSessionReview(dir: string): HostedSessionReview | unde
 }
 
 /** Workspace state can veto a start, but can never supply its authority. */
-export async function matchesAutomaticStart(root: string, start: AutomaticReviewStart, target: ManagedReviewTarget, settings: DeskReviewOptions): Promise<boolean> {
+export async function automaticStartRound(root: string, start: AutomaticReviewStart, target: ManagedReviewTarget, settings: DeskReviewOptions): Promise<number | undefined> {
   const review = await readReviewState(root, target.reviewId);
-  if (!review) return target.round === undefined;
+  if (!review) return target.round === undefined ? 1 : undefined;
   if (review.pr.repo.toLowerCase() !== start.repo.toLowerCase() || review.pr.number !== start.number ||
       (review.pr.repositoryId !== undefined && review.pr.repositoryId !== start.repositoryId) ||
-      review.viewer?.toLowerCase() !== start.viewer.toLowerCase()) return false;
-  if (target.round === undefined) return true; // A Desktop start can open a new revision; Continue is a separate action.
+      review.viewer?.toLowerCase() !== start.viewer.toLowerCase()) return;
   const round = review.rounds.at(-1);
-  return round?.number === target.round && round.sessionId === start.sessionId && !round.package &&
+  const unbound = round && !round.package && matchesActiveRound(round, start, target, settings);
+  if (target.round !== undefined) return unbound && round.number === target.round ? round.number : undefined;
+  // A fresh start must not later inherit a package that was already attached.
+  return unbound ? round.number : (round?.number ?? 0) + 1;
+}
+
+export type HostedAutomaticReview = {
+  start: AutomaticReviewStart;
+  target: ManagedReviewTarget & { round: number };
+  settings: DeskReviewOptions;
+  deadline?: number;
+  package?: AutomaticPackage;
+};
+
+type AutomaticPackage = { id: string; dir: string; attemptId: string };
+
+function matchesActiveRound(round: ReviewRound, start: AutomaticReviewStart, target: ManagedReviewTarget, settings: DeskReviewOptions): boolean {
+  return round.sessionId === start.sessionId && ["planning", "dispatching", "reconciling", "paused"].includes(round.state) &&
     round.baseSha === target.baseSha && round.headSha === target.headSha && round.settingsKey === deskOptionsKey(settings);
 }
 
-/** Successful start output names a candidate. The private Desktop registry, not the workspace file, proves ownership. */
-export async function verifiesAutomaticPackage(root: string, start: AutomaticReviewStart, target: ManagedReviewTarget, id: string, dir: string): Promise<boolean> {
+export async function automaticContinuationPackage(root: string, run: HostedAutomaticReview, storeRoot?: string): Promise<{ pkg: AutomaticPackage; deadline: number | undefined } | undefined> {
   try {
-    const manifestFile = path.join(await realpath(dir), "manifest.json");
-    if (!/^[a-z0-9][a-z0-9.-]*$/i.test(id) || await realpath(manifestFile) !== manifestFile) return false;
+    const { start, target, settings } = run;
+    const review = await readReviewState(root, target.reviewId);
+    const round = review?.rounds.at(-1);
+    if (review?.state !== "reviewing" || review.id !== target.reviewId || round?.number !== target.round ||
+        !round.package || !matchesActiveRound(round, start, target, settings)) return;
+    const dir = path.resolve(root, round.package);
+    const id = path.basename(dir);
+    const pkg = await verifiesAutomaticPackage(root, start, target, id, dir, storeRoot, settings);
+    if (!pkg || (run.package && (run.package.id !== id || run.package.dir !== dir || run.package.attemptId !== pkg.attemptId))) return;
+    const savedDeadline = sessionRoundDeadline(round.openedAt, settings, round.deadline);
+    const deadline = Math.min(savedDeadline ?? Infinity, run.deadline ?? Infinity);
+    if (deadline !== Infinity && (!Number.isSafeInteger(deadline) || deadline <= Date.now())) return;
+    return { pkg, deadline: deadline === Infinity ? undefined : deadline };
+  } catch {
+    // Unreadable or changed workspace state cannot authorize continuation.
+    return undefined;
+  }
+}
+
+/** Successful start output names a candidate. The private Desktop registry, not the workspace file, proves ownership. */
+export async function verifiesAutomaticPackage(root: string, start: AutomaticReviewStart, target: ManagedReviewTarget, id: string, dir: string, storeRoot?: string, resumeSettings?: DeskReviewOptions): Promise<AutomaticPackage | undefined> {
+  try {
+    if (!isReviewPackageDir(dir, root)) return undefined;
+    const realDir = await realpath(dir);
+    if (realDir !== path.resolve(await realpath(root), path.relative(root, dir))) return undefined;
+    const manifestFile = path.join(realDir, "manifest.json");
+    if (!/^[a-z0-9][a-z0-9.-]*$/i.test(id) || await realpath(manifestFile) !== manifestFile) return undefined;
     const [text, record, saved] = await Promise.all([readFile(manifestFile, "utf8"), readSessionAttemptBinding(dir), readReviewState(root, target.reviewId)]);
     const manifest: unknown = JSON.parse(text);
-    if (!manifest || typeof manifest !== "object") return false;
-    const fields = manifest as { reviewId?: unknown; automatic?: unknown; target?: { kind?: unknown; base?: unknown; head?: unknown; ref?: unknown } };
+    if (!manifest || typeof manifest !== "object") return undefined;
+    const fields = manifest as { reviewId?: unknown; automatic?: unknown; status?: unknown; target?: { kind?: unknown; base?: unknown; head?: unknown; ref?: unknown } };
     const round = readRoundNumber(dir);
     const current = saved?.rounds.at(-1);
     if (!record || round === undefined || (target.round !== undefined && round !== target.round) ||
-        fields.reviewId !== id || fields.automatic !== true || fields.target?.kind !== "pr" ||
+        fields.reviewId !== id || fields.automatic !== true || (fields.status !== "draft" && fields.status !== "reviewed") || fields.target?.kind !== "pr" ||
         fields.target.base !== target.baseSha || fields.target.head !== target.headSha || typeof fields.target.ref !== "string" ||
         fields.target.ref.toLowerCase() !== `https://github.com/${start.repo}/pull/${start.number}`.toLowerCase() ||
+        saved?.pr.repo.toLowerCase() !== start.repo.toLowerCase() || saved.pr.number !== start.number ||
+        saved.pr.url.toLowerCase() !== fields.target.ref.toLowerCase() ||
+        (saved.pr.repositoryId !== undefined && saved.pr.repositoryId !== start.repositoryId) || saved.viewer?.toLowerCase() !== start.viewer.toLowerCase() ||
         current?.number !== round || current.sessionId !== start.sessionId || current.baseSha !== target.baseSha || current.headSha !== target.headSha ||
         record.repositoryId !== start.repositoryId || record.viewer.toLowerCase() !== start.viewer.toLowerCase() || record.number !== start.number ||
-        (record.attemptId !== sessionAttemptId(start, id, round) && record.attemptId !== sessionAttemptId(start, id, round, target.headSha))) return false;
-    const store = new DeskRunStore(undefined, true);
+        (record.attemptId !== sessionAttemptId(start, id, round) && record.attemptId !== sessionAttemptId(start, id, round, target.headSha))) return undefined;
+    if (resumeSettings && (saved.state !== "reviewing" || !current.package || path.resolve(root, current.package) !== dir ||
+        !matchesActiveRound(current, start, target, resumeSettings))) return undefined;
+    const store = new DeskRunStore(storeRoot, true);
     try {
       const attempt = store.byId(record.attemptId);
       const source = await readSessionPublicationSource(store.directory(record.attemptId));
-      return source === await realpath(dir) && attempt?.cwd === root &&
+      const valid = source === realDir && attempt?.cwd === root &&
         attempt.key.repositoryId === start.repositoryId && attempt.key.repo.toLowerCase() === start.repo.toLowerCase() &&
         attempt.key.viewer.toLowerCase() === start.viewer.toLowerCase() && attempt.key.number === start.number &&
         attempt.run.source === "session" && attempt.run.sessionId === start.sessionId &&
+        (attempt.run.state === "running" || attempt.run.state === "partial") &&
         attempt.run.baseSha === target.baseSha && attempt.run.headSha === target.headSha;
+      return valid ? { id, dir, attemptId: record.attemptId } : undefined;
     } finally { store.close(); }
   } catch {
     // Missing or unreadable registration leaves all operations under the ordinary approval gate.
-    return false;
+    return undefined;
   }
+}
+
+/** Re-read the open PR and current project account before continuing any package work. */
+export async function verifyAutomaticContinuationTarget(root: string, start: AutomaticReviewStart): Promise<boolean> {
+  const [{ projectGithubConnection, verifyGithubBindingUnchanged }, { verifyDeskSubject }] = await Promise.all([
+    import("../review/board-github"), import("../review/desk-run-service"),
+  ]);
+  const auth = await projectGithubConnection(root, process.env, start.viewer);
+  await verifyDeskSubject(root, start, start, auth);
+  verifyGithubBindingUnchanged(auth);
+  return true;
 }

@@ -1,3 +1,4 @@
+import { mapBounded } from "../lib/map-bounded";
 import { loadLinkedProjectsPromptBlock } from "../lib/linked-projects";
 import { readProcessIdentity } from "../lib/hub-machine/process-identity";
 import { callerSessionEnv } from "../lib/caller-session";
@@ -183,7 +184,7 @@ import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review"
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { AutomaticReviewRun } from "../commands/automatic-review";
 import { automaticReviewStart, AUTO_REVIEW_UNAVAILABLE, clientStartsAutomaticReview, managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
-import { matchesAutomaticStart, verifiesAutomaticPackage, readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
+import { automaticStartRound, automaticContinuationPackage, verifyAutomaticContinuationTarget, verifiesAutomaticPackage, type HostedAutomaticReview, readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
 import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
@@ -222,6 +223,8 @@ import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
 import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 
 export interface AcpServerOptions {
+  /** Host dependencies of scoped Auto continuation; tests substitute the GitHub boundary and private store. */
+  readonly automaticReviewContinuation?: { storeRoot: string; verifyTarget: typeof verifyAutomaticContinuationTarget };
   /** Test-only binding seam. Production keeps Telegram session control disabled. */
   readonly telegramBindingTestOnly?: { create?: TelegramBindingDependencies["create"] };
   /** Trusted host composition gate; absent by default, never set from an ACP request. */
@@ -628,7 +631,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     operatorStopped?: boolean;
     readonly permissionRequestIds: Set<string>;
     readonly telegramGeneration?: string;
-    readonly managedReview?: NonNullable<ReturnType<typeof managedReviewTarget>>;
+    managedReview?: NonNullable<ReturnType<typeof managedReviewTarget>>;
     /** A model turn's id for a shared Hub session (its Stop names it). Absent on a command's slot. */
     readonly hubTurnId?: string;
     /** Assistant message text since the last tool call, for a shared Hub session. Never reasoning text. */
@@ -753,6 +756,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * written by the agent, and a model or a wave the agent names selects nothing by itself.
    */
   const sessionReviews = new Map<string, HostedSessionReview | null>();
+  // Only an accepted start in this host can seed Auto. Durable routing metadata is not an authorization log.
+  const automaticReviews = new Map<string, Map<string, HostedAutomaticReview>>();
   /**
    * The review the session runs. What the host said is also recorded beside the session's transcript, so a session held
    * again after keryx restarted, or after the idle cap released it, still has it: the turn that continues a review
@@ -1243,6 +1248,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (model !== undefined) releasedModelChoices.set(sessionId, model.choice.value);
     sessionModels.delete(sessionId);
     sessionReviews.delete(sessionId);
+    automaticReviews.delete(sessionId);
     switchApplied.delete(sessionId);
     pendingLateModelList.delete(sessionId);
     sessionReadOnly.delete(sessionId);
@@ -2116,7 +2122,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Shell profile only: the editor profile's answer stays byte-for-byte
       // what it was (AC2). `_keryx/info` answers the same in either profile.
       // `liveSessions: true` tells a client that opening a session releases none.
-      ...(shellProfile ? { _meta: { keryx: { ...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)), ...(clientStartsAutomaticReview(capabilities) && { automaticReviewStart: true }), ...(requested !== undefined ? { referenceFolders: true } : {}), ...(telegramControlEnabled() ? { extensions: [...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)).extensions, ACP_TELEGRAM_SESSION_METHOD] } : {}) } } } : {}),
+      ...(shellProfile ? { _meta: { keryx: { ...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)), ...(clientStartsAutomaticReview(capabilities) && { automaticReviewStart: true, automaticReviewContinue: true }), ...(requested !== undefined ? { referenceFolders: true } : {}), ...(telegramControlEnabled() ? { extensions: [...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)).extensions, ACP_TELEGRAM_SESSION_METHOD] } : {}) } } } : {}),
     };
   }
 
@@ -3003,8 +3009,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         data: { sessionId },
       });
     }
-    const rawAutoStart = (obj["_meta"] as { keryx?: { automaticReviewStart?: unknown } } | undefined)?.keryx?.automaticReviewStart;
-    if ((rawAutoStart !== undefined || reviewOptions?.mode === "auto") && (!shellProfile || !clientStartsAutomaticReview(clientCapabilities) || !clientStartsAutomaticReview(state.clientCapabilities))) {
+    const autoMeta = (obj["_meta"] as { keryx?: { automaticReviewStart?: unknown; automaticReviewContinue?: unknown } } | undefined)?.keryx;
+    const rawAutoStart = autoMeta?.automaticReviewStart;
+    const rawAutoContinue = autoMeta?.automaticReviewContinue;
+    const autoNegotiated = shellProfile && clientStartsAutomaticReview(clientCapabilities) && clientStartsAutomaticReview(state.clientCapabilities);
+    if ((rawAutoStart !== undefined || rawAutoContinue !== undefined || reviewOptions?.mode === "auto") && !autoNegotiated) {
       refuse(invalidParams(AUTO_REVIEW_UNAVAILABLE));
     }
     const autoStart = managedReview && automaticReviewStart(rawAutoStart, sessionId, managedReview);
@@ -3012,6 +3021,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if ((rawAutoStart !== undefined || reviewOptions?.mode === "auto") && (!autoScope || origin !== undefined || wake !== undefined || terminalResults !== undefined
       || parseAcpSlashPrompt(promptField) !== undefined || !renderAcpPrompt(promptField).trustedText.trim())) {
       refuse(invalidParams("Auto review needs an explicit Desktop start for this session, target and revision. No turn was started."));
+    }
+    if (rawAutoContinue !== undefined && (rawAutoContinue !== true || managedReview?.round === undefined ||
+        rawAutoStart !== undefined || rawReviewOptions !== undefined || origin !== undefined || wake !== undefined ||
+        terminalResults !== undefined || parseAcpSlashPrompt(promptField) !== undefined)) {
+      refuse(invalidParams("Auto review Continue needs an explicit Desktop round and revision. No turn was started."));
     }
     // Owner 2026-11-25 (review F-001/RR-001): only a run-tracking client sends results. `terminal: true`
     // alone is /delegate's capability, which desktops released before flow 523 send as well.
@@ -3038,12 +3052,18 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // §6.3: an operator prompt (the client's, or a Telegram line) resets the session's count of automatic wakes.
     // A Run-results continuation is keryx's turn, not the operator's.
     if (wake === undefined && terminalResults === undefined) childWakes.operatorPrompt(sessionId);
+    const rememberedAuto = automaticReviews.get(sessionId);
+    const explicitAuto = autoNegotiated && !autoScope && rawReviewOptions === undefined && managedReview?.round !== undefined
+      ? rememberedAuto?.get(managedReview.reviewId) : undefined;
+    if (managedReview && !autoScope && !explicitAuto && rawAutoContinue === undefined) {
+      if (reviewOptions?.mode === "manual") rememberedAuto?.delete(managedReview.reviewId);
+      saveHostedReview();
+    }
     // A review's turn replaces what the session held for the review before it; one sent without settings holds none,
     // so an earlier review's model pools never route a later review's reviewers.
-    if (managedReview && !autoScope) saveHostedReview();
-    function saveHostedReview() {
+    function saveHostedReview(settings = reviewOptions) {
       if (!state) return;
-      const hosted: HostedSessionReview = reviewOptions ? { options: reviewOptions } : {};
+      const hosted: HostedSessionReview = settings ? { options: settings } : {};
       sessionReviews.set(sessionId, hosted);
       if (registry.canPersist(sessionId)) writeHostedSessionReview(state.handle.dir, hosted);
     }
@@ -3075,7 +3095,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       launchId !== undefined || issue.resumeIssueQuestions !== undefined || managedReview || deadline !== undefined)) {
       refuse(invalidParams("Flow preparation recovery must target the linked issue session by itself."));
     }
-    if (autoScope && (issue?.resumeIssueQuestions !== undefined || issue?.resumeIssuePreparation !== undefined || launchId !== undefined)) {
+    if ((autoScope || rawAutoContinue === true) && (issue?.resumeIssueQuestions !== undefined || issue?.resumeIssuePreparation !== undefined || launchId !== undefined)) {
       refuse(invalidParams("Auto review cannot be combined with issue workflow actions."));
     }
     if (issue?.resumeIssueQuestions === true) return resumeIssueQuestions(state);
@@ -3124,6 +3144,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       { type: "resource", _meta: { keryx: { untrusted: true } },
         resource: { uri: bound.launch.issue.url, text: `GitHub issue (updated ${bound.updatedAt})\n${bound.body}` } }] : input);
     const userLine = rendered.text;
+    const directReviewInput = autoNegotiated && !autoScope && origin === undefined && wake === undefined && terminalResults === undefined &&
+      !includeSource && !resumePreparation && launchId === undefined && rawReviewOptions === undefined &&
+      promptField.length === 1 && promptField[0]?.type === "text" && typeof promptField[0].text === "string";
+    if (rawAutoContinue === true && (!directReviewInput || !explicitAuto)) {
+      refuse(invalidParams("There is no trusted Auto launch for this session and target. Refresh the review."));
+    }
+    const typedContinue = directReviewInput && managedReview === undefined &&
+      /^(?:continue|please continue|continue please|продолжай|продолжи|продолжить|продолжай пожалуйста|продолжай, пожалуйста)[.!]?$/iu.test(rendered.trustedText.trim());
     // The operator's own words only: a wake, a Run-results continuation and a recovery turn are keryx's text.
     if (!autoScope && wake === undefined && terminalResults === undefined && !resumePreparation) nameSessionFromPrompt(sessionId, state, renderAcpPrompt(promptField).text);
     // The roster, and why it is exactly what it is: `roster.ts`.
@@ -3207,7 +3235,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       timedOut = true;
       cancelTurn(turn);
     };
-    const timer = typeof deadline === "number" ? setTimeout(expire, Math.max(0, deadline - Date.now())) : undefined;
+    let effectiveDeadline = deadline;
+    let timer = typeof deadline === "number" ? setTimeout(expire, Math.max(0, deadline - Date.now())) : undefined;
     const outputGeneration = telegram?.generation ?? telegramBindings.currentGeneration(sessionId);
     if (telegram !== undefined) {
       writeMessage(notificationMessage(ACP_CLIENT_METHODS.sessionUpdate, { sessionId, update: {
@@ -3232,20 +3261,68 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // first turn would search an empty catalog. Awaited only AFTER the slot
       // is taken, so the busy guard above still holds while this waits.
       let automaticReviewRun: AutomaticReviewRun | undefined;
+      const root = state.resolvedRoot;
+      const writable = () => registry.canPersist(sessionId) && !sessionReadOnly.get(sessionId);
+      const storeRoot = options.automaticReviewContinuation?.storeRoot;
       if (autoScope) {
         const { start, target, settings } = autoScope;
-        const root = state.resolvedRoot;
-        const valid = await matchesAutomaticStart(root, start, target, settings).catch(() => false);
+        const round = await automaticStartRound(root, start, target, settings).catch(() => undefined);
         if (turn.cancelled) return { stopReason: "cancelled" };
-        if (!valid || !registry.canPersist(sessionId) || sessionReadOnly.get(sessionId)) {
+        if (round === undefined || !writable()) {
           refuse(invalidParams("Auto review could not verify this writable session, target or revision. Refresh and start again."));
         }
+        const hosted: HostedAutomaticReview = { start, target: { ...target, round }, settings,
+          ...(typeof deadline === "number" && { deadline }) };
+        const runs = rememberedAuto ?? new Map<string, HostedAutomaticReview>();
+        runs.set(target.reviewId, hosted);
+        automaticReviews.set(sessionId, runs);
+        turn.managedReview = hosted.target;
         saveHostedReview();
         nameSessionFromPrompt(sessionId, state, renderAcpPrompt(promptField).text);
         automaticReviewRun = new AutomaticReviewRun(root, {
           url: `https://github.com/${start.repo}/pull/${start.number}`, baseSha: target.baseSha, headSha: target.headSha,
-          verifyCreatedPackage: async (id, dir) => registry.canPersist(sessionId) && await verifiesAutomaticPackage(root, start, target, id, dir),
+          verifyCreatedPackage: async (id, dir) => {
+            const pkg = await verifiesAutomaticPackage(root, start, hosted.target, id, dir, storeRoot);
+            if (!pkg || turn.cancelled || !writable()) return false;
+            hosted.package = pkg;
+            return true;
+          },
         });
+      } else if ((explicitAuto || (typedContinue && rememberedAuto?.size)) && directReviewInput) {
+        const candidates = explicitAuto ? [explicitAuto] : [...(rememberedAuto?.values() ?? [])];
+        const verifyTarget = options.automaticReviewContinuation?.verifyTarget ?? verifyAutomaticContinuationTarget;
+        const checked = await mapBounded(candidates, 4, async run => {
+          const { start, target } = run;
+          if (turn.cancelled || !writable()) return;
+          if (managedReview && (managedReview.round !== target.round || managedReview.baseSha !== target.baseSha || managedReview.headSha !== target.headSha)) return;
+          const binding = await automaticContinuationPackage(root, run, storeRoot);
+          if (!binding) return;
+          run.package = binding.pkg;
+          if (!await verifyTarget(root, start).catch(() => false)) return;
+          const rechecked = await automaticContinuationPackage(root, run, storeRoot);
+          return rechecked && { run, ...rechecked };
+        });
+        if (turn.cancelled) return { stopReason: "cancelled" };
+        const available = checked.filter(candidate => candidate !== undefined);
+        if (available.length > 1) {
+          refuse(invalidParams(`Choose the review to continue: ${available.map(({ run }) => `${run.start.repo} #${run.start.number}`).join(", ")}. Use Continue on its review card.`));
+        }
+        const selected = available[0];
+        if (!selected || !writable()) refuse(invalidParams("Auto review continuation could not verify the current account, revision or package of an active round. Refresh the review."));
+        const { run, pkg } = selected;
+        const { start, target, settings } = run;
+        if (selected.deadline !== undefined && (typeof effectiveDeadline !== "number" || selected.deadline < effectiveDeadline)) {
+          effectiveDeadline = selected.deadline;
+          clearTimeout(timer);
+          timer = setTimeout(expire, Math.min(2_147_483_647, Math.max(0, effectiveDeadline - Date.now())));
+        }
+        turn.managedReview = target;
+        saveHostedReview(settings);
+        automaticReviewRun = new AutomaticReviewRun(root, {
+          url: `https://github.com/${start.repo}/pull/${start.number}`, baseSha: target.baseSha, headSha: target.headSha,
+          verifyCreatedPackage: async () => false,
+        });
+        automaticReviewRun.bindContinuation(pkg);
       }
       await sessionMcp.get(sessionId)?.mcp.ready;
       // Read here and not in the prologue: an await between the busy check and the slot would admit a second turn.
@@ -3415,13 +3492,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Only the new results are stored: a resumed turn's notes (R3-LG-005, R4-LG-003) are the stored ones
       // before them.
       if (freshResults !== undefined) appendTerminalResultNotes(sessionId, freshResults.fresh);
-      if (typeof deadline === "number" && Date.now() >= deadline) expire();
+      if (typeof effectiveDeadline === "number" && Date.now() >= effectiveDeadline) expire();
       const result = await runAgentTurn(io, deps, state.history, userLine, {
         signal: turn.controller.signal,
         reviewSessionId: sessionId,
-        ...(managedReview && { hasReadySoloReview: async () =>
+        ...(turn.managedReview && { hasReadySoloReview: async () =>
           registry.canPersist(sessionId)
-          && await hasReadySoloReview(state.resolvedRoot, sessionId, managedReview)
+          && !!turn.managedReview && await hasReadySoloReview(state.resolvedRoot, sessionId, turn.managedReview)
           && registry.canPersist(sessionId) }),
         ...(terminalResults !== undefined ? { origin: "terminal-results" as const } : {}),
         ...(wake !== undefined ? { origin: wake.origin } : {}),
@@ -3495,8 +3572,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Only THIS turn's own slot is released: deleting by id alone would, if
       // the busy guard above ever regressed, hand a later turn's slot away.
       if (activeTurns.get(sessionId) === turn) {
-        if (managedReview && turn.operatorStopped && !timedOut && registry.canPersist(sessionId)) {
-          try { await stopManagedReviewRound(state.resolvedRoot, sessionId, managedReview, () => registry.canPersist(sessionId)); }
+        if (turn.managedReview && turn.operatorStopped && !timedOut && registry.canPersist(sessionId)) {
+          automaticReviews.get(sessionId)?.delete(turn.managedReview.reviewId);
+          try { await stopManagedReviewRound(state.resolvedRoot, sessionId, turn.managedReview, () => registry.canPersist(sessionId)); }
           catch (error) { options.logError(`acp: could not mark the session review stopped: ${error instanceof Error ? error.message : String(error)}`); }
         }
         // A session-owned draft is active only while this turn runs. Preserve it as a partial review if abandoned.

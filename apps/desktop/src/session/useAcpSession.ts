@@ -151,6 +151,7 @@ interface Live {
   terminalResults: boolean;
   reviewDeadline: boolean;
   automaticReviewStart?: boolean;
+  automaticReviewContinue?: boolean;
   unlisten: (() => void) | null;
   /** Which sessions keryx holds for this window, their turns, and which one is shown. */
   reg: SessionRegistry<Turn>;
@@ -517,7 +518,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
 
   /** Starts a turn in the shown session; returns true only when the prompt was accepted (the caller may then clear its draft). */
   const sendPrompt = useCallback(
-    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions; automaticReviewStart?: AutomaticReviewStart }): boolean => {
+    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions; automaticReviewStart?: AutomaticReviewStart; automaticReviewContinue?: true }): boolean => {
       const extra = context?.blocks ?? [];
       const l = live.current;
       const client = l.client;
@@ -831,6 +832,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       l.terminalResults = false;
       l.reviewDeadline = false;
       l.automaticReviewStart = false;
+      l.automaticReviewContinue = false;
       setExtensions([]);
       setCanPrepareIssue(false);
       l.reg.reset();
@@ -979,6 +981,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         l.terminalResults = init._meta?.keryx?.terminalResults === true;
         l.reviewDeadline = init._meta?.keryx?.reviewDeadline === true;
         l.automaticReviewStart = init._meta?.keryx?.automaticReviewStart === true;
+        l.automaticReviewContinue = init._meta?.keryx?.automaticReviewContinue === true;
         setExtensions(l.extensions);
         setCanPrepareIssue(init._meta?.keryx?.issuePreparation === true);
 
@@ -1528,6 +1531,13 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       return sendPrompt(text, id, undefined, false, undefined, { managedReview, ...(deadline !== undefined && { reviewDeadline: deadline }),
         ...(options && { reviewOptions: parseDeskReviewOptions(options) }),
         ...(options?.mode === "auto" && autoKey && { automaticReviewStart: { ...autoKey, sessionId: id, baseSha: managedReview.baseSha, headSha: managedReview.headSha } }) });
+    },
+    sendAutomaticReviewContinue: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number) => {
+      if (!live.current.usable || !live.current.automaticReviewContinue) throw new Error("The selected Keryx CLI cannot continue Auto review. Choose Manual or update the CLI.");
+      if (deadline !== undefined && !live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit.");
+      if (deadline !== undefined && Date.now() >= deadline) throw new Error("The review time limit has expired.");
+      return sendPrompt(text, id, undefined, false, undefined, { managedReview, automaticReviewContinue: true,
+        ...(deadline !== undefined && { reviewDeadline: deadline }) });
     },
     sendDeadlinePrompt: (text: string, sessionId: string, deadline: number) => {
       if (!live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit. Select a newer CLI in Desktop settings.");

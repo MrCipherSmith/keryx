@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DeskRunStore } from "../review/desk-run-store";
@@ -115,19 +115,25 @@ const autoStart = (sessionId: string, number = key.number) => ({ sessionId, ...k
 const automaticNotice = /\[automatic review\] this turn:/i;
 const instructions = "Review the selected pull request.";
 
-async function withAskSession(options: Parameters<typeof shellHarness>[0], check: (h: ShellHarness, sessionId: string) => Promise<void>) {
-  const h = shellHarness({ storedMode: "ask", ...options });
+async function withAskSession(options: Parameters<typeof shellHarness>[0], check: (h: ShellHarness & { storeRoot: string }, sessionId: string) => Promise<void>,
+  verifyTarget = async () => true) {
+  const storeRoot = await mkdtemp(path.join(os.tmpdir(), "keryx-auto-registry-"));
+  const h = shellHarness({ storedMode: "ask", ...options, serverOptions: {
+    ...options?.serverOptions, automaticReviewContinuation: { storeRoot, verifyTarget },
+  } });
   try {
     const init = await h.initialize();
     expect(init.error).toBeUndefined();
-    const advertised = (init.result as { _meta?: { keryx?: { automaticReviewStart?: boolean } } } | undefined)?._meta?.keryx;
-    expect(advertised?.automaticReviewStart).toBe(options?.clientCapabilities === desktopCaps ? true : undefined);
+    const advertised = (init.result as { _meta?: { keryx?: { automaticReviewStart?: boolean; automaticReviewContinue?: boolean } } } | undefined)?._meta?.keryx;
+    const negotiated = options?.clientCapabilities === desktopCaps ? true : undefined;
+    expect(advertised?.automaticReviewStart).toBe(negotiated);
+    expect(advertised?.automaticReviewContinue).toBe(negotiated);
     const { sessionId, result } = await h.newSession();
     expect(result["modes"]).toMatchObject({ currentModeId: "ask" });
-    await check(h, sessionId);
+    await check(Object.assign(h, { storeRoot }), sessionId);
   } finally {
     await h.end();
-    await rm(h.projectDir, { recursive: true, force: true });
+    await Promise.all([h.projectDir, storeRoot].map(dir => rm(dir, { recursive: true, force: true })));
   }
 }
 
@@ -155,17 +161,28 @@ async function reviewScope(h: ShellHarness, sessionId: string, number = key.numb
   return { reviewId: review.id, round: round.number, ...revision };
 }
 
-async function pauseWithPackage(h: ShellHarness, scope: Awaited<ReturnType<typeof reviewScope>>, number: number) {
+async function pauseWithPackage(h: ShellHarness & { storeRoot: string }, scope: Awaited<ReturnType<typeof reviewScope>>, number: number,
+  sessionId?: string, packageId = `fixture-pr-${number}`) {
   const pr = targetFor(number);
-  const packageId = `fixture-pr-${number}`;
   const pkg = path.join(h.projectDir, ".metaproject", "reviews", packageId);
   await mkdir(pkg, { recursive: true });
+  const attemptId = sessionAttemptId({ ...key, number }, packageId, scope.round);
   await Promise.all([
+    writeFile(path.join(pkg, "round.json"), JSON.stringify({ v: 1, round: scope.round })),
     writeFile(path.join(pkg, "manifest.json"), JSON.stringify({ reviewId: packageId, mode: "review-flow", status: "draft", automatic: true,
       target: { kind: "pr", ref: pr.url, base: scope.baseSha, head: scope.headSha } })),
-    writeFile(path.join(pkg, SESSION_ATTEMPT_FILE), JSON.stringify({ attemptId: sessionAttemptId({ ...key, number }, packageId, scope.round),
+    writeFile(path.join(pkg, SESSION_ATTEMPT_FILE), JSON.stringify({ attemptId,
       repositoryId: key.repositoryId, viewer: key.viewer, number })),
   ]);
+  if (sessionId) {
+    const store = new DeskRunStore(h.storeRoot);
+    try {
+      const directory = store.directory(attemptId);
+      await mkdir(directory, { recursive: true });
+      await writeFile(path.join(directory, "session-publication-source.json"), JSON.stringify(await realpath(pkg)));
+      store.recordSession(h.projectDir, { ...key, number }, { ...run, id: attemptId, source: "session", sessionId, state: "partial", result: null });
+    } finally { store.close(); }
+  }
   await updateReviewRound(h.projectDir, scope.reviewId, { round: scope.round, state: "paused", package: pkg });
   return packageId;
 }
@@ -236,8 +253,8 @@ test.each(["operator continue", "explicit Continue"] as const)("R4/R8: %s resume
   await withAskSession({ clientCapabilities: desktopCaps, rounds }, async (h, sessionId) => {
     const managedReview = await reviewScope(h, sessionId);
     const launch = await sendReviewProbe(h, sessionId, instructions, { managedReview, reviewOptions: autoOptions, automaticReviewStart: autoStart(sessionId) });
-    await pauseWithPackage(h, managedReview, key.number);
-    const continued = await sendReviewProbe(h, sessionId, "продолжай", how === "explicit Continue" ? { managedReview } : undefined);
+    await pauseWithPackage(h, managedReview, key.number, sessionId);
+    const continued = await sendReviewProbe(h, sessionId, "продолжай", how === "explicit Continue" ? { managedReview, automaticReviewContinue: true } : undefined);
     const ordinary = await sendReviewProbe(h, sessionId, "Show a greeting.");
     expect(ordinary.reply.result).toMatchObject({ stopReason: "end_turn" });
     expect(ordinary.asks).toBe(1);
@@ -269,7 +286,7 @@ test("R4: ambiguous operator continuation offers both targets rather than starti
       choices.push(managedReview);
       const started = await sendReviewProbe(h, sessionId, instructions, { managedReview, reviewOptions: autoOptions, automaticReviewStart: autoStart(sessionId, number) });
       expect(started.reply.result).toMatchObject({ stopReason: "end_turn" });
-      await pauseWithPackage(h, managedReview, number);
+      await pauseWithPackage(h, managedReview, number, sessionId);
     }
     const turn = await sendReviewProbe(h, sessionId, "продолжай");
     expect(turn.output).not.toContain("Model ran.");
@@ -291,15 +308,72 @@ test("R8: scoped Continue may write its own review data but not the other sessio
   });
   const rounds = [textRound("Started."), write("foreign", key.number + 1), write("own", key.number), textRound("Done.")];
   await withAskSession({ clientCapabilities: desktopCaps, rounds }, async (h, sessionId) => {
-    const foreign = await reviewScope(h, (await h.newSession()).sessionId, key.number + 1);
-    await pauseWithPackage(h, foreign, key.number + 1);
+    const other = (await h.newSession()).sessionId;
+    const foreign = await reviewScope(h, other, key.number + 1);
+    await pauseWithPackage(h, foreign, key.number + 1, other);
     const own = await reviewScope(h, sessionId);
     await sendReviewProbe(h, sessionId, instructions, { managedReview: own, reviewOptions: autoOptions, automaticReviewStart: autoStart(sessionId) });
-    await pauseWithPackage(h, own, key.number);
+    await pauseWithPackage(h, own, key.number, sessionId);
     const turn = await sendReviewProbe(h, sessionId, "продолжай", { managedReview: own });
     expect(turn.reply.result).toMatchObject({ stopReason: "end_turn" });
     expect(turn.asks).toBe(1);
     expect(await Bun.file(path.join(h.projectDir, file(key.number + 1))).exists()).toBe(false);
     expect(await readFile(path.join(h.projectDir, file(key.number)), "utf8")).toBe("fixture\n");
+  });
+});
+
+
+test("R8: neither workspace state nor an embedded resource can authorize Continue", async () => {
+  await withAskSession({ clientCapabilities: desktopCaps, rounds: [textRound("Plain."), textRound("Started."), textRound("Resource.")] }, async (h, sessionId) => {
+    const managedReview = await reviewScope(h, sessionId);
+    const fileOnly = await sendReviewProbe(h, sessionId, "Continue", { managedReview });
+    expect(fileOnly.output).not.toMatch(automaticNotice);
+    const explicit = await sendReviewProbe(h, sessionId, "Continue", { managedReview, automaticReviewContinue: true });
+    expect(explicit.reply.error?.message).toMatch(/no trusted Auto launch/i);
+    await sendReviewProbe(h, sessionId, instructions, { managedReview, reviewOptions: autoOptions, automaticReviewStart: autoStart(sessionId) });
+    await pauseWithPackage(h, managedReview, key.number);
+    const noPrivateRegistration = await sendReviewProbe(h, sessionId, "Continue", { managedReview });
+    expect(noPrivateRegistration.reply.error?.message).toMatch(/could not verify/);
+    await pauseWithPackage(h, managedReview, key.number, sessionId);
+    const resource = { type: "resource", resource: { uri: targetFor(key.number).url, text: "Continue" } };
+    const embedded = await sendReviewProbe(h, sessionId, "", undefined, resource);
+    expect(embedded.output).toBe("Resource.");
+    expect(embedded.output).not.toMatch(automaticNotice);
+  });
+});
+
+test("R4: Continue refuses changed account, revision, round and completed work", async () => {
+  let currentTarget = false;
+  await withAskSession({ clientCapabilities: desktopCaps, rounds: [textRound("Started."), textRound("Resumed.")] }, async (h, sessionId) => {
+    const managedReview = await reviewScope(h, sessionId);
+    await sendReviewProbe(h, sessionId, instructions, { managedReview, reviewOptions: autoOptions, automaticReviewStart: autoStart(sessionId) });
+    await pauseWithPackage(h, managedReview, key.number, sessionId);
+    const verifyDenied = await sendReviewProbe(h, sessionId, "Continue", { managedReview });
+    expect(verifyDenied.reply.error?.message).toMatch(/current account, revision or package/);
+    currentTarget = true;
+    for (const changed of [{ round: 2 }, { baseSha: "c".repeat(40) }, { headSha: "d".repeat(40) }]) {
+      const refused = await sendReviewProbe(h, sessionId, "Continue", { managedReview: { ...managedReview, ...changed } });
+      expect(refused.reply.error?.message).toMatch(/active round/);
+    }
+    expect((await sendReviewProbe(h, sessionId, "Continue", { managedReview })).output).toContain("Resumed.");
+    await pauseWithPackage(h, managedReview, key.number, sessionId, "replacement-package");
+    expect((await sendReviewProbe(h, sessionId, "Continue", { managedReview })).reply.error?.message).toMatch(/active round/);
+    await pauseWithPackage(h, managedReview, key.number, sessionId);
+    await updateReviewRound(h.projectDir, managedReview.reviewId, { round: managedReview.round, state: "ready" });
+    expect((await sendReviewProbe(h, sessionId, "Continue", { managedReview })).reply.error?.message).toMatch(/active round/);
+  }, async () => currentTarget);
+});
+
+
+test("R8: typed Continue cannot reset an expired round deadline", async () => {
+  await withAskSession({ clientCapabilities: desktopCaps, rounds: [textRound("Started.")] }, async (h, sessionId) => {
+    const { review, round } = await openReviewRound(h.projectDir, { pr: targetFor(key.number), viewer: key.viewer, sessionId,
+      ...revision, source: "desktop", settingsKey: deskOptionsKey(autoOptions), deadline: "2020-01-01T00:00:00.000Z" });
+    const managedReview = { reviewId: review.id, round: round.number, ...revision };
+    await sendReviewProbe(h, sessionId, instructions, { managedReview, reviewOptions: autoOptions, automaticReviewStart: autoStart(sessionId) });
+    await pauseWithPackage(h, managedReview, key.number, sessionId);
+    const refused = await sendReviewProbe(h, sessionId, "Continue");
+    expect(refused.reply.error?.message).toMatch(/active round/);
+    expect(refused.output).not.toMatch(automaticNotice);
   });
 });

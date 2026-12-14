@@ -303,6 +303,14 @@ export class AutomaticReviewRun {
 
   constructor(private readonly cwd: string, private readonly scope?: ScopedAutomaticReview) {}
 
+  /** The ACP host has verified the existing package. A continuation never creates one. */
+  bindContinuation(packageRef: { id: string; dir: string }): void {
+    if (!this.scope || this.binding) return;
+    this.scopedPackageCreated = true;
+    const realDir = realTarget(packageRef.dir);
+    if (realDir) this.binding = { ...packageRef, realDir };
+  }
+
   private approvesScopedCreate(sub: string, args: string[], flags: Map<string, string[]>): boolean {
     const scope = this.scope;
     if (!scope) return false;
@@ -322,7 +330,8 @@ export class AutomaticReviewRun {
   promptNote(): string {
     const scope = this.scope;
     return scope ? `[automatic review] Desktop opted in for ${scope.url} at ${scope.baseSha}...${scope.headSha} only. ` +
-      `After recording the Desktop round, plan with keryx review plan --target ${scope.url} --ref ${scope.baseSha} --head ${scope.headSha} --host keryx-shell --automatic. ` +
+      (this.binding ? `Continue the existing package ${path.relative(this.cwd, this.binding.dir)}; do not start a new package. ` :
+        `After recording the Desktop round, plan with keryx review plan --target ${scope.url} --ref ${scope.baseSha} --head ${scope.headSha} --host keryx-shell --automatic. `) +
       `Keep --automatic on review start, attach and ingest for this package. The session permission mode, approvals, gates and publication policy still apply. ` +
       `If the revision changed, stop and report it; do not open a different revision in this turn.` : AUTOMATIC_REVIEW_NOTE;
   }

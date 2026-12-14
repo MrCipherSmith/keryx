@@ -824,6 +824,17 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   }, [cwd, host, openSubject, showView]);
   const continueSessionReview = useCallback((link: SessionReviewLink, note: string, deadline?: number) => {
     const text = reviewContinueTurn({ key: link.key, note, attemptId: link.id, revision: link.revision, sessionId: link.sessionId });
+    const saved = link.joinedRound ?? link.savedRound;
+    const round = saved?.savedRound ?? saved?.round;
+    if (saved?.settings?.mode === "auto" && round !== undefined) {
+      const { viewer, disconnected } = reviewAccount.current;
+      if (disconnected || (viewer && viewer.toLowerCase() !== link.key.viewer.toLowerCase())) {
+        throw new Error("access: The GitHub account changed. Open the review again under the current account.");
+      }
+      return acp.current.sendAutomaticReviewContinue(text, link.sessionId, {
+        reviewId: reviewStateId(link.key.repo, link.key.number, link.key.viewer), round, ...link.revision,
+      }, deadline);
+    }
     return deadline === undefined ? acp.current.sendPrompt(text, link.sessionId) : acp.current.sendDeadlinePrompt(text, link.sessionId, deadline);
   }, []);
   /**
