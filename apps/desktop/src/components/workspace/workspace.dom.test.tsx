@@ -1,0 +1,79 @@
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import type { Root } from "react-dom/client";
+import { registerDom, unregisterDom } from "../../test/dom";
+
+let root: Root;
+let host: HTMLElement;
+let act: (fn: () => void | Promise<void>) => Promise<void>;
+let React: typeof import("react");
+let WorkspaceLayout: typeof import("./WorkspaceLayout").WorkspaceLayout;
+let DetailPanel: typeof import("./DetailPanel").DetailPanel;
+let resize: (width: number) => void;
+
+beforeAll(async () => {
+  registerDom();
+  React = await import("react");
+  act = React.act as unknown as typeof act;
+  const client = await import("react-dom/client");
+  ({ WorkspaceLayout } = await import("./WorkspaceLayout"));
+  ({ DetailPanel } = await import("./DetailPanel"));
+  globalThis.ResizeObserver = class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(target: Element) { resize = width => this.callback([{ target, contentRect: { width } } as ResizeObserverEntry], this); resize(1200); }
+    unobserve() {}
+    disconnect() {}
+  };
+  host = document.createElement("div");
+  document.body.append(host);
+  root = client.createRoot(host);
+});
+beforeEach(async () => { localStorage.clear(); await act(() => root.render(null)); });
+afterAll(async () => { await act(() => root.unmount()); host.remove(); await unregisterDom(); });
+
+function view(selectionKey: string | null, close: () => void = () => {}) {
+  return React.createElement(WorkspaceLayout, { module: "flows", selectionKey, onClose: close,
+    main: React.createElement("button", null, "Row"),
+    detail: React.createElement(DetailPanel, { title: "Details", children: React.createElement("button", null, "Action") }) });
+}
+
+test("opens inline, focuses heading and preserves main across selection changes", async () => {
+  await act(() => root.render(view(null)));
+  const row = host.querySelector("button"); row?.focus();
+  await act(() => root.render(view("a")));
+  expect(document.activeElement?.textContent).toBe("Details");
+  expect(host.querySelector("button")).toBe(row);
+  (host.querySelector(".workspace-panel-body button") as HTMLElement).focus();
+  await act(() => root.render(view("b")));
+  expect(document.activeElement?.textContent).toBe("Action");
+  await act(() => root.render(view(null)));
+  expect(document.activeElement).toBe(row);
+});
+
+test("resizes with keys, persists manual preference but not automatic compression", async () => {
+  await act(() => root.render(view("a")));
+  const separator = host.querySelector('[role="separator"]') as HTMLElement;
+  expect(separator.getAttribute("aria-valuenow")).toBe("560");
+  await act(() => { separator.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true })); });
+  expect(localStorage.getItem("desktop.workspace.v1.flows.width")).toBe("576");
+  await act(() => resize(800));
+  expect(separator.getAttribute("aria-valuenow")).toBe("400");
+  expect(localStorage.getItem("desktop.workspace.v1.flows.width")).toBe("576");
+  await act(() => resize(1200));
+  expect(separator.getAttribute("aria-valuenow")).toBe("576");
+});
+
+test("narrow and maximize hide main, restore split and Escape respects composing", async () => {
+  let closed = 0;
+  await act(() => root.render(view("a", () => { closed++; })));
+  await act(() => (host.querySelector('[aria-label="Maximize details"]') as HTMLElement).click());
+  expect(host.querySelector(".workspace-main")?.hasAttribute("hidden")).toBe(true);
+  await act(() => resize(700));
+  expect(host.textContent).toContain("Back");
+  await act(() => resize(1200));
+  expect(host.querySelector('[aria-label="Restore details"]')).not.toBeNull();
+  const action = host.querySelector(".workspace-detail button") as HTMLElement;
+  await act(() => { action.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true })); });
+  expect(closed).toBe(0);
+  await act(() => { action.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  expect(closed).toBe(1);
+});

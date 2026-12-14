@@ -1,0 +1,81 @@
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { overlayOpen } from "../ui";
+import { ResizeHandle } from "./ResizeHandle";
+import { MIN_DETAIL_WIDTH, MIN_MAIN_WIDTH, usePanelWidth, type WorkspaceModule } from "./usePanelWidth";
+import "./workspace.css";
+
+interface Props {
+  module: WorkspaceModule;
+  selectionKey: string | null;
+  main: ReactNode;
+  detail: ReactNode;
+  onClose: () => void;
+  detailLabel?: string;
+}
+
+export function WorkspaceLayout({ module, selectionKey, main, detail, onClose, detailLabel = "Details" }: Props) {
+  const container = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLElement>(null);
+  const initiator = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+  const [available, setAvailable] = useState(0);
+  const [maximized, setMaximized] = useState(false);
+  const { width, setWidth, commitWidth } = usePanelWidth(module);
+  const open = selectionKey !== null;
+  const narrow = available < MIN_MAIN_WIDTH + MIN_DETAIL_WIDTH;
+  const hideMain = open && (narrow || maximized);
+  const max = Math.max(MIN_DETAIL_WIDTH, available - MIN_MAIN_WIDTH);
+  const visibleWidth = Math.min(max, Math.max(MIN_DETAIL_WIDTH, width));
+
+  useLayoutEffect(() => {
+    const element = container.current;
+    if (!element) return;
+    const measure = () => setAvailable(element.getBoundingClientRect().width);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(entries => { const entry = entries[0]; if (entry) setAvailable(entry.contentRect.width); });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    if (open && !wasOpen.current) {
+      initiator.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      (detailRef.current?.querySelector<HTMLElement>("[data-workspace-heading]") ?? detailRef.current)?.focus();
+    } else if (!open && wasOpen.current) {
+      setMaximized(false);
+      const target = initiator.current;
+      if (target?.isConnected && !target.closest("[hidden]")) target.focus();
+      else mainRef.current?.querySelector<HTMLElement>('[data-workspace-focus-fallback], input[type="search"], h1[tabindex], h2[tabindex]')?.focus();
+      initiator.current = null;
+    }
+    wasOpen.current = open;
+  }, [open]);
+  useLayoutEffect(() => {
+    if (hideMain && mainRef.current?.contains(document.activeElement)) {
+      (detailRef.current?.querySelector<HTMLElement>("[data-workspace-heading]") ?? detailRef.current)?.focus();
+    }
+  }, [hideMain]);
+  function keyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || overlayOpen()) return;
+    const target = event.target;
+    if (!(target instanceof Element) || !event.currentTarget.contains(target) || target.closest('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
+    event.preventDefault();
+    onClose();
+  }
+  return <div ref={container} className="workspace-layout">
+    <div ref={mainRef} className="workspace-main" hidden={hideMain}>{main}</div>
+    {open && <>
+      {!hideMain && max > MIN_DETAIL_WIDTH && <ResizeHandle width={visibleWidth} preferredWidth={width} min={MIN_DETAIL_WIDTH} max={max} onChange={setWidth} onCommit={commitWidth} />}
+      <section ref={detailRef} className="workspace-detail" role="region" aria-label={detailLabel} tabIndex={-1}
+        style={hideMain ? undefined : { width: visibleWidth }} onKeyDown={keyDown}>
+        <div className="workspace-controls">
+          {narrow && <button type="button" onClick={onClose}>Back</button>}
+          {!narrow && <button type="button" aria-label={maximized ? "Restore details" : "Maximize details"} onClick={() => setMaximized(value => !value)}>{maximized ? "Restore" : "Maximize"}</button>}
+          <button type="button" aria-label="Close details" onClick={onClose}>Close</button>
+        </div>
+        {detail}
+      </section>
+    </>}
+  </div>;
+}
