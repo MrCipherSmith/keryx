@@ -86,7 +86,7 @@ test("late detail response cannot replace the selected Flow", async () => {
   deferredRead = new Promise(resolve => { resolveRead = resolve; });
   detailCard = second;
   const flows = { cards: [card, second], loading: false, error: null, empty: false, refreshedAt: 1, version: 1, refresh: async () => {} };
-  const view = (dir: string, token: number) => <FlowsBoard key="late" cwd="/project" flows={flows} navigation={{ dir, token }} linkedSessions={() => []} onOpenSession={() => {}} onWorkOn={() => {}} />;
+  const view = (dir: string, token: number) => <FlowsBoard filters={{ query: "", owner: "" }} onFiltersChange={() => {}} key="late" cwd="/project" flows={flows} navigation={{ dir, token }} linkedSessions={() => []} onOpenSession={() => {}} onWorkOn={() => {}} />;
   try {
     await React.act(async () => root.render(view(card.dir, 1)));
     expect(host.querySelector(".workspace-detail")?.textContent).toContain(card.title);
@@ -100,7 +100,7 @@ test("late detail response cannot replace the selected Flow", async () => {
 test("nested Escape does not close inline Flow details", async () => {
   const { FlowsBoard } = await import("./FlowsBoard");
   const flows = { cards: [card], loading: false, error: null, empty: false, refreshedAt: 1, version: 1, refresh: async () => {} };
-  await React.act(async () => root.render(<FlowsBoard key="escape" cwd="/project" flows={flows} navigation={{ dir: card.dir, token: 1 }} linkedSessions={() => []} onOpenSession={() => {}} onWorkOn={() => {}} />));
+  await React.act(async () => root.render(<FlowsBoard filters={{ query: "", owner: "" }} onFiltersChange={() => {}} key="escape" cwd="/project" flows={flows} navigation={{ dir: card.dir, token: 1 }} linkedSessions={() => []} onOpenSession={() => {}} onWorkOn={() => {}} />));
   const escape = async (target: Element | null | undefined) => {
     if (!target) throw new Error("Missing Escape target");
     await React.act(() => { target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });

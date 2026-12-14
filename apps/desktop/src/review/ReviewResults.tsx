@@ -28,12 +28,14 @@ interface ReviewActions {
 
 type CardActions = Pick<ReviewActions, "onSubscribe" | "subscriptions" | "onFollow" | "followed" | "followPending">;
 
-function ReviewTags({ card }: { card: ReviewCard }) {
+function ReviewTags({ card, viewer }: { card: ReviewCard; viewer: string }) {
   return <span className="review-tags">
     <Badge className={`pr-${card.state}`}>{STATE_LABEL[card.state]}</Badge>
     {prState(card) === "draft" && <Badge>Draft</Badge>}
     {card.decision && <Badge className={`pr-${card.decision.toLowerCase()}`}>{DECISION_LABEL[card.decision]}</Badge>}
-    {card.reviewers.length > 0 && <Badge className="pr-review_requested" title={card.reviewers.join(", ")}>Review requested</Badge>}
+    {card.reviewers.length > 0 && <Badge className="pr-review_requested" title={card.reviewers.join(", ")}>{viewer && card.reviewers.some(r => r.toLowerCase() === viewer.toLowerCase()) ? "Requested from you" : "Review requested"}</Badge>}
+    {!!viewer && card.author.toLowerCase() === viewer.toLowerCase() && card.decision === "CHANGES_REQUESTED" && <Badge>Changes requested on your PR</Badge>}
+    {!!card.addressedReplyIds?.length && <Badge>{card.addressedReplyIds.length} unread replies</Badge>}
     <KeryxReviewTag card={card} />
   </span>;
 }
@@ -96,14 +98,14 @@ function PrSavedOutcome({ card, work }: { card: ReviewCard; work: PrWork }) {
 
 function ReviewTile({ card, viewer, onOpen, onReview, work, selectedNumber, ...actions }: ReviewActions & { card: ReviewCard; viewer: string }) {
   return <article className="flow-card">
-    <button className="review-card" aria-current={selectedNumber === card.number ? "true" : undefined} onClick={() => onOpen(card.number)}>
+    <button className="review-card" data-pr-number={card.number} aria-current={selectedNumber === card.number ? "true" : undefined} onClick={() => onOpen(card.number)}>
       <span className="flow-card-top">
         <span className="flow-id">#{card.number}</span>
         <span className="grow" />
         <time className="flow-time" dateTime={card.updatedAt} title={absoluteTime(card.updatedAt)}>{relativeTime(card.updatedAt)}</time>
       </span>
       <span className="flow-title">{card.title}</span>
-      <ReviewTags card={card} />
+      <ReviewTags card={card} viewer={viewer} />
       <span className="flow-meta"><span className="meta-item"><Icon name="user" size={12} />{card.author || "Unknown author"}</span>
         <span className={'review-ci ci-' + card.ci}>{CI_LABEL[card.ci]}</span>
       </span>
@@ -117,13 +119,13 @@ function ReviewTile({ card, viewer, onOpen, onReview, work, selectedNumber, ...a
   </article>;
 }
 
-function ReviewLane({ lane, cards, ...actions }: ReviewActions & { lane: Lane; cards: ReviewCard[]; viewer: string }) {
+function ReviewLane({ lane, cards, viewer, ...actions }: ReviewActions & { lane: Lane; cards: ReviewCard[]; viewer: string }) {
   const [limit, setLimit] = useState(30);
   return <section className="lane" aria-label={LANES[lane]}>
     <header className="lane-head"><span className={'lane-dot review-lane-' + lane} /><h2>{LANES[lane]}</h2><span className="lane-count">{cards.length}</span></header>
     <div className="lane-body">
       {!cards.length && <div className="lane-empty">No pull requests</div>}
-      {cards.slice(0, limit).map((card) => <ReviewTile key={card.number} card={card} {...actions} />)}
+      {cards.slice(0, limit).map((card) => <ReviewTile key={card.number} card={card} viewer={viewer} {...actions} />)}
       {cards.length > limit && <button className="lane-more" onClick={() => setLimit(limit + 30)}>Show more ({cards.length - limit})</button>}
     </div>
   </section>;
@@ -160,8 +162,8 @@ export const ReviewResults = memo(function ReviewResults({ cards, view, grouping
     </tr></thead><tbody>{ordered.slice(0, limit).map((c) => {
       const reason = laneReason(c);
       return <tr key={c.number} aria-current={selectedNumber === c.number ? "true" : undefined}>
-        <td><button className="review-list-link" aria-current={selectedNumber === c.number ? "true" : undefined} onClick={() => onOpen(c.number)}><span className="flow-id">#{c.number}</span> {c.title}</button></td>
-        <td>{c.author || "Unknown author"}</td><td><ReviewTags card={c} /></td><td title={reason}><span>{reason}</span></td>
+        <td><button className="review-list-link" data-pr-number={c.number} aria-current={selectedNumber === c.number ? "true" : undefined} onClick={() => onOpen(c.number)}><span className="flow-id">#{c.number}</span> {c.title}</button><time className="flow-time" dateTime={c.updatedAt} title={absoluteTime(c.updatedAt)}>{relativeTime(c.updatedAt)}</time></td>
+        <td>{c.author || "Unknown author"}</td><td><ReviewTags card={c} viewer={viewer} /></td><td title={reason}><span>{reason}</span></td>
         <td><span className={'review-ci ci-' + c.ci}>{CI_LABEL[c.ci]}</span></td>
         <td><PrWorkRow card={c} work={work} onReview={onReview} /><PrSavedOutcome card={c} work={work} /></td>
         <td><ReviewAction card={c} viewer={viewer} {...actions} /></td>

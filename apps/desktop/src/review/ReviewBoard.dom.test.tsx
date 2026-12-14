@@ -20,6 +20,7 @@ let ReviewBoard: typeof import("./ReviewBoard").ReviewBoard;
 let badgesEqual: typeof import("./ReviewBoard").badgesEqual;
 let Dialog: typeof import("../components/ui").Dialog;
 let renderKey = 0;
+let lastRenderKey = 0;
 
 beforeAll(async () => {
   registerDom();
@@ -55,8 +56,11 @@ const watcherOff: ReviewWatcherSnapshot = { version: 1, state: "disabled", insta
   lastAttemptAt: null, lastSuccessAt: null, lastError: null, events: [] };
 const watcherDisabled = async () => watcherOff;
 
-function render(load: typeof fetchReviewBoard, cwd = "/project", key = ++renderKey, listRepositories: typeof fetchReviewRepositories = async () => [], loadDetail?: typeof fetchReviewDetail, runCommand?: typeof reviewRun, watcherCommand: typeof reviewWatcher = watcherDisabled, rulesCommand?: typeof reviewRules, extra: Partial<Parameters<typeof ReviewBoard>[0]> = {}) {
-  return act(async () => { root.render(createElement(ReviewBoard, { key, cwd, flows: [], onOpenFlow: () => {}, load, listRepositories, loadDetail, runCommand, watcherCommand, rulesCommand, ...extra })); });
+async function render(load: typeof fetchReviewBoard, cwd = "/project", key = ++renderKey, listRepositories: typeof fetchReviewRepositories = async () => [], loadDetail?: typeof fetchReviewDetail, runCommand?: typeof reviewRun, watcherCommand: typeof reviewWatcher = watcherDisabled, rulesCommand?: typeof reviewRules, extra: Partial<Parameters<typeof ReviewBoard>[0]> = {}, defaultList = false) {
+  const firstRender = key !== lastRenderKey;
+  lastRenderKey = key;
+  await act(async () => { root.render(createElement(ReviewBoard, { key, cwd, flows: [], onOpenFlow: () => {}, load, listRepositories, loadDetail, runCommand, watcherCommand, rulesCommand, ...extra })); });
+  if (firstRender && !defaultList) await click(button("Board"));
 }
 
 const click = (el: HTMLElement) => act(async () => { el.click(); });
@@ -71,6 +75,28 @@ function option(group: string, name: string) {
   if (!label) throw new Error("Missing filter " + group + "/" + name);
   return label.querySelector("input")!;
 }
+
+test("default list shows personal attention and intersecting loaded-sample counts", async () => {
+  const cards = [
+    { ...pr, number: 1, reviewers: ["ANN"], ci: "failed" as const },
+    { ...pr, number: 2, reviewers: ["other"] },
+    { ...pr, number: 3, reviewers: [], addressedReplyIds: ["r1", "r2"] },
+  ];
+  await render(async () => snapshot(cards), "/project", ++renderKey, undefined, undefined, undefined, undefined, undefined, {}, true);
+  expect(button("List").getAttribute("aria-pressed")).toBe("true");
+  expect(document.body.textContent).toContain("Requested from you");
+  expect(document.body.textContent).toContain("Review requested");
+  expect(document.body.textContent).toContain("2 unread replies");
+  expect(button("Needs attention").textContent).toContain("2");
+  await click(button("Needs attention"));
+  expect(document.querySelectorAll(".review-table tbody tr")).toHaveLength(2);
+  await click(button("CI failed"));
+  expect(document.querySelectorAll(".review-table tbody tr")).toHaveLength(1);
+  expect(button("Requested from me").textContent).toContain("1");
+  await click(button("Clear filters"));
+  await click(button("Board"));
+  expect(document.querySelectorAll(".review-card")).toHaveLength(3);
+});
 
 test("PR selection uses one workspace, preserves the board and restores focus after switching", async () => {
   const second = { ...pr, number: 102, title: "Second PR" };
@@ -807,6 +833,7 @@ test("one board tick updates every active PR from scoped badges and access denia
         ]};
       },
     })); });
+    await click(button("Board"));
     expect(typeof tick).toBe("function");
     await act(async () => { await tick!(); });
     expect(polls).toBe(1);
@@ -1128,6 +1155,7 @@ test("Review tab signal follows unfiltered open requests to the viewer and backg
   // A completed background poll is shared with the Reviews tab, which keeps its indicator current while hidden.
   expect(polls).toBe(1);
   await show(true);
+  await click(button("Board"));
   await click(button("Filters"));
   await click(option("Author", "bob"));
   await click(button("Apply filters"));
@@ -1272,6 +1300,7 @@ test("a pull request waiting on the viewer that the filters hide is announced in
     key: ++renderKey, cwd: "/hidden-test", flows: [], onOpenFlow() {}, load: async () => snapshot([mineLee, otherBob]), watcherCommand: watcherDisabled,
     onIndicatorChange: indicator => indicators.push(indicator),
   })));
+  await click(button("Board"));
   expect(indicators.at(-1)).toBe("attention");
   expect(Array.from(document.body.querySelectorAll(".review-card .flow-id"), id => id.textContent)).toEqual(["#602"]);
   expect(hint()?.textContent?.trim()).toContain("1");
@@ -1313,6 +1342,7 @@ test("a request hidden only by the search is counted; the hint clears the search
   await act(async () => root.render(createElement(ReviewBoard, {
     key: ++renderKey, cwd: "/hint-search-test", flows: [], onOpenFlow() {}, load: async () => snapshot([mineLee, otherBob]), watcherCommand: watcherDisabled,
   })));
+  await click(button("Board"));
   expect(hint()).toBeNull();
   await typeSearch("602");
   expect(shownNumbers()).toEqual(["#602"]);
@@ -1338,6 +1368,7 @@ test("a carried request outside a fresh historical view is counted and the hint'
       return snapshot(scope === "merged" ? [] : [mineLee]);
     },
   })));
+  await click(button("Board"));
   expect(shownNumbers()).toEqual([]);
   expect(hint()?.getAttribute("aria-label")).toBe(HIDDEN_HINT);
   // While offline the reset would most likely load nothing: only cards of the shown snapshot are counted.
@@ -1365,6 +1396,7 @@ test("no hint on a stale Open fallback for a carried request that no filter hide
     key: ++renderKey, cwd: "/hint-stale-test", flows: [], onOpenFlow() {}, load, watcherCommand: watcherDisabled,
     onIndicatorChange: indicator => indicators.push(indicator),
   })));
+  await click(button("Board"));
   // The period view carries #601; the cached Open snapshot from the first load predates it.
   expect(shownNumbers()).toEqual(["#601"]);
   offline = true;
@@ -1744,6 +1776,7 @@ for (const grouping of ["Status", "My role"] as const) {
         key: ++renderKey, cwd: "/project", flows: [], onOpenFlow() {}, load: async () => snapshot(cards), watcherCommand: watcherDisabled,
         loadBadges: async (_cwd, key, subjects) => ({ version: 1, ...key, cards: subjects.map(card => ({ ...card, localReview: badges[polls++]! })) }),
       })); });
+      await click(button("Board"));
       if (grouping === "My role") await chooseGrouping("My role");
       const layout = () => ({ lanes: allLanes(), shown: document.body.querySelectorAll(".review-card").length });
       const before = layout();

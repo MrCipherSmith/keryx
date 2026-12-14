@@ -30,6 +30,7 @@ export function readReviewFilters(key: string): Filters {
     const period = REVIEW_PERIODS.find(days => days === record.filters.updatedWithin);
     if (period) filters.updatedWithin = period;
     for (const quick of Object.keys(QUICK_FILTERS) as QuickFilter[]) {
+      if (quick === "needsAttention") continue;
       const value: unknown = record.filters[quick];
       if (value === true) filters[quick] = true;
       else if (value !== undefined && value !== false) return EMPTY_FILTERS;
@@ -61,6 +62,9 @@ export function saveReviewGrouping(filterKey: string, grouping: Grouping): void 
 export function saveReviewFilters(key: string, filters: Filters): void {
   try {
     if (filters === EMPTY_FILTERS) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify({ version: 1, filters }));
+    else {
+      const { needsAttention: _transient, ...persistent } = filters;
+      localStorage.setItem(key, JSON.stringify({ version: 1, filters: persistent }));
+    }
   } catch { /* Restricted or full storage still allows filtering the current board. */ }
 }

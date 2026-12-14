@@ -21,7 +21,7 @@ export type Dimension = "author" | "assignee" | "reviewer" | "decision" | "state
 export const REVIEW_PERIODS = [7, 30, 90] as const;
 export type ReviewPeriod = typeof REVIEW_PERIODS[number];
 /** One-click filters shown in the board's context row; a missing key is off. */
-export const QUICK_FILTERS = { requestedFromMe: "Requested from me", mine: "Mine", ciFailed: "CI failed" } as const;
+export const QUICK_FILTERS = { requestedFromMe: "Requested from me", mine: "Mine", ciFailed: "CI failed", needsAttention: "Needs attention" } as const;
 export type QuickFilter = keyof typeof QUICK_FILTERS;
 export type Filters = Record<Dimension, string[]> & { updatedWithin?: ReviewPeriod } & Partial<Record<QuickFilter, true>>;
 export const EMPTY_FILTERS: Filters = {
@@ -42,8 +42,8 @@ export function stateQuery(states: string[]): ReviewBoardState {
 export function needsViewerAttention(c: ReviewCard, viewer: string, unreadReplies: number) {
   if (c.state !== "open") return false;
   const login = viewer.toLowerCase();
-  return c.reviewers.some((r) => r.toLowerCase() === login) ||
-    (c.author.toLowerCase() === login && c.decision === "CHANGES_REQUESTED") ||
+  return (!!login && c.reviewers.some((r) => r.toLowerCase() === login)) ||
+    (!!login && c.author.toLowerCase() === login && c.decision === "CHANGES_REQUESTED") ||
     unreadReplies > 0;
 }
 
@@ -78,7 +78,8 @@ export function filterReviews(cards: ReviewCard[], f: Filters, query: string, vi
       (!f.state.length || f.state.includes(prState(c))) &&
       (!f.requestedFromMe || requestedFrom(c, viewer)) &&
       (!f.mine || authoredBy(c, viewer)) &&
-      (!f.ciFailed || c.ci === "failed");
+      (!f.ciFailed || c.ci === "failed") &&
+      (!f.needsAttention || needsViewerAttention(c, viewer, c.addressedReplyIds?.length ?? 0));
   });
 }
 
