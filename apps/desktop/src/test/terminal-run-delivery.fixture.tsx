@@ -10,7 +10,7 @@
 //   load-order      who takes the turn slot once a load holds a session again: resumed issue questions (sent at
 //                   once, or queued behind a Telegram turn) and a turn sent as the load resolves go before the
 //                   results that waited for it;
-//   review-hold     a board review started through App's own path (prWork.ts sendReviewTurn) on a released bound
+//   review-hold     a Manual board review started through App's own path (prWork.ts sendReviewTurn) on a released bound
 //                   session with a result waiting: the load holds the slot for the review across its awaited mode
 //                   switch, and the hold ends when the start fails (the send refused, the mode switch throwing);
 //   lost-connection a results prompt with no answer when keryx exits or is restarted: sent again to the next
@@ -22,6 +22,7 @@
 // Nothing waits on the wall clock: `settle` yields to the event loop with no delay and every wait is for a
 // state; the store's busy retry runs on the test's own clock (`useTestClock`).
 import assert from "node:assert/strict";
+import type { DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import type { ReviewSummary, ReviewsSnapshot } from "../../../../src/review/review-entity";
 import { registerDom, unregisterDom } from "./dom";
 
@@ -32,7 +33,7 @@ const { emit } = await import("@tauri-apps/api/event");
 const { mockIPC, mockWindows, clearMocks } = await import("@tauri-apps/api/mocks");
 
 type Json = Record<string, unknown>;
-const SCENARIOS = ["delivery", "no-results", "refusals", "load-order", "review-hold", "lost-connection", "ssh-review-resume", "local-review-resume"] as const;
+const SCENARIOS = ["delivery", "no-results", "refusals", "load-order", "review-hold", "lost-connection", "ssh-review-resume", "local-review-resume", "legacy-auto-review"] as const;
 type Scenario = (typeof SCENARIOS)[number];
 // No argument is `delivery`; a name this fixture does not know fails instead of running `delivery` in its place.
 const requested = process.argv[2];
@@ -144,7 +145,7 @@ mockIPC(
 const { useAcpSession } = await import("../session/useAcpSession");
 const { BUSY_RETRY_MS } = await import("../session/terminalRuns");
 const { sendReviewTurn, subjectOpener } = await import("../review/prWork");
-const { REVIEW_SESSION_BUSY } = await import("../review/reviewTurn");
+const { REVIEW_SESSION_BUSY, reviewStartTurn } = await import("../review/reviewTurn");
 const { resumeReviewRound } = await import("../review/reviewRecovery");
 const bus = await import("../panels/panelBus");
 const { ptyOpenCommand } = await import("../platform/panels");
@@ -572,7 +573,7 @@ async function loadOrder(): Promise<void> {
 }
 
 async function reviewHold(): Promise<void> {
-  // A board review of PR #7, whose newest bound session is s1, through App's own path: sendReviewTurn loads s1
+  // A Manual board review of PR #7, whose newest bound session is s1, through App's own path: sendReviewTurn loads s1
   // holding its slot for the review, raises its mode (keryx answers set_mode when the script says), and sends.
   const subject = { kind: "pr" as const, repo: "org/project", number: 7, url: "https://github.com/org/project/pull/7" };
   const sessions = () => [{ sessionId: "s1", cwd, updatedAt: "2026-11-26T00:00:00Z", _meta: { keryx: { subject } } }];
@@ -580,7 +581,7 @@ async function reviewHold(): Promise<void> {
   const reviewText = "Review the pull request.";
   let started: Promise<string> = Promise.resolve("");
   const startReview = (s: typeof session = session) => React.act(async () => {
-    started = sendReviewTurn(s, { subject, mode: "auto", sessions, open: openSubject }, () => reviewText);
+    started = sendReviewTurn(s, { subject, mode: "trust", sessions, open: openSubject }, () => reviewText);
     started.catch(() => {});
   });
   /** A Run result that waits for s1 while keryx's idle cap holds s1 released. */
@@ -851,6 +852,28 @@ async function reviewResume(remote: boolean): Promise<void> {
   none();
 }
 
+async function legacyAutoReview(): Promise<void> {
+  // The old CLI answers initialize, but advertises no Auto Review capability.
+  const sessionId = "s1";
+  const key = { repo: "org/repo", number: 42, viewer: "operator", repositoryId: "repo" };
+  const revision = { baseSha: "a".repeat(40), headSha: "b".repeat(40) };
+  const managed = { reviewId: "org-repo-42-operator", ...revision };
+  const auto: DeskReviewOptions = { mode: "auto", adaptive: true, modelPools: { strong: [], middle: [], light: [] } };
+  const start = (options: DeskReviewOptions) => sendReviewTurn(session, { owner: sessionId }, id =>
+    reviewStartTurn({ key, revision, sessionId: id, options }), undefined, managed, options);
+  await React.act(async () => { await assert.rejects(start(auto), /manual/i); });
+  none();
+  assert.deepEqual(modeSets, []);
+
+  // Manual is still an explicit choice, not an automatic downgrade of the rejected start.
+  await React.act(async () => { await start({ ...auto, mode: "manual" }); });
+  const manual = await next("the explicitly selected Manual review");
+  assert.equal(manual.params.sessionId, sessionId);
+  assert.deepEqual(modeSets, []);
+  await reply(manual.id, { stopReason: "end_turn" });
+  none();
+}
+
 try {
   await React.act(async () => root.render(<Workspace />));
   await waitFor(() => session.state.phase === "ready" && session.state.sessionId === "s1", "s1");
@@ -864,6 +887,7 @@ try {
   else if (scenario === "load-order") await loadOrder();
   else if (scenario === "review-hold") await reviewHold();
   else if (scenario === "ssh-review-resume" || scenario === "local-review-resume") await reviewResume(scenario === "ssh-review-resume");
+  else if (scenario === "legacy-auto-review") await legacyAutoReview();
   else await lostConnection();
 } finally {
   offRuns();

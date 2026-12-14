@@ -33,7 +33,7 @@ import { hcAgentLaunchesOf, hcGrantableLaunchesOf, isDestructiveCommand, isPubli
 import { classifyPatchRisk } from "../lib/patch-risk";
 import { isTrustRoutineCommand, isTrustRoutineTool, recordBunfigBaseline } from "../lib/trust-routine-command";
 import { DEFAULT_PERMISSION_MODE, resolveApprovalDecision, resolveQuestionAnswerer, type PermissionMode } from "./permission-mode";
-import { AUTOMATIC_REVIEW_NOTE, AutomaticReviewRun, describeAutomaticReviewTurn, isAutomaticReviewRequest } from "./automatic-review";
+import { AutomaticReviewRun, describeAutomaticReviewTurn, isAutomaticReviewRequest } from "./automatic-review";
 import {
   ENV_AGENT_MAX_ROUNDS,
   MAX_AGENT_MAX_ROUNDS,
@@ -1051,6 +1051,8 @@ export interface RunAgentTurnOptions {
    * only raises the round limit to 200 and drops the round-limit question.
    */
   automaticReview?: boolean;
+  /** Do not let prompt text switch the process-wide review system. */
+  allowTextReviewSystem?: false;
   /**
    * The state of this automatic-review turn (bound package, input counts).
    * Absent outside one; `runAgentTurn` creates it, a caller passes one to read
@@ -2661,7 +2663,7 @@ export async function runAgentTurn(
   }
   // Only the operator's own top-level line can switch the review system on: a child's task text and any
   // non-operator origin (notifications, peers) are model- or peer-written and never carry that authority.
-  if (options.origin === undefined && deps.subagentBudget === undefined && asksForReviewAuto(options.untrustedPrompt ? options.operatorText ?? "" : userLine)) {
+  if (options.allowTextReviewSystem !== false && options.origin === undefined && deps.subagentBudget === undefined && asksForReviewAuto(options.untrustedPrompt ? options.operatorText ?? "" : userLine)) {
     setReviewSystem("review-auto");
   }
   // Flow 393 AC5: a host that keeps working memory says so; every other host's instruction is
@@ -3568,7 +3570,7 @@ async function runAgentTurnCore(
       }
     }
     if (automaticReview) {
-      effectivePrompt = `${effectivePrompt}\n\n${AUTOMATIC_REVIEW_NOTE}`;
+      effectivePrompt = `${effectivePrompt}\n\n${reviewRun?.promptNote() ?? ""}`;
     }
     history.push({ role: "user", content: effectivePrompt, provenance: "project", ts: now(),
       ...(options.source === undefined ? {} : { source: options.source }) });
@@ -6543,6 +6545,7 @@ async function executeCallUnbounded(
       !isReadOnly &&
       !untrustedOrigin &&
       !gated.hookAsked &&
+      (!review.scoped || input.background !== true) &&
       review.approvesShell(command);
     // The model supplies this name, but cannot grant it: only a validated
     // operator response from the host below can put it in the session set.
@@ -6880,7 +6883,8 @@ async function executeCallUnbounded(
       : {}),
   });
   if (review !== undefined && call.name === "shell_exec" && typeof input.command === "string") {
-    review.observe(input.command, result);
+    const observed = review.observe(input.command, result);
+    if (observed !== undefined) await observed;
   }
 
   // Flow 306 (W6 T9): PostToolUse/PostToolUseFailure — observe-only, fired

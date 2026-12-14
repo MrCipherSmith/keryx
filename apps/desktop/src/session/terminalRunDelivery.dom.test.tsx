@@ -23,7 +23,7 @@ test("R2-RR-001: once a load holds a session again, resumed issue questions and 
   expect(typeof run("load-order")).toBe("string");
 });
 
-test("R5-DG-001: a board review's load holds the bound session's slot across the awaited mode switch: the review goes before the result that waited, and a start that fails after the load (send refused, mode switch throwing) lets the result go", () => {
+test("R5-DG-001: a Manual board review's load holds the bound session's slot across the awaited mode switch: the review goes before the result that waited, and a start that fails after the load (send refused, mode switch throwing) lets the result go", () => {
   expect(typeof run("review-hold")).toBe("string");
 });
 
@@ -49,4 +49,9 @@ test("R3-FE-002: a scenario name the fixture does not know fails instead of runn
   // The guard's own message, not any failure (a crash on start, the timeout).
   const stderr = (failure as { stderr?: Buffer } | null)?.stderr?.toString() ?? "";
   expect(stderr).toContain("unknown scenario lost-conection");
+});
+
+
+test("R8: an older ACP host gets no Auto prompt or mode change and Manual is offered", () => {
+  expect(typeof run("legacy-auto-review")).toBe("string");
 });

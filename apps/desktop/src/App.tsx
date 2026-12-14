@@ -788,7 +788,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       assertReviewLaunch(before, revision, owner !== undefined);
       // A typed `/review [target]` opened the form. Only a free-form request is attached to the turn.
       const request = prompt && !/^\/review(\s|$)/.test(prompt.trim()) ? prompt : undefined;
-      // Only a session that Desktop opens for the review is raised to the requested permission mode.
+      // Board launches keep the existing Manual mode behavior; a scoped Auto start never raises the mode.
       const target: ReviewTurnTarget = owner ? { owner } : {
         subject: prSubject({ number: key.number, url: reviewPullRequestUrl(key) }, key.repo, key.repositoryId),
         mode: update?.mode ?? reviewSessionMode(options?.mode),
@@ -800,7 +800,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         checkAccount();
         return reviewStartTurn({ key, revision, sessionId: id, options, request, deadline, ...(update?.reopen && { reopen: true }), ...(update?.reviewedHead && { updateFrom: update.reviewedHead }) });
       }, deadline,
-        { reviewId: reviewStateId(key.repo, key.number, key.viewer || null), baseSha: revision.baseSha, headSha: revision.headSha }, options);
+        { reviewId: reviewStateId(key.repo, key.number, key.viewer || null), baseSha: revision.baseSha, headSha: revision.headSha }, options, options?.mode === "auto" ? key : undefined);
       // The prompt was accepted. Update the board before a slower status read or a tab switch.
       const accepted: NonNullable<DeskRunSnapshot["review"]> = {
         baseSha: revision.baseSha, headSha: revision.headSha, number: key.number, open: true,

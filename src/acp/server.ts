@@ -181,8 +181,9 @@ import { createTasksHandlers, taskEventSink } from "./shell-tasks";
 import { createVoiceRecapHandlers } from "./shell-voice-recap";
 import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
-import { managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
-import { readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
+import { AutomaticReviewRun } from "../commands/automatic-review";
+import { automaticReviewStart, AUTO_REVIEW_UNAVAILABLE, clientStartsAutomaticReview, managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
+import { matchesAutomaticStart, verifiesAutomaticPackage, readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
 import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
@@ -2115,7 +2116,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Shell profile only: the editor profile's answer stays byte-for-byte
       // what it was (AC2). `_keryx/info` answers the same in either profile.
       // `liveSessions: true` tells a client that opening a session releases none.
-      ...(shellProfile ? { _meta: { keryx: { ...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)), ...(requested !== undefined ? { referenceFolders: true } : {}), ...(telegramControlEnabled() ? { extensions: [...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)).extensions, ACP_TELEGRAM_SESSION_METHOD] } : {}) } } } : {}),
+      ...(shellProfile ? { _meta: { keryx: { ...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)), ...(clientStartsAutomaticReview(capabilities) && { automaticReviewStart: true }), ...(requested !== undefined ? { referenceFolders: true } : {}), ...(telegramControlEnabled() ? { extensions: [...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)).extensions, ACP_TELEGRAM_SESSION_METHOD] } : {}) } } } : {}),
     };
   }
 
@@ -3002,6 +3003,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         data: { sessionId },
       });
     }
+    const rawAutoStart = (obj["_meta"] as { keryx?: { automaticReviewStart?: unknown } } | undefined)?.keryx?.automaticReviewStart;
+    if ((rawAutoStart !== undefined || reviewOptions?.mode === "auto") && (!shellProfile || !clientStartsAutomaticReview(clientCapabilities) || !clientStartsAutomaticReview(state.clientCapabilities))) {
+      refuse(invalidParams(AUTO_REVIEW_UNAVAILABLE));
+    }
+    const autoStart = managedReview && automaticReviewStart(rawAutoStart, sessionId, managedReview);
+    const autoScope = autoStart && managedReview && reviewOptions?.mode === "auto" ? { start: autoStart, target: managedReview, settings: reviewOptions } : undefined;
+    if ((rawAutoStart !== undefined || reviewOptions?.mode === "auto") && (!autoScope || origin !== undefined || wake !== undefined || terminalResults !== undefined
+      || parseAcpSlashPrompt(promptField) !== undefined || !renderAcpPrompt(promptField).trustedText.trim())) {
+      refuse(invalidParams("Auto review needs an explicit Desktop start for this session, target and revision. No turn was started."));
+    }
     // Owner 2026-11-25 (review F-001/RR-001): only a run-tracking client sends results. `terminal: true`
     // alone is /delegate's capability, which desktops released before flow 523 send as well.
     if (terminalResults !== undefined && !clientTakesTerminalResults(state.clientCapabilities)) {
@@ -3029,7 +3040,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (wake === undefined && terminalResults === undefined) childWakes.operatorPrompt(sessionId);
     // A review's turn replaces what the session held for the review before it; one sent without settings holds none,
     // so an earlier review's model pools never route a later review's reviewers.
-    if (managedReview) {
+    if (managedReview && !autoScope) saveHostedReview();
+    function saveHostedReview() {
+      if (!state) return;
       const hosted: HostedSessionReview = reviewOptions ? { options: reviewOptions } : {};
       sessionReviews.set(sessionId, hosted);
       if (registry.canPersist(sessionId)) writeHostedSessionReview(state.handle.dir, hosted);
@@ -3061,6 +3074,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (issue?.resumeIssuePreparation !== undefined && (!resumePreparation || !shellProfile || telegram ||
       launchId !== undefined || issue.resumeIssueQuestions !== undefined || managedReview || deadline !== undefined)) {
       refuse(invalidParams("Flow preparation recovery must target the linked issue session by itself."));
+    }
+    if (autoScope && (issue?.resumeIssueQuestions !== undefined || issue?.resumeIssuePreparation !== undefined || launchId !== undefined)) {
+      refuse(invalidParams("Auto review cannot be combined with issue workflow actions."));
     }
     if (issue?.resumeIssueQuestions === true) return resumeIssueQuestions(state);
     const model = sessionModel(sessionId, ACP_AGENT_METHODS.sessionPrompt);
@@ -3109,7 +3125,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         resource: { uri: bound.launch.issue.url, text: `GitHub issue (updated ${bound.updatedAt})\n${bound.body}` } }] : input);
     const userLine = rendered.text;
     // The operator's own words only: a wake, a Run-results continuation and a recovery turn are keryx's text.
-    if (wake === undefined && terminalResults === undefined && !resumePreparation) nameSessionFromPrompt(sessionId, state, renderAcpPrompt(promptField).text);
+    if (!autoScope && wake === undefined && terminalResults === undefined && !resumePreparation) nameSessionFromPrompt(sessionId, state, renderAcpPrompt(promptField).text);
     // The roster, and why it is exactly what it is: `roster.ts`.
     const tools = sessionTools(sessionId, state);
     const toolNames = tools.map((tool) => tool.definition.name);
@@ -3215,6 +3231,22 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // server's handshake budget — must have settled before the turn, or the
       // first turn would search an empty catalog. Awaited only AFTER the slot
       // is taken, so the busy guard above still holds while this waits.
+      let automaticReviewRun: AutomaticReviewRun | undefined;
+      if (autoScope) {
+        const { start, target, settings } = autoScope;
+        const root = state.resolvedRoot;
+        const valid = await matchesAutomaticStart(root, start, target, settings).catch(() => false);
+        if (turn.cancelled) return { stopReason: "cancelled" };
+        if (!valid || !registry.canPersist(sessionId) || sessionReadOnly.get(sessionId)) {
+          refuse(invalidParams("Auto review could not verify this writable session, target or revision. Refresh and start again."));
+        }
+        saveHostedReview();
+        nameSessionFromPrompt(sessionId, state, renderAcpPrompt(promptField).text);
+        automaticReviewRun = new AutomaticReviewRun(root, {
+          url: `https://github.com/${start.repo}/pull/${start.number}`, baseSha: target.baseSha, headSha: target.headSha,
+          verifyCreatedPackage: async (id, dir) => registry.canPersist(sessionId) && await verifiesAutomaticPackage(root, start, target, id, dir),
+        });
+      }
       await sessionMcp.get(sessionId)?.mcp.ready;
       // Read here and not in the prologue: an await between the busy check and the slot would admit a second turn.
       const deps = depsWith(await loadLinkedProjectsPromptBlock(state.resolvedRoot));
@@ -3394,7 +3426,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ...(terminalResults !== undefined ? { origin: "terminal-results" as const } : {}),
         ...(wake !== undefined ? { origin: wake.origin } : {}),
         ...(rendered.untrusted ? { untrustedPrompt: true, operatorText: rendered.trustedText } : {}),
-        ...(telegram === undefined ? {} : { source: "telegram", automaticReview: false }),
+        automaticReview: automaticReviewRun !== undefined,
+        ...(automaticReviewRun && { automaticReviewRun }),
+        allowTextReviewSystem: false,
+        ...(telegram === undefined ? {} : { source: "telegram" }),
         ...(slate !== undefined ? { slateSession: slate.ref, ...(goalTurn ? { skipCloseTrigger: true } : {}) } : {}),
         // The shell profile's plan tools write `plan.json` into the session dir on every turn, slate or not: the turn
         // reads it from there too, so the model sees the plan and the stale-plan note. The editor profile offers no

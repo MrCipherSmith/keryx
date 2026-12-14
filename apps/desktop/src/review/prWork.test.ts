@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
+import type { DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import type { SessionInfo, SessionSubject } from "../acp/types";
 import type { FlowCard } from "../platform/commands";
 import {
   boundSessions, FLOW_LINK_WINDOW_MS, flowPrompt, flowStage, openSubjectSession, prFlows, prSubject, prWorkIndex, resolveFlowLinks,
-  reviewLaunchTarget, reviewSlotState, subjectOpener, withPendingSubjects, type PendingFlowLink, type SubjectSessionDeps,
+  reviewLaunchTarget, reviewSlotState, sendReviewTurn, subjectOpener, withPendingSubjects, type PendingFlowLink, type ReviewTurnSession,
+  type ReviewTurnTarget, type SubjectSessionDeps,
 } from "./prWork";
+import { reviewStartTurn } from "./reviewTurn";
 import { PendingSubjects, SUBJECT_NOT_SAVED } from "../session/subjectBinding";
 
 const url = "https://github.com/org/repo/pull/101";
@@ -93,6 +96,42 @@ test("/review without a target in a PR-bound session preselects that PR; a typed
   expect(reviewLaunchTarget("#7", subject)).toBe("#7");
   expect(reviewLaunchTarget(undefined, { ...subject, kind: "issue" })).toBeUndefined();
   expect(reviewLaunchTarget(undefined, undefined)).toBeUndefined();
+});
+
+async function expectAutoReviewWithoutModeRaise(source: "board" | "/review") {
+  const bound = session("ask-session", { subject });
+  const target: ReviewTurnTarget = source === "board"
+    ? { subject, mode: "auto", sessions: () => [bound], open: subjectOpener() }
+    : { owner: bound.sessionId };
+  const modeRaises: Parameters<ReviewTurnSession["raiseMode"]>[] = [];
+  const plainPrompts: Parameters<ReviewTurnSession["sendPrompt"]>[] = [];
+  const managedPrompts: Parameters<NonNullable<ReviewTurnSession["sendManagedReviewPrompt"]>>[] = [];
+  const acp: ReviewTurnSession = {
+    supportsAutomaticReviewStart: () => true,
+    raiseMode: async (...args) => { modeRaises.push(args); return true; },
+    sendPrompt: (...args) => { plainPrompts.push(args); return true; },
+    sendManagedReviewPrompt: (...args) => { managedPrompts.push(args); return true; },
+    loadSession: async () => true,
+    newSession: async () => null, bindSubject: () => {}, isShown: () => true, releaseHold: () => {},
+  };
+  const revision = { baseSha: "a".repeat(40), headSha: "b".repeat(40) };
+  const managed = { reviewId: "org-repo-101-operator", ...revision };
+  const options: DeskReviewOptions = { mode: "auto", adaptive: true, modelPools: { strong: [], middle: [], light: [] } };
+  const key = { repo: subject.repo, number: subject.number, repositoryId: "R1", viewer: "operator" };
+  const turn = (sessionId: string) => reviewStartTurn({ key, revision, sessionId, options });
+
+  expect(await sendReviewTurn(acp, target, turn, undefined, managed, options, key)).toBe(bound.sessionId);
+  expect(managedPrompts).toEqual([[turn(bound.sessionId), bound.sessionId, managed, undefined, options, key]]);
+  expect(plainPrompts).toEqual([]);
+  expect(modeRaises).toEqual([]);
+}
+
+test("R4: board sends Auto as a managed turn without raising the Ask session's mode", () => {
+  return expectAutoReviewWithoutModeRaise("board");
+});
+
+test("R4: /review sends Auto as a managed turn without raising the Ask session's mode", () => {
+  return expectAutoReviewWithoutModeRaise("/review");
 });
 
 test("the board's index answers what boundSessions and prFlows answer", () => {

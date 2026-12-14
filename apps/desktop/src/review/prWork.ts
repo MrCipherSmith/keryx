@@ -1,4 +1,6 @@
 import type { DeskReviewOptions } from "../../../../src/review/desk-run-options";
+import type { DeskRunKey } from "../../../../src/review/desk-run-types";
+import { AUTO_REVIEW_UNAVAILABLE } from "../../../../src/acp/session-reviews-contract";
 import type { ManagedReviewTarget } from "../../../../src/review/review-state-id";
 import { boundSessionIndex, boundSessions, sessionFlags, subjectKey, type SessionInfo, type SessionSubject } from "../acp/types";
 import { byUpdatedDesc, STATUS_LABEL } from "../flows/model";
@@ -268,7 +270,8 @@ export function subjectOpener(): typeof openSubjectSession {
 
 /** What sending a review turn needs from the window's session hook (`useAcpSession`). */
 export interface ReviewTurnSession {
-  sendManagedReviewPrompt?: (text: string, id: string, target: ManagedReviewTarget, deadline?: number, options?: DeskReviewOptions) => boolean;
+  supportsAutomaticReviewStart?: () => boolean;
+  sendManagedReviewPrompt?: (text: string, id: string, target: ManagedReviewTarget, deadline?: number, options?: DeskReviewOptions, autoKey?: DeskRunKey) => boolean;
   loadSession: (id: string, options?: { holdForCaller?: boolean }) => Promise<boolean>;
   newSession: () => Promise<string | null>;
   bindSubject: (id: string, subject: SessionSubject) => unknown;
@@ -296,8 +299,11 @@ export type ReviewTurnTarget =
  * while the mode switch is on its way; the hold ends however this ends. Throws when no session opened, and
  * REVIEW_SESSION_BUSY when the session refused the turn: nothing is queued.
  */
-export async function sendReviewTurn(session: ReviewTurnSession, target: ReviewTurnTarget, turnFor: (sessionId: string) => string, deadline?: number, review?: ManagedReviewTarget, options?: DeskReviewOptions): Promise<string> {
-  if ("owner" in target) return sendSessionReviewTurn(session, target.owner, turnFor(target.owner), deadline, review, options);
+export async function sendReviewTurn(session: ReviewTurnSession, target: ReviewTurnTarget, turnFor: (sessionId: string) => string, deadline?: number, review?: ManagedReviewTarget, options?: DeskReviewOptions, autoKey?: DeskRunKey): Promise<string> {
+  const auto = options?.mode === "auto";
+  if (auto && (!session.supportsAutomaticReviewStart?.() || !session.sendManagedReviewPrompt)) throw new Error(AUTO_REVIEW_UNAVAILABLE);
+  if (auto && (!review || !autoKey)) throw new Error("Auto review needs the selected pull request and revision.");
+  if ("owner" in target) return sendSessionReviewTurn(session, target.owner, turnFor(target.owner), deadline, review, options, autoKey);
   /** The bound session the open loaded with its slot held for this turn. */
   let held: string | undefined;
   try {
@@ -314,10 +320,9 @@ export async function sendReviewTurn(session: ReviewTurnSession, target: ReviewT
       isShown: id => session.isShown(id),
     }, target.subject, "latest", "");
     if (!opened) throw new Error("Could not open the review session.");
-    // A session Desktop opened for the review runs unattended: Auto review mode → Auto permission mode, Manual → at
-    // least Trust. A failed switch leaves the session's mode as it was and shows a notice; the review is still sent.
-    await session.raiseMode(opened.sessionId, target.mode);
-    return sendSessionReviewTurn(session, opened.sessionId, turnFor(opened.sessionId), deadline, review, options);
+    // Auto is authority for this review only. Keep the existing Manual launch behavior.
+    if (!auto) await session.raiseMode(opened.sessionId, target.mode);
+    return sendSessionReviewTurn(session, opened.sessionId, turnFor(opened.sessionId), deadline, review, options, autoKey);
   } finally {
     // Sent: the review's turn took the slot, which ended the hold. Not sent: what waited for the slot goes now.
     if (held !== undefined) session.releaseHold(held);
@@ -325,11 +330,11 @@ export async function sendReviewTurn(session: ReviewTurnSession, target: ReviewT
 }
 
 export function sendSessionReviewTurn(
-  session: Pick<ReviewTurnSession, "sendPrompt" | "sendDeadlinePrompt" | "sendManagedReviewPrompt">, sessionId: string, text: string, deadline?: number, review?: ManagedReviewTarget, options?: DeskReviewOptions,
+  session: Pick<ReviewTurnSession, "sendPrompt" | "sendDeadlinePrompt" | "sendManagedReviewPrompt">, sessionId: string, text: string, deadline?: number, review?: ManagedReviewTarget, options?: DeskReviewOptions, autoKey?: DeskRunKey,
 ): string {
   // Refused (busy): the launch form stays where it was and shows why; nothing is queued.
   if (deadline !== undefined && !session.sendDeadlinePrompt) throw new Error("The selected Keryx CLI cannot enforce this review time limit.");
-  const accepted = review && session.sendManagedReviewPrompt ? session.sendManagedReviewPrompt(text, sessionId, review, deadline, options)
+  const accepted = review && session.sendManagedReviewPrompt ? session.sendManagedReviewPrompt(text, sessionId, review, deadline, options, autoKey)
     : deadline === undefined ? session.sendPrompt(text, sessionId) : session.sendDeadlinePrompt!(text, sessionId, deadline);
   if (!accepted) throw new Error(REVIEW_SESSION_BUSY);
   return sessionId;

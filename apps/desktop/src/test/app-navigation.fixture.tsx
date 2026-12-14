@@ -31,7 +31,7 @@ let boardRegistered = false;
 /** Detached starts for #14; Desktop Review v3 sends none. */
 const boardStarts: unknown[] = [];
 /** The review turns (text naming `keryx review state open`) each session received, in order. */
-const reviewTurns: Array<{ sessionId: string; text: string }> = [];
+const reviewTurns: Array<{ sessionId: string; text: string; meta: unknown }> = [];
 /** Every `session/set_mode` Desktop sent, in order. */
 const modeSets: Array<{ sessionId: string; modeId: string }> = [];
 /** While set, a `session/prompt` answers only once it resolves: that session's turn is in flight. */
@@ -139,7 +139,7 @@ mockIPC(async (cmd, args) => {
         // The review-orchestrator skill in that session registers its package as the PR's attempt (v2 data in
         // runs.sqlite): from then on the session's review list and the run status show it for this session.
         if (text.includes("keryx review state open")) {
-          reviewTurns.push({ sessionId, text });
+          reviewTurns.push({ sessionId, text, meta: params._meta?.keryx?.automaticReviewStart });
           if (text.includes(`--pr ${prUrl} `)) origin = sessionId;
           if (text.includes(`--pr ${barePrUrl} `)) bareOrigin = sessionId;
           if (text.includes(`--pr ${boardPrUrl} `)) {
@@ -172,7 +172,7 @@ mockIPC(async (cmd, args) => {
         if (storesSubject) stored.set(sessionId, { sessionId, cwd, title: "PR session " + sessionId, updatedAt: new Date(Date.now() + stored.size).toISOString(), _meta: { keryx: flags } });
         result = flags;
       } else {
-        result = method === "initialize" ? { agentInfo: { version: "1.0.0" }, _meta: { keryx: { profile: "shell", liveSessions: true, extensions: ["_keryx/session_reviews", "_keryx/session_review_request"] } } }
+        result = method === "initialize" ? { agentInfo: { version: "1.0.0" }, _meta: { keryx: { profile: "shell", liveSessions: true, automaticReviewStart: true, extensions: ["_keryx/session_reviews", "_keryx/session_review_request"] } } }
           : method === "session/new" ? { sessionId: newSessions++ ? "nav-session-" + newSessions : "nav-session" }
           : method === "session/list" ? { sessions: [...stored.values()].reverse() } : { sessions: [] };
       }
@@ -855,9 +855,9 @@ try {
   assert.equal(newSessions, openBeforeBoardLaunch + 1);
   assert.deepEqual(boardStarts, [], "Run review sends no review_run start");
   assert.deepEqual(reviewTurns.slice(2).map(turn => turn.sessionId), [boardOrigin]);
-  // The session Desktop opened for the review runs in Auto permission mode (Auto review mode) before the turn is sent;
-  // the session the user typed `/review` in keeps its own mode.
-  assert.deepEqual(modeSets.filter(set => set.sessionId === boardOrigin), [{ sessionId: boardOrigin, modeId: "auto" }]);
+  assert.deepEqual(modeSets.filter(set => set.sessionId === boardOrigin), []);
+  assert.deepEqual(reviewTurns[2]?.meta, { sessionId: boardOrigin, repo: "org/project", repositoryId: "RID", viewer: "me",
+    number: 14, baseSha: boardRun.baseSha, headSha: boardRun.headSha });
   assert.ok(!modeSets.some(set => set.sessionId === bareSession), "A typed /review leaves its session's mode alone");
   for (const part of ["review-orchestrator", boardPrUrl, `--base ${boardRun.baseSha} --head ${boardRun.headSha}`, "keryx review state open", `--session ${boardOrigin}`]) {
     assert.ok(reviewTurns[2]!.text.includes(part), `#14's review turn names ${part}`); // three turns asserted above

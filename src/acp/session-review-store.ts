@@ -8,7 +8,15 @@
 // held again. It is not `review.json`, which the agent writes through `keryx review state`.
 
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
+import { DeskRunStore } from "../review/desk-run-store";
+import { readReviewState } from "../review/review-state";
+import { readSessionAttemptBinding, readSessionPublicationSource, sessionAttemptId } from "../review/session-attempt";
+import { readRoundNumber } from "../review/round-record";
+import { deskOptionsKey } from "../review/desk-run-options";
+import type { ManagedReviewTarget } from "../review/review-state-id";
+import type { AutomaticReviewStart } from "./session-reviews-contract";
 import { parseDeskReviewOptions, type DeskReviewOptions } from "../review/session/service";
 
 /**
@@ -51,5 +59,52 @@ export function readHostedSessionReview(dir: string): HostedSessionReview | unde
     return options === undefined ? {} : { options: parseDeskReviewOptions(options) };
   } catch {
     return undefined;
+  }
+}
+
+/** Workspace state can veto a start, but can never supply its authority. */
+export async function matchesAutomaticStart(root: string, start: AutomaticReviewStart, target: ManagedReviewTarget, settings: DeskReviewOptions): Promise<boolean> {
+  const review = await readReviewState(root, target.reviewId);
+  if (!review) return target.round === undefined;
+  if (review.pr.repo.toLowerCase() !== start.repo.toLowerCase() || review.pr.number !== start.number ||
+      (review.pr.repositoryId !== undefined && review.pr.repositoryId !== start.repositoryId) ||
+      review.viewer?.toLowerCase() !== start.viewer.toLowerCase()) return false;
+  if (target.round === undefined) return true; // A Desktop start can open a new revision; Continue is a separate action.
+  const round = review.rounds.at(-1);
+  return round?.number === target.round && round.sessionId === start.sessionId && !round.package &&
+    round.baseSha === target.baseSha && round.headSha === target.headSha && round.settingsKey === deskOptionsKey(settings);
+}
+
+/** Successful start output names a candidate. The private Desktop registry, not the workspace file, proves ownership. */
+export async function verifiesAutomaticPackage(root: string, start: AutomaticReviewStart, target: ManagedReviewTarget, id: string, dir: string): Promise<boolean> {
+  try {
+    const manifestFile = path.join(await realpath(dir), "manifest.json");
+    if (!/^[a-z0-9][a-z0-9.-]*$/i.test(id) || await realpath(manifestFile) !== manifestFile) return false;
+    const [text, record, saved] = await Promise.all([readFile(manifestFile, "utf8"), readSessionAttemptBinding(dir), readReviewState(root, target.reviewId)]);
+    const manifest: unknown = JSON.parse(text);
+    if (!manifest || typeof manifest !== "object") return false;
+    const fields = manifest as { reviewId?: unknown; automatic?: unknown; target?: { kind?: unknown; base?: unknown; head?: unknown; ref?: unknown } };
+    const round = readRoundNumber(dir);
+    const current = saved?.rounds.at(-1);
+    if (!record || round === undefined || (target.round !== undefined && round !== target.round) ||
+        fields.reviewId !== id || fields.automatic !== true || fields.target?.kind !== "pr" ||
+        fields.target.base !== target.baseSha || fields.target.head !== target.headSha || typeof fields.target.ref !== "string" ||
+        fields.target.ref.toLowerCase() !== `https://github.com/${start.repo}/pull/${start.number}`.toLowerCase() ||
+        current?.number !== round || current.sessionId !== start.sessionId || current.baseSha !== target.baseSha || current.headSha !== target.headSha ||
+        record.repositoryId !== start.repositoryId || record.viewer.toLowerCase() !== start.viewer.toLowerCase() || record.number !== start.number ||
+        (record.attemptId !== sessionAttemptId(start, id, round) && record.attemptId !== sessionAttemptId(start, id, round, target.headSha))) return false;
+    const store = new DeskRunStore(undefined, true);
+    try {
+      const attempt = store.byId(record.attemptId);
+      const source = await readSessionPublicationSource(store.directory(record.attemptId));
+      return source === await realpath(dir) && attempt?.cwd === root &&
+        attempt.key.repositoryId === start.repositoryId && attempt.key.repo.toLowerCase() === start.repo.toLowerCase() &&
+        attempt.key.viewer.toLowerCase() === start.viewer.toLowerCase() && attempt.key.number === start.number &&
+        attempt.run.source === "session" && attempt.run.sessionId === start.sessionId &&
+        attempt.run.baseSha === target.baseSha && attempt.run.headSha === target.headSha;
+    } finally { store.close(); }
+  } catch {
+    // Missing or unreadable registration leaves all operations under the ordinary approval gate.
+    return false;
   }
 }

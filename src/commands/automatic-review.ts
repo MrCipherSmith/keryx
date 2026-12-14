@@ -220,6 +220,10 @@ const OPERATOR_ONLY_NAMES: ReadonlySet<string> = new Set([foldFileName(OPERATOR_
  * `toLowerCase` leaves it as it is), so a segment with anything else in it could alias an operator-only file and is
  * left to the operator.
  */
+const SCOPED_BINDING_FILES = new Set([
+  "manifest.json", "desk-attempt.json", "round.json", "publication-receipt.json", "session-publication-source.json",
+  "publication-rejection", "plan-confirmation.json",
+]);
 const PLAIN_SEGMENT = /^[A-Za-z0-9._-]+$/;
 
 /** Whether `file` exists as an entry, a dangling symlink included (existsSync follows the link). */
@@ -284,12 +288,44 @@ function escapesPackage(realDir: string, real: string): boolean {
  * human confirmation, publish lease, read-only, untrusted content, a hook's ask)
  * is checked by the caller before this is consulted.
  */
+export interface ScopedAutomaticReview {
+  readonly url: string;
+  readonly baseSha: string;
+  readonly headSha: string;
+  readonly verifyCreatedPackage: (id: string, dir: string) => Promise<boolean>;
+}
+
 export class AutomaticReviewRun {
-  private binding: { id: string; dir: string } | undefined;
+  private binding: { id: string; dir: string; realDir?: string } | undefined;
+  private scopedPackageCreated = false;
   private gateRefused = false;
   private readonly entries: DisclosureEntry[] = [];
 
-  constructor(private readonly cwd: string) {}
+  constructor(private readonly cwd: string, private readonly scope?: ScopedAutomaticReview) {}
+
+  private approvesScopedCreate(sub: string, args: string[], flags: Map<string, string[]>): boolean {
+    const scope = this.scope;
+    if (!scope) return false;
+    // No named package, alternate target, or model-selected input file on the initial scoped grant.
+    const allowed = new Set([AUTOMATIC_REVIEW_FLAG, "--target", "--target-ref", "--ref", "--base", "--head", "--host", "--memory-query"]);
+    const ref = flags.get("--target-ref") ?? flags.get("--ref");
+    return args.every(arg => !arg.startsWith("-") || allowed.has(arg.split("=", 1)[0] ?? ""))
+      && !(flags.has("--target-ref") && flags.has("--ref"))
+      && (sub === "plan"
+        ? !flags.has("--target-ref") && !flags.has("--base") && flags.get("--target")?.[0]?.toLowerCase() === scope.url.toLowerCase() && ref?.[0] === scope.baseSha
+        : ref?.[0]?.toLowerCase() === scope.url.toLowerCase() && flags.get("--target")?.[0] === "pr" && flags.get("--base")?.[0] === scope.baseSha)
+      && flags.get("--head")?.[0] === scope.headSha && flags.get(AUTOMATIC_REVIEW_FLAG)?.length === 0;
+  }
+
+  get scoped(): boolean { return this.scope !== undefined; }
+
+  promptNote(): string {
+    const scope = this.scope;
+    return scope ? `[automatic review] Desktop opted in for ${scope.url} at ${scope.baseSha}...${scope.headSha} only. ` +
+      `After recording the Desktop round, plan with keryx review plan --target ${scope.url} --ref ${scope.baseSha} --head ${scope.headSha} --host keryx-shell --automatic. ` +
+      `Keep --automatic on review start, attach and ingest for this package. The session permission mode, approvals, gates and publication policy still apply. ` +
+      `If the revision changed, stop and report it; do not open a different revision in this turn.` : AUTOMATIC_REVIEW_NOTE;
+  }
 
   /** The bound package directory, once the run has created it. */
   get packageDir(): string | undefined {
@@ -305,17 +341,22 @@ export class AutomaticReviewRun {
     if (sub === undefined) {
       return false;
     }
-    if ((AUTOMATIC_REVIEW_CREATE_SUBCOMMANDS as readonly string[]).includes(sub)) {
-      if (this.binding !== undefined || !words.includes(AUTOMATIC_REVIEW_FLAG)) {
+    if ((AUTOMATIC_REVIEW_CREATE_SUBCOMMANDS as readonly string[]).includes(sub) || (this.scope && sub === "plan")) {
+      if (this.binding !== undefined || this.scopedPackageCreated || !words.includes(AUTOMATIC_REVIEW_FLAG)) {
         return false;
       }
-      const flags = flagValues(words.slice(3));
+      const args = words.slice(3);
+      const flags = flagValues(args);
+      if (this.scope) return (sub === "start" || sub === "plan") && flags !== undefined && this.approvesScopedCreate(sub, args, flags);
       return (
         flags !== undefined &&
         CREATE_PATH_FLAGS.every((name) => !flags.has(name) || this.insideCwd(flags.get(name)?.[0] ?? "")) &&
         (!flags.has("--prior") || this.namesReviewPackage(flags.get("--prior")?.[0] ?? ""))
       );
     }
+    if (this.scope && !this.binding) return false;
+    // The legacy mutate grant runs tests from the checkout; a Desktop review's grant is for package data only.
+    if (this.scope && sub === "mutate") return false;
     return this.approvesPackageCommand(sub, words.slice(3));
   }
 
@@ -326,7 +367,7 @@ export class AutomaticReviewRun {
    */
   approvesPatchTargets(targets: readonly string[]): boolean {
     const dir = this.binding?.dir;
-    if (dir === undefined || targets.length === 0) {
+    if (dir === undefined || targets.length === 0 || (this.scope && !this.hasPinnedDirectory())) {
       return false;
     }
     const realDir = realTarget(dir);
@@ -342,13 +383,14 @@ export class AutomaticReviewRun {
         isData(resolved) &&
         isData(real) &&
         !touchesOperatorOnlyName(dir, resolved) &&
-        !touchesOperatorOnlyName(realDir, real)
+        !touchesOperatorOnlyName(realDir, real) &&
+        (!this.scope || [resolved, real].every(file => !SCOPED_BINDING_FILES.has(foldFileName(path.basename(file)))))
       );
     });
   }
 
   /** Reads what a finished `keryx review …` command did: binds the package it created, notes a refused gate. */
-  observe(command: string, result: Pick<InteractiveToolResult, "isError" | "output">): void {
+  observe(command: string, result: Pick<InteractiveToolResult, "isError" | "output">): void | Promise<void> {
     const words = literalWords(command);
     if (words === undefined || words[0] !== "keryx" || words[1] !== "review") {
       return;
@@ -362,19 +404,26 @@ export class AutomaticReviewRun {
       this.binding === undefined &&
       result.isError !== true &&
       sub !== undefined &&
-      (AUTOMATIC_REVIEW_CREATE_SUBCOMMANDS as readonly string[]).includes(sub) &&
+      ((AUTOMATIC_REVIEW_CREATE_SUBCOMMANDS as readonly string[]).includes(sub) || (this.scope && sub === "plan")) &&
       words.includes(AUTOMATIC_REVIEW_FLAG)
     ) {
-      const id = /^# managed review: (\S+)/m.exec(result.output)?.[1];
-      const printed = /^path: (.+)$/m.exec(result.output)?.[1]?.trim();
+      const printed = (sub === "plan" ? /^plan: (.+)$/m : /^path: (.+)$/m).exec(result.output)?.[1]?.trim();
+      const id = sub === "plan" && printed ? path.basename(printed) : /^# managed review: (\S+)/m.exec(result.output)?.[1];
       if (id === undefined || printed === undefined) {
         return;
       }
       const dir = path.resolve(this.cwd, printed);
       const metaproject = path.join(path.resolve(this.cwd), ".metaproject") + path.sep;
-      if (dir.startsWith(metaproject)) {
-        this.binding = { id, dir };
+      if (!dir.startsWith(metaproject)) return;
+      if (this.scope) {
+        if (!this.approvesShell(command) || !isReviewPackageDir(dir, this.cwd)) return;
+        this.scopedPackageCreated = true;
+        const realDir = realTarget(dir);
+        return this.scope.verifyCreatedPackage(id, dir).then(ok => {
+          if (ok && this.binding === undefined && realDir === realTarget(dir)) this.binding = { id, dir, realDir };
+        });
       }
+      this.binding = { id, dir };
     }
   }
 
@@ -386,6 +435,7 @@ export class AutomaticReviewRun {
    * else is defaulted here and counted as automatic.
    */
   answerAskUser(input: Record<string, unknown>): InteractiveToolResult | undefined {
+    if (this.scope && !this.hasPinnedDirectory()) return undefined;
     const claimed = typeof input.emergency === "string" ? input.emergency : undefined;
     const emergency = (ASK_USER_EMERGENCIES as readonly string[]).includes(claimed ?? "") && this.gateRefused;
     const question = typeof input.question === "string" ? input.question.trim() : "";
@@ -448,10 +498,9 @@ export class AutomaticReviewRun {
 
   /** Writes the counts and every logged input into the bound package. No package, nothing written. */
   async writeDisclosure(): Promise<string | undefined> {
-    if (this.binding === undefined) {
-      return undefined;
-    }
+    if (this.binding === undefined || (this.scope && !this.hasPinnedDirectory())) return undefined;
     const file = path.join(this.binding.dir, AUTOMATIC_REVIEW_DISCLOSURE_FILE);
+    if (this.scope && realTarget(file) !== path.join(this.binding.realDir ?? "", AUTOMATIC_REVIEW_DISCLOSURE_FILE)) return undefined;
     await mkdir(this.binding.dir, { recursive: true });
     await writeFile(file, `${JSON.stringify(this.disclosure(), null, 2)}\n`, "utf8");
     return file;
@@ -531,7 +580,9 @@ export class AutomaticReviewRun {
       return false;
     }
     const resolved = path.resolve(this.cwd, value);
-    return resolved === dir || resolved.startsWith(`${dir}${path.sep}`);
+    if (resolved !== dir && !resolved.startsWith(`${dir}${path.sep}`)) return false;
+    if (!this.scope) return true;
+    return this.hasPinnedDirectory() && realTarget(resolved) === path.join(this.binding?.realDir ?? "", path.relative(dir, resolved));
   }
 
   private insideCwd(value: string): boolean {
@@ -558,6 +609,11 @@ export class AutomaticReviewRun {
     if (this.binding === undefined) {
       return false;
     }
+    if (this.scope) return this.hasPinnedDirectory() && path.resolve(this.cwd, ref) === this.binding.dir;
     return ref === this.binding.id || path.resolve(this.cwd, ref) === this.binding.dir;
+  }
+
+  private hasPinnedDirectory(): boolean {
+    return this.binding?.realDir !== undefined && this.binding.realDir === realTarget(this.binding.dir);
   }
 }

@@ -23,7 +23,9 @@ import { readPrContext } from "../review/context-collect";
 import type { ManagedReviewManifest } from "../review/types";
 
 export const PLAN_FILE = "plan.json";
-export const PLAN_FLAGS = ["--target", "--ref", "--head", "--host", "--memory-query", "--unattended", "--json", "--help", "-h"] as const;
+import { AUTOMATIC_REVIEW_FLAG } from "./automatic-review";
+
+export const PLAN_FLAGS = [AUTOMATIC_REVIEW_FLAG, "--target", "--ref", "--head", "--host", "--memory-query", "--unattended", "--json", "--help", "-h"] as const;
 
 /** What one re-entered review subcommand did: its stdout, stderr and exit code. */
 export type StepResult = { stdout: string; stderr: string; exitCode: number };
@@ -58,7 +60,7 @@ export type ReviewPlan = {
 
 export function printPlanHelp(): void {
   console.log(`keryx review plan --target <pr-url|branch> [--ref <base>] [--head <sha>] [--host ${REVIEW_HOSTS.join("|")}]
-                  [--memory-query "<query>"] [--unattended] [--json]
+                  [--memory-query "<query>"] [--unattended] [--automatic] [--json]
 
 The round plan in one command; it never dispatches. Runs, in this order: \`review start\` (which finds the previous round
 of the target in every source and writes round.json), \`review scope\`, \`review blast-radius --package\`,
@@ -69,7 +71,7 @@ slices, the roster, dispatches, minutes, whether the plan is over the operator t
 
 --target is a pull request (URL, owner/repo#n or number) or a branch. --ref is the base the diff is taken against (a first round;
 a delta round uses the previous reviewed head). --head pins the commit the round reviews (scope, blast-radius and slice
-read that commit, not the working tree). --host: the agent host. --memory-query and --unattended are passed to
+read that commit, not the working tree). --host: the agent host. --memory-query, --automatic and --unattended are passed to
 \`review start\` as they are; --unattended is refused there at a terminal, like \`review start --unattended\`.`);
 }
 
@@ -208,6 +210,7 @@ export async function runPlan(args: string[], deps: PlanDeps): Promise<void> {
     ...(host === undefined ? [] : ["--host", host]),
     ...(memoryQuery === undefined ? [] : ["--memory-query", memoryQuery]),
     ...(args.includes("--unattended") ? ["--unattended"] : []),
+    ...(args.includes(AUTOMATIC_REVIEW_FLAG) ? [AUTOMATIC_REVIEW_FLAG] : []),
   ]);
   if (started.exitCode !== 0) fail("start", started);
   const packageDir = packagePathOf(started.stdout, cwd);

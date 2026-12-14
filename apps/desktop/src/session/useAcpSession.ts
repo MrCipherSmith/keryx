@@ -1,3 +1,5 @@
+import type { DeskRunKey } from "../../../../src/review/desk-run-types";
+import { AUTO_REVIEW_UNAVAILABLE, type AutomaticReviewStart } from "../../../../src/acp/session-reviews-contract";
 import { parseDeskReviewOptions, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import type { ManagedReviewTarget } from "../../../../src/review/review-state-id";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -148,6 +150,7 @@ interface Live {
   /** `initialize._meta.keryx.terminalResults`: this keryx takes Run results in `session/prompt` (flow 523). */
   terminalResults: boolean;
   reviewDeadline: boolean;
+  automaticReviewStart?: boolean;
   unlisten: (() => void) | null;
   /** Which sessions keryx holds for this window, their turns, and which one is shown. */
   reg: SessionRegistry<Turn>;
@@ -514,7 +517,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
 
   /** Starts a turn in the shown session; returns true only when the prompt was accepted (the caller may then clear its draft). */
   const sendPrompt = useCallback(
-    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions }): boolean => {
+    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions; automaticReviewStart?: AutomaticReviewStart }): boolean => {
       const extra = context?.blocks ?? [];
       const l = live.current;
       const client = l.client;
@@ -827,6 +830,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       l.extensions = [];
       l.terminalResults = false;
       l.reviewDeadline = false;
+      l.automaticReviewStart = false;
       setExtensions([]);
       setCanPrepareIssue(false);
       l.reg.reset();
@@ -961,6 +965,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
               managedChildren: true,
               ...(referenceFolders?.length ? { referenceFolders } : {}),
               prepareReview: true,
+              automaticReviewStart: true,
               ...(isTauri() && { terminalResults: true }),
               ...(!remote && isTauri() && { terminal: true, telegramSession: true }),
             } },
@@ -973,6 +978,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         l.extensions = extensionsOf(init);
         l.terminalResults = init._meta?.keryx?.terminalResults === true;
         l.reviewDeadline = init._meta?.keryx?.reviewDeadline === true;
+        l.automaticReviewStart = init._meta?.keryx?.automaticReviewStart === true;
         setExtensions(l.extensions);
         setCanPrepareIssue(init._meta?.keryx?.issuePreparation === true);
 
@@ -1500,6 +1506,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     state,
     /** The shown session's dialogs; other sessions keep theirs queued. */
     supportsReviewDeadline: live.current.reviewDeadline,
+    supportsAutomaticReviewStart: () => live.current.usable && live.current.automaticReviewStart === true,
     queuedMessages: Object.values(win.convs).reduce((total, conversation) => total + conversation.queue.length, 0),
     reviewDraftRequest: reviewDrafts.find(request => request.sessionId === win.shownId) ?? null,
     dismissReviewDraftRequest,
@@ -1513,11 +1520,14 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     sendPrompt,
     // `options`: the launch settings, sent beside the review they belong to. keryx routes reviewers by this copy and by
     // no other, so the model pools the operator chose do not depend on what the agent does with the turn's text.
-    sendManagedReviewPrompt: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number, options?: DeskReviewOptions) => {
+    sendManagedReviewPrompt: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number, options?: DeskReviewOptions, autoKey?: DeskRunKey) => {
+      if (options?.mode === "auto" && (!live.current.usable || !live.current.automaticReviewStart)) throw new Error(AUTO_REVIEW_UNAVAILABLE);
+      if (options?.mode === "auto" && !autoKey) throw new Error("Auto review needs the selected pull request and revision.");
       if (deadline !== undefined && !live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit.");
       if (deadline !== undefined && Date.now() >= deadline) throw new Error("The review time limit has expired.");
       return sendPrompt(text, id, undefined, false, undefined, { managedReview, ...(deadline !== undefined && { reviewDeadline: deadline }),
-        ...(options && { reviewOptions: parseDeskReviewOptions(options) }) });
+        ...(options && { reviewOptions: parseDeskReviewOptions(options) }),
+        ...(options?.mode === "auto" && autoKey && { automaticReviewStart: { ...autoKey, sessionId: id, baseSha: managedReview.baseSha, headSha: managedReview.headSha } }) });
     },
     sendDeadlinePrompt: (text: string, sessionId: string, deadline: number) => {
       if (!live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit. Select a newer CLI in Desktop settings.");
