@@ -149,8 +149,9 @@ async function openBoard(title: "Pull requests" | "Issues") {
   const tab = [...host.querySelectorAll<HTMLButtonElement>('.side-panel [role="tab"]')].find(b => b.textContent === title);
   assert.ok(tab, "The GitHub group offers " + title);
   if (tab.getAttribute("aria-selected") !== "true") await React.act(() => tab.click());
-  const expand = [...host.querySelectorAll<HTMLButtonElement>(".side-panel button")].find(b => b.textContent?.trim() === "Expand");
-  assert.ok(expand, "The GitHub group offers Expand");
+  const boardLabel = title === "Issues" ? "Open Issues board" : "Open PR board";
+  const expand = [...host.querySelectorAll<HTMLButtonElement>(".side-panel button")].find(b => b.textContent?.trim() === boardLabel);
+  assert.ok(expand, "The GitHub group offers " + boardLabel);
   await React.act(() => expand.click());
   await waitFor(`the ${title} board modal`, () => boardModal()?.querySelector("h2")?.textContent === title);
 }

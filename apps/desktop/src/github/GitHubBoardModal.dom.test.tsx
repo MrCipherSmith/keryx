@@ -144,7 +144,7 @@ async function waitFor(what: string, ok: () => boolean) {
 }
 const modal = () => document.querySelector<HTMLElement>('.overlay.github-board-modal[data-size="full"]');
 const dialogs = () => document.querySelectorAll('[role="dialog"]');
-const expandButton = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".probe-head button")).find(b => b.textContent?.trim() === "Expand")!;
+const expandButton = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".probe-head button")).find(b => b.textContent?.trim() === (prefs.getPrefs().sidePanelSub.github === "pulls" ? "Open PR board" : "Open Issues board"))!;
 function button(label: string, scope: ParentNode = document) {
   const found = Array.from(scope.querySelectorAll<HTMLButtonElement>("button")).find(b => b.textContent?.trim() === label || b.getAttribute("aria-label") === label);
   if (!found) throw new Error("Missing button " + label);

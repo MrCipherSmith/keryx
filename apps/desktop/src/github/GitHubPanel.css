@@ -14,6 +14,7 @@
 .github-panel { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2); min-height: 0; }
 .github-panel-toolbar { display: flex; align-items: center; gap: var(--sp-2); }
 .github-panel-search { flex: 1; min-width: 0; }
+.github-panel-summary { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); color: var(--fg-muted); font-size: var(--fs-xs); }
 .github-panel-filters { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
 .github-panel-notice { margin: 0; }
 .github-panel-loading { padding: var(--sp-3) 0; }

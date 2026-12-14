@@ -1,5 +1,5 @@
 // The GitHub side-panel group (navigation Stage 4, spec §7.5–§7.6): compact Pull requests and Issues lists in sections,
-// read through the window's GitHub layer. The full boards live in the board modal (`GitHubBoardModal`), behind Expand.
+// read through the window's GitHub layer. The full boards live in the board modal (`GitHubBoardModal`), behind the board button.
 
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { displayReason, issueKey, issueViewerKey, type IssueViewer } from "../../../../src/integrations/issues-contract";
@@ -17,7 +17,7 @@ import type { FlowCard } from "../platform/commands";
 import type { requestIssues } from "../platform/issues";
 import { reviewRules } from "../platform/reviewRules";
 import type { ReviewWatcherKey } from "../platform/reviewWatcher";
-import { CI_LABEL, DECISION_LABEL, EMPTY_FILTERS, filterReviews, prState, QUICK_FILTERS, STATE_LABEL, type QuickFilter } from "../review/model";
+import { CI_LABEL, DECISION_LABEL, EMPTY_FILTERS, filterReviews, needsViewerAttention, prState, QUICK_FILTERS, STATE_LABEL, type QuickFilter } from "../review/model";
 import { prSubject, prWorkIndex, type PrWorkIndex } from "../review/prWork";
 import type { ReviewBoardSnapshot, ReviewCard } from "../review/types";
 import { useLayerIssueCollection } from "./issues";
@@ -33,7 +33,7 @@ export interface GitHubPanelHeadProps {
 
 /**
  * The group head's meta: the account the group reads with (and "this computer" when an SSH project reads through it),
- * and Expand, which opens the full board of the shown sub-tab in the board modal.
+ * and a button which opens the full board of the shown sub-tab in the board modal.
  */
 export function GitHubPanelHead({ onChooseAccount }: GitHubPanelHeadProps) {
   const github = useGitHubWorkspace();
@@ -58,12 +58,12 @@ export function GitHubPanelHead({ onChooseAccount }: GitHubPanelHeadProps) {
         title={sub === "pulls" ? "Open the full pull request board" : "Open the full issue board"}
         onClick={event => {
           // WebKit does not focus a button on a mouse click; the board modal's focus trap returns focus to the control
-          // that had it at open, so Expand takes it first, as `Tabs` does.
+          // that had it at open, so the board button takes it first, as `Tabs` does.
           event.currentTarget.focus();
           github.openBoard(sub);
         }}>
         <Icon name="board" size={13} />
-        Expand
+        {sub === "pulls" ? "Open PR board" : "Open Issues board"}
       </Button>
     </>
   );
@@ -166,8 +166,12 @@ function PullRequestList({ cwd, sessionSubject, flows, sessions, boardOpen, rule
     return counts;
   }, [snapshot, receiptVersion]);
   const filtered = Object.keys(quick).length > 0 || query.trim() !== "";
-  const visible = useMemo(() => snapshot ? filterReviews(snapshot.cards, { ...EMPTY_FILTERS, ...quick }, query, snapshot.viewer) : [],
-    [snapshot, quick, query]);
+  const total = useMemo(() => snapshot ? filterReviews(snapshot.cards, EMPTY_FILTERS, "", snapshot.viewer).length : 0, [snapshot]);
+  const visible = useMemo(() => {
+    if (!snapshot) return [];
+    const cards = filterReviews(snapshot.cards, { ...EMPTY_FILTERS, ...quick, needsAttention: undefined }, query, snapshot.viewer);
+    return quick.needsAttention ? cards.filter(card => needsViewerAttention(card, snapshot.viewer, unread.get(card.number) ?? 0)) : cards;
+  }, [snapshot, quick, query, unread]);
   const sections = useMemo(() => snapshot ? pullSectionList(visible, snapshot.viewer) : [], [snapshot, visible]);
   const pinned = subjectCard(snapshot, sessionSubject);
   const repo = snapshot?.repo ?? "";
@@ -205,6 +209,8 @@ function PullRequestList({ cwd, sessionSubject, flows, sessions, boardOpen, rule
           <Button key={key} type="button" size="sm" aria-pressed={!!quick[key]} onClick={() => toggleQuick(key)}>{QUICK_FILTERS[key]}</Button>
         ))}
       </div>
+      {snapshot ? <FilterSummary count={visible.length} total={total} label="pull requests" filtered={filtered}
+        onClear={() => { setQuery(""); setQuick({}); }} /> : null}
       {error ? (
         <Banner tone="warn" role="alert" className="github-panel-notice">
           <Icon name="alert" size={14} />
@@ -228,6 +234,15 @@ function PullRequestList({ cwd, sessionSubject, flows, sessions, boardOpen, rule
       )) : null}
     </>
   );
+}
+
+function FilterSummary({ count, total, label, filtered, onClear }: {
+  count: number; total: number; label: string; filtered: boolean; onClear(): void;
+}) {
+  return <div className="github-panel-summary">
+    <span role="status">{count} of {total} {label}</span>
+    {filtered ? <Button type="button" size="sm" variant="ghost" onClick={onClear}>Clear filters</Button> : null}
+  </div>;
 }
 
 /** D12: the shown session's subject, pinned above the sections. A copy: the row stays in its own section too. */
@@ -290,6 +305,8 @@ function PullRequestRow({ card, snapshot, index, unread, watched, onOpen }: {
           {card.changeStats ? <span className="github-row-diff">+{card.changeStats.additions} −{card.changeStats.deletions}</span> : null}
           <span>{CI_LABEL[card.ci]}</span>
           {card.decision ? <span>{DECISION_LABEL[card.decision]}</span> : null}
+          {snapshot.viewer && card.reviewers.some(reviewer => reviewer.toLowerCase() === snapshot.viewer.toLowerCase())
+            ? <Badge tone="info" data-mark="requested">Review requested from you</Badge> : null}
           <time dateTime={card.updatedAt}>{relativeTime(card.updatedAt)}</time>
           {review ? <Badge tone="info" data-mark="review">{review}</Badge> : null}
           {flow ? <Badge data-mark="flow" title={flow.title}>Flow {flow.id}</Badge> : null}
@@ -401,6 +418,8 @@ function IssueRows({ cwd, login, request, viewer, sessionSubject, onDenied }: Is
       <div className="github-panel-filters" role="group" aria-label="Quick filters">
         <Button type="button" size="sm" aria-pressed={mine} title={`Issues assigned to ${viewer.login}`} onClick={() => setMine(on => !on)}>My issues</Button>
       </div>
+      {snapshot ? <FilterSummary count={rows.length} total={snapshot.rows.length} label="loaded issues" filtered={!!query.trim() || mine}
+        onClear={() => { setQuery(""); setMine(false); }} /> : null}
       {error ? <IssueNotice message={error} onRetry={() => load()} /> : null}
       {snapshot?.incomplete ? <Banner tone="neutral" role="status" className="github-panel-notice">GitHub returned partial results.</Banner> : null}
       {!snapshot && busy ? <div className="loading-row github-panel-loading" role="status"><Spinner /> Loading issues…</div> : null}
