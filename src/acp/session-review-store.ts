@@ -11,6 +11,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { DeskRunStore } from "../review/desk-run-store";
+import { publicationReviewId, readPublicationCopies } from "../review/publication-guard";
 import { isReviewPackageDir } from "../review/package-location";
 import { readReviewState, type ReviewRound } from "../review/review-state";
 import { readSessionAttemptBinding, readSessionPublicationSource, sessionAttemptId } from "../review/session-attempt";
@@ -156,6 +157,25 @@ export async function verifiesAutomaticPackage(root: string, start: AutomaticRev
     // Missing or unreadable registration leaves all operations under the ordinary approval gate.
     return undefined;
   }
+}
+
+/** A prior publication must be reconciled by the publication owner, not retried by a resumed model. */
+export async function automaticContinuationPublicationProblem(start: AutomaticReviewStart, pkg: AutomaticPackage, storeRoot?: string): Promise<string | undefined> {
+  try {
+    const store = new DeskRunStore(storeRoot, true);
+    let privateDir: string;
+    try { privateDir = store.directory(pkg.attemptId); } finally { store.close(); }
+    const publication = await readPublicationCopies([privateDir, pkg.dir], start);
+    if (publication.conflict) return "Auto review has conflicting publication receipts. Reconcile publication before continuing.";
+    const receipt = publication.receipt;
+    if (!receipt) return;
+    if (receipt.event && publicationReviewId(receipt.url, start) !== undefined) {
+      return "This Auto review already has a publication receipt. Refresh the review.";
+    }
+  } catch {
+    // Failure to inspect the receipt cannot be treated as absence.
+  }
+  return "Auto review publication is uncertain. Reconcile publication before continuing.";
 }
 
 /** Re-read the open PR and current project account before continuing any package work. */
