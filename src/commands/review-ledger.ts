@@ -101,13 +101,13 @@ export function isReviewerReply(name: string, body: string, replies: ReplyNames)
   return replies.reviewers.some((reviewer) => stem === reviewer || stem.startsWith(`${reviewer}-`) || stem.startsWith(`${reviewer}.`));
 }
 
-export async function loadRaws(inputDir: string, replies: ReplyNames): Promise<{ raws: RawFile[]; ignored: string[]; setAside: string[] }> {
+export async function loadRaws(inputDir: string, replies: ReplyNames, resolveFile: (file: string) => string = (file) => file): Promise<{ raws: RawFile[]; ignored: string[]; setAside: string[] }> {
   const raws: RawFile[] = [];
   const ignored: string[] = [];
   const setAside: string[] = [];
   const dir = path.join(inputDir, "raw");
   for (const name of (await readdir(dir)).filter((n) => n.endsWith(".txt")).sort()) {
-    const file = path.join(dir, name);
+    const file = resolveFile(path.join(dir, name));
     const body = await readFile(file, "utf8");
     const result = isEmptyOutput(body) ? undefined : parseReviewResult(body);
     if (result === undefined && !isEmptyOutput(body) && !isReviewerReply(name, body, replies)) {

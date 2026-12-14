@@ -3118,6 +3118,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const shellHooks = shellHooksBySession.get(sessionId);
     const depsWith = (linkedProjects: string): AgentDeps => ({
       ...turnSettings,
+      cwd: state.resolvedRoot,
       ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
       provider,
       providerId,
@@ -3385,6 +3386,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (typeof deadline === "number" && Date.now() >= deadline) expire();
       const result = await runAgentTurn(io, deps, state.history, userLine, {
         signal: turn.controller.signal,
+        reviewSessionId: sessionId,
         ...(managedReview && { hasReadySoloReview: async () =>
           registry.canPersist(sessionId)
           && await hasReadySoloReview(state.resolvedRoot, sessionId, managedReview)
@@ -3800,6 +3802,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // sends the client nothing for it either.
         if (isRestoreOriginNoteLine(message)) continue;
         const injected = isInjectedUserMessage(message);
+        // Harness control messages are context for the model, not operator input.
+        // Injected delegate and terminal notes retain their replay contracts below.
+        if (message.provenance === "harness" && message.injected !== true) continue;
         if (!injected) parentTurn++;
         const note = injected ? parseDelegateNote(message.content) : undefined;
         if (note !== undefined) {

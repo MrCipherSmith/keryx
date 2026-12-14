@@ -233,14 +233,17 @@ test("a closed manifest this session never named does not end the gate, with or 
   expect((await findReviewGateState(root, 0, { reviewIds: ["mine"] }))?.reviewId).toBe("mine");
 });
 
-test("a draft newer than the closed package keeps the gate on", async () => {
-  await writePackage("done", { mode: "review-flow", status: "closed" });
+test("a newer closure of a different named package in the same root does not release the open package", async () => {
+  const done = await writePackage("done", { mode: "review-flow", status: "closed" });
   const live = await writePackage("live", { mode: "review-flow", status: "draft" });
-  const t0 = new Date(Date.now() - 30_000);
-  const t1 = new Date(Date.now() - 10_000);
-  await utimes(path.join(root, ".metaproject", "reviews", "done", "manifest.json"), t0, t0);
-  await utimes(path.join(live, "manifest.json"), t1, t1);
-  expect((await findReviewGateState(root, 0, { reviewIds: ["done", "live"] }))?.reviewId).toBe("live");
+  const t0 = new Date("2026-01-01T00:00:00Z");
+  const t1 = new Date("2026-01-01T00:00:01Z");
+  await utimes(path.join(live, "manifest.json"), t0, t0);
+  await utimes(path.join(done, "manifest.json"), t1, t1);
+  const named = { reviewIds: ["done", "live"] };
+  expect((await findReviewGateState(root, 0, named))?.packageDir).toBe(live);
+  await writeFile(path.join(live, "manifest.json"), JSON.stringify({ reviewId: "live", mode: "review-flow", status: "closed" }));
+  expect(await findReviewGateState(root, 0, named)).toBeNull();
 });
 
 test("once this session closed the package it named, a newer open package it never named (a concurrent session's) is not its next review", async () => {
@@ -331,6 +334,25 @@ test("decideReviewGate accepts the stop of a session that only ran review loop",
   expect(decideReviewGate({ open: open as Parameters<typeof decideReviewGate>[0]["open"], runSeen, continues: 0, stalls: 0, lastSignature: undefined })).toEqual({ action: "accept" });
 });
 
+test("diagnostics and help neither arm the gate nor name a package for a later review", () => {
+  const diagnostics = [
+    "keryx review loop --flow 023",
+    "keryx review jev-edit-guard status",
+    "keryx review budget --full",
+    "keryx review tier --scope .metaproject/reviews/other/scope.json",
+    "keryx review floor --report-only",
+    "keryx review state show --review other",
+    "keryx review start --help --review-id other",
+  ];
+  const history = diagnostics.flatMap((command, at) => [
+    reviewCall(`c${at}`, `cd sub && ${command}`),
+    toolResult(`c${at}`, "# managed review: other\npath: .metaproject/reviews/other\n"),
+  ]);
+  expect(sessionReviewNames(history, root)).toMatchObject({ runSeen: false, roots: [], packageDirs: [], reviewIds: [] });
+  history.push(reviewCall("start", "keryx review start --pr 1"));
+  expect(sessionReviewNames(history, root)).toMatchObject({ runSeen: true, roots: [], packageDirs: [], reviewIds: [] });
+});
+
 test("sessionStartedAt is the first message timestamp", () => {
   expect(sessionStartedAt([{}, { ts: "2026-10-10T08:00:00.000Z" }, { ts: "2026-10-10T09:00:00.000Z" }])).toBe(
     Date.parse("2026-10-10T08:00:00.000Z"),
@@ -381,17 +403,26 @@ test("among packages this session named, the active-review pointer picks; a newe
   await utimes(path.join(newer, "manifest.json"), t1, t1);
   const sub = path.join(root, "sub");
   await writeActiveReview(sub, { id: "pr-7975", dir: current });
-  const found = await findReviewGateState(root, since, { roots: [sub], reviewIds: ["pr-7975", "pr-8000"] });
+  const named = sessionReviewNames([reviewCall("c1", "cd sub && keryx review status pr-7975 && keryx review status pr-8000")], root);
+  const found = await findReviewGateState(root, since, named);
   expect(found?.reviewId).toBe("pr-7975");
   expect(found?.packageDir).toBe(current);
 });
 
-test("a package this session named under a subdirectory is found without a pointer; an older one in cwd is not named", async () => {
-  await writeOldPackage("pr-7912");
-  const since = Date.now() - 60_000;
-  await writeSubPackage("pr-7975", { mode: "review-flow", status: "draft" });
-  const found = await findReviewGateState(root, since, { roots: [path.join(root, "sub")], reviewIds: ["pr-7975"] });
-  expect(found?.reviewId).toBe("pr-7975");
+test("an id named under a subdirectory never selects a pointed package of the same name in cwd", async () => {
+  const foreign = await writePackage("pr-7975", { mode: "review-flow", status: "draft" });
+  const own = await writeSubPackage("pr-7975", { mode: "review-flow", status: "draft" });
+  await writeActiveReview(root, { id: "pr-7975", dir: foreign });
+  const named = sessionReviewNames([reviewCall("c1", "cd sub && keryx review status pr-7975")], root);
+  expect((await findReviewGateState(root, 0, named))?.packageDir).toBe(own);
+});
+
+test("a same-id closure in cwd does not release a gate for an id named in a subdirectory", async () => {
+  await writePackage("pr-7975", { mode: "review-flow", status: "closed" });
+  const named = sessionReviewNames([reviewCall("c1", "cd sub && keryx review status pr-7975")], root);
+  expect((await findReviewGateState(root, 0, named))?.packageDir).toBe("");
+  await writeSubPackage("pr-7975", { mode: "review-flow", status: "closed" });
+  expect(await findReviewGateState(root, 0, named)).toBeNull();
 });
 
 test("a foreign package created after session start is not selected without ownership (manifest mtime path)", async () => {
@@ -434,7 +465,7 @@ test("normal review start tracks its package; unfinished review stays gated unti
   ];
   const names = sessionReviewNames(history, root);
   expect(names.runSeen).toBe(true);
-  expect(names.reviewIds).toContain("20261214-r01");
+  expect(names.packageDirs).toContain(pkg);
   const open = await findReviewGateState(root, since, names);
   expect(open?.packageDir).toBe(pkg);
   expect(decideReviewGate({ ...idle, open }).action).toBe("continue");
@@ -475,7 +506,8 @@ test("session roots come only from this session's keryx review commands and kery
     root,
   );
   expect([...names.roots].sort()).toEqual([path.join(root, "out"), path.join(root, "sub")].sort());
-  expect(names.reviewIds).toEqual(["20261017-r03"]);
+  expect(names.reviewIds).toEqual([]);
+  expect(names.packageDirs).toContain(path.join(root, "sub", ".metaproject", "reviews", "20261017-r03"));
   expect(names.packageDirs).toContain(path.join(root, ".metaproject", "reviews", "here"));
 });
 
@@ -536,7 +568,7 @@ test("a call seen in one update and its result in the next: keryx's own output n
   expect(tracker.update(history).reviewIds).toEqual([]);
   history.push(toolResult("c1", "# managed review: pr-7975\npath: sub/.metaproject/reviews/pr-7975\n"));
   const names = tracker.update(history);
-  expect(names.reviewIds).toEqual(["pr-7975"]);
+  expect(names.reviewIds).toEqual([]);
   expect(names.packageDirs).toEqual([path.join(root, "sub", ".metaproject", "reviews", "pr-7975")]);
 });
 
@@ -569,6 +601,14 @@ test("output lines are trusted only from a keryx review start|attach|ingest that
 test("a review id counts only at an explicit argument position, never as any word of the command (SEC-R2-001)", () => {
   const names = sessionReviewNames([reviewCall("c1", "keryx review scope --pr 7975 --memory-query review"), reviewCall("c2", "keryx review ingest --review-id pr-7975-r02 --report r.md")], root);
   expect(names.reviewIds).toEqual(["pr-7975-r02"]);
+});
+
+test("a successful standalone plan names its package without a shared pointer", () => {
+  const pkg = path.join(root, ".metaproject", "reviews", "planned");
+  for (const [flags, output] of [["", `plan: ${pkg}\nnext: dispatch`], [" --json", JSON.stringify({ package: pkg })]] as const) {
+    const named = sessionReviewNames([reviewCall("plan", `keryx review plan --target branch${flags}`), toolResult("plan", output)], root);
+    expect(named.packageDirs).toEqual([pkg]);
+  }
 });
 
 test("`cd sub && keryx review start` names the package under sub: keryx's relative path: line is resolved where it ran (LG-002)", async () => {
@@ -648,7 +688,8 @@ test("a package closed under another named root does not release the gate for th
   await utimes(path.join(live, "manifest.json"), t0, t0);
   await utimes(path.join(otherDir, "manifest.json"), t1, t1);
   // Even named by this session, the closed package sits under another root than the one it is on.
-  const found = await findReviewGateState(root, since, { roots: [path.join(root, "sub"), path.join(root, "other")], reviewIds: ["pr-7975", "done"] });
+  const named = sessionReviewNames([reviewCall("c1", "cd sub && keryx review status pr-7975"), reviewCall("c2", "cd other && keryx review status done")], root);
+  const found = await findReviewGateState(root, since, named);
   expect(found?.reviewId).toBe("pr-7975");
 });
 
@@ -793,7 +834,7 @@ describe("the shell reader: redirections, pipes and the ways keryx is run (LG-R3
     const names = sessionReviewNames([reviewCall("c1", "cd sub && keryx review start --pr 7975 2>&1"), toolResult("c1", "# managed review: pr-7975\npath: .metaproject/reviews/pr-7975\n")], root);
     expect(names.roots).toEqual([path.join(root, "sub")]);
     expect(names.packageDirs).toEqual([live]);
-    expect(names.reviewIds).toEqual(["pr-7975"]);
+    expect(names.reviewIds).toEqual([]);
     expect((await findReviewGateState(root, Date.now() - 60_000, names))?.packageDir).toBe(live);
   });
 
@@ -801,7 +842,7 @@ describe("the shell reader: redirections, pipes and the ways keryx is run (LG-R3
     await writeSubPackage("pr-7975", { mode: "review-flow", status: "closed" });
     const names = sessionReviewNames([reviewCall("c1", "cd sub && npx keryx review complete pr-7975 2>&1")], root);
     expect(names.roots).toEqual([path.join(root, "sub")]);
-    expect(names.reviewIds).toEqual(["pr-7975"]);
+    expect(names.scopedReviewIds).toEqual([{ root: path.join(root, "sub"), id: "pr-7975" }]);
     expect(await findReviewGateState(root, Date.now() - 60_000, names)).toBeNull();
   });
 

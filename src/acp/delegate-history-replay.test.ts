@@ -107,6 +107,8 @@ test("a replayed native child keeps its parent turn, recorded date and failure s
   await h.initialize();
   const id = h.request("session/load", { sessionId: session.summary.id, cwd: h.projectDir, mcpServers: [] });
   expect((await h.waitFor(frame => frame.id === id)).error).toBeUndefined();
+  expect(JSON.stringify(h.frames)).not.toContain("harness follow-through");
+  expect(loadContext(h.projectDir, session.summary.id, dataDirOf(h))).toContainEqual(expect.objectContaining({ content: "harness follow-through", provenance: "harness" }));
   const frames = h.frames.map(f => f.params?.update).filter(update => update && "toolCallId" in update && update.toolCallId === "native");
   expect(frames).toMatchObject([{ _meta: { keryx: { parentTurn: 2, recordedAt: ts } } }, { status: "failed" }]);
 });
