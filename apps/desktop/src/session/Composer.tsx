@@ -26,6 +26,7 @@ interface Props {
   busy: boolean;
   /** Why sending is impossible right now; null when it is possible. */
   disabledReason: string | null;
+  onSide?: (text: string) => boolean;
   commands: AvailableCommand[];
   modes: SessionModeState | null;
   model: ConfigOption | undefined;
@@ -107,7 +108,7 @@ export function modelChoices(option: ConfigOption | undefined): ConfigSelectOpti
 }
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { sessionId, busy, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, sendKey, onSend, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails },
+  { sessionId, busy, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, sendKey, onSend, onSide, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails },
   ref,
 ) {
   const [drafts, setDrafts] = useState<Drafts>({});
@@ -599,6 +600,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         <div className="grow" />
         {onCompact && onDetails ? <ContextMeter usage={usage} busy={busy} onCompact={onCompact} onDetails={onDetails} /> : null}
         <span className="composer-hint truncate" title={disabled ? undefined : sendHint}>{disabled ? (text ? disabledReason : "") : busy ? "esc to stop" : sendHint}</span>
+        {busy && onSide && !disabled && !localDraft.pending && !hasAttachments && !text.trimStart().startsWith("/") ? (
+          <button type="button" className="btn btn-sm" title="Ask without stopping the current turn" disabled={!text.trim()}
+            onClick={() => { if (onSide(text)) setText(""); }}>Side</button>
+        ) : null}
         {busy ? (
           <button className="send-btn is-stop" onClick={onStop} title="Stop the current turn (Esc)" aria-label="Stop">
             {/* The glyph is a 10/24 square of the icon box: 24 gives a 10px square in the 30px button. */}

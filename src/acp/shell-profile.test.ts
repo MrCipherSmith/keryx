@@ -442,6 +442,7 @@ describe("AC6 — initialize reports the real version and the profiles; _keryx/i
         extensions: [
           "_keryx/info",
           "_keryx/ask_user",
+          "_keryx/side_question",
           "_keryx/session_released",
           "_keryx/session_shown",
           "_keryx/command",

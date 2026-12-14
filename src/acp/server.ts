@@ -163,6 +163,8 @@ import { SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session
 import { settleSessionReviews } from "../review/session/service";
 import { recordSessionReviewRequest, readVisibleSessionReviews, sessionReviewSummaries, sessionReviewsTool } from "./session-reviews";
 import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
+import { answerSideQuestion, SideQuestions } from "./side-question";
+import { MAX_SIDE_QUESTION_LENGTH, SIDE_QUESTION_METHOD } from "./side-question-contract";
 import { capResultText, delegateResultNote, parseDelegateNote } from "./delegate-turn-hook";
 import type { RunExternalFn, CreateRunExternalOptions } from "../harness/run-external-factory";
 import type { SlateSessionRef } from "../session/slate-lifecycle";
@@ -560,6 +562,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     readonly permissionRequestIds: Set<string>;
     readonly telegramGeneration?: string;
   }
+  const sideQuestions = new SideQuestions();
   const activeTurns = new Map<string, AcpActiveTurn>();
 
   /**
@@ -2509,6 +2512,29 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
   }
 
+  async function handleSideQuestion(params: unknown): Promise<{ answer: string }> {
+    const method = SIDE_QUESTION_METHOD;
+    requireInitialized(method);
+    refuseIfStopping(method);
+    const obj = requireObjectParams(params, method);
+    const sessionId = requireStringField(obj, "sessionId", method);
+    const question = requireStringField(obj, "question", method).trim();
+    if (!question || question.length > MAX_SIDE_QUESTION_LENGTH) {
+      refuse(invalidParams(`${method}: question must have 1–${MAX_SIDE_QUESTION_LENGTH} characters`));
+    }
+    const state = registry.get(sessionId);
+    if (!state || !registry.canPersist(sessionId) || !activeTurns.has(sessionId)) {
+      refuse(invalidRequest({ reason: "Side requires a running session held by this client", method, sessionId }));
+    }
+    const { provider, providerId, modelId } = sessionModel(sessionId, method).binding;
+    const recentHistory = state.history.slice(-10);
+    const answer = await withSessionWork(sessionId, () => sideQuestions.enqueue(sessionId, (signal) =>
+      answerSideQuestion({ provider, providerId, modelId, recentHistory, signal, question, requestId: idSeq(),
+        snapshot: { phase: "main turn running" },
+      })));
+    return { answer };
+  }
+
   async function handleSessionPrompt(params: unknown, telegram?: { sessionId: string; generation: string; actorId: number; updateId: number; text: string }): Promise<AcpPromptResponse> {
     requireInitialized(ACP_AGENT_METHODS.sessionPrompt);
     const obj = requireObjectParams(params, ACP_AGENT_METHODS.sessionPrompt);
@@ -3346,6 +3372,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ...(shellProfile
           ? {
               [ACP_AGENT_METHODS.sessionSetMode]: (params: unknown, context: { id: JsonRpcId }) => handleSetMode(params, context.id),
+              [SIDE_QUESTION_METHOD]: handleSideQuestion,
               [KERYX_ACP_EXTENSION_METHODS.command]: (params: unknown) => handleKeryxCommand(params),
               [ACP_TELEGRAM_SESSION_METHOD]: (params: unknown) => handleTelegramSession(params),
               ["_keryx/telegram/project-question"]: (params: unknown) => handleProjectTelegramQuestion(params),
@@ -3488,6 +3515,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // any more. Every question still open settles as a denial NOW rather than
     // waiting on a pipe that is closed — that is the difference between a turn
     // that finishes refusing a tool call and a process that hangs holding one.
+    sideQuestions.close();
     clientRequests.close("the client closed the connection before answering");
     if (ended === "shutdown") {
       // Stopping: every running turn is aborted the way `session/cancel`
@@ -3527,6 +3555,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     endReason = ended === "shutdown" ? "shutdown" : "connection-closed";
   } finally {
     stopping = true;
+    sideQuestions.close();
     providers?.close();
     // Flow 306 (W6, T15): ACP advertises no `session/close` (see the
     // `SharedMcpSet` doc comment above) — the connection itself is the only

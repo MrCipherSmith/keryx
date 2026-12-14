@@ -375,10 +375,23 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
   );
 }
 
-export function AskUserDialog({ pending, onAnswer, onSendToTelegram }: {
+type AskUserProps = {
   pending: PendingAsk;
   onAnswer: (p: PendingAsk, r: AskUserResult) => void;
   onSendToTelegram?: (p: PendingAsk) => Promise<boolean>;
+};
+
+export function AskUserDialog(props: AskUserProps) {
+  return <AskUserPicker {...props} modal />;
+}
+
+export function AskUserCard(props: AskUserProps & { queued?: number }) {
+  return <AskUserPicker {...props} />;
+}
+
+function AskUserPicker({ pending, onAnswer, onSendToTelegram, modal, queued = 0 }: AskUserProps & {
+  modal?: boolean;
+  queued?: number;
 }) {
   const [projection, setProjection] = useState<"idle" | "sending" | "sent" | "failed">("idle");
   const sendToTelegram = async () => {
@@ -421,27 +434,15 @@ export function AskUserDialog({ pending, onAnswer, onSendToTelegram }: {
     if (verdict === "submit") submit();
   };
 
-  return (
-    <Dialog
-      title="keryx has a question"
-      icon={meta?.irreversible ? "alert" : "chat"}
-      tone={meta?.irreversible ? "warn" : "default"}
-      onClose={() => onAnswer(pending, { outcome: "cancelled" })}
-      // Nothing starts focused on an irreversible choice; a free-text-only question still focuses its field.
-      focusRoot={irreversible && options.length > 0}
-      onKeyDown={onKeyDown}
-      width={540}
-      footer={
-        <>
-          <button className="btn" onClick={() => onAnswer(pending, { outcome: "cancelled" })}>
-            Decline <Kbd>esc</Kbd>
-          </button>
-          <button className={`btn ${meta?.irreversible ? "btn-danger" : "btn-primary"}`} onClick={submit} disabled={answers.length === 0}>
-            Answer <Kbd>↵</Kbd>
-          </button>
-        </>
-      }
-    >
+  const decline = () => onAnswer(pending, { outcome: "cancelled" });
+  const footer = <>
+    <button type="button" className="btn" onClick={decline}>Decline {modal ? <Kbd>esc</Kbd> : null}</button>
+    <button type="button" className={`btn ${irreversible ? "btn-danger" : "btn-primary"}`} onClick={submit} disabled={answers.length === 0}>
+      Answer {modal ? <Kbd>↵</Kbd> : null}
+    </button>
+  </>;
+  const body = <>
+
       <p className="ask-question is-prose" dir="auto">
         {visibleProse(req.question)}
       </p>
@@ -473,7 +474,7 @@ export function AskUserDialog({ pending, onAnswer, onSendToTelegram }: {
               <label key={i} className={`choice${on ? " is-on" : ""}`}>
                 <input
                   type={req.multiSelect ? "checkbox" : "radio"}
-                  name="ask"
+                  name={`ask-${pending.id}`}
                   checked={on}
                   onChange={() => toggle(o.label)}
                   data-autofocus={(recommended ? o.label === recommended : i === 0) ? true : undefined}
@@ -500,7 +501,20 @@ export function AskUserDialog({ pending, onAnswer, onSendToTelegram }: {
           <input value={free} data-autofocus={options.length === 0 ? true : undefined} onChange={(e) => onFree(e.target.value)} />
         </label>
       ) : null}
+  </>;
+  return modal ? (
+    <Dialog title="keryx has a question" icon={irreversible ? "alert" : "chat"} tone={irreversible ? "warn" : "default"}
+      onClose={decline} focusRoot={irreversible && options.length > 0} onKeyDown={onKeyDown} width={540} footer={footer}>
+      {body}
     </Dialog>
+  ) : (
+    <section className="ask-card" aria-label="Agent question" onKeyDown={onKeyDown}>
+      <header className="ask-card-head" role="status"><Icon name="chat" size={14} /> keryx is waiting for your answer
+        {queued > 0 ? ` · ${queued} more waiting` : null}
+      </header>
+      <div className="ask-card-body">{body}</div>
+      <footer className="ask-card-actions">{footer}</footer>
+    </section>
   );
 }
 

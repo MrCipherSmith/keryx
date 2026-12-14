@@ -10,6 +10,7 @@ interface Props {
   /** Takes the message out of the queue and into the composer. */
   onEdit: (index: number) => void;
   onRemove: (index: number) => void;
+  onSide?: (index: number) => void;
 }
 
 /**
@@ -17,7 +18,7 @@ interface Props {
  * each with Send now, Edit and Delete. A message the app queued itself (an issue launch, resumed issue questions)
  * carries more than its text, so it has no Edit.
  */
-export function QueuePanel({ queue, busy, onForce, onEdit, onRemove }: Props) {
+export function QueuePanel({ queue, busy, onForce, onEdit, onRemove, onSide }: Props) {
   if (queue.length === 0) return null;
   return (
     <section className="queue-panel" aria-label="Queued messages">
@@ -40,6 +41,10 @@ export function QueuePanel({ queue, busy, onForce, onEdit, onRemove }: Props) {
                   title={busy ? "Stop the current turn and send this message" : "Send this message next"}>
                   <Icon name="arrowUp" size={12} />Send now
                 </button>
+                {busy && own && onSide ? (
+                  <button type="button" className="btn btn-sm" onClick={() => onSide(i)} aria-label={`Ask queued message ${n} as Side`}
+                    title="Ask separately without stopping the current turn">Side</button>
+                ) : null}
                 {own ? (
                   <button className="btn btn-sm" onClick={() => onEdit(i)} aria-label={`Edit queued message ${n}`} title="Move back into the message box">
                     <Icon name="pencil" size={12} />Edit

@@ -592,7 +592,8 @@ function ProjectWindow({ cwd, onOpenProject, onCloseProject }: { cwd: string; on
   }, [go, s, state.busy, state.phase, state.modes, state.commands, state.sessions, state.sessionId, recents, cwd, openFolder, switchProject, fillComposer, runProject]);
 
   const topPermission = s.permissions[0];
-  const topAsk = s.asks[0];
+  const firstAsk = s.asks[0];
+  const topAsk = firstAsk?.req._meta?.keryx?.irreversible === true ? firstAsk : undefined;
   const workView = view === "settings" ? settingsReturn.current : view;
   const offerGitHub = githubAccount?.eligible && !githubAccount.configured && !onboardingDismissed
     && view !== "settings" && !s.fatal && !topAsk && !topPermission && !providers.request && !enrich && palette === null;

@@ -433,8 +433,16 @@ when keryx offers it, the dialog also has allow or deny "for the rest of
 this session". Keys typed in the
 composer, and ⌘K, never answer an approval: only the dialog does.
 
-When the agent asks you a question (`ask_user`), a picker with its options
-appears; you can also type your own answer.
+An ordinary agent question (`ask_user`) appears above the message box, next to
+Plan and Queued messages. You can use the built-in browser or switch sessions
+without answering first. Pick an option or, when offered, type your own answer.
+Questions marked irreversible still open in a confirmation dialog.
+
+While the main turn runs, **Side** sends a plain-text draft or an ordinary
+queued message to a separate, tool-free worker. Side answers appear in their
+own section above the message box and are not sent to the main conversation.
+Ordinary sends still queue for the main agent; **Send now** still stops its
+current turn. Side needs a keryx version that advertises the Side extension.
 
 ### Sessions
 
@@ -448,7 +456,7 @@ creating a session releases nothing: turns, shell tasks (a dev server or
 watcher) and MCP servers of the other sessions keep running. The app keeps
 every held session's transcript and switches between them locally. Stop (Esc)
 cancels only the turn of the session you are showing. A permission or
-`ask_user` dialog from a session you are not showing queues on that session
+`ask_user` question from a session you are not showing queues on that session
 and appears when you show it. The sidebar marks sessions that are busy or
 waiting for your input.
 

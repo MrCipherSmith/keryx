@@ -29,6 +29,8 @@ import { isTauri } from "../platform/backend";
 import { browserOpen } from "../platform/panels";
 import type { PrLinks } from "../components/prLinks";
 import { lostText, type Usage } from "./reducer";
+import { AskUserCard } from "./Approvals";
+import { SideQuestionsPanel } from "./SideQuestionsPanel";
 import { QueuePanel } from "./QueuePanel";
 import { desktopReviewRequest, resolveMode, resolveModel, type UiActions } from "./commandRunner";
 import { modelOption, type useAcpSession } from "./useAcpSession";
@@ -226,6 +228,9 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     return ok;
   };
 
+  const pendingAsk = s.asks[0];
+  const inlineAsk = visible && !s.fatal && s.permissions.length === 0 && pendingAsk?.req._meta?.keryx?.irreversible !== true
+    ? pendingAsk : undefined;
   const sendPrompt = s.sendPrompt;
   const editMessage = useCallback(
     (text: string, context?: UserPromptContext, replaces?: number) => {
@@ -463,6 +468,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             busy={state.busy}
             onForce={s.forceQueued}
             onRemove={s.removeQueued}
+            {...(s.canAskSide ? { onSide: s.sideQueued } : {})}
             onEdit={(index) => {
               const text = state.queue[index]?.text;
               if (text === undefined) return;
@@ -471,6 +477,9 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
               handle()?.focus();
             }}
           />
+          <SideQuestionsPanel key={state.sessionId} entries={s.sideQuestions} onDismiss={s.dismissSide} />
+          {inlineAsk ? <AskUserCard key={inlineAsk.id} pending={inlineAsk} queued={s.asks.length - 1}
+            onAnswer={s.answerAsk} onSendToTelegram={s.projectTelegramQuestion} /> : null}
           <Composer
             ref={composerRef}
             sessionId={state.sessionId}
@@ -481,6 +490,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             model={modelOption(state.configOptions)}
             sendKey={prefs.sendKey}
             onSend={send}
+            {...(s.canAskSide ? { onSide: s.askSide } : {})}
             saveImage={saveChatImage}
             saveFile={saveChatFile}
             discardFile={discardChatAttachment}

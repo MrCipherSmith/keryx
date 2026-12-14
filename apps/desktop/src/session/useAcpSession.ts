@@ -1,3 +1,5 @@
+import { MAX_SIDE_QUESTION_LENGTH, SIDE_QUESTION_METHOD } from "../../../../src/acp/side-question-contract";
+import type { SideEntry } from "./SideQuestionsPanel";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { PREPARE_REVIEW_METHOD, type ReviewDraftHints } from "../../../../src/acp/review-draft";
 import { AcpClient, RpcError } from "../acp/client";
@@ -151,6 +153,8 @@ export function useAcpSession(cwd: string) {
   /** The incompatible-keryx dialog was put away; `fatal` itself stays, so the window keeps saying so. */
   const [fatalHidden, setFatalHidden] = useState(false);
   const [canPrepareIssue, setCanPrepareIssue] = useState(false);
+  const [sideEntries, setSideEntries] = useState<SideEntry[]>([]);
+  const sideSequence = useRef(0);
   const [extensions, setExtensions] = useState<readonly string[]>([]);
   /** The keryx this window runs (`acp_start`), for project commands run in a terminal tab. */
   const [keryxPath, setKeryxPath] = useState<string | null>(null);
@@ -550,6 +554,7 @@ export function useAcpSession(cwd: string) {
       l.commandMethod = false;
       l.extensions = [];
       setExtensions([]);
+      setSideEntries([]);
       setCanPrepareIssue(false);
       l.reg.reset();
       setReviewDrafts([]);
@@ -1052,6 +1057,35 @@ export function useAcpSession(cwd: string) {
     return l.client === client && result?.projected === true;
   }, []);
 
+  const askSide = (text: string): boolean => {
+    const l = live.current;
+    const { client, gen } = l;
+    const sessionId = l.reg.shown;
+    const question = text.trim();
+    if (!client || !sessionId || !l.usable || !l.reg.held.has(sessionId) || !l.extensions.includes(SIDE_QUESTION_METHOD) ||
+        (!l.reg.turns.has(sessionId) && !l.reg.telegramTurns.has(sessionId)) || !question) return false;
+    if (question.length > MAX_SIDE_QUESTION_LENGTH) {
+      dispatch({ t: "notice", sessionId, level: "warn", text: `Side questions are limited to ${MAX_SIDE_QUESTION_LENGTH} characters.` });
+      return false;
+    }
+    const id = ++sideSequence.current;
+    setSideEntries(entries => [...entries, { id, sessionId, question, status: "pending" }]);
+    const finish = (result: { status: "answered" | "failed"; text: string }) => {
+      if (l.gen !== gen) return;
+      setSideEntries(entries => entries.map(entry => entry.id === id ? { ...entry, ...result } : entry));
+    };
+    void (async () => {
+      try {
+        const result = await client.request<{ answer?: string }>(SIDE_QUESTION_METHOD, { sessionId, question });
+        if (typeof result?.answer !== "string") throw new Error("keryx returned no Side answer.");
+        finish({ status: "answered", text: result.answer });
+      } catch (error) {
+        finish({ status: "failed", text: errMessage(error) });
+      }
+    })();
+    return true;
+  };
+
   return {
     state,
     /** The shown session's dialogs; other sessions keep theirs queued. */
@@ -1059,6 +1093,18 @@ export function useAcpSession(cwd: string) {
     dismissReviewDraftRequest,
     permissions: shownDialogs.permissions,
     asks: shownDialogs.asks,
+    canAskSide: extensions.includes(SIDE_QUESTION_METHOD) && state.busy && state.held,
+    sideQuestions: sideEntries.filter(entry => entry.sessionId === win.shownId),
+    askSide,
+    dismissSide: (id: number) => setSideEntries(entries => entries.filter(entry => entry.id !== id)),
+    sideQueued: (index: number) => {
+      const sessionId = live.current.reg.shown;
+      if (!sessionId) return;
+      const queued = winRef.current.convs[sessionId]?.queue[index];
+      if (queued && !queued.issueLaunchId && !queued.resumeIssueQuestions && askSide(queued.text)) {
+        dispatch({ t: "queueRemove", sessionId, index });
+      }
+    },
     /** Busy / waiting / held marks for every session the window has. */
     marks,
     fatal,

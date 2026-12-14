@@ -30,8 +30,9 @@ const queue: QueuedPrompt[] = [
   { id: 3, text: "Start the issue", issueLaunchId: "launch-1" },
 ];
 const calls: string[] = [];
-const mount = (items: QueuedPrompt[], busy = true) =>
+const mount = (items: QueuedPrompt[], busy = true, withSide = false) =>
   act(() => root.render(createElement(QueuePanel, { queue: items, busy,
+    ...(withSide ? { onSide: (i: number) => { calls.push("side " + i); } } : {}),
     onForce: (i: number) => calls.push("force " + i), onEdit: (i: number) => calls.push("edit " + i), onRemove: (i: number) => calls.push("remove " + i) })));
 const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
@@ -62,4 +63,14 @@ test("while a turn runs the panel says Send now stops it", async () => {
   expect(host.querySelector(".queue-panel-help")?.textContent).toContain("stops the turn");
   await mount(queue, false);
   expect(host.querySelector(".queue-panel-help")?.textContent).toBe("Sent in order.");
+});
+
+test("Side is independent of Send now and only offered for ordinary queued messages while busy", async () => {
+  calls.length = 0;
+  await mount(queue, true, true);
+  expect(button("Ask queued message 3 as Side")).toBeNull();
+  button("Ask queued message 2 as Side")?.click();
+  expect(calls).toEqual(["side 1"]);
+  await mount(queue, false, true);
+  expect(button("Ask queued message 2 as Side")).toBeNull();
 });
