@@ -14,7 +14,7 @@ import {
 import { absoluteTime, copyText, errMessage, prLabel, relativeTime } from "../lib/format";
 import { Icon, type IconName } from "../components/Icon";
 import { InlineMarkdown, Markdown } from "../components/Markdown";
-import { Dialog, EmptyState, Sheet, Spinner } from "../components/ui";
+import { Dialog, EmptyState, Spinner } from "../components/ui";
 import { Menu, type MenuItem } from "../components/Menu";
 import { useToast } from "../components/Toasts";
 import { StatusPill } from "./FlowsBoard";
@@ -35,7 +35,6 @@ interface Props {
   card: FlowCard;
   onOpenIssue?: (dir: string) => void;
   version: number;
-  onClose: () => void;
   /** Sessions already linked to this flow, newest first. */
   linked: LinkedSession[];
   onWorkOn: (target: "new" | string) => void;
@@ -57,24 +56,36 @@ type Form =
   | { kind: "commands" }
   | { kind: "next"; output: string };
 
-export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, linked, onWorkOn, onChanged }: Props) {
+export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWorkOn, onChanged }: Props) {
   const workBtn = useRef<HTMLButtonElement>(null);
+  const actionsBtn = useRef<HTMLButtonElement>(null);
   const [workMenu, setWorkMenu] = useState(false);
+  const [actionsMenu, setActionsMenu] = useState(false);
   const [detail, setDetail] = useState<FlowDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
   const [busy, setBusy] = useState<string | null>(null);
   const [form, setForm] = useState<Form | null>(null);
   const toast = useToast();
+  const alive = useRef(false);
+  const generation = useRef(0);
 
   const load = useCallback(async () => {
+    const request = ++generation.current;
     try {
-      setDetail(await flowsGet(cwd, card.dir));
+      const result = await flowsGet(cwd, card.dir);
+      if (!alive.current || request !== generation.current) return;
+      setDetail(result);
       setError(null);
     } catch (e) {
-      setError(errMessage(e));
+      if (alive.current && request === generation.current) setError(errMessage(e));
     }
   }, [cwd, card.dir]);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; generation.current++; };
+  }, []);
 
   useEffect(() => {
     void load();
@@ -85,6 +96,8 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
       setBusy(action.type);
       try {
         const r = await flowsAction(cwd, card.dir, action);
+        onChanged();
+        if (!alive.current) return false;
         if (r.ok) {
           if (action.type === "next") {
             setForm({ kind: "next", output: r.stdout.trim() || "(no output)" });
@@ -99,14 +112,13 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
             detail: [r.stderr.trim(), r.stdout.trim()].filter(Boolean).join("\n\n") || "No output.",
           });
         }
-        onChanged();
         void load();
         return r.ok;
       } catch (e) {
-        toast({ level: "error", title: `${label} failed`, detail: errMessage(e) });
+        if (alive.current) toast({ level: "error", title: `${label} failed`, detail: errMessage(e) });
         return false;
       } finally {
-        setBusy(null);
+        if (alive.current) setBusy(null);
       }
     },
     [cwd, card.dir, toast, onChanged, load],
@@ -134,18 +146,15 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
   ];
 
   return (
-    <Sheet label={`Flow #${c.id}`} onClose={onClose} width={820}>
+    <div className="flow-detail">
       <header className="sheet-head">
         <div className="sheet-head-row">
           <span className="flow-id flow-id-lg">#{c.id}</span>
           <StatusPill card={c} />
           {c.completionExceptions ? <Badge tone="warn">Exceptions</Badge> : null}
           <span className="grow" />
-          <IconButton onClick={onClose} label="Close details" title="Close (Esc)">
-            <Icon name="x" size={16} />
-          </IconButton>
         </div>
-        <h2 className="sheet-title">{c.title}</h2>
+        <h2 className="sheet-title" tabIndex={-1} data-workspace-heading>{c.title}</h2>
         <dl className="meta-row">
           {c.baseBranch ? (
             <div>
@@ -192,7 +201,6 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
           ) : null}
         </dl>
         <div className="sheet-actions">
-          {card.hasIssue && onOpenIssue && <Button size="sm" onClick={() => onOpenIssue(card.dir)}>Open source issue</Button>}
           <Button
             ref={workBtn} variant="primary" onClick={() => (linked.length === 0 ? onWorkOn("new") : setWorkMenu((m) => !m))}
             aria-haspopup={linked.length > 0 ? "menu" : undefined}
@@ -223,27 +231,30 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
             />
           ) : null}
           <span className="grow" />
-          <Button variant="ghost" onClick={() => setForm({ kind: "commands" })} title="Commands that run in a terminal">
-            <Icon name="terminal" size={14} /> Terminal commands
+          <Button ref={actionsBtn} aria-haspopup="menu" aria-expanded={actionsMenu} onClick={() => setActionsMenu((open) => !open)}>
+            Actions <Icon name="chevronDown" size={12} />
           </Button>
-        </div>
-        <div className="flow-state-bar" role="group" aria-label="Flow state">
-          {actions.map((a) => (
-            // A disabled button gets no hover events in WebKit, so the tooltip sits on a wrapper.
-            <span key={a.id} className="flow-state-item" title={a.hint}>
-              <Button size="sm" disabled={!a.enabled || busy !== null || !detail}
-                aria-describedby={a.enabled ? undefined : `hint-${a.id}`}
-                onClick={() => onAction(a.id)}
->
-                {busy === a.id ? <Spinner /> : <Icon name={ACTION_ICON[a.id]} size={13} />} {a.label}
-              </Button>
-              {a.enabled ? null : (
-                <span id={`hint-${a.id}`} className="sr-only">
-                  {a.hint}
-                </span>
-              )}
-            </span>
-          ))}
+          {actionsMenu ? (
+            <Menu
+              anchor={actionsBtn.current}
+              label="Flow actions"
+              placement="auto"
+              onClose={() => setActionsMenu(false)}
+              items={[
+                ...actions.map<MenuItem>((a) => ({
+                  id: a.id,
+                  label: a.label,
+                  icon: ACTION_ICON[a.id],
+                  description: !detail ? "Load flow details first." : busy !== null ? "An action is in progress." : a.hint,
+                  disabled: !a.enabled || busy !== null || !detail,
+                  onSelect: () => onAction(a.id),
+                })),
+                { kind: "separator", id: "other" },
+                ...(card.hasIssue && onOpenIssue ? [{ id: "issue", label: "Open source issue", onSelect: () => onOpenIssue(card.dir) }] : []),
+                { id: "commands", label: "Terminal commands", icon: "terminal", onSelect: () => setForm({ kind: "commands" }) },
+              ]}
+            />
+          ) : null}
         </div>
         {step ? <p className="flow-next-step">{step}</p> : null}
       </header>
@@ -270,6 +281,7 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
           <Banner tone="danger">
             <Icon name="alert" size={14} />
             <span>{error}</span>
+            <Button size="sm" onClick={() => void load()}>Try again</Button>
           </Banner>
         ) : null}
         {c.error ? (
@@ -385,7 +397,7 @@ export function FlowDetailSheet({ cwd, card, version, onOpenIssue, onClose, link
           <NextTaskResult output={form.output} />
         </Dialog>
       ) : null}
-    </Sheet>
+    </div>
   );
 }
 
@@ -483,7 +495,7 @@ function Overview({ d }: { d: FlowDetail }) {
       {unfrozen ? (
         <Banner tone="info">
           <Icon name="snowflake" size={14} />
-          <span>Criteria are not frozen yet: use Freeze criteria at the top.</span>
+          <span>Criteria are not frozen yet: use Freeze criteria in Actions.</span>
         </Banner>
       ) : null}
       <DocSection title="Description" text={d.docs.description} />

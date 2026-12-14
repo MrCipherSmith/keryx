@@ -87,7 +87,10 @@ try {
   await press(".meta-row .link-btn");
   assert.equal(clipboard, card.prUrl!);
   assert.ok(host.textContent?.includes("PR link copied"));
-  await press('button[title="Commands that run in a terminal"]');
+  await press('.sheet-actions button[aria-haspopup="menu"]');
+  const commands = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(item => item.textContent?.trim() === "Terminal commands");
+  assert.ok(commands, "Terminal commands action");
+  await React.act(async () => { commands.click(); });
   allowCopy = false;
   await press(".command-list button");
   assert.ok(host.textContent?.includes("Could not copy command"));

@@ -320,7 +320,9 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const [verifiedReviewList, setVerifiedReviewList] = useState<ReviewsSnapshot | null>(null);
   const [projectSettings, setProjectSettings] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
-  const [linkedFlow, setLinkedFlow] = useState<string | null>(null);
+  const [linkedFlow, setLinkedFlow] = useState<{ dir: string; token: number } | null>(null);
+  const linkedFlowNonce = useRef(0);
+  const flowNavigationHandled = useCallback((token: number) => setLinkedFlow(current => current?.token === token ? null : current), []);
   const [flowFilters, setFlowFilters] = useState<FlowFilters>({ query: "", owner: "" });
   const [palette, setPalette] = useState<string | null>(null);
   const [enrich, setEnrich] = useState(false);
@@ -556,7 +558,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   }, [createPrFlow, openPrSession]);
   /** Shows a Flow on the Flows board (from a board, a Review, the item modal or the session's title link). */
   const openFlow = useCallback((dir: string) => {
-    setLinkedFlow(dir);
+    setLinkedFlow({ dir, token: ++linkedFlowNonce.current });
     showView("flows");
   }, [showView]);
 
@@ -703,7 +705,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       await s.openIssueSession(id, turn, pendingQuestions, signal);
       if (!signal?.aborted) { github.closeItem(); showView("session"); }
     },
-    showFlow: dir => { github.closeItem(); setLinkedFlow(dir); showView("flows"); },
+    showFlow: dir => { github.closeItem(); openFlow(dir); },
     notifyError: message => s.notify("error", message),
   });
   useLayoutEffect(() => {
@@ -998,7 +1000,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       </div>
       {workView === "flows" ? (
         <div className="view" hidden={view !== "flows"}>
-          <FlowsBoard onOpenIssue={dir => github.open({ kind: "issue-origin", origin: { flowDir: dir } })} initialOpenDir={linkedFlow} cwd={cwd} flows={flows}
+          <FlowsBoard onOpenIssue={dir => github.open({ kind: "issue-origin", origin: { flowDir: dir } })} navigation={linkedFlow} onNavigationHandled={flowNavigationHandled} cwd={cwd} flows={flows}
             filters={flowFilters} onFiltersChange={setFlowFilters} linkedSessions={linkedSessions}
             onOpenSession={(card) => void openSessionWith(card.prUrl ?? `.metaproject/flows/${card.dir}`, card)} onWorkOn={(c, target) => void workOn(c, target)} />
         </div>
