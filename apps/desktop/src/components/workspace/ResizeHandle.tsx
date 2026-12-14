@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from "react";
 
 interface Props {
   width: number;
@@ -11,6 +11,13 @@ interface Props {
 
 export function ResizeHandle({ width, preferredWidth, min, max, onChange, onCommit }: Props) {
   const drag = useRef<{ id: number; x: number; start: number; original: number; value: number } | null>(null);
+  // A layout change can remove the handle before the browser reports lost capture.
+  useLayoutEffect(() => () => {
+    const current = drag.current;
+    if (!current) return;
+    drag.current = null;
+    onChange(current.original);
+  }, [onChange]);
   const clamp = (value: number) => Math.min(max, Math.max(min, value));
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
     let next: number;

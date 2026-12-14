@@ -62,6 +62,47 @@ test("resizes with keys, persists manual preference but not automatic compressio
   expect(separator.getAttribute("aria-valuenow")).toBe("576");
 });
 
+for (const reason of ["narrow", "close", "maximize"] as const) {
+  test(`rolls back an unfinished drag when the handle disappears on ${reason}`, async () => {
+    await act(() => root.render(view("a")));
+    const separator = host.querySelector('[role="separator"]') as HTMLElement;
+    await act(() => { separator.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })); });
+    separator.setPointerCapture = () => {};
+    const pointer = (type: string, clientX: number) => {
+      const event = new MouseEvent(type, { bubbles: true, button: 0, clientX });
+      Object.defineProperty(event, "pointerId", { value: 1 });
+      separator.dispatchEvent(event);
+    };
+    await act(() => { pointer("pointerdown", 500); pointer("pointermove", 420); });
+    expect(separator.getAttribute("aria-valuenow")).toBe("656");
+    if (reason === "narrow") await act(() => resize(700));
+    if (reason === "close") await act(() => root.render(view(null)));
+    if (reason === "maximize") await act(() => (host.querySelector('[aria-label="Maximize details"]') as HTMLElement).click());
+    expect(host.querySelector('[role="separator"]')).toBeNull();
+    if (reason === "narrow") await act(() => resize(1200));
+    if (reason === "close") await act(() => root.render(view("a")));
+    if (reason === "maximize") await act(() => (host.querySelector('[aria-label="Restore details"]') as HTMLElement).click());
+    expect(host.querySelector('[role="separator"]')?.getAttribute("aria-valuenow")).toBe("576");
+    expect(localStorage.getItem("desktop.workspace.v1.flows.width")).toBe("576");
+  });
+}
+
+test("discard pending drag when narrowing removes the separator", async () => {
+  await act(() => root.render(view("a")));
+  const separator = host.querySelector<HTMLElement>('[role="separator"]');
+  if (!separator) throw new Error("Missing resize separator");
+  separator.setPointerCapture = () => {};
+  await act(() => {
+    separator.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, clientX: 600, bubbles: true }));
+    separator.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 550, bubbles: true }));
+  });
+  expect(separator.getAttribute("aria-valuenow")).toBe("610");
+  await act(() => resize(759));
+  await act(() => resize(1200));
+  expect(host.querySelector('[role="separator"]')?.getAttribute("aria-valuenow")).toBe("560");
+  expect(localStorage.getItem("desktop.workspace.v1.flows.width")).toBeNull();
+});
+
 test("narrow and maximize hide main, restore split and Escape respects composing", async () => {
   let closed = 0;
   await act(() => root.render(view("a", () => { closed++; })));
