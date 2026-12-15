@@ -52,7 +52,8 @@ export function ResizeHandle({ width, preferredWidth, min, max, onChange, onComm
     const current = drag.current;
     if (!current || current.id !== event.pointerId) return;
     drag.current = null;
-    onCommit(current.value);
+    if (current.value === current.start) onChange(current.original);
+    else onCommit(current.value);
   }
   return <div className="workspace-resize" role="separator" tabIndex={0} aria-label="Resize details"
     aria-orientation="vertical" aria-valuemin={min} aria-valuemax={max} aria-valuenow={width}

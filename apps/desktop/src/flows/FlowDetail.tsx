@@ -97,31 +97,31 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
       try {
         const r = await flowsAction(cwd, card.dir, action);
         onChanged();
-        if (!alive.current) return false;
         if (r.ok) {
-          if (action.type === "next") {
+          if (action.type === "next" && alive.current) {
             setForm({ kind: "next", output: r.stdout.trim() || "(no output)" });
           } else {
             const first = r.stdout.trim().split("\n")[0];
-            toast({ level: "ok", title: label, body: first || undefined });
+            toast({ level: "ok", title: `${label} · Flow #${card.id}`, body: first || undefined,
+              ...(action.type === "next" && { detail: r.stdout.trim() || "(no output)" }) });
           }
         } else {
           toast({
             level: "error",
-            title: `${label} failed${r.exitCode !== null ? ` (exit ${r.exitCode})` : ""}`,
+            title: `${label} failed · Flow #${card.id}${r.exitCode !== null ? ` (exit ${r.exitCode})` : ""}`,
             detail: [r.stderr.trim(), r.stdout.trim()].filter(Boolean).join("\n\n") || "No output.",
           });
         }
-        void load();
-        return r.ok;
+        if (alive.current) void load();
+        return r.ok && alive.current;
       } catch (e) {
-        if (alive.current) toast({ level: "error", title: `${label} failed`, detail: errMessage(e) });
+        toast({ level: "error", title: `${label} failed · Flow #${card.id}`, detail: errMessage(e) });
         return false;
       } finally {
         if (alive.current) setBusy(null);
       }
     },
-    [cwd, card.dir, toast, onChanged, load],
+    [cwd, card.dir, card.id, toast, onChanged, load],
   );
 
   const c = detail?.card ?? card;

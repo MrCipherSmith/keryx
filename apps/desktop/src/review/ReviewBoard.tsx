@@ -471,19 +471,21 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
   const panelFlow = (item: ReviewCard) => index.flows(item, index.sessions(prSubject(item, workRepo, repositoryId)))[0];
 
   const resultsScope = useRef<HTMLElement>(null);
-  const viewAnchor = useRef<string>();
+  const [viewAnchor, setViewAnchor] = useState<number>();
   useEffect(() => {
-    const anchor = viewAnchor.current;
-    viewAnchor.current = undefined;
+    const anchor = viewAnchor;
     if (anchor) resultsScope.current?.querySelector<HTMLElement>(`[data-pr-number="${anchor}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [view]);
+  }, [view, viewAnchor]);
   function changeView(mode: typeof view) {
     if (mode === view) return;
-    viewAnchor.current = Array.from(resultsScope.current?.querySelectorAll<HTMLElement>("[data-pr-number]") ?? []).find(row => {
+    const anchor = Array.from(resultsScope.current?.querySelectorAll<HTMLElement>("[data-pr-number]") ?? []).find(row => {
       const bounds = row.closest(".lane-body, .flow-list-wrap")?.getBoundingClientRect();
       const rect = row.getBoundingClientRect();
-      return bounds && rect.bottom > bounds.top && rect.top < bounds.bottom && rect.right > bounds.left && rect.left < bounds.right;
+      const board = row.closest(".review-lanes")?.getBoundingClientRect();
+      const intersects = (viewport: DOMRect) => rect.bottom > viewport.top && rect.top < viewport.bottom && rect.right > viewport.left && rect.left < viewport.right;
+      return bounds && intersects(bounds) && (!board || intersects(board));
     })?.dataset.prNumber;
+    setViewAnchor(anchor ? Number(anchor) : undefined);
     setView(mode);
   }
 
@@ -526,7 +528,7 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
         <span>Signed in as {snapshot.viewer}</span>
         <div className="review-quick-filters" role="group" aria-label="Quick filters — counts in loaded sample">
           {(Object.keys(QUICK_FILTERS) as QuickFilter[]).map(quick => <Button key={quick} type="button" size="sm"
-            aria-label={QUICK_FILTERS[quick]} title="Matches in the loaded sample" aria-pressed={!!filters[quick]} disabled={!filterKeyShown} onClick={() => toggleQuick(quick)}>{QUICK_FILTERS[quick]} <span>({quickCounts[quick]})</span></Button>)}
+            aria-label={QUICK_FILTERS[quick]} aria-description={`${quickCounts[quick]} ${quickCounts[quick] === 1 ? "match" : "matches"} in the loaded sample`} title="Matches in the loaded sample" aria-pressed={!!filters[quick]} disabled={!filterKeyShown} onClick={() => toggleQuick(quick)}>{QUICK_FILTERS[quick]} <span>({quickCounts[quick]})</span></Button>)}
         </div>
         {view === "board" && <label className="review-grouping">Group by
           <select className="select-compact" value={grouping} onChange={(e) => chooseGrouping(e.target.value === "role" ? "role" : "status")}>
@@ -571,7 +573,7 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
       </IconButton>
     </Banner>}
     {!snapshot && loading && <div className="review-loading" role="status"><Spinner /> Loading pull requests…</div>}
-    {tabActive && snapshot && (visible.length ? <ReviewResults view={view} cards={visible} grouping={grouping} filters={filters} viewer={snapshot.viewer} selectedNumber={selected?.number} onOpen={openDetails} onReview={openReview} work={work}
+    {tabActive && snapshot && (visible.length ? <ReviewResults view={view} anchorNumber={viewAnchor} cards={visible} grouping={grouping} filters={filters} viewer={snapshot.viewer} selectedNumber={selected?.number} onOpen={openDetails} onReview={openReview} work={work}
         {...(watcherTarget && { onSubscribe: subscribe, subscriptions, onFollow: follow, followed, followPending })} /> :
       <EmptyState icon={q || active.length ? "search" : "pr"}
         title={q || active.length ? "No matching pull requests" : snapshot.warnings.length ? "No pull requests in the available data" : "No open pull requests"}

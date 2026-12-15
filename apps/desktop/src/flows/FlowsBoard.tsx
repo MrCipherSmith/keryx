@@ -49,6 +49,7 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
   const [notice, setNotice] = useState<string | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const mounted = useRef(false);
+  const navigationRefresh = useRef<{ token: number; version: number } | null>(null);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const q = useDeferredValue(query);
 
@@ -103,14 +104,23 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
   useEffect(() => {
     if (!navigation || flows.loading || flows.error || flows.refreshedAt === null) return;
     if (flows.cards.some(card => card.dir === navigation.dir)) {
+      navigationRefresh.current = null;
       setOpenDir(navigation.dir);
       setNotice(null);
     } else {
+      const pending = navigationRefresh.current;
+      if (!pending || pending.token !== navigation.token) {
+        navigationRefresh.current = { token: navigation.token, version: flows.version };
+        void flows.refresh();
+        return;
+      }
+      if (pending.version === flows.version) return;
+      navigationRefresh.current = null;
       setOpenDir(null);
       setNotice(`Flow ${navigation.dir} was not found.`);
     }
     onNavigationHandled?.(navigation.token);
-  }, [navigation, onNavigationHandled, flows.cards, flows.loading, flows.error, flows.refreshedAt]);
+  }, [navigation, onNavigationHandled, flows.cards, flows.loading, flows.error, flows.refreshedAt, flows.version, flows.refresh]);
 
   useEffect(() => {
     if (!openDir || navigation || flows.loading || flows.error || flows.refreshedAt === null) return;

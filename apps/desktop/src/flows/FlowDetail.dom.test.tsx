@@ -97,6 +97,29 @@ test("late detail response cannot replace the selected Flow", async () => {
   } finally { deferredRead = null; detailCard = card; }
 });
 
+test("a late command failure reports its originating flow without changing the new panel", async () => {
+  const { FlowsBoard } = await import("./FlowsBoard");
+  const { ToastProvider } = await import("../components/Toasts");
+  const second = { ...card, id: "2", dir: "002-test", title: "Flow B" };
+  let resolveAction: (value: unknown) => void = () => {};
+  deferredAction = new Promise(resolve => { resolveAction = resolve; });
+  detailCard = card;
+  const flows = { cards: [card, second], loading: false, error: null, empty: false, refreshedAt: 1, version: 1, refresh: async () => {} };
+  const view = (dir: string, token: number) => <ToastProvider><FlowsBoard filters={{ query: "", owner: "" }} onFiltersChange={() => {}} key="late-action" cwd="/project" flows={flows} navigation={{ dir, token }} linkedSessions={() => []} onOpenSession={() => {}} onWorkOn={() => {}} /></ToastProvider>;
+  try {
+    await React.act(async () => root.render(view(card.dir, 1)));
+    await React.act(async () => button("Actions")?.click());
+    await React.act(async () => button("Start")?.click());
+    detailCard = second;
+    await React.act(async () => root.render(view(second.dir, 2)));
+    await React.act(async () => resolveAction({ ok: false, exitCode: 3, stdout: "", stderr: "command refused" }));
+    expect(host.querySelector('.toast-error')?.textContent).toContain("#1");
+    expect(host.querySelector('.toast-error')?.textContent).toContain("command refused");
+    expect(host.querySelector('.workspace-detail')?.textContent).toContain("Flow B");
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+  } finally { deferredAction = null; detailCard = card; }
+});
+
 test("nested Escape does not close inline Flow details", async () => {
   const { FlowsBoard } = await import("./FlowsBoard");
   const flows = { cards: [card], loading: false, error: null, empty: false, refreshedAt: 1, version: 1, refresh: async () => {} };

@@ -20,6 +20,7 @@ export function WorkspaceLayout({ module, selectionKey, main, detail, onClose, d
   const initiator = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(false);
   const lastDetailFocus = useRef<HTMLElement | null>(null);
+  const lastWorkspaceFocus = useRef<HTMLElement | null>(null);
   const overlayAbove = useOverlayOpen();
   const [available, setAvailable] = useState(0);
   const [maximized, setMaximized] = useState(false);
@@ -63,6 +64,12 @@ export function WorkspaceLayout({ module, selectionKey, main, detail, onClose, d
       (detailRef.current?.querySelector<HTMLElement>("[data-workspace-heading]") ?? detailRef.current)?.focus();
     }
   }, [hideMain]);
+  useLayoutEffect(() => {
+    const target = lastWorkspaceFocus.current;
+    if (open && target && !target.isConnected && document.activeElement === document.body) {
+      (detailRef.current?.querySelector<HTMLElement>("[data-workspace-heading]") ?? detailRef.current)?.focus();
+    }
+  }, [open, narrow, hideMain, max]);
   function keyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || overlayAbove()) return;
     const target = event.target;
@@ -73,7 +80,9 @@ export function WorkspaceLayout({ module, selectionKey, main, detail, onClose, d
     event.preventDefault();
     onClose();
   }
-  return <div ref={container} className="workspace-layout" onKeyDown={keyDown}>
+  return <div ref={container} className="workspace-layout" onKeyDown={keyDown}
+    onFocusCapture={event => { if (event.target instanceof HTMLElement) lastWorkspaceFocus.current = event.target; }}
+    onBlurCapture={event => { if (!event.relatedTarget || !event.currentTarget.contains(event.relatedTarget)) lastWorkspaceFocus.current = null; }}>
     <div ref={mainRef} className="workspace-main" hidden={hideMain}>{main}</div>
     {open && <>
       {!hideMain && max > MIN_DETAIL_WIDTH && <ResizeHandle width={visibleWidth} preferredWidth={width} min={MIN_DETAIL_WIDTH} max={max} onChange={setWidth} onCommit={commitWidth} />}

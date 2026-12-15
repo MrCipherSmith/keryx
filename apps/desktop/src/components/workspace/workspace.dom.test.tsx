@@ -73,6 +73,74 @@ test("resizes with keys, persists manual preference but not automatic compressio
   expect(separator.getAttribute("aria-valuenow")).toBe("576");
 });
 
+for (const moves of [[], [500], [550, 500], [450]] as number[][]) {
+  test(`a drag with no visible width change preserves the preferred width (${moves.join(",")})`, async () => {
+    localStorage.setItem("desktop.workspace.v1.flows.width", "700");
+    await act(() => root.render(view("a")));
+    await act(() => resize(800));
+    const separator = host.querySelector<HTMLElement>('[role="separator"]');
+    if (!separator) throw new Error("Missing resize separator");
+    separator.setPointerCapture = () => {};
+    await act(() => {
+      separator.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, clientX: 500, bubbles: true }));
+      for (const clientX of moves) separator.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX, bubbles: true }));
+      separator.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 500, bubbles: true }));
+    });
+    expect(localStorage.getItem("desktop.workspace.v1.flows.width")).toBe("700");
+    await act(() => resize(1200));
+    expect(separator.getAttribute("aria-valuenow")).toBe("700");
+  });
+}
+
+test("a drag that changes the visible width persists its new preference", async () => {
+  localStorage.setItem("desktop.workspace.v1.flows.width", "700");
+  await act(() => root.render(view("a")));
+  await act(() => resize(800));
+  const separator = host.querySelector<HTMLElement>('[role="separator"]');
+  if (!separator) throw new Error("Missing resize separator");
+  separator.setPointerCapture = () => {};
+  await act(() => {
+    separator.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, clientX: 500, bubbles: true }));
+    separator.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 520, bubbles: true }));
+    separator.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 520, bubbles: true }));
+  });
+  expect(localStorage.getItem("desktop.workspace.v1.flows.width")).toBe("380");
+});
+
+test("responsive changes do not restore focus after an explicit blur", async () => {
+  await act(() => root.render(view("a")));
+  const separator = host.querySelector<HTMLElement>('[role="separator"]');
+  if (!separator) throw new Error("Missing resize separator");
+  separator.focus();
+  separator.blur();
+  await act(() => resize(700));
+  expect(document.activeElement).toBe(document.body);
+});
+
+for (const target of ["separator", "maximize", "back"] as const) {
+  test(`focus returns to detail heading when responsive change removes ${target}`, async () => {
+    await act(() => root.render(view("a")));
+    if (target === "back") await act(() => resize(700));
+    const selector = target === "separator" ? '[role="separator"]' : target === "maximize" ? '[aria-label="Maximize details"]' : ".workspace-controls button";
+    const control = host.querySelector<HTMLElement>(selector);
+    if (!control) throw new Error(`Missing ${target}`);
+    control.focus();
+    await act(() => resize(target === "back" ? 1200 : 700));
+    expect(document.activeElement?.textContent).toBe("Details");
+  });
+}
+
+test("responsive changes do not steal focus outside the workspace", async () => {
+  await act(() => root.render(view("a")));
+  const outside = document.createElement("button");
+  document.body.append(outside);
+  host.querySelector<HTMLElement>('[role="separator"]')?.focus();
+  outside.focus();
+  await act(() => resize(700));
+  expect(document.activeElement).toBe(outside);
+  outside.remove();
+});
+
 for (const reason of ["narrow", "close", "maximize"] as const) {
   test(`rolls back an unfinished drag when the handle disappears on ${reason}`, async () => {
     await act(() => root.render(view("a")));

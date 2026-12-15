@@ -1896,3 +1896,61 @@ test("a PR whose current range's Keryx review is published shows a Reviewed tag 
   expect(tag(203)?.textContent).toBe("Reviewed");
   expect(tag(204) ?? null).toBeNull();
 });
+
+
+test("quick filter names stay stable while descriptions expose the current sample count", async () => {
+  await render(async () => snapshot([{ ...pr, reviewers: ["ann"] }, { ...pr, number: 102, reviewers: [] }]));
+  const requested = button("Requested from me");
+  expect(requested.getAttribute("aria-label")).toBe("Requested from me");
+  expect(requested.getAttribute("aria-description")).toBe("1 match in the loaded sample");
+  await click(requested);
+  expect(requested.getAttribute("aria-description")).toBe("1 match in the loaded sample");
+  expect(button("Mine").getAttribute("aria-description")).toBe("0 matches in the loaded sample");
+});
+
+// Happy DOM has no layout: model independently scrolling lanes and record the browser scroll request.
+async function withAnchorGeometry(visible: number, offscreen: number | null, run: (scrolled: number[]) => Promise<void>) {
+  const rect = HTMLElement.prototype.getBoundingClientRect;
+  const scroll = HTMLElement.prototype.scrollIntoView;
+  const box = (left: number, right: number, top = 0, bottom = 100) => ({ left, right, top, bottom, width: right - left, height: bottom - top, x: left, y: top, toJSON() {} }) as DOMRect;
+  const scrolled: number[] = [];
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    const number = Number(this.dataset.prNumber);
+    if (number) return number === visible ? box(10, 50, 10, 30) : number === offscreen ? box(210, 250, 10, 30) : box(10, 50, 200, 220);
+    if (this.classList.contains("lane-body")) return this.querySelector(`[data-pr-number="${offscreen}"]`) ? box(200, 300) : box(0, 100);
+    if (this.classList.contains("review-lanes") || this.classList.contains("flow-list-wrap")) return box(0, 100);
+    return rect.call(this);
+  };
+  HTMLElement.prototype.scrollIntoView = function () { scrolled.push(Number(this.dataset.prNumber)); };
+  try { await run(scrolled); } finally { HTMLElement.prototype.getBoundingClientRect = rect; HTMLElement.prototype.scrollIntoView = scroll; }
+}
+
+test("switching from horizontally scrolled board ignores cards in offscreen lanes", async () => {
+  const cards: ReviewCard[] = [{ ...pr, number: 1, draft: true }, { ...pr, number: 2 }];
+  await render(async () => snapshot(cards));
+  await withAnchorGeometry(2, 1, async scrolled => {
+    await click(button("List"));
+    expect(scrolled).toEqual([2]);
+  });
+});
+
+test("switching list to board reveals and anchors a PR beyond its lane page", async () => {
+  const cards = Array.from({ length: 45 }, (_, i) => ({ ...pr, number: i + 1 }));
+  await render(async () => snapshot(cards), "/project", ++renderKey, undefined, undefined, undefined, undefined, undefined, {}, true);
+  await withAnchorGeometry(35, null, async scrolled => {
+    await click(button("Board"));
+    expect(scrolled).toEqual([35]);
+    expect(document.querySelector('[data-pr-number="35"]')).not.toBeNull();
+    expect(document.querySelectorAll(".review-card").length).toBeLessThanOrEqual(45);
+  });
+});
+
+test("switching board to list reveals and anchors a PR beyond the list page", async () => {
+  const cards: ReviewCard[] = Array.from({ length: 160 }, (_, i) => ({ ...pr, number: i + 1, decision: i === 159 ? "APPROVED" : "REVIEW_REQUIRED" }));
+  await render(async () => snapshot(cards));
+  await withAnchorGeometry(160, null, async scrolled => {
+    await click(button("List"));
+    expect(scrolled).toEqual([160]);
+    expect(document.querySelector('[data-pr-number="160"]')).not.toBeNull();
+  });
+});

@@ -119,8 +119,9 @@ function ReviewTile({ card, viewer, onOpen, onReview, work, selectedNumber, ...a
   </article>;
 }
 
-function ReviewLane({ lane, cards, viewer, ...actions }: ReviewActions & { lane: Lane; cards: ReviewCard[]; viewer: string }) {
-  const [limit, setLimit] = useState(30);
+function ReviewLane({ lane, cards, viewer, anchorNumber, ...actions }: ReviewActions & { lane: Lane; cards: ReviewCard[]; viewer: string; anchorNumber?: number | undefined }) {
+  const [pageLimit, setLimit] = useState(30);
+  const limit = Math.max(pageLimit, cards.findIndex(card => card.number === anchorNumber) + 1);
   return <section className="lane" aria-label={LANES[lane]}>
     <header className="lane-head"><span className={'lane-dot review-lane-' + lane} /><h2>{LANES[lane]}</h2><span className="lane-count">{cards.length}</span></header>
     <div className="lane-body">
@@ -132,6 +133,7 @@ function ReviewLane({ lane, cards, viewer, ...actions }: ReviewActions & { lane:
 }
 
 interface ResultsProps extends ReviewActions {
+  anchorNumber?: number | undefined;
   cards: ReviewCard[];
   view: "board" | "list";
   grouping: Grouping;
@@ -139,9 +141,10 @@ interface ResultsProps extends ReviewActions {
   viewer: string;
 }
 
-export const ReviewResults = memo(function ReviewResults({ cards, view, grouping, filters, viewer, onOpen, onReview, work, selectedNumber, ...actions }: ResultsProps) {
-  const [limit, setLimit] = useState(150);
+export const ReviewResults = memo(function ReviewResults({ cards, view, grouping, filters, viewer, onOpen, onReview, work, selectedNumber, anchorNumber, ...actions }: ResultsProps) {
+  const [pageLimit, setLimit] = useState(150);
   const ordered = useMemo(() => newestFirst(cards), [cards]);
+  const limit = Math.max(pageLimit, ordered.findIndex(card => card.number === anchorNumber) + 1);
   if (view === "board") {
     const lanes = new Map<Lane, ReviewCard[]>();
     for (const card of ordered) {
@@ -154,7 +157,7 @@ export const ReviewResults = memo(function ReviewResults({ cards, view, grouping
     const possible = new Set(drawnLanes(grouping, filters, viewer));
     const drawn = (Object.keys(LANES) as Lane[]).filter((lane) => possible.has(lane) || lanes.has(lane));
     return <div className="board review-lanes">{drawn.map((lane) =>
-      <ReviewLane key={lane} lane={lane} cards={lanes.get(lane) ?? []} viewer={viewer} onOpen={onOpen} onReview={onReview} work={work} selectedNumber={selectedNumber} {...actions} />)}</div>;
+      <ReviewLane key={lane} lane={lane} anchorNumber={anchorNumber} cards={lanes.get(lane) ?? []} viewer={viewer} onOpen={onOpen} onReview={onReview} work={work} selectedNumber={selectedNumber} {...actions} />)}</div>;
   }
   return <div className="flow-list-wrap">
     <table className="flow-list review-table"><thead><tr>
