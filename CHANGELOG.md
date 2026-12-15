@@ -5,6 +5,38 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.9] - 2026-12-15
+
+**Keryx Desktop 0.3.7** bundles Keryx CLI 0.5.9.
+
+### Added
+
+- Operator assistant: `keryx assistant`, `/assistant` in the Shell, and a read-only Desktop view, with suggest-only answers and Telegram escalation. (#1529)
+- Managed review posts a PR progress comment when a review starts, then updates stage ticks and terminal statuses on that comment. (#1534, #1535)
+
+### Fixed
+
+- Nested interactive `keryx shell` inherits the parent session's permission mode. (#1533)
+- Managed-review completion gate no longer burns tokens re-asking the same unchanged refusal. (#1532)
+
+## [Desktop 0.3.7] - 2026-12-15
+
+**Keryx Desktop 0.3.7** bundles Keryx CLI 0.5.9.
+
+### Added
+
+- Agent questions dock to the session; a Side surface holds additional questions. (#1526)
+- Flows and Pull requests share one details layout. (#1528)
+- Read-only Operator assistant view. (#1529)
+
+### Changed
+
+- Browser and terminal tabs are scoped to the session that opened them; trashing a session closes its tabs. (#1527)
+
+### Fixed
+
+- Telegram session Close dismisses the overlay reliably (including SSR-safe layout). (#1524)
+
 ## [0.5.8] - 2026-12-14
 
 Keryx Desktop is unchanged at 0.3.6 (already published). `v0.5.7` was tagged but never published to npm (release suite exit 130); this is the first npm cut of the 0.5.7 changelog plus the suite fix.
