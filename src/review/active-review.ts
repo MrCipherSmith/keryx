@@ -143,3 +143,56 @@ export async function resolveActiveReview(projectRoot: string, sessionId?: strin
 export async function resolveProjectActiveReview(projectRoot: string): Promise<ActiveReview | undefined> {
   return resolveActiveReview(projectRoot);
 }
+
+function sessionReleasedPath(projectRoot: string, sessionId: string): string {
+  return path.join(projectRoot, ACTIVE_REVIEW_DIR, SESSIONS_DIR, `${sessionId}.released.json`);
+}
+
+/**
+ * Clears this session's active-review binding and records that `reviewId` is released for the gate.
+ * The package stays on disk (draft); the shell stops holding the session on it.
+ */
+export async function releaseSessionReview(
+  projectRoot: string,
+  review: { id: string; dir?: string | undefined },
+  sessionId?: string,
+): Promise<boolean> {
+  try {
+    const envSession = sessionId !== undefined && SESSION_ID.test(sessionId) ? sessionId : undefined;
+    if (envSession !== undefined) {
+      const current = await readPointerFile(sessionPointerPath(projectRoot, envSession));
+      if (current === undefined || current.id === review.id) {
+        await rm(sessionPointerPath(projectRoot, envSession), { force: true });
+      }
+      const file = sessionReleasedPath(projectRoot, envSession);
+      await mkdir(path.dirname(file), { recursive: true });
+      let ids: string[] = [];
+      try {
+        const parsed = JSON.parse(await readFile(file, "utf8")) as { ids?: unknown };
+        if (Array.isArray(parsed.ids)) ids = parsed.ids.filter((id): id is string => typeof id === "string");
+      } catch {
+        ids = [];
+      }
+      if (!ids.includes(review.id)) ids.push(review.id);
+      const dirName = review.dir !== undefined ? path.basename(path.resolve(review.dir)) : undefined;
+      if (dirName !== undefined && dirName !== review.id && !ids.includes(dirName)) ids.push(dirName);
+      await writeFile(file, `${JSON.stringify({ ids, releasedAt: new Date().toISOString() })}\n`, { mode: 0o600 });
+    }
+    await clearActiveReview(projectRoot, review.id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Review ids this session released; empty when the session has no release stamp. */
+export async function sessionReleasedReviewIds(projectRoot: string, sessionId: string): Promise<ReadonlySet<string>> {
+  if (!SESSION_ID.test(sessionId)) return new Set();
+  try {
+    const parsed = JSON.parse(await readFile(sessionReleasedPath(projectRoot, sessionId), "utf8")) as { ids?: unknown };
+    if (!Array.isArray(parsed.ids)) return new Set();
+    return new Set(parsed.ids.filter((id): id is string => typeof id === "string" && id !== ""));
+  } catch {
+    return new Set();
+  }
+}

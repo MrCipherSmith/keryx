@@ -45,6 +45,7 @@ import {
   type FindingDispositionRecord,
   type ManagedReviewIngestInput,
 } from "../review/managed";
+import { releaseSessionReview } from "../review/active-review";
 import { parityLines, readReviewParity, renderParityReport } from "../review/parity";
 import type { PrLookup } from "../review/complete-head-gate";
 import { defaultGitRunner } from "../review/git-base";
@@ -1107,6 +1108,10 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     }
     if (command === "complete") {
       await runComplete(args.slice(1), seams);
+      return;
+    }
+    if (command === "release") {
+      await runRelease(args.slice(1));
       return;
     }
     if ((OPERATOR_COMMANDS as readonly string[]).includes(command)) {
@@ -5578,6 +5583,7 @@ const REVIEW_SUBCOMMAND_HELP: ReadonlyMap<string, () => void> = new Map([
   ["mutate", printMutateHelp],
   ["blast-radius", printBlastRadiusHelp],
   ["complete", printCompleteHelp],
+  ["release", printReleaseHelp],
   ["status", printStatusHelp],
   ["estimate", printEstimateHelp],
   ["plan", printPlanHelp],
@@ -5702,6 +5708,41 @@ It also writes one line, "Plan estimate vs actual:", into report.md and prints i
 plan-confirmation.json), the time from the first to the last file in raw/, and the pauses longer than 10 minutes between
 neighbouring raw replies. The line is replaced, never repeated, by a later close; it does not measure the time after the
 last raw reply, and it says "actual not shown" when the raw files' times cannot be the round's (copied or restored).`);
+}
+
+function printReleaseHelp(): void {
+  console.log(`keryx review release <review-id-or-path>
+
+Unbinds this session from an unfinished managed review so the shell completion gate stops holding the turn.
+Does not close or delete the package (it stays draft). Use when \`review complete\` still refuses and you need to
+stop the gate without finishing the round. With KERYX_REVIEW_SESSION_ID set (Desktop / ACP shell), the release is
+recorded for that session; otherwise only the project active-review pointer is cleared.`);
+}
+
+async function runRelease(args: string[]): Promise<void> {
+  rejectReviewFlags(args, [], "release <review-id-or-path>");
+  const ref = args[0];
+  if (!ref) throw new Error("Usage: keryx review release <review-id-or-path>");
+  const packageDir = await resolveReviewPackagePath(process.cwd(), ref);
+  const manifest = JSON.parse(await readFile(path.join(packageDir, "manifest.json"), "utf8")) as { reviewId?: unknown; status?: unknown };
+  if (typeof manifest.reviewId !== "string" || manifest.reviewId.trim() === "") {
+    throw new Error(`package at ${packageDir} has no reviewId in manifest.json`);
+  }
+  if (manifest.status === "closed") {
+    console.log(`# managed review released: ${manifest.reviewId}`);
+    console.log("status: already closed");
+    return;
+  }
+  const sessionId = process.env.KERYX_REVIEW_SESSION_ID;
+  const ok = await releaseSessionReview(
+    process.cwd(),
+    { id: manifest.reviewId, dir: packageDir },
+    typeof sessionId === "string" && sessionId !== "" ? sessionId : undefined,
+  );
+  if (!ok) throw new Error(`could not release review ${manifest.reviewId}`);
+  console.log(`# managed review released: ${manifest.reviewId}`);
+  console.log(`path: ${packageDir}`);
+  console.log("status: draft (unbound; package not closed)");
 }
 
 function printStatusHelp(): void {
@@ -6027,6 +6068,9 @@ ${COMMENTS_USAGE}
                         [--finding <id> --disposition <state> --evidence <text>]...
                         [--waive-coverage "<operator quote>"] [--head <sha>]
                         [--waive <item> "<operator quote>"]...
+  keryx review release <review-id-or-path>
+                        Unbinds this session from an unfinished managed review so the
+                        shell completion gate stops holding the turn (package stays draft).
   keryx review lightweight
 
 An unrecognised option is REFUSED, not ignored. A flag that is silently dropped

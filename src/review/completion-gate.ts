@@ -7,7 +7,7 @@ import { constants, readFileSync, type Dirent, type Stats } from "node:fs";
 import { lstat, opendir, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { resolveProjectActiveReview } from "./active-review";
+import { resolveProjectActiveReview, sessionReleasedReviewIds } from "./active-review";
 import { reviewCompletionBlockers, reviewsRoot } from "./managed";
 import { SCRATCH_DIR } from "./mutate";
 import { readManifestHead } from "./package-location";
@@ -190,6 +190,25 @@ async function dirSignature(dir: string, options: SignatureOptions = {}): Promis
 
 type PackageCandidate = { dir: string; mtime: number; id: string; root: string };
 
+/** True when this session released the package (history `keryx review release` or a session release stamp on disk). */
+async function isReleasedPackage(
+  reviewId: string,
+  dirName: string,
+  named: Partial<SessionReviewNames>,
+  sessionIds: readonly string[],
+  roots: readonly string[],
+): Promise<boolean> {
+  const released = new Set(named.releasedIds ?? []);
+  if (released.has(reviewId) || released.has(dirName)) return true;
+  for (const root of roots) {
+    for (const sessionId of sessionIds) {
+      const ids = await sessionReleasedReviewIds(root, sessionId);
+      if (ids.has(reviewId) || ids.has(dirName)) return true;
+    }
+  }
+  return false;
+}
+
 const METAPROJECT = ".metaproject";
 const REVIEWS = "reviews";
 /** A package path's prefix ends at whitespace, a quote, a shell operator or `=` (`--package=dir`). */
@@ -254,6 +273,8 @@ export type SessionReviewNames = {
   runSeen?: boolean | undefined;
   /** When the session started: the earliest message timestamp seen, kept when the history is later compacted. */
   startedAt?: number | undefined;
+  /** Package directory names (review ids) this session released with `keryx review release` — the gate must not hold on them. */
+  releasedIds?: readonly string[] | undefined;
 };
 
 type HistoryMessage = {
@@ -288,7 +309,7 @@ export function spentSubagentPool(history: ReadonlyArray<HistoryMessage>): strin
 /** Standalone lookups and diagnostics do not start a managed review. */
 const LOOKUP_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "", "pr-context", "board", "reviews", "accounts", "loop", "budget", "tier", "floor", "stack", "reviewers",
-  "ci-triage", "conform", "metrics", "plan-eval", "lightweight", "help", "--help", "-h",
+  "ci-triage", "conform", "metrics", "plan-eval", "lightweight", "release", "help", "--help", "-h",
 ]);
 
 /** Read-only modes of commands that can also do work in a managed review. */
@@ -310,7 +331,7 @@ function continuesReview({ subcommand, args }: ReviewInvocation): boolean {
 /** The subcommands that print the package they opened (`# managed review: <id>` and `path: <dir>`). */
 const OPENING_SUBCOMMANDS: ReadonlySet<string> = new Set(["start", "attach", "ingest", "plan"]);
 /** The subcommands whose first positional argument is a review id or package path. */
-const PACKAGE_ARG_SUBCOMMANDS: ReadonlySet<string> = new Set(["status", "readiness", "complete", "attach", "publish", "verdict", "show"]);
+const PACKAGE_ARG_SUBCOMMANDS: ReadonlySet<string> = new Set(["status", "readiness", "complete", "attach", "publish", "verdict", "show", "release"]);
 /**
  * The `keryx review` flags that take no value (the ones `review.ts` reads with `args.includes`, plus the publish and
  * import switches): the word after one can still be the positional id. Any other `--flag` (no `=`) takes the next word,
@@ -350,7 +371,7 @@ export const VALUELESS_FLAGS: ReadonlySet<string> = new Set([
   "--allow-flagged",
 ]);
 /** The lines `keryx review start|attach|ingest` prints about the package it opened. */
-const OWN_OUTPUT_LINE = /^(# managed review|path): (\S.*)$/;
+const OWN_OUTPUT_LINE = /^(# managed review(?: released)?|path): (\S.*)$/;
 /** The npm package keryx runs from through `npx`/`bunx`/`pnpx`/`bun x`, with an optional `@version`. */
 const KERYX_PACKAGE = /^(?:@mrciphersmith\/)?keryx(?:@[^\s/]+)?$/;
 /**
@@ -759,6 +780,7 @@ export class SessionReviewTracker {
   private readonly roots = new Map<string, true>();
   private readonly packageDirs = new Map<string, true>();
   private readonly reviewIds = new Map<string, ScopedReviewId>();
+  private readonly releasedIds = new Map<string, true>();
 
   constructor(readonly cwd: string) {}
 
@@ -774,6 +796,7 @@ export class SessionReviewTracker {
       reviewIds: ids.filter((entry) => entry.root === cwd).map((entry) => entry.id),
       scopedReviewIds: ids.filter((entry) => entry.root !== cwd),
       runSeen: this.runSeen,
+      releasedIds: [...this.releasedIds.keys()],
       ...(this.startedAt === undefined ? {} : { startedAt: this.startedAt }),
     };
   }
@@ -799,6 +822,13 @@ export class SessionReviewTracker {
       if (command === undefined || !command.includes("review")) continue;
       const cwd = path.resolve(this.cwd);
       for (const invocation of keryxReviewInvocations(command, cwd)) {
+        if (invocation.subcommand === "release" && inside(cwd, invocation.cwd)) {
+          for (const id of explicitReviewIds(invocation)) remember(this.releasedIds, id, MAX_SESSION_REVIEW_IDS);
+          for (const arg of invocation.args) {
+            for (const { name } of reviewPackagePaths(arg)) remember(this.releasedIds, name, MAX_SESSION_REVIEW_IDS);
+          }
+          continue;
+        }
         if (!continuesReview(invocation) || !inside(cwd, invocation.cwd)) continue;
         this.runSeen = true;
         // A `keryx review` command run in another directory (`cd sub && …`) works on that directory's project, whether or
@@ -830,11 +860,17 @@ export class SessionReviewTracker {
       }
       return;
     }
-    if (!message.content.includes("# managed review: ")) return;
+    if (!message.content.includes("# managed review")) return;
     const lines = message.content.split("\n").flatMap((line) => {
       const match = OWN_OUTPUT_LINE.exec(line.trimEnd());
       return match === null ? [] : [match];
     });
+    for (const [, kind, id] of lines) {
+      if (kind === "# managed review released" && id !== undefined) {
+        remember(this.releasedIds, path.basename(id), MAX_SESSION_REVIEW_IDS);
+      }
+    }
+    if (!message.content.includes("# managed review: ")) return;
     const paths = lines.filter((line) => line[1] === "path");
     // A printed path is authoritative, including when it points outside the project's standalone reviews.
     // Do not alias it to a same-id directory under the invocation's cwd.
@@ -1087,12 +1123,16 @@ export async function findReviewGateState(
   const bound = binding !== undefined && binding.packageDir !== null
     ? await boundReviewGateState(binding, { signal, now })
     : undefined;
-  if (bound !== undefined && bound !== null) return bound;
+  if (bound !== undefined && bound !== null) {
+    if (await isReleasedPackage(bound.reviewId, path.basename(bound.packageDir), named, sessionIds, roots)) return null;
+    return bound;
+  }
   const dirs = namedPackageDirs(cwd, named);
   // The roots are independent: read them together.
   const scanned = await Promise.all(roots.map((root) => scanRoot(root, since, dirs)));
   throwIfAborted(signal);
   const best = await pickPackage(roots, scanned.flatMap((entry) => entry.open));
+  if (best !== null && (await isReleasedPackage(best.id, path.basename(best.dir), named, sessionIds, roots))) return null;
   if (best === null) {
     if (bound === null) return null;
     if (binding !== undefined) return boundReviewGateState(binding, { signal, now });
@@ -1203,12 +1243,21 @@ function nextStep(open: OpenManagedReview, card: boolean): string {
   return `Next: write or ingest the missing artifacts (\`keryx review ingest\`), then ${closeStep(card)}.`;
 }
 
-/** Consecutive nudges that changed nothing (same refusals and artifacts, no tool call) before the shell stops nudging. */
+/**
+ * What `review complete` refuses on right now: the stall counter keys off this, not the package tree hash.
+ * Incidental writes (orchestrator logs, busywork tools) must not reset the soft-stop and burn tokens.
+ */
+export function reviewGateRefusalKey(open: OpenManagedReview): string {
+  return `${open.reviewId}\0${open.blockers.join("\0")}`;
+}
+
+/** Consecutive nudges that changed nothing (same completion refusals) before the shell stops nudging. */
 export type ReviewGateInput = {
   open: OpenManagedReview | null;
   runSeen: boolean;
   continues: number;
   stalls: number;
+  /** Previous {@link reviewGateRefusalKey}; renamed historically as `lastSignature`. */
   lastSignature: string | undefined;
   /** Whether this session has the `review_complete` card tool; false (a readline session) keeps the command wording. Default true. */
   cardAvailable?: boolean | undefined;
@@ -1217,7 +1266,10 @@ export type ReviewGateInput = {
    * refill it, only the operator's next message can, so the gate stops instead of driving more refused dispatches.
    */
   childPoolSpent?: string | undefined;
-  /** A tool call ran since the last nudge: progress even when the package did not change. */
+  /**
+   * @deprecated Ignored. Tool calls that do not change completion refusals are not progress; passing this used to
+   * reset stalls and keep the gate continuing forever (review-gate token burn).
+   */
   progress?: boolean | undefined;
 };
 
@@ -1302,12 +1354,11 @@ export function decideReviewGate(input: ReviewGateInput): ReviewGateDecision {
         `${card ? "The review_complete card" : "`keryx review complete`"} would still be refused on:\n${describeBlockers(open, card)}`,
     };
   }
-  const stalls = input.lastSignature === open.signature && input.progress !== true ? input.stalls + 1 : 0;
+  const refusalKey = reviewGateRefusalKey(open);
+  // Stall on the same completion refusals — not the package tree hash, and not "a tool call ran".
+  const stalls = input.lastSignature === refusalKey ? input.stalls + 1 : 0;
   if (input.continues >= MAX_REVIEW_GATE_CONTINUES || stalls >= MAX_REVIEW_GATE_STALLS) {
-    // A signature that ran out of budget only vouches for its first entries: say so instead of claiming no artifact is new.
-    const stalled = open.signature.includes(TRUNCATION_MARKER)
-      ? ` and no change in the first ${MAX_SIGNATURE_FILES} entries of each tree the gate reads in the last ${stalls} continues`
-      : ` and no new artifact in the last ${stalls} continues`;
+    const stalled = ` and the same completion refusals in the last ${stalls} continues`;
     const computed = nextStepCommand(open);
     return {
       action: "stop",
@@ -1315,16 +1366,17 @@ export function decideReviewGate(input: ReviewGateInput): ReviewGateDecision {
         `Review ${open.reviewId} is not complete after ${input.continues} continue(s)` +
         `${stalls >= MAX_REVIEW_GATE_STALLS ? stalled : ""}. ` +
         `${card ? "The review_complete card" : "`keryx review complete`"} would still be refused on:\n${describeBlockers(open, card)}` +
-        `${computed === undefined ? "" : `\nThe missing step is ${computed.step}; run: ${computed.command}`}`,
+        `${computed === undefined ? "" : `\nThe missing step is ${computed.step}; run: ${computed.command}`}` +
+        `\nTo stop the gate without closing the package: \`keryx review release ${open.packageDir === "" ? open.reviewId : open.packageDir}\`.`,
     };
   }
   const escalated = stalls >= MAX_REVIEW_GATE_STALLS - 1 && stalls > 0;
-  const closing = `Stop only after ${card ? "the `review_complete` card has" : "`keryx review complete` has"} closed the package, or report the one real blocker with its evidence.`;
+  const closing = `Stop only after ${card ? "the `review_complete` card has" : "`keryx review complete` has"} closed the package, or report the one real blocker with its evidence. To unbind without completing: \`keryx review release\`.`;
   if (escalated) {
     return {
       action: "continue",
       stalls,
-      signature: open.signature,
+      signature: refusalKey,
       waitMs: reviewGateBackoffMs(stalls),
       escalated,
       message:
@@ -1336,7 +1388,7 @@ export function decideReviewGate(input: ReviewGateInput): ReviewGateDecision {
   return {
     action: "continue",
     stalls,
-    signature: open.signature,
+    signature: refusalKey,
     waitMs: reviewGateBackoffMs(stalls),
     escalated,
     message:

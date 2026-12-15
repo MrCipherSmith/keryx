@@ -9,7 +9,7 @@ import path from "node:path";
 import { reviewCommand } from "../commands/review";
 import { createFlowService } from "../flow/service";
 import { READY_DISPATCH, READY_COVERAGE_MD } from "./dispatch.test-helpers";
-import { ACTIVE_REVIEW_DIR, clearActiveReview, resolveActiveReview, writeActiveReview } from "./active-review";
+import { ACTIVE_REVIEW_DIR, clearActiveReview, releaseSessionReview, resolveActiveReview, sessionReleasedReviewIds, writeActiveReview } from "./active-review";
 import { completeManagedReview, createManagedReviewPackage } from "./managed";
 import { orchestratorLogPath, recordActiveCall, startOrchestratorLog } from "./orchestrator-log";
 
@@ -163,5 +163,17 @@ describe("AC2: the active-review pointer", () => {
     const lines = readFileSync(orchestratorLogPath(path.resolve(root, created.path)), "utf8").trim().split("\n");
     expect(lines).toHaveLength(2);
     expect(JSON.parse(lines[1]!).tool).toBe("memory_search");
+  });
+
+  test("releaseSessionReview clears the session binding and stamps released ids for the gate", async () => {
+    const SESSION = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const pkg = path.join(root, ".metaproject", "reviews", "r-release");
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(path.join(pkg, "manifest.json"), JSON.stringify({ reviewId: "r-release", status: "draft" }));
+    expect(await writeActiveReview(root, { id: "r-release", dir: pkg, sessionId: SESSION })).toBe(true);
+    expect(await resolveActiveReview(root, SESSION)).toMatchObject({ id: "r-release" });
+    expect(await releaseSessionReview(root, { id: "r-release", dir: pkg }, SESSION)).toBe(true);
+    expect(await resolveActiveReview(root, SESSION)).toBeUndefined();
+    expect(await sessionReleasedReviewIds(root, SESSION)).toEqual(new Set(["r-release"]));
   });
 });

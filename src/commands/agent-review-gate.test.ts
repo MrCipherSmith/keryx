@@ -303,7 +303,7 @@ test("a message from the operator that waits is not put behind a reminder", asyn
 test("a no-progress nudge waits before it is sent (backoff), and the first one does not", async () => {
   const waits: number[] = [];
   await turns(["hello", "any news"], { reviewGateState: async () => openReview(), reviewGateWait: async (ms) => { waits.push(ms); } });
-  expect(waits).toEqual([5_000]);
+  expect(waits).toEqual([10_000]);
 });
 
 test("the gate is told this session's ids: its slate directory name and its hook session id", () => {

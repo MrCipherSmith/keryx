@@ -198,6 +198,7 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
       "readiness",
       "publish",
       "complete",
+      "release",
       "lightweight",
       // commands/review-checkouts.ts
       "checkouts",

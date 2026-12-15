@@ -3,7 +3,7 @@ import { DEFAULT_REVIEW_PARALLEL } from "../review/wave-limits";
 import { deskReviewOptions } from "../review/autonomous-profile";
 import { isTransportFailure } from "../harness/provider/provider-port";
 import { rememberArbiterSession } from "../review/arbiter-session";
-import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, reviewGateSession, sessionReviewNames, sessionStartedAt, spentSubagentPool } from "../review/completion-gate";
+import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, reviewGateRefusalKey, reviewGateSession, sessionReviewNames, sessionStartedAt, spentSubagentPool } from "../review/completion-gate";
 import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
 import { REFUSED_EARLIER, asksForReviewAuto, noteOperatorRefusal, operatorDenied, recordOperatorDenial, refusalFingerprint, reviewAutoActive, reviewAutoGrants, setReviewSystem } from "../review/review-system";
 import { classifyApprovalCause } from "./approval-cause";
@@ -3946,15 +3946,19 @@ async function runAgentTurnCore(
       continues: reviewGateContinues,
       stalls: gateSession.stalls,
       lastSignature: gateSession.lastSignature,
-      progress: toolCalls > gateSession.toolCalls,
+      // Do not pass tool-call "progress": busywork (`desk-run status`, log appends) used to reset stalls and
+      // keep Continuing forever while `review complete` refused the same blockers (token burn).
       cardAvailable: deps.tools.some((tool) => tool.definition.name === "review_complete"),
       childPoolSpent: spentSubagentPool(history),
     });
     if (gate.action === "continue") {
-      // A second reminder in the same turn needs something to have changed since the first: otherwise the turn ends
-      // and the session is free for the operator's own message, instead of being held by reminders for a model that
-      // answers each with nothing.
+      // A second reminder in the same turn needs the completion refusals to have changed since the first:
+      // otherwise the turn ends and the session is free for the operator, instead of burning tokens on a
+      // model that answers each reminder with busywork that does not move `review complete`.
       if (nudgedThisTurn && gate.stalls > 0) {
+        gateSession.stalls = Math.max(gateSession.stalls, gate.stalls);
+        gateSession.lastSignature = gate.signature;
+        gateSession.toolCalls = toolCalls;
         system("\n[review-gate] Nothing changed since the last reminder; ending the turn instead of repeating it.\n");
         return false;
       }
@@ -3992,7 +3996,8 @@ async function runAgentTurnCore(
     }
     if (gate.action === "stop") {
       gateSession.stalls = Math.max(gateSession.stalls, MAX_REVIEW_GATE_STALLS);
-      gateSession.lastSignature = open?.signature;
+      // Stall key is the completion-refusal fingerprint, not the package tree hash.
+      gateSession.lastSignature = open === null || open === undefined ? undefined : reviewGateRefusalKey(open);
       gateSession.toolCalls = toolCalls;
       system(`\n[review-gate] ${gate.report}\n`);
     }
