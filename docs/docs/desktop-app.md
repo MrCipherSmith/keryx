@@ -502,17 +502,24 @@ The same three modes as `keryx shell`:
 
 ### Approvals
 
-When the agent wants to run something that needs approval, a dialog shows
-exactly what will run and why keryx asks (content from an untrusted source,
-credentials, a destructive call, a publish lease, an agent launch, a hook, or
-an always-ask rule; a routine ask shows no reason). Inside the dialog, Enter allows once and Esc denies;
-when keryx offers it, the dialog also has allow or deny "for the rest of
-this session". Keys typed in the
-composer, and ⌘K, never answer an approval: only the dialog does.
+When the agent wants to run something that needs approval, a card appears
+above the message box, next to Plan and Queued messages. It shows exactly what
+will run and why keryx asks (content from an untrusted source, credentials, a
+destructive call, a publish lease, an agent launch, a hook, or an always-ask
+rule; a routine ask shows no reason). When keryx offers it, the card also has
+allow or deny "for the rest of this session". You can keep using the built-in
+browser, other views and other sessions while it waits.
 
-An ordinary agent question (`ask_user`) appears above the message box, next to
-Plan and Queued messages. You can use the built-in browser or switch sessions
-without answering first. Pick an option or, when offered, type your own answer.
+The card never takes focus by itself, and keys typed in the composer, and ⌘K,
+never answer it: click its buttons, or move focus into it first. With focus in
+the card, Esc denies and Enter allows once, after any part of the call hidden
+below the fold has been read or shown in full. Choosing a waiting session from
+the menu bar puts focus on its card. A decision keryx asks only you to take
+(close a review round, waive a gate) is a card with No and Yes; Esc says No.
+
+An ordinary agent question (`ask_user`) appears above the message box the same
+way, after any pending approval. You can use the built-in browser or switch
+sessions without answering first. Pick an option or, when offered, type your own answer.
 Questions marked irreversible still open in a confirmation dialog.
 
 While the main turn runs, **Side** sends a plain-text draft or an ordinary

@@ -55,7 +55,7 @@ import { SessionSubjectLinks } from "./session/SessionSubjectLinks";
 import type { FlowCard } from "./platform/commands";
 import { laneOf, workPrompt } from "./flows/model";
 import { useFlows } from "./flows/useFlows";
-import { AskUserDialog, FatalDialog, PermissionDialog } from "./session/Approvals";
+import { AskUserDialog, FatalDialog } from "./session/Approvals";
 import type { ComposerHandle } from "./session/Composer";
 import { ProvidersDialog, useProvidersDialog, type ProvidersApi } from "./session/ProvidersDialog";
 import { SessionView } from "./session/SessionView";
@@ -487,8 +487,12 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const revealSession = useCallback(() => {
     setLinkedFlow(null);
     showView("session");
+    // A session revealed while it waits for an approval focuses that approval card instead of the message box.
     requestAnimationFrame(() => {
-      if (!overlayOpen()) composer.current?.focus();
+      if (overlayOpen()) return;
+      const approval = [...document.querySelectorAll<HTMLElement>("[data-permission-card]")].find((el) => !el.closest("[hidden]"));
+      if (approval) approval.focus();
+      else composer.current?.focus();
     });
   }, [showView]);
   const openListedSession = useCallback((sessionId: string) => {
@@ -1095,7 +1099,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       {enrich ? <WikiEnrichDialog listProviders={listProviders} onRun={(args, title) => void runProject(args, title)} onClose={() => setEnrich(false)} /> : null}
       {palette !== null ? <CommandPalette items={paletteItems} initialQuery={palette} onClose={() => setPalette(null)} /> : null}
 
-      {/* Item modal under PermissionDialog / AskUserDialog so those keep focus when they open (§7.7). */}
+      {/* Item modal under AskUserDialog so it keeps focus when it opens (§7.7). */}
       <GitHubItemModal
         cwd={cwd}
         hasSession={state.sessionId !== null}
@@ -1147,15 +1151,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
           onClose={() => void closeProject()}
         />
       ) : null}
-      {!s.fatal && topPermission ? (
-        <PermissionDialog
-          key={topPermission.id}
-          pending={topPermission}
-          modeId={state.modes?.currentModeId ?? null}
-          queued={s.permissions.length - 1}
-          onAnswer={s.answerPermission}
-        />
-      ) : null}
+      {/* Permission requests are docked above the message box (SessionView); an irreversible question waits behind them. */}
       {!s.fatal && !topPermission && topAsk ? <AskUserDialog key={topAsk.id} pending={topAsk} onAnswer={s.answerAsk} onSendToTelegram={s.projectTelegramQuestion} /> : null}
     </AppShell>
     </SessionReviewDeadlineSupport.Provider>
