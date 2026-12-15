@@ -471,7 +471,7 @@ describe("AC6 — initialize reports the real version and the profiles; _keryx/i
       expect(result.agentInfo.version).toBe(packageJson.version);
       expect(result._meta.keryx).toEqual({
         profile: "shell",
-        profiles: ["editor", "shell"],
+        profiles: ["editor", "shell", "assistant"],
         extensions: [
           "_keryx/info",
           "_keryx/ask_user",
@@ -532,7 +532,7 @@ describe("AC6 — initialize reports the real version and the profiles; _keryx/i
       expect(info.result).toEqual({
         version: packageJson.version,
         profile: "editor",
-        profiles: ["editor", "shell"],
+        profiles: ["editor", "shell", "assistant"],
         extensions: ["_keryx/info"],
       });
     } finally {

@@ -1,8 +1,11 @@
-// `keryx acp --profile <editor|shell>` (Keryx Desktop Client M1, specification §3).
+// `keryx acp --profile <editor|shell|assistant>` (Keryx Desktop Client M1, specification §3).
 //
 // `editor` is the narrowed editor agent flow 285–288 built, unchanged. `shell`
 // is the profile the desktop client launches: the `keryx shell` roster, its
-// permission modes, `ask_user`, plan/usage/title updates.
+// permission modes, `ask_user`, plan/usage/title updates. `assistant` (flow 541)
+// is the desktop's operator assistant chat: shell behaviour, with every session
+// pinned to the assistant workspace (`assistant-workspace.ts`) and a roster the
+// builder extends for the assistant.
 //
 // Pure: importing this reads nothing and spawns nothing.
 
@@ -12,9 +15,9 @@ import { SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session
 import { PERMISSION_MODES, type PermissionMode } from "../commands/permission-mode";
 import { KERYX_HUB_SHARE_UPDATE, KERYX_SESSION_SYNC_UPDATE, type AcpSessionMode, type AcpSessionModeState } from "./protocol";
 
-export type AcpProfile = "editor" | "shell";
+export type AcpProfile = "editor" | "shell" | "assistant";
 
-export const ACP_PROFILES: readonly AcpProfile[] = ["editor", "shell"];
+export const ACP_PROFILES: readonly AcpProfile[] = ["editor", "shell", "assistant"];
 
 export const DEFAULT_ACP_PROFILE: AcpProfile = "editor";
 
@@ -28,6 +31,14 @@ export const MIN_DESKTOP_VERSION = "0.1.0";
 
 export function isAcpProfile(value: string): value is AcpProfile {
   return (ACP_PROFILES as readonly string[]).includes(value);
+}
+
+/**
+ * True for a profile that behaves as `shell`: the shell roster, permission modes and extensions.
+ * `assistant` is one, so the server keeps a single shell-behaviour switch rather than a third branch.
+ */
+export function isShellBehaviourProfile(profile: AcpProfile): boolean {
+  return profile !== "editor";
 }
 
 /** keryx's own extension methods (ACP reserves the leading underscore for them). */
@@ -171,7 +182,7 @@ export const CHILD_CHANNEL_EXTENSIONS: readonly string[] = [
 
 /** The extensions a profile speaks, as `initialize._meta.keryx.extensions` and `_keryx/info` list them. */
 export function acpProfileExtensions(profile: AcpProfile): string[] {
-  return profile === "shell"
+  return isShellBehaviourProfile(profile)
     ? [
         KERYX_ACP_EXTENSION_METHODS.info,
         KERYX_ACP_EXTENSION_METHODS.askUser,
@@ -242,10 +253,10 @@ export function keryxAcpProfileMeta(profile: AcpProfile, prepareReview = false, 
     profiles: [...ACP_PROFILES],
     extensions: [
       ...acpProfileExtensions(profile),
-      ...(profile === "shell" && prepareReview ? [PREPARE_REVIEW_METHOD, SESSION_REVIEWS_METHOD, SESSION_REVIEW_REQUEST_METHOD] : []),
-      ...(profile === "shell" && managedChildren ? CHILD_CHANNEL_EXTENSIONS : []),
+      ...(isShellBehaviourProfile(profile) && prepareReview ? [PREPARE_REVIEW_METHOD, SESSION_REVIEWS_METHOD, SESSION_REVIEW_REQUEST_METHOD] : []),
+      ...(isShellBehaviourProfile(profile) && managedChildren ? CHILD_CHANNEL_EXTENSIONS : []),
     ],
-    ...(profile === "shell"
+    ...(isShellBehaviourProfile(profile)
       ? { liveSessions: true as const, issuePreparation: true as const, minDesktopVersion: MIN_DESKTOP_VERSION, terminalResults: true as const, reviewDeadline: true as const }
       : {}),
   };

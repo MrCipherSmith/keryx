@@ -42,7 +42,10 @@ export interface AcpSessionState {
   readonly sessionId: string;
   /** The `cwd` the client sent in `session/new`, unmodified. */
   readonly requestedCwd: string;
-  /** `resolveProjectRoot(requestedCwd)` — what the keryx session is actually bound to. */
+  /**
+   * What the keryx session is actually bound to: `resolveProjectRoot(requestedCwd)`, or the
+   * registry's pinned root (the assistant profile's workspace) whatever the client asked for.
+   */
   readonly resolvedRoot: string;
   readonly handle: SessionHandle;
   /**
@@ -101,6 +104,11 @@ export interface AcpSessionRegistryOptions {
   readonly providerId: string;
   readonly modelId: string;
   readonly dataDir?: string;
+  /**
+   * Flow 541, assistant profile: the root every session is bound to instead of the client's
+   * `cwd`, never walked up from. Called on each `create`/`load`, so it may create the directory.
+   */
+  readonly pinnedRoot?: () => string;
 }
 
 /**
@@ -116,9 +124,14 @@ export class AcpSessionRegistry {
 
   constructor(private readonly options: AcpSessionRegistryOptions) {}
 
-  /** Creates a new durable keryx session bound to `resolveProjectRoot(cwd)`, leases it and registers it. */
+  /** The pinned root when the registry has one, else `resolveProjectRoot(cwd)`. */
+  private rootFor(cwd: string): string {
+    return this.options.pinnedRoot !== undefined ? this.options.pinnedRoot() : resolveProjectRoot(cwd);
+  }
+
+  /** Creates a new durable keryx session bound to `rootFor(cwd)`, leases it and registers it. */
   create(cwd: string, clientCapabilities: AcpClientCapabilities | undefined): AcpSessionState {
-    const resolvedRoot = resolveProjectRoot(cwd);
+    const resolvedRoot = this.rootFor(cwd);
     // No resumeId: `openLeasedSession` creates the session (`createSession`) and leases it.
     const { handle, lease } = openLeasedSession({
       cwd: resolvedRoot,
@@ -162,8 +175,10 @@ export class AcpSessionRegistry {
    * surfaces overwrite each other's turns.
    */
   load(sessionId: string, cwd: string, clientCapabilities: AcpClientCapabilities | undefined): AcpSessionState | undefined {
-    const resolvedRoot = resolveProjectRoot(cwd);
-    const summary = listSessions(cwd, this.options.dataDir).find((entry) => entry.id === sessionId);
+    const resolvedRoot = this.rootFor(cwd);
+    // A pinned registry looks the session up, and opens it, under its pinned root.
+    const storeCwd = this.options.pinnedRoot !== undefined ? resolvedRoot : cwd;
+    const summary = listSessions(storeCwd, this.options.dataDir).find((entry) => entry.id === sessionId);
     if (summary === undefined) {
       return undefined;
     }
@@ -175,7 +190,7 @@ export class AcpSessionRegistry {
     let opened: ReturnType<typeof openLeasedSession>;
     try {
       opened = openLeasedSession({
-        cwd,
+        cwd: storeCwd,
         resumeId: sessionId,
         // An ACP client has no `--take-over` to pass, and a crashed shell's
         // lease would lock the session out of the editor for good. Only a STALE

@@ -10,7 +10,7 @@
 // own MUST NOT ("a stray console.log corrupts the stream", `context.md` §0).
 
 import { randomUUID } from "node:crypto";
-import { ACP_PROFILES, DEFAULT_ACP_PROFILE, isAcpProfile, type AcpProfile } from "../acp/profile";
+import { ACP_PROFILES, DEFAULT_ACP_PROFILE, isAcpProfile, isShellBehaviourProfile, type AcpProfile } from "../acp/profile";
 import { MAX_HELD_SESSIONS, runAcpServer } from "../acp/server";
 import { loadAcpFixture } from "../acp/fixture-provider";
 import { acpModelChoice, type AcpModelChoice, type AcpModelSource, type AcpTurnSettings } from "../acp/models";
@@ -35,7 +35,7 @@ export interface ParsedAcpArgs {
   fixture?: string;
   dataDir?: string;
   /**
-   * `--profile <editor|shell>` exactly as given (validated by `resolveAcpProfile`).
+   * `--profile <editor|shell|assistant>` exactly as given (validated by `resolveAcpProfile`).
    * `""` when the flag had no value.
    */
   profile?: string;
@@ -463,7 +463,7 @@ export function rememberAcpModel(choice: AcpModelChoice, configDir?: string): vo
  * record goes to the status feed the server sends `_keryx/session_sync` updates from. When the server settled, having
  * finalized its sessions, the sender gets one bounded flush and is stopped; the flush never rejects.
  *
- * Only the `shell` profile gets a sender: it is the one whose turns are recorded. An `editor` profile server records
+ * Only the shell-behaviour profiles (`shell`, `assistant`) get a sender: theirs are the turns that are recorded. An `editor` profile server records
  * nothing, so it sends nothing and its exit does not wait on the network. The process knows no checkout at start;
  * each recorded turn names its own.
  */
@@ -472,7 +472,7 @@ export async function serveWithSessionSync(
   serve: () => Promise<void>,
   start: typeof startSessionSyncSender = startSessionSyncSender,
 ): Promise<void> {
-  if (run.profile !== "shell") {
+  if (!isShellBehaviourProfile(run.profile)) {
     await serve();
     return;
   }
@@ -564,7 +564,7 @@ export async function acpCommand(args: string[]): Promise<void> {
       agentInfo: { name: "keryx", version: packageJson.version },
       profile,
       ...(profile === "shell" && process.env.KERYX_DESKTOP_TELEGRAM_PREVIEW === "1" ? { telegramSessionEnabled: true } : {}),
-      ...(profile === "shell" && resolution.kind === "ready" && resolution.source !== "fixture" ? {
+      ...(isShellBehaviourProfile(profile) && resolution.kind === "ready" && resolution.source !== "fixture" ? {
         // The same loader `keryx review tier` reads from inside a session, so a plan and its dispatch see one catalogue.
         routingProviders: (force: boolean) => loadRoutingProviders(force, { baseUrl: parsed.baseUrl }),
       } : {}),
@@ -639,11 +639,15 @@ _keryx/session_shown, which counts as use. _keryx/session_flags archives or
 pins a stored session, links it to a flow package, or binds it to a GitHub
 pull request or issue (subject); _keryx/session_trash moves one to the system
 trash.
+--profile assistant is the keryx desktop app's assistant chat: the shell
+profile, with every session bound to the assistant workspace (~/.keryx/assistant,
+created owner-only when missing) whatever cwd the client sends, also when a
+parent directory is a git repository.
 initialize reports the profile in _meta.keryx, and _keryx/info answers
 the version, profile and extensions in either profile. An unknown profile
 exits with status 2.
 
 Usage:
-  keryx acp [--profile editor|shell] [--provider <p> --model <m>] [--base-url <url>] [--data-dir <dir>]
+  keryx acp [--profile editor|shell|assistant] [--provider <p> --model <m>] [--base-url <url>] [--data-dir <dir>]
 `);
 }

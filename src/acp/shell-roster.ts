@@ -72,6 +72,11 @@ export interface AcpShellRosterInput {
   readonly getSessionDir: () => string | undefined;
   /** PAI-FKQQ3KWL96: this ACP session's id for orchestrator-log / package-write isolation. */
   readonly sessionId?: string;
+  /**
+   * Flow 541: present when the session runs under `--profile assistant`. The seam the assistant's own
+   * tools are added at; the roster is the shell roster unchanged until then.
+   */
+  readonly assistant?: true;
   readonly referenceFolders?: readonly string[];
   /** Present only when the client advertised `_meta.keryx.askUser`; absent → `ask_user` is denied. */
   readonly askUser?: AskUserFn;

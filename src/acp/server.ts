@@ -166,11 +166,14 @@ import { askUserAnswerFromResult, askUserParams, clientAnswersAskUser } from "./
 import {
   acpModeState,
   DEFAULT_ACP_PROFILE,
+  isShellBehaviourProfile,
   KERYX_ACP_EXTENSION_METHODS,
   keryxAcpInfo,
   keryxAcpProfileMeta,
   type AcpProfile,
 } from "./profile";
+import { ensureAssistantWorkspace } from "./assistant-workspace";
+import { assistantWorkspaceDir } from "../lib/keryx-home";
 import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, type AcpShellRosterInput } from "./shell-roster";
 import type { ShellConfirmAction, ShellView } from "./shell-views";
 import type { FlatPickerProvider } from "../harness/routing/table";
@@ -310,9 +313,16 @@ export interface AcpServerOptions {
    * `keryx acp --profile` (Keryx Desktop Client M1, specification §3). `editor`
    * (the default) is the narrowed editor agent, unchanged; `shell` adds the
    * `keryx shell` roster, permission modes, `ask_user`, and plan/usage/title
-   * updates.
+   * updates. `assistant` (flow 541) is the shell profile with every session
+   * bound to `assistantWorkspace` and the roster built with `assistant: true`.
    */
   readonly profile?: AcpProfile;
+  /**
+   * Assistant profile: the workspace every session is bound to, whatever `cwd` the client sends;
+   * created on the first `session/new`. `assistantWorkspaceDir()` (`~/.keryx/assistant`) otherwise.
+   * Ignored by the other profiles. Test seam.
+   */
+  readonly assistantWorkspace?: string;
   /** Shell profile: a project's stored default mode. `getProjectPermissionMode` otherwise. */
   readonly permissionModeDefault?: (projectRoot: string) => PermissionMode | undefined;
   /**
@@ -452,14 +462,22 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   let initialized = false;
   let clientCapabilities: AcpClientCapabilities | undefined;
   const profile: AcpProfile = options.profile ?? DEFAULT_ACP_PROFILE;
-  const shellProfile = profile === "shell";
+  // One shell-behaviour switch: the assistant profile is the shell profile with a pinned root.
+  const shellProfile = isShellBehaviourProfile(profile);
+  const assistantWorkspace = profile === "assistant" ? (options.assistantWorkspace ?? assistantWorkspaceDir()) : undefined;
   const slashCommands = shellProfile ? ACP_SHELL_SLASH_COMMANDS : ACP_SLASH_COMMANDS;
   const idSeq = options.idSeq ?? (() => randomUUID());
   const registry = new AcpSessionRegistry({
     providerId: options.providerId,
     modelId: options.modelId,
     ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+    ...(assistantWorkspace !== undefined ? { pinnedRoot: () => ensureAssistantWorkspace(assistantWorkspace) } : {}),
   });
+
+  /** The directory a request's `cwd` names for the session store: the assistant workspace when pinned. */
+  function storeCwd(requested: string): string {
+    return assistantWorkspace ?? requested;
+  }
 
   const writeMessage = (message: JsonRpcResponseMessage | JsonRpcNotificationMessage): void => {
     options.write(encodeAcpMessage(message));
@@ -2416,6 +2434,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Read through the registry, not captured: `persistHistory` replaces the handle.
       getSessionDir: () => registry.get(sessionId)?.handle.dir,
       sessionId,
+      ...(assistantWorkspace !== undefined ? { assistant: true as const } : {}),
       referenceFolders,
       metaprojectPort: metaprojectFor(root),
       ...(clientAnswersAskUser(state.clientCapabilities) ? { askUser: askUserFor(sessionId) } : {}),
@@ -3647,7 +3666,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (rawCwd !== undefined && rawCwd !== null && typeof rawCwd !== "string") {
       refuse(invalidParams(`${ACP_AGENT_METHODS.sessionList}: cwd must be a string, null or omitted`, { received: rawCwd }));
     }
-    const cwd = typeof rawCwd === "string" && rawCwd.length > 0 ? rawCwd : process.cwd();
+    const cwd = storeCwd(typeof rawCwd === "string" && rawCwd.length > 0 ? rawCwd : process.cwd());
     const summaries = listSessions(cwd, options.dataDir);
     const sessions: AcpSessionInfo[] = summaries.map((summary) => ({
       sessionId: summary.id,
@@ -3680,7 +3699,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (rawCwd !== undefined && rawCwd !== null && typeof rawCwd !== "string") {
       refuse(invalidParams(`${method}: cwd must be a string, null or omitted`, { received: rawCwd }));
     }
-    return { obj, sessionId, cwd: typeof rawCwd === "string" && rawCwd.length > 0 ? rawCwd : process.cwd() };
+    return { obj, sessionId, cwd: storeCwd(typeof rawCwd === "string" && rawCwd.length > 0 ? rawCwd : process.cwd()) };
   }
 
   async function handleSessionReviews(params: unknown) {
@@ -4041,7 +4060,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const method = ACP_AGENT_METHODS.sessionLoad;
     const sessionId = state.sessionId;
     // Same answer as a not-held load of an id from another project.
-    if (resolveProjectRoot(cwd) !== state.resolvedRoot) {
+    if (resolveProjectRoot(storeCwd(cwd)) !== state.resolvedRoot) {
       refuse({
         code: JSON_RPC_ERROR_CODES.resourceNotFound,
         message: `Unknown ACP session: ${sessionId}`,
