@@ -139,6 +139,50 @@
       ]
     },
     {
+      "commandName": "assistant",
+      "audited": true,
+      "expectedVariants": [
+        "assistant.default"
+      ],
+      "sources": [
+        {
+          "path": "src/commands/agent-commands.ts",
+          "sha256": "4ce486fc5ce5ff826ea8c685c37a699987c431286125d4e19f5eb38870532d53",
+          "anchor": "/assistant"
+        },
+        {
+          "path": "src/tui/tui-shell.ts",
+          "sha256": "f36325f22e1d1ae60a4f801b2c465b20f32096c5a09bb8aad68cf060d632ead4",
+          "anchor": "line:1"
+        },
+        {
+          "path": "src/session/commands/handlers.ts",
+          "sha256": "81e668f228b25b4b13179a7b3b0e6446183183b8314defa0c5ad4bd979b8e098",
+          "anchor": "line:1"
+        },
+        {
+          "path": "src/session/host.ts",
+          "sha256": "28340150ac5ad4545879a390da7a64637517f71f5471cc07682cc439e261955d",
+          "anchor": "line:1"
+        },
+        {
+          "path": "src/session/native-runtime.ts",
+          "sha256": "875cf4b2129ca3140c2ba392ba4e1de56a6413edc9b6db67571d12f4262abd32",
+          "anchor": "line:1"
+        },
+        {
+          "path": "src/session/commands/terminal-adapter.ts",
+          "sha256": "bde103fc0d44c8409939e16db063ab554ed222cf175e7e18d70bf176e6774d05",
+          "anchor": "line:1"
+        },
+        {
+          "path": "src/session/commands/terminal-grammar.ts",
+          "sha256": "5a53d3bc775113120d2cb220c62ca78b15bf05a9f49accfd756c571490ba3ece",
+          "anchor": "line:1"
+        }
+      ]
+    },
+    {
       "commandName": "autoreview",
       "audited": true,
       "expectedVariants": [
@@ -4068,6 +4112,30 @@
     }
   ],
   "variants": [
+    {
+      "id": "assistant.default",
+      "commandName": "assistant",
+      "handlerName": "assistant",
+      "classification": "presentation",
+      "status": "boundary",
+      "reason": "This operation changes only the client renderer, clipboard, terminal display or Telegram message formatting; it does not execute native domain work.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "resultSchema": {
+        "type": "string",
+        "maxLength": 32768
+      },
+      "busyPolicy": "read-only",
+      "confirmation": "none",
+      "proofIds": [],
+      "testPaths": [
+        "src/session/host.test.ts"
+      ]
+    },
     {
       "id": "help.default",
       "commandName": "help",
