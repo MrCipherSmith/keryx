@@ -1916,8 +1916,9 @@ async function withAnchorGeometry(visible: number, offscreen: number | null, run
   const scrolled: number[] = [];
   HTMLElement.prototype.getBoundingClientRect = function () {
     const number = Number(this.dataset.prNumber);
+    if (this.tagName === "TR") return this.querySelector(`[data-pr-number="${visible}"]`) ? box(0, 100, -30, 30) : box(0, 100, 200, 220);
     if (number === visible && this.classList.contains("review-list-link") && offscreen === visible)
-      return box(-80, -10, 10, 30);
+      return box(-80, -10, -30, -10);
     if (number) return number === visible ? box(10, 50, 10, 30) : number === offscreen ? box(210, 250, 10, 30) : box(10, 50, 200, 220);
     if (this.classList.contains("lane-body")) return this.querySelector(`[data-pr-number="${offscreen}"]`) ? box(200, 300) : box(0, 100);
     if (this.classList.contains("review-lanes") || this.classList.contains("flow-list-wrap")) return box(0, 100);

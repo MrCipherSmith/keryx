@@ -480,10 +480,10 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
     if (mode === view) return;
     const anchor = Array.from(resultsScope.current?.querySelectorAll<HTMLElement>("[data-pr-number]") ?? []).find(row => {
       const bounds = row.closest(".lane-body, .flow-list-wrap")?.getBoundingClientRect();
-      const rect = row.getBoundingClientRect();
       const board = row.closest(".review-lanes")?.getBoundingClientRect();
+      const rect = (board ? row : row.closest("tr") ?? row).getBoundingClientRect();
       const intersects = (viewport: DOMRect) => rect.bottom > viewport.top && rect.top < viewport.bottom && rect.right > viewport.left && rect.left < viewport.right;
-      // The list's first column can be scrolled out of sight while the row remains visible.
+      // The list row can remain visible after its title leaves the viewport.
       return bounds && (board ? intersects(bounds) && intersects(board) : rect.bottom > bounds.top && rect.top < bounds.bottom);
     })?.dataset.prNumber;
     setViewAnchor(anchor ? Number(anchor) : undefined);
