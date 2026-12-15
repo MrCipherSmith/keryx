@@ -464,7 +464,7 @@ its stdin/stdout — newline-delimited JSON-RPC 2.0 in both directions, no
 interactively; the client owns the process's lifetime and the conversation.
 
 ```
-keryx acp [--profile editor|shell] [--provider <p> --model <m>] [--base-url <url>] [--data-dir <dir>]
+keryx acp [--profile editor|shell|assistant] [--provider <p> --model <m>] [--base-url <url>] [--data-dir <dir>]
 ```
 
 **Profiles.** `--profile` picks what the connection offers. `editor` (the
@@ -582,6 +582,27 @@ is what the keryx desktop app launches, and is open to any ACP client:
   `session/prompt` takes `_meta.keryx.terminalResults` (the results of the
   desktop's Run button), only from a client that advertised
   `_meta.keryx.terminalResults: true` in its `initialize` client capabilities.
+
+`assistant` is the operator assistant's chat, which the desktop app launches
+for its Assistant view. It behaves as `shell` in every point above, with two
+differences:
+
+- **Root:** every session is bound to the assistant workspace
+  (`~/.keryx/assistant`, created owner-only when missing), whatever `cwd` the
+  client sends, and also when a parent directory is a git repository.
+- **Tools:** the `shell` roster plus `projects_list` (the project registry:
+  name, path, projectId, state), `sessions_list` (the machine's live sessions
+  with the sources that saw them, and which sources answered) and
+  `project_session_send {project, text, newSession?}`. The send is gated by
+  the session's permission mode like any other mutating tool; only after it
+  is allowed does keryx send the agent → client request
+  `_keryx/assistant/send_to_project {sessionId, project, text, newSession}`
+  (`project` is the registry path), which the client answers `{opened: true,
+  sessionId?}` or `{opened: false, reason}`. keryx sends it only to a client
+  that set `clientCapabilities._meta.keryx.assistantSendToProject: true` at
+  `initialize`; for any other client, and for a project the registry does
+  not hold, the tool returns an error and nothing is asked or sent. The
+  request is listed in `_meta.keryx.extensions` of this profile only.
 
 Any other value of `--profile` is a usage error: keryx exits with status 2
 before reading stdin.

@@ -166,6 +166,16 @@ export const KERYX_ACP_EXTENSION_METHODS = {
    * `finished: true` when it ends, `started: false` at the cap.
    */
   childWake: "_keryx/child_wake",
+  /**
+   * Agent → client request, assistant profile only (flow 541, R21), sent only to a client that declared
+   * `initialize.clientCapabilities._meta.keryx.assistantSendToProject: true` (`assistant-tools.ts`):
+   * `{ sessionId, project, text, newSession }`, `project` being a project registry path. Sent by the
+   * `project_session_send` tool only after its approval was allowed. The client (Keryx Desktop) opens or
+   * focuses that project's window, opening it when closed, submits `text` to its session (a new one with
+   * `newSession: true`) and answers `{ opened: true, sessionId? }`, or `{ opened: false, reason }` having sent
+   * nothing. Any other answer, an error or no answer is a tool error.
+   */
+  assistantSendToProject: "_keryx/assistant/send_to_project",
 } as const;
 
 /**
@@ -180,8 +190,15 @@ export const CHILD_CHANNEL_EXTENSIONS: readonly string[] = [
   KERYX_ACP_EXTENSION_METHODS.childWake,
 ];
 
-/** The extensions a profile speaks, as `initialize._meta.keryx.extensions` and `_keryx/info` list them. */
+/**
+ * The extensions a profile speaks, as `initialize._meta.keryx.extensions` and `_keryx/info` list them: the
+ * shell profile's, plus `_keryx/assistant/send_to_project` for the assistant profile.
+ */
 export function acpProfileExtensions(profile: AcpProfile): string[] {
+  return profile === "assistant" ? [...shellProfileExtensions(profile), KERYX_ACP_EXTENSION_METHODS.assistantSendToProject] : shellProfileExtensions(profile);
+}
+
+function shellProfileExtensions(profile: AcpProfile): string[] {
   return isShellBehaviourProfile(profile)
     ? [
         KERYX_ACP_EXTENSION_METHODS.info,

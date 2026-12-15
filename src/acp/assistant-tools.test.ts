@@ -1,0 +1,463 @@
+// Flow 541 T7: the assistant session's own tools (R21; specification §6.2).
+//
+// AC2  an assistant session's roster has `projects_list` (the project registry) and `sessions_list` (the live
+//      session feed with the sources it covers); a `shell` session has neither
+// AC3  `project_session_send` asks under the session's permission mode and sends `_keryx/assistant/send_to_project`
+//      only after an allow; a denied approval sends nothing
+// AC4  no send-to-project capability, or a client that cannot open the project: a tool error naming the cause,
+//      and nothing sent
+//
+// The wire tests drive `runAcpServer` in-process with the real roster builder and a scripted provider; the
+// unit tests call the tools directly with injected registry, feed and client seams.
+
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { FeedCandidate, SessionFeed, SessionFeedDeps } from "../assistant/session-feed";
+import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
+import { registerProject, type ProjectEntry } from "../lib/project-registry";
+import {
+  ASSISTANT_SEND_TO_PROJECT_CAPABILITY,
+  assistantTools,
+  clientSendsToProject,
+  type AcpAssistantToolsInput,
+  type SendToProjectRequest,
+} from "./assistant-tools";
+import type { AcpClientRequestOutcome } from "./client-requests";
+import { ACP_PERMISSION_OPTION_IDS } from "./permission";
+import { KERYX_ACP_EXTENSION_METHODS, keryxAcpProfileMeta } from "./profile";
+import { ACP_CLIENT_METHODS } from "./protocol";
+import type { Frame } from "./server-harness.test-helpers";
+import { callsOf, removeFixtureFiles, shellHarness, textRound, toolRound, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
+
+const TIMEOUT_MS = 60_000;
+const SEND = KERYX_ACP_EXTENSION_METHODS.assistantSendToProject;
+const CAPABLE = { _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true } } };
+
+const cleanup: string[] = [];
+afterEach(() => {
+  removeFixtureFiles();
+  for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(prefix: string): string {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
+  cleanup.push(dir);
+  return dir;
+}
+
+/** A user-global config directory holding a project registry with `alpha` (and `beta` when asked). */
+function machine(withBeta = false): { configDir: string; alpha: string; beta: string } {
+  const base = tempDir("keryx-assistant-tools-");
+  const configDir = path.join(base, "config");
+  mkdirSync(configDir);
+  const project = (name: string): string => {
+    const dir = path.join(base, name);
+    mkdirSync(path.join(dir, ".metaproject"), { recursive: true });
+    return dir;
+  };
+  const alpha = project("alpha");
+  const beta = project("beta");
+  expect(registerProject(alpha, { dir: configDir, displayName: "alpha" }).ok).toBe(true);
+  if (withBeta) expect(registerProject(beta, { dir: configDir, displayName: "beta" }).ok).toBe(true);
+  return { configDir, alpha, beta };
+}
+
+/** The live-session feed's sources: one leased session in each project, the remote registry not set up. */
+function feedSeams(): SessionFeedDeps {
+  return {
+    remote: () => {
+      throw new Error("no remote registry file (remote control is not set up)");
+    },
+    leases: (project): FeedCandidate[] => [{ sessionId: `lease-${path.basename(project)}`, name: "fix the parser", project }],
+    presence: () => [],
+  };
+}
+
+function assistantHarness(options: { configDir: string; rounds: readonly Round[]; capable?: boolean; profile?: "assistant" | "shell" }): ShellHarness {
+  return shellHarness({
+    rounds: options.rounds,
+    clientCapabilities: options.capable === false ? {} : CAPABLE,
+    serverOptions: {
+      profile: options.profile ?? "assistant",
+      assistantWorkspace: path.join(tempDir("keryx-assistant-ws-"), "assistant"),
+      shellConfigDir: options.configDir,
+      assistantSessionFeed: feedSeams(),
+    },
+  });
+}
+
+interface Driven {
+  readonly reply: Frame;
+  readonly asks: Frame[];
+  readonly sends: Frame[];
+}
+
+/**
+ * Runs one prompt to its reply. Each `session/request_permission` is answered with `decide`, each
+ * `_keryx/assistant/send_to_project` with `answer`; both are recorded in arrival order.
+ */
+async function drive(
+  h: ShellHarness,
+  sessionId: string,
+  text: string,
+  decide: () => string,
+  answer: () => { result: unknown } | { error: { code: number; message: string } },
+): Promise<Driven> {
+  const start = h.frames.length;
+  const promptId = h.prompt(sessionId, text);
+  const answered = new Set<unknown>();
+  const asks: Frame[] = [];
+  const sends: Frame[] = [];
+  for (;;) {
+    const next = await h.waitFor(
+      (f) =>
+        (f.id === promptId && f.method === undefined) ||
+        ((f.method === ACP_CLIENT_METHODS.sessionRequestPermission || f.method === SEND) && !answered.has(f.id) && h.frames.indexOf(f) >= start),
+    );
+    if (next.method === undefined) return { reply: next, asks, sends };
+    answered.add(next.id);
+    if (next.method === SEND) {
+      sends.push(next);
+      h.respond(next.id, answer());
+    } else {
+      asks.push(next);
+      h.respond(next.id, { result: { outcome: { outcome: "selected", optionId: decide() } } });
+    }
+  }
+}
+
+/** The one closing update of the turn's `name` call (an auto-approval notice is not one): its status and output. */
+function resultOf(h: ShellHarness, name: string): { status: string | undefined; output: string } {
+  const closing = callsOf(h.frames, name).updates.filter((update) => update.status === "completed" || update.status === "failed");
+  expect(closing).toHaveLength(1);
+  const update = closing[0];
+  return { status: update?.status, output: String(update?.rawOutput ?? "") };
+}
+
+const sendParams = (frame: Frame | undefined): Record<string, unknown> => (frame?.params ?? {}) as Record<string, unknown>;
+
+const NEVER_ASKED = (): string => {
+  throw new Error("no approval was expected");
+};
+const NEVER_SENT = (): never => {
+  throw new Error("no send was expected");
+};
+
+// ---------------------------------------------------------------------------
+// AC2 — the roster
+// ---------------------------------------------------------------------------
+
+describe("AC2 — the assistant roster lists projects and live sessions; the shell roster does not", () => {
+  test("/status of an assistant session lists the three tools, a shell session's lists none of them", async () => {
+    const { configDir } = machine();
+    for (const profile of ["assistant", "shell"] as const) {
+      const h = assistantHarness({ configDir, rounds: [], profile });
+      try {
+        await h.initialize();
+        const { sessionId } = await h.newSession();
+        const id = h.prompt(sessionId, "/status");
+        await h.waitFor((f) => f.id === id);
+        const status = updates(h.frames, "agent_message_chunk").map((u) => u.content?.text ?? "").join("");
+        expect(status).toContain("spawn_subagent");
+        for (const name of ["projects_list", "sessions_list", "project_session_send"]) {
+          if (profile === "assistant") expect(status).toContain(name);
+          else expect(status).not.toContain(name);
+        }
+      } finally {
+        await h.end();
+      }
+    }
+  }, TIMEOUT_MS);
+
+  test("projects_list answers rows from the registry and sessions_list the feed with the sources it covers", async () => {
+    const { configDir, alpha } = machine();
+    const h = assistantHarness({
+      configDir,
+      rounds: [toolRound("c1", "projects_list", {}), toolRound("c2", "sessions_list", {}), textRound("listed")],
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const { asks } = await drive(h, sessionId, "what runs where?", NEVER_ASKED, NEVER_SENT);
+      // Both are reads: no approval is asked.
+      expect(asks).toEqual([]);
+
+      const projects = resultOf(h, "projects_list");
+      expect(projects.status).toBe("completed");
+      const listed = JSON.parse(projects.output) as { projects: { name: string; path: string; state: string; projectId: string }[] };
+      expect(listed.projects).toHaveLength(1);
+      expect(listed.projects[0]).toMatchObject({ name: "alpha", path: alpha, state: "active" });
+      expect(listed.projects[0]?.projectId.length).toBeGreaterThan(0);
+
+      const sessions = resultOf(h, "sessions_list");
+      expect(sessions.status).toBe("completed");
+      const feed = JSON.parse(sessions.output) as SessionFeed;
+      expect(feed.sessions.map((row) => [row.sessionId, row.project, row.source])).toEqual([["lease-alpha", alpha, "session-lease"]]);
+      expect(feed.sourcesCovered).toEqual(["session-lease", "bus-presence"]);
+      const remote = feed.sources.find((report) => report.source === "remote-registry");
+      expect(remote?.status).toBe("unavailable");
+      expect(remote?.reason).toContain("remote control is not set up");
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+});
+
+// ---------------------------------------------------------------------------
+// AC3 — approval first, then the client request
+// ---------------------------------------------------------------------------
+
+describe("AC3 — project_session_send sends only after the approval is allowed", () => {
+  test("ask mode: one approval, then the request with project and text; the client's answer is the result", async () => {
+    const { configDir, alpha } = machine();
+    const h = assistantHarness({
+      configDir,
+      rounds: [toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("sent")],
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const { asks, sends } = await drive(h, sessionId, "tell alpha to run its tests", () => ACP_PERMISSION_OPTION_IDS.allowOnce, () => ({
+        result: { opened: true, sessionId: "alpha-session-1" },
+      }));
+      expect(asks).toHaveLength(1);
+      expect(sends).toHaveLength(1);
+      // The ask came first, and the request went out only after it was answered.
+      expect(h.frames.indexOf(asks[0] as Frame)).toBeLessThan(h.frames.indexOf(sends[0] as Frame));
+      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "run the tests", newSession: false });
+
+      const result = resultOf(h, "project_session_send");
+      expect(result.status).toBe("completed");
+      expect(JSON.parse(result.output)).toEqual({ sent: true, project: alpha, newSession: false, sessionId: "alpha-session-1" });
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("a denied approval sends nothing", async () => {
+    const { configDir } = machine();
+    const h = assistantHarness({
+      configDir,
+      rounds: [toolRound("c1", "project_session_send", { project: "alpha", text: "rm -rf build" }), textRound("not sent")],
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const { asks, sends } = await drive(h, sessionId, "tell alpha", () => ACP_PERMISSION_OPTION_IDS.rejectOnce, NEVER_SENT);
+      expect(asks).toHaveLength(1);
+      expect(sends).toEqual([]);
+      expect(h.frames.some((f) => f.method === SEND)).toBe(false);
+      expect(resultOf(h, "project_session_send").status).toBe("failed");
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("trust mode lets it run unasked, as every other non-destructive mutating tool; newSession is passed on", async () => {
+    const { configDir, alpha } = machine();
+    const h = assistantHarness({
+      configDir,
+      rounds: [toolRound("c1", "project_session_send", { project: alpha, text: "status?", newSession: true }), textRound("sent")],
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const setMode = h.request("session/set_mode", { sessionId, modeId: "trust" });
+      await h.waitFor((f) => f.id === setMode);
+      const { asks, sends } = await drive(h, sessionId, "ask alpha", NEVER_ASKED, () => ({ result: { opened: true } }));
+      expect(asks).toEqual([]);
+      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "status?", newSession: true });
+      expect(resultOf(h, "project_session_send").status).toBe("completed");
+      const notice = callsOf(h.frames, "project_session_send").updates.find((update) => update._meta?.keryx?.["autoApproved"] === true);
+      expect(notice).toBeDefined();
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+});
+
+// ---------------------------------------------------------------------------
+// AC4 — failure scenarios
+// ---------------------------------------------------------------------------
+
+describe("AC4 — no capability, or a project the client cannot open: a tool error naming the cause, nothing sent", () => {
+  test("a client that did not advertise the capability: no approval asked, nothing sent, the error names Desktop", async () => {
+    const { configDir } = machine();
+    const h = assistantHarness({
+      configDir,
+      capable: false,
+      rounds: [toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("could not")],
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const { asks, sends } = await drive(h, sessionId, "tell alpha", NEVER_ASKED, NEVER_SENT);
+      expect(asks).toEqual([]);
+      expect(sends).toEqual([]);
+      const result = resultOf(h, "project_session_send");
+      expect(result.status).toBe("failed");
+      expect(result.output).toContain("Keryx Desktop");
+      expect(result.output).toContain(ASSISTANT_SEND_TO_PROJECT_CAPABILITY);
+      expect(result.output).toContain("nothing was sent");
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("the client reports the project cannot be opened: the error carries its reason", async () => {
+    const { configDir, alpha } = machine();
+    const h = assistantHarness({
+      configDir,
+      rounds: [toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("could not")],
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const { asks, sends } = await drive(h, sessionId, "tell alpha", () => ACP_PERMISSION_OPTION_IDS.allowOnce, () => ({
+        result: { opened: false, reason: "the project window could not be opened" },
+      }));
+      expect(asks).toHaveLength(1);
+      expect(sends).toHaveLength(1);
+      const result = resultOf(h, "project_session_send");
+      expect(result.status).toBe("failed");
+      expect(result.output).toContain(alpha);
+      expect(result.output).toContain("the project window could not be opened");
+      expect(result.output).toContain("nothing was sent");
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("a project the registry does not hold is refused before any approval", async () => {
+    const { configDir } = machine();
+    const h = assistantHarness({
+      configDir,
+      rounds: [toolRound("c1", "project_session_send", { project: "gamma", text: "hello" }), textRound("no such project")],
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const { asks, sends } = await drive(h, sessionId, "tell gamma", NEVER_ASKED, NEVER_SENT);
+      expect(asks).toEqual([]);
+      expect(sends).toEqual([]);
+      const result = resultOf(h, "project_session_send");
+      expect(result.status).toBe("failed");
+      expect(result.output).toContain('"gamma" is not in the project registry');
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+});
+
+// ---------------------------------------------------------------------------
+// The tools themselves
+// ---------------------------------------------------------------------------
+
+describe("the assistant tools over injected seams", () => {
+  const entry = (name: string, projectPath: string, state: ProjectEntry["state"] = "active"): ProjectEntry => ({
+    projectId: `id-${name}-${projectPath.length}`,
+    path: projectPath,
+    displayName: name,
+    state,
+    registeredAt: "2026-12-15T00:00:00.000Z",
+  });
+
+  function tools(input: Partial<AcpAssistantToolsInput> & { projects?: ProjectEntry[] }): Record<string, InteractiveTool> {
+    const projects = input.projects ?? [entry("alpha", "/work/alpha")];
+    const built = assistantTools({
+      listProjects: input.listProjects ?? (() => projects),
+      listSessions: input.listSessions ?? (async () => ({ sessions: [], sources: [], sourcesCovered: [] })),
+      ...(input.sendToProject !== undefined ? { sendToProject: input.sendToProject } : {}),
+      ...(input.sendTimeoutMs !== undefined ? { sendTimeoutMs: input.sendTimeoutMs } : {}),
+    });
+    return Object.fromEntries(built.map((tool) => [tool.definition.name, tool]));
+  }
+
+  const sent: SendToProjectRequest[] = [];
+  const answering = (outcome: AcpClientRequestOutcome) => async (request: SendToProjectRequest): Promise<AcpClientRequestOutcome> => {
+    sent.push(request);
+    return outcome;
+  };
+  afterEach(() => {
+    sent.splice(0);
+  });
+
+  test("risks: the two lists are reads, the send is a write", () => {
+    const byName = tools({});
+    expect(byName["projects_list"]?.definition.risk).toBe("read");
+    expect(byName["sessions_list"]?.definition.risk).toBe("read");
+    expect(byName["project_session_send"]?.definition.risk).toBe("write");
+  });
+
+  test("projects_list reports registry warnings and strips control characters from names", async () => {
+    const byName = tools({
+      listProjects: (onWarn) => {
+        onWarn("project registry: the file could not be read; treating it as empty");
+        return [entry("al\u001b[31mpha", "/work/alpha", "missing")];
+      },
+    });
+    const listed = JSON.parse((await byName["projects_list"]!.invoke({})).output) as { projects: { name: string; state: string }[]; warnings: string[] };
+    expect(listed.projects).toEqual([expect.objectContaining({ name: "al[31mpha", state: "missing" })]);
+    expect(listed.warnings).toEqual(["project registry: the file could not be read; treating it as empty"]);
+  });
+
+  test("a client capability is read from initialize _meta.keryx only when it is exactly true", () => {
+    expect(clientSendsToProject(CAPABLE)).toBe(true);
+    expect(clientSendsToProject({ _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: "yes" } } })).toBe(false);
+    expect(clientSendsToProject({})).toBe(false);
+    expect(clientSendsToProject(undefined)).toBe(false);
+  });
+
+  test("refused before approval: an empty text, an unknown, an ambiguous or a missing project", () => {
+    const send = answering({ kind: "result", result: { opened: true } });
+    const byName = tools({
+      sendToProject: send,
+      projects: [entry("alpha", "/work/alpha"), entry("twin", "/work/twin-a"), entry("twin", "/work/twin-b"), entry("gone", "/work/gone", "missing")],
+    });
+    const refuse = (input: Record<string, unknown>): string | undefined => byName["project_session_send"]!.refuseBeforeApproval?.(input)?.output;
+    expect(refuse({ project: "alpha", text: "  " })).toContain("`text` is empty");
+    expect(refuse({ project: "nowhere", text: "hi" })).toContain('"nowhere" is not in the project registry');
+    expect(refuse({ project: "twin", text: "hi" })).toContain("names 2 registered projects");
+    expect(refuse({ project: "gone", text: "hi" })).toContain("missing");
+    expect(refuse({ project: "alpha", text: "hi", newSession: "yes" })).toContain("`newSession`");
+    // A registered project by name, path or id goes on to its approval.
+    expect(refuse({ project: "alpha", text: "hi" })).toBeUndefined();
+    expect(refuse({ project: "/work/alpha", text: "hi" })).toBeUndefined();
+    expect(refuse({ project: "id-alpha-11", text: "hi" })).toBeUndefined();
+    expect(sent).toEqual([]);
+  });
+
+  test("a JSON-RPC error from the client is a tool error naming it", async () => {
+    const byName = tools({ sendToProject: answering({ kind: "error", error: { code: -32601, message: "Method not found" } }) });
+    const result = await byName["project_session_send"]!.invoke({ project: "alpha", text: "hi" });
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("-32601: Method not found");
+    expect(sent).toEqual([{ project: "/work/alpha", text: "hi", newSession: false }]);
+  });
+
+  test("no answer within the wait: the error says delivery is unknown, not that nothing was sent", async () => {
+    const byName = tools({
+      sendTimeoutMs: 1,
+      sendToProject: (_request, signal) =>
+        new Promise((resolve) => signal.addEventListener("abort", () => resolve({ kind: "closed", reason: "withdrawn" }), { once: true })),
+    });
+    const result = await byName["project_session_send"]!.invoke({ project: "alpha", text: "hi" });
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("no answer from the client");
+    expect(result.output).toContain("unknown");
+  });
+
+  test("an answer the tool cannot read is an error, never a success", async () => {
+    const byName = tools({ sendToProject: answering({ kind: "result", result: { ok: true } }) });
+    const result = await byName["project_session_send"]!.invoke({ project: "alpha", text: "hi" });
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("not understood");
+  });
+
+  test("the assistant profile advertises the request; the shell profile does not", () => {
+    expect(keryxAcpProfileMeta("assistant").extensions).toContain(SEND);
+    expect(keryxAcpProfileMeta("shell").extensions).not.toContain(SEND);
+  });
+});

@@ -31,6 +31,8 @@
 //                           the client shows; only for a client that declared `_meta.keryx.operatorCards`
 //                           (TM-04 §6c)
 //   bus, reviewAgents       M2: omitted, so the factory never builds them
+//   assistant               `--profile assistant` only (flow 541): the registry, the live-session feed and the
+//                           client's `_keryx/assistant/send_to_project`, behind the assistant's three tools
 //
 // `read_file` keeps the client-`fs` routing the editor profile has
 // (`acpAwareReadFileTool`).
@@ -50,6 +52,7 @@ import { buildSessionSpawnDeps, type SessionSpawnDepsInput } from "../commands/s
 import type { ScheduleToolBinding } from "../commands/schedule-tools";
 import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
 import type { MetaprojectPort } from "../harness/tool/metaproject-port";
+import { assistantTools, type AcpAssistantToolsInput } from "./assistant-tools";
 import { acpAwareReadFileTool, type AcpFsReader } from "./capability-tools";
 import { prepareReviewTool, type RequestReviewDraft } from "./prepare-review";
 import type { AcpClientCapabilities } from "./protocol";
@@ -73,10 +76,10 @@ export interface AcpShellRosterInput {
   /** PAI-FKQQ3KWL96: this ACP session's id for orchestrator-log / package-write isolation. */
   readonly sessionId?: string;
   /**
-   * Flow 541: present when the session runs under `--profile assistant`. The seam the assistant's own
-   * tools are added at; the roster is the shell roster unchanged until then.
+   * Flow 541: present only when the session runs under `--profile assistant`. Adds the assistant's own tools
+   * (`projects_list`, `sessions_list`, `project_session_send`, `assistant-tools.ts`) to the shell roster.
    */
-  readonly assistant?: true;
+  readonly assistant?: AcpAssistantToolsInput;
   readonly referenceFolders?: readonly string[];
   /** Present only when the client advertised `_meta.keryx.askUser`; absent → `ask_user` is denied. */
   readonly askUser?: AskUserFn;
@@ -154,6 +157,7 @@ export function buildAcpShellSessionTools(input: AcpShellRosterInput): Interacti
   });
   if (input.requestReviewDraft) tools.push(prepareReviewTool(input.requestReviewDraft));
   if (input.sessionReviews) tools.push(input.sessionReviews);
+  if (input.assistant !== undefined) tools.push(...assistantTools(input.assistant));
   return tools.map((tool) => {
     if (tool.definition.name === "read_file") {
       return acpAwareReadFileTool(tool, root, input.clientCapabilities, input.readViaClient);

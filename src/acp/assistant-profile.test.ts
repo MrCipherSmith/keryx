@@ -86,7 +86,8 @@ test("the CLI accepts --profile assistant and it reports shell behaviour under i
   expect(isShellBehaviourProfile("assistant")).toBe(true);
   expect(isShellBehaviourProfile("shell")).toBe(true);
   expect(isShellBehaviourProfile("editor")).toBe(false);
-  expect(acpProfileExtensions("assistant")).toEqual(acpProfileExtensions("shell"));
+  // The shell profile's extensions, plus the assistant's send to a project's session (flow 541 T7).
+  expect(acpProfileExtensions("assistant")).toEqual([...acpProfileExtensions("shell"), "_keryx/assistant/send_to_project"]);
   const meta = keryxAcpProfileMeta("assistant");
   expect(meta.profile).toBe("assistant");
   expect(meta.liveSessions).toBe(true);
@@ -145,7 +146,7 @@ test("--profile assistant binds every session to the workspace, also below a git
     expect(statSync(workspace).isDirectory()).toBe(true);
     const input = await rosterInputOf(h, sessionId, captured);
     expect(input.root).toBe(workspace);
-    expect(input.assistant).toBe(true);
+    expect(input.assistant).toBeDefined();
     // The store keyed the session at the workspace too, and listing ignores the cwd asked for.
     expect(await listedCwds(h)).toEqual([workspace]);
     expect(await listedCwds(h, home)).toEqual([workspace]);
