@@ -86,6 +86,9 @@ await runAcpServer({
       return tool.invoke(args, { ...ctx, beginAutoReviewAssignment: async (...parameters) => {
         const assignment = await begin(...parameters);
         return {
+          settled() {
+            if ("settled" in assignment && typeof assignment.settled === "function") assignment.settled();
+          },
           beforeWrite(text, final) {
             assignment.beforeWrite(text, final);
             if (phase === "before-result") park(phase);

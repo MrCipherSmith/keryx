@@ -126,9 +126,9 @@ describe("review.json rounds join the Reviews list", () => {
     const [row] = mergeReviewStateRows([v2Row([stored])], [record([ready])], "gid", "me");
     expect(row!.attempts).toHaveLength(1);
     expect(row!.attempts[0]).toMatchObject({ id: "attempt-1", state: "completed", coverage: "complete", verdict: "comment", tokens: 1204112, publication: "pending" });
-    // A publication recorded in review.json reaches the joined attempt.
+    // The stored attempt's verified outcome takes precedence over state alone.
     const published = record([ready], { publications: [{ round: 1, headSha: sha("b"), verdict: "comment", at: "2026-11-26T10:00:00.000Z" }] });
-    expect(mergeReviewStateRows([v2Row([stored])], [published], "gid", "me")[0]!.attempts[0]!.publication).toBe("published");
+    expect(mergeReviewStateRows([v2Row([stored])], [published], "gid", "me")[0]!.attempts[0]!.publication).toBe("pending");
   });
 
   test("a settled session attempt reads running again only when the session resumed its round afterwards", () => {
@@ -139,12 +139,41 @@ describe("review.json rounds join the Reviews list", () => {
     expect(mergeReviewStateRows([v2Row([settled])], [record([resumed])], "gid", "me")[0]!.attempts.map(attempt => attempt.state)).toEqual(["running"]);
   });
 
-  test("a retry of the same range joins one session attempt per round, oldest first", () => {
+  test("ambiguous same-range legacy rounds are not overlaid on a stored attempt", () => {
     const first = v2Attempt({ id: "attempt-1", source: "session", state: "completed", createdAt: "2026-11-26T09:20:00.000Z" });
     const rounds = [round({ state: "ready", verdict: "comment" }), round({ number: 2, state: "planning", previousRound: 1, openedAt: "2026-11-26T10:00:00.000Z" })];
     const [row] = mergeReviewStateRows([v2Row([first])], [record(rounds)], "gid", "me");
-    expect(row!.attempts.map(attempt => attempt.id)).toEqual(["attempt-1", "org-repo-12-me#2"]);
-    expect(row!.attempts[0]!.verdict).toBe("comment");
+    expect(row!.attempts.map(attempt => attempt.id)).toEqual(["org-repo-12-me#1", "attempt-1", "org-repo-12-me#2"]);
+    expect(row!.attempts.find(attempt => attempt.id === "attempt-1")!.verdict).toBeNull();
+  });
+
+  test("an unregistered round cannot shift publication onto a later same-range attempt", () => {
+    const attempts = [
+      v2Attempt({ id: "second", source: "session", state: "completed", publication: "published", createdAt: "2026-11-26T10:00:00.000Z" }),
+      v2Attempt({ id: "third", source: "session", state: "completed", publication: "pending", createdAt: "2026-11-26T11:00:00.000Z" }),
+    ];
+    const rounds = [round({ state: "ready" }), round({ number: 2, state: "ready", openedAt: "2026-11-26T10:00:00.000Z" }),
+      round({ number: 3, state: "ready", openedAt: "2026-11-26T11:00:00.000Z" })];
+    const state = record(rounds, { publications: [{ round: 2, headSha: sha("b"), verdict: "comment", at: "2026-11-26T10:30:00.000Z" }] });
+    const [row] = mergeReviewStateRows([v2Row(attempts)], [state], "gid", "me");
+    expect(row!.attempts.find(attempt => attempt.id === "third")?.publication).toBe("pending");
+    expect(row!.attempts.find(attempt => attempt.id === "org-repo-12-me#2")?.publication).toBe("pending");
+  });
+
+  test("a stored session outcome cannot be promoted by a review.json publication", () => {
+    const stored = v2Attempt({ id: "attempt-1", source: "session", state: "completed", publication: "pending", sessionId: "session-1" });
+    const state = record([round({ state: "ready" })], { publications: [{ round: 1, headSha: sha("b"), verdict: "comment", at: "2026-11-26T10:00:00.000Z" }] });
+    expect(mergeReviewStateRows([v2Row([stored])], [state], "gid", "me")[0]?.attempts[0]?.publication).toBe("pending");
+  });
+
+  test("a package-backed round without verified store evidence does not claim publication", () => {
+    const state = record([round({ state: "ready", package: ".metaproject/reviews/example" })], { publications: [{ round: 1, headSha: sha("b"), verdict: "comment", at: "2026-11-26T10:00:00.000Z" }] });
+    expect(roundAttempts(state)[0]?.publication).not.toBe("published");
+  });
+
+  test("a publication on a different head does not publish a state-only round", () => {
+    const state = record([round({ state: "ready" })], { publications: [{ round: 1, headSha: sha("c"), verdict: "comment", at: "2026-11-26T10:00:00.000Z" }] });
+    expect(roundAttempts(state)[0]?.publication).toBe("pending");
   });
 
   test("desk-run status shows a session attempt with the verdict and tokens its round recorded", () => {
@@ -163,6 +192,8 @@ describe("review.json rounds join the Reviews list", () => {
     expect(shown!.usage).toEqual({ total: { totalTokens: 1204112, cost: { amount: 3.5, currency: "USD" } }, coordinator: {}, reviewers: [], partial: true });
     // Another range, another source, or no record: the attempt is left as stored.
     expect(withSessionRounds([run], [record([round({ headSha: sha("c"), verdict: "comment" })])])).toEqual([run]);
+    // Another session on the same range is not the attempt's identity.
+    expect(withSessionRounds([run], [record([other])])).toEqual([run]);
     expect(withSessionRounds([{ ...run, source: "manual" } as DeskRun], [record([own])])[0]!.result?.verdict).toBeNull();
     expect(withSessionRounds([run], [])).toEqual([run]);
   });

@@ -28,3 +28,10 @@ export function updateRoundTurn(runs: readonly DeskRun[], id: string, revision: 
   const { options } = advanceRequest({ reviewed, runs, current: revision, prState: "OPEN" });
   return { ...(options && { options }), mode: options ? reviewSessionMode(options.mode) : "trust", reopen: true, reviewedHead: reviewed.headSha };
 }
+
+/** Only after an explicit operator choice: do not carry hosted Auto limits into a Manual round. */
+export function manualUpdateRound(update: UpdateRoundTurn): UpdateRoundTurn {
+  if (!update.options || update.options.mode !== "auto") throw new Error("This update is not an Auto review.");
+  const { maxTokens: _tokens, maxMinutes: _minutes, autoPublish: _publish, ...settings } = update.options;
+  return { ...update, mode: "trust", options: { ...settings, mode: "manual" } };
+}

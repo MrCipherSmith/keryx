@@ -185,7 +185,7 @@ import { createVoiceRecapHandlers } from "./shell-voice-recap";
 import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { AutomaticReviewRun } from "../commands/automatic-review";
-import { automaticReviewStart, AUTO_REVIEW_UNAVAILABLE, clientStartsAutomaticReview, managedReviewTarget, matchesAutoReviewBinding, SESSION_AUTO_REVIEW_METHOD, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
+import { automaticReviewStart, AUTO_REVIEW_ACK_UPDATE, AUTO_REVIEW_UNAVAILABLE, clientAcceptsAutoReviewAcknowledgement, clientStartsAutomaticReview, managedReviewTarget, matchesAutoReviewBinding, SESSION_AUTO_REVIEW_METHOD, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
 import { automaticStartRound, automaticContinuationPackage, automaticContinuationPublicationProblem, verifyAutomaticContinuationTarget, verifiesAutomaticPackage, readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
 import { autoReviewBinding, autoReviewStatus, AUTO_REVIEW_OPERATOR_PAUSE, AUTO_REVIEW_OPERATOR_STOP } from "./automatic-review-status";
 import { automaticReviewSliceSize } from "../commands/round-limit";
@@ -2128,7 +2128,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Shell profile only: the editor profile's answer stays byte-for-byte
       // what it was (AC2). `_keryx/info` answers the same in either profile.
       // `liveSessions: true` tells a client that opening a session releases none.
-      ...(shellProfile ? { _meta: { keryx: { ...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)), ...(clientStartsAutomaticReview(capabilities) && { automaticReviewStart: true, automaticReviewContinue: true, automaticReviewStatus: true }), ...(requested !== undefined ? { referenceFolders: true } : {}), ...(telegramControlEnabled() ? { extensions: [...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)).extensions, ACP_TELEGRAM_SESSION_METHOD] } : {}) } } } : {}),
+      ...(shellProfile ? { _meta: { keryx: { ...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)), ...(clientStartsAutomaticReview(capabilities) && { automaticReviewStart: true, automaticReviewContinue: true, automaticReviewStatus: true }), ...(clientAcceptsAutoReviewAcknowledgement(capabilities) && { automaticReviewAcknowledgement: true }), ...(requested !== undefined ? { referenceFolders: true } : {}), ...(telegramControlEnabled() ? { extensions: [...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)).extensions, ACP_TELEGRAM_SESSION_METHOD] } : {}) } } } : {}),
     };
   }
 
@@ -3015,12 +3015,18 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         data: { sessionId },
       });
     }
-    const autoMeta = (obj["_meta"] as { keryx?: { automaticReviewStart?: unknown; automaticReviewContinue?: unknown; automaticReviewBinding?: unknown } } | undefined)?.keryx;
+    const autoMeta = (obj["_meta"] as { keryx?: { automaticReviewStart?: unknown; automaticReviewContinue?: unknown; automaticReviewBinding?: unknown; automaticReviewRequestId?: unknown } } | undefined)?.keryx;
     const rawAutoStart = autoMeta?.automaticReviewStart;
     const rawAutoContinue = autoMeta?.automaticReviewContinue;
     const rawAutoBinding = autoMeta?.automaticReviewBinding;
     if (rawAutoBinding !== undefined && rawAutoContinue !== true) refuse(invalidParams("Auto review binding requires Continue."));
     const autoNegotiated = shellProfile && clientStartsAutomaticReview(clientCapabilities) && clientStartsAutomaticReview(state.clientCapabilities);
+    const ackNegotiated = autoNegotiated && clientAcceptsAutoReviewAcknowledgement(clientCapabilities) && clientAcceptsAutoReviewAcknowledgement(state.clientCapabilities);
+    const autoRequestId = autoMeta?.automaticReviewRequestId;
+    if (ackNegotiated && autoRequestId !== undefined && ((typeof autoRequestId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(autoRequestId)) ||
+        (rawAutoStart === undefined && rawAutoContinue !== true))) {
+      refuse(invalidParams("Auto review acknowledgement requires a valid request id and explicit start or Continue."));
+    }
     if ((rawAutoStart !== undefined || rawAutoContinue !== undefined || reviewOptions?.mode === "auto") && !autoNegotiated) {
       refuse(invalidParams(AUTO_REVIEW_UNAVAILABLE));
     }
@@ -3275,10 +3281,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       let savedAuto: ReturnType<typeof readCheckpoints> | undefined;
       if (autoScope || (directReviewInput && (typedContinue || managedReview?.round !== undefined))) {
         try {
-          if (directReviewInput && managedReview?.round !== undefined) recoveringAuto = true;
           savedAuto = readCheckpoints();
-          if (!rawAutoContinue && !typedContinue && !autoScope) recoveringAuto = !!managedReview && savedAuto.has(managedReview.reviewId);
-          if (autoScope || savedAuto.size) {
+          const eligible = [...savedAuto.values()].filter(run => run.progress.lastDecision !== "stopped" && run.progress.lastDecision !== "complete");
+          const matching = managedReview && eligible.some(run => run.target.reviewId === managedReview.reviewId &&
+            run.target.round === managedReview.round && run.target.baseSha === managedReview.baseSha && run.target.headSha === managedReview.headSha);
+          recoveringAuto = rawAutoContinue === true || (managedReview ? !!matching : typedContinue && eligible.length > 0);
+          if (autoScope || recoveringAuto) {
             if (!writable()) throw new Error("Auto review needs a writable session.");
             autoOwner = ownCheckpoint();
             savedAuto = readCheckpoints(); // Read again with exclusive ownership.
@@ -3287,7 +3295,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           refuse(invalidParams(error instanceof Error ? error.message : "Auto review checkpoint is unreadable."));
         }
       }
-      const explicitAuto = managedReview && savedAuto?.get(managedReview.reviewId);
+      const explicitAuto = managedReview && (rawAutoContinue === true || recoveringAuto) ? savedAuto?.get(managedReview.reviewId) : undefined;
       if (rawAutoContinue === true && !explicitAuto) {
         refuse(invalidParams("There is no trusted Auto launch for this session and target. Refresh the review."));
       }
@@ -3337,7 +3345,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             return true;
           },
         });
-      } else if (autoOwner && (explicitAuto || (typedContinue && savedAuto?.size)) && directReviewInput) {
+      } else if (autoOwner && recoveringAuto && (explicitAuto || (!managedReview && typedContinue && savedAuto?.size)) && directReviewInput) {
         const candidates = explicitAuto ? [explicitAuto] : [...(savedAuto?.values() ?? [])];
         const verifyTarget = options.automaticReviewContinuation?.verifyTarget ?? verifyAutomaticContinuationTarget;
         const checked = await mapBounded(candidates, 4, async run => {
@@ -3380,7 +3388,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         if (autoCheckpoint.progress.stopReason && !autoCheckpoint.progress.stopReason.startsWith("Auto review paused:")) {
           delete autoCheckpoint.progress.stopReason;
         }
-        if (autoCheckpoint.progress.stopReason === AUTO_REVIEW_NO_PROGRESS) delete autoCheckpoint.progress.stopReason;
+        if (autoCheckpoint.progress.stopReason === AUTO_REVIEW_NO_PROGRESS ||
+            (rawAutoContinue === true && autoCheckpoint.progress.stopReason === "Auto review paused: token limit cannot fund the next request.")) {
+          delete autoCheckpoint.progress.stopReason;
+        }
         if (Date.now() >= autoReviewDeadline(autoCheckpoint)) {
           autoCheckpoint.progress.lastDecision = "paused";
           autoCheckpoint.progress.stopReason = "Auto review paused: active round time limit (deadline) reached.";
@@ -3412,6 +3423,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         };
         turn.autoControl = { generation: checkpoint.generation, apply };
         turn.revokeAutoReview = () => apply("stop");
+        if (ackNegotiated && typeof autoRequestId === "string" && (autoScope || rawAutoContinue === true)) {
+          sendUpdate(sessionId, { sessionUpdate: AUTO_REVIEW_ACK_UPDATE, requestId: autoRequestId,
+            action: autoScope ? "start" : "continue", binding: autoReviewBinding(checkpoint) });
+        }
       }
       await sessionMcp.get(sessionId)?.mcp.ready;
       // Read here and not in the prologue: an await between the busy check and the slot would admit a second turn.
@@ -3474,7 +3489,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         shellProfile ? { permissionMode: () => telegram === undefined && hubText === undefined ? modeOf(sessionId) : "ask", permissionReasons: true } : {},
       );
       const autoBudget = autoCheckpoint && autoReviewRequestBudget(autoCheckpoint, saveAuto, options.automaticReviewBudget);
-      const autoSpawn = autoCheckpoint && autoBudget && autoReviewSpawnBudget(autoCheckpoint, autoBudget, saveAuto, deps.maxOutputTokens);
+      const autoSpawn = autoCheckpoint && autoBudget && autoReviewSpawnBudget(autoCheckpoint, autoBudget, saveAuto, deps.maxOutputTokens, root);
       if (autoSpawn && autoCheckpoint) {
         const maxParallel = autoCheckpoint.settings.maxParallel;
         if (maxParallel !== undefined) deps.maxSubagentConcurrency = Math.min(maxParallel, deps.maxSubagentConcurrency ?? DEFAULT_REVIEW_PARALLEL);
@@ -3729,12 +3744,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Only THIS turn's own slot is released: deleting by id alone would, if
       // the busy guard above ever regressed, hand a later turn's slot away.
       if (activeTurns.get(sessionId) === turn) {
-        if (turn.managedReview && turn.operatorStopped && !timedOut && registry.canPersist(sessionId)) {
-          try { await stopManagedReviewRound(state.resolvedRoot, sessionId, turn.managedReview, () => registry.canPersist(sessionId)); }
+        const autoTurn = !!autoScope || rawAutoContinue === true || recoveringAuto;
+        const ownsProjection = () => autoTurn
+          ? !!autoCheckpoint && !!autoOwner && autoOwner.isCurrent(autoCheckpoint)
+          : registry.get(sessionId)?.lease === state.lease && !state.lease.released && registry.canPersist(sessionId);
+        if (turn.managedReview && turn.operatorStopped && !timedOut && ownsProjection()) {
+          try { await stopManagedReviewRound(state.resolvedRoot, sessionId, turn.managedReview, ownsProjection); }
           catch (error) { options.logError(`acp: could not mark the session review stopped: ${error instanceof Error ? error.message : String(error)}`); }
         }
         // A refused Auto turn must not settle work owned by another connection.
-        if (autoCheckpoint || (!autoScope && rawAutoContinue === undefined && !recoveringAuto)) {
+        if (ownsProjection()) {
           settleSessionReviews(state.resolvedRoot, sessionId, sessionJobs.get(sessionId)?.activeTaskTokens?.());
         }
         activeTurns.delete(sessionId);
@@ -3901,7 +3920,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return { obj, sessionId, cwd: typeof rawCwd === "string" && rawCwd.length > 0 ? rawCwd : process.cwd() };
   }
 
-  function handleSessionAutoReview(params: unknown) {
+  async function handleSessionAutoReview(params: unknown) {
     const method = SESSION_AUTO_REVIEW_METHOD;
     requireInitialized(method);
     refuseIfStopping(method);
@@ -3943,7 +3962,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         try {
           const stopped = { ...run, progress: { ...run.progress, lastDecision: "stopped" as const,
             settledAt: run.progress.settledAt ?? Date.now(), stopReason: AUTO_REVIEW_OPERATOR_STOP } };
-          owner.claim(stopped, stopped);
+          const claimed = owner.claim(stopped, stopped);
+          try {
+            await stopManagedReviewRound(state.resolvedRoot, sessionId, claimed.target, () => owner.isCurrent(claimed));
+          } catch (error) {
+            // The checkpoint is already stopped; a stale or already-paused projection must not undo it.
+            options.logError(`acp: could not mark the session review stopped: ${error instanceof Error ? error.message : String(error)}`);
+          }
         } finally { owner.release(); }
       }
       return { accepted: true };

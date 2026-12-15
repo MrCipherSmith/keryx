@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { reviewCommand } from "../commands/review";
 import { withFileLock } from "../lib/fs";
+import { saveProjectGithubBinding } from "./github-account-store";
+import { watcherTransaction } from "./watcher-db";
 import { buildRoundBlock, heldSection, mentionsFindingId, minorSection, partialPublishHeader, PUBLISHED_BODY_LIMIT, publishReview, reviewEvent, ROUND_BLOCK_LIMIT, withoutHeldSections, type PostResult, type ReviewEvent } from "./publish";
 import type { PremiseQuestionDecision } from "./operator-decisions";
 import { parseRoundBlocks, renderRoundBlock } from "./pr-comments";
@@ -71,6 +73,60 @@ afterEach(() => {
 });
 
 describe("publishReview", () => {
+  test("registered publication uses the verified connection", async () => {
+    makePackage({ ready: true });
+    const directory = path.join(root, "attempt");
+    mkdirSync(directory);
+    let current = true;
+    let boundPosts = 0;
+    let unboundPosts = 0;
+    const publication = {
+      directory, id: "attempt", verify: async () => { if (!current) throw new Error("access: binding changed"); },
+      github: async () => ({ cwd: root, connection: { login: "viewer", env: {} }, head: "a".repeat(40) }),
+    };
+    const options = {
+      publication, post: async () => { unboundPosts++; return { ok: true, detail: "wrong runner" }; },
+      githubRunner: () => async () => { boundPosts++; return { stdout: JSON.stringify({ id: 1 }), stderr: "", exitCode: 0 }; },
+      confirm: async () => { current = false; return true; },
+    };
+    await expect(publishReview(pkg, options)).rejects.toThrow(/binding changed/);
+    expect(boundPosts + unboundPosts).toBe(0);
+    current = true;
+    await publishReview(pkg, { ...options, confirm: async () => true });
+    expect(boundPosts).toBe(1);
+    expect(unboundPosts).toBe(0);
+  });
+
+  test("account generation changes invalidate confirmation and require a new card", async () => {
+    makePackage({ ready: true });
+    const old = process.env.KERYX_DATA_DIR;
+    process.env.KERYX_DATA_DIR = path.join(root, "data");
+    const directory = path.join(root, "attempt");
+    mkdirSync(directory);
+    let generation = 1;
+    let posts = 0;
+    const bind = () => watcherTransaction(db => saveProjectGithubBinding(db, root, "viewer", generation));
+    try {
+      bind();
+      const publication = { directory, id: "attempt", verify: async () => {}, github: async () => ({
+        cwd: root, head: "a".repeat(40), connection: { login: "viewer", env: {}, binding: { project: root, generation } },
+      }) };
+      const options = { publication, post: async () => ({ ok: true, detail: "unused" }),
+        githubRunner: () => async () => { posts++; return { stdout: "{}", stderr: "", exitCode: 0 }; } };
+      let first = "";
+      await publishReview(pkg, { ...options, confirm: async (_body, _ref, _event, epoch) => { first = epoch; return false; } });
+      await expect(publishReview(pkg, { ...options, confirm: async () => { generation++; bind(); return true; } }))
+        .rejects.toThrow(/account changed/i);
+      expect(posts).toBe(0);
+      expect(existsSync(path.join(directory, "publication-receipt.json"))).toBe(false);
+      let second = "";
+      await publishReview(pkg, { ...options, confirm: async (_body, _ref, _event, epoch) => { second = epoch; return false; } });
+      expect(second).not.toBe(first);
+    } finally {
+      if (old === undefined) delete process.env.KERYX_DATA_DIR; else process.env.KERYX_DATA_DIR = old;
+    }
+  });
+
   test("refuses a NOT READY package and lists the failing items; nothing is shown or posted", async () => {
     makePackage({ ready: false });
     const io = seams();
@@ -584,10 +640,16 @@ describe("publishReview: round-3 fixes of the shared publication guard", () => {
     expect(io.posts).toEqual([]);
   });
 
-  test("without GitHub's URL the receipt names the pull request, so Desktop counts the review as published", async () => {
+  test("an accepted review without a URL is recorded without inventing a link or reposting", async () => {
     withHead();
-    await publishReview(pkg, { post: posting().post, confirm: async () => true });
-    expect(JSON.parse(readFileSync(path.join(pkg, "publication-receipt.json"), "utf8"))).toMatchObject({ url: PR });
+    const io = posting();
+    const result = await publishReview(pkg, { post: io.post, confirm: async () => true });
+    expect(result.posted).toBe(true);
+    expect(result.url).toBeUndefined();
+    expect(JSON.parse(readFileSync(path.join(pkg, "publication-receipt.json"), "utf8"))).toEqual({ posted: true, event: "COMMENT" });
+    expect(JSON.parse(readFileSync(path.join(pkg, "published.json"), "utf8")).url).toBeUndefined();
+    await expect(publishReview(pkg, { post: io.post, confirm: async () => true })).rejects.toThrow(/already been published/);
+    expect(io.posts).toHaveLength(1);
   });
 
   test("the receipt is written to the Attempt and to the package: losing the Attempt's copy does not allow a second post", async () => {
@@ -595,7 +657,7 @@ describe("publishReview: round-3 fixes of the shared publication guard", () => {
     const attempt = path.join(root, "attempt");
     mkdirSync(attempt);
     const publication = { directory: attempt, id: "0b0c1d2e-0000-4000-8000-000000000001" };
-    const url = "https://github.com/x/y/pull/1#pullrequestreview-7";
+    const url = `${PR}#pullrequestreview-7`;
     await publishReview(pkg, { post: posting(url).post, confirm: async () => true, publication });
     for (const dir of [attempt, pkg]) expect(JSON.parse(readFileSync(path.join(dir, "publication-receipt.json"), "utf8"))).toMatchObject({ url });
     rmSync(path.join(attempt, "publication-receipt.json"));

@@ -37,7 +37,7 @@ export function mergedLine(reviewedHead: string, mergedHead?: string): string {
 }
 
 /** `{}`: a POST was started and its result is unknown. `url` or `posted`: GitHub accepted it. */
-export type PublicationReceipt = { url?: string; posted?: true; event?: PublishedEvent; at?: string; registered?: true; verdict?: PublicationVerdict };
+export type PublicationReceipt = { url?: string; posted?: true; event?: PublishedEvent; at?: string; registered?: true; verdict?: PublicationVerdict; commit?: string };
 
 export const withPublicationLock = <T>(directory: string, work: () => Promise<T>): Promise<T> =>
   withFileLock(path.join(directory, "publication.lock"), work);
@@ -64,12 +64,13 @@ export async function readPublicationReceipt(directory: string): Promise<Publica
   try {
     const value: unknown = JSON.parse(raw);
     if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-    const { url, posted, event, at, registered, verdict } = value as Record<string, unknown>;
+    const { url, posted, event, at, registered, verdict, commit } = value as Record<string, unknown>;
     if ((url !== undefined && (typeof url !== "string" || url === "")) ||
         (posted !== undefined && posted !== true) || (event !== undefined && !publicationEvent(event))) return {};
     const publishedEvent = publicationEvent(event);
     return {
       ...(typeof url === "string" && { url }), ...(posted === true && { posted }),
+      ...(typeof commit === "string" && /^[a-f0-9]{40}$/i.test(commit) && { commit: commit.toLowerCase() }),
       ...(publishedEvent && { event: publishedEvent }),
       ...(typeof at === "string" && { at }), ...(registered === true && { registered }),
       ...((verdict === "approve" || verdict === "suggestions" || verdict === "changes" || verdict === "comment") && { verdict }),
@@ -96,7 +97,8 @@ export async function readPublicationCopies(directories: readonly string[], key?
   const urls = copies.flatMap(copy => copy.url ? [copy.url] : []);
   const ids = urls.map(url => key ? publicationReviewId(url, key) ?? url : url);
   const events = copies.flatMap(copy => copy.event ? [copy.event] : []);
-  if (new Set(ids).size > 1 || new Set(events).size > 1) return { conflict: true as const };
+  const commits = copies.flatMap(copy => copy.commit ? [copy.commit] : []);
+  if (new Set(ids).size > 1 || new Set(events).size > 1 || new Set(commits).size > 1) return { conflict: true as const };
   const receipt = copies.find(copy => copy.url && copy.event) ?? copies.find(copy => copy.url) ??
     copies.find(copy => copy.posted) ?? copies[0];
   return { conflict: false as const, receipt };
@@ -123,20 +125,21 @@ export const receiptPublished = (receipt: PublicationReceipt | undefined): boole
   receipt !== undefined && (receipt.url !== undefined || receipt.posted === true);
 
 /** Persist the intent before the network call, so a lost response never leads to a second review. */
-export async function beginPublicationReceipt(directory: string): Promise<void> {
-  if (await writeFileAtomicIfAbsent(receiptPath(directory), "{}") !== "written") {
+export async function beginPublicationReceipt(directory: string, commit?: string): Promise<void> {
+  if (await writeFileAtomicIfAbsent(receiptPath(directory), JSON.stringify(commit ? { commit } : {})) !== "written") {
     throw new Error("unavailable: A previous submission has an unknown result. Check the pull request before sending another review.");
   }
 }
 
 /** GitHub accepted the review; `url` when it said where, and what it posted when the publisher knows it. */
 export const confirmPublicationReceipt = (directory: string, url: string | undefined,
-  posted?: { event?: PublishedEvent; verdict?: PublicationVerdict; at?: string | undefined; registered?: boolean | undefined }): Promise<void> =>
+  posted?: { event?: PublishedEvent; verdict?: PublicationVerdict; at?: string | undefined; registered?: boolean | undefined; commit?: string | undefined }): Promise<void> =>
   writeFileAtomic(receiptPath(directory), JSON.stringify({
     ...(url === undefined ? { posted: true } : { url }),
     ...(posted?.event && { event: posted.event }),
     ...(posted?.verdict && { verdict: posted.verdict }),
     ...(posted?.at && { at: posted.at }),
+    ...(posted?.commit && { commit: posted.commit }),
     ...(posted?.registered && { registered: true }),
   }), { mode: 0o600 });
 

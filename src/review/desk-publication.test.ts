@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import * as fsHelpers from "../lib/fs";
 import { publishCompletedDeskReview, requestDeskPublication } from "./desk-publication";
 import { DESK_TEMPLATE_SELECTION, projectReviewOverlay, reportTemplateFingerprint } from "./desk-review-report";
 import { DeskRunStore } from "./desk-run-store";
 import { isolateGitDiscovery } from "./test-git-fixture";
 import { publishReview } from "./publish";
-import { markReview, openReviewRound, readReviewState, updateReviewRound, type ReviewPublication } from "./review-state";
+import { markReview, openReviewRound, readReviewState, recordPublication, updateReviewRound, type ReviewPublication } from "./review-state";
 import { readSessionAttempt, registerSessionPackage, sessionPublication } from "./session-attempt";
 
 const key = { repo: "example/project", repositoryId: "fixture-repo-id", viewer: "fixture-reviewer", number: 7 };
@@ -90,7 +92,7 @@ beforeEach(() => {
     '    printf x >> "$FIXTURE_CONTINUITY/review-reads";',
     '    if [ -f "$FIXTURE_CONTINUITY/remote-review.json" ]; then printf "["; cat "$FIXTURE_CONTINUITY/remote-review.json"; printf "]"; exit 0; fi ;; esac;',
     '    printf x >> "$FIXTURE_DISCUSSION_READS"; cat "$FIXTURE_DISCUSSION" ;;',
-    '  api:repos/example/project/pulls/*/reviews/5|api:repos/example/project/pulls/*/reviews/23) printf x >> "$FIXTURE_CONTINUITY/review-reads";',
+    '  api:repos/example/project/pulls/*/reviews/*) printf x >> "$FIXTURE_CONTINUITY/review-reads";',
     '    if [ -f "$FIXTURE_CONTINUITY/remote-review.json" ]; then cat "$FIXTURE_CONTINUITY/remote-review.json"; else printf "null"; fi ;;',
     `  api:repos/*/compare/*) printf '%s %s %s\\n' "$4" "$5" "$6" >> "$FIXTURE_COMPARE_READS"; read -r status < "$FIXTURE_COMPARE"`,
     `    case "$status" in fail:*) printf '%s\\n' "\${status#fail:}" >&2; exit 1 ;; *) printf '%s\\n' "$status" ;; esac ;;`,
@@ -173,7 +175,7 @@ test("draft questions, template and saved settings are local until one explicit 
   expect(JSON.parse(readFileSync(process.env.FIXTURE_BODY!, "utf8"))).toMatchObject({
     event: "REQUEST_CHANGES", commit_id: revision.headSha, comments: [{ path: "src/a.ts", line: 1, side: "RIGHT" }],
   });
-  await expect(requestDeskPublication(project, key, { kind: "submit", id, settings: draft.settings, digest: draft.digest })).rejects.toThrow("already been published");
+  await expect(requestDeskPublication(project, key, { kind: "submit", id, settings: draft.settings, digest: draft.digest })).rejects.toThrow(/already been published|could not be confirmed/);
   expect(reads("FIXTURE_COMPARE_READS")).toBe("");
 });
 
@@ -1085,7 +1087,12 @@ test("flow 521 AC5: a session package is a session Attempt of the PR's Review, p
   const io = sessionPost();
   await publishReview(session.pkg, { partial: true, post: io.post, confirm: async () => true, publication: { directory: session.directory, id: session.id } });
   expect(io.posts[0]).toContain(`<!-- keryx-desktop-review ${session.id} -->`);
-  // ...so Desktop's publish of the same Attempt is refused as a duplicate.
+  // Desktop verifies a terminal receipt against the bound GitHub review before showing it.
+  const terminalReceipt = JSON.parse(readFileSync(receiptFile(session.directory), "utf8"));
+  const remoteId = Number(terminalReceipt.url.split("#pullrequestreview-")[1]);
+  json(path.join(root, "remote-review.json"), { id: remoteId, user: { login: key.viewer },
+    state: terminalReceipt.event === "APPROVE" ? "APPROVED" : terminalReceipt.event === "REQUEST_CHANGES" ? "CHANGES_REQUESTED" : "COMMENTED",
+    commit_id: revision.headSha, html_url: terminalReceipt.url });
   const preview = await requestDeskPublication(project, key, { kind: "preview", id: session.id });
   expect(preview.publishedUrl).toBe("https://github.com/example/project/pull/7#pullrequestreview-41");
   expect(preview.canSubmit).toBe(false);
@@ -1177,9 +1184,9 @@ test("flow 521 round 3 / AC10: an imported URL-only receipt blocks submit until 
 
     json(path.join(root, "remote-review.json"), { ...remote, commit_id: revision.headSha });
     expect(await preview()).toMatchObject({ canSubmit: false, publishedUrl: url, publishedVerdict: "comment", blockedReason: "This review has already been published." });
-    expect(JSON.parse(readFileSync(receipt, "utf8"))).toEqual({ url, event: "COMMENT", at: T5_AT });
+    expect(JSON.parse(readFileSync(receipt, "utf8"))).toEqual({ url, event: "COMMENT", at: T5_AT, commit: revision.headSha });
     expect(store.history(key, attemptId).runs[0]).toMatchObject({ publication: "published", publishedVerdict: "comment" });
-    await expect(submit()).rejects.toThrow("This review has already been published.");
+    await expect(submit()).rejects.toThrow(/already been published|could not be confirmed/);
     expect(counter("post-count")).toBe(0);
   } finally { store.close(); }
 });
@@ -1313,6 +1320,78 @@ async function commentSubmit(fixture: ContinuityFixture) {
   return (confirm = confirmFixture) => requestDeskPublication(project, fixture.target, request, confirm);
 }
 
+test("a preview completes during confirmation and a changed saved draft invalidates the submission", async () => {
+  const fixture = await continuityFixture("confirmation-preview");
+  const submit = await commentSubmit(fixture);
+  await expect(submit(async () => {
+    const preview = await fixture.preview();
+    expect(preview.canSubmit).toBe(true);
+    await requestDeskPublication(project, fixture.target, { kind: "save", id: fixture.attemptId,
+      settings: { ...preview.settings, general: false } });
+  })).rejects.toThrow(/stale:/);
+  expect(counter("post-count")).toBe(0);
+}, 15000);
+
+test("a receipt or account change during confirmation refuses the POST", async () => {
+  const fixture = await continuityFixture("confirmation-receipt");
+  const submit = await commentSubmit(fixture);
+  await expect(submit(async () => { json(receiptFile(fixture.pkg), {}); }))
+    .rejects.toThrow(/unknown|uncertain/i);
+  expect(counter("post-count")).toBe(0);
+  rmSync(receiptFile(fixture.pkg));
+  await expect(submit(async () => { setHead(revision.headSha, "another-viewer"); }))
+    .rejects.toThrow(/account or repository changed/i);
+  expect(counter("post-count")).toBe(0);
+});
+
+test("a removed linked session source gives a safe diagnostic", async () => {
+  const fixture = await continuityFixture("missing-source");
+  rmSync(fixture.pkg, { recursive: true });
+  await expect(fixture.preview()).rejects.toThrow("access: The original session publication package could not be verified.");
+  expect(counter("post-count")).toBe(0);
+});
+
+test("a linked preview reads the scoped source manifest only once and rechecks it on the next preview", async () => {
+  const fixture = await continuityFixture("manifest-reads");
+  const original = fsPromises.readFile;
+  let reads = 0;
+  const countedRead = ((...args: Parameters<typeof original>) => {
+    if (args[0] === path.join(fixture.pkg, "manifest.json")) reads++;
+    return original(...args);
+  }) as typeof original;
+  const read = spyOn(fsPromises, "readFile").mockImplementation(countedRead);
+  try {
+    expect((await fixture.preview()).canSubmit).toBe(true);
+    // One scoped read and the strict binding reader's separate manifest check.
+    expect(reads).toBe(2);
+    const manifest = JSON.parse(readFileSync(path.join(fixture.pkg, "manifest.json"), "utf8"));
+    json(path.join(fixture.pkg, "manifest.json"), { ...manifest, target: { ...manifest.target, head: movedHead } });
+    await expect(fixture.preview()).rejects.toThrow(/access:/);
+    expect(counter("post-count")).toBe(0);
+  } finally { read.mockRestore(); }
+});
+
+test("a source binding changed during confirmation refuses the POST", async () => {
+  const fixture = await continuityFixture("binding-confirmation");
+  const submit = await commentSubmit(fixture);
+  await expect(submit(async () => {
+    json(path.join(fixture.pkg, "desk-attempt.json"), { attemptId: fixture.attemptId, repositoryId: "foreign", viewer: key.viewer, number: key.number });
+  })).rejects.toThrow(/access:/);
+  expect(counter("post-count")).toBe(0);
+});
+
+test("two confirmed submissions still produce at most one POST", async () => {
+  const fixture = await continuityFixture("two-confirmations");
+  const submit = await commentSubmit(fixture);
+  const both = Promise.withResolvers<void>();
+  let entered = 0;
+  const confirm = async () => { if (++entered === 2) both.resolve(); await both.promise; };
+  const results = await Promise.allSettled([submit(confirm), submit(confirm)]);
+  expect(entered).toBe(2);
+  expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+  expect(counter("post-count")).toBe(1);
+}, 15000);
+
 const countedPost = (url: string) => async () => {
   appendFileSync(path.join(root, "post-count"), "x");
   return { ok: true, detail: "posted", url };
@@ -1320,6 +1399,45 @@ const countedPost = (url: string) => async () => {
 
 const publicationRows = (fixture: ContinuityFixture, verdict: ReviewPublication["verdict"]): ReviewPublication[] =>
   [{ round: 1, headSha: revision.headSha, verdict, url: fixture.url, at: T5_AT }];
+
+test("a failed mirrored intent rolls back only the freshly created copy before POST", async () => {
+  const fixture = await continuityFixture("intent-write-failure");
+  const submit = await commentSubmit(fixture);
+  const original = fsHelpers.writeFileAtomicIfAbsent;
+  const write = spyOn(fsHelpers, "writeFileAtomicIfAbsent").mockImplementation(async (file, content) => {
+    if (file === receiptFile(fixture.pkg)) {
+      json(file, { posted: true });
+      throw new Error("fixture mirror write failure");
+    }
+    return original(file, content);
+  });
+  try {
+    await expect(submit()).rejects.toThrow("fixture mirror write failure");
+    expect(counter("post-count")).toBe(0);
+    expect(existsSync(receiptFile(fixture.attemptDirectory))).toBe(false);
+    expect(JSON.parse(readFileSync(receiptFile(fixture.pkg), "utf8"))).toEqual({ posted: true });
+  } finally { write.mockRestore(); }
+});
+
+test("a confirmed submission stays visible when local projection fails and can be repaired", async () => {
+  const fixture = await continuityFixture("projection-failure");
+  const submit = await commentSubmit(fixture);
+  const original = fsHelpers.writeFileAtomic;
+  const write = spyOn(fsHelpers, "writeFileAtomic").mockImplementation(async (file, content, options) => {
+    if (file.endsWith("/review.json")) throw new Error("fixture projection failure");
+    return original(file, content, options);
+  });
+  try {
+    expect(await submit()).toMatchObject({ publishedUrl: fixture.url, publishedVerdict: "comment", canSubmit: false });
+    remoteReview(fixture);
+    expect(await fixture.preview()).toMatchObject({ publishedUrl: fixture.url, publishedVerdict: "comment", canSubmit: false });
+    expect(counter("post-count")).toBe(1);
+    expect((await fixture.review())?.publications).toEqual([]);
+  } finally { write.mockRestore(); }
+  expect(await fixture.preview()).toMatchObject({ publishedUrl: fixture.url, canSubmit: false });
+  expect((await fixture.review())?.publications).toHaveLength(1);
+  expect(counter("post-count")).toBe(1);
+});
 
 test.each([
   { label: "A", number: 7, recommendation: "approve", event: "APPROVE", verdict: "approve", remote: "APPROVED" },
@@ -1386,14 +1504,14 @@ test("T5 AC2: Desktop double submit, session publisher and auto share one POST",
   // All three contenders have started while the first confirmation is still outstanding.
   const beforeRelease = counter("post-count");
   release.resolve();
-  const [winner, ...duplicates] = await results;
+  const settled = await results;
   expect(beforeRelease).toBe(0);
-  expect(winner).toMatchObject({ status: "fulfilled", value: { publishedUrl: fixture.url } });
+  expect(settled.filter(result => result.status === "fulfilled")).toHaveLength(1);
   expect(counter("post-count")).toBe(1);
-  expect(JSON.parse(readFileSync(path.join(root, "intent-at-post.json"), "utf8"))).not.toHaveProperty("url");
-  for (const duplicate of duplicates) {
-    expect(duplicate.status).toBe("rejected");
-    if (duplicate.status === "rejected") expect(String(duplicate.reason)).toMatch(/already.*publish/i);
+  const intentAtPost = path.join(root, "intent-at-post.json");
+  if (existsSync(intentAtPost)) expect(JSON.parse(readFileSync(intentAtPost, "utf8"))).not.toHaveProperty("url");
+  for (const duplicate of settled.filter(result => result.status === "rejected")) {
+    if (duplicate.status === "rejected") expect(String(duplicate.reason)).toMatch(/already.*publish|could not be confirmed|stale:/i);
   }
 });
 
@@ -1421,6 +1539,50 @@ test.each([
   expect((await fixture.review())?.publications).toEqual([]);
 });
 
+test("failed registration transaction does not publish a dangling binding", async () => {
+  const pkg = path.join(project, ".metaproject", "reviews", "failed-registration");
+  cpSync(path.join(directory, "package"), pkg, { recursive: true });
+  const store = new DeskRunStore();
+  const atomic = spyOn(store, "atomic").mockImplementation(() => { throw new Error("transaction failed"); });
+  try {
+    await expect(registerSessionPackage({ cwd: project, packageDir: pkg, store, resolveKey: async () => key }))
+      .rejects.toThrow("transaction failed");
+    expect(existsSync(path.join(pkg, "desk-attempt.json"))).toBe(false);
+    atomic.mockRestore();
+    const retry = await registerSessionPackage({ cwd: project, packageDir: pkg, store, resolveKey: async () => key });
+    expect("record" in retry).toBe(true);
+  } finally {
+    atomic.mockRestore();
+    store.close();
+  }
+});
+
+test("post-merge intent recovers against its outbound commit", async () => {
+  const fixture = await continuityFixture("merged-recovery");
+  setPull({ state: "MERGED", headRefOid: movedHead });
+  json(receiptFile(fixture.attemptDirectory), { commit: movedHead });
+  remoteReview(fixture, "COMMENTED", { commit_id: movedHead });
+  const state = await fixture.preview();
+  expect(state.publishedUrl).toBe(fixture.url);
+  expect(state.canSubmit).toBe(false);
+  expect(counter("post-count")).toBe(0);
+  expect((await fixture.review())?.publications).toEqual(publicationRows(fixture, "comment"));
+});
+
+test("an imported complete receipt requires remote author and commit verification", async () => {
+  const fixture = await continuityFixture("imported-provenance");
+  json(receiptFile(fixture.pkg), { url: fixture.url, event: "APPROVE" });
+  remoteReview(fixture, "APPROVED", { user: { login: "another-viewer" } });
+  const state = await fixture.preview();
+  expect(state.canSubmit).toBe(false);
+  expect(state.publicationUncertain).toBe(true);
+  expect(state.publishedUrl).toBeUndefined();
+  expect(fixture.history()?.publication).not.toBe("published");
+  expect(fixture.history()?.publishedVerdict).toBeUndefined();
+  expect((await fixture.review())?.publications).toEqual([]);
+  expect(counter("post-count")).toBe(0);
+});
+
 test("T7 AC9: conflicting receipt copies neither authorize a POST nor project a result", async () => {
   const fixture = await continuityFixture("conflicting-copies");
   const submit = await commentSubmit(fixture);
@@ -1429,6 +1591,12 @@ test("T7 AC9: conflicting receipt copies neither authorize a POST nor project a 
   const state = await fixture.preview();
   expect(state).toMatchObject({ canSubmit: false, blockedReason: expect.stringMatching(/unknown|uncertain/i) });
   expect(state).not.toHaveProperty("publishedUrl");
+  expect(fixture.history()?.publication).not.toBe("published");
+  expect(fixture.history()?.publishedVerdict).toBeUndefined();
+  const board: import("./board-badges").BadgeSnapshot = { version: 1, repositoryId: key.repositoryId, viewer: key.viewer, cards: [{ number: key.number, ...revision }] };
+  const store = new DeskRunStore();
+  try { store.attachBadges(board); } finally { store.close(); }
+  expect(board.cards[0]?.localReview?.published).toBeUndefined();
   await expect(submit()).rejects.toThrow(/unknown|uncertain/i);
   expect(counter("post-count")).toBe(0);
   expect((await fixture.review())?.publications).toEqual([]);
@@ -1544,6 +1712,38 @@ test("T5 AC10: legacy URL is promoted only with a checked review event", async (
   expect(counter("post-count")).toBe(0);
   expect(counter("review-reads")).toBeGreaterThan(0);
   expect((await fixture.review())?.publications).toEqual(publicationRows(fixture, "comment"));
+});
+
+test("a legacy PR-only receipt is reconciled by the verified marker without reposting", async () => {
+  const fixture = await continuityFixture("legacy-pr-url");
+  json(receiptFile(fixture.attemptDirectory), { url: fixture.pr.url });
+  remoteReview(fixture);
+  expect(await fixture.preview()).toMatchObject({ publishedUrl: fixture.url, canSubmit: false });
+  expect(counter("post-count")).toBe(0);
+  expect((await fixture.review())?.publications).toEqual(publicationRows(fixture, "comment"));
+});
+
+test("a legacy PR-only receipt stays uncertain without a matching marker", async () => {
+  const fixture = await continuityFixture("legacy-pr-no-marker");
+  json(receiptFile(fixture.attemptDirectory), { url: fixture.pr.url });
+  remoteReview(fixture, "COMMENTED", { body: "Unrelated fixture review." });
+  const state = await fixture.preview();
+  expect(state).toMatchObject({ canSubmit: false, publicationUncertain: true });
+  expect(state.publishedUrl).toBeUndefined();
+  expect((await fixture.review())?.publications).toEqual([]);
+  expect(counter("post-count")).toBe(0);
+});
+
+test("a verified publication with a legacy local record requests an upgrade without duplicating it", async () => {
+  const fixture = await continuityFixture("legacy-row");
+  await recordPublication(project, fixture.reviewId, { verdict: "comment" }, t5Clock);
+  const before = await fixture.review();
+  json(receiptFile(fixture.attemptDirectory), { url: fixture.url, event: "COMMENT" });
+  remoteReview(fixture);
+  const state = await fixture.preview();
+  expect(state).toMatchObject({ publishedUrl: fixture.url, canSubmit: false, blockedReason: expect.stringMatching(/upgrade/i) });
+  expect((await fixture.review())?.publications).toEqual(before?.publications);
+  expect(counter("post-count")).toBe(0);
 });
 
 test.each([

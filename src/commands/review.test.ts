@@ -21,6 +21,7 @@ import { replaceRoutingLayer } from "../harness/routing/settings";
 import type { RoutingConfigLayer } from "../harness/routing/config";
 import { setModelProfileField } from "../harness/routing/model-profile";
 import { privateGitEnv } from "../review/autonomous-run";
+import { registerSessionPackage } from "../review/session-attempt";
 
 const ORIGINAL_CWD = process.cwd();
 let ROOT = "";
@@ -411,6 +412,32 @@ test("`review complete` prints a warning, and still closes, when the tracker can
   expect(code).toBe(0);
   expect(stderr).toContain("warning: could not read the PR state");
   expect(JSON.parse(await readFile(path.join(pkg, "manifest.json"), "utf8")).status).toBe("closed");
+});
+
+test("completed registered review warns when the registration refresh fails", async () => {
+  const previous = process.env.KERYX_DATA_DIR;
+  process.env.KERYX_DATA_DIR = path.join(ROOT, "data");
+  try {
+    const pkg = await prBoundPackage("registered-close-offline");
+    const manifest = JSON.parse(await readFile(path.join(pkg, "manifest.json"), "utf8"));
+    manifest.target.ref = GATE_PR;
+    manifest.target.base = "b".repeat(40);
+    await writeFile(path.join(pkg, "manifest.json"), JSON.stringify(manifest));
+    const registered = await registerSessionPackage({ cwd: ROOT, packageDir: pkg,
+      resolveKey: async () => ({ repo: "acme/app", number: 7, repositoryId: "repo-id", viewer: "viewer" }) });
+    if (!("record" in registered)) throw new Error(registered.skipped);
+    errors = [];
+    await reviewCommand(["complete", pkg], {
+      prLookup: async () => null, prFiles: async () => null,
+      registerSession: async () => { throw new Error("offline"); },
+    });
+    expect(JSON.parse(await readFile(path.join(pkg, "manifest.json"), "utf8")).status).toBe("closed");
+    expect(errors.join("\n")).toContain("warning:");
+    expect(process.exitCode).toBe(0);
+  } finally {
+    if (previous === undefined) delete process.env.KERYX_DATA_DIR;
+    else process.env.KERYX_DATA_DIR = previous;
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -1139,10 +1166,12 @@ test("in a keryx session, `review tier` prints the model of the category the dis
   });
   // The session the host exported; `tierRouted` repeats it in flags.
   const env: Record<string, string> = { KERYX_SESSION_PROVIDER: "ollama", KERYX_SESSION_MODEL: "llama3.1:latest" };
-  const keys = [...Object.keys(env), "KERYX_REVIEW_SESSION_HOSTED"];
+  const keys = [...Object.keys(env), "KERYX_REVIEW_SESSION_HOSTED", "KERYX_REVIEW_SESSION_OPTIONS"];
   const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   try {
     delete process.env.KERYX_REVIEW_SESSION_HOSTED;
+    // Launch settings also mark a host-started review, even when all model pools are empty.
+    delete process.env.KERYX_REVIEW_SESSION_OPTIONS;
     Object.assign(process.env, env);
     // A review the agent began on its own: its reviewers are ordinary children and resolve Subagents, which is unset
     // here and so is the session's model. The operator's Review setting is named as not applied, never silently dropped.

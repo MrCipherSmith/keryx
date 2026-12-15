@@ -12,6 +12,7 @@ import type { AgentDeps, AgentIO } from "./agent";
 import { callRound, okReply as done, scriptedProvider, type Script } from "./agent.test-helpers";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import type { SlateSessionRef } from "../session/slate-lifecycle";
+import { AutomaticReviewRun } from "./automatic-review";
 
 /** ~12K estimated tokens per result and under the 50KB spill threshold, so it stays inline in history. */
 const BIG = "x".repeat(48_000);
@@ -36,7 +37,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-async function run(scripts: Script[], bigOutput: string, prune: boolean): Promise<string[]> {
+async function run(scripts: Script[], bigOutput: string, prune: boolean, bound = false): Promise<string[]> {
   const { provider } = scriptedProvider(scripts);
   const results: string[] = [];
   const io: AgentIO = {
@@ -55,7 +56,9 @@ async function run(scripts: Script[], bigOutput: string, prune: boolean): Promis
     onContextCompaction: () => {},
   };
   const slateSession: SlateSessionRef = { dir, cwd: dir, opened: false };
-  await runAgentTurn(io, deps, [], "go", prune ? { slateSession, pruneArchive: true } : {});
+  const review = new AutomaticReviewRun(dir, { url: "https://github.com/o/r/pull/1", baseSha: "base", headSha: "head", verifyCreatedPackage: async () => true });
+  if (bound) review.bindContinuation({ id: "r", dir });
+  await runAgentTurn(io, deps, [], "go", { ...(prune ? { slateSession, pruneArchive: true } : {}), ...(bound ? { automaticReview: true, automaticReviewRun: review, automaticReviewSliceSize: 100 } : {}) });
   return results;
 }
 
@@ -126,4 +129,13 @@ test("flow 387 review r3 F-033: a cycle of large re-reads is eventually refused,
   const results = await run(scripts, BIG, true);
   expect(results.some(refused)).toBe(true);
   expect(results.filter((r) => r.startsWith("x")).length).toBeLessThan(30);
+});
+
+test("bound Auto can reread after every previous result is pruned", async () => {
+  const scripts: Script[] = [callRound("r1", "read_spill", "{}"), callRound("r2", "read_spill", "{}"), callRound("r3", "read_spill", "{}")];
+  for (let i = 0; i < 8; i++) scripts.push(callRound(`o${i}`, "other", JSON.stringify({ i })));
+  scripts.push(callRound("r4", "read_spill", "{}"), done);
+  const results = await run(scripts, BIG, true, true);
+  expect(results.some(refused)).toBe(false);
+  expect(results.filter(r => r.startsWith("x"))).toHaveLength(12);
 });

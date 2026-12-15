@@ -3785,9 +3785,10 @@ async function runAgentTurnCore(
    * was rejected: a cycle that is pruned once per lap would net to zero and never be refused,
    * whereas a once-only reset still lets the count reach the cap on the second lap.
    */
+  const pendingReviewCreations = new Map<string, string>();
   const resetOnceSignatures = new Set<string>();
   const forgetHiddenHashes = (): void => {
-    if (segmentedReview() || hashByCallId.size === 0) return;
+    if (hashByCallId.size === 0) return;
     const visible = new Set<string>();
     for (const m of history) {
       if (m.role !== "tool" || m.toolCallId === undefined || isClearedToolResult(m)) continue;
@@ -5247,6 +5248,21 @@ async function runAgentTurnCore(
           caughtToolErrors.push({ toolName: call.name, message });
         }
       }
+      if (reviewRun?.scoped && !reviewRun.packageDir && call.name === "shell_exec" && result.isError !== true && deps.jobRegistry) {
+        const input = parseToolInput(call.input);
+        if (typeof input.command === "string" && reviewRun.approvesShell(input.command)) {
+          try {
+            const handle: unknown = JSON.parse(result.output);
+            if (handle && typeof handle === "object" && "task_id" in handle && typeof handle.task_id === "string" &&
+                "status" in handle && handle.status === "running") {
+              const job = deps.jobRegistry.get(handle.task_id);
+              if (job?.command === input.command && job.phase === "background") pendingReviewCreations.set(handle.task_id, input.command);
+            }
+          } catch {
+            // Foreground command output is not a task handle.
+          }
+        }
+      }
       if (precomputedResult === undefined && storedAnswer === undefined && selfAnswered === undefined) {
         await rememberAskUserAnswer(call, result, options, now(), reviewRun);
       }
@@ -5411,6 +5427,25 @@ async function runAgentTurnCore(
     //
     // `provenance: "tool"` and not `"project"`: this text came out of a
     // command, not out of the operator's own words.
+    if (pendingReviewCreations.size > 0 && reviewRun && deps.jobRegistry) {
+      const outcome = await waitForReviewJobs(deps.jobRegistry, reviewRun, signal);
+      if (outcome === "aborted") return { finishReason: "interrupted" };
+      if (outcome === "timeout") {
+        system("\n[budget] Auto review paused: timed out waiting for a review job. Reconcile it before continuing.\n");
+        return { finishReason: "budget" };
+      }
+      for (const [id, command] of pendingReviewCreations) {
+        const job = deps.jobRegistry.get(id);
+        if (!job || job.command !== command || job.status === "running") {
+          system("\n[budget] Auto review paused: creation job outcome is unavailable. Reconcile it before continuing.\n");
+          return { finishReason: "budget" };
+        }
+        const tail = deps.jobRegistry.readOutputSince(id, 0);
+        const output = [job.outputHead ?? "", tail.ok ? tail.output : ""].join("\n");
+        await reviewRun.observe(command, { output, isError: job.status !== "completed" });
+      }
+      pendingReviewCreations.clear();
+    }
     const completions = deps.jobRegistry?.drainUndelivered() ?? [];
     if (completions.length > 0) {
       history.push({ role: "user", content: scrub(buildTaskNotification(completions)), provenance: "tool", ts: now() });

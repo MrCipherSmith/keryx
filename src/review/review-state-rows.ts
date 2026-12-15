@@ -50,7 +50,8 @@ function roundAttempt(record: ReviewRecord, round: ReviewRound, current: boolean
   const elapsed = ROUND_ATTEMPT_STATE[round.state] === "running" && deadline !== undefined && deadline <= Date.now();
   const state = elapsed ? "budget" : !current && ROUND_ATTEMPT_STATE[round.state] === "running" ? "cancelled" : ROUND_ATTEMPT_STATE[round.state];
   const finished = state === "completed";
-  const published = record.publications.some(publication => publication.round === round.number);
+  const published = round.package === null && record.publications.some(publication =>
+    publication.round === round.number && publication.headSha === round.headSha);
   const settings = savedReviewSettings(round.settingsKey);
   const assignments = round.plan?.assignments;
   const partial = settings?.orchestrator === false || (assignments && assignments.done < assignments.total);
@@ -116,6 +117,7 @@ function chronologicalRounds(stored: readonly ReviewAttemptSummary[], session: r
     const first = group.attempts[0]!;
     const prior = unpaired?.attempts[0];
     if (unpaired && prior && unpaired.session !== group.session && sameRange(prior, first) &&
+        (unpaired.session ? first.source !== "session" : prior.source !== "session") &&
         (!prior.settings || !first.settings || deskOptionsKey(prior.settings) === deskOptionsKey(first.settings))) {
       unpaired = undefined;
     } else {
@@ -140,9 +142,18 @@ function joinSessionAttempts(stored: readonly ReviewAttemptSummary[], records: r
   for (const record of records) {
     const rounds = [...record.rounds].sort((a, b) => a.number - b.number);
     for (const [index, attempt] of roundAttempts(record).entries()) {
-      const at = output.findIndex(candidate => candidate.source === "session" && !taken.has(candidate.id) && sameRange(candidate, attempt));
+      // Range alone is not an identity: missing registrations can shift every later match.
+      const matchingRounds = records.flatMap(item => item.rounds).filter(candidate => sameRange(candidate, attempt));
+      const matchingAttempts = output.filter(candidate => candidate.source === "session" && sameRange(candidate, attempt));
+      const candidate = matchingAttempts[0];
+      const compatible = !candidate?.sessionId || !attempt.sessionId || candidate.sessionId === attempt.sessionId;
+      const at = compatible && matchingRounds.length === 1 && matchingAttempts.length === 1
+        ? output.findIndex(candidate => candidate === matchingAttempts[0] && !taken.has(candidate.id))
+        : -1;
       if (at < 0) {
-        session.push(attempt);
+        // A same-range stored session may be this round: its evidence decides publication.
+        session.push(matchingAttempts.length && attempt.publication === "published"
+          ? { ...attempt, publication: "pending" } : attempt);
         continue;
       }
       taken.add(output[at]!.id);
@@ -165,7 +176,7 @@ function joinSessionAttempt(stored: ReviewAttemptSummary, round: ReviewRound, at
     findings: stored.findings ?? attempt.findings,
     verdict: stored.verdict ?? attempt.verdict,
     tokens: stored.tokens ?? attempt.tokens,
-    publication: attempt.publication === "published" ? "published" : stored.publication ?? attempt.publication,
+    publication: stored.publication,
   };
 }
 
@@ -181,7 +192,9 @@ export function withSessionRounds<T extends DeskRun>(runs: readonly T[], records
   return runs.map(run => {
     if (run.source !== "session") return run;
     const matching = rounds.filter(round => sameRange(round, run)).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
-    const round = matching.filter(item => item.sessionId !== null && item.sessionId === run.sessionId).at(-1) ?? matching.at(-1);
+    const identified = matching.filter(item => item.sessionId !== null && item.sessionId === run.sessionId);
+    const legacy = matching.filter(item => item.sessionId === null || !run.sessionId);
+    const round = identified.length === 1 ? identified[0] : identified.length === 0 && matching.length === 1 ? legacy[0] : undefined;
     if (!round) return run;
     const verdict = run.result && run.result.verdict === null && round.verdict ? { result: { ...run.result, verdict: round.verdict } } : {};
     const usage = !run.usage && round.usage.tokens > 0 ? { usage: sessionUsage(round) } : {};

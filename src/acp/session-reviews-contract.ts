@@ -3,6 +3,7 @@ import type { DeskRunKey } from "../review/desk-run-types";
 import { reviewStateId } from "../review/review-state-id";
 export type { SessionReviewSummary } from "../review/session/contract";
 
+export const AUTO_REVIEW_ACK_UPDATE = "_keryx/auto_review_ack";
 export const SESSION_AUTO_REVIEW_METHOD = "_keryx/session_auto_review";
 export const SESSION_REVIEWS_METHOD = "_keryx/session_reviews";
 export const SESSION_REVIEW_REQUEST_METHOD = "_keryx/session_review_request";
@@ -14,6 +15,12 @@ export type AutomaticReviewStart = DeskRunKey & { sessionId: string; baseSha: st
 export function clientStartsAutomaticReview(caps: { _meta?: { keryx?: unknown } } | undefined): boolean {
   const meta = caps?._meta?.keryx;
   return !!meta && typeof meta === "object" && Reflect.get(meta, "automaticReviewStart") === true;
+}
+
+/** The client opted in to the correlated, post-claim update. */
+export function clientAcceptsAutoReviewAcknowledgement(caps: { _meta?: { keryx?: unknown } } | undefined): boolean {
+  const meta = caps?._meta?.keryx;
+  return clientStartsAutomaticReview(caps) && !!meta && typeof meta === "object" && Reflect.get(meta, "automaticReviewAcknowledgement") === true;
 }
 
 export function automaticReviewStart(value: unknown, sessionId: string, target: ManagedReviewTarget): AutomaticReviewStart | undefined {

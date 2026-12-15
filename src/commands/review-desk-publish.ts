@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, realpath } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { z } from "zod";
@@ -7,6 +7,7 @@ import { PUBLICATION_REQUEST_LIMIT, type PublicationOptionId, type PublicationRe
 import type { DeskRunKey } from "../review/desk-run-types";
 import { PUBLISHED_BODY_LIMIT } from "../review/publish";
 import { isAutonomousEnv } from "../review/run-profile";
+import { resolveProjectRoot } from "../session/paths";
 
 export const DESK_PUBLISH_USAGE =
   "keryx review desk-publish --json --repo owner/name --repository-id ID --viewer LOGIN --number N (--request <JSON> | --request-file <path>)\n" +
@@ -124,6 +125,11 @@ async function confirmSubmit(key: DeskRunKey, state: PublicationState): Promise<
   throw new Error("permission: Publication cancelled. No review was sent.");
 }
 
+/** Resolve only within the current checkout; linked worktrees have their own .git file. */
+export async function deskPublicationCheckout(cwd: string): Promise<string> {
+  return realpath(resolveProjectRoot(await realpath(cwd)));
+}
+
 export async function runReviewDeskPublish(args: string[]): Promise<void> {
   if (!args.length || args.includes("--help") || args.includes("-h")) {
     console.log(DESK_PUBLISH_USAGE);
@@ -158,7 +164,7 @@ export async function runReviewDeskPublish(args: string[]): Promise<void> {
   }
   if (input.kind === "submit" && process.stdin.isTTY !== true) throw new Error(TERMINAL_REQUIRED);
   const { requestDeskPublication } = await import("../review/desk-publication");
-  const result = await requestDeskPublication(process.cwd(), targetKey, input, state => confirmSubmit(targetKey, state));
+  const result = await requestDeskPublication(await deskPublicationCheckout(process.cwd()), targetKey, input, state => confirmSubmit(targetKey, state));
   await new Promise<void>((resolve, reject) =>
     process.stdout.write(JSON.stringify(result) + "\n", error => error ? reject(error) : resolve()),
   );

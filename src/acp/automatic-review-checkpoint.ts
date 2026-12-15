@@ -29,7 +29,7 @@ const plan = z.object({ slices: count, waves: count, assignments: z.object({ don
 const resultPath = z.string().regex(/^raw\/[\w-]+-w[1-9]\d*\.txt$/);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const assignment = z.object({ key: z.string().min(1).max(256), ref: resultPath });
-const journalEntry = assignment.extend({ state: z.enum(["started", "writing", "committed", "incomplete"]), digest: hash.optional() })
+const journalEntry = assignment.extend({ state: z.enum(["started", "writing", "committed", "incomplete"]), digest: hash.optional(), settled: z.boolean().optional() })
   .refine(entry => (entry.state === "started") === (entry.digest === undefined));
 const sliceSchema = z.object({ size: count.min(1).max(DEFAULT_MAX_ROUNDS), requests: count.max(DEFAULT_MAX_ROUNDS), advanced: z.boolean(), exhausted: z.boolean() });
 const EMPTY_SLICE_LIMIT = 2;
@@ -154,6 +154,11 @@ export function ownAutoReviewCheckpoint(dir: string, sessionId: string, writable
       if (run.generation !== generation) throw new Error("Auto review checkpoint generation changed.");
       replace(run.target.reviewId, generation, run);
     },
+    isCurrent(run: AutoReviewCheckpoint): boolean {
+      if (run.generation !== generation || !writable() || !lease.holds()) return false;
+      try { return readAutoReviewCheckpoints(dir, sessionId).get(run.target.reviewId)?.generation === generation; }
+      catch { return false; } // Unreadable authority cannot authorize a projection.
+    },
     release: () => lease.release(),
   };
 }
@@ -200,7 +205,7 @@ export async function beginAutoReviewAssignment(run: AutoReviewCheckpoint, save:
   if (progress.planRevision && progress.planRevision !== revision) throw new Error(planChanged);
   const entries = progress.journal ??= [];
   const prior = entries.find(entry => entry.ref === ref || entry.key === key);
-  const retry = prior?.state === "incomplete" && prior.ref === ref && prior.key === key;
+  const retry = prior?.state === "incomplete" && prior.settled === true && prior.ref === ref && prior.key === key;
   if (retry) {
     const text = await scopedFile(pkg.dir, ref, EVIDENCE_BYTES);
     if (text === undefined || digest(text) !== prior.digest) throw new Error("Auto review partial assignment record changed or is unreadable.");
@@ -219,12 +224,17 @@ export async function beginAutoReviewAssignment(run: AutoReviewCheckpoint, save:
   else entries.push(entry);
   if (revision) progress.planRevision = revision;
   save();
+  let childSettled = false;
   return {
+    // Called only after the native turn promise actually resolves, not on a timeout.
+    settled() { childSettled = true; },
     beforeWrite(text: string, final: boolean) {
-      if (options.signal?.aborted || !["running", "paused"].includes(progress.lastDecision) || entry.state !== "started") {
+      const pausedSettled = progress.lastDecision === "paused" && childSettled && !final;
+      if ((options.signal?.aborted && !pausedSettled) || !["running", "paused"].includes(progress.lastDecision) || entry.state !== "started") {
         throw new Error("Auto review assignment no longer owns the result write.");
       }
       if (Buffer.byteLength(text) > EVIDENCE_BYTES) throw new Error("Auto review assignment result exceeds its evidence limit.");
+      if (childSettled) entry.settled = true;
       entry.digest = digest(text);
       entry.state = "writing";
       if (final && options.key) recordSavedReviewAssignment(run, { file, key, text });
@@ -442,10 +452,13 @@ export function autoReviewRequestBudget(run: AutoReviewCheckpoint, save: () => v
     if (Date.now() >= deadline) stop("time limit (deadline) reached");
     if (progress.stopReason) throw new ModelRequestBudgetStop(progress.stopReason);
   };
-  return { check, stop, remaining, reserve(request: NormalizedRequest, childRemaining = Infinity) {
+  return { check, stop, remaining, bounded: cap !== Infinity || costCap !== undefined, reserve(request: NormalizedRequest, childRemaining = Infinity, persist?: () => void) {
     check();
     const available = Math.min(remaining(), childRemaining);
-    if (available === Infinity && costCap === undefined) return { request, settle: () => 0 };
+    if (available === Infinity && costCap === undefined) {
+      persist?.();
+      return { request, settle: () => 0 };
+    }
     let input = inputTokenBound(request);
     if (input !== undefined && input >= available && request.tools?.length) {
       request = { ...request, tools: request.tools.map(({ description: _description, ...tool }) => ({
@@ -457,7 +470,12 @@ export function autoReviewRequestBudget(run: AutoReviewCheckpoint, save: () => v
       return stop("no reliable input/output token estimate");
     }
     const output = Math.min(request.budget.maxOutputTokens, available - input);
-    if (output < 1) return stop("token limit cannot fund the next request");
+    if (output < 1) {
+      if (childRemaining < remaining() && remaining() > input) {
+        throw new ModelRequestBudgetStop("Auto review child share cannot fund the next request.");
+      }
+      return stop("token limit cannot fund the next request");
+    }
     const reserved = input + output;
     const money = costCap === undefined ? undefined : (progress.money ??= { spent: 0, reserved: 0 });
     const rate = money && host.costUsd?.(request, input, output);
@@ -467,7 +485,7 @@ export function autoReviewRequestBudget(run: AutoReviewCheckpoint, save: () => v
       money.reserved += rate;
     }
     progress.reservedTokens = (progress.reservedTokens ?? 0) + reserved;
-    save();
+    (persist ?? save)();
     return { request: { ...request, budget: { maxOutputTokens: output, runReservation: reserved } }, settle(actual?: { input: number; output: number; total: number }) {
       if (!actual) return reserved;
       progress.reservedTokens = (progress.reservedTokens ?? 0) - reserved;
@@ -537,11 +555,16 @@ export function checkpointReviewProvider(provider: ProviderPort, run: AutoReview
           throw new ModelRequestBudgetStop(AUTO_REVIEW_NO_PROGRESS);
         }
       }
-      const reservation = hooks.budget.reserve(request, childRemaining);
+      if (hooks.budget.bounded && provider.describe().descriptor.providerId === "openai-codex") {
+        hooks.budget.stop("the Codex subscription provider cannot enforce an output token limit; choose a supported provider or remove the cap");
+      }
       const { counters } = run.progress;
-      if (!hooks.child) counters.requests += 1;
-      if (sliceSize !== undefined && run.progress.slice) run.progress.slice.requests += 1;
-      hooks.save();
+      // Commit reservation and request accounting in one durable write before dispatch.
+      const reservation = hooks.budget.reserve(request, childRemaining, () => {
+        if (!hooks.child) counters.requests += 1;
+        if (sliceSize !== undefined && run.progress.slice) run.progress.slice.requests += 1;
+        hooks.save();
+      });
       let input = 0, output = 0, total = 0;
       let known = false;
       try {
@@ -573,23 +596,65 @@ export function checkpointReviewProvider(provider: ProviderPort, run: AutoReview
 }
 
 
+/** Resolve weights from the bound package, never from model-supplied attachments. */
+async function assignmentWeights(root: string, run: AutoReviewCheckpoint, inputs: readonly Record<string, unknown>[]): Promise<number[]> {
+  if (inputs.every(input => input.assignment === undefined && input.save_result_to === undefined)) return inputs.map(() => 1);
+  const dir = run.package?.dir;
+  if (!dir) throw new Error("Auto review wave has no verified package.");
+  const [planText, queueText, manifestText] = await Promise.all([
+    scopedFile(dir, "plan.json", EVIDENCE_BYTES), scopedFile(dir, "desktop-dispatch.json", EVIDENCE_BYTES),
+    scopedFile(dir, "slices/manifest.json", EVIDENCE_BYTES),
+  ]);
+  if (!planText || !queueText || !manifestText || (run.progress.planRevision && digest(planText) !== run.progress.planRevision)) throw new Error(planChanged);
+  let queue: z.infer<typeof dispatch>; let manifest: { slices: { id: string; files: string[] }[] };
+  try {
+    queue = dispatch.parse(JSON.parse(queueText));
+    manifest = z.object({ slices: z.array(z.object({ id: z.string(), files: z.array(z.string()) })) }).parse(JSON.parse(manifestText));
+  } catch (cause) { throw new Error("Auto review assignment scope is unreadable.", { cause }); }
+  const routes = queue.modelRouting;
+  const fixed = digest(JSON.stringify([digest(planText), routes.map(route => JSON.stringify([route.assignmentKey, route.result, [...route.slices].sort()])).sort()]));
+  if (run.progress.fixedDispatch && run.progress.fixedDispatch !== fixed) throw new Error("Auto review assignment mapping changed.");
+  const evidenceKey = digest(JSON.stringify([fixed, digest(manifestText)]));
+  if (run.progress.verifiedDispatch && run.progress.verifiedDispatch !== evidenceKey) throw new Error("Auto review assignment scope changed.");
+  if (new Set(routes.map(route => path.resolve(root, route.result))).size !== routes.length ||
+      new Set(routes.map(route => route.assignmentKey)).size !== routes.length ||
+      new Set(manifest.slices.map(slice => slice.id)).size !== manifest.slices.length) throw new Error("Auto review assignment mapping is ambiguous.");
+  return inputs.map(input => {
+    const target = typeof input.assignment === "string" ? input.assignment : input.save_result_to;
+    if (typeof target !== "string") throw new Error("Auto review assignment destination is missing.");
+    const file = path.resolve(root, target);
+    if (path.dirname(file) !== path.join(dir, "raw")) throw new Error("Auto review assignment destination is outside the bound package.");
+    const route = routes.find(item => path.resolve(root, item.result) === file);
+    if (!route || !route.slices.length) throw new Error("Auto review assignment file scope is unavailable.");
+    const slices = route.slices.map(id => manifest.slices.find(slice => slice.id === id));
+    if (slices.some(slice => !slice)) throw new Error("Auto review assignment slice is unavailable.");
+    return Math.max(1, new Set(slices.flatMap(slice => slice?.files ?? [])).size);
+  });
+}
+
 /** Split an actual scheduler wave before its first child can spend from it. */
-export function autoReviewSpawnBudget(run: AutoReviewCheckpoint, budget: ReturnType<typeof autoReviewRequestBudget>, save: () => void, maxOutputTokens?: number) {
+export function autoReviewSpawnBudget(run: AutoReviewCheckpoint, budget: ReturnType<typeof autoReviewRequestBudget>, save: () => void, maxOutputTokens?: number, root = process.cwd()) {
   const { progress } = run;
-  const weight = (input: Record<string, unknown>) => Math.max(1, Array.isArray(input.context_files) ? new Set(input.context_files).size : 0);
-  let prepared = new Map<string, number>();
+  let prepared: Promise<Map<string, number>> = Promise.resolve(new Map());
   let wave: { admitted: boolean } = { admitted: false };
   return {
     prepare(inputs: readonly Record<string, unknown>[]) {
       wave = { admitted: false };
-      prepared = new Map();
+      if (!inputs.length) { prepared = Promise.resolve(new Map()); return; }
+      if (!budget.bounded) { prepared = Promise.resolve(new Map(inputs.map(input => [JSON.stringify(input), Infinity]))); return; }
       const remaining = budget.remaining();
-      const total = inputs.reduce((sum, input) => sum + weight(input), 0);
-      for (const input of inputs) prepared.set(JSON.stringify(input), Math.floor(remaining * (weight(input) / total)));
+      prepared = assignmentWeights(root, run, inputs).then(weights => {
+        const total = weights.reduce((sum, n) => sum + n, 0);
+        return new Map(inputs.map((input, i) => [JSON.stringify(input), Math.floor(remaining * ((weights[i] ?? 0) / total))]));
+      });
+      // Attach a handler immediately; invoke reports the failure before dispatch.
+      void prepared.catch(() => {});
     },
     async invoke(tool: InteractiveTool, input: Record<string, unknown>, ctx: InteractiveToolContext) {
       const key = JSON.stringify(input);
-      const tokens = prepared.get(key);
+      let tokens: number | undefined;
+      try { tokens = (await prepared).get(key); }
+      catch (error) { return { isError: true, output: error instanceof Error ? error.message : String(error) }; }
       const selected = tokens === undefined ? { admitted: false } : wave;
       // Valid duplicate calls still have the same weight/share, but a sequential call must never reuse a past wave.
       if (ctx.signal?.aborted) return { isError: true, output: "Auto review child was cancelled." };

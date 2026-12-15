@@ -241,3 +241,18 @@ test("a live Auto launch shows the host default deadline before starting", async
   await click(btn("Manual"));
   expect(document.body.textContent).not.toContain("35 min from start");
 });
+
+
+test("an unsupported Auto host offers an explicit working Manual launch", async () => {
+  const calls: unknown[][] = [];
+  await render({ ...defaults, onApply: async (...values) => { calls.push(values); } }, { auto: false });
+  expect(document.body.textContent).toMatch(/Manual|update/i);
+  expect(btn("Auto").getAttribute("aria-pressed")).toBe("true");
+  expect(btn("Start review").disabled).toBe(true);
+  expect(calls).toHaveLength(0);
+  await click(btn("Manual"));
+  expect(btn("Start review").disabled).toBe(false);
+  await click(btn("Start review"));
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.[2]).toMatchObject({ mode: "manual" });
+});

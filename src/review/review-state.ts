@@ -492,6 +492,16 @@ export async function recordPublication(
     if (current.state === "closed") throw new ReviewStateError("refused", `review ${id} is closed`);
     const round = input.round === undefined ? currentRound(current) : current.rounds.find((r) => r.number === input.round);
     if (!round) throw new ReviewStateError("not-found", input.round === undefined ? `review ${id} has no round` : `review ${id} has no round ${input.round}`);
+    const reviewId = publicationReviewId(input.url, current.pr);
+    if (reviewId !== undefined) {
+      const existing = current.publications.filter(row => publicationReviewId(row.url, current.pr) === reviewId);
+      if (existing.length) {
+        if (existing.length !== 1 || existing.some(row => row.round !== round.number || row.headSha !== round.headSha || row.verdict !== input.verdict)) {
+          throw new ReviewStateError("refused", "Publication receipt conflicts with a recorded publication.");
+        }
+        return { next: null, result: { review: current, round } };
+      }
+    }
     current.publications.push({ round: round.number, headSha: round.headSha, verdict: input.verdict, ...(input.url && { url: input.url }), at });
     if (round === currentRound(current)) current.state = "published";
     return { next: current, summary: `round ${round.number} ${input.verdict}${input.url ? ` ${input.url}` : ""}`, result: { review: current, round } };

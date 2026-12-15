@@ -5343,3 +5343,27 @@ test("only the operator's own top-level line switches review-auto on", async () 
     setReviewSystem("inherit");
   }
 });
+
+test("yielded scoped plan binds before the next model request", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "auto-yield-plan-"));
+  const dir = path.join(root, ".metaproject", "reviews", REVIEW_ID);
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, "manifest.json"), "{}");
+  const command = "keryx review plan --target https://github.com/o/r/pull/1 --ref base --head head --host keryx-shell --automatic";
+  let status: "running" | "completed" = "running";
+  const job = () => ({ jobId: "job1", command, status, phase: "background" as const, outputHead: `plan: .metaproject/reviews/${REVIEW_ID}\n` });
+  const registry = {
+    get: () => job(), list: () => [job()], drainUndelivered: () => [],
+    readOutputSince: () => ({ ok: true, output: "" }),
+    onCompletion: (cb: (id: string) => void) => { queueMicrotask(() => { status = "completed"; cb("job1"); }); return () => {}; },
+  } as unknown as NonNullable<AgentDeps["jobRegistry"]>;
+  const tool: InteractiveTool = { definition: { name: "shell_exec", description: "", inputSchema: { type: "object", properties: {} }, risk: "shell" },
+    invoke: async () => ({ output: JSON.stringify({ task_id: "job1", status: "running" }), isError: false }) };
+  let verified = 0;
+  const review = new AutomaticReviewRun(root, { url: "https://github.com/o/r/pull/1", baseSha: "base", headSha: "head", verifyCreatedPackage: async () => { verified++; return true; } });
+  const { provider, requests } = scriptedProvider([shellRound("plan", command), [{ kind: "text_delta", text: "done" }, { kind: "model_end" }]]);
+  await runAgentTurn({ write: () => {}, permissionMode: () => "ask" }, { ...baseDeps(provider), cwd: root, tools: [tool], jobRegistry: registry }, [], "review", { automaticReview: true, automaticReviewRun: review, automaticReviewSliceSize: 10 });
+  expect(requests[1]?.systemInstruction).toContain("Continue the existing package");
+  expect(verified).toBe(1);
+  expect(review.packageDir).toBe(dir);
+});

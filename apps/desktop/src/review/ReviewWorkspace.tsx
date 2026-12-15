@@ -2,7 +2,7 @@ import { Banner } from "../components/Status";
 import { Button } from "../components/Button";
 import type { DeskRevision, DeskRun, DeskRunKey } from "../../../../src/review/desk-run-types";
 import type { ReviewState } from "../../../../src/review/review-entity";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useToast } from "../components/Toasts";
 import { errMessage } from "../lib/format";
 import type { FlowCard } from "../platform/commands";
@@ -10,7 +10,7 @@ import { reviewRun } from "../platform/reviewRuns";
 import { pendingManualQuestions } from "./ReviewProgress";
 import { latestAttempt, launchAction, ReviewRuns } from "./ReviewRuns";
 import { reviewIsArchived } from "./ReviewLifecycle";
-import type { reviewPublish } from "./ReviewPublishDialog";
+import { PublicationWorkspaceHost, type reviewPublish } from "./ReviewPublishDialog";
 import { ReviewRunDialog, ReviewRunHistory } from "./ReviewRunDialog";
 import type { ReviewLifecycleCommand } from "./ReviewLifecycle";
 import { ReviewFindingsLedger } from "./ReviewFindingsLedger";
@@ -205,6 +205,18 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
         if (outcome === "skipped") toast({ level: "info", title: "Update review did not start", body: "Another action of this review is still running. Try again when it finishes." });
       });
   }, [card, sessionActive, local.runs, local.request, onRefreshBoard, toast]);
+  const registerPublicationWorkspace = useContext(PublicationWorkspaceHost);
+  const currentRequest = useRef(local.request);
+  currentRequest.current = local.request;
+  const currentUpdateReview = useRef(updateReview);
+  currentUpdateReview.current = updateReview;
+  const registeredRuns = local.loaded ? local.runs : undefined;
+  useEffect(() => {
+    registerPublicationWorkspace?.({ cwd, target: subject, working: local.working, loaded: local.loaded,
+      runs: registeredRuns ?? [], update: (run, revision) => currentUpdateReview.current(run, revision),
+      refresh: () => { void currentRequest.current({ kind: "status" }); } });
+  }, [registerPublicationWorkspace, cwd, subject, local.working, local.loaded, registeredRuns]);
+  useEffect(() => () => registerPublicationWorkspace?.(null), [registerPublicationWorkspace]);
   const publication = { cwd, target: subject, url: card.url, publishCommand, onUpdateReview: updateReview };
   const start = useCallback(() => {
     if (sessionOwnsAction || local.review?.unavailable) return;

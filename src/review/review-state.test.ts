@@ -257,6 +257,18 @@ describe("round updates (AC3)", () => {
 });
 
 describe("publish, mark, note, list", () => {
+  test("recording the same GitHub review is idempotent and conflicting verdicts are refused", async () => {
+    await open();
+    const url = "https://github.com/Org/Repo/pull/7#pullrequestreview-123";
+    await recordPublication(root, ID, { verdict: "comment", url }, opts);
+    const before = readFileSync(reviewStatePath(root, ID), "utf8");
+    const repeated = await recordPublication(root, ID, { verdict: "comment", url }, opts);
+    expect(repeated.review.publications).toHaveLength(1);
+    expect(readFileSync(reviewStatePath(root, ID), "utf8")).toBe(before);
+    await refused(recordPublication(root, ID, { verdict: "approve", url }, opts), "refused", /conflict/i);
+    expect(readFileSync(reviewStatePath(root, ID), "utf8")).toBe(before);
+  });
+
   test("publish records the round's head and marks the review published; mark ready re-derives", async () => {
     await open();
     await updateReviewRound(root, ID, { state: "ready", verdict: "comment" }, opts);

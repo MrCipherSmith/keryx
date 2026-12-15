@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Dialog } from "../components/ui";
 import type { AutoReviewAction, AutoReviewBinding, AutoReviewStatus } from "../../../../src/acp/session-reviews-contract";
 import { Button } from "../components/Button";
 import { absoluteTime, errMessage } from "../lib/format";
@@ -20,8 +22,11 @@ export function AutoReviewPanel({ sessionId, viewer, busy, read, actOnRun }: Pro
   const [readError, setReadError] = useState("");
   const [actionError, setActionError] = useState("");
   const [working, setWorking] = useState(false);
+  const [stopBinding, setStopBinding] = useState<AutoReviewBinding | null>(null);
+  const [deadlineTick, setDeadlineTick] = useState(0);
   const pending = useRef(false);
   const refresh = useRef<() => void>(() => {});
+  useEffect(() => { setStopBinding(null); }, [sessionId, viewer]);
   useEffect(() => {
     let current = true;
     let inFlight = false;
@@ -53,6 +58,16 @@ export function AutoReviewPanel({ sessionId, viewer, busy, read, actOnRun }: Pro
     return () => { current = false; window.clearInterval(timer); window.removeEventListener("focus", poll); };
   }, [sessionId, viewer, busy, read]);
 
+  useEffect(() => {
+    const next = Math.min(...runs.filter(run => run.actions.includes("continue") && run.deadline > Date.now()).map(run => run.deadline));
+    if (!Number.isFinite(next)) return;
+    const timer = window.setTimeout(() => {
+      setDeadlineTick(tick => tick + 1);
+      refresh.current();
+    }, Math.min(next - Date.now(), 2_147_483_647));
+    return () => window.clearTimeout(timer);
+  }, [runs, deadlineTick]);
+
   async function control(action: AutoReviewAction, binding: AutoReviewBinding) {
     if (pending.current) return;
     pending.current = true;
@@ -79,8 +94,14 @@ export function AutoReviewPanel({ sessionId, viewer, busy, read, actOnRun }: Pro
         {run.remainingTokens !== undefined && ` · ${run.remainingTokens.toLocaleString()} available under token cap`}</div>
       <div>{run.lastProgressAt === undefined ? "No recorded progress time" : `Last verified progress: ${absoluteTime(new Date(run.lastProgressAt).toISOString())}`}</div>
       {run.reason && <p>{run.reason}</p>}
-      {run.actions.map(action => <Button key={action} type="button" size="sm" disabled={working || (action === "continue" && busy)}
-        onClick={() => void control(action, run.binding)}>{actionLabel[action]}</Button>)}
+      {run.actions.map(action => <Button key={action} type="button" size="sm" disabled={working || (action === "continue" && (busy || Date.now() >= run.deadline))}
+        onClick={() => action === "stop" ? setStopBinding(run.binding) : void control(action, run.binding)}>{actionLabel[action]}</Button>)}
     </article>)}
+    {stopBinding && createPortal(<Dialog title="Stop Auto review?" onClose={() => setStopBinding(null)} footer={<>
+      <Button data-autofocus type="button" onClick={() => setStopBinding(null)}>Keep review</Button>
+      <Button type="button" variant="danger" onClick={() => { const binding = stopBinding; setStopBinding(null); void control("stop", binding); }}>Stop permanently</Button>
+    </>}>
+      <p>Stop {stopBinding.repo} #{stopBinding.number}, round {stopBinding.round}? This round cannot be resumed. Use Pause to continue later.</p>
+    </Dialog>, document.body)}
   </section>;
 }

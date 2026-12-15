@@ -305,6 +305,7 @@ export interface InitializeResult {
       terminalResults?: boolean;
       reviewDeadline?: boolean;
       automaticReviewStart?: boolean;
+      automaticReviewAcknowledgement?: boolean;
       automaticReviewContinue?: boolean;
       automaticReviewStatus?: boolean;
       referenceFolders?: boolean;

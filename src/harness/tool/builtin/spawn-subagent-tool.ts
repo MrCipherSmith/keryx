@@ -23,6 +23,7 @@ import { callDiagnostics } from "../../../lib/call-diagnostics";
 import { tracePhase } from "../../../lib/phase-trace";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
+import { lstatSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
@@ -353,16 +354,20 @@ async function isOpenAutomaticPackage(dir: string): Promise<boolean> {
   let manifest: unknown;
   try { manifest = JSON.parse(text); }
   catch { return false; } // An invalid manifest cannot identify an open package; an existing lease still fences it.
-  return manifest !== null && typeof manifest === "object" && "automatic" in manifest && manifest.automatic === true &&
-    "status" in manifest && (manifest.status === "draft" || manifest.status === "reviewed");
+  return manifest !== null && typeof manifest === "object" && "automatic" in manifest && manifest.automatic === true;
 }
 
 /** The canonical destination is shared by native callers, independent of session or routing metadata. */
-async function ownNativeAssignmentResult(root: string, file: string, automatic: boolean): Promise<LeaseHandle | undefined> {
+export async function ownNativeAssignmentResult(root: string, file: string, automatic: boolean): Promise<LeaseHandle | undefined> {
   const realRoot = await realpath(root);
   if (!NATIVE_ASSIGNMENT_PATH.test(path.relative(realRoot, file).split(path.sep).join("/"))) return;
   const dir = path.dirname(file);
   const lockPath = path.join(dir, `.${path.basename(file)}.spawn.lease`);
+  const marker = path.join(dir, `.${path.basename(file)}.auto-owned`);
+  const marked = await lstat(marker).catch((cause: unknown) => { if (!isNotFound(cause)) throw cause; });
+  if (!automatic && (marked || await isOpenAutomaticPackage(path.dirname(dir)))) {
+    throw new Error("Auto review assignment is durably protected from Manual writes.");
+  }
   // Plain Manual results outside an open Auto package keep their existing behavior. Still respect a lease if
   // the package was changed or closed after its owner started.
   if (!automatic && !await isOpenAutomaticPackage(path.dirname(dir))) {
@@ -379,7 +384,17 @@ async function ownNativeAssignmentResult(root: string, file: string, automatic: 
     reclaimIf: holder => holder.host === host && !processIsAlive(holder.pid),
   });
   if (!owner.ok) throw new Error(`Another native dispatch owns the review assignment result: ${path.basename(file)}.`);
+  if (automatic) {
+    try { writeOwnerOnlyFileAtomic(marker, "Auto review assignment; Manual writes are prohibited.\n"); }
+    catch (cause) { owner.handle.release(); throw cause; }
+  }
   return owner.handle;
+}
+
+function fenceManualAutoResult(file: string): void {
+  const marker = path.join(path.dirname(file), `.${path.basename(file)}.auto-owned`);
+  try { lstatSync(marker); } catch (cause) { if (isNotFound(cause)) return; throw cause; }
+  throw new Error("Auto review assignment is durably protected from Manual writes.");
 }
 
 /** `value` when it is a finite number, else undefined: narrows without a cast. */
@@ -2713,7 +2728,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         childUsage.known ? { tokens_in: childUsage.tokens_in, tokens_out: childUsage.tokens_out, model: `${runModel.provider}/${runModel.model}`, ...(options.partial === true ? { partial: true as const } : {}) } : undefined;
       /** Whether this dispatch's record is already written: a later throw must not save (and count) the same dispatch twice. */
       let recordSaved = false;
-      let autoAssignment: Awaited<ReturnType<NonNullable<InteractiveToolContext["beginAutoReviewAssignment"]>>>;
+      let autoAssignment: (Awaited<ReturnType<NonNullable<InteractiveToolContext["beginAutoReviewAssignment"]>>> &
+        { settled?: () => void }) | undefined;
       let resultOwner: LeaseHandle | undefined;
       let resultAdmitted = false;
       /** Save this dispatch's record at `save_result_to` (saveDispatchRecord), when the parent asked for one. */
@@ -2725,7 +2741,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           catch (cause) { return { error: cause instanceof Error ? cause.message : String(cause) }; }
         }
         const saved = await saveDispatchRecord(saveTarget.abs, { text, final: options.final, usage: measuredUsage(options),
-          ...((resultOwner || autoAssignment) && { beforeWrite: (body: string) => {
+          ...({ beforeWrite: (body: string) => {
+            if (!autoAssignment) fenceManualAutoResult(saveTarget.abs as string);
             if (resultOwner && !resultOwner.holds()) throw new Error("Native review assignment no longer owns the result write.");
             autoAssignment?.beforeWrite(body, options.final);
           } }),
@@ -3152,6 +3169,17 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           turnResult = await turn;
         } else {
           turnResult = await turn;
+        }
+        // The native turn, unlike a timeout/backstop, has actually settled.
+        autoAssignment?.settled?.();
+        if (toolCtx?.signal?.aborted && autoAssignment) {
+          // Only the still-current paused checkpoint may accept this partial.
+          const saved = await saveRecord(assistant.trim(), { final: false, partial: true });
+          closed = true;
+          composed.dispose();
+          releaseBudget();
+          await failChild("interrupted", "Interrupted", { withModel: true });
+          return { status: "Interrupted", isError: true, output: `subagent ${label} interrupted${recordSaveNote(saved, "partial result", String(input.save_result_to))}` };
         }
         closed = true;
         composed.dispose();

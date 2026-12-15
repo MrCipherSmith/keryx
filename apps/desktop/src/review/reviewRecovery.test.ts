@@ -151,3 +151,22 @@ test("the deadline minted before the initial turn takes precedence over the roun
   } }, key, saved, current.read);
   expect(sent).toBe(true);
 });
+
+
+test("a token-capped Auto round opens its verified originating session without sending an unbound prompt", async () => {
+  const auto = { ...attempt, settings: { mode: "auto" }, sessionBudget: { maxTokens: 8000 } } as ReviewAttemptSummary;
+  const saved = { ...review, rounds: [{ ...review.rounds[0]!, attempts: [auto] }] };
+  const current = fixture(saved);
+  await resumeReviewRound(current.session, key, saved, current.read);
+  expect(current.messages).toEqual([]);
+  expect(current.holds).toEqual([]);
+});
+
+test("Auto recovery rejects a changed round", async () => {
+  const auto = { ...attempt, settings: { mode: "auto" }, sessionBudget: { maxTokens: 8000 } } as ReviewAttemptSummary;
+  const saved = { ...review, rounds: [{ ...review.rounds[0]!, attempts: [auto] }] };
+  const current = fixture({ ...saved, runId: "other" });
+  expect(await rejection(resumeReviewRound(current.session, key, saved, current.read))).toContain("round changed");
+  expect(current.messages).toEqual([]);
+  expect(current.holds).toEqual([]);
+});

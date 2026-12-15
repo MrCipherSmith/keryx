@@ -32,7 +32,8 @@ export async function resumeReviewRound(
   if (review.state !== "interrupted" || !sessionId || !round) throw new Error("This round cannot be resumed.");
   const saved = review.rounds.flatMap(item => item.attempts).find(item => item.id === runId);
   if (!saved) throw new Error("This round is missing from its review history.");
-  const originalDeadline = savedDeadline(saved, session);
+  const auto = saved.settings?.mode === "auto";
+  const originalDeadline = auto ? undefined : savedDeadline(saved, session);
   await session.ensureReviewConnection?.();
   try {
     if (!await session.loadSession(sessionId, { holdForCaller: true })) throw new Error("Could not open the originating review session.");
@@ -45,6 +46,11 @@ export async function resumeReviewRound(
       || (current.state !== "interrupted" && current.state !== "running") || attempt.source !== "session" || attempt.state !== "running") {
       throw new Error("This round changed. Check its latest status before resuming.");
     }
+    if (auto) {
+      if (attempt.settings?.mode !== "auto") throw new Error("This round changed. Check its latest status before resuming.");
+      // The originating session’s Auto panel uses checkpoint-backed Continue, not an unbound prompt.
+      return;
+    }
     const currentDeadline = savedDeadline(attempt, session);
     if (originalDeadline !== currentDeadline) throw new Error("The time limit changed. Check the latest round before resuming.");
     const unavailable = unavailableReviewModels(attempt.pendingModels ?? [], availableModels?.());
@@ -54,7 +60,7 @@ export async function resumeReviewRound(
       `Read the saved round with \`keryx review state show --review ${round[1]}\`. Continue its existing package and settings on base ${attempt.baseSha}, head ${attempt.headSha}.`,
       "Continue from its last recorded step. Keep the current round and its existing publication settings.",
     ].join("\n");
-    sendSessionReviewTurn(session, sessionId, text, currentDeadline, { reviewId: round[1]!, round: Number(round[2]), baseSha: attempt.baseSha, headSha: attempt.headSha });
+    await sendSessionReviewTurn(session, sessionId, text, currentDeadline, { reviewId: round[1]!, round: Number(round[2]), baseSha: attempt.baseSha, headSha: attempt.headSha });
   } finally {
     session.releaseHold(sessionId);
   }

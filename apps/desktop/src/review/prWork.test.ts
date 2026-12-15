@@ -126,6 +126,28 @@ async function expectAutoReviewWithoutModeRaise(source: "board" | "/review") {
   expect(modeRaises).toEqual([]);
 }
 
+test("Auto launch waits for admission and propagates host refusal", async () => {
+  let rejectAdmission: (error: Error) => void = () => {};
+  const admission = new Promise<boolean>((_resolve, reject) => { rejectAdmission = reject; });
+  let released = false;
+  const acp: ReviewTurnSession = {
+    supportsAutomaticReviewStart: () => true, sendManagedReviewPrompt: () => admission,
+    loadSession: async () => true, newSession: async () => null, bindSubject: () => {},
+    isShown: () => true, raiseMode: async () => true, sendPrompt: () => true, releaseHold: () => { released = true; },
+  };
+  const revision = { baseSha: "a".repeat(40), headSha: "b".repeat(40) };
+  const options: DeskReviewOptions = { mode: "auto", adaptive: true, modelPools: { strong: [], middle: [], light: [] } };
+  const key = { repo: subject.repo, number: subject.number, repositoryId: "R1", viewer: "operator" };
+  const pending = sendReviewTurn(acp, { subject, mode: "auto", sessions: () => [session("s", { subject })], open: subjectOpener() },
+    () => "review", undefined, { reviewId: "org-repo-101-operator", ...revision }, options, key);
+  await Promise.resolve();
+  expect(released).toBe(false);
+  rejectAdmission(new Error("checkpoint refused"));
+  const failure = await pending.then(() => "unexpected success", error => error instanceof Error ? error.message : String(error));
+  expect(failure).toBe("checkpoint refused");
+  expect(released).toBe(true);
+});
+
 test("R4: board sends Auto as a managed turn without raising the Ask session's mode", () => {
   return expectAutoReviewWithoutModeRaise("board");
 });

@@ -9,7 +9,7 @@ import { assertSessionReviewBudget, REVIEW_SESSION_BUSY } from "./reviewTurn";
 import { pendingManualQuestions, ReviewProgress, RUN_STATE_LABEL, runStatusLabel } from "./ReviewProgress";
 import { ReviewRunDialog } from "./ReviewRunDialog";
 import { ReviewPublishDialog, type reviewPublish } from "./ReviewPublishDialog";
-import { createReviewPublication, useReviewPublication, type ReviewPublication } from "./reviewPublication";
+import { createReviewPublication, usePublicationVisibility, type ReviewPublication } from "./reviewPublication";
 import { ReviewQuestion } from "./ReviewQuestion";
 import { ReviewTranscript } from "./ReviewTranscript";
 import { ReviewPlanSummary, reviewPlanEvidence } from "./ReviewPlanSummary";
@@ -210,11 +210,12 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
     if (memory && !entry?.publication) memory.set(remembered, { ...entry, publication: owner });
     return owner;
   }, [memory, remembered]);
-  const publicationState = useReviewPublication(publication);
+  const publicationState = usePublicationVisibility(publication);
   const [run, setRun] = useRemembered(memory, remembered, "run", null);
   const [expanded, setExpanded] = useRemembered(memory, remembered, "expanded", false);
   const [open, setOpen] = useRemembered(memory, remembered, "open", false);
   const [error, setError] = useState("");
+  const [accessDenied, setAccessDenied] = useState(false);
   const [working, setWorking] = useState(false);
   const [guidance, setGuidance] = useRemembered(memory, remembered, "guidance", "");
   const [history, setHistory] = useState<{ events: CoordinatorEvent[]; before?: number }>();
@@ -226,6 +227,21 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
   const generation = useRef(0);
   const publishedState = useRef<string>();
   const refreshAfterRead = useRef(false);
+  const loseAccess = useCallback((message: string) => {
+    generation.current++;
+    setRun(null);
+    setHistory(undefined);
+    setHistoryError("");
+    setOpen(false);
+    setGuidance("");
+    setAccessDenied(true);
+    setError(message);
+    if (!publication.getSnapshot().accessLost) publication.accessLost(message);
+  }, [publication, setRun, setOpen, setGuidance]);
+  const loadAttempt = useCallback(async (id: string) => {
+    const result = await reviewRun(cwd, link.key, { kind: "status", id });
+    return result.runs.find(item => item.id === id);
+  }, [reviewRun, cwd, link.key]);
   useEffect(() => () => { generation.current++; }, [cwd, link]);
   useEffect(() => { if (!visible) setOpen(false); }, [visible]);
   const refresh = useCallback(async function refresh(automatic = false): Promise<void> {
@@ -237,6 +253,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       if (!snapshot || current !== generation.current) return;
       const found = snapshot.runs.find(item => item.id === link.id);
       setRun(found ?? null);
+      if (found) setAccessDenied(false);
       if (!found) setHistory(undefined);
       if (found?.source === "session") {
         const state = JSON.stringify([found.state, found.publication, found.publishedVerdict]);
@@ -247,17 +264,13 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       }
       setError(found ? "" : "This review attempt is no longer available.");
       if (!found) {
-        setOpen(false);
-        publication.accessLost("This review attempt is no longer available.");
+        loseAccess("This review attempt is no longer available.");
       }
     } catch (failure) {
       if (current !== generation.current) return;
       const message = errMessage(failure);
       if (/^(access|configuration):/i.test(message)) {
-        setRun(null);
-        setHistory(undefined);
-        setOpen(false);
-        publication.accessLost(message);
+        loseAccess(message);
       }
       setError(message);
     } finally {
@@ -267,7 +280,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
         if (current === generation.current) void refresh();
       }
     }
-  }, [cwd, link, reviewRun, publication]);
+  }, [cwd, link, reviewRun, publication, loseAccess]);
   function refreshPublication() {
     if (inFlight.current) refreshAfterRead.current = true;
     else void refresh();
@@ -324,11 +337,8 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
     catch (failure) {
       if (current !== generation.current) return false;
       const message = errMessage(failure);
-      if (/^access:/i.test(message)) {
-        setRun(null);
-        setHistory(undefined);
-        setOpen(false);
-        publication.accessLost(message);
+      if (/^(access|configuration):/i.test(message)) {
+        loseAccess(message);
       }
       setError(message);
       if (/^stale:/i.test(message)) window.setTimeout(() => void refresh(), 0);
@@ -416,10 +426,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       if (current !== generation.current) return;
       const message = errMessage(error);
       if (/^(access|configuration):/i.test(message)) {
-        setRun(null);
-        setHistory(undefined);
-        setOpen(false);
-        setError(message);
+        loseAccess(message);
       } else {
         setHistoryError(message);
       }
@@ -457,7 +464,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
         <span>Choose whether to publish on GitHub.</span>
         <Button size="sm" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Review publication</Button>
       </div>}
-      {expanded && (link.prompt || run) && <div className="session-review-body">
+      {expanded && !accessDenied && (link.prompt || run) && <div className="session-review-body">
         {link.prompt && <blockquote className="session-review-request">{link.prompt}</blockquote>}
         {run && <ReviewFacts run={run} link={link} onOpenInReviews={onOpenInReviews} />}
         {run && <>
@@ -504,16 +511,13 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       publication={{ ...sessionReviewPublication(cwd, link.key), dialog: publication, publishCommand }}
       working={working} activity={{ follow: PASSIVE_FOLLOW, loaded: run.id, error }}
       error={error} onClose={() => setOpen(false)} onRefresh={() => void refresh()}
-      loadAttempt={async id => {
-        const result = await reviewRun(cwd, link.key, { kind: "status", id });
-        return result.runs.find(item => item.id === id);
-      }}
-      onAccessLost={message => { setRun(null); setHistory(undefined); setOpen(false); setError(message); }}
+      loadAttempt={loadAttempt}
+      onAccessLost={loseAccess}
       onLifecycle={lifecycle}
       onAnswer={(id, questionId, answer) => void mutate({ kind: "answer", id, questionId, answer })}
       onCancel={id => void mutate({ kind: "cancel", id })} />}
     {visible && publicationState.open && <ReviewPublishDialog cwd={cwd} target={link.key} id={link.id} desktopRound={run?.round}
-      command={publishCommand} publication={publication} publishedVerdict={run?.publishedVerdict} onDecision={refreshPublication} keepReceiptUntilDone
+      command={publishCommand} publication={publication} publishedVerdict={run?.publishedVerdict} onDecision={refreshPublication} onAccessLost={loseAccess} keepReceiptUntilDone
       updateDisabled={working} onUpdateReview={updateReview && run ? headSha => updateReview(run, { baseSha: run.baseSha, headSha }) : undefined} />}
   </>;
 }

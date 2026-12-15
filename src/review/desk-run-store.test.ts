@@ -1034,7 +1034,7 @@ test("reviewRows reads a publication outcome for every finished reviewed attempt
   };
   const published = finished(revision, "partial", "partial");
   mkdirSync(store.directory(published), { recursive: true });
-  writeFileSync(path.join(store.directory(published), PUBLICATION_RECEIPT), JSON.stringify({ url: "https://github.com/org/repo/pull/12#r" }));
+  writeFileSync(path.join(store.directory(published), PUBLICATION_RECEIPT), JSON.stringify({ url: "https://github.com/org/repo/pull/12#pullrequestreview-123" }));
   const skipped = finished(next, "budget", "partial");
   mkdirSync(store.directory(skipped), { recursive: true });
   writeFileSync(path.join(store.directory(skipped), PUBLICATION_SKIPPED), "");
@@ -1054,6 +1054,67 @@ test("reviewRows reads a publication outcome for every finished reviewed attempt
   ]);
   // The attempt history reads the same outcome.
   expect(store.history(key).runs.find(run => run.id === published)?.publication).toBe("published");
+});
+
+test("session receipts need matching verified evidence before history and rows claim publication", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const original = path.join(directory, "source");
+  const attempt = store.directory(id);
+  mkdirSync(original, { recursive: true });
+  mkdirSync(attempt, { recursive: true });
+  const receipt = { url: "https://github.com/org/repo/pull/12#pullrequestreview-123", event: "COMMENT", commit: revision.headSha };
+  store.recordSession("/project", key, { id, source: "session", scope: "review-autonomous/fixed-pr/v2", ...revision,
+    state: "completed", phase: "Complete", reason: "fixture", createdAt: "2026-01-01T00:00:00.000Z",
+    startedAt: null, finishedAt: "2026-01-01T00:01:00.000Z", result: finish.result });
+  writeFileSync(path.join(attempt, PUBLICATION_RECEIPT), JSON.stringify(receipt));
+  writeFileSync(path.join(original, PUBLICATION_RECEIPT), JSON.stringify(receipt));
+  writeFileSync(path.join(attempt, "session-publication-source.json"), JSON.stringify(original));
+  expect(store.history(key).runs[0]?.publication).not.toBe("published");
+  expect(store.reviewRows(key.repositoryId, key.viewer)[0]?.attempts[0]?.publication).not.toBe("published");
+  writeFileSync(path.join(attempt, "publication-verified.json"), JSON.stringify(receipt));
+  expect(store.history(key).runs[0]?.publication).toBe("published");
+  writeFileSync(path.join(original, PUBLICATION_RECEIPT), JSON.stringify({ ...receipt, commit: next.headSha }));
+  expect(store.history(key).runs[0]?.publication).not.toBe("published");
+});
+
+test("publication outcomes bind receipts to the stored PR and verified session commits are full hex", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const original = path.join(directory, "source");
+  const attempt = store.directory(id);
+  mkdirSync(original, { recursive: true });
+  mkdirSync(attempt, { recursive: true });
+  store.recordSession("/project", key, { id, source: "session", scope: "review-autonomous/fixed-pr/v2", ...revision,
+    state: "completed", phase: "Complete", reason: "fixture", createdAt: "2026-01-01T00:00:00.000Z",
+    startedAt: null, finishedAt: "2026-01-01T00:01:00.000Z", result: finish.result });
+  writeFileSync(path.join(attempt, "session-publication-source.json"), JSON.stringify(original));
+  const check = (url: string, commit: string, published: boolean) => {
+    const receipt = { url, event: "COMMENT", commit };
+    for (const file of [path.join(attempt, PUBLICATION_RECEIPT), path.join(attempt, "publication-verified.json"), path.join(original, PUBLICATION_RECEIPT)])
+      writeFileSync(file, JSON.stringify(receipt));
+    expect(store.history({ ...key, repo: "other/repo" }).runs[0]?.publication === "published").toBe(published);
+    expect(store.reviewRows(key.repositoryId, key.viewer)[0]?.attempts[0]?.publication === "published").toBe(published);
+    const snapshot: Parameters<DeskRunStore["attachBadges"]>[0] = {
+      repositoryId: key.repositoryId, viewer: key.viewer, cards: [{ number: key.number, ...revision }],
+    };
+    store.attachBadges(snapshot);
+    expect(snapshot.cards[0]?.localReview?.published !== undefined).toBe(published);
+  };
+  const valid = "https://github.com/org/repo/pull/12#pullrequestreview-123";
+  check(valid, next.headSha, true); // Post-merge commits need not equal the reviewed head.
+  check("https://github.com/org/repo/pull/13#pullrequestreview-123", next.headSha, false);
+  check("https://github.com/other/repo/pull/12#pullrequestreview-123", next.headSha, false);
+  check(valid, "not-a-sha", false);
+  check(valid, "a".repeat(39), false);
+  check(valid, "g".repeat(40), false);
+});
+
+test("non-session publication requires a review URL bound to the stored PR", () => {
+  const id = store.request("/project", key, revision)!;
+  store.end(store.byId(id)!, finish);
+  mkdirSync(store.directory(id), { recursive: true });
+  writeFileSync(path.join(store.directory(id), PUBLICATION_RECEIPT), JSON.stringify({ url: "https://example.com/unrelated" }));
+  expect(store.history(key).runs[0]?.publication).toBe("pending");
+  expect(store.reviewRows(key.repositoryId, key.viewer)[0]?.attempts[0]?.publication).toBe("pending");
 });
 
 test("history only shows a published verdict from a bound review URL and valid event, never a draft", () => {

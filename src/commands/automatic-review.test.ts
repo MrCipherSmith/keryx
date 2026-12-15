@@ -186,6 +186,36 @@ test("observe binds only a package that lives under .metaproject", () => {
   expect(flowScoped.packageDir).toBe(`${CWD}/.metaproject/flows/7-x/reviews/${ID}`);
 });
 
+test("review output destinations cannot overwrite protected artifacts", () => {
+  const run = boundRun();
+  for (const name of ["operator-decisions.json", "sub/operator-decisions.json"]) {
+    expect(run.approvesShell(`keryx review ledger build ${PKG}/input --package ${PKG} --out ${PKG}/${name}`)).toBe(false);
+    expect(run.approvesShell(`keryx review retry-plan --manifest ${PKG}/${name} --state ${PKG}/retry.json`)).toBe(false);
+    expect(run.approvesShell(`keryx review scope --append ${PKG}/${name}`)).toBe(false);
+    expect(run.approvesShell(`keryx review blast-radius --out ${PKG}/${name}`)).toBe(false);
+  }
+});
+
+test("scoped review output grants protect binding and receipt artifacts", async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "auto-output-"));
+  try {
+    const dir = path.join(cwd, PKG);
+    await mkdir(path.join(dir, "slices"), { recursive: true });
+    const run = new AutomaticReviewRun(cwd, { url: "https://github.com/o/r/pull/1", baseSha: "base", headSha: "head", verifyCreatedPackage: async () => true });
+    run.bindContinuation({ id: ID, dir });
+    for (const name of ["manifest.json", "publication-receipt.json", "desk-attempt.json", "operator-decisions.json"]) {
+      expect(run.approvesShell(`keryx review ledger build ${PKG}/input --package ${PKG} --out ${PKG}/${name}`)).toBe(false);
+      expect(run.approvesShell(`keryx review scope --append ${PKG}/${name}`)).toBe(false);
+      expect(run.approvesShell(`keryx review blast-radius --out ${PKG}/${name}`)).toBe(false);
+      expect(run.approvesShell(`keryx review retry-plan --manifest ${PKG}/${name}`)).toBe(false);
+    }
+    expect(run.approvesShell(`keryx review retry-plan --manifest ${PKG}/slices/manifest.json --state ${PKG}/retry.json`)).toBe(true);
+    expect(run.approvesShell(`keryx review ledger build ${PKG}/input --package ${PKG} --out ${PKG}/ledger.json`)).toBe(true);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test("apply_patch targets are approved only inside the bound package", () => {
   const run = boundRun();
   expect(run.approvesPatchTargets([`.metaproject/reviews/${ID}/ledger.json`])).toBe(true);
@@ -392,4 +422,41 @@ test("an irreversible or policy-tagged question is not defaulted: it reaches the
   expect(run.answerAskUser({ question: "Scope?", options: OPTIONS, policy: { kind: "scope", facts: { files: 3 } } })).toBeUndefined();
   expect(run.disclosure().manual).toBe(3);
   expect(run.answerAskUser({ question: "Plain?", options: OPTIONS })).toBeDefined();
+});
+
+test("continuations preserve and accumulate prior disclosure, including an empty turn", async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "auto-disclosure-"));
+  try {
+    const dir = path.join(cwd, PKG);
+    await mkdir(dir, { recursive: true });
+    const scope = { url: "https://github.com/o/r/pull/1", baseSha: "base", headSha: "head", verifyCreatedPackage: async () => true };
+    const make = () => { const run = new AutomaticReviewRun(cwd, scope); run.bindContinuation({ id: ID, dir }); return run; };
+    const first = make();
+    first.record("manual", "approval", "first");
+    await first.writeDisclosure();
+    await first.writeDisclosure(); // repeated cleanup must not duplicate this turn
+    await make().writeDisclosure();
+    const next = make();
+    next.record("automatic", "answer", "second");
+    await next.writeDisclosure();
+    const written = JSON.parse(await readFile(path.join(dir, AUTOMATIC_REVIEW_DISCLOSURE_FILE), "utf8"));
+    expect(written).toMatchObject({ manual: 1, automatic: 1, entries: [{ detail: "first" }, { detail: "second" }] });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("invalid existing disclosure is not overwritten", async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "auto-disclosure-invalid-"));
+  try {
+    const dir = path.join(cwd, PKG);
+    await mkdir(dir, { recursive: true });
+    const file = path.join(dir, AUTOMATIC_REVIEW_DISCLOSURE_FILE);
+    await writeFile(file, "not json");
+    const run = new AutomaticReviewRun(cwd, { url: "https://github.com/o/r/pull/1", baseSha: "base", headSha: "head", verifyCreatedPackage: async () => true });
+    run.bindContinuation({ id: ID, dir });
+    run.record("manual", "approval", "x");
+    await expect(run.writeDisclosure()).rejects.toThrow();
+    expect(await readFile(file, "utf8")).toBe("not json");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
 });

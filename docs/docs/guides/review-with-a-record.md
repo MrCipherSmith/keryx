@@ -66,7 +66,7 @@ Usage:
                         [--depth auto|light|full] [--diff-lines <n>] [--all] [--gating]
                         [--style] [--with-role <role>] [--package <review-dir>] [--json]
   keryx review estimate --package <review-dir> [--manifest <slices/manifest.json>] [--json]
-  keryx review plan --target <pr-url|branch> [--ref <base>] [--head <sha>] [--host keryx-shell|claude-code|codex|other] [--memory-query "<query>"] [--unattended] [--json]
+  keryx review plan --target <pr-url|branch> [--ref <base>] [--head <sha>] [--host keryx-shell|claude-code|codex|other] [--memory-query "<query>"] [--automatic] [--unattended] [--json]
   keryx review plan-eval --diff <file|base..head> [--findings <file>] [--roles a,b] [--json]
   keryx review dispatch-check --payload <file|-> [--manifest <file>] [--package <dir>]
                               [--max-bytes <n>] [--json]

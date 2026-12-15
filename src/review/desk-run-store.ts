@@ -495,16 +495,50 @@ export class DeskRunStore {
 
   /** A finished attempt with a reviewed range reports a recorded outcome (receipt or skip marker), whatever its
    * coverage; only a complete review without one is `pending`, because only it is offered for publication. */
-  private publication(id: string, state: DeskRun["state"], coverage: string | null | undefined): PublicationOutcome | undefined {
+  private publication(id: string, state: DeskRun["state"], coverage: string | null | undefined, source?: DeskRun["source"]): PublicationOutcome | undefined {
     if (!FINISHED_STATES.has(state) || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return;
     const directory = this.directory(id);
     const receipt = readConfigFile(path.join(directory, PUBLICATION_RECEIPT));
     if (receipt.ok) {
-      try { if (typeof JSON.parse(receipt.text)?.url === "string") return "published"; }
+      const stored = this.db.query<{ repo: string | null; number: number }, [string]>(
+        "SELECT json_extract(request,'$.repo') AS repo, pr AS number FROM runs WHERE id=?",
+      ).get(id);
+      const key = stored && typeof stored.repo === "string" ? { repo: stored.repo, number: stored.number } : undefined;
+      if (source === "session" && (!key || !this.verifiedSessionReceipt(id, key))) return;
+      try { if (key && publicationReviewId(JSON.parse(receipt.text)?.url, key) !== undefined) return "published"; }
       catch { /* Receipt without a confirmed URL needs operator attention. */ }
     }
     if (existsSync(path.join(directory, PUBLICATION_SKIPPED))) return "skipped";
     return state === "completed" && coverage === "complete" ? "pending" : undefined;
+  }
+
+  /** A working-tree receipt is not proof: it must still agree with separately verified evidence. */
+  private verifiedSessionReceipt(id: string, key: Pick<DeskRunKey, "repo" | "number">): boolean {
+    const directory = this.directory(id);
+    try {
+      const read = (file: string): unknown => {
+        const stat = lstatSync(file);
+        if (!stat.isFile() || stat.size > 4096) throw new Error("unsafe publication evidence");
+        const value = readConfigFile(file);
+        if (!value.ok) throw new Error("unreadable publication evidence");
+        return JSON.parse(value.text) as unknown;
+      };
+      const source = read(path.join(directory, "session-publication-source.json"));
+      if (typeof source !== "string" || !path.isAbsolute(source) || realpathSync(source) !== source) return false;
+      const verified = read(path.join(directory, "publication-verified.json"));
+      const local = read(path.join(directory, PUBLICATION_RECEIPT));
+      const original = read(path.join(source, PUBLICATION_RECEIPT));
+      if (!verified || typeof verified !== "object" || !local || typeof local !== "object" || !original || typeof original !== "object") return false;
+      const evidence = verified as Record<string, unknown>;
+      return publicationReviewId(evidence.url, key) !== undefined && !!publicationEvent(evidence.event) &&
+        typeof evidence.commit === "string" && /^[0-9a-f]{40}$/i.test(evidence.commit) &&
+        [local, original].every(value => {
+          const receipt = value as Record<string, unknown>;
+          return receipt.url === evidence.url && receipt.event === evidence.event && receipt.commit === evidence.commit;
+        });
+    } catch {
+      return false; // Missing, damaged, or unsafe evidence is uncertain, never published.
+    }
   }
 
   /** The verdict takes a valid event and an exact PR review URL; a coarse publication marker is not evidence. */
@@ -558,7 +592,7 @@ export class DeskRunStore {
       }
       if (run.result) {
         const publication = run.result.reviewed && run.source !== "existing" && run.decision?.action !== "archive" &&
-          this.publication(run.id, run.state, run.result.coverage);
+          this.publication(run.id, run.state, run.result.coverage, run.source);
         if (publication) run.publication = publication;
         if (publication === "published") {
           const verdict = this.publishedVerdict(run.id, key);
@@ -675,7 +709,7 @@ export class DeskRunStore {
         // localBadge reads a publication only for a run that reviewed the card's own range.
         const card = cardByPr.get(row.pr);
         const publication = row.base && row.head && card?.baseSha === row.base && card.headSha === row.head &&
-          this.publication(row.id, row.state, row.coverage);
+          this.publication(row.id, row.state, row.coverage, row.source);
         const { repositoryName, ...badge } = row;
         const verdict = publication === "published" && typeof repositoryName === "string"
           ? this.publishedVerdict(row.id, { repo: repositoryName, number: row.pr }) : undefined;
@@ -743,7 +777,7 @@ export class DeskRunStore {
       const reviewed = item.reviewedBase && item.reviewedHead ? { baseSha: item.reviewedBase, headSha: item.reviewedHead } : null;
       const archived = item.decision === "archive";
       // An imported package and an archived attempt are never offered for publication.
-      const publication = reviewed && item.source !== "existing" && !archived ? this.publication(item.id, item.state, item.coverage) : undefined;
+      const publication = reviewed && item.source !== "existing" && !archived ? this.publication(item.id, item.state, item.coverage, item.source) : undefined;
       const settings = savedReviewSettings(item.settings);
       review.attempts.push({
         id: item.id, ...(item.sessionId && { sessionId: item.sessionId }), round: item.round, previousRunId: item.previousRunId, state: item.state, source: item.source,

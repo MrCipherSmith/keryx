@@ -33,6 +33,7 @@ import { choosePullRequest, pullRequestsUnavailable, ReviewsGate } from "./revie
 import { RoutingSettings } from "./shell/RoutingSettings";
 import { ReviewLaunchDialog, SessionAutoReviewSupport, SessionReviewDeadlineSupport, reviewDeadlineUpgrade } from "./review/ReviewLaunchDialog";
 import { AutoReviewPanel } from "./review/AutoReviewPanel";
+import { ManualUpdateDialog } from "./review/ManualUpdateDialog";
 import { SessionReviewActivity, type ReviewCardMemory } from "./review/SessionReviewActivity";
 import { oneCardPerRange, reviewCardAnchors, reviewCardGroup, splitReviewCards, withReviewActive } from "./review/reviewPlacement";
 import { loadSessionReviewTargets, readSessionReviewLinks, reviewFlowId, reviewSessionTitle, type SessionReviewLink } from "./review/sessionReview";
@@ -40,7 +41,7 @@ import { publishSessionReview, reviewRun } from "./platform/reviewRuns";
 import { fetchReviews } from "./platform/review";
 import { resumeReviewRound } from "./review/reviewRecovery";
 import type { ReviewSummary, ReviewsSnapshot } from "../../../src/review/review-entity";
-import { updateRoundTurn, type UpdateRoundTurn } from "./review/updateRound";
+import { manualUpdateRound, updateRoundTurn, type UpdateRoundTurn } from "./review/updateRound";
 import { assertReviewLaunch, assertSessionReviewBudget, reviewContinueTurn, reviewPullRequestUrl, reviewStartTurn } from "./review/reviewTurn";
 import { modelChoices, providerOf } from "./session/Composer";
 import { IssuesView } from "./issues/IssuesView";
@@ -826,7 +827,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       if (launchingReviews.current.get(scope) === null) launchingReviews.current.delete(scope);
     }
   }, [cwd, host, openSubject, showView]);
-  const continueSessionReview = useCallback((link: SessionReviewLink, note: string, deadline?: number) => {
+  const continueSessionReview = useCallback(async (link: SessionReviewLink, note: string, deadline?: number) => {
     const text = reviewContinueTurn({ key: link.key, note, attemptId: link.id, revision: link.revision, sessionId: link.sessionId });
     const saved = link.joinedRound ?? link.savedRound;
     const round = saved?.savedRound ?? saved?.round;
@@ -835,9 +836,17 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       if (disconnected || (viewer && viewer.toLowerCase() !== link.key.viewer.toLowerCase())) {
         throw new Error("access: The GitHub account changed. Open the review again under the current account.");
       }
-      return acp.current.sendAutomaticReviewContinue(text, link.sessionId, {
-        reviewId: reviewStateId(link.key.repo, link.key.number, link.key.viewer), round, ...link.revision,
-      }, deadline);
+      const reviewId = reviewStateId(link.key.repo, link.key.number, link.key.viewer);
+      const session = acp.current;
+      const status = await session.rpc<{ runs: AutoReviewStatus[] }>(SESSION_AUTO_REVIEW_METHOD, { sessionId: link.sessionId }, 5000);
+      const matches = status.runs.filter(({ binding, actions }) => actions.includes("continue") && binding.sessionId === link.sessionId &&
+        binding.repo === link.key.repo && binding.viewer === link.key.viewer && binding.repositoryId === link.key.repositoryId &&
+        binding.number === link.key.number && binding.reviewId === reviewId && binding.round === round &&
+        binding.baseSha === link.revision.baseSha && binding.headSha === link.revision.headSha);
+      if (matches.length !== 1 || reviewAccount.current.disconnected || (reviewAccount.current.viewer && reviewAccount.current.viewer?.toLowerCase() !== link.key.viewer.toLowerCase())) {
+        throw new Error("The Auto review checkpoint or account changed. Refresh the review before continuing.");
+      }
+      return session.sendAutomaticReviewContinue(text, link.sessionId, { reviewId, round, ...link.revision }, deadline, matches[0]?.binding);
     }
     return deadline === undefined ? acp.current.sendPrompt(text, link.sessionId) : acp.current.sendDeadlinePrompt(text, link.sessionId, deadline);
   }, []);
@@ -846,9 +855,29 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
    * detached worker (which ran with nothing in the session and left the card on a stale state). What may start and how:
    * review/updateRound.ts.
    */
+  const manualUpdate = useRef<((confirmed: boolean) => void) | null>(null);
+  const [manualUpdateKey, setManualUpdateKey] = useState<DeskRunKey | null>(null);
+  const finishManualUpdate = useCallback((confirmed: boolean) => {
+    const resolve = manualUpdate.current;
+    manualUpdate.current = null;
+    setManualUpdateKey(null);
+    resolve?.(confirmed);
+  }, []);
+  useEffect(() => () => { manualUpdate.current?.(false); manualUpdate.current = null; }, []);
   const advanceSessionReview = useCallback(async (key: DeskRunKey, revision: DeskRevision, id: string): Promise<DeskRunSnapshot> => {
-    const history = await reviewRun(cwd, key, { kind: "status" });
-    const { options, ...update } = updateRoundTurn(history.runs, id, revision);
+    let history = await reviewRun(cwd, key, { kind: "status" });
+    let next = updateRoundTurn(history.runs, id, revision);
+    if (next.options?.mode === "auto" && !acp.current.supportsAutoReviewStatus) {
+      if (manualUpdate.current) throw new Error("Choose how to update the other review first.");
+      const confirmed = await new Promise<boolean>(resolve => { manualUpdate.current = resolve; setManualUpdateKey(key); });
+      if (!confirmed) throw new Error("Manual review update cancelled.");
+      // Confirmation may have taken time: recheck the attempt and range before starting.
+      history = await reviewRun(cwd, key, { kind: "status" });
+      const refreshed = updateRoundTurn(history.runs, id, revision);
+      if (JSON.stringify(refreshed) !== JSON.stringify(next)) throw new Error("This review changed. Check its latest status before updating.");
+      next = manualUpdateRound(refreshed);
+    }
+    const { options, ...update } = next;
     return startSessionReview(key, revision, options, undefined, undefined, update);
   }, [cwd, startSessionReview]);
   const boardReviewRun = useCallback<typeof reviewRun>((project, key, action) => {
@@ -879,7 +908,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       const { sessionId, attemptId, reviewId, round, baseSha, headSha } = binding;
       const revision = { baseSha, headSha };
       const text = reviewContinueTurn({ key: binding, attemptId, revision, sessionId });
-      if (!session.sendAutomaticReviewContinue(text, sessionId, { reviewId, round, ...revision }, undefined, binding)) {
+      if (!await session.sendAutomaticReviewContinue(text, sessionId, { reviewId, round, ...revision }, undefined, binding)) {
         throw new Error("The session is busy. Try Continue when it finishes.");
       }
     } else {
@@ -917,8 +946,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   // One card per review round: pinned above the composer while it runs or waits, in the timeline where it started after.
   const [activeReviews, setActiveReviews] = useState<ReadonlySet<string>>(() => new Set());
   const markReviewActive = useCallback((id: string, active: boolean) => setActiveReviews(previous => withReviewActive(previous, id, active)), []);
-  // Both placements share this memory, but a different project, session or account cannot reuse it.
-  const reviewCardMemory = useMemo<ReviewCardMemory>(() => new Map(), [identity, reviewSessionId, viewer, reviewDisconnected]);
+  // Both placements share this memory, but a different project or account cannot reuse it.
+  const reviewCardMemory = useMemo<ReviewCardMemory>(() => new Map(), [identity, viewer, reviewDisconnected]);
   const reviewSlots = useMemo(() => {
     if (reviewDisconnected || !sessionReviews.length) return { pinned: undefined, pinnedKeys: undefined, cards: undefined };
     const { pinned, timeline } = splitReviewCards(oneCardPerRange(sessionReviews), activeReviews);
@@ -1113,6 +1142,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
           }} />
       ) : null}
 
+      {manualUpdateKey && <ManualUpdateDialog review={manualUpdateKey} onChoice={finishManualUpdate} />}
       {confirmClose && <Dialog title="Close this project?" onClose={() => setConfirmClose(false)} footer={<>
         <Button data-autofocus onClick={() => setConfirmClose(false)}>Keep project open</Button>
         <Button variant="danger" onClick={() => void closeProject()}>Close project</Button>

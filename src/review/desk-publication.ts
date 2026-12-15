@@ -101,7 +101,7 @@ async function linkedRound(input: { cwd: string; key: DeskRunKey;
       text(binding.viewer).toLowerCase() !== key.viewer.toLowerCase()) {
     throw new Error("access: The package does not match the linked publication attempt.");
   }
-  return { packagePath, round };
+  return { packagePath, round, original };
 }
 
 function publicationTime(value: unknown): string | undefined {
@@ -119,7 +119,9 @@ async function publicationDirectories(input: { cwd: string; directory: string; k
   const { cwd, directory, key, run, manifest, round, link } = input;
   if (run.source !== "session") return [directory];
   const source = await readSessionPublicationSource(directory);
-  const linked = link && await realpath(path.join(cwd, link.packagePath));
+  const linked = link && await realpath(path.join(cwd, link.packagePath)).catch(() => {
+    throw new Error("access: The original session publication package could not be verified.");
+  });
   const original = source ?? linked;
   if (!original || (linked && original !== linked) || await realpath(original).catch(() => undefined) !== original) {
     throw new Error("access: The original session publication package could not be verified.");
@@ -130,8 +132,10 @@ async function publicationDirectories(input: { cwd: string; directory: string; k
   }) !== undefined;
   if (!sameProject) throw new Error("access: The original publication package belongs to a different project.");
   const [binding, recorded] = await Promise.all([
-    readSessionAttemptBinding(original), json<ManagedReviewManifest>(original, "manifest.json", 2 * 1024 * 1024),
+    readSessionAttemptBinding(original), link && linked === original
+      ? link.original : json<ManagedReviewManifest>(original, "manifest.json", 2 * 1024 * 1024),
   ]);
+  // Reuse only the manifest scoped to this same canonical source, and only within this render.
   if (binding?.attemptId !== run.id || binding.repositoryId !== key.repositoryId || binding.number !== key.number ||
       binding.viewer.toLowerCase() !== key.viewer.toLowerCase() || recorded?.reviewId !== manifest.reviewId ||
       text(recorded.target?.ref).toLowerCase() !== manifest.target.ref.toLowerCase() ||
@@ -180,8 +184,17 @@ async function projectConfirmed(input: { cwd: string; key: DeskRunKey; run: NonN
   const { cwd, key, run, link, receipt, auth } = input;
   await verifyDeskSubject(cwd, key, undefined, auth);
   verifyGithubBindingUnchanged(auth);
-  await projectReviewPublication(cwd, { key, ...link, baseSha: run.baseSha, headSha: run.headSha,
-    url: receipt.url, verdict: projectedVerdict[receipt.event], at: receipt.at, registered: receipt.registered });
+  try {
+    const review = await readReviewState(cwd, reviewStateId(key.repo, key.number, key.viewer));
+    // Relinking needs an atomic change under the review-state lock; do not guess which older row belongs to this receipt.
+    if (review?.publications.some(row => row.round === link.round && row.headSha === run.headSha &&
+        publicationReviewId(row.url, key) === undefined)) return "upgrade" as const;
+    await projectReviewPublication(cwd, { key, packagePath: link.packagePath, round: link.round, baseSha: run.baseSha, headSha: run.headSha,
+      url: receipt.url, verdict: projectedVerdict[receipt.event], at: receipt.at, registered: receipt.registered });
+    return "ok" as const;
+  } catch {
+    return "failed" as const; // The confirmed receipt remains authoritative; another preview retries the projection.
+  }
 }
 
 async function publicationDiscussion(cwd: string, key: DeskRunKey, auth: GithubConnection) {
@@ -434,22 +447,27 @@ async function prepare(input: {
   const marker = publicationMarker(request.id);
   body += `\n\n${marker}`;
   const id = publicationReviewId(receipt?.url, key);
+  const legacyPrUrl = receipt?.url === target;
   const event = receipt?.event;
-  let confirmed: Confirmed | undefined = typeof receipt?.url === "string" && id !== undefined && event
-    ? { url: receipt.url, event, at: publicationTime(receipt.at), registered: receipt.registered === true } : undefined;
-  if (request.kind === "preview" && receipt && !confirmed && (receipt.url === undefined || id !== undefined)) {
-    confirmed = await findPreviousPublication({ cwd, key, auth, marker, head: run.headSha, id });
+  let confirmed: Confirmed | undefined;
+  if (request.kind === "preview" && receipt && (receipt.url === undefined || legacyPrUrl || id !== undefined)) {
+    const commit = receipt.commit ?? run.headSha;
+    if (commit === run.headSha || (mergedHead && commit === mergedHead))
+      confirmed = await findPreviousPublication({ cwd, key, auth, marker, head: commit, id });
+    if (confirmed && event && event !== confirmed.event) confirmed = undefined;
     if (confirmed) {
       confirmed.registered = confirmed.at === undefined;
       confirmed.at ??= new Date().toISOString();
       verifyGithubBindingUnchanged(auth);
-      for (const dir of receiptDirs) await confirmPublicationReceipt(dir, confirmed.url, confirmed);
+      for (const dir of receiptDirs) await confirmPublicationReceipt(dir, confirmed.url, { ...confirmed, commit });
+      await writeFileAtomic(path.join(directory, "publication-verified.json"), JSON.stringify({ url: confirmed.url, event: confirmed.event, commit }), { mode: 0o600 });
     }
   }
-  if (request.kind === "preview" && link && confirmed) await projectConfirmed({ cwd, key, run, link, receipt: confirmed, auth });
+  const projection = request.kind === "preview" && link && confirmed &&
+    await projectConfirmed({ cwd, key, run, link, receipt: confirmed, auth });
   const publishedUrl = confirmed?.url;
-  const publishedVerdict = confirmed && receiptVerdict({ event: confirmed.event,
-    verdict: event === confirmed.event ? receipt?.verdict : undefined });
+  // A package-supplied verdict is not provenance; the checked GitHub event is authoritative.
+  const publishedVerdict = confirmed && receiptVerdict({ event: confirmed.event });
   const publicationUncertain = !confirmed && (copies.conflict || !!receipt);
   // A further push changes the current head, so it must make an earlier as-is preview stale.
   const digest = hash([request.id, key, run.headSha, settings, body, comments, questions, discussion, rejection,
@@ -457,7 +475,11 @@ async function prepare(input: {
   const approval = eventFor[settings.verdict] === "APPROVE";
   const templateChanged = request.kind === "automatic" &&
     await json<string>(directory, DESK_TEMPLATE_SELECTION, 128) !== reportTemplateFingerprint(overlay);
-  const blockedReason = publishedUrl ? "This review has already been published."
+  const blockedReason = publishedUrl ? projection === "upgrade"
+    ? "This review has already been published. The local record needs an upgrade to reconcile its legacy publication; do not repost."
+    : projection === "failed"
+    ? "This review has already been published. The local review record could not be updated; refresh to retry."
+    : "This review has already been published."
     : copies.conflict ? "The publication receipts disagree. The result is unknown; check the pull request."
     : receipt?.url !== undefined || receipt?.posted === true ? "Publication was recorded, but its details could not be confirmed."
     : receipt ? "A previous submission has an unknown result. Check the pull request before sending another review."
@@ -528,12 +550,28 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
   try {
     if (!store.byId(request.id)) throw new Error("access: A verified local review for this account and pull request was not found.");
   } finally { store.close(); }
-  return withPublicationLock(directory, () => publicationLocked({ cwd, key, request, confirmSubmit, connection, directory }));
+  const confirmation: { discussion?: string } = {};
+  const input = { cwd, key, request, confirmSubmit, connection, directory, confirmation };
+  if (request.kind !== "submit") return withPublicationLock(directory, () => publicationLocked(input));
+  const initial = await withPublicationLock(directory, async () => {
+    const state = await publicationLocked({ ...input, preflight: true });
+    return { state, draft: await scopedFile(directory, PUBLICATION_DRAFT, draftLimit) };
+  });
+  // Human interaction must not hold the attempt lock. Everything is checked again under the lock afterwards.
+  await confirmSubmit?.(initial.state);
+  return withPublicationLock(directory, async () => {
+    verifyGithubBindingUnchanged(connection);
+    if (initial.draft !== await scopedFile(directory, PUBLICATION_DRAFT, draftLimit)) {
+      throw new Error("stale: The review draft changed. Refresh it before submitting.");
+    }
+    return publicationLocked(input);
+  });
 }
 
 async function publicationLocked(input: { cwd: string; key: DeskRunKey; request: Operation;
-  confirmSubmit: ((state: PublicationState) => Promise<void>) | undefined; connection: GithubConnection; directory: string }): Promise<PublicationState> {
-  const { cwd, key, request, confirmSubmit, connection, directory } = input;
+  confirmSubmit: ((state: PublicationState) => Promise<void>) | undefined; connection: GithubConnection; directory: string;
+  preflight?: boolean; confirmation: { discussion?: string } }): Promise<PublicationState> {
+  const { cwd, key, request, confirmSubmit, connection, directory, preflight, confirmation } = input;
   const store = new DeskRunStore(undefined, true);
   const { attempt, earlier, newerRound } = (() => {
     try {
@@ -630,6 +668,9 @@ async function publicationLocked(input: { cwd: string; key: DeskRunKey; request:
     await save();
     return { ...state, savedAt };
   }
+  if (request.kind === "submit" && !preflight && confirmation.discussion && confirmation.discussion !== discussion) {
+    throw new Error("stale: The pull request discussion changed. Refresh the preview and check the draft before publishing.");
+  }
   if (request.kind === "submit" && request.digest !== state.digest) throw new Error("stale: The review preview changed. Refresh it before submitting.");
   if (!state.canSubmit) throw new Error(`configuration: ${state.blockedReason}`);
   if (request.kind === "submit" && !confirmSubmit) throw new Error("permission: Confirm the exact review before publishing.");
@@ -642,7 +683,11 @@ async function publicationLocked(input: { cwd: string; key: DeskRunKey; request:
       throw new Error("configuration: The security output check withheld this draft. Review the selected content before submitting.");
     }
   }
-  if (request.kind === "submit") await confirmSubmit?.(state);
+  if (preflight) {
+    if (discussion) confirmation.discussion = discussion;
+    verifyGithubBindingUnchanged(connection);
+    return state;
+  }
   await verifySubject(connection);
   // Pin only after independently verifying the active viewer with the default connection.
   const auth: GithubConnection = connection.login ? connection : {
@@ -654,7 +699,18 @@ async function publicationLocked(input: { cwd: string; key: DeskRunKey; request:
   }
   await save();
   // Persist the intent before the network call. A lost response must not cause a duplicate review.
-  for (const dir of receiptDirs) await beginPublicationReceipt(dir);
+  const begun: string[] = [];
+  try {
+    for (const dir of receiptDirs) {
+      await beginPublicationReceipt(dir, outbound.commit_id);
+      begun.push(dir);
+    }
+  } catch (error) {
+    const cleanup = await Promise.allSettled(begun.map(dropPublicationReceipt));
+    const failures = cleanup.flatMap(result => result.status === "rejected" ? [result.reason] : []);
+    if (failures.length) throw new AggregateError([error, ...failures], "Could not roll back publication intent.", { cause: error });
+    throw error;
+  }
   const options = reviewCommandOptions(cwd, auth.env);
   let rejected: number | undefined;
   let postStarted = false;
@@ -696,9 +752,13 @@ async function publicationLocked(input: { cwd: string; key: DeskRunKey; request:
   }
   const submittedAt = publicationTime(response?.submitted_at);
   const receipt = { url: publishedUrl, event: outbound.event, verdict: state.settings.verdict,
-    at: submittedAt ?? new Date().toISOString(), registered: submittedAt === undefined };
+    at: submittedAt ?? new Date().toISOString(), registered: submittedAt === undefined, commit: outbound.commit_id };
   for (const dir of receiptDirs) await confirmPublicationReceipt(dir, publishedUrl, receipt);
-  if (link) await projectConfirmed({ cwd, key, run, link, receipt, auth });
+  await writeFileAtomic(path.join(directory, "publication-verified.json"), JSON.stringify({ url: publishedUrl, event: receipt.event, commit: receipt.commit }), { mode: 0o600 });
+  const projection = link && await projectConfirmed({ cwd, key, run, link, receipt, auth });
   const { skipped: _skipped, ...published } = state;
-  return { ...published, savedAt, publishedUrl, publishedVerdict: receipt.verdict, canSubmit: false, blockedReason: "This review has already been published." };
+  return { ...published, savedAt, publishedUrl, publishedVerdict: receipt.verdict, canSubmit: false, blockedReason: projection === "upgrade"
+    ? "This review has already been published. The local record needs an upgrade to reconcile its legacy publication; do not repost."
+    : projection === "failed"
+    ? "This review has already been published. The local review record could not be updated; refresh to retry." : "This review has already been published." };
 }

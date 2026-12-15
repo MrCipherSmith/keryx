@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DeskRun } from "../../../../src/review/desk-run-types";
-import { updateRoundTurn } from "./updateRound";
+import { manualUpdateRound, updateRoundTurn } from "./updateRound";
 
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40);
 const run = (id: string, round: number, head: string, extra: Partial<DeskRun> = {}): DeskRun => ({
@@ -29,4 +29,11 @@ describe("Update review as a session turn", () => {
     const archived = run("r1", 1, B, { decision: { action: "archive", reason: "x", at: "t" } });
     expect(() => updateRoundTurn([archived], "r1", moved)).toThrow(/^stale: This attempt was archived/);
   });
+});
+
+
+test("explicit Manual update preserves review context without inherited Auto-only limits", () => {
+  const options = { mode: "auto", adaptive: true, modelPools: { strong: [], middle: [], light: [] }, maxTokens: 8000, maxMinutes: 30, autoPublish: true, flowId: "488" } as NonNullable<DeskRun["options"]>;
+  const update = updateRoundTurn([run("r1", 1, B, { options })], "r1", moved);
+  expect(manualUpdateRound(update)).toEqual({ options: { mode: "manual", adaptive: true, modelPools: options.modelPools, flowId: "488" }, mode: "trust", reopen: true, reviewedHead: B });
 });

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PUBLICATION_REQUEST_LIMIT } from "../review/desk-publication-types";
-import { parsePublicationRequest, publicationArgs, runReviewDeskPublish } from "./review-desk-publish";
+import { deskPublicationCheckout, parsePublicationRequest, publicationArgs, runReviewDeskPublish } from "./review-desk-publish";
 
 const id = "01234567-89ab-cdef-0123-456789abcdef";
 const target = { repo: "org/repo", repositoryId: "R_42", viewer: "reviewer", number: 42 };
@@ -13,6 +13,20 @@ const settings = {
 } as const;
 
 describe("Desktop publication requests", () => {
+  test("resolves a subdirectory to its own checkout, not a linked checkout's parent", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "keryx-publish-checkout-"));
+    try {
+      const root = await realpath(dir);
+      const linked = join(root, "linked");
+      await mkdir(join(root, ".git"));
+      await mkdir(join(root, "src"));
+      await mkdir(join(linked, "src"), { recursive: true });
+      await writeFile(join(linked, ".git"), "gitdir: ../.git/worktrees/linked\n");
+      expect(await deskPublicationCheckout(join(root, "src"))).toBe(root);
+      expect(await deskPublicationCheckout(join(linked, "src"))).toBe(linked);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
   test("forwards scoped target and request file as individual arguments", () => {
     expect(publicationArgs(target, "/tmp/test request")).toEqual([
       "review", "desk-publish", "--json", "--repo", "org/repo", "--repository-id", "R_42",

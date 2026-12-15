@@ -13,7 +13,7 @@ import { DeskRunStore } from "../review/desk-run-store";
 import { openReviewRound, updateReviewRound } from "../review/review-state";
 import { SESSION_ATTEMPT_FILE, sessionAttemptId } from "../review/session-attempt";
 import { sessionDir } from "../session/paths";
-import { readAutoReviewCheckpoints, type AutoReviewProgress } from "./automatic-review-checkpoint";
+import { beginAutoReviewAssignment, readAutoReviewCheckpoints, type AutoReviewProgress } from "./automatic-review-checkpoint";
 import { ACP_PROTOCOL_VERSION } from "./protocol";
 import type { Frame } from "./server-harness.test-helpers";
 
@@ -156,6 +156,40 @@ const boundaries = [
   { phase: "after-confirmation", barrier: "after-confirmation", state: "committed", file: true },
 ] satisfies { phase: string; barrier: string; state: NonNullable<AutoReviewProgress["journal"]>[number]["state"]; file: boolean }[];
 
+test("R6: an incomplete record alone does not prove the native reviewer settled", async () => {
+  await withOwners("pause", async ({ file, record }) => {
+    const run = record();
+    run.package = { id: "r6-fixture", dir: path.dirname(path.dirname(file)), attemptId: "fixture" };
+    run.progress.lastDecision = "running";
+    const writer = await beginAutoReviewAssignment(run, () => {}, file, {});
+    const partial = "Partial reviewer output.";
+    writer.beforeWrite(partial, false);
+    await writeFile(file, partial);
+    writer.committed(false);
+    await expect(beginAutoReviewAssignment(run, () => {}, file, {})).rejects.toThrow(/uncertain/);
+  });
+}, 15_000);
+
+test("R6: a settled partial can be retried after pause, but Stop forbids its write", async () => {
+  await withOwners("pause", async ({ file, record }) => {
+    const run = record();
+    run.package = { id: "r6-fixture", dir: path.dirname(path.dirname(file)), attemptId: "fixture" };
+    run.progress.lastDecision = "running";
+    const controller = new AbortController();
+    const writer = await beginAutoReviewAssignment(run, () => {}, file, { signal: controller.signal });
+    run.progress.lastDecision = "paused";
+    controller.abort();
+    writer.settled();
+    writer.beforeWrite("Partial output.", false);
+    await writeFile(file, "Partial output.");
+    writer.committed(false);
+    run.progress.lastDecision = "running";
+    const retry = await beginAutoReviewAssignment(run, () => {}, file, {});
+    run.progress.lastDecision = "stopped";
+    expect(() => retry.beforeWrite("late output", false)).toThrow(/no longer owns/);
+  });
+}, 15_000);
+
 test.each(boundaries)("R6: a second ACP process reclaims after SIGKILL at $phase", async boundary => {
   await withOwners(boundary.phase, async ({ a, b, file, load, record, resume }) => {
     const first = resume(a);
@@ -222,16 +256,18 @@ test("R6: Pause survives restart; only Continue resumes and prior control bindin
     expect((await a.request(CONTROL, { sessionId, action: "pause", binding })).result).toEqual({ accepted: true });
     await a.waitEvent("child-aborted");
     expect((await first).result).toMatchObject({ stopReason: "cancelled" });
+    await a.close();
     const paused = record();
     expect(paused.progress.lastDecision).toBe("paused");
-    await a.close();
     expect((await load()).error).toBeUndefined();
     expect((await implicit(b)).error?.message).toMatch(/active round/i);
     expect(b.frames.filter(f => f.event === "parent-request" || f.event === "child-request")).toHaveLength(0);
     expect(record()).toEqual(paused);
     expect((await resume(b)).result).toMatchObject({ stopReason: "end_turn" });
     expect(record().generation).not.toBe(paused.generation);
-    expect(b.frames.filter(f => f.event === "child-request")).toHaveLength(1);
+    const firstAssignment = paused.progress.journal?.[0];
+    const retriable = firstAssignment?.state === "incomplete" && firstAssignment.settled === true;
+    expect(b.frames.filter(f => f.event === "child-request")).toHaveLength(retriable ? 2 : 1);
     expect((await b.request(CONTROL, { sessionId, action: "stop", binding })).error?.message).toMatch(/does not match/i);
     expect(record().progress.lastDecision).toBe("paused");
   });

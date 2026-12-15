@@ -76,6 +76,13 @@ describe("session publish GitHub port", () => {
     expect(await githubPostPullReview(PR, "COMMENT", "b", undefined, fakeGh([{ stdout: "{}" }]).gh)).toEqual({ ok: true, detail: "posted" });
   });
 
+  test("only a canonical link for this review is returned from the POST response", async () => {
+    for (const response of [{ html_url: PR }, { html_url: "https://github.com/other/repo/pull/12#pullrequestreview-9" }]) {
+      expect(await githubPostPullReview(PR, "COMMENT", "b", undefined, fakeGh([{ stdout: JSON.stringify(response) }]).gh))
+        .toEqual({ ok: true, detail: "posted" });
+    }
+  });
+
   test("the reviewed commit is in the pull request only when GitHub reports the current head ahead of it", async () => {
     const a = "a".repeat(40), c = "c".repeat(40);
     const ahead = fakeGh([{ stdout: "ahead\n" }]);

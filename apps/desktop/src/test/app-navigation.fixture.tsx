@@ -31,7 +31,10 @@ let boardRegistered = false;
 /** Detached starts for #14; Desktop Review v3 sends none. */
 const boardStarts: unknown[] = [];
 /** The review turns (text naming `keryx review state open`) each session received, in order. */
-const reviewTurns: Array<{ sessionId: string; text: string; meta: unknown }> = [];
+const reviewTurns: Array<{ sessionId: string; text: string; meta: unknown; options: { mode?: string; maxTokens?: number } | undefined }> = [];
+let pausedAuto = false;
+const autoContinues: unknown[] = [];
+const autoBinding = () => ({ sessionId: boardOrigin, repo: "org/project", repositoryId: "RID", viewer: "me", number: 14, reviewId: "org-project-14-me", round: 1, baseSha: boardRun.baseSha, headSha: boardRun.headSha, generation: "fixture-generation", attemptId: boardRunId });
 /** Every `session/set_mode` Desktop sent, in order. */
 const modeSets: Array<{ sessionId: string; modeId: string }> = [];
 /** While set, a `session/prompt` answers only once it resolves: that session's turn is in flight. */
@@ -134,18 +137,29 @@ mockIPC(async (cmd, args) => {
         const { sessionId, prompt } = params as { sessionId: string; prompt: { text: string }[] };
         prompted.push(sessionId);
         saved.add(sessionId);
+        if (params._meta?.keryx?.automaticReviewContinue) {
+          autoContinues.push(params);
+          await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32602, message: "Checkpoint changed; refresh the review." } }));
+          return;
+        }
         const text = prompt[0]?.text ?? "";
         transcript.set(sessionId, text);
         // The review-orchestrator skill in that session registers its package as the PR's attempt (v2 data in
         // runs.sqlite): from then on the session's review list and the run status show it for this session.
         if (text.includes("keryx review state open")) {
-          reviewTurns.push({ sessionId, text, meta: params._meta?.keryx?.automaticReviewStart });
+          reviewTurns.push({ sessionId, text, meta: params._meta?.keryx?.automaticReviewStart, options: params._meta?.keryx?.reviewOptions });
           if (text.includes(`--pr ${prUrl} `)) origin = sessionId;
           if (text.includes(`--pr ${barePrUrl} `)) bareOrigin = sessionId;
           if (text.includes(`--pr ${boardPrUrl} `)) {
             boardOrigin = sessionId;
             if (!stored.has(sessionId)) stored.set(sessionId, { sessionId, cwd, title: "New session", updatedAt: "2026-11-20T00:00:00Z", _meta: { keryx: {} } });
           }
+        }
+        if (params._meta?.keryx?.automaticReviewStart) {
+          const meta = params._meta.keryx;
+          await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId,
+            update: { sessionUpdate: "_keryx/auto_review_ack", requestId: meta.automaticReviewRequestId, action: "start",
+              binding: { ...meta.automaticReviewStart, ...meta.managedReview, round: 1, generation: "generation" } } } }));
         }
         if (holdPrompt) {
           // Native acp_send enqueues immediately. The turn's actual reply can follow other RPCs.
@@ -172,7 +186,7 @@ mockIPC(async (cmd, args) => {
         if (storesSubject) stored.set(sessionId, { sessionId, cwd, title: "PR session " + sessionId, updatedAt: new Date(Date.now() + stored.size).toISOString(), _meta: { keryx: flags } });
         result = flags;
       } else {
-        result = method === "_keryx/session_auto_review" ? { runs: [] } : method === "initialize" ? { agentInfo: { version: "1.0.0" }, _meta: { keryx: { profile: "shell", liveSessions: true, automaticReviewStart: true, automaticReviewStatus: true, extensions: ["_keryx/session_reviews", "_keryx/session_review_request"] } } }
+        result = method === "_keryx/session_auto_review" ? { runs: pausedAuto && params.sessionId === boardOrigin ? [{ binding: autoBinding(), state: "paused", stage: "reviewing", actions: ["continue"], requests: 1, startedAt: 0, deadline: Date.now() + 600_000, elapsedMs: 1, remainingMs: 599_999 }] : [] } : method === "initialize" ? { agentInfo: { version: "1.0.0" }, _meta: { keryx: { profile: "shell", liveSessions: true, automaticReviewStart: true, automaticReviewAcknowledgement: true, automaticReviewContinue: true, automaticReviewStatus: true, extensions: ["_keryx/session_reviews", "_keryx/session_review_request"] } } }
           : method === "session/new" ? { sessionId: newSessions++ ? "nav-session-" + newSessions : "nav-session" }
           : method === "session/list" ? { sessions: [...stored.values()].reverse() } : { sessions: [] };
       }
@@ -850,7 +864,6 @@ try {
   assert.equal(prompted.length, beforeCappedReview);
   await React.act(() => selectInDialog("Auto"));
   assert.equal(tokenInput.getAttribute("aria-invalid"), "false", "The negotiated Auto host enforces the token cap");
-  await setLimit("0");
   holdBoardReviewStatus = new Promise(resolve => { releaseBoardReviewStatus = resolve; });
   await React.act(() => startInDialog());
   // The review start shows its session: the launch dialog and the board modal both close.
@@ -860,6 +873,8 @@ try {
   assert.deepEqual(boardStarts, [], "Run review sends no review_run start");
   assert.deepEqual(reviewTurns.slice(2).map(turn => turn.sessionId), [boardOrigin]);
   assert.deepEqual(modeSets.filter(set => set.sessionId === boardOrigin), []);
+  assert.equal(reviewTurns[2]?.options?.mode, "auto");
+  assert.equal(reviewTurns[2]?.options?.maxTokens, 8000);
   assert.deepEqual(reviewTurns[2]?.meta, { sessionId: boardOrigin, repo: "org/project", repositoryId: "RID", viewer: "me",
     number: 14, baseSha: boardRun.baseSha, headSha: boardRun.headSha });
   assert.ok(!modeSets.some(set => set.sessionId === bareSession), "A typed /review leaves its session's mode alone");
@@ -904,6 +919,7 @@ try {
   await waitFor("the session receives explicit cancellation", () => stoppedSessions.has(boardOrigin));
   holdPrompt = undefined;
   boardRegistered = true;
+  pausedAuto = true;
   await React.act(async () => { releasePrompt(); });
   await waitFor("the review turn finishes", () => !host.querySelector('button[aria-label="Stop"]'));
   assert.equal(prompted.length, turnsWhileBusy, "Stop leaves the next message queued.");
@@ -912,6 +928,18 @@ try {
   await React.act(() => resumeQueue.click());
   await waitFor("resuming the queue sends exactly one prompt", () => prompted.length === turnsWhileBusy + 1);
   await waitFor("the queued turn finishes", () => !host.querySelector('button[aria-label="Stop"]'));
+  await waitFor("the bound paused Auto review", () => !![...host.querySelectorAll<HTMLButtonElement>('[aria-label="Auto review status"] button')].find(button => button.textContent === "Continue" && !button.disabled));
+  const continueAuto = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Auto review status"] button')].find(button => button.textContent === "Continue");
+  assert.ok(continueAuto);
+  await React.act(() => continueAuto.click());
+  await waitFor("the bound Continue reaches ACP", () => autoContinues.length === 1);
+  const continued = autoContinues[0] as { sessionId: string; _meta: { keryx: Record<string, unknown> } };
+  assert.equal(continued.sessionId, boardOrigin);
+  assert.match(String(continued._meta.keryx.automaticReviewRequestId), /^[A-Za-z0-9_-]{1,128}$/);
+  const { automaticReviewRequestId: _requestId, ...continueMeta } = continued._meta.keryx;
+  assert.deepEqual(continueMeta, { managedReview: { reviewId: "org-project-14-me", round: 1, baseSha: boardRun.baseSha, headSha: boardRun.headSha }, automaticReviewContinue: true, automaticReviewBinding: autoBinding() });
+  await waitFor("the server refusal is visible", () => host.textContent?.includes("Checkpoint changed; refresh the review.") === true);
+  pausedAuto = false;
   const boardComposer = host.querySelector<HTMLTextAreaElement>(".composer textarea");
   assert.ok(boardComposer && !boardComposer.disabled);
   await React.act(() => {

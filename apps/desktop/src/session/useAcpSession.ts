@@ -70,6 +70,8 @@ import { HubSessions } from "./hubSessions";
 import { readRemoteTurn, sameRemoteTurn } from "./remoteTurn";
 import { PendingSubjects } from "./subjectBinding";
 import { readChildWake, readResumeCommand, resumeRefusal } from "./children";
+import { matchesAdmission } from "./autoReviewAdmission";
+import { checkReviewDeadline } from "./reviewDeadline";
 
 export type { PendingAsk, PendingPermission } from "./dialogQueue";
 
@@ -151,6 +153,7 @@ interface Live {
   terminalResults: boolean;
   reviewDeadline: boolean;
   automaticReviewStart?: boolean;
+  automaticReviewAcknowledgement?: boolean;
   automaticReviewContinue?: boolean;
   automaticReviewStatus?: boolean;
   unlisten: (() => void) | null;
@@ -189,6 +192,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   const winRef = useRef(win);
   winRef.current = win;
   const sendSequence = useRef(0);
+  const admissions = useRef(new Map<string, { accept: (sessionId: string, update: unknown) => void; fail: (error: unknown) => void }>());
   const [dialogVersion, setDialogVersion] = useState(0);
   const dialogsRef = useRef<DialogQueue | null>(null);
   if (!dialogsRef.current) dialogsRef.current = new DialogQueue(() => setDialogVersion((v) => v + 1));
@@ -408,6 +412,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
 
   const acceptUpdate = useCallback(
     (u: RoutedUpdate) => {
+      for (const admission of admissions.current.values()) admission.accept(u.sessionId, u.update);
       const reg = live.current.reg;
       // A turn keryx started for a message from Telegram or the Team Hub: the same slot, whoever sent it.
       const remoteTurn = reg.held.has(u.sessionId) ? readRemoteTurn(u.update) : null;
@@ -519,7 +524,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
 
   /** Starts a turn in the shown session; returns true only when the prompt was accepted (the caller may then clear its draft). */
   const sendPrompt = useCallback(
-    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions; automaticReviewStart?: AutomaticReviewStart; automaticReviewContinue?: true; automaticReviewBinding?: AutoReviewBinding }): boolean => {
+    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions; automaticReviewStart?: AutomaticReviewStart; automaticReviewContinue?: true; automaticReviewBinding?: AutoReviewBinding; automaticReviewRequestId?: string }, admission?: { fail: (error: unknown) => void }): boolean => {
       const extra = context?.blocks ?? [];
       const l = live.current;
       const client = l.client;
@@ -533,12 +538,13 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       if (resumingPreparation) dispatch({ t: "issuePreparationPending", sessionId, pending: false });
       const prompt = buildUserPrompt(text, extra, literal);
       void runTurn(client, sessionId, { prompt, ...(issue ? { _meta: { keryx: issue } } : {}) }, (e) => {
+        admission?.fail(e);
         const busyRefusal = isBusyRefusal(e);
         if (!restoringQuestions) dispatch({ t: "userSendFailed", sessionId, sendId, busyRefusal });
         if (resumingPreparation) dispatch({ t: "issuePreparationPending", sessionId, pending: true });
         dispatch({ t: "notice", sessionId, level: busyRefusal ? "warn" : "error",
           text: busyRefusal ? "This session is already running a turn. Edit your message to retry once it finishes." : errMessage(e) });
-      });
+      }, (e) => admission?.fail(e)).then(() => admission?.fail(new Error("Auto review ended without acknowledgement. Refresh its status before retrying.")));
       return true;
     },
     [dispatch, runTurn],
@@ -833,6 +839,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       l.terminalResults = false;
       l.reviewDeadline = false;
       l.automaticReviewStart = false;
+      l.automaticReviewAcknowledgement = false;
       l.automaticReviewContinue = false;
       l.automaticReviewStatus = false;
       setExtensions([]);
@@ -970,6 +977,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
               ...(referenceFolders?.length ? { referenceFolders } : {}),
               prepareReview: true,
               automaticReviewStart: true,
+              automaticReviewAcknowledgement: true,
               ...(isTauri() && { terminalResults: true }),
               ...(!remote && isTauri() && { terminal: true, telegramSession: true }),
             } },
@@ -983,6 +991,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         l.terminalResults = init._meta?.keryx?.terminalResults === true;
         l.reviewDeadline = init._meta?.keryx?.reviewDeadline === true;
         l.automaticReviewStart = init._meta?.keryx?.automaticReviewStart === true;
+        l.automaticReviewAcknowledgement = init._meta?.keryx?.automaticReviewAcknowledgement === true;
         l.automaticReviewContinue = init._meta?.keryx?.automaticReviewContinue === true;
         l.automaticReviewStatus = init._meta?.keryx?.automaticReviewStatus === true;
         setExtensions(l.extensions);
@@ -1508,12 +1517,32 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     return l.client === client && result?.projected === true;
   }, []);
 
+  const sendAutoReview = (text: string, id: string, managedReview: ManagedReviewTarget, expected: AutomaticReviewStart & ManagedReviewTarget & { generation?: string; attemptId?: string }, action: "start" | "continue", extra: { reviewDeadline?: number; reviewOptions?: DeskReviewOptions; automaticReviewStart?: AutomaticReviewStart; automaticReviewContinue?: true; automaticReviewBinding?: AutoReviewBinding }): Promise<boolean> => {
+    const requestId = crypto.randomUUID();
+    return new Promise<boolean>((resolve, reject) => {
+      const finish = (error?: unknown) => {
+        if (!admissions.current.delete(requestId)) return;
+        clearTimeout(timer);
+        if (error !== undefined) reject(error instanceof Error ? error : new Error(String(error)));
+        else resolve(true);
+      };
+      const timer = setTimeout(() => finish(new Error("Auto review acknowledgement timed out. Refresh its status before retrying.")), 30_000);
+      const admission = { accept: (sessionId: string, update: unknown) => {
+        if (matchesAdmission(sessionId, update, requestId, action, expected)) finish();
+      }, fail: (error: unknown) => finish(error) };
+      admissions.current.set(requestId, admission);
+      if (!sendPrompt(text, id, undefined, false, undefined, { managedReview, ...extra, automaticReviewRequestId: requestId }, admission)) {
+        finish(new Error("The session is busy or unavailable. Try again when it is ready."));
+      }
+    });
+  };
+
   return {
     state,
     /** The shown session's dialogs; other sessions keep theirs queued. */
     supportsReviewDeadline: live.current.reviewDeadline,
     supportsAutoReviewStatus: live.current.usable && live.current.automaticReviewStatus === true,
-    supportsAutomaticReviewStart: () => live.current.usable && live.current.automaticReviewStart === true,
+    supportsAutomaticReviewStart: () => live.current.usable && live.current.automaticReviewStart === true && live.current.automaticReviewAcknowledgement === true,
     queuedMessages: Object.values(win.convs).reduce((total, conversation) => total + conversation.queue.length, 0),
     reviewDraftRequest: reviewDrafts.find(request => request.sessionId === win.shownId) ?? null,
     dismissReviewDraftRequest,
@@ -1528,24 +1557,28 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     // `options`: the launch settings, sent beside the review they belong to. keryx routes reviewers by this copy and by
     // no other, so the model pools the operator chose do not depend on what the agent does with the turn's text.
     sendManagedReviewPrompt: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number, options?: DeskReviewOptions, autoKey?: DeskRunKey) => {
-      if (options?.mode === "auto" && (!live.current.usable || !live.current.automaticReviewStart)) throw new Error(AUTO_REVIEW_UNAVAILABLE);
+      if (options?.mode === "auto" && (!live.current.usable || !live.current.automaticReviewStart || !live.current.automaticReviewAcknowledgement)) throw new Error(AUTO_REVIEW_UNAVAILABLE);
       if (options?.mode === "auto" && !autoKey) throw new Error("Auto review needs the selected pull request and revision.");
       if (deadline !== undefined && !live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit.");
-      if (deadline !== undefined && Date.now() >= deadline) throw new Error("The review time limit has expired.");
-      return sendPrompt(text, id, undefined, false, undefined, { managedReview, ...(deadline !== undefined && { reviewDeadline: deadline }),
-        ...(options && { reviewOptions: parseDeskReviewOptions(options) }),
-        ...(options?.mode === "auto" && autoKey && { automaticReviewStart: { ...autoKey, sessionId: id, baseSha: managedReview.baseSha, headSha: managedReview.headSha } }) });
+      checkReviewDeadline(deadline);
+      const extra = { ...(deadline !== undefined && { reviewDeadline: deadline }), ...(options && { reviewOptions: parseDeskReviewOptions(options) }) };
+      if (options?.mode === "auto" && autoKey) {
+        const start = { ...autoKey, sessionId: id, baseSha: managedReview.baseSha, headSha: managedReview.headSha };
+        return sendAutoReview(text, id, managedReview, { ...start, ...managedReview }, "start", { ...extra, automaticReviewStart: start });
+      }
+      return sendPrompt(text, id, undefined, false, undefined, { managedReview, ...extra });
     },
     sendAutomaticReviewContinue: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number, binding?: AutoReviewBinding) => {
-      if (!live.current.usable || !live.current.automaticReviewContinue) throw new Error("The selected Keryx CLI cannot continue Auto review. Choose Manual or update the CLI.");
+      if (!live.current.usable || !live.current.automaticReviewContinue || !live.current.automaticReviewAcknowledgement) throw new Error("The selected Keryx CLI cannot continue Auto review. Choose Manual or update the CLI.");
       if (deadline !== undefined && !live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit.");
-      if (deadline !== undefined && Date.now() >= deadline) throw new Error("The review time limit has expired.");
-      return sendPrompt(text, id, undefined, false, undefined, { managedReview, automaticReviewContinue: true, ...(binding && { automaticReviewBinding: binding }),
+      checkReviewDeadline(deadline);
+      if (!binding || binding.sessionId !== id || binding.reviewId !== managedReview.reviewId || binding.round !== managedReview.round || binding.baseSha !== managedReview.baseSha || binding.headSha !== managedReview.headSha) throw new Error("Refresh the Auto review checkpoint before continuing.");
+      return sendAutoReview(text, id, managedReview, binding, "continue", { automaticReviewContinue: true, automaticReviewBinding: binding,
         ...(deadline !== undefined && { reviewDeadline: deadline }) });
     },
     sendDeadlinePrompt: (text: string, sessionId: string, deadline: number) => {
       if (!live.current.reviewDeadline) throw new Error("The selected Keryx CLI cannot enforce this review time limit. Select a newer CLI in Desktop settings.");
-      if (Date.now() >= deadline) throw new Error("The review time limit has expired.");
+      checkReviewDeadline(deadline);
       return sendPrompt(text, sessionId, undefined, false, undefined, { reviewDeadline: deadline });
     },
     canPrepareIssue,

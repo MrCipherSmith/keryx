@@ -55,12 +55,12 @@ export function createReviewPublication() {
   }
   function failed(request: PublicationRequest, cause: unknown) {
     const reason = errMessage(cause);
-    if (/^access:/i.test(reason)) { accessLost(reason); return; }
+    if (/^(access|configuration):/i.test(reason)) { accessLost(reason); return; }
     if (queued) return;
     const submitting = request.kind === "submit";
     const requiresRefresh = state.requiresRefresh || submitting || /^stale:/i.test(reason);
     const checking = state.checking || (submitting && !/^(stale|permission|configuration):/i.test(reason) &&
-      !/^unavailable: GitHub CLI could not start\./i.test(reason));
+      !/^unavailable: (?:GitHub CLI could not start\.|Could not open a private terminal for Review publication\.|Complete the pending review confirmation in the dev terminal\.)/i.test(reason));
     const message = /\bunknown review command:\s*desk-publish\b/i.test(reason) ? unsupportedCli : reason;
     patch({ error: (state.checking || state.requiresRefresh) && state.error ? state.error : message,
       stale: state.stale || requiresRefresh || /^unavailable:/i.test(reason), requiresRefresh, checking });
@@ -153,4 +153,11 @@ export type ReviewPublication = ReturnType<typeof createReviewPublication>;
 
 export function useReviewPublication(publication: ReviewPublication) {
   return useSyncExternalStore(publication.subscribe, publication.getSnapshot, publication.getSnapshot);
+}
+
+/** Hosts only need visibility and access state, not every editor keystroke. */
+export function usePublicationVisibility(publication: ReviewPublication) {
+  const open = useSyncExternalStore(publication.subscribe, () => publication.getSnapshot().open, () => publication.getSnapshot().open);
+  const accessLost = useSyncExternalStore(publication.subscribe, () => publication.getSnapshot().accessLost, () => publication.getSnapshot().accessLost);
+  return { open, accessLost };
 }

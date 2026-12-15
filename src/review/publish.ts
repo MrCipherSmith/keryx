@@ -5,6 +5,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "../lib/fs";
 import { readJsonFileOr } from "../lib/json";
+import { withGithubEnv } from "../lib/github-env-scope";
+import { verifyGithubBindingUnchanged } from "./board-github";
 import { firstLineSaysMoved, isPrBound, type PrSnapshot } from "./complete-head-gate";
 import { beginPublicationReceipt, confirmPublicationReceipt, headMovedLine, publicationMarker, publicationRejection, publicationReviewId, readPublicationCopies, receiptPath, receiptPublished, rejectPublication, withPublicationLock } from "./publication-guard";
 import { readRunProfile } from "./run-profile";
@@ -16,7 +18,7 @@ import { computeVerdict, premiseRecords, type VerdictFinding } from "./verdict";
 import { withSpendSection } from "./dispatch-usage";
 import type { PremiseQuestionDecision } from "./operator-decisions";
 import { computeReadiness, failingItems, readinessRefusal, type ReadinessOptions, type ReadinessReport } from "./readiness";
-import { pullRequestPath } from "./session-publish-github";
+import { githubFindPublished, githubPostPullReview, githubReviewedHeadInPull, publicationGh, pullRequestPath } from "./session-publish-github";
 import { readSessionAttemptBinding } from "./session-attempt";
 import { cardPressFields, type CardPress, type ConfirmedVia, type ManagedReviewManifest } from "./types";
 
@@ -41,7 +43,9 @@ export type PublishOptions = {
    * The Desktop Attempt this package is registered as (./session-attempt.ts): its directory holds the receipt and the
    * lock Desktop's `desk-publish` also uses, and its id is the marker, so either path refuses what the other posted.
    */
-  publication?: { directory: string; id: string; verify?: () => Promise<void> } | undefined;
+  publication?: { directory: string; id: string; verify?: () => Promise<void>; github?: () => Promise<{ cwd: string; connection: import("./board-github").GithubConnection; head: string }> } | undefined;
+  /** Process boundary seam for a verified session connection. */
+  githubRunner?: typeof publicationGh | undefined;
   /**
    * The round of the same Review that follows this package's Attempt, if any. Desktop refuses to publish an Attempt a
    * later round superseded (that round may already cover the new head), and so does the session path.
@@ -265,13 +269,28 @@ export async function publishReview(packageDir: string, options: PublishOptions)
     };
     const publish = async () => {
       await verify();
-      return publishReviewLocked(packageDir, options, verify);
+      const bound = await attempt?.github?.();
+      if (!bound) return publishReviewLocked(packageDir, options, verify);
+      const { connection, cwd, head } = bound;
+      const gh = (options.githubRunner ?? publicationGh)(cwd, connection);
+      const verifyBound = async () => {
+        await verify();
+        verifyGithubBindingUnchanged(connection);
+      };
+      const boundOptions: PublishOptions = {
+        ...options,
+        post: (ref, event, body, commit) => githubPostPullReview(ref, event, body, commit, gh),
+        findPublished: (ref, marker) => githubFindPublished(ref, marker, gh, head),
+        reviewedHeadInPull: (ref, reviewed, current) => githubReviewedHeadInPull(ref, reviewed, current, gh),
+      };
+      const identity = JSON.stringify([attempt?.id, connection.login, connection.binding?.project, connection.binding?.generation]);
+      return withGithubEnv(connection.env, () => publishReviewLocked(packageDir, boundOptions, verifyBound, identity));
     };
     return !attempt || attempt.directory === packageDir ? publish() : withPublicationLock(attempt.directory, publish);
   });
 }
 
-async function publishReviewLocked(packageDir: string, options: PublishOptions, verify: () => Promise<void>): Promise<PublishResult> {
+async function publishReviewLocked(packageDir: string, options: PublishOptions, verify: () => Promise<void>, identity = ""): Promise<PublishResult> {
   const manifest = await readJsonFileOr<ManagedReviewManifest | undefined>(path.join(packageDir, "manifest.json"), undefined);
   if (manifest === undefined) throw new Error(`Managed review package has no readable manifest.json: ${packageDir}`);
   if (!isPrBound(manifest.target)) {
@@ -337,7 +356,7 @@ async function publishReviewLocked(packageDir: string, options: PublishOptions, 
     for (const dir of receiptDirs) await write(dir);
   };
   const key = pullRequestPath(ref);
-  const authorization = (await publicationRejection(receiptDirs)).join(":");
+  const authorization = JSON.stringify([identity, await publicationRejection(receiptDirs)]);
   const url = await (async () => {
     const copies = await readPublicationCopies(receiptDirs, key);
     if (copies.conflict) throw new Error("The publication receipts disagree. The result is unknown; check the pull request.");
@@ -386,8 +405,8 @@ async function publishReviewLocked(packageDir: string, options: PublishOptions, 
       await rejectPublication(receiptDirs);
       throw new Error(`GitHub refused the review: ${result.detail}`);
     }
-    // Desktop counts a receipt as published only with a URL: without GitHub's, the pull request's own stands in.
-    const posted = result.url ?? (/^https:\/\/github\.com\//.test(ref) ? ref : undefined);
+    // A successful response without a review link is still acceptance, never a link to the PR itself.
+    const posted = key && publicationReviewId(result.url, key) !== undefined ? result.url : undefined;
     await each((dir) => confirmPublicationReceipt(dir, posted, { event }));
     return posted ?? "";
   })();

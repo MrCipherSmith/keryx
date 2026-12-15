@@ -3,7 +3,7 @@ import { Button } from "../components/Button";
 import { createContext, useEffect, useId, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { PublicationAnswer, PublicationRequest, PublicationSettings, PublicationState, PublicationVerdict } from "../../../../src/review/desk-publication-types";
-import type { DeskRunKey } from "../../../../src/review/desk-run-types";
+import type { DeskRevision, DeskRun, DeskRunKey } from "../../../../src/review/desk-run-types";
 import { Dialog, Spinner } from "../components/ui";
 import { absoluteTime, errMessage } from "../lib/format";
 import { invoke, isTauri } from "../platform/backend";
@@ -65,6 +65,19 @@ export interface ReviewPublishDialogProps {
 
 /** Reviews renders the dialog above its replaceable latest attempt and private panel. */
 export const ReviewPublicationHost = createContext<((props: ReviewPublishDialogProps & { publication: ReviewPublication }) => void) | null>(null);
+
+/** The hosted receipt outlives a range-keyed workspace; actions never do. */
+export interface PublicationWorkspaceActions {
+  target: DeskRunKey;
+  cwd: string;
+  working: boolean;
+  loaded: boolean;
+  runs: readonly DeskRun[];
+  update: (run: DeskRun, revision: DeskRevision) => void;
+  refresh: () => void;
+}
+export const PublicationWorkspaceHost = createContext<((actions: PublicationWorkspaceActions | null) => void) | null>(null);
+
 
 export function ReviewPublishDialog(props: ReviewPublishDialogProps) {
   const { cwd, target, id, command = reviewPublish, publication } = props;

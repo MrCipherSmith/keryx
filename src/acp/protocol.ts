@@ -930,6 +930,7 @@ export interface AcpSessionSyncState {
 }
 
 export type AcpSessionUpdate =
+  | { readonly sessionUpdate: typeof import("./session-reviews-contract").AUTO_REVIEW_ACK_UPDATE; readonly requestId: string; readonly action: "start" | "continue"; readonly binding: import("./session-reviews-contract").AutoReviewBinding }
   | { readonly sessionUpdate: typeof KERYX_HUB_SHARE_UPDATE; readonly hubShare: { readonly state: "off" | "connecting" | "shared" | "lost" } }
   | { readonly sessionUpdate: typeof KERYX_HUB_SHARE_TURN_UPDATE; readonly phase: "started" | "finished"; readonly turnId: string }
   | { readonly sessionUpdate: typeof KERYX_SESSION_SYNC_UPDATE; readonly sessionSync: AcpSessionSyncState }

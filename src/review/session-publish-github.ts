@@ -107,8 +107,10 @@ export async function githubPostPullReview(ref: string, event: ReviewEvent, body
     posted = undefined;
   }
   const id = posted?.id;
-  const url = typeof posted?.html_url === "string" && posted.html_url.startsWith("https://github.com/") ? posted.html_url
-    : typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? `https://github.com/${pr.repo}/pull/${pr.number}#pullrequestreview-${id}` : undefined;
+  const linkId = publicationReviewId(posted?.html_url, pr);
+  const url = linkId !== undefined && (id === undefined || id === linkId) ? posted?.html_url as string
+    : posted?.html_url === undefined && typeof id === "number" && Number.isSafeInteger(id) && id > 0
+      ? `https://github.com/${pr.repo}/pull/${pr.number}#pullrequestreview-${id}` : undefined;
   return { ok: true, detail: "posted", ...(url === undefined ? {} : { url }) };
 }
 

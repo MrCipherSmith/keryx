@@ -20,7 +20,7 @@ import { ReviewPublicationHost, ReviewPublishDialog, reviewPublish } from "./Rev
 import { ReviewLifecycle, reviewIsArchived, type ReviewLifecycleCommand } from "./ReviewLifecycle";
 import { ReviewOutcome } from "./ReviewOutcome";
 import { ReviewReportMarkdown } from "./ReviewReportMarkdown";
-import { createReviewPublication, useReviewPublication, type ReviewPublication } from "./reviewPublication";
+import { createReviewPublication, usePublicationVisibility, type ReviewPublication } from "./reviewPublication";
 
 function Range({ value }: { value: DeskRevision }) {
   if (!value.baseSha && !value.headSha) return <>Unrecorded</>;
@@ -109,7 +109,7 @@ export function RunAttempt({ run, card, onCancel, working, loadAttempt, onAccess
     publication?.target.number, publication?.target.viewer, run.id, run.baseSha, run.headSha]);
   const localPublication = useMemo(createReviewPublication, [scope]);
   const dialog = publication?.dialog ?? localPublication;
-  const publishOpen = useReviewPublication(dialog).open;
+  const publishOpen = usePublicationVisibility(dialog).open;
   const hostPublication = useContext(ReviewPublicationHost);
   const active = runActive(run);
   const questions = pendingManualQuestions(run);

@@ -12,7 +12,7 @@ import { reviewRules } from "../platform/reviewRules";
 import { subscribeSessionReview, type reviewRun } from "../platform/reviewRuns";
 import { ProjectReviewRules } from "../review/ProjectReviewRules";
 import type { ReviewLaunchModel } from "../review/ReviewLaunchDialog";
-import { ReviewPublicationHost, ReviewPublishDialog, type ReviewPublishDialogProps, type reviewPublish } from "../review/ReviewPublishDialog";
+import { PublicationWorkspaceHost, ReviewPublicationHost, ReviewPublishDialog, type PublicationWorkspaceActions, type ReviewPublishDialogProps, type reviewPublish } from "../review/ReviewPublishDialog";
 import type { ReviewPublication } from "../review/reviewPublication";
 import type { ReviewCard } from "../review/types";
 import type { ReviewIntent } from "../review/ReviewWorkspace";
@@ -158,6 +158,7 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
   type HostedPublication = ReviewPublishDialogProps & { publication: ReviewPublication };
   const hosted = useRef<HostedPublication | null>(null);
   const [publication, setPublication] = useState<HostedPublication | null>(null);
+  const [workspace, setWorkspace] = useState<PublicationWorkspaceActions | null>(null);
   const hostPublication = useCallback((next: HostedPublication | null) => {
     hosted.current = next;
     setPublication(next);
@@ -331,11 +332,16 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
   const publicationInScope = publication && publication.cwd === cwd &&
     (!expectedViewer || expectedViewer.toLowerCase() === publication.target.viewer.toLowerCase()) &&
     (!repo || repo.toLowerCase() === publication.target.repo.toLowerCase()) &&
-    (target ? target.repositoryId === publication.target.repositoryId && target.viewer === publication.target.viewer &&
-      review?.number === publication.target.number : accessProblem(read.error));
+    (target ? target.repositoryId === publication.target.repositoryId && target.viewer.toLowerCase() === publication.target.viewer.toLowerCase() &&
+      (!selected || review?.number === publication.target.number) : accessProblem(read.error));
   useEffect(() => {
     if (publication && !publicationInScope) hostPublication(null);
   }, [publication, publicationInScope, hostPublication]);
+  const publicationRun = publication && workspace && workspace.cwd === publication.cwd && workspace.loaded &&
+    workspace.target.repositoryId === publication.target.repositoryId && workspace.target.number === publication.target.number &&
+    workspace.target.viewer.toLowerCase() === publication.target.viewer.toLowerCase() &&
+    workspace.target.repo.toLowerCase() === publication.target.repo.toLowerCase()
+    ? workspace.runs.find(run => run.id === publication.id) : undefined;
   const fixFindings = useMemo(() => onFixFindings && target
     ? (card: ReviewCard, prompt: string, fixRoundPrompt: (flow: FixFindingsFlow) => string) =>
       onFixFindings(card, { repo: target.repo, repositoryId: target.repositoryId }, prompt, fixRoundPrompt) : undefined,
@@ -431,15 +437,21 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
         </EmptyState>)}
     </section>
     <ReviewPublicationHost.Provider value={hostPublication}>
+      <PublicationWorkspaceHost.Provider value={setWorkspace}>
       {active && review && target && <ReviewPanel key={review.id} cwd={cwd} target={target} review={review} reviewIntent={selected?.intent} onIntentConsumed={consumeIntent}
         onOpenOriginSession={onOpenOriginSession} onResumeReview={onResumeReview} onCheckReviewRouting={onCheckReviewRouting} flows={flows} reviewModels={reviewModels} runCommand={runCommand} publishCommand={publishCommand} onRunSnapshot={observeRuns}
         onAccessLost={accessLost} onOpenReviewSession={onOpenReviewSession} onOpenFlow={onOpenFlow} onFixFindings={fixFindings} onRefresh={refresh}
         width={panelWidth} onResize={setPanelWidth} onClose={() => setSelected(null)} />}
+      </PublicationWorkspaceHost.Provider>
     </ReviewPublicationHost.Provider>
     {active && publication && publicationInScope && <ReviewPublishDialog {...publication}
+      onDecision={() => { workspace?.refresh(); refresh(); }} onAccessLost={accessLost}
+      updateDisabled={!publicationRun || !workspace || workspace.working}
       onUpdateReview={publication.onUpdateReview && (head => {
+        if (!publicationRun || !workspace || workspace.working) return;
+        publication.publication.close();
         hostPublication(null);
-        publication.onUpdateReview?.(head);
+        workspace.update(publicationRun, { baseSha: publicationRun.baseSha, headSha: head });
       })}
       onClose={() => {
         restoreFocus.current = true;

@@ -6,7 +6,8 @@
 // questions reach the operator.
 
 import { existsSync, lstatSync, realpathSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
+import { isNotFound, withFileLock, writeFileAtomic } from "../lib/fs";
 import path from "node:path";
 import { ASK_USER_EMERGENCIES } from "../harness/tool/builtin/ask-user-tool";
 import type { InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
@@ -300,6 +301,7 @@ export class AutomaticReviewRun {
   private scopedPackageCreated = false;
   private gateRefused = false;
   private readonly entries: DisclosureEntry[] = [];
+  private disclosedEntries = 0;
 
   constructor(private readonly cwd: string, private readonly scope?: ScopedAutomaticReview) {}
 
@@ -511,7 +513,28 @@ export class AutomaticReviewRun {
     const file = path.join(this.binding.dir, AUTOMATIC_REVIEW_DISCLOSURE_FILE);
     if (this.scope && realTarget(file) !== path.join(this.binding.realDir ?? "", AUTOMATIC_REVIEW_DISCLOSURE_FILE)) return undefined;
     await mkdir(this.binding.dir, { recursive: true });
-    await writeFile(file, `${JSON.stringify(this.disclosure(), null, 2)}\n`, "utf8");
+    await withFileLock(`${file}.lock`, async () => {
+      if (this.scope && (!this.hasPinnedDirectory() || realTarget(file) !== path.join(this.binding?.realDir ?? "", AUTOMATIC_REVIEW_DISCLOSURE_FILE))) {
+        throw new Error("Automatic review disclosure package changed during write");
+      }
+      let previous: DisclosureEntry[] = [];
+      try {
+        const value: unknown = JSON.parse(await readFile(file, "utf8"));
+        if (value === null || typeof value !== "object" || !("entries" in value) || !Array.isArray(value.entries) ||
+          !value.entries.every((entry: unknown) => entry !== null && typeof entry === "object" &&
+            "kind" in entry && (entry.kind === "manual" || entry.kind === "automatic") &&
+            "what" in entry && typeof entry.what === "string" && "detail" in entry && typeof entry.detail === "string")) {
+          throw new Error("Invalid automatic review disclosure");
+        }
+        previous = value.entries as DisclosureEntry[];
+      } catch (error) {
+        if (!isNotFound(error)) throw error;
+      }
+      const entries = [...previous, ...this.entries.slice(this.disclosedEntries)];
+      const manual = entries.filter(entry => entry.kind === "manual").length;
+      await writeFileAtomic(file, `${JSON.stringify({ manual, automatic: entries.length - manual, entries }, null, 2)}\n`);
+      this.disclosedEntries = this.entries.length;
+    });
     return file;
   }
 
@@ -522,7 +545,7 @@ export class AutomaticReviewRun {
     }
     const one = (name: string): string | undefined => (flags.get(name)?.length === 1 ? flags.get(name)![0] : undefined);
     const inPackage = (value: string | undefined): boolean => value !== undefined && this.insidePackage(value);
-    const absentOrInPackage = (name: string): boolean => !flags.has(name) || inPackage(one(name));
+    const absentOrOutput = (name: string): boolean => this.outputAllowed(one(name), flags.has(name));
     const underCwd = (value: string | undefined): boolean => value === "-" || (value !== undefined && this.insideCwd(value));
     const absentOrUnderCwd = (name: string): boolean => !flags.has(name) || underCwd(one(name));
     const first = args[0];
@@ -538,7 +561,7 @@ export class AutomaticReviewRun {
           !args[1].startsWith("-") &&
           this.insideCwd(args[1]) &&
           inPackage(one("--package")) &&
-          absentOrInPackage("--out")
+          absentOrOutput("--out")
         );
       case "severity-audit":
       case "context-collect":
@@ -558,7 +581,10 @@ export class AutomaticReviewRun {
       case "next":
         return inPackage(one("--package"));
       case "retry-plan":
-        return inPackage(one("--manifest")) && absentOrInPackage("--state") && absentOrUnderCwd("--result");
+        return inPackage(one("--manifest")) && (this.scope ? (one("--manifest") !== undefined &&
+          path.resolve(this.cwd, one("--manifest") ?? "") === path.join(this.binding?.dir ?? "", "slices", "manifest.json"))
+          : this.approvesPatchTargets([one("--manifest") ?? ""])) &&
+          absentOrOutput("--state") && absentOrUnderCwd("--result");
       case "scope":
         return absentOrUnderCwd("--diff") && this.outputAllowed(one("--append"), flags.has("--append"));
       case "blast-radius":
@@ -577,7 +603,7 @@ export class AutomaticReviewRun {
       return false;
     }
     if (this.binding !== undefined) {
-      return this.insidePackage(value);
+      return this.insidePackage(value) && this.approvesPatchTargets([value]);
     }
     const resolved = path.resolve(this.cwd, value);
     return resolved.startsWith(reviewsRoot(path.resolve(this.cwd)) + path.sep);

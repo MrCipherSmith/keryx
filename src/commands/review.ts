@@ -5342,8 +5342,12 @@ async function runComplete(args: string[], seams?: ReviewCommandSeams): Promise<
     ? async (dir: string) => registerSessionPackageForProject(await sessionProjectRoot(process.cwd()) ?? process.cwd(), dir, { prLookup: trackerPrLookup, prFiles: githubPrFiles })
     : seams.registerSession;
   if (register !== undefined) {
-    const recorded = await sessionPublication(await resolveReviewPackagePath(process.cwd(), ref), register, (text) => console.error(`warning: ${text}`));
-    if (recorded !== undefined) console.log(`desktop attempt: ${recorded.id}`);
+    try {
+      const recorded = await sessionPublication(await resolveReviewPackagePath(process.cwd(), ref), register, (text) => console.error(`warning: ${text}`));
+      if (recorded !== undefined) console.log(`desktop attempt: ${recorded.id}`);
+    } catch (error) {
+      console.error(`warning: Desktop registration refresh failed after the review was closed: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 }
 

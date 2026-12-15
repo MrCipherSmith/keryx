@@ -252,11 +252,11 @@ async function register(input: RegisterSessionInput, store: DeskRunStore, manife
     if (earlier !== undefined && await readPublicationReceipt(directory) === undefined) {
       await writeFileAtomic(receiptPath(directory), JSON.stringify(earlier), { mode: 0o600 });
     }
-    await bind();
     store.atomic(() => {
       store.recordSession(input.cwd, key, run, input.sessionOwner ?? store.byId(id)?.workerIdentity, input.taskToken ?? store.byId(id)?.taskToken);
       if (input.sessionId !== undefined && run.state === "running") store.supersedeSessionDrafts(input.cwd, key, input.sessionId, id, { baseSha: base, headSha: head });
     });
+    await bind();
     return { record };
   });
   return outcome;

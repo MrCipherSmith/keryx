@@ -17,7 +17,7 @@ import { AutomaticReviewRun } from "../commands/automatic-review";
 import { ENV_AGENT_MAX_ROUNDS } from "../commands/round-limit";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import { sessionDir as nativeSessionDir } from "../session/paths";
-import { automaticReviewCheckpointPath, ownAutoReviewCheckpoint, readAutoReviewCheckpoints } from "./automatic-review-checkpoint";
+import { automaticReviewCheckpointPath, ownAutoReviewCheckpoint, readAutoReviewCheckpoints, autoReviewRequestBudget } from "./automatic-review-checkpoint";
 import { buildAcpShellSessionTools } from "./shell-roster";
 import { ACP_AGENT_METHODS, ACP_CLIENT_METHODS } from "./protocol";
 import { recordingProvider, removeFixtureFiles, shellHarness, textRound, toolRound, updates, type ShellHarness } from "./shell-profile.test-helpers";
@@ -121,6 +121,7 @@ const revision = { baseSha: run.baseSha, headSha: run.headSha };
 const targetFor = (number: number) => ({ repo: key.repo, repositoryId: key.repositoryId, number, url: `https://github.com/${key.repo}/pull/${number}` });
 const legacyCaps = { _meta: { keryx: { prepareReview: true } } };
 const desktopCaps = { _meta: { keryx: { prepareReview: true, automaticReviewStart: true } } };
+const ackCaps = { _meta: { keryx: { ...desktopCaps._meta.keryx, automaticReviewAcknowledgement: true } } };
 const autoLoopCaps = { _meta: { keryx: { ...desktopCaps._meta.keryx, askUser: true } } };
 const autoStart = (sessionId: string, number = key.number) => ({ sessionId, ...key, number, ...revision });
 const automaticNotice = /\[automatic review\] this turn:/i;
@@ -136,9 +137,10 @@ async function withReviewSession(options: Parameters<typeof shellHarness>[0], ch
     const init = await h.initialize();
     expect(init.error).toBeUndefined();
     const advertised = (init.result as { _meta?: { keryx?: { automaticReviewStart?: boolean; automaticReviewContinue?: boolean } } } | undefined)?._meta?.keryx;
-    const negotiated = options?.clientCapabilities === desktopCaps || options?.clientCapabilities === autoLoopCaps ? true : undefined;
+    const negotiated = options?.clientCapabilities === desktopCaps || options?.clientCapabilities === autoLoopCaps || options?.clientCapabilities === ackCaps ? true : undefined;
     expect(advertised?.automaticReviewStart).toBe(negotiated);
     expect(advertised?.automaticReviewContinue).toBe(negotiated);
+    expect((advertised as { automaticReviewAcknowledgement?: boolean } | undefined)?.automaticReviewAcknowledgement).toBe(options?.clientCapabilities === ackCaps ? true : undefined);
     const { sessionId, result } = await h.newSession();
     expect(result["modes"]).toMatchObject({ currentModeId: options?.storedMode ?? "ask" });
     await check(Object.assign(h, { storeRoot }), sessionId);
@@ -367,7 +369,7 @@ test("R4: Continue refuses changed account, revision, round and completed work",
     expect(verifyDenied.reply.error?.message).toMatch(/current account, revision or package/);
     currentTarget = true;
     for (const changed of [{ round: 2 }, { baseSha: "c".repeat(40) }, { headSha: "d".repeat(40) }]) {
-      const refused = await sendReviewProbe(h, sessionId, "Continue", { managedReview: { ...managedReview, ...changed } });
+      const refused = await sendReviewProbe(h, sessionId, "Continue", { managedReview: { ...managedReview, ...changed }, automaticReviewContinue: true });
       expect(refused.reply.error?.message).toMatch(/active round/);
     }
     expect((await sendReviewProbe(h, sessionId, "Continue", { managedReview })).output).toContain("Resumed.");
@@ -428,6 +430,73 @@ const continueReview = (h: ShellHarness, sessionId: string, scope: Awaited<Retur
 function turnDiagnostic(turn: Awaited<ReturnType<typeof sendReviewProbe>>): string {
   return `${turn.output} ${JSON.stringify(turn.reply.error ?? turn.reply.result)}`;
 }
+
+test("cancel before continuation claims its checkpoint leaves the review round untouched", async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await withReviewSession({ clientCapabilities: desktopCaps, rounds: [textRound("Setup.")] }, async (h, sessionId) => {
+    const scope = await launchBoundReview(h, sessionId);
+    await updateReviewRound(h.projectDir, scope.reviewId, { round: scope.round, state: "planning" });
+    const dir = nativeSessionDir(h.projectDir, sessionId, path.join(h.projectDir, "data"));
+    const before = readAutoReviewCheckpoints(dir, sessionId).get(scope.reviewId);
+    const continuation = continueReview(h, sessionId, scope);
+    try {
+      await entered.promise;
+      h.notify(ACP_AGENT_METHODS.sessionCancel, { sessionId });
+      const barrier = h.request("_keryx/session_auto_review", { sessionId });
+      await h.waitFor(f => f.id === barrier);
+      release.resolve();
+      expect((await continuation).reply.result).toMatchObject({ stopReason: "cancelled" });
+      expect((await showReviewState(h.projectDir, scope.reviewId)).rounds.at(-1)?.state).toBe("planning");
+      expect(readAutoReviewCheckpoints(dir, sessionId).get(scope.reviewId)).toEqual(before);
+    } finally { release.resolve(); await continuation; }
+  }, async () => { entered.resolve(); await release.promise; return true; });
+});
+
+test("ordinary Continue and a newer Manual resume do not inherit a stopped Auto checkpoint", async () => {
+  await withReviewSession({ clientCapabilities: desktopCaps, rounds: [textRound("Setup."), textRound("Ordinary."), textRound("Manual.")] }, async (h, sessionId) => {
+    const scope = await launchBoundReview(h, sessionId);
+    await updateReviewRound(h.projectDir, scope.reviewId, { round: scope.round, state: "planning" });
+    const statusId = h.request("_keryx/session_auto_review", { sessionId });
+    const status = (await h.waitFor(f => f.id === statusId)).result as { runs: { binding: object }[] };
+    const stopId = h.request("_keryx/session_auto_review", { sessionId, action: "stop", binding: status.runs[0]?.binding });
+    expect((await h.waitFor(f => f.id === stopId)).error).toBeUndefined();
+    expect((await showReviewState(h.projectDir, scope.reviewId)).rounds.at(-1)?.state).toBe("paused");
+    expect((await sendReviewProbe(h, sessionId, "Continue")).output).toBe("Ordinary.");
+    const manual = await sendReviewProbe(h, sessionId, "Resume the review", { managedReview: { ...scope, round: scope.round + 1, headSha: "d".repeat(40) } });
+    expect(manual.output).toBe("Manual.");
+    expect(manual.output).not.toMatch(automaticNotice);
+    expect((await continueReview(h, sessionId, scope)).reply.error).toBeDefined();
+  });
+});
+
+test("an older active Auto checkpoint does not capture a different Manual round", async () => {
+  await withReviewSession({ clientCapabilities: desktopCaps, rounds: [textRound("Setup."), textRound("Manual.")] }, async (h, sessionId) => {
+    const scope = await launchBoundReview(h, sessionId);
+    const other = { ...scope, round: scope.round + 1, headSha: "d".repeat(40) };
+    const manual = await sendReviewProbe(h, sessionId, "Continue", { managedReview: other });
+    expect(manual.output).toBe("Manual.");
+    expect(manual.output).not.toMatch(automaticNotice);
+    expect((await sendReviewProbe(h, sessionId, "Continue", { managedReview: other, automaticReviewContinue: true })).reply.error).toBeDefined();
+  });
+});
+
+test("a child share refusal does not stop the shared token ledger", async () => {
+  const model = recordingProvider([textRound("Setup.")]);
+  await withReviewSession({ clientCapabilities: desktopCaps, serverOptions: { provider: model.provider } }, async (h, sessionId) => {
+    const scope = await launchBoundReview(h, sessionId, { ...autoOptions, maxTokens: 100000 });
+    const dir = nativeSessionDir(h.projectDir, sessionId, path.join(h.projectDir, "data"));
+    const run = readAutoReviewCheckpoints(dir, sessionId).get(scope.reviewId);
+    const request = model.requests[0];
+    if (!run || !request) throw new Error("Missing budget fixture");
+    run.progress.lastDecision = "running";
+    const budget = autoReviewRequestBudget(run, () => {});
+    expect(() => budget.reserve(request, 1)).toThrow(/share/i);
+    expect(run.progress.stopReason).toBeUndefined();
+    expect(run.progress.lastDecision).toBe("running");
+    expect(budget.reserve(request).request.budget.runReservation).toBeGreaterThan(1);
+  });
+});
 
 async function withAutoClock(check: () => Promise<void>, envRounds?: string, envSlices?: "0" | "1") {
   const was = process.env[ENV_AGENT_MAX_ROUNDS];
@@ -624,17 +693,22 @@ test.each(["intact", "corrupt", "unknown version", "expired"] as const)("R6: fre
         try {
           expect(() => ownAutoReviewCheckpoint(dir, sessionId, () => true)).toThrow(/another host owns/i);
           stale = first.claim(saved, saved);
+          expect(first.isCurrent(stale)).toBe(true);
         } finally { first.release(); }
+        expect(first.isCurrent(stale)).toBe(false);
         const second = ownAutoReviewCheckpoint(dir, sessionId, () => true);
         try {
-          second.claim(stale, stale);
+          const current = second.claim(stale, stale);
+          expect(second.isCurrent(stale)).toBe(false);
+          expect(second.isCurrent(current)).toBe(true);
           expect(() => first.save(stale)).toThrow(/owner changed/i);
           expect(() => second.save(stale)).toThrow(/generation changed/i);
         } finally { second.release(); }
       }
       const original = await readFile(file, "utf8");
       const savedGeneration = readAutoReviewCheckpoints(dir, sessionId).get(scope.reviewId)?.generation;
-      const bytes = record === "corrupt" ? '{"version":' : record === "unknown version" ? '{"version":999}' : original;
+      const bytes = record === "corrupt" ? '{"version":' : record === "unknown version"
+        ? JSON.stringify({ ...JSON.parse(original), version: 999 }) : original;
       const model = recordingProvider([textRound("Resumed the saved Auto round.")]);
       const restarted = shellHarness({ storedMode: "ask", clientCapabilities: desktopCaps, serverOptions: {
         dataDir, provider: model.provider, automaticReviewContinuation: { storeRoot: h.storeRoot, verifyTarget: async () => true },
@@ -664,7 +738,7 @@ test.each(["intact", "corrupt", "unknown version", "expired"] as const)("R6: fre
         } else {
           expect(model.requests).toHaveLength(0);
           expect(await readFile(file, "utf8")).toBe(bytes);
-          expect(turnDiagnostic(turn)).toMatch(/corrupt|unreadable|unsupported|version|поврежд|верси/i);
+          expect(turnDiagnostic(turn)).toMatch(record === "unknown version" ? /unsupported version/i : /corrupt|unreadable|поврежд/i);
         }
         expect((await showReviewState(h.projectDir, scope.reviewId)).rounds.at(-1)?.plan).toEqual(committedPlan);
       } finally {
@@ -802,20 +876,49 @@ test("R7: two real child loops share the token reserve, then return unused capac
       textRound(fixtureFinal, parentUsage),
     ]);
     const child = recordingProvider([textRound("Alpha inspected.", childUsage), textRound("Beta inspected.", childUsage)]);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const reservations: number[] = [];
+    const heldChild = {
+      describe: child.provider.describe,
+      async *stream(...args: Parameters<typeof child.provider.stream>) {
+        reservations.push(args[0].budget.runReservation ?? 0);
+        if (reservations.length === 2) entered.resolve();
+        await release.promise;
+        yield* child.provider.stream(...args);
+      },
+    };
     await withReviewSession({ clientCapabilities: desktopCaps, storedMode: "trust", serverOptions: {
-      providerId: "ollama", modelId: "fixture", provider: parent.provider, makeProvider: () => child.provider,
+      providerId: "ollama", modelId: "fixture", provider: parent.provider, makeProvider: () => heldChild,
       turnSettings: { maxOutputTokens: 128 },
       buildShellRoster: input => buildAcpShellSessionTools(input).filter(tool => tool.definition.name === "spawn_subagent"),
     } }, async (h, sessionId) => {
       await Promise.all(["alpha.ts", "beta.ts"].map(file => writeFile(path.join(h.projectDir, file), "export const probe = 1;\n")));
       const scope = await launchBoundReview(h, sessionId, { ...autoOptions, maxTokens, maxParallel: 2 });
-      const turn = await continueReview(h, sessionId, scope);
+      const dir = nativeSessionDir(h.projectDir, sessionId, path.join(h.projectDir, "data"));
+      const continuation = continueReview(h, sessionId, scope);
+      let turn: Awaited<typeof continuation>;
+      try {
+        await Promise.race([entered.promise, continuation.then(() => { throw new Error("Both children did not start concurrently"); })]);
+        const pending = readAutoReviewCheckpoints(dir, sessionId).get(scope.reviewId)?.progress;
+        expect(pending?.counters.tokens).toBe(200);
+        expect(reservations).toHaveLength(2);
+        expect(reservations.every(reservation => reservation > 128)).toBe(true);
+        expect(pending?.reservedTokens).toBe(reservations.reduce((sum, reservation) => sum + reservation, 0));
+        expect((pending?.reservedTokens ?? maxTokens) + (pending?.counters.tokens ?? maxTokens)).toBeLessThanOrEqual(maxTokens);
+      } finally {
+        release.resolve();
+        turn = await continuation;
+      }
       expect(child.requests).toHaveLength(2);
       // A necessary lower bound: outstanding output limits alone, plus the
       // already billed parent calls, must fit. Do not reimplement token estimation.
       const childOutputCaps = child.requests.reduce((sum, request) => sum + request.budget.maxOutputTokens, 0);
       expect(childOutputCaps + 2 * (parentUsage.inputTokens + parentUsage.outputTokens)).toBeLessThanOrEqual(maxTokens);
       expect(turn.output).toContain(fixtureFinal);
+      const settled = readAutoReviewCheckpoints(dir, sessionId).get(scope.reviewId)?.progress;
+      expect(settled?.reservedTokens).toBe(0);
+      expect(settled?.counters.tokens).toBe(3 * 100 + 2 * 500);
     });
   });
 });
@@ -909,5 +1012,46 @@ test("Desktop Auto controls bind the checkpoint and persist Pause and Stop", asy
         await continuation;
       }
     });
+  });
+});
+
+
+test("negotiated Auto acknowledgement follows validation and claim for explicit prompts", async () => {
+  await withReviewSession({ clientCapabilities: ackCaps, rounds: [textRound("Started."), textRound("Continued.")] }, async (h, sessionId) => {
+    const managedReview = await reviewScope(h, sessionId);
+    const envelope = { managedReview, reviewOptions: autoOptions, automaticReviewStart: autoStart(sessionId), automaticReviewRequestId: "start-1" };
+    const before = h.frames.length;
+    const denied = await sendReviewProbe(h, sessionId, instructions, { ...envelope, automaticReviewStart: autoStart("other") });
+    expect(denied.reply.error).toBeDefined();
+    expect(updates(h.frames.slice(before), "_keryx/auto_review_ack")).toHaveLength(0);
+    const launched = await sendReviewProbe(h, sessionId, instructions, envelope);
+    expect(launched.reply.error).toBeUndefined();
+    const startAck = updates(h.frames.slice(before), "_keryx/auto_review_ack");
+    expect(startAck).toHaveLength(1);
+    expect(startAck[0]).toMatchObject({ requestId: "start-1", action: "start", binding: { sessionId, reviewId: managedReview.reviewId, round: managedReview.round, generation: expect.any(String) } });
+    expect(h.frames.findIndex(f => (f.params as { update?: { requestId?: string } } | undefined)?.update?.requestId === "start-1"))
+      .toBeLessThan(h.frames.indexOf(launched.reply));
+    const ackIndex = h.frames.findIndex(f => (f.params as { update?: { requestId?: string } } | undefined)?.update?.requestId === "start-1");
+    const outputIndex = h.frames.findIndex((f, i) => i >= before && updates([f], "agent_message_chunk").some(u => u.content?.text?.includes("Started.")));
+    expect(outputIndex).toBeGreaterThan(ackIndex);
+    await pauseWithPackage(h, managedReview, key.number, sessionId);
+    const rejected = await sendReviewProbe(h, sessionId, "Continue", { managedReview: { ...managedReview, headSha: "c".repeat(40) }, automaticReviewContinue: true, automaticReviewRequestId: "bad-continue" });
+    expect(rejected.reply.error).toBeDefined();
+    expect(updates(h.frames.slice(before), "_keryx/auto_review_ack")).toHaveLength(1);
+    const continued = await sendReviewProbe(h, sessionId, "Continue", { managedReview, automaticReviewContinue: true, automaticReviewRequestId: "continue-1" });
+    expect(continued.reply.error).toBeUndefined();
+    const acks = updates(h.frames.slice(before), "_keryx/auto_review_ack");
+    expect(acks).toHaveLength(2);
+    expect(acks[1]).toMatchObject({ requestId: "continue-1", action: "continue", binding: { sessionId, reviewId: managedReview.reviewId, round: managedReview.round, generation: expect.any(String) } });
+    expect((acks[1]?.binding as { generation: string }).generation).not.toBe((acks[0]?.binding as { generation: string }).generation);
+  });
+});
+
+test("legacy Auto clients receive no acknowledgement even with a request id", async () => {
+  await withReviewSession({ clientCapabilities: desktopCaps, rounds: [textRound("Started.")] }, async (h, sessionId) => {
+    const managedReview = await reviewScope(h, sessionId);
+    const reply = await sendReviewProbe(h, sessionId, instructions, { managedReview, reviewOptions: autoOptions, automaticReviewStart: autoStart(sessionId), automaticReviewRequestId: "legacy" });
+    expect(reply.reply.error).toBeUndefined();
+    expect(updates(h.frames, "_keryx/auto_review_ack")).toHaveLength(0);
   });
 });

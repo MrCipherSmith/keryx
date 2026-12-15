@@ -345,6 +345,52 @@ test("AC11 access loss hides publication data and preserves the sign-in outcome 
   expect(rig.submissions()).toHaveLength(1);
 });
 
+test("a terminal setup refusal is not a sent publication and needs a fresh preview", async () => {
+  let submits = 0;
+  const rig = publicationHarness(request => {
+    if (request.kind === "submit") {
+      submits++;
+      throw new Error("unavailable: Could not open a private terminal for Review publication.");
+    }
+    return draft;
+  });
+  await rig.show(true);
+  await openPublication();
+  await pressButton(publicationDialog(), "Submit review");
+  expect(buttonNamed(publicationDialog(), "Submit review")?.disabled ?? true).toBe(true);
+  expect(publicationDialog()?.textContent).not.toContain("Check publication status");
+  await pressButton(publicationDialog(), "Refresh preview");
+  expect(buttonNamed(publicationDialog(), "Submit review")?.disabled).toBe(false);
+  expect(submits).toBe(1);
+  await act(() => root.render(null));
+});
+
+test("publication access refusal scrubs the expanded session card", async () => {
+  const rig = publicationHarness(request => {
+    if (request.kind === "submit") throw new Error("access: authorization expired");
+    return draft;
+  });
+  await rig.show(true);
+  await expand();
+  expect(host.textContent).toContain("Round 1");
+  await openPublication();
+  await pressButton(publicationDialog(), "Submit review");
+  expect(host.textContent).not.toContain("Round 1");
+  expect(host.textContent).toContain("authorization expired");
+  expect(publicationDialog()?.textContent).not.toContain("Private draft finding");
+  await act(() => root.render(null));
+});
+
+test("the explicit uncertain receipt flag blocks submission independently of diagnostic wording", async () => {
+  const rig = publicationHarness(() => ({ ...draft, canSubmit: false, publicationUncertain: true, blockedReason: "Awaiting verification" }));
+  await rig.show(true);
+  await openPublication();
+  expect(publicationDialog()?.textContent).toContain("Awaiting verification");
+  expect(buttonNamed(publicationDialog(), "Submit review")).toBeUndefined();
+  expect(buttonNamed(publicationDialog(), "Check publication status")).not.toBeUndefined();
+  await act(() => root.render(null));
+});
+
 test("AC11 a stale submission requires a fresh preview and explicit resubmission after unpinning", async () => {
   const reason = "The review preview changed. Refresh it before submitting.";
   const refresh = publicationReply();

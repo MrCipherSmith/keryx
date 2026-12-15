@@ -1050,3 +1050,63 @@ test("an expired cached interrupted round explains the limit and starts a new ro
   await click(button("Start new round"));
   expect(actions.filter(kind => kind === "start")).toHaveLength(1);
 });
+
+
+test("hosted publication update follows the remounted workspace and shows its refusal", async () => {
+  const oldHead = "b".repeat(40), newHead = "c".repeat(40);
+  const revision = { baseSha: "base4", headSha: oldHead };
+  const run: DeskRun = { ...revision, id: "earlier", source: "manual", scope: DESK_RUN_SCOPE, state: "completed",
+    phase: "Completed", reason: "", createdAt: time, startedAt: time, finishedAt: time, publication: "pending",
+    result: { coverage: "complete", verdict: "request-changes", findings: { blocker: 0, major: 0, minor: 0, info: 0 }, reviewed: revision, report: "" } };
+  let head = oldHead;
+  const actions: string[] = [];
+  await render(async () => snapshot([review(4, { card: { ...card(4), headSha: head } })]), {
+    runCommand: async (_cwd, _key, action) => {
+      actions.push(action.kind);
+      if (action.kind === "advance") throw new Error("Current workspace refused update");
+      return { version: 1, runs: [run] };
+    },
+    publishCommand: async () => ({ version: 1, body: "Draft", settings: { inline: false, general: true, verdict: "comment",
+      answers: {}, keryxTemplate: true, overlay: false }, inlineCount: 0, questions: [], overlayAvailable: false,
+      digest: "d".repeat(64), canSubmit: true, headMoved: { reviewedHead: oldHead, currentHead: newHead } }),
+  });
+  await click(tile(4));
+  await click(button("Review publication"));
+  head = newHead;
+  await click(button("Refresh reviews"));
+  await click(button("Update review to ccccccc"));
+  expect(actions.filter(action => action === "advance")).toHaveLength(1);
+  expect(document.body.textContent).toContain("Current workspace refused update");
+});
+
+
+test("hosted historical publication observes an in-flight stop finishing", async () => {
+  const revision = { baseSha: "base4", headSha: "b".repeat(40) };
+  const reviewed: DeskRun = { ...revision, id: "reviewed", source: "manual", scope: DESK_RUN_SCOPE, state: "completed",
+    phase: "Completed", reason: "", createdAt: time, startedAt: time, finishedAt: time, publication: "pending",
+    result: { coverage: "complete", verdict: "request-changes", findings: { blocker: 0, major: 0, minor: 0, info: 0 }, reviewed: revision, report: "" } };
+  const running: DeskRun = { ...reviewed, id: "running", state: "running", headSha: "x".repeat(40), result: null };
+  let finish: (() => void) | undefined;
+  const stopped = new Promise<void>(resolve => { finish = resolve; });
+  await render(async () => snapshot([review(4, { card: { ...card(4), ...revision } })]), {
+    runCommand: async (_cwd, _key, action) => {
+      if (action.kind === "cancel") await stopped;
+      return { version: 1, runs: [running, reviewed] };
+    },
+    publishCommand: async () => ({ version: 1, body: "Draft", settings: { inline: false, general: true, verdict: "comment",
+      answers: {}, keryxTemplate: true, overlay: false }, inlineCount: 0, questions: [], overlayAvailable: false,
+      digest: "d".repeat(64), canSubmit: true, headMoved: { reviewedHead: revision.headSha, currentHead: "c".repeat(40) } }),
+  });
+  await click(tile(4));
+  await click(button("Stop review"));
+  const history = [...document.querySelectorAll("button")].find(node => node.textContent?.includes("History"));
+  if (!history) throw new Error("Missing History");
+  await click(history);
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent?.includes("bbbbbbbbb"));
+  if (!item) throw new Error("Missing historical attempt");
+  await click(item);
+  await click(button("Review publication"));
+  expect(button("Update review to ccccccc").disabled).toBe(true);
+  await act(async () => finish?.());
+  expect(button("Update review to ccccccc").disabled).toBe(false);
+});

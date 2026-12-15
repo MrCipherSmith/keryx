@@ -271,7 +271,7 @@ export function subjectOpener(): typeof openSubjectSession {
 /** What sending a review turn needs from the window's session hook (`useAcpSession`). */
 export interface ReviewTurnSession {
   supportsAutomaticReviewStart?: () => boolean;
-  sendManagedReviewPrompt?: (text: string, id: string, target: ManagedReviewTarget, deadline?: number, options?: DeskReviewOptions, autoKey?: DeskRunKey) => boolean;
+  sendManagedReviewPrompt?: (text: string, id: string, target: ManagedReviewTarget, deadline?: number, options?: DeskReviewOptions, autoKey?: DeskRunKey) => boolean | Promise<boolean>;
   loadSession: (id: string, options?: { holdForCaller?: boolean }) => Promise<boolean>;
   newSession: () => Promise<string | null>;
   bindSubject: (id: string, subject: SessionSubject) => unknown;
@@ -322,20 +322,20 @@ export async function sendReviewTurn(session: ReviewTurnSession, target: ReviewT
     if (!opened) throw new Error("Could not open the review session.");
     // Auto is authority for this review only. Keep the existing Manual launch behavior.
     if (!auto) await session.raiseMode(opened.sessionId, target.mode);
-    return sendSessionReviewTurn(session, opened.sessionId, turnFor(opened.sessionId), deadline, review, options, autoKey);
+    return await sendSessionReviewTurn(session, opened.sessionId, turnFor(opened.sessionId), deadline, review, options, autoKey);
   } finally {
     // Sent: the review's turn took the slot, which ended the hold. Not sent: what waited for the slot goes now.
     if (held !== undefined) session.releaseHold(held);
   }
 }
 
-export function sendSessionReviewTurn(
+export async function sendSessionReviewTurn(
   session: Pick<ReviewTurnSession, "sendPrompt" | "sendDeadlinePrompt" | "sendManagedReviewPrompt">, sessionId: string, text: string, deadline?: number, review?: ManagedReviewTarget, options?: DeskReviewOptions, autoKey?: DeskRunKey,
-): string {
+): Promise<string> {
   // Refused (busy): the launch form stays where it was and shows why; nothing is queued.
   if (deadline !== undefined && !session.sendDeadlinePrompt) throw new Error("The selected Keryx CLI cannot enforce this review time limit.");
-  const accepted = review && session.sendManagedReviewPrompt ? session.sendManagedReviewPrompt(text, sessionId, review, deadline, options, autoKey)
-    : deadline === undefined ? session.sendPrompt(text, sessionId) : session.sendDeadlinePrompt!(text, sessionId, deadline);
+  const accepted = await (review && session.sendManagedReviewPrompt ? session.sendManagedReviewPrompt(text, sessionId, review, deadline, options, autoKey)
+    : deadline === undefined ? session.sendPrompt(text, sessionId) : session.sendDeadlinePrompt!(text, sessionId, deadline));
   if (!accepted) throw new Error(REVIEW_SESSION_BUSY);
   return sessionId;
 }

@@ -175,7 +175,7 @@ initial round compares the PR head with its merge base. An update round uses
 the comparison range recorded for that round. You can return to the card later, cancel an
 active review or retry an interrupted one. Windows and worktrees share an active
 run when the verified GitHub account, PR, and base and head commits match.
-The default time limit is 1,200 minutes for an automatic orchestrated review, 400 minutes for a manual orchestrated review and 30 minutes for a single reviewer. Set a shorter time or token budget in the launch form. Scheduled reviews keep the time and token budget of their rule.
+For a hosted Desktop Auto review, leaving the time limit at `0` uses the 120-minute default from launch, including waits and pauses; a stricter host limit can end it sooner. Set a time or token budget in the launch form. This deadline is separate from the estimated minutes used for plan approval. Manual orchestrated reviews default to 400 minutes and single-reviewer runs to 30 minutes. Scheduled reviews keep the time and token budget of their rule. See the [Auto review operator guide](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/keryx-review-continuity/operator-guide.md) for continuation and recovery.
 
 The review uses committed controls from the GitHub repository's default branch. The installed review skills supply defaults when the selected branch has no review controls. The PR's base and head still determine the code comparison.
 
