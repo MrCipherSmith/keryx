@@ -1,0 +1,85 @@
+// Where the operator assistant keeps its state: `<keryx global dir>/assistant/` (flow 540, task T5).
+//
+// Same shape as src/remote/paths.ts. The `dir` argument is the seam every user-global module
+// threads through (`keryxConfigDir(dir)`), so a test points the whole package at a temp directory
+// and never touches the real home. This file only RESOLVES paths and creates owner-only
+// directories; every read and write of a file below goes through the guarded helpers in
+// src/lib/config-dir.ts (`readConfigFile`, `writeOwnerOnlyFileAtomic`,
+// `createOwnerOnlyFileExclusive`, `appendOwnerOnlyLine`).
+//
+// Layout (specification section 2):
+//   state/          durable request rows and the breaker state
+//   inbox/          request channel: <id>.json requests, <id>.resolution.json answers (plan decision 1)
+//   journal/        the assistant's own decision journal
+//   config.json     telegram topic, deadlines, breaker limits, tier choices (no model id)
+//   rights.json     the rights file; the assistant never writes it
+//   assistant.pid   pid of the running process
+//   assistant.lock  exclusive lock, one process per directory
+
+import path from "node:path";
+import { ensureKeryxSubdir, keryxConfigDir } from "../lib/config-dir";
+
+export const ASSISTANT_DIRNAME = "assistant";
+export const STATE_DIRNAME = "state";
+export const INBOX_DIRNAME = "inbox";
+export const JOURNAL_DIRNAME = "journal";
+export const ASSISTANT_CONFIG_FILE = "config.json";
+export const ASSISTANT_RIGHTS_FILE = "rights.json";
+export const ASSISTANT_PID_FILE = "assistant.pid";
+export const ASSISTANT_LOCK_FILE = "assistant.lock";
+
+/** `<config dir>/assistant`, not created. */
+export function assistantDirPath(dir?: string): string {
+  return path.join(keryxConfigDir(dir), ASSISTANT_DIRNAME);
+}
+
+/** Create `<config dir>/assistant[/sub...]` owner-only at every level and return it. */
+export function ensureAssistantDir(dir?: string, ...sub: string[]): string {
+  return ensureKeryxSubdir([ASSISTANT_DIRNAME, ...sub], dir);
+}
+
+export function assistantStateDir(dir?: string): string {
+  return path.join(assistantDirPath(dir), STATE_DIRNAME);
+}
+
+export function assistantInboxDir(dir?: string): string {
+  return path.join(assistantDirPath(dir), INBOX_DIRNAME);
+}
+
+export function assistantJournalDir(dir?: string): string {
+  return path.join(assistantDirPath(dir), JOURNAL_DIRNAME);
+}
+
+export function assistantConfigPath(dir?: string): string {
+  return path.join(assistantDirPath(dir), ASSISTANT_CONFIG_FILE);
+}
+
+export function assistantRightsPath(dir?: string): string {
+  return path.join(assistantDirPath(dir), ASSISTANT_RIGHTS_FILE);
+}
+
+export function assistantPidPath(dir?: string): string {
+  return path.join(assistantDirPath(dir), ASSISTANT_PID_FILE);
+}
+
+export function assistantLockPath(dir?: string): string {
+  return path.join(assistantDirPath(dir), ASSISTANT_LOCK_FILE);
+}
+
+/** The assistant's own bot token, owner-only. Never the RemoteHub's `remote/bot-token`. */
+export const ASSISTANT_BOT_TOKEN_FILE = "bot-token";
+/** Exclusive lock of the assistant's own getUpdates loop. Never the RemoteHub's `remote/poller.lock`. */
+export const ASSISTANT_TELEGRAM_LOCK_FILE = "telegram-poller.lock";
+export const ASSISTANT_JOURNAL_FILE = "decisions.jsonl";
+
+export function assistantBotTokenPath(dir?: string): string {
+  return path.join(assistantDirPath(dir), ASSISTANT_BOT_TOKEN_FILE);
+}
+
+export function assistantTelegramLockPath(dir?: string): string {
+  return path.join(assistantDirPath(dir), ASSISTANT_TELEGRAM_LOCK_FILE);
+}
+
+export function assistantJournalPath(dir?: string): string {
+  return path.join(assistantJournalDir(dir), ASSISTANT_JOURNAL_FILE);
+}

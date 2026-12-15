@@ -3336,6 +3336,51 @@ reservation.
 
 ---
 
+## assistant
+
+The operator assistant: one background process per machine that receives the
+requests of sessions that opted in (set `KERYX_ASSISTANT=1` for the session),
+asks a model for a suggested answer, and sends each request to you in its own
+Telegram topic with that suggestion. In this release it never answers on its
+own: nothing is answered without your button press, and a session whose request
+is not answered before its deadline falls back to its usual prompts. The
+assistant runs its own Telegram bot, separate from the one `keryx serve` uses.
+
+```
+keryx assistant start
+keryx assistant stop
+keryx assistant status [--json]
+keryx assistant pending [--json]
+keryx assistant revoke <request-id> --reason "<why>"
+keryx assistant telegram set-token
+keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...>
+```
+
+| Subcommand | Description |
+|---|---|
+| `start` | Start the assistant as a detached background process. Says so when one already runs for this machine. |
+| `stop` | Send `SIGTERM` and wait for the process to exit. It is never killed by force: a process that does not exit is reported, and you decide. |
+| `status` | Whether it runs (and its pid), whether its Telegram bot is set up, which session sources it covers, the sessions it sees with their pending counts, and the pending requests. |
+| `pending` | The requests waiting for an answer, oldest first: id, time, class, tool, project and session. |
+| `revoke <request-id> --reason "<why>"` | Mark a recorded operator answer as revoked in the assistant's own decision journal. The reason is required. The session already acted on the answer; nothing is undone there. A request that was only escalated or dropped has no answer to revoke. |
+| `telegram set-token` | Store the assistant's bot token in an owner-only file. The token is read from standard input (`printf '%s' "$TOKEN" \| keryx assistant telegram set-token`) or, on a terminal, from a prompt that does not echo it. It is never printed. |
+| `telegram set-chat <chatId> <allowedUserId,...>` | Save the supergroup (forum) the assistant's topic lives in and the Telegram user ids whose presses and replies count. Nobody else can answer; with no list, nobody can. |
+| `run` | The foreground loop `start` spawns. Not meant to be typed: it stops on `SIGTERM` or `SIGINT`, and removes its lock and pid files on the way out. |
+| `--json` | With `status` or `pending`: print the same JSON the Shell `/assistant` command and the Desktop panel render. |
+
+`status --json` prints one object: `running`, `pid`, `telegram` (`"not-configured"`,
+`"configured"`, or `{ "lastError": { "kind", "host" } }`), `sourcesCovered`,
+`sessions` (`sessionId`, `name`, `project`, `source`, `pendingCount`) and
+`pending`. `pending --json` prints the `pending` array: `id`, `sessionId`,
+`project`, `class`, `kind`, `tool`, `raisedAt`, `status`. Neither carries a
+token, a Telegram user id or the arguments of a request.
+
+In `keryx shell`, `/assistant` prints the same status and `/assistant pending`
+the same list. Starting, stopping, revoking and the Telegram setup stay in the
+CLI.
+
+---
+
 ## governance
 
 One report over what is already recorded — spend, confirmations, signatures

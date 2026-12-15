@@ -38,6 +38,7 @@ export type ShellCommandRunnerId =
   | "history"
   | "trail"
   | "notes"
+  | "assistant"
   | "diag"
   | "compact"
   | "rewind"
@@ -140,6 +141,7 @@ const RUNNERS: Readonly<Record<string, ShellCommandRunnerId>> = {
   history: "history",
   trail: "trail",
   notes: "notes",
+  assistant: "assistant",
   diag: "diag",
   compact: "compact",
   rewind: "rewind",
@@ -209,6 +211,7 @@ const HINTS: Readonly<Record<string, string>> = {
   flow: "origin [<id>] | origin <id> <kind> --reason ...",
   trail: "[count] [tool=NAME] [file=TEXT]",
   notes: "key (optional)",
+  assistant: "pending (optional)",
   guard: "on | off",
   route: "on | off",
   editguard: "on | off",

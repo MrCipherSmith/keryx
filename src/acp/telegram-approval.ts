@@ -16,6 +16,12 @@ export async function raceProjectedApproval(options: {
   project?: (signal: AbortSignal, claim: (answer: PressedApproval) => boolean) => boolean;
   /** Hub projection. Its signal aborts as soon as the decision settles, whoever settled it. */
   projectHub?: (signal: AbortSignal, claim: (decision: LiveShellDecision) => boolean) => void;
+  /**
+   * Assistant leg (flow 540): present only for a session that opted in. The operator's answer arrives through the
+   * assistant's broker and may claim only `allow_once` or `reject_once`, like any other remote answer. Its signal
+   * aborts as soon as the decision settles, whoever settled it.
+   */
+  assistant?: (signal: AbortSignal, claim: (answer: { decision: "allow" | "deny" }) => boolean) => void;
   current: (source: DecisionSource) => boolean;
   turnSignal: AbortSignal;
   choices: readonly AcpPermissionOption[];
@@ -26,6 +32,7 @@ export async function raceProjectedApproval(options: {
   if (options.turnSignal.aborted) return undefined;
   const projection = new AbortController();
   const hubProjection = new AbortController();
+  const assistantProjection = new AbortController();
   const isResponse = (value: unknown): value is AcpRequestPermissionResponse => {
     if (typeof value !== "object" || value === null) return false;
     const outcome = (value as { outcome?: unknown }).outcome;
@@ -41,11 +48,18 @@ export async function raceProjectedApproval(options: {
     validate: isResponse,
     onSettled: (outcome) => {
       hubProjection.abort();
+      assistantProjection.abort();
       if (outcome.kind !== "answered" || outcome.source !== "telegram") {
         // "shell" is what the topic is told for an answer given at the desktop, and it says so in the topic.
+        // An answer the operator gave through the assistant (flow 540) was also given elsewhere, not cancelled:
+        // its reason is "assistant". remote/client.ts closeByFor knows only "cancelled" and "shell" and turns any
+        // other reason into "shell", so the session topic closes it with "Answered in the shell at <time>." (the
+        // close text in src/remote/http-surface.ts), not with a text of its own for the assistant.
         // An answer given in the Hub was not given there: its close is the plain one, which claims no origin.
-        // No tool is projected to both today (server.ts, the call of this race), so only the desktop's is sent.
-        projection.abort(outcome.kind === "answered" && outcome.source === "desktop" ? "shell" : "cancelled");
+        // The Hub and the session topic never project the same tool (server.ts, the call of this race), but the
+        // assistant leg can run beside the session topic for the same ask.
+        const source = outcome.kind === "answered" ? outcome.source : undefined;
+        projection.abort(source === "desktop" ? "shell" : source === "assistant" ? "assistant" : "cancelled");
       }
       if (outcome.kind !== "answered" || outcome.source !== "desktop") options.cancelDesktop();
     },
@@ -75,6 +89,11 @@ export async function raceProjectedApproval(options: {
     if (answer !== "allow" && answer !== "deny") return false;
     const response = remoteChoice(answer === "allow");
     return response !== undefined && decision.claim("hub", response);
+  });
+  options.assistant?.(assistantProjection.signal, (answer) => {
+    if (answer.decision !== "allow" && answer.decision !== "deny") return false;
+    const response = remoteChoice(answer.decision === "allow");
+    return response !== undefined && decision.claim("assistant", response);
   });
   const result = await decision.result;
   options.turnSignal.removeEventListener("abort", abort);

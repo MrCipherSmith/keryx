@@ -1,0 +1,48 @@
+STATUS: DONE_WITH_CONCERNS
+
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-regression",
+  "summary": "Slice-05 read in full (3184 lines, 17 files under src/assistant/). Every file is new (each hunk is @@ 1,N @@), so the slice itself can break no existing caller: none of its modules has import-time side effects (only constants and functions), and the pre-existing modules they call (session/lease sessionLeaseState, session/store listSessions, bus/paths resolveBusRoot, bus/presence listPresence, lib/config-dir readers) are used read-only. The remote registry is read as a file and never through SessionRegistry.load, so live heartbeats are not reset. The regression question therefore sits at the edits to existing code that wire these modules in. src/acp/server.ts, telegram-approval.ts and telegram-decision.ts keep the old behaviour when KERYX_ASSISTANT is unset; wave 2 already covered them and found nothing new for non-opted-in sessions. The /assistant wiring in shell.ts and tui-shell.ts matches only the literal `/assistant` and follows the sibling-command pattern, and the `assistant` entry in presentation/coverage sets is additive. One regression reaches every user, whether or not they use the assistant. The committed native-coverage descriptor (src/session/native-coverage.generated.ts), regenerated for the new `assistant` command, is no longer release-ready: `releaseReady: false` with otherBlockers [registry-drift]. As a result, `keryx hub machine readiness` now fails with native-coverage-not-ready, and the release guard and its CI test refuse the descriptor.",
+  "slices": ["slice-05"],
+  "findings": [
+    {
+      "id": "RR3-001",
+      "severity": "major",
+      "file": "src/session/native-coverage.generated.ts",
+      "line": null,
+      "quote": "  \"inventoryDigest\": \"b93ea940e26584378581f24d878e7e03fd533a462a0c7deb040efaa47a8385bf\",\n  \"releaseReady\": false,",
+      "problem": "Registering the new `assistant` command (src/cli-registry.ts CLI_ROUTES, src/session/commands/catalogue.ts and coverage.ts presentation sets) led to a regenerated embedded native-coverage descriptor in commit 1fea0416f. The new descriptor flips `releaseReady` from true (on main) to false and records `otherBlockers: [{ code: \"registry-drift\", subject: \"registry\" }]`. coverage.ts adds that blocker when `inventory.registryDigest !== canonicalDigest(registry)`. The committed inventory's audited registry subject was not brought up to date with the registry that now contains `assistant`, so the generator wrote a descriptor that admits the drift instead of clearing it. Evaluated read-only at HEAD: `validateNativeCoverageDescriptor(NATIVE_COVERAGE_DESCRIPTOR, currentNativeCoverageSubject())` returns `{ ok: true, releaseReady: false }`.",
+      "impact": "The breakage does not depend on the assistant. `keryx hub machine readiness` (src/commands/hub-machine.ts) reads only this embedded descriptor and now ends with `throw new MachineError('native-coverage-not-ready')` for every installation built from this head. Before the change it reported ready. The release/package guard `checkEmbeddedDescriptor(..., release=true)` in scripts/verify-native-coverage.ts returns `not-release-ready`, so a release cut from this head is refused. scripts/verify-native-coverage.test.ts (run in CI, .github/workflows/ci.yml) asserts the embedded descriptor is release-ready (`checkEmbeddedDescriptor(verification, descriptor, true)` ok, `descriptor.releaseReady` true, readiness report `releaseReady: true`). Those assertions fail against this descriptor.",
+      "suggested_fix": "Refresh the audited registry subject in the native-coverage inventory so that its registryDigest covers the registry including `assistant`. Then regenerate with `bun scripts/verify-native-coverage.ts --write` (or the native-coverage-refresh workflow) until the descriptor shows `releaseReady: true` and `otherBlockers: []`. Do not merge with a descriptor that carries registry-drift.",
+      "evidence": "git diff main...HEAD -- src/session/native-coverage.generated.ts: `-  \"releaseReady\": true,` / `+  \"releaseReady\": false,`, `-  \"otherBlockers\": [],` / `+  \"otherBlockers\": [ { \"code\": \"registry-drift\", \"subject\": \"registry\" } ]`, registeredCommands 80 -> 81. src/session/commands/coverage.ts:110 `if (inventory.registryDigest !== canonicalDigest(registry)) add(\"registry-drift\", \"registry\", ...)`. src/commands/hub-machine.ts readiness branch: `if (!check.releaseReady) throw new MachineError('native-coverage-not-ready');`. scripts/verify-native-coverage.ts checkEmbeddedDescriptor: `if (release && !valid.releaseReady) return { ok: false, code: \"not-release-ready\" };`. scripts/verify-native-coverage.test.ts expects `releaseReady: true` for the embedded descriptor in two tests. Read-only bun evaluation at HEAD printed {\"ok\":true,\"releaseReady\":false}.",
+      "confidence": "high",
+      "reviewer": "review-regression",
+      "blocking_merge": true,
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/commands/hub-machine.ts (readiness: throws native-coverage-not-ready)",
+          "scripts/verify-native-coverage.ts (checkEmbeddedDescriptor release=true: not-release-ready)",
+          "scripts/verify-native-coverage.test.ts (embedded descriptor asserted release-ready, two tests)"
+        ],
+        "enumeration_method": "keryx ctx rg 'releaseReady|registry-drift' over src and scripts --all: every reader of NATIVE_COVERAGE_DESCRIPTOR.releaseReady. Three production/guard readers act on it (hub-machine readiness, checkEmbeddedDescriptor, the summary printer which only reports). The coverage.test.ts hits use their own fixtures, not the embedded descriptor, and are unaffected."
+      }
+    }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 0, "info": 0 }
+}
+```
+
+## Summary
+
+- **Slice-05 is all new code.** It has 17 new files in `src/assistant/` and no top-level side effects, and it calls existing session, lease, bus and config-dir helpers read-only. It cannot break an existing caller by itself.
+- **The regression comes from the registry edit made for this feature.** The embedded native-coverage descriptor, regenerated for the `assistant` command, is now `releaseReady: false` with a `registry-drift` blocker. `keryx hub machine readiness` fails for every user, and the release guard and its CI test refuse the descriptor (RR3-001, major, blocks merge).
+- **Opt-in seams:** for sessions without `KERYX_ASSISTANT=1`, server.ts, telegram-approval.ts and telegram-decision.ts behave as before. Wave 2 covered this and nothing new was found.
+- **Blast radius coverage:** depth 2 with a cap of 40 files; 26 candidates were dropped by the cap and 174 test consumers were dropped as "run, not read". The sweep is not complete over the full candidate set. The 16 non-code changed files (Rust, Markdown, flow JSON) are unresolved in the graph. For them the radius could not answer the question; that is different from finding them clean.
+- **Runtime edges the graph cannot see:** the assistant process is reached by a spawned child (`<node> <cli> assistant run`) and talks to sessions through the file inbox. Only the code was read for these paths; the graph does not show them.
+
+Routing audit: graph_used: no (the blast-radius record in the package was used as the graph answer), wiki_used: not-relevant (narrow regression check), ctx_used: yes (keryx ctx rg), raw_rg_used: no.
+
+Not run: tests-to-run (operator instruction: CI runs tests)

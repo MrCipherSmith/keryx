@@ -1,0 +1,162 @@
+// R4: the session feed merges the remote registry, session leases and bus presence, read-only,
+// and says which sources it covered. Pending counts come from the assistant's own rows.
+
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { submitRequest } from "./broker";
+import { writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+import { registerProject } from "../lib/project-registry";
+import { ensureRemoteDir } from "../remote/paths";
+import { listLiveSessions, type FeedCandidate } from "./session-feed";
+import type { AssistantRequest } from "./types";
+
+let dir: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), "keryx-assistant-feed-"));
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+  process.exitCode = 0;
+});
+
+function candidate(sessionId: string, name: string, project = "/work/demo"): FeedCandidate {
+  return { sessionId, name, project };
+}
+
+function pendingRequest(id: string, sessionId: string): AssistantRequest {
+  return {
+    id,
+    sessionId,
+    project: "/work/demo",
+    class: "read-only-tool",
+    kind: "permission",
+    tool: "Read",
+    args: {},
+    reason: "read",
+    raisedAt: "2026-12-14T10:00:00.000Z",
+    sessionStateRef: "t1",
+  };
+}
+
+const noProjects = (): readonly { path: string }[] => [{ path: "/work/demo" }];
+
+describe("listLiveSessions", () => {
+  test("merges the three sources, dedups by session id and keeps the first source in priority order", async () => {
+    const feed = await listLiveSessions({
+      dir,
+      projects: noProjects,
+      remote: () => [candidate("s1", "api")],
+      presence: () => [candidate("s1", "api-bus"), candidate("s2", "web")],
+      leases: () => [candidate("s2", "web-lease"), candidate("s3", "docs")],
+    });
+
+    expect(feed.sessions.map((row) => [row.sessionId, row.name, row.source])).toEqual([
+      ["s1", "api", "remote-registry"],
+      ["s2", "web", "bus-presence"],
+      ["s3", "docs", "session-lease"],
+    ]);
+    expect(feed.sessions.find((row) => row.sessionId === "s2")?.seenBy).toEqual(["bus-presence", "session-lease"]);
+    expect(feed.sources.map((entry) => [entry.source, entry.status])).toEqual([
+      ["remote-registry", "ok"],
+      ["session-lease", "ok"],
+      ["bus-presence", "ok"],
+    ]);
+    expect(feed.sourcesCovered).toEqual(["remote-registry", "session-lease", "bus-presence"]);
+  });
+
+  test("a source that throws is recorded as unavailable and the others still answer", async () => {
+    const feed = await listLiveSessions({
+      dir,
+      projects: noProjects,
+      remote: () => {
+        throw new Error("registry exploded");
+      },
+      presence: () => Promise.reject(new Error("bus down")),
+      leases: () => [candidate("s3", "docs")],
+    });
+
+    expect(feed.sessions.map((row) => row.sessionId)).toEqual(["s3"]);
+    const remote = feed.sources.find((entry) => entry.source === "remote-registry");
+    expect(remote?.status).toBe("unavailable");
+    expect(remote?.reason).toContain("registry exploded");
+    expect(feed.sources.find((entry) => entry.source === "bus-presence")?.status).toBe("unavailable");
+    expect(feed.sourcesCovered).toEqual(["session-lease"]);
+  });
+
+  test("pendingCount comes from the assistant's own rows by session id; a session that never opted in reads 0", async () => {
+    submitRequest(pendingRequest("r1", "s1"), dir);
+    submitRequest(pendingRequest("r2", "s1"), dir);
+    submitRequest(pendingRequest("r3", "s2"), dir);
+
+    const feed = await listLiveSessions({
+      dir,
+      projects: noProjects,
+      remote: () => [candidate("s1", "api"), candidate("s2", "web"), candidate("s9", "quiet")],
+      presence: () => [],
+      leases: () => [],
+    });
+
+    expect(Object.fromEntries(feed.sessions.map((row) => [row.sessionId, row.pendingCount]))).toEqual({ s1: 2, s2: 1, s9: 0 });
+  });
+
+  test("a project failing in a per-project source does not remove the sessions of the others", async () => {
+    const feed = await listLiveSessions({
+      dir,
+      projects: () => [{ path: "/work/a" }, { path: "/work/b" }],
+      remote: () => [],
+      presence: (project) => {
+        if (project === "/work/a") throw new Error("not a repository");
+        return [candidate("s2", "web", project)];
+      },
+      leases: () => [],
+    });
+
+    expect(feed.sessions.map((row) => row.sessionId)).toEqual(["s2"]);
+    const bus = feed.sources.find((entry) => entry.source === "bus-presence");
+    expect(bus?.status).toBe("partial");
+    expect(bus?.reason).toContain("/work/a");
+    expect(feed.sourcesCovered).toContain("bus-presence");
+  });
+
+  test("the default readers: an absent registry file is unavailable, a present one lists only live records, and the feed never rewrites it", async () => {
+    const absent = await listLiveSessions({ dir, projects: () => [], presence: () => [], leases: () => [] });
+    expect(absent.sources.find((entry) => entry.source === "remote-registry")?.status).toBe("unavailable");
+
+    ensureRemoteDir(dir);
+    const file = path.join(ensureRemoteDir(dir), "sessions.json");
+    const record = (name: string, sessionId: string, status: string) => ({
+      name,
+      sessionId,
+      project: "/work/demo",
+      chatId: 1,
+      threadId: 2,
+      registeredAt: 1,
+      lastHeartbeat: 1,
+      status,
+    });
+    const body = `${JSON.stringify({ version: 2, records: [record("api", "s1", "live"), record("old", "s0", "unavailable"), { bogus: true }] }, null, 2)}\n`;
+    writeOwnerOnlyFileAtomic(file, body);
+
+    const feed = await listLiveSessions({ dir, projects: () => [], presence: () => [], leases: () => [] });
+    expect(feed.sessions.map((row) => [row.sessionId, row.name, row.project])).toEqual([["s1", "api", "/work/demo"]]);
+    expect(feed.sources.find((entry) => entry.source === "remote-registry")?.status).toBe("ok");
+    // Read-only: the stored heartbeat is not reset the way SessionRegistry.load() does.
+    const again = await listLiveSessions({ dir, projects: () => [], presence: () => [], leases: () => [] });
+    expect(again.sessions.length).toBe(1);
+  });
+
+  test("the default project, lease and bus readers run over a registered project with no sessions", async () => {
+    const project = path.join(dir, "proj");
+    mkdirSync(path.join(project, ".metaproject"), { recursive: true });
+    expect(registerProject(project, { dir }).ok).toBe(true);
+
+    const feed = await listLiveSessions({ dir, dataDir: path.join(dir, "data") });
+    expect(feed.sessions).toEqual([]);
+    expect(feed.sources.find((entry) => entry.source === "session-lease")?.status).toBe("ok");
+    expect(feed.sources.find((entry) => entry.source === "bus-presence")?.status).toBe("ok");
+  });
+});

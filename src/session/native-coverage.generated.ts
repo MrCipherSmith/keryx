@@ -3,18 +3,18 @@
 export const NATIVE_COVERAGE_DESCRIPTOR: unknown = {
   "schema": 1,
   "generator": "scripts/verify-native-coverage.ts",
-  "registryDigest": "c271009e132fff00cb20740d960263fa90b42319989924be53932afb06158dbb",
-  "contractDigest": "958028e49191223adf99d5511dbd2295e999146bd8e0e9e8e1abd5e9f8f22dc3",
-  "subjectCatalogueDigest": "a5fdb3fe8e83ed0b5a3945f204a09462d70777e8f579ff660c1e8c2fcf6d08b5",
-  "inventoryDigest": "178bbf8e78236682a61145f22579f0e747172c607a3b84bc191310e493ff5983",
+  "registryDigest": "65c6c220e16054b569ed4f904e39185c81b20835c1cf9474ac432db42e305de5",
+  "contractDigest": "ffd7be5ab842b58b0fac7c01ea02f704552a3eac4ba1254d4f4153d50c27df31",
+  "subjectCatalogueDigest": "72ac986210284cea21ec879d8bb15f1f77e3e3beed6275e2a24225d4ef509ab8",
+  "inventoryDigest": "852f8ae62bb2830da9e48a3c4deb7794809f4d221b44b4dd5e42e21acd0722d6",
   "releaseReady": true,
   "counts": {
-    "registeredCommands": 80,
-    "variants": 269,
+    "registeredCommands": 81,
+    "variants": 270,
     "required": 153,
     "earned": 153,
     "requiredGaps": 0,
-    "boundaries": 116,
+    "boundaries": 117,
     "otherBlockers": 0
   },
   "earned": [
@@ -175,6 +175,7 @@ export const NATIVE_COVERAGE_DESCRIPTOR: unknown = {
   "requiredGaps": [],
   "boundaries": [
     "ac.navigate",
+    "assistant.default",
     "autoreview.navigate",
     "channels.navigate",
     "ci.detail",
@@ -292,5 +293,5 @@ export const NATIVE_COVERAGE_DESCRIPTOR: unknown = {
     "workspace.navigate"
   ],
   "otherBlockers": [],
-  "descriptorDigest": "fe0a747bc983e132c64faf3384ed57406f1adb27555b1ca97d2affdf21f8077d"
+  "descriptorDigest": "8df1cfafcdef53459c26a4fbf858abbb7c3c0849a30fcef14d3d818cafe14bc8"
 };

@@ -1,0 +1,455 @@
+// The assistant leg of the ACP races (flow 540, task T6, A1.1). Without opt-in the race is the one that
+// was there before; with it, the operator's answer through the assistant is one more way to settle it.
+
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { listPending, requestStatus, resolveRequest } from "../assistant/broker";
+import { createCallbackHandler } from "../assistant/callbacks";
+import { escalatePending, readEscalation, type CallbackVerb } from "../assistant/escalation";
+import { listDecisions } from "../assistant/journal";
+import { assistantDirPath } from "../assistant/paths";
+import { press, stubProvider, TELEGRAM } from "../assistant/telegram.test-helpers";
+import { ASK_USER_CANCEL, type AskUserRequest } from "../lib/ask-user-contract";
+import { FakeBotApi } from "../remote/fake-bot-api";
+import { OWNER_ID } from "../remote/remote.test-helpers";
+import type { AcpClientRequestOutcome } from "./client-requests";
+import { assistantOptedIn, createAssistantSeam, raceWithAssistant, stateRefOf } from "./assistant-leg";
+import { raceProjectedApproval } from "./telegram-approval";
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), "keryx-acp-assistant-"));
+});
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const choices = [
+  { optionId: "allow_always", name: "Always allow", kind: "allow_always" as const },
+  { optionId: "allow_once", name: "Allow once", kind: "allow_once" as const },
+  { optionId: "reject_once", name: "Reject", kind: "reject_once" as const },
+];
+const ON = { KERYX_ASSISTANT: "1" };
+const allowOnce = { outcome: { outcome: "selected", optionId: "allow_once" } } as const;
+
+function pendingDesktop() {
+  let resolve!: (outcome: AcpClientRequestOutcome) => void;
+  const promise = new Promise<AcpClientRequestOutcome>((r) => { resolve = r; });
+  let cancelled = 0;
+  return { promise, resolve, cancelled: () => cancelled, cancel: () => { cancelled += 1; } };
+}
+
+async function waitFor<T>(read: () => T | undefined, ms = 2_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = read();
+    if (value !== undefined) return value;
+    if (Date.now() > end) throw new Error("timed out");
+    await Bun.sleep(5);
+  }
+}
+
+describe("opt-in", () => {
+  test("only an explicit flag opts in", () => {
+    expect(assistantOptedIn({})).toBe(false);
+    expect(assistantOptedIn({ KERYX_ASSISTANT: "" })).toBe(false);
+    expect(assistantOptedIn({ KERYX_ASSISTANT: "0" })).toBe(false);
+    expect(assistantOptedIn({ KERYX_ASSISTANT: "yes please" })).toBe(false);
+    expect(assistantOptedIn({ KERYX_ASSISTANT: "1" })).toBe(true);
+  });
+
+  test("a session that did not opt in gets no seam and touches nothing of the assistant", async () => {
+    const seam = createAssistantSeam({ env: {}, dir });
+    expect(seam).toBeUndefined();
+    expect(existsSync(assistantDirPath(dir))).toBe(false);
+  });
+});
+
+describe("without the assistant leg the race is unchanged", () => {
+  test("the desktop answers and the result is the desktop's, with no assistant involved", async () => {
+    const desktop = pendingDesktop();
+    const result = raceProjectedApproval({ desktop: () => desktop.promise, cancelDesktop: desktop.cancel, current: () => true, choices, turnSignal: new AbortController().signal });
+    desktop.resolve({ kind: "result", result: allowOnce });
+    expect(await result).toEqual(allowOnce);
+    expect(desktop.cancelled()).toBe(0);
+    expect(existsSync(assistantDirPath(dir))).toBe(false);
+  });
+
+  test("a turn abort still settles it as before", async () => {
+    const desktop = pendingDesktop();
+    const turn = new AbortController();
+    const result = raceProjectedApproval({ desktop: () => desktop.promise, cancelDesktop: desktop.cancel, current: () => true, choices, turnSignal: turn.signal });
+    turn.abort();
+    expect(await result).toBeUndefined();
+    expect(desktop.cancelled()).toBe(1);
+  });
+});
+
+describe("the permission leg", () => {
+  const context = (over: object = {}) => ({ sessionId: "sess1", project: "/work/app", tool: "read_file", input: "src/a.ts", reason: "read a file", stateRef: stateRefOf("sess1", undefined), ...over });
+
+  function race(seam: NonNullable<ReturnType<typeof createAssistantSeam>>, desktop: ReturnType<typeof pendingDesktop>, ctx: object = {}, turn = new AbortController()) {
+    return raceProjectedApproval({
+      desktop: () => desktop.promise,
+      cancelDesktop: desktop.cancel,
+      assistant: seam.approvalLeg(context(ctx)),
+      current: () => true,
+      choices,
+      turnSignal: turn.signal,
+    });
+  }
+  const seamOf = () => {
+    const seam = createAssistantSeam({ env: ON, dir, deadlineMs: 5_000, pollMs: 5 });
+    if (seam === undefined) throw new Error("expected a seam");
+    return seam;
+  };
+
+  test("the operator's allow through the assistant settles the race as allow_once and closes the desktop", async () => {
+    const desktop = pendingDesktop();
+    const result = race(seamOf(), desktop);
+    const row = await waitFor(() => listPending(dir)[0]);
+    expect(row).toMatchObject({ sessionId: "sess1", project: "/work/app", tool: "read_file", class: "read-only-tool" });
+    resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "operator" }, dir);
+    expect(await result).toEqual(allowOnce);
+    expect(desktop.cancelled()).toBe(1);
+    expect(requestStatus(row.id, dir)).toMatchObject({ status: "answered" });
+  });
+
+  test("deny becomes reject_once, never an always option", async () => {
+    const desktop = pendingDesktop();
+    const result = race(seamOf(), desktop);
+    const row = await waitFor(() => listPending(dir)[0]);
+    resolveRequest(row.id, { status: "answered", answer: { decision: "deny" }, decidedBy: "operator" }, dir);
+    expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
+  });
+
+  test("an answer the assistant wrote itself is not accepted in this phase", async () => {
+    const desktop = pendingDesktop();
+    const result = race(seamOf(), desktop);
+    const row = await waitFor(() => listPending(dir)[0]);
+    resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "assistant" }, dir);
+    await Bun.sleep(50);
+    desktop.resolve({ kind: "result", result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
+    expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
+  });
+
+  test("an own-text answer is not a permission answer", async () => {
+    const desktop = pendingDesktop();
+    const result = race(seamOf(), desktop);
+    const row = await waitFor(() => listPending(dir)[0]);
+    resolveRequest(row.id, { status: "answered", answer: { decision: "other", text: "allow_always" }, decidedBy: "operator" }, dir);
+    await Bun.sleep(50);
+    desktop.resolve({ kind: "result", result: allowOnce });
+    expect(await result).toEqual(allowOnce);
+  });
+
+  test("the desktop winning closes the row so the operator cannot answer it afterwards", async () => {
+    const desktop = pendingDesktop();
+    const result = race(seamOf(), desktop);
+    const row = await waitFor(() => listPending(dir)[0]);
+    desktop.resolve({ kind: "result", result: allowOnce });
+    await result;
+    await waitFor(() => (requestStatus(row.id, dir).ok && (requestStatus(row.id, dir) as { status: string }).status === "dropped" ? true : undefined));
+    expect(resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "operator" }, dir)).toMatchObject({ ok: false, reason: "already-resolved" });
+    // The session's drop leaves a journal line like every other way a row leaves the assistant's hands.
+    expect(listDecisions(dir)).toMatchObject([{ requestId: row.id, outcome: "dropped", decidedBy: "assistant", note: "settled by the session elsewhere" }]);
+  });
+
+  test("a deadline leaves the human legs to decide", async () => {
+    const seam = createAssistantSeam({ env: ON, dir, deadlineMs: 30, pollMs: 5 });
+    if (seam === undefined) throw new Error("expected a seam");
+    const desktop = pendingDesktop();
+    const result = race(seam, desktop);
+    await Bun.sleep(100);
+    desktop.resolve({ kind: "result", result: allowOnce });
+    expect(await result).toEqual(allowOnce);
+    expect(desktop.cancelled()).toBe(0);
+  });
+
+  test("a publish command is classified as a floor class in the row", async () => {
+    const desktop = pendingDesktop();
+    const result = race(seamOf(), desktop, { tool: "shell_exec", input: "git push origin main" });
+    const row = await waitFor(() => listPending(dir)[0]);
+    expect(row.class).toBe("publish");
+    desktop.resolve({ kind: "result", result: allowOnce });
+    await result;
+  });
+});
+
+describe("the question leg", () => {
+  const ask = {
+    question: "Which format?",
+    options: [
+      { id: "a", label: "Concise", description: "short", recommended: true },
+      { id: "b", label: "Detailed", description: "long" },
+    ],
+  };
+  const seamOf = () => {
+    const seam = createAssistantSeam({ env: ON, dir, deadlineMs: 5_000, pollMs: 5 });
+    if (seam === undefined) throw new Error("expected a seam");
+    return seam;
+  };
+
+  test("the operator naming an option settles the question and closes the desktop", async () => {
+    const desktop = pendingDesktop();
+    let cancelled = 0;
+    const raced = raceWithAssistant({
+      desktop: desktop.promise,
+      assistant: seamOf().askLeg({ sessionId: "s", project: "/work/app", request: ask, stateRef: "r" }),
+      cancelDesktop: () => { cancelled += 1; },
+    });
+    const row = await waitFor(() => listPending(dir)[0]);
+    expect(row).toMatchObject({ tool: "_keryx/ask_user", class: "question-clarify" });
+    resolveRequest(row.id, { status: "answered", answer: { decision: "other", text: "Detailed" }, decidedBy: "operator" }, dir);
+    expect(await raced).toEqual({ from: "assistant", answer: "b" });
+    expect(cancelled).toBe(1);
+  });
+
+  test("the row carries the recommended flag and whether an own answer is allowed", async () => {
+    const desktop = pendingDesktop();
+    const raced = raceWithAssistant({
+      desktop: desktop.promise,
+      assistant: seamOf().askLeg({ sessionId: "s", project: "/work/app", request: { ...ask, allowFreeform: true }, stateRef: "r" }),
+      cancelDesktop: () => undefined,
+    });
+    const row = await waitFor(() => listPending(dir)[0]);
+    expect(row.args).toEqual({
+      question: "Which format?",
+      options: [
+        { id: "a", label: "Concise", description: "short", recommended: true },
+        { id: "b", label: "Detailed", description: "long", recommended: false },
+      ],
+      allowFreeform: true,
+    });
+    desktop.resolve({ kind: "result", result: "x" } as unknown as AcpClientRequestOutcome);
+    await raced;
+  });
+
+  test("a cut is marked in the text and recorded on the row, so Allow picks nothing (logic F-001)", async () => {
+    const desktop = pendingDesktop();
+    const long = { ...ask, options: [{ id: "a", label: "Concise", description: "d".repeat(600), recommended: true }, { id: "b", label: "Detailed", description: "long" }] };
+    const raced = raceWithAssistant({
+      desktop: desktop.promise,
+      assistant: seamOf().askLeg({ sessionId: "s", project: "/work/app", request: long, stateRef: "r" }),
+      cancelDesktop: () => undefined,
+    });
+    const row = await waitFor(() => listPending(dir)[0]);
+    const args = row.args as { truncated?: boolean; options: Array<{ description: string }> };
+    expect(args.truncated).toBe(true);
+    expect(args.options[0]?.description).toHaveLength(500);
+    expect(args.options[0]?.description.endsWith("…")).toBe(true);
+    resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "operator" }, dir);
+    await Bun.sleep(40);
+    desktop.resolve({ kind: "result", result: "desktop" } as unknown as AcpClientRequestOutcome);
+    expect((await raced).from).toBe("desktop");
+  });
+
+  const cases: Array<[string, AskUserRequest, { decision: "allow" | "deny" } | { decision: "other"; text: string }, unknown]> = [
+    ["allow picks the single recommended option", ask, { decision: "allow" }, "a"],
+    ["deny is the question's cancel", ask, { decision: "deny" }, ASK_USER_CANCEL],
+    ["other text naming an option id picks it", ask, { decision: "other", text: "b" }, "b"],
+    ["other text matching no option is an own answer when the question allows one", { ...ask, allowFreeform: true }, { decision: "other", text: "something else" }, { kind: "own", text: "something else" }],
+    ["other text matching no option picks nothing when the question takes no own answer", ask, { decision: "other", text: "something else" }, undefined],
+    ["allow picks nothing when no option is recommended", { ...ask, options: ask.options.map((o) => ({ ...o, recommended: false })) }, { decision: "allow" }, undefined],
+    ["allow picks nothing when two options are recommended", { ...ask, options: ask.options.map((o) => ({ ...o, recommended: true })) }, { decision: "allow" }, undefined],
+    ["allow picks nothing on an irreversible (floor-class) question", { ...ask, irreversible: true }, { decision: "allow" }, undefined],
+  ];
+  for (const [name, request, answer, expected] of cases) {
+    test(name, async () => {
+      const desktop = pendingDesktop();
+      const raced = raceWithAssistant({
+        desktop: desktop.promise,
+        assistant: seamOf().askLeg({ sessionId: "s", project: "/work/app", request, stateRef: "r" }),
+        cancelDesktop: () => undefined,
+      });
+      const row = await waitFor(() => listPending(dir)[0]);
+      resolveRequest(row.id, { status: "answered", answer, decidedBy: "operator" }, dir);
+      await Bun.sleep(40);
+      desktop.resolve({ kind: "result", result: "desktop" } as unknown as AcpClientRequestOutcome);
+      const outcome = await raced;
+      if (expected === undefined) expect(outcome.from).toBe("desktop");
+      else expect(outcome).toEqual({ from: "assistant", answer: expected as never });
+    });
+  }
+
+  test("the desktop answering first wins and the leg stops waiting", async () => {
+    const desktop = pendingDesktop();
+    const raced = raceWithAssistant({
+      desktop: desktop.promise,
+      assistant: seamOf().askLeg({ sessionId: "s", project: "/work/app", request: ask, stateRef: "r" }),
+      cancelDesktop: () => { throw new Error("must not cancel the desktop"); },
+    });
+    await waitFor(() => listPending(dir)[0]);
+    desktop.resolve({ kind: "result", result: "x" } as unknown as AcpClientRequestOutcome);
+    expect((await raced).from).toBe("desktop");
+  });
+});
+
+// F-002 (review wave 2): every verb on every kind, pressed in Telegram. The buttons offered, the answer
+// recorded and the answer the session acts on must agree: a verb the kind cannot use is not offered,
+// is refused when pressed anyway, and leaves no operator record.
+describe("each verb on each kind, pressed in Telegram", () => {
+  const seamOf = () => {
+    const seam = createAssistantSeam({ env: ON, dir, deadlineMs: 5_000, pollMs: 5 });
+    if (seam === undefined) throw new Error("expected a seam");
+    return seam;
+  };
+  const ask: AskUserRequest = {
+    question: "Which format?",
+    options: [
+      { id: "a", label: "Concise", description: "short", recommended: true },
+      { id: "b", label: "Detailed", description: "long" },
+    ],
+  };
+
+  /** Post the pending row and press `verb`; for `other`, reply `text` in the topic. Returns the refusal notice, if any. */
+  async function pressThrough(api: FakeBotApi, verb: CallbackVerb, text?: string): Promise<{ rowId: string; offered: string[]; notices: (string | undefined)[] }> {
+    const row = await waitFor(() => listPending(dir)[0]);
+    await escalatePending({ bot: api, telegram: TELEGRAM, provider: stubProvider(), dir, deadlineMs: 120_000 });
+    const record = readEscalation(row.id, dir);
+    if (record === undefined) throw new Error("expected a posted escalation");
+    const offered = (api.message(record.messageId)?.inlineKeyboard ?? []).flat().map((button) => button.callback_data.split(":")[1] ?? "");
+    const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: 120_000 });
+    await handler.handle([press(api, verb, row.id, { messageId: record.messageId })]);
+    if (verb === "other" && text !== undefined) {
+      await handler.handle([api.pushMessage({ fromId: OWNER_ID, text, threadId: record.threadId })]);
+    }
+    return { rowId: row.id, offered, notices: api.answeredCallbacks.map((entry) => entry.text) };
+  }
+  const operatorAnswers = () => listDecisions(dir).filter((entry) => entry.decidedBy === "operator");
+
+  describe("a permission", () => {
+    const context = { sessionId: "sess1", project: "/work/app", tool: "read_file", input: "src/a.ts", reason: "read a file", stateRef: "s" };
+    const start = (desktop: ReturnType<typeof pendingDesktop>) =>
+      raceProjectedApproval({ desktop: () => desktop.promise, cancelDesktop: desktop.cancel, assistant: seamOf().approvalLeg(context), current: () => true, choices, turnSignal: new AbortController().signal });
+
+    test("allow: offered, recorded and acted on as allow_once", async () => {
+      const api = new FakeBotApi();
+      const desktop = pendingDesktop();
+      const result = start(desktop);
+      const pressed = await pressThrough(api, "allow");
+      expect(pressed.offered).toEqual(["allow", "deny"]);
+      expect(await result).toEqual(allowOnce);
+      expect(operatorAnswers()).toMatchObject([{ requestId: pressed.rowId, answer: { decision: "allow" } }]);
+    });
+
+    test("deny: offered, recorded and acted on as reject_once", async () => {
+      const api = new FakeBotApi();
+      const desktop = pendingDesktop();
+      const result = start(desktop);
+      const pressed = await pressThrough(api, "deny");
+      expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
+      expect(operatorAnswers()).toMatchObject([{ requestId: pressed.rowId, answer: { decision: "deny" } }]);
+    });
+
+    test("other: not offered, refused when pressed, nothing recorded, the desktop decides", async () => {
+      const api = new FakeBotApi();
+      const desktop = pendingDesktop();
+      const result = start(desktop);
+      const pressed = await pressThrough(api, "other", "allow_always");
+      expect(pressed.offered).not.toContain("other");
+      expect(pressed.notices).toEqual(["That answer is not offered for this request."]);
+      expect(requestStatus(pressed.rowId, dir)).toMatchObject({ status: "pending" });
+      desktop.resolve({ kind: "result", result: allowOnce });
+      expect(await result).toEqual(allowOnce);
+      expect(operatorAnswers()).toEqual([]);
+    });
+  });
+
+  describe("a question", () => {
+    const start = (request: AskUserRequest, desktop: ReturnType<typeof pendingDesktop>) =>
+      raceWithAssistant({ desktop: desktop.promise, assistant: seamOf().askLeg({ sessionId: "s", project: "/work/app", request, stateRef: "r" }), cancelDesktop: () => undefined });
+
+    test("allow: offered, names the option it selects, and the session gets that option", async () => {
+      const api = new FakeBotApi();
+      const raced = start(ask, pendingDesktop());
+      const pressed = await pressThrough(api, "allow");
+      expect(pressed.offered).toEqual(["allow", "deny", "other"]);
+      expect(api.sent[0]?.text).toContain("<b>Allow selects</b>: a: Concise");
+      expect(await raced).toEqual({ from: "assistant", answer: "a" });
+      expect(operatorAnswers()).toMatchObject([{ requestId: pressed.rowId, answer: { decision: "allow" } }]);
+    });
+
+    test("deny: the session gets the question's cancel", async () => {
+      const api = new FakeBotApi();
+      const raced = start(ask, pendingDesktop());
+      const pressed = await pressThrough(api, "deny");
+      expect(await raced).toEqual({ from: "assistant", answer: ASK_USER_CANCEL });
+      expect(operatorAnswers()).toMatchObject([{ requestId: pressed.rowId, answer: { decision: "deny" } }]);
+    });
+
+    test("other naming an option: the session gets that option", async () => {
+      const api = new FakeBotApi();
+      const raced = start(ask, pendingDesktop());
+      await pressThrough(api, "other", "Detailed");
+      expect(await raced).toEqual({ from: "assistant", answer: "b" });
+      expect(operatorAnswers()).toMatchObject([{ answer: { decision: "other", text: "Detailed" } }]);
+    });
+
+    test("other with own text on a question that takes it: the session gets an own answer", async () => {
+      const api = new FakeBotApi();
+      const raced = start({ ...ask, allowFreeform: true }, pendingDesktop());
+      await pressThrough(api, "other", "neither, use a table");
+      expect(await raced).toEqual({ from: "assistant", answer: { kind: "own", text: "neither, use a table" } });
+      expect(operatorAnswers()).toHaveLength(1);
+    });
+
+    test("other with own text on a question that takes none: refused, nothing recorded, the desktop decides", async () => {
+      const api = new FakeBotApi();
+      const desktop = pendingDesktop();
+      const raced = start(ask, desktop);
+      const pressed = await pressThrough(api, "other", "neither, use a table");
+      expect(requestStatus(pressed.rowId, dir)).toMatchObject({ status: "pending" });
+      expect(api.sent.at(-1)?.text).toContain("not one of the options");
+      expect(operatorAnswers()).toEqual([]);
+      desktop.resolve({ kind: "result", result: "x" } as unknown as AcpClientRequestOutcome);
+      expect((await raced).from).toBe("desktop");
+    });
+
+    test("allow on a question whose recommended option is long but not cut: offered (logic F-001)", async () => {
+      const api = new FakeBotApi();
+      const long = { ...ask, options: [{ id: "a", label: "Concise", description: "d".repeat(500), recommended: true }, { id: "b", label: "Detailed", description: "long" }] };
+      const raced = start(long, pendingDesktop());
+      const pressed = await pressThrough(api, "allow");
+      expect(pressed.offered).toEqual(["allow", "deny", "other"]);
+      expect(await raced).toEqual({ from: "assistant", answer: "a" });
+    });
+
+    // The leg cuts a description at 500 characters; the operator would allow text they never saw (logic F-001, SEC-R2-001).
+    const cutOptions: AskUserRequest["options"] = [
+      { id: "a", label: "Concise", description: `${"d".repeat(550)} and then deletes the branch`, recommended: true },
+      { id: "b", label: "Detailed", description: "long" },
+    ];
+    for (const [name, request] of [
+      ["no recommended option", { ...ask, options: ask.options.map((o) => ({ ...o, recommended: false })) }],
+      ["a floor-class (irreversible) question", { ...ask, irreversible: true }],
+      ["a question whose recommended option's 600-character description was cut", { ...ask, options: cutOptions }],
+    ] as const) {
+      test(`allow on ${name}: not offered, refused when pressed, nothing recorded`, async () => {
+        const api = new FakeBotApi();
+        const desktop = pendingDesktop();
+        const raced = start(request, desktop);
+        const pressed = await pressThrough(api, "allow");
+        expect(pressed.offered).toEqual(["deny", "other"]);
+        expect(api.sent[0]?.text).toContain("<b>Allow</b>: not offered");
+        expect(pressed.notices).toEqual(["That answer is not offered for this request."]);
+        expect(requestStatus(pressed.rowId, dir)).toMatchObject({ status: "pending" });
+        expect(operatorAnswers()).toEqual([]);
+        desktop.resolve({ kind: "result", result: "x" } as unknown as AcpClientRequestOutcome);
+        expect((await raced).from).toBe("desktop");
+      });
+    }
+  });
+});
+
+describe("stateRefOf", () => {
+  test("is stable for one turn and different between turns", () => {
+    const a = {};
+    const b = {};
+    expect(stateRefOf("s", a)).toBe(stateRefOf("s", a));
+    expect(stateRefOf("s", a)).not.toBe(stateRefOf("s", b));
+    expect(stateRefOf("s", undefined)).toBe("s:idle");
+  });
+});

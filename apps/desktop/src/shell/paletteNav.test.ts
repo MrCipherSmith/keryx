@@ -63,13 +63,19 @@ describe("AC2: the palette's navigation items (spec §6.2)", () => {
   test("R1-m3: Settings follows the four modules directly, ahead of the Side panel and GitHub groups", () => {
     for (const connected of [false, true]) {
       const { items, run } = palette(connected);
-      expect(labels(items).slice(0, 5)).toEqual(["Go to Sessions", "Go to Flows", "Go to Reviews", "Go to Metaproject", "Settings"]);
+      expect(labels(items).slice(0, 6)).toEqual(["Go to Sessions", "Go to Flows", "Go to Reviews", "Go to Metaproject", "Settings", "Assistant"]);
       const settings = items[4]!; // five labels asserted above
       expect(settings).toMatchObject({ id: "v-settings", group: "Go to", icon: "settings", hint: `${MOD},` });
       expect(run("Settings")).toEqual([["go", "settings"]]);
       // Every later item belongs to the Side panel or GitHub group.
-      expect(items.slice(5).every(item => item.group === "Side panel" || item.group === "GitHub")).toBe(true);
+      expect(items.slice(6).every(item => item.group === "Side panel" || item.group === "GitHub")).toBe(true);
     }
+  });
+
+  test("Assistant is a global Go to item that opens the assistant view", () => {
+    const { items, run } = palette(false);
+    expect(items[5]).toMatchObject({ id: "v-assistant", group: "Go to", label: "Assistant", icon: "bell" });
+    expect(run("Assistant")).toEqual([["go", "assistant"]]);
   });
 
   test("Show session panel and Show changed files are always offered and open the Session group and Code · Changes", () => {
@@ -85,8 +91,8 @@ describe("AC2: the palette's navigation items (spec §6.2)", () => {
   test("while GitHub is not connected, no GitHub item is offered", () => {
     const { items } = palette(false);
     for (const label of GITHUB_ITEMS) expect(labels(items)).not.toContain(label);
-    // Four modules, Settings, and the two side-panel items.
-    expect(items).toHaveLength(7);
+    // Four modules, Settings, Assistant, and the two side-panel items.
+    expect(items).toHaveLength(8);
   });
 
   test("while GitHub is connected, the lists open the GitHub group on their sub-tab and the boards open the board modal", () => {
@@ -101,5 +107,75 @@ describe("AC2: the palette's navigation items (spec §6.2)", () => {
   test("every item has a distinct id, so the palette keys and option ids stay unique", () => {
     const { items } = palette(true);
     expect(new Set(items.map(item => item.id)).size).toBe(items.length);
+  });
+});
+
+// Review RG2-001 / logic F-002: a global view draws no side panel and no board, so the window's opener must leave it
+// first. This models App.tsx's opener (`leaveGlobalView` then the open) over a window whose side panel is drawn only
+// outside a global view, which is AppShell's rule (`showRail = !isGlobalView(view)`).
+describe("the palette's openers leave a global view first", () => {
+  let globalViewExit: typeof import("./paletteNav").globalViewExit;
+  let isGlobalView: typeof import("./AppShell").isGlobalView;
+  beforeAll(async () => {
+    ({ globalViewExit } = await import("./paletteNav"));
+    ({ isGlobalView } = await import("./AppShell"));
+  });
+
+  type View = import("./AppShell").View;
+  /** The window: App.tsx's palette openers over its view, Settings' return and the remembered side-panel group. */
+  function windowFrom(view: View, settingsReturn: Exclude<View, "settings"> = "session") {
+    const state = { view, settingsReturn, sidePanel: null as SideGroup | null, board: null as BoardKind | null };
+    const leaveGlobalView = () => {
+      const exit = globalViewExit(state.view, state.settingsReturn);
+      if (exit.leaveSettings) { state.board = null; state.view = state.settingsReturn; }
+      if (exit.goSession) { state.board = null; state.view = "session"; }
+    };
+    const input: NavigationPaletteInput = {
+      project: "alpha",
+      connected: true,
+      go: next => { state.view = next; },
+      openSideGroup: group => { leaveGlobalView(); state.sidePanel = group; },
+      openBoard: kind => { leaveGlobalView(); state.board = kind; },
+    };
+    const items = navigationPaletteItems(input);
+    const run = (label: string) => items.find(item => item.label === label)?.run();
+    const panelDrawn = () => state.sidePanel !== null && !isGlobalView(state.view);
+    const boardDrawn = () => state.board !== null && !isGlobalView(state.view);
+    return { state, run, panelDrawn, boardDrawn };
+  }
+
+  test("Show session panel from the Assistant view ends with the panel drawn", () => {
+    const win = windowFrom("assistant");
+    win.run("Show session panel");
+    expect(win.state.view).toBe("session");
+    expect(win.state.sidePanel).toBe("session");
+    expect(win.panelDrawn()).toBe(true);
+  });
+
+  test("a board opened from the Assistant view is drawn over the session view, not over the Assistant", () => {
+    const win = windowFrom("assistant");
+    win.run("Open pull request board");
+    expect(win.state.view).toBe("session");
+    expect(win.boardDrawn()).toBe(true);
+  });
+
+  test("Settings is left for the module it was opened from, and for the session view when that module is the Assistant", () => {
+    const fromFlows = windowFrom("settings", "flows");
+    fromFlows.run("Show changed files");
+    expect(fromFlows.state.view).toBe("flows");
+    expect(fromFlows.panelDrawn()).toBe(true);
+
+    const fromAssistant = windowFrom("settings", "assistant");
+    fromAssistant.run("Show session panel");
+    expect(fromAssistant.state.view).toBe("session");
+    expect(fromAssistant.panelDrawn()).toBe(true);
+  });
+
+  test("a project view is not left", () => {
+    expect(globalViewExit("reviews", "session")).toEqual({ leaveSettings: false, goSession: false });
+    const win = windowFrom("reviews");
+    win.run("Show session panel");
+    expect(win.state.view).toBe("reviews");
+    expect(win.panelDrawn()).toBe(true);
   });
 });

@@ -1,0 +1,112 @@
+STATUS: DONE_WITH_CONCERNS
+
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-testing-practices",
+  "summary": "Slice 03 (src/assistant tests) read in full. The suites are mostly behavioural and use fake clocks and fake Bot API. Four minor gaps where a test cannot fail for the thing it claims, and one info on AC2 vs AC13. Mutation pass not executed (run-tests not allowed); mutant_candidates listed. Nothing here is a runtime defect.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/assistant/process.test.ts",
+      "line": null,
+      "quote": "expect(assistantStatus({ dir, isAlive: (pid) => pid === 333, feed: emptyFeed })).resolves.toMatchObject({ running: true, pid: 333 });",
+      "problem": "The `.resolves` assertion is neither awaited nor returned. The test continues, aborts the controller and finishes before the assertion settles, so a status that reports running:false or the wrong pid cannot fail this test (at most it surfaces as an unhandled rejection after the test ended).",
+      "impact": "The stale-lock replacement test claims the status reads the new pid 333 but pins nothing about assistantStatus; the only checked outcome is runAssistant returning ok.",
+      "suggested_fix": "`await expect(assistantStatus(...)).resolves.toMatchObject({ running: true, pid: 333 });` before `controller.abort()`.",
+      "evidence": "Line sits inside `test(\"a stale lock and pid file from a dead process are replaced\", ...)`; every other assertion on a promise in the slice uses `await` or `expect(await ...)`.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "process.test:unawaited-resolves",
+      "slices": ["slice-03"]
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/assistant/restart-recovery.test.ts",
+      "line": null,
+      "quote": "Promise.resolve().then(() => resolveRequest(\"r1\", { status: \"answered\", answer: { decision: \"allow\" }, reason: `writer-${index}` }, dir)),",
+      "problem": "The test \"concurrent resolvers produce exactly one applied resolution\" runs 12 synchronous calls as microtasks, so they execute one after another on one thread. resolveRequest checks `resolutionExists` first and returns already-resolved, so the exclusive create in `writeResolution` (createOwnerOnlyFileExclusive) is never reached by a loser. Replacing the exclusive create with an overwriting write leaves this test and every sequential test green.",
+      "impact": "AC11 (answerable exactly once) rests on the exclusive create; between two processes (Desktop, Telegram callback, assistant loop) the pre-check is racy and the exclusive create is the only guard. Nothing pins it, and the test name claims it does.",
+      "suggested_fix": "Pin writeResolution directly: call it twice for one id and expect true then false, with the file holding the first body; or spawn two real processes. Keep the loop test but rename it to what it proves.",
+      "evidence": "src/assistant/broker.ts resolveRequest: `if (resolutionExists(id, dir)) return { ok: false, reason: \"already-resolved\" };` precedes `writeResolution`; src/assistant/store.ts writeResolution returns `createOwnerOnlyFileExclusive(...)`. Mutation not run; mutant: replace createOwnerOnlyFileExclusive with writeOwnerOnlyFileAtomic and return true.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "restart-recovery:fake-concurrency",
+      "slices": ["slice-03"]
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/assistant/session-feed.test.ts",
+      "line": null,
+      "quote": "expect(again.sessions.length).toBe(1);",
+      "problem": "The test title and the comment `Read-only: the stored heartbeat is not reset the way SessionRegistry.load() does` claim the feed never rewrites sessions.json, but the only assertion after the second read is that one session still comes back. The file content, mtime or stored heartbeat are never compared to `body`.",
+      "impact": "A feed that rewrites or resets the registry (the behaviour the comment names as forbidden) keeps this test green, because the record is `live` either way.",
+      "suggested_fix": "After both reads assert `readFileSync(file, \"utf8\")` equals `body` (and optionally the mode and mtime are unchanged).",
+      "evidence": "`body` and `file` are in scope and unused after writeOwnerOnlyFileAtomic(file, body). The second listLiveSessions call asserts only a count.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "session-feed:read-only-unasserted",
+      "slices": ["slice-03"]
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "src/assistant/never-auto-floor.test.ts",
+      "line": null,
+      "quote": "test(\"loading a rights file that sets a floor class to answer is rejected\", () => {",
+      "problem": "Every floor-class test (never-auto-floor, rights-file, rights-policy) iterates `FLOOR_CLASSES` imported from the module under test. The only literal assertion is `toContain(\"unknown\")` in classifier.test.ts. Removing `self-request`, `publish`, `destructive`, `agent-launch-unbounded` or `escalated-by-permission-layer` from FLOOR_CLASSES just shortens the loops and leaves the suites green.",
+      "impact": "The floor is the R8 invariant (a class that an `answer` right can never open). Its membership is the thing most worth pinning against the spec table (section 3.1) and nothing does.",
+      "suggested_fix": "Add one test asserting `[...FLOOR_CLASSES].sort()` equals the six classes the spec table marks `yes`, and that every other REQUEST_CLASSES entry is not a floor class.",
+      "evidence": "keryx ctx rg FLOOR_CLASSES over src/**/*.test.ts: assistant uses are all `for (const cls of FLOOR_CLASSES)` plus `expect(FLOOR_CLASSES).toContain(\"unknown\")`. Spec section 3.1 marks agent-launch-unbounded, publish, destructive, escalated-by-permission-layer, self-request, unknown as floor. Mutation not run; mutant: delete \"self-request\" from FLOOR_CLASSES in src/assistant/types.ts.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "floor-membership-unpinned",
+      "slices": ["slice-03"]
+    },
+    {
+      "id": "F-005",
+      "severity": "info",
+      "file": "src/assistant/model-tier.test.ts",
+      "line": null,
+      "quote": "test(\"no model id reaches the assistant directory\", async () => {",
+      "problem": "AC2 says no model id is stored in the assistant's data directory. This test only runs resolveAssistantModel and proposeWithModel, then scans files. The journal, which AC13 requires to carry the model and which telegram-escalation.test.ts asserts as `model: \"p/m\"`, is not part of the scan, and the two criteria are not reconciled by any test.",
+      "impact": "Either the journal's `model` field breaks AC2 or AC2 means only config; the suite cannot tell which, so a later change to either goes unnoticed.",
+      "suggested_fix": "Decide the reading (journal holds a tier or a model reference, or AC2 is scoped to config.json/rights.json) and add a test that runs an escalation through the journal and scans the whole assistant directory accordingly.",
+      "evidence": "escalation.ts passes `model: outcome.model ?? null` into DecisionBase; telegram-escalation.test.ts expects `model: \"p/m\"` in listDecisions. AC2 and AC13 text in .metaproject/flows/540-2026-12-14-operator-assistant/acceptance-criteria.md lines 19 and 30.",
+      "confidence": "low",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "ac2-vs-journal-model",
+      "slices": ["slice-03"]
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 4, "info": 1 },
+  "mutant_candidates": [
+    { "id": "M1", "file": "src/assistant/store.ts", "anchor": "createOwnerOnlyFileExclusive(resolutionFile(id, dir)", "replacement": "(writeOwnerOnlyFileAtomic(resolutionFile(id, dir), `${JSON.stringify(resolution, null, 2)}\\n`), true) && (() => true)()", "kind": "behavior" },
+    { "id": "M2", "file": "src/assistant/types.ts", "anchor": "\"self-request\",\n  \"unknown\",\n];", "replacement": "\"unknown\",\n];", "kind": "behavior" },
+    { "id": "M3", "file": "src/assistant/session-feed.ts", "anchor": "default remote-registry reader: any write of sessions.json", "replacement": "write the file back after reading", "kind": "behavior" }
+  ],
+  "follow_ups": [
+    "Mutation pass not executed: 3 mutant_candidates listed (M1 to M3), 0 run, 3 not reached. M3 has no stable anchor in the diff and needs the main session to place it."
+  ],
+  "slices": ["slice-03"]
+}
+```
+
+## Summary
+
+Slice 03 holds the src/assistant test files (provider, journal, classifier, fail-open, minimisation, model tier, floor, process, recovery, rights, policy, feed, stale, Telegram callbacks, config, escalation, live-fake, proxy). Positive points: fake clocks and a fake Bot API instead of sleeps, negative cases for a stranger, another chat, an empty allowlist, writable rights file, floor classes with a permissive rights object, secrets in requests, and abort and deadline paths.
+
+Concerns, all `minor` or `info`:
+
+- F-001 a non-awaited `.resolves` in process.test.ts cannot fail.
+- F-002 the "concurrent resolvers" test is sequential, so the exclusive create behind AC11 is unpinned.
+- F-003 session-feed "never rewrites" is not asserted on the file.
+- F-004 floor membership is derived from the code under test in every floor suite; the spec's six classes are not pinned.
+- F-005 (info) AC2 vs the journal's `model` field is not reconciled by a test.
+
+Mutation pass: not run (run-tests not allowed). Candidates M1 to M3 listed, 0 run, 3 not reached; no table to publish.
+
+Not run: tests-to-run (operator instruction: CI runs tests)

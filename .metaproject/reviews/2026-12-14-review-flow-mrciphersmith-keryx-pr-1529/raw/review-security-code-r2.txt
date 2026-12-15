@@ -1,0 +1,72 @@
+STATUS: DONE
+
+```REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "Delta review (round 2) of the fixes after round 1, reviewed at HEAD 7a6ef693f. All 2339 lines of delta.diff were read, plus context at HEAD: assistant-leg.ts, server.ts:1456-1480, agent-io.ts:307-340, telegram-config.ts (isAllowedPress, telegramFromConfig), config.ts (loadAssistantConfig), config-dir.ts createOwnerOnlyFileExclusive, format-html.ts, journal.ts append, and the broker secret gate. All three round-1 security majors are fixed. (1) A question's Allow now selects only the single recommended option, and the message names that option. Allow is never offered on a floor class, and the press and the session leg share one rule. (2) The message shows the effective class and the full redacted request up to 1500 characters. Anything longer loses its Allow button, both in the message and through the recorded verbs that the press checks. (3) The allowlist and the chat are re-read from config.json on every press, every reply and every tick, and an unreadable config or a throwing reader lets nobody through. Callback verbs are gated by the recorded verbs intersected with what the request kind can use, so a record without verbs offers no Allow. resolution.json is now written to an owner-only O_EXCL temp file and hard-linked into place, and EEXIST makes the first writer win. The journal gains `undelivered`, written only as decidedBy assistant. No exploitable defect was found. Two new minors: the ask option label and description are cut by the session leg with no marker, yet the request still counts as shown in full; and agent text inside the <pre> block is shown verbatim, including bidi controls and newlines, so labels can forge extra option lines. One info: temp files can be left behind.",
+  "findings": [
+    {
+      "id": "SEC-R2-001",
+      "severity": "minor",
+      "file": "src/acp/assistant-leg.ts",
+      "quote": "options: ask.options.map((o) => ({ id: o.id, label: clip(o.label, 200), description: clip(o.description, 500), recommended: o.recommended === true })),",
+      "problem": "The session leg cuts each option label at 200 characters and each description at 500, and adds no marker (local `clip` is a bare slice). renderEscalation then measures `fullyShown` on the row it was given, which is already cut. A question whose option texts were cut, but whose row still fits in DETAIL_MAX (1500), is therefore reported as shown in full and offers Allow. The operator reads an option text that was silently cut, with no ellipsis.",
+      "impact": "Trigger: an agent raises `_keryx/ask_user` with two options, and the recommended one has a 700-character description whose last 200 characters state the material effect. Outcome: the message shows the first 500 characters with no sign of a cut, says Allow selects that option, and Allow is offered, so the operator approves an option whose full description was never shown. The impact is bounded: the effect of the choice is decided by the asking agent acting on the option id, and that agent wrote the description in the first place. The question text cannot cause this, because a question over 2000 characters exceeds 1500 and loses Allow anyway.",
+      "suggested_fix": "In the leg, cut with a visible marker (`…`) and set a row flag such as `truncated: true` whenever a question, label or description was cut. Have `askAllowTarget` (or `kindVerbs`) refuse Allow when that flag is set, and have renderEscalation print the 'Not shown in full' line for it. Add a test: a recommended option with a 600-character description gives verbs without allow.",
+      "evidence": "assistant-leg.ts:100-102 `clip` returns `text.slice(0, max)` with no marker; :185-189 builds the row args. escalation.ts fullRequestText prints `option.label` and `option.description` as they are; `fullyShown = full.length <= DETAIL_MAX` (escalation.ts:322-323) is measured on the already-cut row. The approval path is not affected: its args are `clip(context.input, 16_000)`, and anything over 1500 already loses Allow.",
+      "confidence": "high",
+      "reviewer": "review-security-code"
+    },
+    {
+      "id": "SEC-R2-002",
+      "severity": "minor",
+      "file": "src/assistant/escalation.ts",
+      "quote": "return `${option.id}: ${option.label}${option.recommended ? \" (recommended)\" : \"\"}${description}`;",
+      "problem": "The full request in the <pre> block is agent-controlled text that is only redacted and HTML-escaped. Nothing removes or makes visible the Unicode bidi controls (U+202A-U+202E, U+2066-U+2069, U+200E/U+200F, U+061C) or other Cc/Cf characters. In a question, option labels and descriptions keep their embedded newlines, so a label such as `keep\\nc: delete everything (recommended)` shows as an extra option line marked recommended.",
+      "impact": "Trigger: an agent steered by injected content issues a shell_exec command containing U+202E (a Trojan-Source-style reorder), or an ask option whose label holds a newline and a fake '(recommended)' line. Outcome: the request counts as 'fully shown' and Allow is offered, but what the operator reads differs in order or structure from what Allow approves. For questions, the separate `<b>Allow selects</b>` line comes from the real target and is flattened by `oneLine`, which limits the question case. For permissions there is no such anchor. Whether the Desktop dialog has the same weakness was not checked.",
+      "suggested_fix": "Before computing `full`, replace bidi and other Cf/Cc characters, except \\n and \\t, with a visible marker such as `⟦U+202E⟧`, and offer no Allow when any were present. Pass option labels and descriptions through a newline-flattening step (as `oneLine` already does) inside fullRequestText. Add a test: a command containing U+202E renders a marker and gets no Allow, and a label containing a newline renders as one line.",
+      "evidence": "escalation.ts:283-300 fullRequestText (options joined with \\n, args string verbatim); :322 `const full = redactSensitiveText(fullRequestText(request));`; :333 `<pre>${escapeHtml(...)}</pre>`. format-html.ts escapeHtml escapes only & < >. `keryx ctx rg 'u202|u200|bidi|control' src/assistant/escalation.ts src/remote/format-html.ts` found no stripping of these characters on this path.",
+      "confidence": "medium",
+      "reviewer": "review-security-code"
+    },
+    {
+      "id": "SEC-R2-003",
+      "severity": "info",
+      "file": "src/assistant/store.ts",
+      "quote": "if (!createOwnerOnlyFileExclusive(temp, `${JSON.stringify(resolution, null, 2)}\\n`)) throw new Error(\"resolution temp file already exists\");",
+      "problem": "The temp file is created outside the try/finally that removes it. If the write fails after the file was created (ENOSPC, EIO), `createOwnerOnlyFileExclusive` throws, and the partial `<id>.resolution.json.tmp-<pid>-<hex>` file is left in place. A crash between the link and the unlink also leaves the temp file, and nothing ever removes such files. Separately, the publish now needs hard-link support: on a filesystem without it, linkSync throws (EPERM/ENOTSUP) and no resolution can be written at all.",
+      "impact": "No security impact. The files are owner-only (mode 0600 at create), carry only the resolution body (requests holding secrets are refused at submit), and `listRequestIds` ignores them because their names do not end in .json. The hard-link failure fails closed (a press reports 'Could not record the answer'), but it would silently disable the Telegram answer path on such a filesystem.",
+      "suggested_fix": "Move the create inside the try so the finally also removes a partial temp file. Have recoverPending (or the inbox listing) remove `*.resolution.json.tmp-*` files older than a few minutes. Optionally fall back to the old O_EXCL create when link fails with EPERM/ENOTSUP, accepting the read window, or record the hard-link requirement.",
+      "evidence": "store.ts:150-168 writeResolution; config-dir.ts:420-435 createOwnerOnlyFileExclusive writes with flag 'wx', mode 0o600, and rethrows anything other than EEXIST without removing the file. O_EXCL on the temp file and EEXIST on the link both refuse a pre-planted symlink, so there is no link race.",
+      "confidence": "high",
+      "reviewer": "review-security-code",
+      "publication": "question"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [
+    "SEC-W3-002 (round 1, minor) is not addressed: config.json, which holds the press allowlist and chatId, still gets no write-bit check. Because the file is now re-read live, a same-user write to it takes effect at once instead of at the next restart. The same-user limit applies as before.",
+    "SEC-W3-003 (round 1, minor, stop signalling a reused pid) and SEC-W2-002 (round 1, info, self-declared decidedBy) are not in the delta and remain open."
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 1 }
+}
+```
+
+## Round-1 security majors
+
+- **SEC-W2-001 (Allow picks a hidden recommended option): FIXED.** The row now carries `recommended` and `allowFreeform`. The message lists every option, marks the recommended one, and has an `Allow selects: <id>: <label>` line. `askAllowTarget` refuses Allow on a floor class (for example an irreversible question, which is classed `destructive`) and whenever not exactly one option is recommended. The session leg, the press and the button use the same function. Deny on a question is the question's cancel. Other text must match an option id or label, or be an own answer that the question accepts, and anything else is refused before an answer is written. SEC-R2-001 is a residual gap: option texts the leg cut silently still count as shown in full.
+- **SEC-W3-001 (Allow approves text that was not shown): FIXED.** The message shows the effective class and the full redacted request in `<pre>` (every argument field, whitespace kept), cut at DETAIL_MAX=1500 without splitting a surrogate pair. When the request is cut, Allow is not offered, and the message says so. The offered verbs are stored with the record. At press time, `offeredVerbs` intersects them with what the request kind can use, and a legacy record without verbs gets no Allow. Approval args are the verbatim `call.input` (agent-io.ts:332), so the text shown is the text executed. Redaction cannot hide anything that will run, because submit refuses any request that redaction would change. The Telegram limit holds: the other lines are bounded, so the worst-case message is about 3.3k visible characters (about 3.65k after the closing line), and there is a test with the largest input. SEC-R2-002 is a residual gap: bidi controls and newline-forged lines inside the block.
+- **SEC-W4-001 (allowlist captured at start): FIXED.** `readLiveTelegram` re-reads config.json on every press, every Other reply and every tick, and escalations go to the current chat. An unreadable or invalid config, missing chatId or allowedUserIds, or a throwing reader leaves `telegram === undefined`, so no press counts and nothing is posted (fail closed, with tests). `set-chat` now says the change applies immediately, which is now true. Presses on old-chat messages after a chat move are refused, because the chat no longer matches.
+
+## Other focus areas
+
+- **Callback verb gating:** the order is allowlist, then pending, then posted record, then deadline, then verb, and nothing is written on refusal. A forged Other press on a permission is refused (tested).
+- **Atomic resolution write:** temp file is O_EXCL and 0600, and the link uses EEXIST so the first writer wins. A pre-planted symlink is refused by both steps. Leftover temp files are covered in SEC-R2-003.
+- **Journal:** `journalUndelivered` writes decidedBy `assistant` only. `journalOperatorAnswer` is still the only writer of `operator` (the module-keys test was updated). The session leg's drop now journals only when its own resolve closed the row.
+- **Secrets:** the Desktop and status views carry only the classified kind and host (`telegramViewOf` drops the message text). No token or proxy credential is added to any output.
+
+Not run: tests-to-run (operator instruction: CI runs tests)
+
+Routing audit: graph_used: no (not-relevant: a bounded delta review of a supplied diff). wiki_used: no (not-relevant). ctx_used: yes (`keryx ctx rg`). raw_rg_used: no.

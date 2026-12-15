@@ -1,0 +1,238 @@
+{
+  "v": 1,
+  "package": "/home/altsay/keryx-assistant/.metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529",
+  "target": {
+    "kind": "pr",
+    "ref": "https://github.com/MrCipherSmith/keryx/pull/1529",
+    "base": "bde606294a2a89574bab2b0607622f44ac59fbc1",
+    "head": "4878d56e56e027ccd125da0938a75d6fa88c3ae9"
+  },
+  "round": {
+    "number": 1,
+    "mode": "first",
+    "source": "none",
+    "previous": null,
+    "range": {
+      "base": "bde606294a2a89574bab2b0607622f44ac59fbc1",
+      "head": "4878d56e56e027ccd125da0938a75d6fa88c3ae9"
+    },
+    "fixHunks": 0,
+    "newHunks": 117,
+    "priorFindings": 0,
+    "carried": 0,
+    "line": "round 1 — no previous round found (sources tried: local-package: none, git-history: none, github-block: none, github-comments: none, flow: not consulted (the package is not bound to a flow))"
+  },
+  "slices": {
+    "fix": [],
+    "new": [
+      {
+        "id": "slice-01",
+        "files": [
+          ".metaproject/flows/540-2026-12-14-operator-assistant/acceptance-criteria.md",
+          ".metaproject/flows/540-2026-12-14-operator-assistant/context.md",
+          ".metaproject/flows/540-2026-12-14-operator-assistant/description.md",
+          ".metaproject/flows/540-2026-12-14-operator-assistant/journal.md",
+          ".metaproject/flows/540-2026-12-14-operator-assistant/plan.md",
+          ".metaproject/flows/540-2026-12-14-operator-assistant/tasks.md",
+          ".metaproject/flows/540-2026-12-14-operator-assistant/flow.json",
+          "apps/desktop/dev/bridge.ts",
+          "apps/desktop/src-tauri/src/assistant.rs",
+          "apps/desktop/src-tauri/src/lib.rs",
+          "apps/desktop/src/App.tsx",
+          "apps/desktop/src/assistant/AssistantView.tsx",
+          "apps/desktop/src/platform/assistant.ts",
+          "apps/desktop/src/shell/AppShell.tsx",
+          "apps/desktop/src/assistant/AssistantView.dom.test.tsx",
+          "apps/desktop/src/shell/ProjectNavigation.dom.test.tsx"
+        ],
+        "depth": "deep",
+        "roles": [
+          "review-architecture",
+          "review-backend",
+          "review-clean-code",
+          "review-degradation",
+          "review-frontend",
+          "review-highload",
+          "review-layout",
+          "review-logic",
+          "review-performance",
+          "review-regression",
+          "review-security-code",
+          "review-style",
+          "review-testing-practices",
+          "review-ui-ux"
+        ]
+      },
+      {
+        "id": "slice-02",
+        "files": [
+          "docs/docs/cli-reference.md",
+          "docs/docs/commands-by-task.md",
+          "docs/requirements/keryx-operator-assistant/README.md",
+          "docs/requirements/keryx-operator-assistant/implementation-plan.md",
+          "docs/requirements/keryx-operator-assistant/prd.md",
+          "docs/requirements/keryx-operator-assistant/specification.md",
+          "docs/requirements/roadmap.md",
+          "src/acp/assistant-leg.test.ts",
+          "src/acp/assistant-leg.ts",
+          "src/acp/server.ts",
+          "src/acp/shell-command-runners.ts",
+          "src/acp/shell-commands.ts",
+          "src/acp/telegram-approval.ts",
+          "src/acp/telegram-decision.ts"
+        ],
+        "depth": "deep",
+        "roles": [
+          "review-architecture",
+          "review-backend",
+          "review-clean-code",
+          "review-degradation",
+          "review-frontend",
+          "review-highload",
+          "review-logic",
+          "review-performance",
+          "review-regression",
+          "review-security-code",
+          "review-style",
+          "review-testing-practices"
+        ]
+      },
+      {
+        "id": "slice-03",
+        "files": [
+          "src/assistant/answer-provider.test.ts",
+          "src/assistant/audit-journal.test.ts",
+          "src/assistant/classifier.test.ts",
+          "src/assistant/fail-open-to-human.test.ts",
+          "src/assistant/input-minimisation.test.ts",
+          "src/assistant/model-tier.test.ts",
+          "src/assistant/never-auto-floor.test.ts",
+          "src/assistant/process.test.ts",
+          "src/assistant/restart-recovery.test.ts",
+          "src/assistant/rights-file.test.ts",
+          "src/assistant/rights-policy.test.ts",
+          "src/assistant/session-feed.test.ts",
+          "src/assistant/stale-answer.test.ts",
+          "src/assistant/telegram-callbacks.test.ts",
+          "src/assistant/telegram-config.test.ts",
+          "src/assistant/telegram-escalation.test.ts",
+          "src/assistant/telegram-live-fake.test.ts",
+          "src/assistant/telegram-proxy.test.ts"
+        ],
+        "depth": "light",
+        "roles": [
+          "review-logic",
+          "review-testing-practices"
+        ]
+      },
+      {
+        "id": "slice-04",
+        "files": [
+          "src/assistant/telegram-topic.test.ts"
+        ],
+        "depth": "light",
+        "roles": [
+          "review-logic",
+          "review-testing-practices"
+        ]
+      },
+      {
+        "id": "slice-05",
+        "files": [
+          "src/assistant/answer-provider.ts",
+          "src/assistant/broker.ts",
+          "src/assistant/callbacks.ts",
+          "src/assistant/classifier.ts",
+          "src/assistant/config.ts",
+          "src/assistant/display.ts",
+          "src/assistant/escalation.ts",
+          "src/assistant/input-minimisation.ts",
+          "src/assistant/journal.ts",
+          "src/assistant/model-tier.ts",
+          "src/assistant/paths.ts",
+          "src/assistant/process.ts",
+          "src/assistant/rights-policy.ts",
+          "src/assistant/rights.ts",
+          "src/assistant/session-feed.ts",
+          "src/assistant/stale.ts",
+          "src/assistant/store.ts"
+        ],
+        "depth": "deep",
+        "roles": [
+          "review-architecture",
+          "review-backend",
+          "review-clean-code",
+          "review-degradation",
+          "review-frontend",
+          "review-highload",
+          "review-logic",
+          "review-performance",
+          "review-regression",
+          "review-security-code",
+          "review-style"
+        ]
+      },
+      {
+        "id": "slice-06",
+        "files": [
+          "src/assistant/telegram-config.ts",
+          "src/assistant/telegram-lock.ts",
+          "src/assistant/telegram-proxy.ts",
+          "src/assistant/telegram-topic.ts",
+          "src/assistant/telegram.test-helpers.ts",
+          "src/assistant/types.ts",
+          "src/cli-registry.ts",
+          "src/commands/agent-commands.test.ts",
+          "src/commands/assistant.test.ts",
+          "src/commands/agent-commands.ts",
+          "src/commands/assistant.ts",
+          "src/commands/shell.ts",
+          "src/lib/group-subcommands.ts",
+          "src/lib/import-zones.ts",
+          "src/standard/help-groups.ts",
+          "src/tui/assistant-command.test.ts",
+          "src/tui/assistant-command.ts",
+          "src/tui/tui-shell.ts"
+        ],
+        "depth": "deep",
+        "roles": [
+          "review-architecture",
+          "review-backend",
+          "review-clean-code",
+          "review-degradation",
+          "review-frontend",
+          "review-highload",
+          "review-logic",
+          "review-performance",
+          "review-regression",
+          "review-security-code",
+          "review-style",
+          "review-testing-practices"
+        ]
+      }
+    ]
+  },
+  "roster": [
+    "review-architecture",
+    "review-degradation",
+    "review-frontend",
+    "review-highload",
+    "review-layout",
+    "review-logic",
+    "review-performance",
+    "review-regression",
+    "review-security-code",
+    "review-testing-practices",
+    "review-ui-ux"
+  ],
+  "dispatches": 40,
+  "minutes": {
+    "min": 20,
+    "max": 50
+  },
+  "overThreshold": false,
+  "overReasons": [],
+  "planKey": "fd61f7dd6fa9de5d",
+  "warnings": [],
+  "next": "dispatch"
+}

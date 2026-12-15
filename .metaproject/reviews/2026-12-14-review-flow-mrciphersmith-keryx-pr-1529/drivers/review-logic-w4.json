@@ -1,0 +1,21 @@
+{
+  "reviewer": "review-logic",
+  "wave": 4,
+  "waves": 6,
+  "slices": [
+    "slice-04"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-04",
+      "path": "/home/altsay/keryx-assistant/.metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-04.diff",
+      "bytes": 7146
+    }
+  ],
+  "result": "raw/review-logic-w4.txt",
+  "tier": "middle",
+  "tierReason": "Reviewer skill declares this tier.",
+  "modelClass": "standard",
+  "declaredTier": "standard",
+  "definition": ".metaproject/skills/gdskills/review/review-logic/SKILL.md"
+}

@@ -2,8 +2,27 @@
 // and, while GitHub is connected, the GitHub lists and boards.
 
 import { MOD, type SideGroup, type SideSubOf } from "../lib/prefs";
-import { PROJECT_VIEWS } from "./AppShell";
+import { PROJECT_VIEWS, isGlobalView, type View } from "./AppShell";
 import type { PaletteItem } from "./CommandPalette";
+
+/** How the window leaves a global view before a palette command opens a project side panel or the board modal. */
+export interface GlobalViewExit {
+  /** Leave Settings for the module it was opened from, dropping the board and Project Settings that Back would bring back. */
+  leaveSettings: boolean;
+  /** Then go to the session view: the view (or the one Settings returns to) is global, so no side panel or board is drawn there. */
+  goSession: boolean;
+}
+
+/**
+ * A global view (Settings, the Assistant) has no rail or side panel, and the board modal is not drawn over it, so a palette
+ * command that opens either must leave it first or it has no visible effect (review RG2-001, logic F-002). Settings is left
+ * the way it always was; when Settings would return to a global view, or the view is the Assistant, the window goes to
+ * the session view. A project view needs nothing.
+ */
+export function globalViewExit(view: View, settingsReturn: View): GlobalViewExit {
+  if (view === "settings") return { leaveSettings: true, goSession: isGlobalView(settingsReturn) };
+  return { leaveSettings: false, goSession: isGlobalView(view) };
+}
 
 /** A module of the project menu (§3.2). */
 export type ProjectViewId = (typeof PROJECT_VIEWS)[number]["id"];
@@ -16,13 +35,13 @@ export interface NavigationPaletteInput {
   /** GitHub is connected (§7.2): the GitHub items are offered only then. */
   connected: boolean;
   /** Shows a module, or Settings. */
-  go(view: ProjectViewId | "settings"): void;
+  go(view: ProjectViewId | "settings" | "assistant"): void;
   /**
-   * Opens the side panel on a group, and on one of its sub-tabs when given (`openSideGroup`). Settings has no rail or
-   * panel: the window's opener leaves Settings first.
+   * Opens the side panel on a group, and on one of its sub-tabs when given (`openSideGroup`). A global view (Settings, the
+   * Assistant) has no rail or panel: the window's opener leaves it first (`globalViewExit`).
    */
   openSideGroup<G extends SideGroup>(group: G, sub?: SideSubOf<G>): void;
-  /** Opens the board modal on a full board (the window's opener leaves Settings first, as for the side panel). */
+  /** Opens the board modal on a full board (the window's opener leaves a global view first, as for the side panel). */
   openBoard(kind: BoardKind): void;
 }
 
@@ -37,6 +56,7 @@ export function navigationPaletteItems({ project, connected, go, openSideGroup, 
   }));
   // Settings right after the modules, where it stood before the side-panel and GitHub groups were added.
   items.push({ id: "v-settings", group: "Go to", label: "Settings", icon: "settings", hint: `${MOD},`, run: () => go("settings") });
+  items.push({ id: "v-assistant", group: "Go to", label: "Assistant", detail: "Sessions and pending requests across projects", icon: "bell", run: () => go("assistant") });
   items.push(
     { id: "side-session", group: "Side panel", label: "Show session panel", icon: "activity", run: () => openSideGroup("session") },
     { id: "side-changes", group: "Side panel", label: "Show changed files", icon: "fileDiff", run: () => openSideGroup("code", "changes") },

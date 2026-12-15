@@ -18,6 +18,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { RemoteClient } from "../remote/client";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
+import { createAssistantSeam, raceWithAssistant, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
@@ -227,6 +228,8 @@ export interface AcpServerOptions {
   readonly telegramBindingTestOnly?: { create?: TelegramBindingDependencies["create"] };
   /** Trusted host composition gate; absent by default, never set from an ACP request. */
   readonly telegramSessionEnabled?: boolean;
+  /** Operator assistant seam (flow 540). Opt-in is `KERYX_ASSISTANT=1`; these are test seams. */
+  readonly assistant?: AcpAssistantOptions;
   readonly input: AsyncIterable<Uint8Array | string>;
   readonly write: (chunk: string) => void;
   readonly logError: (line: string) => void;
@@ -461,6 +464,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const writeMessage = (message: JsonRpcResponseMessage | JsonRpcNotificationMessage): void => {
     options.write(encodeAcpMessage(message));
   };
+
+  // Operator assistant (flow 540): undefined unless this connection opted in, read once here.
+  const assistant = createAssistantSeam(options.assistant);
 
   const telegramQuestions = new Map<string, { sessionId: string; project: () => boolean; revoke: () => void }>();
 
@@ -936,12 +942,26 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (generation !== undefined && turn !== undefined && telegramControlEnabled() && vettedFormatQuestion(request)) return askVettedQuestion(sessionId, request, turn, generation);
     if (generation !== undefined) void telegramBindings.send(sessionId, generation, "Waiting for the Desktop operator to answer a question.").catch(() => false);
     let requestId: string | undefined;
-    const outcome = await clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, askUserParams(sessionId, request), (id) => {
+    const desktopAsk = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, askUserParams(sessionId, request), (id) => {
       requestId = id;
       // Settled by `session/cancel` exactly like a pending permission ask.
       turn?.permissionRequestIds.add(id);
     });
+    // An opted-in session also lets the operator answer through the assistant (flow 540); without it this is the plain await.
+    const assistantAsk = assistant?.askLeg({ sessionId, project: registry.get(sessionId)?.resolvedRoot ?? "", request, stateRef: stateRefOf(sessionId, turn) });
+    const raced = assistantAsk === undefined ? undefined : await raceWithAssistant({
+      desktop: desktopAsk,
+      assistant: assistantAsk,
+      // Like the sibling sites: the Desktop drops its dialog only on the `closed` decision update.
+      cancelDesktop: () => {
+        if (requestId !== undefined && clientRequests.cancel(requestId, "the question was answered through the assistant")) {
+          sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
+        }
+      },
+    });
+    const outcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
     if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
+    if (outcome === undefined) return raced?.from === "assistant" ? raced.answer : ASK_USER_CANCEL;
     if (outcome.kind === "error") {
       options.logError(
         `acp: ${KERYX_ACP_EXTENSION_METHODS.askUser} refused by the client (${outcome.error.code}: ${outcome.error.message}); ` +
@@ -1443,7 +1463,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const generation = ask.telegramPrompt === undefined ? undefined : currentGeneration;
       if (generation === undefined && currentGeneration !== undefined) void telegramBindings.send(sessionId, currentGeneration, "Waiting for the Desktop operator to review a permission request.").catch(() => false);
       const telegramPrompt = generation === undefined ? undefined : ask.telegramPrompt;
-      if (telegramPrompt !== undefined || hub?.answerable === true) {
+      const assistantLeg = assistant === undefined || ask.approval === undefined ? undefined : assistant.approvalLeg({
+        sessionId,
+        project: registry.get(sessionId)?.resolvedRoot ?? "",
+        tool: ask.approval.tool,
+        input: ask.approval.input,
+        ...(ask.approval.meta === undefined ? {} : { meta: ask.approval.meta }),
+        reason: ask.toolCall.title ?? ask.approval.tool,
+        stateRef: stateRefOf(sessionId, turn),
+      });
+      if (telegramPrompt !== undefined || hub?.answerable === true || assistantLeg !== undefined) {
         try {
           return await raceProjectedApproval({
             desktop: async () => {
@@ -1463,10 +1492,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             ...(generation !== undefined && telegramPrompt !== undefined
               ? { project: (signal, claim) => telegramBindings.projectApproval(sessionId, generation, telegramPrompt, 300_000, signal, claim), timeoutMs: 300_000 }
               : {}),
-            // One ask goes to at most one remote surface today: a Telegram prompt exists for the routine root
-            // listing only (`routineRootListing`, agent-io.ts), and the Hub may answer a patch or a shell command
-            // only (`exactSummary`, hub-share.ts). The race itself holds for both at once.
+            // A Telegram prompt exists for the routine root listing only (`routineRootListing`, agent-io.ts), and
+            // the Hub may answer a patch or a shell command only (`exactSummary`, hub-share.ts). The assistant leg
+            // (flow 540) joins every ask of an opted-in session, so one ask can reach the session topic and the
+            // assistant topic at once; the race holds for any mix of legs, and only the first valid claim settles.
             ...(hub?.answerable === true ? { projectHub: hub.project } : {}),
+            ...(assistantLeg === undefined ? {} : { assistant: assistantLeg }),
             current: (source) => !turn.cancelled && activeTurns.get(sessionId) === turn && registry.canPersist(sessionId) &&
               (source !== "telegram" || (generation !== undefined && telegramBindings.isCurrent(sessionId, generation))),
             turnSignal: turn.controller.signal,

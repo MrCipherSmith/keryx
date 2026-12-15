@@ -1,0 +1,1683 @@
+--- .metaproject/flows/540-2026-12-14-operator-assistant/acceptance-criteria.md
+@@ 1,35 @@
++# Acceptance Criteria
++
++Rules:
++
++- Criteria lines use the exact format `- ACn: <criterion>`.
++- Every criterion ends with [verify: exec `<command>`],
++  [verify: invariant `<command>`], [verify: judged] or
++  [verify: none — <reason>].
++- After `flow freeze` this file is checksum-protected: any edit outside
++  `keryx flow ac update` fails every gate and status transition.
++- Completion requires every ACn to be confirmed via
++  `keryx flow ac confirm <id> <ACn>`.
++
++Draft for the operator's review. Not frozen. Scope: phases A0 and A1 of `docs/requirements/keryx-operator-assistant/`.
++
++## Criteria
++
++- AC1: `keryx assistant start` and `stop` run one assistant process per machine with its own data directory, and `keryx assistant status` lists the machine's live sessions with project, session name and pending count. [verify: exec `bun test src/assistant/process.test.ts src/assistant/session-feed.test.ts`]
++- AC2: The assistant resolves its model through the routing tiers and re-reads the routing config without a restart; no model id is stored in its data directory. [verify: exec `bun test src/assistant/model-tier.test.ts`]
++- AC3: A request from an opted-in session is offered to the assistant through one `AnswerProvider` interface before it reaches a human; a session that did not opt in is untouched. [verify: exec `bun test src/assistant/answer-provider.test.ts`]
++- AC4: When the assistant is stopped, unreachable, past its deadline or failing, the request reaches the operator as if the assistant did not exist, with no allow and no deny recorded. [verify: exec `bun test src/assistant/fail-open-to-human.test.ts`]
++- AC5: Every request class in the floor (unbounded agent launch, publish, destructive, escalated by the permission layer, self-request, unknown) is escalated under a rights file that says `answer` for it, and a rights file that sets such a class to `answer` is rejected at load. [verify: invariant `bun test src/assistant/never-auto-floor.test.ts src/assistant/rights-file.test.ts`]
++- AC6: The assistant has no tool that writes the rights file and finds a write bit on it refuses to answer; the default for every class is `suggest-only`; a default or floor class set to `answer` is rejected at load; in this flow `answer` is treated as `suggest-only`; and a model output cannot change the decision (the decide step is code). [verify: exec `bun test src/assistant/rights-file.test.ts src/assistant/rights-policy.test.ts`]
++- AC7: The model receives only kind, tool, arguments, project, session name and stated reason of a request, never the asking agent's reasoning, and request text is wrapped as untrusted data. [verify: exec `bun test src/assistant/input-minimisation.test.ts`]
++- AC8: A suggest-only request posts one Telegram message in the machine's topic containing the request, project and session, the reason for escalation, the suggested answer with its reason, and buttons; no answer reaches the session until a button is pressed. [verify: exec `bun test src/assistant/telegram-escalation.test.ts`]
++- AC9: A duplicate press, a press on an answered request and a press by a user who is not allowed change nothing, and a send failure or timeout records `undelivered` and leaves the request with the operator. [verify: exec `bun test src/assistant/telegram-callbacks.test.ts`]
++- AC10: The topic is verified to exist before each send and its id is read again on every send. [verify: exec `bun test src/assistant/telegram-topic.test.ts`]
++- AC11: A pending request survives a restart of the assistant and is shown again and answerable exactly once. [verify: exec `bun test src/assistant/restart-recovery.test.ts`]
++- AC12: An answer is dropped and the request asked again when the session state changed since the request was raised. [verify: exec `bun test src/assistant/stale-answer.test.ts`]
++- AC13: Every answer is written to the decision journal with request id, session, project, class, matched rule, rights version, model and who decided, and `keryx assistant revoke <id>` marks one answer revoked. [verify: exec `bun test src/assistant/audit-journal.test.ts`]
++- AC14: Keryx Shell shows the pending list through `/assistant` and `keryx assistant pending`, and Keryx Desktop has a read-only panel with the session list and pending requests that matches the Shell for the same state. [verify: exec `bun test src/commands/assistant.test.ts apps/desktop/src/assistant/`]
++- AC15: A live run against a fake Telegram Bot API posts one escalation, handles a duplicate press, and returns the operator's answer to the session. [verify: exec `bun test src/assistant/telegram-live-fake.test.ts`]
++- AC16: `bun run check:static` passes on the branch. [verify: exec `bun run check:static`]
++- AC17: Requirements package version and roadmap row are updated to match what shipped, with phases A2-A4 still marked future. [verify: judged]
++- AC18: The assistant's Telegram connection uses long polling only, honours HTTPS_PROXY and NO_PROXY, trusts extra root certificates from NODE_EXTRA_CA_CERTS or the system store, and reports a blocked or intercepted connection (proxy-blocked, tls-untrusted) distinctly from an invalid token and from a network outage, naming the host; no code path tunnels around or disables the proxy. [verify: exec `bun test src/assistant/telegram-proxy.test.ts`]
+
+--- .metaproject/flows/540-2026-12-14-operator-assistant/context.md
+@@ 1,124 @@
++# Context: flow 540, operator assistant, phases A0-A1 (task T1)
++
++Read-only scan of /home/altsay/keryx-assistant (branch feat/operator-assistant, main at bde606294). Paths are relative to the repo. Nothing exists under src/assistant. Anchors are file:line as read; verify before relying on a number.
++
++## 0. The five findings that change the plan (details in section 10)
++
++1. The assistant is a separate per-machine process, but every interception seam lives inside another process (the `keryx acp` or `keryx shell` of each session, or the `keryx serve` hub). No cross-process request channel exists. A0.2/A1.1 must design one.
++2. Pending request counts per session are not observable from outside any process today.
++3. `src/decisions` has no `decided-by` field, is per repository, and is a randomised-arm study journal. Spec section 6 ("written through src/decisions") does not fit as written.
++4. `src/governance/spend.ts` is a read-only report. There is no cap-check API (A2 only, but R3 wording is wrong).
++5. "Hub sessions" (src/acp/hub-sessions.ts) are Team Hub stored sessions, not live ones. Lint is ESLint, not biome.
++
++## 1. CLI command and Shell slash command wiring
++
++CLI (`keryx <noun> <verb>`):
++- Dispatcher: src/cli.ts:144 `CLI_ROUTES[command]` then `route(args.slice(1))`; unknown subcommand of a known group handled at cli.ts:173-180 using `knownSubcommandsFor`. Help interception at cli.ts:149 calls `printCommandHelp`.
++- Registry: src/cli-registry.ts. `CLI_ROUTES` at :129 (entry `governance: governanceCommand` :204, import :90). Usage text `USAGE_BODY` :273 (governance lines :445-448). Grouped help list :540-569 (line :560 for governance). Rich group help `RICH_GROUP_HELP` :696 (governance :705). Known subcommands: `GROUP_SUBCOMMANDS` in src/lib/group-subcommands.ts (decisions row :278, governance :276).
++- Smallest model to copy: src/commands/governance.ts (128 lines): `export async function governanceCommand(args)`, subcommand switch :66-83, `rejectUnknownFlags(args, FLAGS, "name", {valueFlags})` from src/lib/args.ts, `printHelp()` exported for the registry. Test: src/commands/governance.test.ts (swap `console.log`, `process.chdir`, temp dir, reset `process.exitCode`, `bun:test`).
++- Also required by guard tests when a new top-level verb is added: docs/docs/cli-reference.md section (src/cli-reference-coverage.test.ts:50 "every top-level CLI verb has a section", :73 usage banner names each verb, :133 every routed subcommand named); docs/docs/commands-by-task.md (generated: scripts/generate-commands-by-task.ts); src/cli-docs-structure.test.ts; scripts/check-retired-cli-spellings.ts; src/cli.test.ts coverage over `groupsWithKnownSubcommands()`.
++- Zone table: src/lib/import-zones.ts:78 `ZONE_TABLE` lists each src/ segment (remote :289 client, decisions :155 core, governance :189 core, bus :117 client, harness :98 client, commands adapter :80). `src/assistant` needs a row (checked in src/lib/import-policy.test.ts). zoneOf at :333 returns undefined for an unlisted segment. Zone rule: core never imports client/adapter; a process module using remote/ + harness/ is `client`, `src/commands/assistant.ts` is `adapter`.
++- `keryx serve` is the closest precedent for a long-running machine process: src/commands/serve.ts, single-instance lock src/remote/poll-lock.ts (`acquirePollLock`, pid file via link(), stale takeover :9-30), endpoint file src/remote/endpoint.ts, desktop-control subcommand `keryx serve desktop-channel` (JSON on stdin, JSON on stdout), tests serve.process.test.ts.
++
++Shell slash command (`/name`), for a plain-text command like `/notes` (copy this):
++1. Registry entry: src/commands/agent-commands.ts:63 `AGENT_SLASH_COMMANDS` (entry `/notes` :226-230 `{name, description, modes: AGENT_ONLY}`; TUI-only ones carry a comment like /governance :244-250). `/sessions` :125, `/status` :127.
++2. Readline list: src/commands/shell.ts:326 `READLINE_AGENT_COMMANDS` (`/notes` :354); dispatch branch shell.ts:3160-3165 (`isNotesCommand(command)` then `agentIo.onSystem?.(await run...(rest, ...))`).
++3. Full-screen TUI dispatch: src/tui/tui-shell.ts:10742 (`isTrailCommand || isNotesCommand` branch; async work wrapped in `trackCommandWork`, output via `io.onSystem`). A modal command adds a `case` near tui-shell.ts:10041-10069 and a sidebar id near :5591.
++4. Help group row: src/standard/help-groups.ts:260-265 (`kind: "slash", name, group: "Working in keryx shell", summary`).
++5. ACP (Desktop) side: src/acp/shell-command-runners.ts (e.g. `runDiagCommand` import :31); TUI-only commands are listed in src/acp/commands.ts:14 comment. A Desktop-visible `/assistant` needs a runner here.
++6. Implementation module pattern: src/tui/working-memory-command.ts (`isXCommand(line)`, `runXCommand(argText, ...)` returns text, never throws). Test: src/tui/working-memory-command.test.ts; registry tests src/commands/agent-commands.test.ts, src/commands/shell-slash-registry.test.ts (stub ProviderPort, `runShell`, `READLINE`), src/session/commands/coverage.ts classifies command intents (scope-boundary/standing sets :55-85).
++
++## 2. Session sources
++
++- Remote registry: src/remote/registry.ts. `RemoteSessionRecord` :23 `{owner?, name, sessionId, project, chatId, threadId, registeredAt, lastHeartbeat, status: "live"|"unavailable", unavailableSince?, closing?, hubLink?}`. `class SessionRegistry({dir?, now})` :83: `load()` :100, `records()` :137, `bySession` :145, `byNameKey`, `byThread`. Predicates `isFresh` :74, `isLive(record, now)` :79. File: `<keryx config dir>/remote/sessions.json` (REGISTRY_FILE, src/remote/paths.ts:18).
++  - Trap: `load()` :122-124 resets `lastHeartbeat = now` for every `live` record (grace after serve restart). A reader process cannot judge freshness from the file; only the serve hub owns real heartbeats. Only sessions with Telegram remote control on are in it.
++- Hub sessions: src/acp/hub-sessions.ts is `_keryx/hub_sessions` / `hub_session_pull`: sessions stored on the Team Hub (`AcpHubSession` :80, `machineLabel`, `projectPath`, `syncedAt`). Not live sessions. Do not use for R4 (spec section 7 line is misleading).
++- Bus presence: src/bus/presence.ts. `listPresence(root): Promise<PresenceRecord[]>` :110 (sorted by name), `classifyPresence(record, {now, isAlive?, host?, staleMs?})` :64 returns `"live"|"stale"|"gone"` (15 s, BUS_PRESENCE_STALE_MS :20). Root is per project: `resolveBusRoot(cwd)` src/bus/paths.ts:72, `busRootFor` :57 (`<git common dir>/keryx/bus/<projectKey>` or `<data dir>/bus/<key>`). To list across projects the feed must iterate the user-global project registry (`projects.json`, `keryx projects`; src/lib/config-dir.ts readers, apps use src-tauri projects.rs) and call `resolveBusRoot` per project.
++- Session leases (live local sessions, per project data dir): src/session/lease.ts (`SessionLeaseOwner` :46, `SESSION_LEASE_STALE_MS`); used by registry `isFresh`.
++- Pending request count per session: no cross-process source.
++  - In serve: src/remote/http-surface.ts `PendingApproval` :263 `{sessionId, expiresAt, ...}` held in `this.approvals` (set :817, scan :805) and `PendingChoice` :299; limit 429 "too-many-prompts" :956. In-memory, per serve process.
++  - In a shell: `ShellBridge.openPrompts` src/remote/shell-bridge.ts:361/1012; ACP: `turn.permissionRequestIds` (src/acp/server.ts:1450).
++  - Durable one: src/lib/serve-approvals-store.ts (`createApproval` :173, `readApproval` :286, `resolveApproval` :307; O_EXCL resolution file; no list function exported). Only `keryx serve` HTTP approvals use it.
++  - Option for R4: assistant owns the durable row set (it counts its own pending rows per sessionId), plus serve exposing `approvals`/`choices` by session.
++
++## 3. Interception seam
++
++Key fact: `RemoteClient.askApproval` is a transport, not the origin of a request.
++- src/remote/client.ts:462 `askApproval(prompt: string, timeoutMs: number, options?: {remember?, signal?, claim?}): Promise<ApprovalAnswer>`. `ApprovalAnswer` :144 `{decision: ApprovalDecision ("allow"|"always"|"deny"), approvalId?, fromId?, undelivered?: true}`. Fail closed: not connected or any error is `{decision:"deny", undelivered:true}` :464. `askChoice(text, rows: string[][], timeoutMs, {forUserId?, own?, signal?, claim?}): Promise<ChoiceAnswer>` :562, `ChoiceAnswer` :69 `{kind:"index", index} | {kind:"own", text} | {kind:"none", refusal?}`.
++- Wrapped by `ShellBridge.askApproval(prompt, {remember?, signal?, timeoutMs?}): Promise<RemoteApprovalAnswer>` src/remote/shell-bridge.ts:1001 and `askUser(req, signal)` :1061.
++- Shell origin (the real seam for `keryx shell`): src/tui/tui-shell.ts:7170 `mirrorApprovalToTopic(inner)` wraps the dock approval; it races dock vs Telegram via `raceMirroredCard` (src/tui/operator-confirmations.ts:189) and returns `true | false | {approved, fingerprint}` (`remoteApproval(fingerprint, fromId)` :7205). Telegram-turn path :7142. ask_user race: `raceAskUser` src/tui/ask-user-race.ts:13 (`{dock, topic?, turnSignal}`), used tui-shell.ts:7225.
++- ACP origin (Desktop and `keryx acp`): src/acp/server.ts:1412 `askPermissionFor(sessionId, turn)`, inner `askClient` :1413; sends `session/request_permission` at :1450 inside `raceProjectedApproval` (src/acp/telegram-approval.ts:12; `ProjectedDecision`, `DecisionSource = "desktop"|"telegram"|"hub"` src/acp/telegram-decision.ts:2). Remote answers may claim only `allow_once` or `reject_once` (telegram-approval.ts:53-57). `_keryx/ask_user`: server.ts:932 `askClientFor`, params built by `askUserParams` src/acp/ask-user.ts:43, result `KeryxAskUserResult` :32, `askUserAnswerFromResult` :66; non-answers are `ASK_USER_CANCEL`.
++- Request data available at the ACP seam: `AcpPermissionRequest` (src/acp/agent-io.ts:~20-33: `toolCall {toolCallId,title,name,kind,rawInput,locations,_meta.keryx.reasons}`, `options`, `telegramPrompt?`, `approval?: {tool, input, meta?: ApprovalMeta}`). Escalation: `permissionIsEscalated(meta)` src/acp/permission.ts:105 (destructive, credentials, publishLease, untrustedOrigin, hookAsk, foreignRoot, hcLaunch, alwaysAsk) and `acpPermissionReasons(meta)` :142 gives the reason flags: this is the A1.2 classifier input and the `escalated-by-permission-layer` class. Option ids `ACP_PERMISSION_OPTION_IDS` :49.
++- Child path: src/acp/child-channel-gate.ts `classifyChildRequest(request, worktree)` :359 (`ChildRequestClassification` :346 `{floor?, risk, destructive, credentials, sacReviewConfirmation, hcAgentLaunch, reasons}`), `decideChildRequest(classification, mode): ApprovalGateDecision` :399, gate `createChildPermissionGate(client).decide` :439, human leg `askHuman` :457 (timeout/withdraw/unanswerable verdicts :501-507). Hook point for A2.3, not A1.
++- Minimal-change insertion for an `AnswerProvider`:
++  - ACP: add `"assistant"` to `DecisionSource` and an optional `projectAssistant?: (signal, claim) => void` leg in `raceProjectedApproval` (telegram-approval.ts:25-35), mirroring `projectHub`; call site server.ts:1446-1474 (note the gate `telegramPrompt !== undefined || hub?.answerable`, a new leg must be added to that condition). For suggest-only the provider never claims; it only posts the suggestion.
++  - Shell: a third leg in `raceMirroredCard` (tui-shell.ts:7189) or a pre-step in `mirrorApprovalToTopic`.
++  - ask_user: `askClientFor` server.ts:932 (before :939) and `raceAskUser` topic leg.
++  - Interface to add: `AnswerProvider.consider(request): Promise<{kind:"answer", ...} | {kind:"escalate", suggestion?}>`; timeout/exception means `escalate`; the human legs stay untouched (fail-open satisfied structurally, R6).
++- Opt-in per session: no existing field. Precedents: `initialize.clientCapabilities._meta.keryx.askUser` (ask-user.ts:37), session settings via ACP `_keryx/*` extension methods (src/acp/profile.ts `KERYX_ACP_EXTENSION_METHODS`), shell config src/lib/shell-config.ts (`loadShellConfig`), per-session `configVersion` in src/session/native-runtime.ts:287-407. Smallest option: a session-level flag `assistant: boolean` persisted next to remote settings (`/remote-policy`, src/commands/remote-policy-command.ts) and exposed to the ACP session via `_meta.keryx`.
++
++## 4. Telegram
++
++- Bot API port: src/remote/types.ts:139 `interface BotApi` (getUpdates, sendMessage({chatId,text,messageThreadId?,inlineKeyboard?}) :97, editMessageText, editMessageReplyMarkup, createForumTopic :168, closeForumTopic, deleteForumTopic, answerCallbackQuery :173, sendChatAction, getMe, getChat, getChatMember). `InlineButton {text, callback_data}` :80, `InlineKeyboard = InlineButton[][]`. No probe method exists: topic verification (R13, AC10) must be built, candidate probe is `sendChatAction({messageThreadId})` (fake models "message into missing topic is a 400").
++- Real implementation: `createHttpBotApi({token, ...})` src/remote/bot-api-http.ts:65 (base `DEFAULT_BOT_API_BASE_URL`). Open helper: src/remote/bootstrap.ts:47 `openBotApi`, :65 `openRemoteHub`.
++- Hub sending: src/remote/hub.ts:826 `sendToServiceTopic(name, text, {keyboard?, onSent?})` creates the topic on first use via `createForumTopic` :841 and caches the id in `ServiceTopics` (:836); a send that fails with "thread not found" forgets it :896 (id is re-read each send via `serviceTopics.get`, but not probed). `sendTracked` :872 uses the durable `outbound` queue (src/remote/outbound-queue.ts, outbound.jsonl). `settleMessage` :912 edits a message to its final state without buttons.
++- Callbacks: hub.ts:1341 `route(update)`: sender allowlist `config.allowedUserIds` :1349 and chat id check :1356 (the "single allow-check"), then registry lookup; a press in a service topic reaches only the Intake handler :1363 `routeIntakePress` :1416 (data checked by `isIntakeCallbackData` in src/remote/protocol.ts). Callback data in session topics is queued to inbound as `kind:"callback"`. Assistant must not depend on this: spec wants its own bot.
++- Service topics: src/remote/service-topics.ts `class ServiceTopics({dir?})` (get/put/remove/byThread/owns/records, file `<dir>/remote/service-topics.json`, atomic owner-only write). It takes `dir`, so a second instance under `<assistant dir>` is possible without touching the hub's file. A0.1 answer (preliminary): yes for storage; no for sending/polling because `RemoteHub` is bound to one bot token, one config (`CONFIG_KEYS` strict set, src/remote/config.ts:68) and one poller lock (`poller.lock`, poll-lock.ts; Telegram allows one getUpdates consumer per token, 409 otherwise). A second bot needs its own token file, its own getUpdates loop (src/remote/poller.ts) and lock.
++- Config files: src/remote/config.ts `RemoteConfig` :37 `{chatId, allowedUserIds, orphanMs, runTimeoutMs, permissionMode, approvalTimeoutMs, rendering?}`, `loadRemoteConfig(dir?)` :172, `saveRemoteConfig` :194, `loadBotToken(dir?)` :280, `saveBotToken` :323. Paths src/remote/paths.ts: `<config dir>/remote/{bot-token,config.json,sessions.json,service-topics.json,poller-state.json,outbound.jsonl,rejected.jsonl,inbound/}`. Pairing flow: src/remote/pairing.ts.
++- Fake Bot API (reuse as is): src/remote/fake-bot-api.ts `class FakeBotApi implements BotApi` :147 (production tree on purpose, header :1-26: getUpdates offset semantics, one poller per token, forum topics, 400 into a missing topic, 429/5xx/outage injection, HTML validation). Test-side controls: `pushMessage({fromId,text,threadId?,chatId?,replyToMessageId?})` :311, `pushCallback({fromId,data,threadId?,chatId?,messageId?})` :327, `topics()` :369, `topic(id)`, `sentTo(threadId)` :378, `sent`, `edits`, `answeredCallbacks`, `failNext(method, BotApiError)` :351, `rateLimitNext` :358, `setDown`, `connect(label)` :201 (second client over the same state), `deletedTopics`. Constants `OWNER_ID=4242`, `STRANGER_ID`, `FAKE_CHAT_ID` and `ManualClock`, `settle`, `until`, `makeRemoteDir`, `testConfig`, `makeHarness` in src/remote/remote.test-helpers.ts. Example tests: src/remote/approval.test.ts, picker-callbacks.test.ts, intake-callback-route.test.ts, own-answer.test.ts.
++
++## 5. Model tiers
++
++- Two vocabularies. `ModelClass = "light"|"standard"|"expert"|"frontier"` (src/lib/model-class.ts:1, re-exported by src/harness/routing/model-class.ts). Categories map to a different `RoutingTier` (`strong|middle|light`), `ROUTING_CATEGORY_TIERS` src/harness/routing/table.ts:35; `ROUTING_CATEGORIES` :19 (default, review, subagents, quick, coding, planning, docs, unattended). No `assistant` category; adding one touches table, CLI, TUI.
++- `resolveRoutingDecision(request: RoutingRequest, snapshot: RoutingSnapshot, config: NormalizedRoutingConfig): RoutingDecision` src/harness/routing/resolver.ts:277; it blocks with `config-invalid` unless `routingDigest(configBody) === config.configDigest` and the snapshot matches (:285-290). `routingDigest(value)` src/harness/routing/config.ts:323. `RoutingRequest` src/harness/routing/routing-request.ts:30 `{requestId, category, origin ("operator"|"review"|"subagent"|"unattended"|"native-session"), baseline: ModelRef, requirements: {capabilities, inputTokensRequired, outputTokensReserved, minimumClass?, maxEstimatedCostUsd?}, userOverride?, recommendation?: {modelClass, source: "task-signals"|"agent"|"classifier"}}`. Wrapper with journal: `resolveRoutingForRuntime({request, snapshot, config, journal?})` src/harness/routing/routing-runtime.ts:26 returns `{receiptId, decision}`; `decision.status === "selected"` gives `decision.selection: ModelRef {providerId, modelId}`.
++- Config load (re-read each call gives "no restart", R2): `loadRouting(cwd, configDir?): NormalizedRoutingConfig` src/harness/routing/settings.ts:156, `readRoutingSettings` :117 (layers user + project). The assistant has no project cwd: pass a stable one (home or its data dir) and the user layer applies; project routing.config.json needs trust (`routing/trust.ts`).
++- Out-of-session precedent to copy: src/harness/routing/unattended-adapter.ts:151 `resolveUnattendedRouting(projectRoot, dispatch, requestId, providerFor, prompt, toolDefs, maxCost, runtime, deps)`: builds the snapshot via `buildCatalogRoutingSnapshot` (snapshot-adapter.ts) from `loadOrRefreshProviderCatalog` + `loadModelProfiles`, but it pins an explicit baseline (`userOverride: {mode:"model"}`, :177) and throws if routing changes the pin (:198). For a tier request use `origin:"unattended"`, `category:"quick"` (light tier) or `"default"`, no userOverride, `recommendation:{modelClass:"light"|"standard", source:"agent"}`, baseline = the user's session default (`loadShellConfig()` provider/model). Test seams: `UnattendedRoutingDeps.loadRouting`, `routingSnapshot`, `routingConfigDir`. Resolver tests with helper builders: src/harness/routing/resolver.test.ts:59-117.
++- One-shot completion: `runModelTurn({provider?, model?, system, user, maxOutputTokens?, temperature?, requestId?, env?, fetch?, providerFactory?, signal?, preferSavedShell?}): Promise<ModelTurnResult {provider, model, credentialAvailable, text, error?, usage?, latencyMs?}>` src/harness/provider/single-turn.ts:200. Returns `credentialAvailable:false` with empty text when no key (treat as escalate). User text is sent with provenance "project"; wrap request text as untrusted data in `user` (R9). Keys merged from auth.json via `envWithSavedApiKeys`. Test seam `providerFactory` with `src/harness/provider/fake-provider.ts`.
++
++## 6. Decision journal
++
++- API door: src/decisions/service.ts (exports `openDecision`, `answerDecision`, `recordReason`, `journalFile`, `resolveJournalFile`, `loadReport`). Types src/decisions/types.ts: `OpenRecord` :22 (`kind:"open", id, at, flow, stage, question, options, recommendation, mode, arm, channel?, source?, session?, hostQuestion?`), `AnswerRecord` :128 (`kind:"answer", id, at, seq, choice, timeToAnswerMs, changed, other?, text?`), `ReasonRecord` :147. `OpenInput` :157 takes `cwd, question, options, recommendation?, stage?, flow?, channel?, source?, session?, hostQuestion?`.
++- Storage: `<main checkout>/.metaproject/data/decisions/journal.jsonl`, append-only, mode 0600 (src/decisions/store.ts:26-60, `appendRecord` :56). Per repository, resolved from a `cwd` through the git common dir.
++- There is NO `decided-by` / `decidedBy` field. `DECISION_SOURCES` in src/decisions/sources.ts is a closed list of asking surfaces. `hostQuestion` (types.ts:111, flow 467) records a question answered via a host tool and is kept out of every arm and match number; it is the nearest existing home for an assistant-made record, but it has no revoke state. Operator-vs-assistant, rights version, matched rule, model and revoke (R16) need new record kinds or fields (extending `DecisionRecord` union), plus handling in report/export/import readers (`readJournal` drops unknown shapes and counts them as skipped).
++- Cross-project: assistant spans projects; the decision must be written under the repo of the session's project (`journalRoot(session.project)`), with the assistant's own copy under `<keryx-global-dir>/assistant/journal/` as spec section 2 already says.
++
++## 7. Spend cap
++
++- src/governance/spend.ts is read-only: `readFlowReviewManifests` :20, `summarizeReviewSpend` :47, `readProjectTriggerSpend(cwd)` :98, `summarizeProjectTriggerSpend` :121. No cap check, no enforcement.
++- Real enforcement lives elsewhere: `reserveTriggerSpend` src/trigger/run.ts:306 (project-level, reservations in the trigger ledger `.metaproject/data/trigger/runs.jsonl`, lock :289, returns `{reserved:true, usd} | {reserved:false, reason}`), `RoutingBudgetLedger` src/harness/routing/routing-budget.ts (per-run), `spendFromTokens` src/review/caps.ts. For A2.2 a small assistant-owned ledger (global dir) is the likely design; out of scope for A0-A1 except that `ModelTurnResult.usage` is what feeds it.
++
++## 8. Desktop
++
++- Stack: apps/desktop is its own package (React 18, vite, Tauri 2, happy-dom); `apps/desktop/package.json` scripts `test: bun test src`, `build: tsc --noEmit && vite build`. Root `bun test` ignores it (bunfig.toml `pathIgnorePatterns`), and root ESLint ignores `apps/desktop/**`.
++- Where a "global" view goes: side-panel slots (src/panels/sideSlots.ts `SideSlot` union :5; groups Session/Code/GitHub in src/panels/sideGroups.ts, prefs in src/lib/prefs) are per session and project, so they do not fit R17 "outside any project window". The global precedent is a top-level `View` in src/shell/AppShell.tsx:20 (`"session"|"flows"|"reviews"|"metaproject"|"settings"`, rail :150-169), plus SettingsView tabs (src/shell/SettingsView.tsx:102, `telegramIntegration` slot :431, RoutingSettings.tsx, ProjectsSettings.tsx) and CommandPalette (src/shell/CommandPalette.tsx).
++- Talking to the machine: `invoke`/`listen` in src/platform/backend.ts:56 (Tauri core in the app, `dev/bridge.ts` WebSocket server in `bun run dev:browser`; both must implement each command). Typed wrappers per feature in src/platform/*.ts (telegramChannel.ts:35-36 is the smallest). The Rust core runs the bundled keryx as a child: src-tauri/src/telegram_channel.rs (spawn `keryx serve desktop-channel`, JSON on stdin, bounded output 64 KB, 20 s timeout, `#[tauri::command]`, registered in src-tauri/src/lib.rs:147). Best fit for the read-only panel: a Tauri command running `keryx assistant status --json` / `pending --json`, with the same Rust bridge shape. `AcpClient` (src/acp/client.ts: `Transport`, `RpcError`, notifications) is per session and does not serve a machine-level feed.
++- Panel test conventions: `*.dom.test.tsx` next to the component (src/panels/ConsentDialog.dom.test.tsx): `registerDom()` in `beforeAll`, dynamic `import("react")`, `react-dom/client` `createRoot`, `React.act`, import the component after registering, a hand-written `fakeHost` passed as prop (no real backend), `unregisterDom()` in `afterAll`; helpers src/test/dom.ts. Larger scenarios use `src/test/*.fixture.tsx` (e.g. telegram-serve-settings.fixture.tsx, settings-view.fixture.tsx). Run: `cd apps/desktop && bun test src` (CI workflow desktop-check); typecheck `bun run build`. The PRD paths `apps/desktop/src/assistant/` are consistent with this layout.
++- Note: desktop and Shell parity (R18, AC14) is cheapest if both render the same JSON from `keryx assistant pending --json`.
++
++## 9. Conventions
++
++- Tests: `bun test <path>`; colocated `name.test.ts`; root `bunfig.toml` preloads src/lib/test-preload.ts (redirects the user-global config dir to a per-run temp dir) and src/lib/test-preload-hooks.ts. Always pass `dir`/`configDir` seams (`keryxConfigDir(dir)`) so tests never touch `~/.local/share/keryx`. `process.exitCode` must be reset in `afterEach`. Spec test names `src/assistant/*.test.ts` fit.
++- Per-user global dir: `keryxConfigDir(dir?)` src/lib/config-dir.ts:67 (Linux `$XDG_DATA_HOME/keryx` or `~/.local/share/keryx`; Windows `%APPDATA%\keryx`); `ensureKeryxSubdir(segments, dir?)` :311 creates owner-only dirs (use for `assistant/`, like `ensureRemoteDir` in src/remote/paths.ts:31). `keryxDataDir` :83 is for sessions/review (env `KERYX_DATA_DIR`), not credentials.
++- File IO guards (enforced by tests src/lib/config-dir.readers.test.ts, .writers.test.ts, .ast.test.ts): files under the global dir must be read with `readConfigFile` (bounded to 1 MB, never throws, :270) or `readTurnFile`/`readTranscriptFile`, and written with `writeOwnerOnlyFileAtomic` :461, `writeOwnerOnlyFile` :399, `appendOwnerOnlyLine` :356, `appendPrivateRecord` :370, `createOwnerOnlyFileExclusive` :420 (O_EXCL; use for once-only resolution rows). Raw `readFileSync`/`writeFileSync` in a new module will fail those guards. rights.json read-only mode 0444 conflicts with these writers: operator-side writer needs care; the assistant side reads via `readConfigFile` and must additionally `statSync` the mode.
++- Lint is ESLint, not biome: eslint.config.mjs (js recommended + typescript-eslint recommended; `@typescript-eslint/no-unused-vars` error with `^_` ignore; `no-explicit-any` off only in tests; ignores apps/desktop, .metaproject, fixtures, vscode-extension). TypeScript is strict with `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes` (tsconfig.json): spread optional props conditionally `...(x === undefined ? {} : { x })` as everywhere in this codebase; indexed reads need `!` or a check.
++- `bun run check:static` = `bun run lint && bun run typecheck && bun run typecheck:scripts` (package.json:55; lint `eslint .` :64; typecheck `tsc --noEmit` :46). `bun run check` adds `bun test`. Desktop is checked separately.
++- Style cues: header comment explaining intent and limits, no emojis, English, `type`-only imports, explicit result unions instead of throwing, "fail closed" wording, redaction via `redactSensitiveText` (src/security/service) before anything is stored or sent, never log a token (use `BotApiError` messages, already redacted).
++- Repo rules that apply to the implementer: no commit/push without an explicit ask, no AI attribution, no `git stash`, `keryx ctx rg` for code search, docs and README updated with code (AC17), new CLI verbs need the doc and registry rows from section 1.
++
++## 10. Risks and surprises that change implementation-plan.md
++
++1. No transport between the assistant process and the session processes (finding 1). Candidate designs for A0.2/A1.1, to decide before coding: (a) assistant is a request broker over a durable directory, like src/lib/serve-approvals-store.ts (session writes `<id>.json` request, assistant writes `<id>.resolution.json` with O_EXCL; session waits with a deadline and falls back to the human legs); (b) a local HTTP endpoint modelled on src/remote/endpoint.ts and shell token proof (src/remote/shell-token.ts); (c) the assistant runs inside `keryx serve`. (a) gives R6/R15 almost for free but needs polling or fs watch. The plan's A0.2 ("store format") should become "store plus request channel".
++2. Pending counts (R4) are not readable cross-process (section 2). Either the assistant counts its own rows (only opted-in sessions) or serve exposes counts. "Pending request count per session" for non-opted-in sessions needs a new serve endpoint; consider scoping R4/AC1 to opted-in sessions or adding the endpoint to A0.5.
++3. R4 sources: "Hub sessions" are not live (section 2). Live sources are the remote registry (Telegram-enabled sessions only, unreliable heartbeat on load) and bus presence (per project, needs the project registry). Desktop/ACP sessions that have neither remote control nor the bus are invisible; session leases (src/session/lease.ts) are the broadest live signal. A0.5 should list which of the three it covers and say so in `status`.
++4. Seam placement: `RemoteClient.askApproval/askChoice` are transports (they only post to Telegram), and answering there would bypass the Desktop and dock legs. The right insertion is the race legs (section 3). Many calls are never mirrored at all: auto-approved shell commands (saved rules) never reach the seam, and ACP only projects ask legs when `telegramPrompt` or `hub.answerable` (server.ts:1446), so the assistant leg needs its own condition. ACP remote answers can only pick `allow_once`/`reject_once`, which matches the "no always" intent.
++5. Classifier (A1.2): the existing reason codes are booleans on `ApprovalMeta`/`AcpPermissionReasons`, not the PRD's class names. `read-only-tool` vs `project-write` vs `project-shell` must come from `toolCall.kind` (`TOOL_KIND_BY_NAME` src/acp/agent-io.ts:60) and `ApprovalMeta`. `publish` has `isPublishCommand` and `agent-launch-unbounded` has `hcLaunch`, both in src/lib/command-risk.ts. Anything else is `unknown` (floor), which is the safe default.
++6. Decision journal mismatch (section 6): `decidedBy`, revoke, rights version and per-machine scope need a new record shape; plan task A1.6 should name the extension of `DecisionRecord` and the reader/report impact, or use a separate assistant journal and only mirror to `hostQuestion`.
++7. Model tier mismatch (section 5): PRD says tiers `light` and `standard`; routing has ModelClass with four classes and categories with a three-value tier. No category for the assistant. A0.4 must pick between a new category (touches table.ts, CLI, TUI, tests) and a recommendation-based request under `origin:"unattended"`. Decide first.
++8. Telegram (A0.1): a second bot cannot reuse `RemoteHub` (one token, one config, strict `CONFIG_KEYS`, one poller lock). Reusable: `BotApi`, `createHttpBotApi`, `FakeBotApi` (incl. `connect(label)` for two clients), `ServiceTopics({dir})`, `OutboundQueue`, the allow-check logic. Callback data `ast:<verb>:<requestId>` is not recognised by `route()` in the hub, so no collision as long as the assistant has its own bot. No probe exists in `BotApi` (AC10 needs one; `sendChatAction` is a candidate). Telegram quirk "deleted topic still accepts messages" cannot be reproduced by `FakeBotApi` (it returns 400); a fake extension may be needed for the probe test.
++9. rights.json mode 0444 vs the config-dir writers guard (section 9): the operator-side writer (A3.2) and test fixtures that create the file need a path that is allowed by `config-dir.writers.test.ts`; plan for it in A1.3. Reading must stat the mode itself.
++10. Surface cost is high for each new verb: registry, USAGE_BODY, group help, GROUP_SUBCOMMANDS, cli-reference.md, commands-by-task.md, import-zones, help-groups.ts, READLINE list, tui-shell dispatch, ACP runner, plus Desktop Rust command, dev/bridge.ts mirror and a View in AppShell. Budget A1.8 accordingly; the Desktop read-only panel is the largest piece and needs a Rust change (not covered by `bun run check:static`).
++11. Memory/process notes from the user's index that apply: keryx is installed globally from npm only; do not run `keryx init`; run documentation updates with the code; do not write `decided-by` on the operator's behalf in flow evidence.
++
++## Routing audit
++
++graph_used: no (not-relevant: targeted reads of known paths); wiki_used: no (not-relevant: facts needed at code level); ctx_used: yes (`keryx ctx rg`, `keryx ctx read`); raw_rg_used: no. Hook blocked raw cat/sed/grep; a few `grep -E` pipes were applied after `keryx ctx rg` output only.
+
+--- .metaproject/flows/540-2026-12-14-operator-assistant/description.md
+@@ 1,31 @@
++# Operator assistant: persistent per-machine agent that answers or escalates session requests
++
++Status: draft
++Source: user description (helyx-channel msg 317570, 2026-12-14)
++
++Requirements package: `docs/requirements/keryx-operator-assistant/` (README, PRD, specification, implementation plan).
++
++## Origin
++
++- Запрос (дословно): «Я бы хотел в Keryx Desktop и, возможно, в Keryx Shell внедрить постоянного агента, помощника. ... если какая-то сессия, какой-то агент при выполнении задачи просит какой-то апрув, и я дал этому помощнику достаточные права, он бы мог делать это за меня ... у него был бы свой отдельный интерфейс в виде чата плюс каких-то настроек и он бы имел доступ ко всем сессиям Keryx».
++- Эффект (формализация агента): запросы сессий (подтверждения, вопросы) сначала попадают к помощнику; он отвечает на разрешённые классы, остальное отправляет оператору в Telegram с пояснением и предложенным ответом; каждое решение в журнале.
++- Как наблюдать (предложение агента): журнал решений за неделю в режиме suggest-only (доля принятых предложений без правки) и число подтверждений, дошедших до оператора за час работы сессий.
++
++## Problem
++
++Several sessions in several projects wait for the operator at once for routine approvals and clarifications. Only a client attached to the exact session can answer. The permission modes are per session and all-or-nothing, and the Telegram path delivers questions but has no one in front of it who can answer the routine ones.
++
++## Expected Outcome
++
++This flow delivers phases A0 and A1 of the package, including task A1.8 (the read-only slice of A3): a per-machine assistant process that intercepts requests of opted-in sessions, proposes an answer, and escalates every request to the operator in a Telegram topic with a suggested answer (suggest-only), with a rights file whose floor classes can never be set to automatic answering, a decision journal and revoke, and a read-only Desktop and Shell view of sessions and pending requests. Automatic answers (A2), the chat and settings panel (A3) and several machines (A4) follow in later flows.
++
++## Outcome criteria
++
++- After one week in suggest-only mode, the decision journal shows how many suggestions the operator accepted unchanged. Looked at in `src/decisions` records, once, a week after release.
++- Approval prompts reaching the operator per session-hour. not measured — no baseline exists from before the assistant; the first suggest-only week becomes the baseline for the flow that opens automatic answers.
++
++## Out of Scope
++
++- Automatic answering (phase A2), the chat and settings panel (A3), several machines (A4).
++- Any change to the permission modes of a session.
++- Voice replies in the assistant topic.
+
+--- .metaproject/flows/540-2026-12-14-operator-assistant/journal.md
+@@ 1,56 @@
++# Flow Journal
++
++- 2026-12-14T21:14:58.200Z - flow created
++- 2026-12-14T21:15:02.264Z - origin-set: unknown -> human-request; quote: "Я бы хотел в Keryx Desktop и, возможно, в Keryx Shell внедрить постоянного агента, помощника. ... Допустим, если какая-то сессия, какой-то агент при выполнении задачи просит какой-то апрув, и я дал этому помощнику достаточные права, он бы мог делать это за меня ... у него был бы свой отдельный интерфейс в виде чата плюс каких-то настроек и он бы имел доступ ко всем сессиям Keryx"; source: helyx-channel msg 317570, 2026-12-14T20:44:22Z (voice, transcribed) (Operator asked for a persistent assistant agent in Desktop and Shell)
++- 2026-12-14T21:21:49.405Z - frozen: 17 criteria; checksum recorded
++- 2026-12-14T21:21:49.809Z - started
++- 2026-12-14T21:22:08.110Z - task-done: T2: Implement per plan
++- 2026-12-14T21:22:08.508Z - task-done: T3: Add/adjust tests and make them pass
++- 2026-12-14T21:22:08.896Z - task-added: T5: A0: assistant process, store, session feed, model tier (AC1, AC2, AC11)
++- 2026-12-14T21:22:09.288Z - task-added: T6: A1.1-A1.4,A1.7: AnswerProvider seam, classifier, rights file and floor, minimised model input, stale check (AC3-AC7, AC12)
++- 2026-12-14T21:22:09.683Z - task-added: T7: A1.5-A1.6: Telegram escalation, callbacks, topic check, journal and revoke (AC8-AC10, AC13, AC15)
++- 2026-12-14T21:22:10.098Z - task-added: T8: A1.8: keryx assistant CLI, Shell /assistant view, read-only Desktop panel (AC14)
++- 2026-12-14T21:22:10.492Z - task-added: T9: Verify: focused tests, check:static, AC-to-test table, package and roadmap status (AC16, AC17)
++- 2026-12-14T21:30:45.242Z - task-done: T1: Collect remaining context
++- 2026-12-14T21:31:52.572Z - task-attempt: T5: started (attempt 1) — 540-T5 dispatched to a sonnet worker (general-purpose with brief)
++
++## T5 accepted (DONE_WITH_CONCERNS)
++- Verified independently: `bun test src/assistant/` 48 pass, 0 fail.
++- Concern: the `quick` and `default` routing categories default to mode `baseline`, so with no operator config `resolveAssistantModel` returns the saved session model; tier pools apply once the operator sets those categories to `auto`. Pinned by a test.
++- Concern: `unattended-adapter.ts` does not export its snapshot builder, so `model-tier.ts` carries an unpinned copy; the live catalogue path is covered only through the test seam.
++- For T8: the `run` verb must abort on SIGTERM (stopAssistant never sends SIGKILL); a hidden `--dir <dir>` flag is needed because spawn passes it for a dir override.
++- Gap: pending rows past their deadline are not expired in T5; expiry comes with A1.
++- Choices by the worker: a request whose args hold a credential-shaped string is refused (`secret-in-request`); an unreadable resolution file closes the row as `dropped`; `partial` feed sources count as covered; an absent remote registry file is `unavailable`.
++- Dispatch deviation: the brief was a prompt, not a validated subagent-dispatch JSON.
++- 2026-12-14T21:44:04.523Z - task-done: T5: A0: assistant process, store, session feed, model tier (AC1, AC2, AC11)
++- 2026-12-14T21:44:32.067Z - task-attempt: T6: started (attempt 1) — 540-T6 dispatched to a sonnet worker
++- 2026-12-14T21:54:40.903Z - ac-updated: AC18: "(new)" -> "The assistant's Telegram connection uses long polling only, honours HTTPS_PROXY and NO_PROXY, trusts extra root certificates from NODE_EXTRA_CA_CERTS or the system store, and reports a blocked or intercepted connection (proxy-blocked, tls-untrusted) distinctly from an invalid token and from a network outage, naming the host; no code path tunnels around or disables the proxy. [verify: exec `bun test src/assistant/telegram-proxy.test.ts`]" (Operator asked (msg 317768) to support a work machine behind a TLS-inspecting corporate proxy; added as requirement R19)
++- 2026-12-14T21:54:41.384Z - task-added: T10: A1.9: corporate proxy and certificate support for the assistant bot connection, classified errors (AC18)
++- 2026-12-14T21:54:52.139Z - task-depends-set: T9: dependsOn T8, T10 (was T8) — T10 (proxy support) must finish before final verification
++
++## T6 accepted (DONE_WITH_CONCERNS)
++- Worker ran `bun test src/assistant/ src/acp/ src/lib/config-dir` (1125 pass), tsc and eslint clean before the operator's instruction not to run tests locally; CI is the check from here on.
++- Concern: no server-level test drives a real tool permission request; the race and legs are tested directly. `apply_patch` carries no extracted paths and is classed `unknown` (escalates); real `project-write` needs path extraction later.
++- Operator-facing choices: (1) opt-in is the env flag `KERYX_ASSISTANT=1`, read once at ACP server start; (4) the session side accepts only an answer with `decidedBy: "operator"`, so an assistant-written answer falls back to the human until A2 changes it on purpose; (6) a question leg maps `allow` to the single recommended option, `other` text to a matching option, `deny` to nothing.
++- Other choices: specific floor evidence wins over generic escalation (same decision); provider re-checks publish and destructive text and the stricter class wins; a row closes as `dropped` when the human legs settle first; `rightsVersion` is the first 48 bits of the file SHA-256.
++- 2026-12-14T22:31:58.967Z - task-done: T6: A1.1-A1.4,A1.7: AnswerProvider seam, classifier, rights file and floor, minimised model input, stale check (AC3-AC7, AC12)
++- 2026-12-14T22:32:30.276Z - task-attempt: T7: started (attempt 1) — 540-T7 dispatched to a sonnet worker; no local tests per operator
++
++## T7 accepted (DONE_WITH_CONCERNS)
++- No tests were run locally (operator instruction, message 317818); CI is the check. Worker ran tsc and eslint, both clean.
++- Riskiest untested tests: telegram-live-fake (timing, 4 s `until`), the redaction assumption for `Authorization: Bearer sk-...`, the audit-journal source scan (expects only `answer-provider.ts` and `callbacks.ts` to hold `decidedBy: "operator"`), the injected-clock deadline tests, the `failNext` count of 2 on `sendChatAction`.
++- Concerns: the shared `remote/service-topics.json` can be overwritten by a running hub holding a stale copy, after which the next send recreates the topic; the "other" reply wait is in memory only, so after a restart the operator presses "other" again.
++- Choices, open to reversal: the escalation record is `inbox/<id>.escalation.json`, not a store row field; a send failure resolves the row `undelivered` at once with no retry; an unanswered request past its deadline resolves `dropped` (a press after the deadline too); only a refusal naming the topic triggers recreation (no duplicates during an outage); `escalated` and `dropped` journal records carry `decidedBy: "assistant"`; no Telegram user id is stored in the journal.
++- 2026-12-14T22:49:06.650Z - task-done: T7: A1.5-A1.6: Telegram escalation, callbacks, topic check, journal and revoke (AC8-AC10, AC13, AC15)
++- 2026-12-14T22:49:58.364Z - task-attempt: T10: started (attempt 1) — 540-T10 dispatched to a sonnet worker
++- 2026-12-14T22:49:58.777Z - task-attempt: T8: started (attempt 1) — 540-T8 split into two workers: A (CLI, Shell) and B (Desktop panel)
++
++## T10 accepted (DONE)
++- No tests run locally (operator instruction); tsc and eslint clean. keryx runs under Bun, so the proxy URL and `tls.ca` (default roots plus NODE_EXTRA_CA_CERTS appended) are passed to fetch explicitly; no new dependency. Bun's real TLS and proxy error shapes are guessed from Node's with message regexes as backup: check against a live corporate proxy. `loadAssistantBot` builds its fetch with `createAssistantFetch` when none is injected; `TelegramStatus.lastError` is new and optional.
++
++## T8 accepted (DONE_WITH_CONCERNS; two workers: CLI and Shell, Desktop)
++- No tests run locally; tsc and eslint clean for the CLI part; the Desktop package has no node_modules here, so it was not type-checked and the Rust was not built.
++- Likely CI failure to fix after the first CI run: `src/session/native-coverage.generated.ts` (registry digest) changes with a new agent slash command; `bun scripts/verify-native-coverage.ts --write` failed locally because it runs a parity run, so it was not regenerated (the workflow native-coverage-refresh.yml does it). Other risky tests: src/acp/shell-commands.test.ts and src/commands/shell-slash-registry.test.ts (count-based assertions), src/cli-reference-coverage.test.ts, help-groups.test.ts, commands-by-task.test.ts, the status --json equality test (live session feed), the Desktop poll test (real timers).
++- Concern: `assistantPending()` in Desktop assumes `assistant pending --json` prints a bare array; the view uses `status.pending`. The hidden `--dir` is accepted by every verb. There is no `reset-breaker` verb (phase A2). `src/standard/command-registry.ts` (agent-callable registry) was not touched.
++- 2026-12-14T22:57:41.169Z - task-done: T10: A1.9: corporate proxy and certificate support for the assistant bot connection, classified errors (AC18)
++- 2026-12-14T22:57:41.565Z - task-done: T8: A1.8: keryx assistant CLI, Shell /assistant view, read-only Desktop panel (AC14)
+
+--- .metaproject/flows/540-2026-12-14-operator-assistant/plan.md
+@@ 1,23 @@
++# Implementation Plan
++
++Status: draft
++
++## Approach
++
++Build phases A0 and A1 of `docs/requirements/keryx-operator-assistant/implementation-plan.md`. Suggest-only first: no request is answered without a button press. Reuse the existing Telegram transport and interception points (`askApproval`, `askChoice`, the ACP prompts); add the `AnswerProvider` seam, the classifier, the rights file and the assistant topic.
++
++## Steps
++
++1. A0.1 spike: service topics and one-bot-per-machine against a fake Bot API; record the result in the package.
++2. A0.2 durable store and restart contract.
++3. A0.3 process skeleton, A0.4 tier resolution, A0.5 session feed.
++4. A1.1 `AnswerProvider` and interception, A1.2 classifier, A1.3 rights file and floor.
++5. A1.4 model proposal with minimised input, A1.5 Telegram escalation and callbacks, A1.6 journal and revoke, A1.7 stale-state re-check.
++6. A1.8: Shell command and read-only Desktop panel (the A3 slice AC14 needs).
++7. Tests named in the criteria; static check; update the package and roadmap to what shipped.
++
++## Risks
++
++- Prompt injection through request text: floor and deterministic decide step; no automatic answers in this flow.
++- The interception seam may not fit the remote client and the ACP prompts the same way; the A0.1 spike and A1.1 will show it.
++- Several machines in one group is a later flow; this flow assumes one.
+
+--- .metaproject/flows/540-2026-12-14-operator-assistant/tasks.md
+@@ 1,15 @@
++# Tasks
++
++Task definitions live here; task **statuses** live in flow.json and are managed
++only via `keryx flow task done <id> <taskId>`.
++
++These four are created by `keryx flow init` as a default checklist. Add your
++own with `keryx flow task add`; a scaffold row your plan supersedes is closed
++with `--disposition skipped --reason "<why>"`, not left open.
++
++| ID | Kind | Title |
++|----|------|-------|
++| T1 | context | Collect remaining context |
++| T2 | implement | Implement per plan |
++| T3 | test | Add/adjust tests and make them pass |
++| T4 | review | Self-review and prepare draft PR |
+
+--- .metaproject/flows/540-2026-12-14-operator-assistant/flow.json
+@@ 1,432 @@
++{
++  "schemaVersion": 2,
++  "gates": {
++    "tasks": true,
++    "review": true,
++    "owner": true,
++    "folderCommitted": true
++  },
++  "id": "540",
++  "slug": "operator-assistant",
++  "title": "Operator assistant: persistent per-machine agent that answers or escalates session requests",
++  "status": "in-progress",
++  "createdAt": "2026-12-14T21:14:58.200Z",
++  "updatedAt": "2026-12-14T22:57:41.565Z",
++  "source": {
++    "type": "description",
++    "ref": null
++  },
++  "acChecksum": "sha256:05437835ed49627729e40c6510b7013d0c057bdadd0bc0fbf9f8212e223a607c",
++  "acConfirmed": {},
++  "pr": {
++    "url": null
++  },
++  "owner": {
++    "value": "MrCipherSmith",
++    "basis": "stated",
++    "source": "`--owner` flag on `flow init`"
++  },
++  "outcomeAuthor": "agent",
++  "tasks": [
++    {
++      "id": "T1",
++      "title": "Collect remaining context",
++      "kind": "context",
++      "origin": "scaffold",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T2",
++      "title": "Implement per plan",
++      "kind": "implement",
++      "origin": "scaffold",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "skipped",
++      "dispositionReason": "Superseded by tasks T5-T8 that split the implementation by phase slice"
++    },
++    {
++      "id": "T3",
++      "title": "Add/adjust tests and make them pass",
++      "kind": "test",
++      "origin": "scaffold",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "skipped",
++      "dispositionReason": "Tests are written inside each implement task (TDD); verification is task T9"
++    },
++    {
++      "id": "T4",
++      "title": "Self-review and prepare draft PR",
++      "kind": "review",
++      "origin": "scaffold",
++      "status": "todo",
++      "dependsOn": [],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {}
++    },
++    {
++      "id": "T5",
++      "title": "A0: assistant process, store, session feed, model tier (AC1, AC2, AC11)",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [
++        "T1"
++      ],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-14T21:31:52.571Z",
++            "outcome": "started",
++            "detail": "540-T5 dispatched to a sonnet worker (general-purpose with brief)"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T6",
++      "title": "A1.1-A1.4,A1.7: AnswerProvider seam, classifier, rights file and floor, minimised model input, stale check (AC3-AC7, AC12)",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [
++        "T5"
++      ],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-14T21:44:32.067Z",
++            "outcome": "started",
++            "detail": "540-T6 dispatched to a sonnet worker"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T7",
++      "title": "A1.5-A1.6: Telegram escalation, callbacks, topic check, journal and revoke (AC8-AC10, AC13, AC15)",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [
++        "T6"
++      ],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-14T22:32:30.276Z",
++            "outcome": "started",
++            "detail": "540-T7 dispatched to a sonnet worker; no local tests per operator"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T8",
++      "title": "A1.8: keryx assistant CLI, Shell /assistant view, read-only Desktop panel (AC14)",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [
++        "T7"
++      ],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-14T22:49:58.777Z",
++            "outcome": "started",
++            "detail": "540-T8 split into two workers: A (CLI, Shell) and B (Desktop panel)"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T9",
++      "title": "Verify: focused tests, check:static, AC-to-test table, package and roadmap status (AC16, AC17)",
++      "kind": "verify",
++      "status": "todo",
++      "dependsOn": [
++        "T8",
++        "T10"
++      ],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {}
++    },
++    {
++      "id": "T10",
++      "title": "A1.9: corporate proxy and certificate support for the assistant bot connection, classified errors (AC18)",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [
++        "T7"
++      ],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-14T22:49:58.364Z",
++            "outcome": "started",
++            "detail": "540-T10 dispatched to a sonnet worker"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    }
++  ],
++  "history": [
++    {
++      "at": "2026-12-14T21:14:58.200Z",
++      "event": "created"
++    },
++    {
++      "at": "2026-12-14T21:15:02.264Z",
++      "event": "origin-set",
++      "detail": "unknown -> human-request; quote: \"Я бы хотел в Keryx Desktop и, возможно, в Keryx Shell внедрить постоянного агента, помощника. ... Допустим, если какая-то сессия, какой-то агент при выполнении задачи просит какой-то апрув, и я дал этому помощнику достаточные права, он бы мог делать это за меня ... у него был бы свой отдельный интерфейс в виде чата плюс каких-то настроек и он бы имел доступ ко всем сессиям Keryx\"; source: helyx-channel msg 317570, 2026-12-14T20:44:22Z (voice, transcribed) (Operator asked for a persistent assistant agent in Desktop and Shell)"
++    },
++    {
++      "at": "2026-12-14T21:21:49.405Z",
++      "event": "frozen",
++      "detail": "17 criteria; checksum recorded"
++    },
++    {
++      "at": "2026-12-14T21:21:49.809Z",
++      "event": "started"
++    },
++    {
++      "at": "2026-12-14T21:22:08.110Z",
++      "event": "task-done",
++      "detail": "T2: Implement per plan"
++    },
++    {
++      "at": "2026-12-14T21:22:08.508Z",
++      "event": "task-done",
++      "detail": "T3: Add/adjust tests and make them pass"
++    },
++    {
++      "at": "2026-12-14T21:22:08.896Z",
++      "event": "task-added",
++      "detail": "T5: A0: assistant process, store, session feed, model tier (AC1, AC2, AC11)"
++    },
++    {
++      "at": "2026-12-14T21:22:09.288Z",
++      "event": "task-added",
++      "detail": "T6: A1.1-A1.4,A1.7: AnswerProvider seam, classifier, rights file and floor, minimised model input, stale check (AC3-AC7, AC12)"
++    },
++    {
++      "at": "2026-12-14T21:22:09.683Z",
++      "event": "task-added",
++      "detail": "T7: A1.5-A1.6: Telegram escalation, callbacks, topic check, journal and revoke (AC8-AC10, AC13, AC15)"
++    },
++    {
++      "at": "2026-12-14T21:22:10.098Z",
++      "event": "task-added",
++      "detail": "T8: A1.8: keryx assistant CLI, Shell /assistant view, read-only Desktop panel (AC14)"
++    },
++    {
++      "at": "2026-12-14T21:22:10.492Z",
++      "event": "task-added",
++      "detail": "T9: Verify: focused tests, check:static, AC-to-test table, package and roadmap status (AC16, AC17)"
++    },
++    {
++      "at": "2026-12-14T21:30:45.242Z",
++      "event": "task-done",
++      "detail": "T1: Collect remaining context"
++    },
++    {
++      "at": "2026-12-14T21:31:52.572Z",
++      "event": "task-attempt",
++      "detail": "T5: started (attempt 1) — 540-T5 dispatched to a sonnet worker (general-purpose with brief)"
++    },
++    {
++      "at": "2026-12-14T21:44:04.523Z",
++      "event": "task-done",
++      "detail": "T5: A0: assistant process, store, session feed, model tier (AC1, AC2, AC11)"
++    },
++    {
++      "at": "2026-12-14T21:44:32.067Z",
++      "event": "task-attempt",
++      "detail": "T6: started (attempt 1) — 540-T6 dispatched to a sonnet worker"
++    },
++    {
++      "at": "2026-12-14T21:54:40.903Z",
++      "event": "ac-updated",
++      "detail": "AC18: \"(new)\" -> \"The assistant's Telegram connection uses long polling only, honours HTTPS_PROXY and NO_PROXY, trusts extra root certificates from NODE_EXTRA_CA_CERTS or the system store, and reports a blocked or intercepted connection (proxy-blocked, tls-untrusted) distinctly from an invalid token and from a network outage, naming the host; no code path tunnels around or disables the proxy. [verify: exec `bun test src/assistant/telegram-proxy.test.ts`]\" (Operator asked (msg 317768) to support a work machine behind a TLS-inspecting corporate proxy; added as requirement R19)"
++    },
++    {
++      "at": "2026-12-14T21:54:41.384Z",
++      "event": "task-added",
++      "detail": "T10: A1.9: corporate proxy and certificate support for the assistant bot connection, classified errors (AC18)"
++    },
++    {
++      "at": "2026-12-14T21:54:52.139Z",
++      "event": "task-depends-set",
++      "detail": "T9: dependsOn T8, T10 (was T8) — T10 (proxy support) must finish before final verification"
++    },
++    {
++      "at": "2026-12-14T22:31:58.967Z",
++      "event": "task-done",
++      "detail": "T6: A1.1-A1.4,A1.7: AnswerProvider seam, classifier, rights file and floor, minimised model input, stale check (AC3-AC7, AC12)"
++    },
++    {
++      "at": "2026-12-14T22:32:30.276Z",
++      "event": "task-attempt",
++      "detail": "T7: started (attempt 1) — 540-T7 dispatched to a sonnet worker; no local tests per operator"
++    },
++    {
++      "at": "2026-12-14T22:49:06.650Z",
++      "event": "task-done",
++      "detail": "T7: A1.5-A1.6: Telegram escalation, callbacks, topic check, journal and revoke (AC8-AC10, AC13, AC15)"
++    },
++    {
++      "at": "2026-12-14T22:49:58.364Z",
++      "event": "task-attempt",
++      "detail": "T10: started (attempt 1) — 540-T10 dispatched to a sonnet worker"
++    },
++    {
++      "at": "2026-12-14T22:49:58.777Z",
++      "event": "task-attempt",
++      "detail": "T8: started (attempt 1) — 540-T8 split into two workers: A (CLI, Shell) and B (Desktop panel)"
++    },
++    {
++      "at": "2026-12-14T22:57:41.169Z",
++      "event": "task-done",
++      "detail": "T10: A1.9: corporate proxy and certificate support for the assistant bot connection, classified errors (AC18)"
++    },
++    {
++      "at": "2026-12-14T22:57:41.565Z",
++      "event": "task-done",
++      "detail": "T8: A1.8: keryx assistant CLI, Shell /assistant view, read-only Desktop panel (AC14)"
++    }
++  ],
++  "origin": {
++    "kind": "human-request",
++    "quote": "Я бы хотел в Keryx Desktop и, возможно, в Keryx Shell внедрить постоянного агента, помощника. ... Допустим, если какая-то сессия, какой-то агент при выполнении задачи просит какой-то апрув, и я дал этому помощнику достаточные права, он бы мог делать это за меня ... у него был бы свой отдельный интерфейс в виде чата плюс каких-то настроек и он бы имел доступ ко всем сессиям Keryx",
++    "source": "helyx-channel msg 317570, 2026-12-14T20:44:22Z (voice, transcribed)"
++  },
++  "acKinds": {
++    "AC1": {
++      "kind": "exec",
++      "check": "bun test src/assistant/process.test.ts src/assistant/session-feed.test.ts"
++    },
++    "AC2": {
++      "kind": "exec",
++      "check": "bun test src/assistant/model-tier.test.ts"
++    },
++    "AC3": {
++      "kind": "exec",
++      "check": "bun test src/assistant/answer-provider.test.ts"
++    },
++    "AC4": {
++      "kind": "exec",
++      "check": "bun test src/assistant/fail-open-to-human.test.ts"
++    },
++    "AC5": {
++      "kind": "invariant",
++      "check": "bun test src/assistant/never-auto-floor.test.ts src/assistant/rights-file.test.ts"
++    },
++    "AC6": {
++      "kind": "exec",
++      "check": "bun test src/assistant/rights-file.test.ts src/assistant/rights-policy.test.ts"
++    },
++    "AC7": {
++      "kind": "exec",
++      "check": "bun test src/assistant/input-minimisation.test.ts"
++    },
++    "AC8": {
++      "kind": "exec",
++      "check": "bun test src/assistant/telegram-escalation.test.ts"
++    },
++    "AC9": {
++      "kind": "exec",
++      "check": "bun test src/assistant/telegram-callbacks.test.ts"
++    },
++    "AC10": {
++      "kind": "exec",
++      "check": "bun test src/assistant/telegram-topic.test.ts"
++    },
++    "AC11": {
++      "kind": "exec",
++      "check": "bun test src/assistant/restart-recovery.test.ts"
++    },
++    "AC12": {
++      "kind": "exec",
++      "check": "bun test src/assistant/stale-answer.test.ts"
++    },
++    "AC13": {
++      "kind": "exec",
++      "check": "bun test src/assistant/audit-journal.test.ts"
++    },
++    "AC14": {
++      "kind": "exec",
++      "check": "bun test src/commands/assistant.test.ts apps/desktop/src/assistant/"
++    },
++    "AC15": {
++      "kind": "exec",
++      "check": "bun test src/assistant/telegram-live-fake.test.ts"
++    },
++    "AC16": {
++      "kind": "exec",
++      "check": "bun run check:static"
++    },
++    "AC17": {
++      "kind": "judged"
++    },
++    "AC18": {
++      "kind": "exec",
++      "check": "bun test src/assistant/telegram-proxy.test.ts"
++    }
++  }
++}
+
+--- apps/desktop/dev/bridge.ts
+@@ 33,82 @@
+ import { parseExplorerRequest } from "../../../src/integrations/metaproject-explorer-contract";
+ 
+ const runFile = promisify(execFile);
+ const PORT = 1421;
+ const REPO_ROOT = resolve(import.meta.dir, "../../..");
+ const KERYX_CMD = process.env.KERYX_DEV_CMD?.split(/\s+/).filter(Boolean)
+   ?? ["bun", ...SAFE_BUN_SPAWN_ARGS, join(REPO_ROOT, "src/cli.ts")];
+ const MIN_KERYX_VERSION = readMinVersion();
+ const SETTINGS_PATH = join(homedir(), ".keryx-desktop-dev", "settings.json");
+ const MAX_FILE_BYTES = 16 * 1024 * 1024;
+ 
+ function readMinVersion(): string {
+   try {
+     const src = readFileSync(join(import.meta.dir, "../src-tauri/src/version.rs"), "utf8");
+     return /MIN_KERYX_VERSION: &str = "([^"]+)"/.exec(src)?.[1] ?? "0.0.0";
+   } catch {
+     return "0.0.0";
+   }
+ }
+ 
++/** `keryx assistant status|pending --json`: read-only, 64 KB of output, 20 s; the error text carries no process output. */
++async function assistantRead(sub: "status" | "pending"): Promise<unknown> {
++  try {
++    const { stdout } = await runFile(KERYX_CMD[0]!, [...KERYX_CMD.slice(1), "assistant", sub, "--json"], { cwd: REPO_ROOT, timeout: 20_000, maxBuffer: 65_536 });
++    return JSON.parse(String(stdout));
++  } catch {
++    throw new Error("The assistant status reader failed.");
++  }
++}
++
+ // ---- settings --------------------------------------------------------------
+ 
+ interface Settings {
+   keryxSource: "auto" | "bundled" | "path" | "custom";
+   customPath: string | null;
+   recentProjects: string[];
+ }
+ 
+ function loadSettings(): Settings {
+   const fallback: Settings = {
+     keryxSource: "auto",
+     customPath: null,
+     recentProjects: [process.env.KERYX_DEV_PROJECT ?? REPO_ROOT],
+   };
+   try {
+     return { ...fallback, ...(JSON.parse(readFileSync(SETTINGS_PATH, "utf8")) as Partial<Settings>) };
+   } catch {
+     return fallback;
+   }
+ }
+
+--- apps/desktop/dev/bridge.ts
+@@ 688,731 @@
+       proc.stdin.write(`${String(args.message)}\n`);
+       proc.stdin.flush();
+       return null;
+     }
+     case "acp_stop":
+       stopProc(ws.data);
+       return null;
+     case "save_chat_file":
+       if (!ws.data.root) throw new Error("Open a project before attaching files.");
+       return chatStore.saveChatFile(ws.data.attachmentOwner, args);
+     case "save_chat_image":
+       if (!ws.data.root) throw new Error("Open a project before pasting images.");
+       return chatStore.saveChatImage(ws.data.attachmentOwner, args);
+     case "discard_chat_attachment":
+       return chatStore.discardChatAttachment(ws.data.attachmentOwner, args.path);
+     case "commit_chat_attachments":
+       return chatStore.commitChatAttachments(ws.data.attachmentOwner, args.paths, ws.data.root);
+     case "local_image": {
+       return chatStore.localImage(ws.data.attachmentOwner, ws.data.root, args.path);
+     }
++    case "assistant_status":
++      return assistantRead("status");
++    case "assistant_pending":
++      return assistantRead("pending");
+     case "settings_get":
+       return loadSettings();
+     case "settings_set": {
+       const next = args.settings as Settings;
+       if (next.keryxSource === "custom") {
+         const raw = next.customPath?.trim();
+         if (!raw) throw new Error("Choose a keryx executable.");
+         const path = raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw;
+         if (!Bun.which(path) || !isAbsolute(path) || !(await Bun.file(path).stat()).isFile()) {
+           throw new Error("The custom keryx path is not an executable file.");
+         }
+       }
+       return saveSettings({ ...next, recentProjects: loadSettings().recentProjects });
+     }
+     case "settings_add_recent": {
+       const s = loadSettings();
+       const project = String(args.project);
+       return saveSettings({ ...s, recentProjects: [project, ...s.recentProjects.filter((p) => p !== project)].slice(0, 10) });
+     }
+     case "version_check": {
+
+--- apps/desktop/src-tauri/src/assistant.rs
+@@ 1,42 @@
++//! Read-only bridge to the bundled `keryx assistant status|pending --json`. No input, no write actions, no credentials.
++use serde_json::Value;
++use std::{io::Read, process::{Command, Stdio}, sync::mpsc, thread, time::{Duration, Instant}};
++
++const MAX_OUTPUT: usize = 65_536;
++const TIMEOUT: Duration = Duration::from_secs(20);
++
++fn run(subcommand: &'static str) -> Result<Value, String> {
++    let exe = std::env::current_exe().map_err(|_| "Cannot locate the bundled Keryx executable.")?;
++    let executable = crate::locator::bundled(exe.parent()).ok_or("The bundled Keryx executable is unavailable.")?;
++    let mut child = Command::new(executable).args(["assistant", subcommand, "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| "Cannot start the assistant status reader.")?;
++    let stdout = child.stdout.take().ok_or("Cannot read the assistant status.")?;
++    let (tx, rx) = mpsc::channel();
++    thread::spawn(move || {
++        let mut output = Vec::new();
++        let result = stdout.take((MAX_OUTPUT + 1) as u64).read_to_end(&mut output).map(|_| output);
++        let _ = tx.send(result);
++    });
++    let deadline = Instant::now() + TIMEOUT;
++    let status = loop {
++        match child.try_wait() {
++            Ok(Some(status)) => break status,
++            Err(_) => { let _ = child.kill(); let _ = child.wait(); return Err("Cannot confirm the assistant status reader exit.".into()); }
++            Ok(None) => {}
++        }
++        if Instant::now() >= deadline { let _ = child.kill(); let _ = child.wait(); return Err("The assistant status reader timed out; retry.".into()); }
++        thread::sleep(Duration::from_millis(20));
++    };
++    let output = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).map_err(|_| "Cannot read the assistant status.")?.map_err(|_| "Cannot read the assistant status.")?;
++    if !status.success() || output.len() > MAX_OUTPUT { return Err("The assistant status reader failed.".into()); }
++    serde_json::from_slice(&output).map_err(|_| "The assistant status reader returned an invalid response.".into())
++}
++
++#[tauri::command]
++pub async fn assistant_status() -> Result<Value, String> {
++    tauri::async_runtime::spawn_blocking(|| run("status")).await.map_err(|_| "The assistant status reader failed.".to_string())?
++}
++
++#[tauri::command]
++pub async fn assistant_pending() -> Result<Value, String> {
++    tauri::async_runtime::spawn_blocking(|| run("pending")).await.map_err(|_| "The assistant status reader failed.".to_string())?
++}
+
+--- apps/desktop/src-tauri/src/lib.rs
+@@ 7,47 @@
+ pub mod flows;
+ pub mod files;
+ mod folder_picker;
+ pub mod fs;
+ pub mod images;
+ pub mod gitinfo;
+ pub mod issues;
+ pub mod locator;
+ pub mod metaproject;
+ pub mod navigation;
+ pub mod panel_mcp;
+ pub mod panels;
+ pub mod process;
+ pub mod projects;
+ pub mod pullrequest;
+ pub mod review;
+ pub mod pty;
+ pub mod settings;
+ pub mod telegram_serve;
+ pub mod telegram_channel;
++pub mod assistant;
+ pub mod shellenv;
+ #[cfg(target_os = "macos")]
+ mod session_menu;
+ #[cfg(not(target_os = "macos"))]
+ mod session_menu {
+     pub(crate) fn refresh(_: &tauri::AppHandle) {}
+ }
+ mod slots;
+ mod ssh;
+ mod ssh_workspace;
+ pub mod version;
+ pub mod voice;
+ mod voice_mirror;
+ pub mod webkit;
+ 
+ use tauri::menu::{Menu, MenuItem, Submenu};
+ use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+ 
+ const PANEL_MENU_PALETTE: &str = "panel-palette";
+ const PANEL_MENU_TERMINAL: &str = "panel-terminal";
+
+--- apps/desktop/src-tauri/src/lib.rs
+@@ 130,171 @@
+             }
+         })
+         .on_window_event(|window, event| {
+             if let WindowEvent::CloseRequested { api, .. } = event {
+                 // Only the project in front closes while the window holds another one.
+                 projects::on_close_requested(window.app_handle(), window, api);
+             }
+             if let WindowEvent::Destroyed = event {
+                 projects::on_window_destroyed(window.app_handle(), window.label());
+             }
+         })
+         .invoke_handler(tauri::generate_handler![
+             #[cfg(target_os = "macos")]
+             session_menu::decisions::menu_decision_read,
+             #[cfg(target_os = "macos")]
+             session_menu::decisions::menu_decision_answer,
+             #[cfg(target_os = "macos")]
+             session_menu::decisions::menu_decision_close,
+             telegram_channel::telegram_channel_status,
+             telegram_channel::telegram_channel_action,
++            assistant::assistant_status,
++            assistant::assistant_pending,
+             telegram_serve::telegram_serve_status,
+             telegram_serve::telegram_serve_start,
+             telegram_serve::telegram_serve_stop,
+             telegram_serve::telegram_serve_restart,
+             ssh::ssh_list_folders,
+             ssh::ssh_check_folder,
+             #[cfg(target_os = "macos")]
+             ssh::unlock::ssh_unlock_key,
+             bridge::acp_start,
+             bridge::acp_send,
+             bridge::acp_stop,
+             settings::settings_get,
+             settings::settings_set,
+             settings::settings_add_recent,
+             settings::settings_restore_project,
+             bridge::version_check,
+             bridge::window_open_project,
+             bridge::window_initial_cwd,
+             folder_picker::list_local_folders,
+             folder_picker::pick_folder,
+
+--- apps/desktop/src/App.tsx
+@@ 2,42 @@
+ import { reviewStateId } from "../../../src/review/review-state-id";
+ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+ import type { DeskRevision, DeskRun, DeskRunKey, DeskRunSnapshot } from "../../../src/review/desk-run-types";
+ import { SESSION_REVIEWS_METHOD, type SessionReviewSummary } from "../../../src/acp/session-reviews-contract";
+ import type { DeskReviewOptions } from "../../../src/review/desk-run-options";
+ import { isTauri } from "./platform/backend";
+ import {
+   setFolderPrompter,
+   setWindowTitle,
+   settingsAddRecent,
+   windowInitialCwd,
+   windowOpenProject,
+ } from "./platform/commands";
+ import { watchAppearance, setPrefs, MOD } from "./lib/prefs";
+ import { basename, errMessage } from "./lib/format";
+ import { Dialog, overlayOpen } from "./components/ui";
+ import { AppShell, PROJECT_VIEWS, projectViewForKey, type View } from "./shell/AppShell";
+ import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
+ import { navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
+ import { SettingsView, type SettingsTab } from "./shell/SettingsView";
++import { AssistantView } from "./assistant/AssistantView";
+ import { ProjectsSettings } from "./shell/ProjectsSettings";
+ import { prepareProjectSettings, restoreProject, useProjectCatalog, watchProjectSettings } from "./shell/projectCatalog";
+ import { Welcome } from "./shell/Welcome";
+ import { AddProject } from "./shell/AddProject";
+ import { projectConfigs, projectTarget, rememberProject, showRecentProject, watchProjectConfigs, type ProjectConfig } from "./shell/projectConfig";
+ import { UpdateBanner } from "./shell/UpdateBanner";
+ import { ProjectReviewBoard } from "./review/ReviewBoard";
+ import type { ReviewIntent } from "./review/ReviewWorkspace";
+ import type { FixFindingsFlow } from "./reviews/model";
+ import { ReviewsView, type ReviewsFocus, type ReviewsTabIndicator } from "./reviews/ReviewsView";
+ import { choosePullRequest, pullRequestsUnavailable, ReviewsGate } from "./reviews/reviewsGate";
+ import { RoutingSettings } from "./shell/RoutingSettings";
+ import { ReviewLaunchDialog, SessionReviewDeadlineSupport, reviewDeadlineUpgrade } from "./review/ReviewLaunchDialog";
+ import { SessionReviewActivity, type ReviewCardMemory } from "./review/SessionReviewActivity";
+ import { oneCardPerRange, reviewCardAnchors, reviewCardGroup, splitReviewCards, withReviewActive } from "./review/reviewPlacement";
+ import { loadSessionReviewTargets, readSessionReviewLinks, reviewFlowId, reviewSessionTitle, type SessionReviewLink } from "./review/sessionReview";
+ import { publishSessionReview, reviewRun } from "./platform/reviewRuns";
+ import { fetchReviews } from "./platform/review";
+ import { resumeReviewRound } from "./review/reviewRecovery";
+ import type { ReviewSummary, ReviewsSnapshot } from "../../../src/review/review-entity";
+
+--- apps/desktop/src/App.tsx
+@@ 610,650 @@
+     if (state.busy) return { tone: "busy", label: "Working" };
+     return { tone: "ok", label: "Ready", detail: state.agentVersion ? `keryx ${state.agentVersion} · ${state.profile} profile` : undefined };
+   }, [state.phase, state.busy, state.agentVersion, state.profile, s.fatal, host]);
+ 
+   // The palette's side-panel and board commands. Settings has no rail or panel and hides the board modal, so they leave
+   // Settings first for the module it was opened from, without the board or Project Settings that Back would bring back
+   // over the group or the board asked for; anywhere else they only open the group or the board.
+   const paletteSideGroup = useCallback<NavigationPaletteInput["openSideGroup"]>((group, sub) => {
+     if (view === "settings") leaveSettings();
+     openSideGroup(group, sub);
+   }, [view, leaveSettings]);
+   const paletteBoard = useCallback((kind: BoardKind) => {
+     if (view === "settings") leaveSettings();
+     openBoard(kind);
+   }, [view, leaveSettings, openBoard]);
+ 
+   const paletteItems = useMemo<PaletteItem[]>(() => {
+     const items: PaletteItem[] = [
+       // Spec §6.2: the modules and Settings, the side-panel groups and, while GitHub is connected, its lists and boards.
+       ...navigationPaletteItems({ project: basename(cwd), connected: githubConnected, go, openSideGroup: paletteSideGroup, openBoard: paletteBoard }),
++      { id: "v-assistant", group: "Go to", label: "Assistant", detail: "Sessions and pending requests across projects", icon: "bell", run: () => go("assistant") },
+       {
+         id: "a-new",
+         group: "Session",
+         label: "New session",
+         icon: "plus",
+         hint: `${MOD}N`,
+         run: () => {
+           go("session");
+           void s.newSession();
+         },
+       },
+     ];
+     if (state.busy) items.push({ id: "a-stop", group: "Session", label: "Stop the current turn", icon: "stop", run: s.cancel });
+     if (state.phase === "exited") items.push({ id: "a-restart", group: "Session", label: "Restart keryx", icon: "refresh", run: s.restart });
+     for (const m of state.modes?.availableModes ?? []) {
+       if (m.id === state.modes?.currentModeId) continue;
+       items.push({
+         id: `m-${m.id}`,
+         group: "Session",
+         label: `Switch to ${m.name} mode`,
+
+--- apps/desktop/src/App.tsx
+@@ 885,925 @@
+   // A card that moves between the pinned slot and the timeline mounts anew; this keeps its dialog, expansion and draft.
+   const reviewCardMemory = useRef<ReviewCardMemory>(new Map());
+   const reviewSlots = useMemo(() => {
+     if (reviewDisconnected || !sessionReviews.length) return { pinned: undefined, pinnedKeys: undefined, cards: undefined };
+     const { pinned, timeline } = splitReviewCards(oneCardPerRange(sessionReviews), activeReviews);
+     const placeKey = (link: SessionReviewLink) => host ? JSON.stringify([identity, link.sessionId, link.id]) : `${link.sessionId}:${link.id}`;
+     const common = { cwd, allLinks: sessionReviews, visible: view === "session", onContinueTurn: continueSessionReview, onActiveChange: markReviewActive,
+       memory: reviewCardMemory.current, onOpenInReviews: (key: DeskRunKey) => openInReviews({ repo: key.repo, repositoryId: key.repositoryId, number: key.number }),
+       onUpdateReview: (link: SessionReviewLink, revision: DeskRevision, id: string) => advanceSessionReview(link.key, revision, id) };
+     return {
+       pinned: pinned.length ? <SessionReviewActivity {...common} links={pinned} pinned /> : undefined,
+       pinnedKeys: pinned.map(placeKey),
+       // Oldest round first: each round claims the first start message after the previous round's (see reviewCardPlacement).
+       cards: [...timeline].reverse().map(link => ({ key: placeKey(link), group: reviewCardGroup(link), anchors: reviewCardAnchors(link),
+         node: <SessionReviewActivity {...common} links={[link]} /> })),
+     };
+   }, [reviewDisconnected, sessionReviews, activeReviews, cwd, host, identity, view, continueSessionReview, markReviewActive, openInReviews, advanceSessionReview]);
+   const sessionTitle = state.sessionId === null ? "No session open" :
+     reviewSessionTitle(state.title?.trim(), sessionReviews.at(-1)) ||
+     state.sessions.find(session => session.sessionId === state.sessionId)?.title?.trim() || "New session";
+-  const viewTitle = view === "session" ? sessionTitle : PROJECT_VIEWS.find(item => item.id === view)?.label ?? "Settings";
++  const viewTitle = view === "session" ? sessionTitle : view === "assistant" ? "Assistant" : PROJECT_VIEWS.find(item => item.id === view)?.label ?? "Settings";
+   const windowTitle = `${viewTitle} — ${projectName}${host ? ` (SSH: ${host})` : ""}`;
+   useEffect(() => { void setWindowTitle(windowTitle); }, [windowTitle]);
+   const leasedSessionId = s.fatal?.kind === "leased" ? s.fatal.sessionId : undefined;
+   const leasedSessionTitle = leasedSessionId ? state.sessions.find(session => session.sessionId === leasedSessionId)?.title?.trim() : undefined;
+   const loadReviewTargets = useCallback((hint?: string, signal?: AbortSignal) => {
+     if (reviewDisconnected) return Promise.reject(new Error("Choose the project's GitHub account in Project Settings."));
+     return loadSessionReviewTargets(cwd, reviewViewer, hint, signal);
+   }, [cwd, reviewViewer, reviewDisconnected]);
+   const sshGitHubBlocked = sshGitHub && !reviewViewer
+     ? <SshGitHubUnavailable ssh={sshGitHub} account={githubAccount} onSettings={openProjectSettings} /> : null;
+   // The layer reaches the window's navigation through this ref (read when called, so defined here, after the layer).
+   // `open` owns the item modal on the layer; `openBoard` opens the board modal (Stage 4).
+   githubNavigation.current = {
+     openBoard,
+     openLocalIntegrations: () => { settingsProjectReturn.current = true; setProjectSettings(false); openSettings("integrations", true); },
+   };
+   const issueRequest = useCallback<typeof requestIssues>(async (cwd, login, action, input) => {
+     if (!localGitHub) return requestIssues(cwd, login, action, input);
+     return requestIssues(cwd, login, action, input, localGitHub);
+   }, [localGitHub]);
+
+--- apps/desktop/src/App.tsx
+@@ 944,984 @@
+     <ReviewsView key={reviewViewer ?? "active-gh"} expectedViewer={reviewViewer} active={workView === "reviews"} cwd={cwd}
+       focus={reviewsFocus} onFocusHandled={reviewsFocusHandled} reloadSignal={github.watcher.polls}
+       rulesTarget={boardIdentity} onIndicatorChange={updateReviewsNotice} onVerifiedList={setVerifiedReviewList} flows={flows.cards} reviewModels={reviewModels}
+       onChoosePullRequest={choosePullRequest(githubConnected)} pullRequestsUnavailable={noPullRequests} onCheckReviewRouting={checkReviewRouting}
+       sessionMarks={s.marks} onResumeReview={resumeInterruptedReview} runCommand={boardReviewRun} onOpenOriginSession={openOriginReviewSession} onOpenReviewSession={openReviewWorkspace} onFixFindings={fixFindingsFromReviews} onOpenFlow={openFlow} />
+   );
+ 
+   return (
+     <GitHubWorkspaceContext.Provider value={github}>
+     <SessionReviewDeadlineSupport.Provider value={s.supportsReviewDeadline}>
+     <AppShell
+       cwd={cwd}
+       identity={identity}
+       host={host}
+       recents={recents}
+       projectNames={projectNames}
+       view={view}
+       onView={go}
+       onProjectSettings={openProjectSettings}
+       onManageProjects={() => openSettings("projects")}
+-      title={<span className="truncate">{view === "session" || view === "settings" ? viewTitle : `${projectName} · ${viewTitle}`}</span>}
++      title={<span className="truncate">{view === "session" || view === "settings" || view === "assistant" ? viewTitle : `${projectName} · ${viewTitle}`}</span>}
+       titleLinks={showSshGitHub ? <ProjectGitHubAccountButton host={host}
+         account={{ configured: true, login: reviewViewer ?? null }} onOpen={openProjectSettings} />
+         : view === "session" && <SessionSubjectLinks subject={shownSubject} flow={shownFlow}
+         onOpenSubject={subject => {
+           if (subject.kind === "issue") {
+             if (state.sessionId) github.open({ kind: "issue-origin", origin: { sessionId: state.sessionId } });
+             return;
+           }
+           github.open({ kind: "pr", repo: subject.repo, number: subject.number });
+         }}
+         onOpenFlow={openFlow} />}
+       onOpenSourceIssue={sessionFlow && sessionFlags(sessionFlow).hasIssue
+         ? () => github.open({ kind: "issue-origin", origin: { sessionId: sessionFlow.sessionId } }) : undefined}
+       status={status}
+       flowsActive={flowsActive}
+       reviewsIndicator={reviewsIndicator}
+       github={githubGroup}
+       projects={projects.filter(project => !removedProjects?.includes(project))}
+       activity={activity}
+       live={live}
+
+--- apps/desktop/src/App.tsx
+@@ 1025,1065 @@
+       {/* The full boards (§7.8), over the window: the PR board with its one ReviewWatcher, and the Issues board, as their
+           screens drew them before Stage 4. They exist only while GitHub is connected. */}
+       {shownBoard ? (
+         <GitHubBoardModal kind={shownBoard} onClose={closeBoard}>
+           {shownBoard === "pulls" ? (
+             <ProjectReviewBoard key={JSON.stringify([boardViewer, localGitHub])} active cwd={cwd} flows={flows.cards} reviewModels={reviewModels} currentRepairModel={currentReviewModel} runCommand={boardReviewRun} onOpenReviewSession={openOriginReviewSession} onOpenInReviews={localBrowsing ? undefined : openInReviews}
+               sessions={subjectSessions} sessionMarks={s.marks} reviewList={localBrowsing ? null : verifiedReviewList}
+               onOpenSubjectSession={openPrFromBoard} onCreateFlow={createFlowFromBoard} onOpenFlow={openFlow}
+               flowOffers={flowOffers} onLinkFlowOffer={linkFlowOffer} onDismissFlowOffer={dismissFlowOffer} />
+           ) : (
+             <IssuesView key={JSON.stringify(localGitHub)} onViewerChange={issueWork.setViewer} cwd={cwd}
+               preferred={host ? undefined : reviewViewer} projectLogin={host ? boardViewer : undefined} onSettings={host ? openProjectSettings : () => openSettings("integrations")}
+               request={localBrowsing ? issueRequest : undefined} readOnly={localBrowsing}
+               sessions={state.sessions}
+               onWork={(login, action, ref, flowDir, origin) => issueWork.run({login, action, ref, flowDir, origin})} />
+           )}
+         </GitHubBoardModal>
+       ) : null}
+       {/* After the board modal, so the issue work chooser opened from the Issues board is drawn over it. */}
+       {issueWork.chooser}
++      {view === "assistant" ? <div className="view"><AssistantView /></div> : null}
+       {view === "settings" ? (
+         <div className="view">
+           <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
+             ? <p className="settings-row-help">Manage the Telegram bot and serve settings on {host} with the remote Keryx CLI.</p>
+             : <TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
+         </div>
+       ) : null}
+ 
+       {view === "session" && draftReview && !topPermission && !topAsk && !providers.request && !projectSettings && !offerGitHub &&
+         <ReviewLaunchDialog key={JSON.stringify([draftReview.nonce, reviewViewer])} flows={flows.cards} defaultFlow={flowId}
+           initialTarget={reviewLaunchTarget(draftReview.target, shownSubject)} models={reviewModels} loadTargets={loadReviewTargets}
+           onApply={async (key, revision, options) => {
+             await startSessionReview(key, revision, options, draftReview.sessionId, draftReview.prompt);
+           }}
+           onClose={() => s.dismissReviewDraftRequest(draftReview.nonce)} />}
+ 
+       {projectSettings || offerGitHub ? (
+         <ProjectGitHubSettings cwd={cwd} account={githubAccount} ssh={sshGitHub} browsing={browsing} effectiveLogin={host ? reviewViewer : undefined}
+           accountError={githubAccountError} onRetryAccount={() => void refreshGitHubAccount()}
+           onboarding={!projectSettings}
+
+--- apps/desktop/src/assistant/AssistantView.tsx
+@@ 1,144 @@
++import { useCallback, useEffect, useRef, useState } from "react";
++import { Button } from "../components/Button";
++import { Badge, Banner } from "../components/Status";
++import { Spinner } from "../components/ui";
++import { absoluteTime, relativeTime } from "../lib/format";
++import { assistantStatus, type AssistantStatusView, type AssistantTelegramView } from "../platform/assistant";
++
++const POLL_MS = 5000;
++
++function telegramLine(telegram: AssistantTelegramView): { label: string; error?: { kind: string; host: string } } {
++  if (telegram === "not-configured") return { label: "Not configured" };
++  if (telegram === "configured") return { label: "Configured" };
++  return telegram.lastError ? { label: "Last delivery failed", error: telegram.lastError } : { label: "Configured" };
++}
++
++interface Props {
++  /** Reads the status; the platform call unless a test or host gives its own. */
++  load?: () => Promise<AssistantStatusView>;
++  pollMs?: number;
++}
++
++/**
++ * The global, read-only Assistant view: whether the operator assistant runs, its Telegram state, the live sessions it
++ * sees and the requests waiting for an answer. Chat, settings and rights editing belong to a later phase (A3).
++ */
++export function AssistantView({ load = assistantStatus, pollMs = POLL_MS }: Props) {
++  const [status, setStatus] = useState<AssistantStatusView | null>(null);
++  const [failed, setFailed] = useState<string | null>(null);
++  const [busy, setBusy] = useState(true);
++  const alive = useRef(true);
++  const version = useRef(0);
++
++  const refresh = useCallback(async () => {
++    const mine = ++version.current;
++    setBusy(true);
++    try {
++      const next = await load();
++      if (!alive.current || mine !== version.current) return;
++      setStatus(next);
++      setFailed(null);
++    } catch (error) {
++      if (!alive.current || mine !== version.current) return;
++      setFailed(error instanceof Error && error.message ? error.message : "The assistant status could not be read.");
++    } finally {
++      if (alive.current && mine === version.current) setBusy(false);
++    }
++  }, [load]);
++
++  useEffect(() => {
++    alive.current = true;
++    void refresh();
++    const timer = window.setInterval(() => void refresh(), pollMs);
++    return () => {
++      alive.current = false;
++      window.clearInterval(timer);
++    };
++  }, [refresh, pollMs]);
++
++  const telegram = status ? telegramLine(status.telegram) : null;
++  return (
++    <div className="settings-view assistant-view">
++      <div className="settings-head">
++        <h1>Assistant</h1>
++        <Button size="sm" onClick={() => void refresh()} aria-busy={busy}>Refresh</Button>
++      </div>
++      <div className="settings-content">
++        <div className="settings-panel">
++          <p className="settings-row-help">Read-only. Chat, settings and rights editing arrive in a later phase.</p>
++          {failed ? (
++            <Banner tone="danger" role="alert">
++              <span>{failed}</span>{" "}
++              <Button size="sm" onClick={() => void refresh()}>Retry</Button>
++            </Banner>
++          ) : null}
++          {!status && !failed ? <p className="settings-row-help"><Spinner label="Reading the assistant status" /> Reading the assistant status</p> : null}
++          {status && telegram ? (
++            <>
++              <section className="settings-group" aria-labelledby="assistant-state">
++                <h2 id="assistant-state">Assistant</h2>
++                <div className="settings-row">
++                  <div className="settings-row-text">
++                    <div className="settings-row-title">Process</div>
++                    <div className="settings-row-help">{status.running ? `Running${status.pid !== null ? `, pid ${status.pid}` : ""}` : "Stopped"}</div>
++                  </div>
++                  <Badge tone={status.running ? "ok" : "neutral"}>{status.running ? "running" : "stopped"}</Badge>
++                </div>
++                <div className="settings-row">
++                  <div className="settings-row-text">
++                    <div className="settings-row-title">Telegram</div>
++                    <div className="settings-row-help">
++                      {telegram.label}
++                      {telegram.error ? `: ${telegram.error.kind} at ${telegram.error.host}` : ""}
++                    </div>
++                  </div>
++                </div>
++              </section>
++              <section className="settings-group" aria-labelledby="assistant-sessions">
++                <h2 id="assistant-sessions">Sessions</h2>
++                {status.sessions.length === 0 ? (
++                  <p className="settings-row-help">No sessions seen.</p>
++                ) : (
++                  <ul className="settings-account-list" aria-label="Live sessions">
++                    {status.sessions.map((s) => (
++                      <li key={s.sessionId} className="settings-row">
++                        <div className="settings-row-text">
++                          <div className="settings-row-title">{s.name}</div>
++                          <div className="settings-row-help">{s.project} · {s.source}</div>
++                        </div>
++                        <Badge tone={s.pendingCount > 0 ? "warn" : "neutral"}>{s.pendingCount} pending</Badge>
++                      </li>
++                    ))}
++                  </ul>
++                )}
++                <p className="settings-row-help">
++                  Sources covered: {status.sourcesCovered.length ? status.sourcesCovered.join(", ") : "none"}
++                </p>
++              </section>
++              <section className="settings-group" aria-labelledby="assistant-pending">
++                <h2 id="assistant-pending">Pending requests</h2>
++                {status.pending.length === 0 ? (
++                  <p className="settings-row-help">Nothing is waiting for an answer.</p>
++                ) : (
++                  <ul className="settings-account-list" aria-label="Pending requests">
++                    {status.pending.map((p) => (
++                      <li key={p.id} className="settings-row">
++                        <div className="settings-row-text">
++                          <div className="settings-row-title">{p.class} · {p.kind} · {p.tool}</div>
++                          <div className="settings-row-help">
++                            {p.project} · <time dateTime={p.raisedAt} title={absoluteTime(p.raisedAt)}>{relativeTime(p.raisedAt)}</time>
++                          </div>
++                        </div>
++                        <Badge tone="info">{p.status}</Badge>
++                      </li>
++                    ))}
++                  </ul>
++                )}
++              </section>
++            </>
++          ) : null}
++        </div>
++      </div>
++    </div>
++  );
++}
+
+--- apps/desktop/src/platform/assistant.ts
+@@ 1,32 @@
++import { invoke } from "./backend";
++
++/** The shapes `keryx assistant status --json` and `keryx assistant pending --json` print. Field names match the CLI. */
++export interface PendingView {
++  id: string;
++  sessionId: string;
++  project: string;
++  class: string;
++  kind: string;
++  tool: string;
++  raisedAt: string;
++  status: string;
++}
++export interface AssistantSessionView {
++  sessionId: string;
++  name: string;
++  project: string;
++  source: string;
++  pendingCount: number;
++}
++export type AssistantTelegramView = "not-configured" | "configured" | { lastError?: { kind: string; host: string } };
++export interface AssistantStatusView {
++  running: boolean;
++  pid: number | null;
++  telegram: AssistantTelegramView;
++  sourcesCovered: string[];
++  sessions: AssistantSessionView[];
++  pending: PendingView[];
++}
++
++export const assistantStatus = () => invoke<AssistantStatusView>("assistant_status");
++export const assistantPending = () => invoke<PendingView[]>("assistant_pending");
+
+--- apps/desktop/src/shell/AppShell.tsx
+@@ 1,41 @@
+ import { IconButton } from "../components/Button";
+ import { useWindowWidth } from "../lib/useWindowWidth";
+ import { useEffect, useRef, useState, type ReactNode } from "react";
+ import { isTauri, listen } from "../platform/backend";
+ import { basename } from "../lib/format";
+ import { fitSidePanelWidth, SIDE_PANEL_MIN, SIDE_PANEL_MAX, MOD, usePrefs, type SideGroup } from "../lib/prefs";
+ import { SidePanel, type SideGitHubGroup } from "../panels/SidePanel";
+ import { SideRail } from "../panels/SideRail";
+ import { toggleSideGroup } from "../panels/sideGroups";
+ import { slotRef } from "../panels/sideSlots";
+ import { ConsentDialog } from "../panels/ConsentDialog";
+ import { overlayOpen } from "../components/ui";
+ import { Icon, type IconName } from "../components/Icon";
+ import { Menu, type MenuItem } from "../components/Menu";
+ import { Kbd } from "../components/ui";
+ import { projectHue, projectInitials, type ProjectActivity } from "./projectRail";
+ import type { LiveProject } from "../platform/projects";
+ import type { ReviewsTabIndicator } from "../reviews/ReviewsView";
+ 
+-export type View = "session" | "flows" | "reviews" | "metaproject" | "settings";
++/** `assistant` is global like `settings`: the operator assistant belongs to no project, so the project menu is not drawn there. */
++export type View = "session" | "flows" | "reviews" | "metaproject" | "assistant" | "settings";
+ 
+ /**
+  * The project menu in order (spec §3.2, D5): never hidden; `MOD`+digit follows the order. Pull requests and Issues are
+  * not modules: they live in the GitHub side-panel group, with the full boards in the board modal (navigation Stage 4).
+  */
+ export const PROJECT_VIEWS = [
+   { id: "session", label: "Sessions", icon: "chat", shortcut: `${MOD}1` },
+   { id: "flows", label: "Flows", icon: "board", shortcut: `${MOD}2` },
+   { id: "reviews", label: "Reviews", icon: "checklist", shortcut: `${MOD}3` },
+   { id: "metaproject", label: "Metaproject", icon: "branch", shortcut: `${MOD}4` },
+ ] as const;
+ 
+ /** The project tab a `MOD`+digit key opens: the digit is the tab's position in `PROJECT_VIEWS`; a later digit opens nothing. */
+ export function projectViewForKey(key: string): (typeof PROJECT_VIEWS)[number]["id"] | undefined {
+   return /^[1-9]$/.test(key) ? PROJECT_VIEWS[Number(key) - 1]?.id : undefined;
+ }
+ 
+ /**
+  * With `titleBarStyle: "Overlay"` the web view runs under the traffic lights and
+  * the window has no native title bar height; leave room for the lights then.
+
+--- apps/desktop/src/shell/AppShell.tsx
+@@ 146,186 @@
+ export function AppShell(p: ShellProps) {
+   const overlay = useTitlebarInset();
+   const prefs = usePrefs();
+   const windowWidth = useWindowWidth();
+   useSidePanelShortcuts(p.onPalette);
+   const showRail = p.view !== "settings";
+   // A remembered GitHub group is drawn only while the window gives it; the work area keeps the room otherwise.
+   const side = prefs.sidePanel !== null && (prefs.sidePanel !== "github" || !!p.github) && showRail;
+   const sidebar = prefs.sessionSidebar && windowWidth >= SIDEBAR_WINDOW_MIN ? prefs.sessionSidebarWidth : 0;
+   const sideWidth = fitSidePanelWidth(prefs.sidePanelWidth, windowWidth, sidebar);
+   // The Pull requests indicator is on the GitHub rail button since Stage 4; the menu keeps the Reviews one.
+   const reviewsNotice = p.reviewsIndicator === "attention" ? "Review waiting on you" : "";
+   return (
+     <div
+       className={`app-shell${overlay ? " titlebar-overlay" : ""}${showRail ? " with-side-rail" : ""}${side ? " with-side" : ""}`}
+       style={side ? ({ "--side-w": `${sideWidth}px` } as React.CSSProperties) : undefined}
+     >
+       <TitleBar {...p} />
+       <ProjectRail {...p} cwd={p.identity ?? p.cwd} />
+       <main className="app-main" id="main">
+-        {p.view !== "settings" && (
++        {p.view !== "settings" && p.view !== "assistant" && (
+           <nav className="project-views" aria-label={`Project views for ${basename(p.cwd)}`}>
+             {PROJECT_VIEWS.map(({ id, label, icon, shortcut }) => {
+               const notice = id === "reviews" ? reviewsNotice : "";
+               return <button key={id} aria-current={p.view === id ? "page" : undefined}
+                 title={`${label} (${shortcut})${notice ? " · " + notice : ""}`} onClick={() => p.onView(id)}>
+                 <Icon name={icon} size={15} />
+                 {label}
+                 {notice && <>
+                   <span className="review-tab-dot reviews-tab-dot" data-indicator={p.reviewsIndicator} aria-hidden="true" />
+                   <span className="sr-only">, {notice}</span>
+                 </>}
+                 {id === "flows" && p.flowsActive > 0 && <span className="sr-only">, {p.flowsActive} active flows</span>}
+               </button>;
+             })}
+           </nav>
+         )}
+         <div className="project-content">{p.children}</div>
+       </main>
+       <SidePanel
+         minWidth={fitSidePanelWidth(SIDE_PANEL_MIN, windowWidth, sidebar)}
+
+--- apps/desktop/src/shell/AppShell.tsx
+@@ 337,369 @@
+         {projects.map((path) => (
+           <div role="listitem" key={path}>
+             <ProjectButton
+               path={path}
+               configuredName={p.projectNames?.get(path)}
+               current={path === cwd}
+               active={path === cwd && view !== "settings"}
+               activity={path === cwd ? activity : (live.find((l) => l.cwd === path)?.activity ?? "idle")}
+               running={path !== cwd && live.some((l) => l.cwd === path)}
+               onOpen={() => (path === cwd ? onView?.("session") : onSwitchProject(path))}
+               onMenu={(anchor) => setMenu({ path, anchor })}
+             />
+           </div>
+         ))}
+         <button className="rail-project rail-add" onClick={onOpenFolder} title={`Add a project (${MOD}O)`} aria-label="Add a project">
+           <Icon name="plus" size={16} />
+         </button>
+       </div>
+       {menu ? <Menu anchor={menu.anchor} items={items} onClose={() => setMenu(null)} label="Project" width={300} /> : null}
+       <div className="grow" />
++      {onView && <button className={`rail-btn${view === "assistant" ? " is-active" : ""}`} onClick={() => onView("assistant")}
++        aria-current={view === "assistant" ? "page" : undefined} title="Assistant">
++        <Icon name="bell" size={18} />
++        <span className="rail-label">Assistant</span>
++      </button>}
+       {onView && <button className={`rail-btn${view === "settings" ? " is-active" : ""}`} onClick={() => onView("settings")}
+         aria-current={view === "settings" ? "page" : undefined} title={`Settings (${MOD},)`}>
+         <Icon name="settings" size={18} />
+         <span className="rail-label">Settings</span>
+       </button>}
+     </nav>
+   );
+ }
+
+--- apps/desktop/src/assistant/AssistantView.dom.test.tsx
+@@ 1,114 @@
++import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
++import type { Root } from "react-dom/client";
++import { registerDom, unregisterDom } from "../test/dom";
++import type { AssistantStatusView } from "../platform/assistant";
++
++let root: Root;
++let host: HTMLElement;
++let React: typeof import("react");
++let AssistantView: typeof import("./AssistantView").AssistantView;
++
++const status: AssistantStatusView = {
++  running: true,
++  pid: 4242,
++  telegram: { lastError: { kind: "timeout", host: "api.telegram.org" } },
++  sourcesCovered: ["claude", "codex"],
++  sessions: [
++    { sessionId: "s1", name: "Fix login", project: "/dev/alpha", source: "claude", pendingCount: 2 },
++    { sessionId: "s2", name: "Docs pass", project: "/dev/beta", source: "codex", pendingCount: 0 },
++  ],
++  pending: [
++    { id: "p1", sessionId: "s1", project: "/dev/alpha", class: "permission", kind: "tool", tool: "Bash", raisedAt: new Date(Date.now() - 120_000).toISOString(), status: "waiting" },
++  ],
++};
++
++beforeAll(async () => {
++  registerDom();
++  React = await import("react");
++  AssistantView = (await import("./AssistantView")).AssistantView;
++  host = document.createElement("div");
++  document.body.append(host);
++  root = (await import("react-dom/client")).createRoot(host);
++});
++
++afterAll(async () => {
++  await React.act(() => root.unmount());
++  await unregisterDom();
++});
++
++beforeEach(async () => {
++  await React.act(() => root.render(null));
++});
++
++const LONG = 3_600_000; // no poll fires inside a test unless one asks for it
++const button = (label: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === label);
++async function mount(load: () => Promise<AssistantStatusView>, pollMs = LONG) {
++  await React.act(async () => { root.render(<AssistantView load={load} pollMs={pollMs} />); });
++  await React.act(async () => { await Promise.resolve(); });
++}
++
++test("renders the process, Telegram error, sessions with sources and the pending list", async () => {
++  await mount(async () => status);
++  const text = host.textContent ?? "";
++  expect(text).toContain("Running, pid 4242");
++  expect(text).toContain("Last delivery failed: timeout at api.telegram.org");
++  expect(text).toContain("Sources covered: claude, codex");
++  const sessions = Array.from(host.querySelectorAll('ul[aria-label="Live sessions"] li'));
++  expect(sessions).toHaveLength(2);
++  expect(sessions[0]!.textContent).toContain("Fix login");
++  expect(sessions[0]!.textContent).toContain("/dev/alpha");
++  expect(sessions[0]!.textContent).toContain("claude");
++  expect(sessions[0]!.textContent).toContain("2 pending");
++  const pending = Array.from(host.querySelectorAll('ul[aria-label="Pending requests"] li'));
++  expect(pending).toHaveLength(1);
++  for (const part of ["permission", "tool", "Bash", "/dev/alpha", "waiting"]) expect(pending[0]!.textContent).toContain(part);
++  expect(pending[0]!.querySelector("time")).not.toBeNull();
++});
++
++test("a stopped assistant without Telegram shows the empty state", async () => {
++  await mount(async () => ({ running: false, pid: null, telegram: "not-configured", sourcesCovered: [], sessions: [], pending: [] }));
++  const text = host.textContent ?? "";
++  expect(text).toContain("Stopped");
++  expect(text).toContain("Not configured");
++  expect(text).toContain("No sessions seen.");
++  expect(text).toContain("Nothing is waiting for an answer.");
++  expect(host.querySelector('ul[aria-label="Live sessions"]')).toBeNull();
++});
++
++test("a failed read shows an error with Retry, and Retry loads the status", async () => {
++  let calls = 0;
++  await mount(async () => {
++    calls += 1;
++    if (calls === 1) throw new Error("The assistant status reader failed.");
++    return status;
++  });
++  expect(host.querySelector('[role="alert"]')?.textContent).toContain("The assistant status reader failed.");
++  expect(host.textContent).not.toContain("Sessions");
++  const retry = button("Retry");
++  expect(retry).toBeDefined();
++  await React.act(async () => { retry!.click(); });
++  await React.act(async () => { await Promise.resolve(); });
++  expect(calls).toBe(2);
++  expect(host.querySelector('[role="alert"]')).toBeNull();
++  expect(host.textContent).toContain("Fix login");
++});
++
++test("Refresh reads again and the view polls on its interval", async () => {
++  let calls = 0;
++  await mount(async () => { calls += 1; return status; }, 20);
++  const first = calls;
++  expect(first).toBeGreaterThanOrEqual(1);
++  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 120)); });
++  expect(calls).toBeGreaterThan(first);
++  const before = calls;
++  await React.act(async () => { button("Refresh")!.click(); });
++  expect(calls).toBeGreaterThan(before);
++});
++
++test("the view is read-only: no form fields and no action beyond Refresh and Retry", async () => {
++  await mount(async () => status);
++  expect(host.querySelectorAll("input, textarea, select, form")).toHaveLength(0);
++  const labels = Array.from(host.querySelectorAll("button")).map((b) => b.textContent?.trim());
++  expect(labels).toEqual(["Refresh"]);
++  expect(host.textContent).toContain("Read-only");
++});
+
+--- apps/desktop/src/shell/ProjectNavigation.dom.test.tsx
+@@ 125,187 @@
+       onNewWindow={noop} onCloseProject={noop} onPalette={noop} github={github}><span /></AppShell>;
+   }
+   try {
+     await React.act(() => setPrefs({ sidePanel: "github" }));
+     // Not connected: the remembered group is kept, but nothing is drawn and the work area keeps the whole width.
+     await React.act(() => root.render(<Shell />));
+     expect(host.querySelector(".app-shell")?.classList.contains("with-side")).toBe(false);
+     expect(host.querySelector(".side-panel")).toBeNull();
+     expect(getPrefs().sidePanel).toBe("github");
+     // Connected: the panel shows the group with the window's head and content.
+     await React.act(() => root.render(<Shell github={{ head: <span>@ann</span>, content: <p>GitHub lists</p> }} />));
+     expect(host.querySelector(".app-shell")?.classList.contains("with-side")).toBe(true);
+     expect(host.querySelector(".side-panel .side-group-title")?.textContent).toBe("GitHub");
+     expect(host.querySelector(".side-panel .side-group-meta")?.textContent).toBe("@ann");
+     expect(host.querySelector(".side-panel .github-pane")?.textContent).toBe("GitHub lists");
+   } finally {
+     await React.act(() => setPrefs({ sidePanel: before }));
+   }
+ });
+ 
++test("Assistant is a global rail destination: it opens outside the project menu and returns to it", async () => {
++  function Window() {
++    const [view, onView] = React.useState<View>("session");
++    const noop = () => {};
++    return (
++      <AppShell cwd="/dev/alpha" projects={["/dev/alpha"]} view={view} onView={onView} title={view} status={{ tone: "ok", label: "Ready" }}
++        flowsActive={0} activity="idle" recents={[]} live={[]} onRemoveProject={noop} onOpenFolder={noop} onSwitchProject={noop}
++        onNewWindow={noop} onCloseProject={noop} onPalette={noop}>
++        <span>{view}</span>
++      </AppShell>
++    );
++  }
++  await React.act(() => root.render(<Window />));
++  const global = host.querySelector('nav[aria-label="Projects and settings"]')!;
++  const assistant = Array.from(global.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Assistant")!;
++  expect(assistant).toBeDefined();
++  await React.act(() => assistant.click());
++  expect(host.querySelector("main nav")).toBeNull();
++  expect(assistant.getAttribute("aria-current")).toBe("page");
++  await React.act(() => global.querySelector<HTMLButtonElement>('[aria-label="alpha"]')!.click());
++  expect(host.querySelector("main nav")?.getAttribute("aria-label")).toBe("Project views for alpha");
++});
++
+ test("the project navigation can wrap to keep all its destinations in the visible pane", () => {
+   const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+   const rule = css.match(/^\.project-views\s*\{([^}]*)\}/m)?.[1];
+   expect(rule).toMatch(/(?:^|;)\s*flex-wrap:\s*wrap\s*;/);
+ });
+ 
+ test("App preserves tab state and starts a background review from the originating session; AC16 a PR without Flow and review opens one bound session whose /review run shows on the card", () => {
+   const fixture = fileURLToPath(new URL("../test/app-navigation.fixture.tsx", import.meta.url));
+   execFileSync(process.execPath, ["--loader", ".png:file", fixture], { timeout: 8000, stdio: "pipe" });
+ });
+ 
+ test("AC9 Create Flow in the App: the bound session gets the flow prompt, the one new package is offered and linked only on Link, Dismiss, two packages and a coalesced press link none; one open per PR; AC12 an Issue card counts its bound session", () => {
+   const fixture = fileURLToPath(new URL("../test/app-work-row.fixture.tsx", import.meta.url));
+   execFileSync(process.execPath, [fixture], { timeout: 8000, stdio: "pipe" });
+ });
+ 
+ test("Fix findings in the App: the Reviews tab opens the PR's bound session (a new bound one when none exists) with the findings prompt, not sent, and the one new package is offered on the PR's work row and linked only on Link; on a PR with a Flow (bound session's flow flag or prUrl) the Flow's session gets a fix-round prompt", () => {
+   const fixture = fileURLToPath(new URL("../test/app-fix-findings.fixture.tsx", import.meta.url));
+   execFileSync(process.execPath, [fixture], { timeout: 8000, stdio: "pipe" });
+ });

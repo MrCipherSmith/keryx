@@ -1,0 +1,31 @@
+STATUS: DONE
+
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "Wave 4, slice-06. I read all 2524 lines. The edits to existing code are cli-registry (import, route, USAGE_BODY lines, the group list, RICH_GROUP_HELP), group-subcommands, import-zones, help-groups (slash and cli entries), agent-commands (registry entry), shell.ts (import, READLINE_AGENT_COMMANDS, dispatch branch) and tui-shell.ts (import, dispatch branch). All of them are additive, and I found no change in behaviour for users who never use the assistant. No shared helper's signature changed: optionValue and rejectUnknownFlags are called with their existing shapes, and keryxConfigDir/ensureKeryxSubdir are only consumed. On ordering, /assistant sits after /diag and therefore after /ac, so the first match in the composer dropdown for '/a' is still /ac, and no prefix that used to be unique becomes ambiguous. The help column width is unchanged because /assistant (10 characters) is shorter than /remote-control. The USAGE_BODY continuation lines use the existing 47-space indent, and the block comes after 'governance show', so groupUsage('governance') still ends at the next 'keryx' line. The cli.ts router: 'keryx assistant' with no argument and with --help still prints help through RICH_GROUP_HELP before any route runs, so 'telegram set-token --help' does not read stdin. GROUP_SUBCOMMANDS now includes 'assistant' (with hidden 'run'), and the cli.test unknown-subcommand sweep covers it. cli-reference-coverage scrapes `command === \"run\"`; the '## assistant' section contains the substring 'run' ('already runs'), so it passes. Import zones: 'assistant' is a client zone, imported only from commands/acp (adapter) and tui (client), the same direction as 'remote'. The assistant modules have no top-level side effects, so the new static imports in shell.ts, tui-shell.ts and cli-registry add load cost but do not change behaviour for non-users (the acp<->assistant cycle is already reported). The readline /assistant passes keryxConfigDir(runtime.cacheDir), which falls back to the same default directory as the CLI. The TUI passes none, which is the same default.",
+  "findings": [],
+  "slices": [{"id": "slice-06", "status": "DONE", "coverage": "whole slice read (lines 1-2524); dependents checked: cli.ts router, cli-reference-coverage.test, cli.test group sweep, agent-commands filter/render, confusable test, help-groups.test width/order checks, import-zones importers"}],
+  "stats": {"blocker": 0, "major": 0, "minor": 0, "info": 0}
+}
+```
+
+## Summary
+
+- I found no regression in slice-06's edits to existing code. Every edit is an additive registration: a CLI route, usage lines, a group list entry, rich help, group subcommands, an import zone, help-group entries, a slash registry entry, and the readline and TUI dispatch branches. None of them changes a path that a user who never uses the assistant takes.
+- Checked and found not broken:
+  - Composer first-match and ordering (/ac still comes first for "/a").
+  - Help column widths.
+  - USAGE_BODY group slicing.
+  - The `--help` interception before routing.
+  - The unknown-subcommand router and its test sweep.
+  - Subcommand coverage in the CLI reference (hidden `run` included).
+  - The import-zone direction.
+  - The default directory used by the readline and TUI `/assistant`.
+- Coverage caveats:
+  - The blast-radius record is capped. 40 files were retained, 26 were dropped by the cap and 526 are in the dropped list (mostly tests). For this slice I checked the relevant dropped tests by hand: `cli.test.ts`, `cli-reference-coverage.test.ts`, `help-groups.test.ts` and `agent-commands.confusable.test.ts`.
+  - The radius cannot answer for the docs changes (`docs/docs/cli-reference.md`, `commands-by-task.md`), because they are listed as unresolved.
+  - The graph does not see string-keyed edges, such as the `CLI_ROUTES` lookup and the slash-name dispatch. I read those by hand.
+
+Not run: tests-to-run (operator instruction: CI runs tests)

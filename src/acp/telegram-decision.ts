@@ -1,5 +1,5 @@
-/** Who may answer a projected operation: the desktop client, a Telegram topic, or a shared Hub session. */
-export type DecisionSource = "desktop" | "telegram" | "hub";
+/** Who may answer a projected operation: the desktop client, a Telegram topic, a shared Hub session, or the operator through the assistant. */
+export type DecisionSource = "desktop" | "telegram" | "hub" | "assistant";
 
 /** A single decision shared by projections of one pending ACP operation. */
 export type DecisionOutcome<T> =

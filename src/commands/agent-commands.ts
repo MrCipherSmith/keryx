@@ -235,6 +235,12 @@ export const AGENT_SLASH_COMMANDS: readonly AgentSlashCommand[] = [
     modes: AGENT_ONLY,
   },
   {
+    // Flow 540: the operator assistant's status and the requests waiting for the operator, as text.
+    name: "/assistant",
+    description: "The operator assistant: whether it runs, the sessions it sees, the requests waiting for you: /assistant [pending]",
+    modes: AGENT_ONLY,
+  },
+  {
     // Flow 362: TUI-only, same reasoning as /governance — the list modal needs
     // the OpenTUI surface. Reads the index; never rebuilds it.
     name: "/product",

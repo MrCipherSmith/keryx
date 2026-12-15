@@ -1,0 +1,93 @@
+STATUS: DONE
+
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "slice-03 is the test half of the assistant (17 test files under src/assistant). Read in full. No blocker or major. Four minor defects: the spec's 'a timeout sets the row undelivered' is implemented as `dropped` at both deadline sites and pinned that way by the AC9 test; an undelivered send is journaled with outcome `dropped`; one AC1 assertion in process.test.ts is a floating promise that does not gate its test; the AC11 'concurrent resolvers' test runs a synchronous resolver serially and so tests no concurrency.",
+  "slices": [{"id": "slice-03", "coverage": "all 3029 lines read", "status": "DONE"}],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/assistant/callbacks.ts",
+      "line": null,
+      "quote": "const closed = resolveRequest(request.id, { status: \"dropped\", reason: \"deadline-passed\" }, deps.dir);",
+      "problem": "Specification §5 (Telegram contract) says 'A send failure or a timeout sets the row `undelivered`', and AC9 repeats it ('a send failure or timeout records `undelivered`'). Only the send-failure path writes `undelivered` (escalation.ts catch). Both timeout paths write `dropped`: callbacks.ts closeExpired (deadline-passed, after posting) and escalation.ts (`{ status: \"dropped\", reason: \"deadline-passed-before-send\" }`, before posting). telegram-callbacks.test.ts pins the divergence ('a request nobody answered by its deadline is `dropped`') and its header comment rewrites the AC as 'records `undelivered` / `dropped`'.",
+      "impact": "Spec/AC wording and shipped behaviour disagree on a row status that other readers (status, pending list, Desktop panel, journal queries) may filter on. The session side treats `dropped` and `undelivered` alike (both fall back to the human), so no request is answered wrongly; the cost is a contract a later phase (A2 breaker, which counts undelivered) will read differently from the code.",
+      "suggested_fix": "Decide one: either write `undelivered` with reason `deadline-passed` / `deadline-passed-before-send` at both sites and update the two tests, or amend specification §5 and AC9 to say a deadline closes the row `dropped` and only a send failure is `undelivered`.",
+      "evidence": "specification.md line 88; AC9 in acceptance-criteria.md; callbacks.ts closeExpired; escalation.ts line 257 `resolveRequest(row.id, { status: \"dropped\", reason: \"deadline-passed-before-send\" }, ...)`; slice-03 telegram-callbacks.test.ts 'a request nobody answered by its deadline is `dropped`, never allowed or denied' and telegram-escalation.test.ts 'a request already past its deadline is not posted: it is dropped'.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff",
+      "slices": ["slice-03"],
+      "class_scope": {
+        "sites": ["src/assistant/callbacks.ts:110", "src/assistant/escalation.ts:257"],
+        "enumeration_method": "keryx ctx rg -n \"deadline-passed\" src/assistant: two non-test writers, both `dropped`; `undelivered` written only at escalation.ts:284 (send failure)."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/assistant/escalation.ts",
+      "line": null,
+      "quote": "journal(row.id, () => journalDropped({ ...base, ruleMatched: reason, model, note: `undelivered: send failed (${describeError(error)})` }, deps.dir));",
+      "problem": "A failed send resolves the row `undelivered` but journals it through journalDropped, so the decision record says `outcome: \"dropped\"`. The test pins this: `expect(listDecisions(dir)).toMatchObject([{ outcome: \"dropped\", decidedBy: \"assistant\" }])` right after asserting the row is `undelivered`. The only trace of 'undelivered' in the journal is free text in `note`.",
+      "impact": "`listDecisions(dir, { outcome })` and anything built on the journal (AC13 audit, `keryx assistant` journal views) cannot tell a delivery failure from a deadline or stale-state drop without parsing the note; the row store and the journal disagree on the status of the same request.",
+      "suggested_fix": "Give the journal an `undelivered` outcome (journalUndelivered, or an outcome parameter on journalDropped) and assert it in telegram-callbacks.test.ts 'a failed send records the row `undelivered`'.",
+      "evidence": "escalation.ts lines 284-286; slice-03 telegram-callbacks.test.ts: `expect(status).toMatchObject({ ok: true, status: \"undelivered\" })` followed by `expect(listDecisions(dir)).toMatchObject([{ outcome: \"dropped\", decidedBy: \"assistant\" }])`; audit-journal.test.ts shows the journal module exports only journalDropped/journalEscalation/journalOperatorAnswer as writers.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff",
+      "slices": ["slice-03"]
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/assistant/process.test.ts",
+      "line": null,
+      "quote": "expect(assistantStatus({ dir, isAlive: (pid) => pid === 333, feed: emptyFeed })).resolves.toMatchObject({ running: true, pid: 333 });",
+      "problem": "`expect(promise).resolves.toMatchObject(...)` returns a promise that is not awaited. The test then aborts the loop, awaits shutdown (which deletes the pid file) and ends; the assertion settles whenever assistantStatus finishes, unattached to this test. It is the only assertion that a stale lock/pid from a dead process is actually replaced by the new pid.",
+      "impact": "If the stale-lock replacement regressed (status still reporting 999999 or not running), the failure would surface as an unhandled rejection attributed elsewhere, or not at all, instead of failing 'a stale lock and pid file from a dead process are replaced'. The AC1 test asserts less than it reads.",
+      "suggested_fix": "`await expect(assistantStatus({ ... })).resolves.toMatchObject({ running: true, pid: 333 });` before `controller.abort()`.",
+      "evidence": "keryx ctx rg -n \"resolves\\.\" src/assistant src/acp: the single `.resolves` in the assistant tests, in process.test.ts, without `await`.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff",
+      "slices": ["slice-03"]
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "src/assistant/restart-recovery.test.ts",
+      "line": null,
+      "quote": "Promise.resolve().then(() => resolveRequest(\"r1\", { status: \"answered\", answer: { decision: \"allow\" }, reason: `writer-${index}` }, dir)),",
+      "problem": "'concurrent resolvers produce exactly one applied resolution' wraps a synchronous function (`export function resolveRequest(...): ResolveResult`) in microtasks. Microtasks run one after another on one thread, so the twelve calls are strictly sequential; the test is identical to calling resolveRequest twelve times in a loop and never exercises two writers racing on the resolution file.",
+      "impact": "AC11 'answerable exactly once' rests on the broker's create-exclusive write holding against a real second writer (the Telegram callback process vs. the Desktop/CLI or the session dropping the row). The test name claims that property; nothing checks it, so a regression to check-then-write would still pass.",
+      "suggested_fix": "Race real writers: spawn N `bun -e` child processes (or Workers) that call resolveRequest on the same dir and id, then assert exactly one `{ ok: true }`; or rename the test to 'a second resolve is refused' so it does not claim concurrency.",
+      "evidence": "broker.ts line 108 `export function resolveRequest(id: string, resolution: AssistantResolution, dir?: string, now: () => Date = () => new Date()): ResolveResult` (synchronous); slice-03 restart-recovery.test.ts 'concurrent resolvers' block.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff",
+      "slices": ["slice-03"]
+    }
+  ],
+  "stats": {"blocker": 0, "major": 0, "minor": 4, "info": 0}
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Worktree: /home/altsay/keryx-assistant (PR 1529), slice-03 (17 test files under src/assistant, 3029 lines, read in full)
+- Spec compliance gate: ran against specification.md and the AC list of flow 540
+
+### Summary
+The slice holds only tests. The behaviour they pin matches the AC list, with one exception: the spec and AC9 say a timeout sets the row `undelivered`, but the code and tests use `dropped` (F-001). A failed send is also journaled as `dropped` (F-002). Two tests check less than their names claim: an AC1 assertion that is never awaited (F-003), and an AC11 "concurrent" test that runs serially (F-004). Items already reported in earlier waves are not repeated.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 4  |  info: 0
+
+Not run: tests-to-run (operator instruction: CI runs tests)
+
+Routing audit: graph_used: no (not-relevant: bounded slice review, files named by the slice); wiki_used: no (not-relevant: intent came from spec + AC files); ctx_used: yes (keryx ctx rg); raw_rg_used: no.

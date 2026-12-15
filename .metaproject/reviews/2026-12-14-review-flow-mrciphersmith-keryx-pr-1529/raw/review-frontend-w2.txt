@@ -1,0 +1,48 @@
+STATUS: DONE
+
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "summary": "slice-02 (1742 lines) read in full. It holds docs (cli-reference, commands-by-task, the operator-assistant requirements package, roadmap), the ACP assistant leg and its test, the ACP server races, and the ACP shell-command wiring for /assistant. No React, MobX or Desktop component code is in this slice. The /assistant wiring is complete: runner id, RUNNERS row, HINTS row, registry row in agent-commands.ts, HELP_GROUPS entry, readline shell, TUI shell and generated commands-by-task row. One minor defect: the ACP runner for /assistant drops host.configDir, which every sibling config-reading runner passes.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/acp/shell-command-runners.ts",
+      "line": null,
+      "quote": "  assistant: async (_host, args) => text(await runAssistantCommand(args)),",
+      "problem": "The ACP `/assistant` runner ignores `host.configDir`. `ShellCommandHost.configDir` is documented as \"The user-global config directory the settings commands read and write\", and the sibling runners that read user-global state pass it on: `runRenderingCommand(args, host.configDir)`, `remotePolicyText(args, { dir: host.configDir })`, `runExternalAgentsCommand(args, host.cwd, host.configDir)`. `runAssistantCommand(argText, dir?)` accepts the directory and resolves the assistant dir through `keryxConfigDir(dir)`. The readline shell passes it too (`runAssistantCommand(rest, configDir)` in src/commands/shell.ts).",
+      "impact": "An ACP connection started with `shellConfigDir` makes Desktop's `/assistant` read the real `~/.keryx/assistant` instead of the configured directory, so Desktop and the readline shell can show different status and pending lists for the same configuration. Production never sets `shellConfigDir` today, so the visible effect is on tests and on any future host that sets it. A test that sandboxes the ACP server reads, and may report on, the developer's real assistant state.",
+      "suggested_fix": "`assistant: async (host, args) => text(await runAssistantCommand(args, host.configDir)),`. Also consider sending `options.shellConfigDir` into `createAssistantSeam` when `options.assistant?.dir` is absent, so the leg and the `/assistant` view read one directory.",
+      "evidence": "src/acp/shell-command-runners.ts:119 (ShellCommandHost.configDir doc), lines 426/429/475 (siblings pass host.configDir), line 397 (assistant does not); src/tui/assistant-command.ts:22 `runAssistantCommand(argText: string, dir?: string)`; src/assistant/paths.ts:32-33 `assistantDirPath(dir) -> keryxConfigDir(dir)`; src/commands/shell.ts:3169 passes configDir. `keryx ctx rg shellConfigDir src --glob '!*.test.ts'`: set only as an option in server.ts, never in production callers.",
+      "confidence": "high",
+      "reviewer": "review-frontend",
+      "location_class": "in-diff"
+    }
+  ],
+  "slices": ["slice-02"],
+  "inputs_unreadable": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 0 }
+}
+```
+
+## Frontend review, slice-02
+
+- **What the slice holds:** docs, the requirements package, `src/acp/assistant-leg.ts` and its test, `server.ts`, `telegram-approval.ts` and `telegram-decision.ts` race changes, and the ACP `/assistant` slash-command wiring in `shell-commands.ts` and `shell-command-runners.ts`. It has no React, MobX or Desktop component code, so the MobX and component checklist (Parts A–D) does not apply.
+- **Slash-command wiring:** all of these are present and agree:
+  - the runner id union
+  - the `RUNNERS` map in both files
+  - the `HINTS` row (`pending (optional)`)
+  - the registry row in `agent-commands.ts`, marked `AGENT_ONLY`
+  - the `HELP_GROUPS` entry (the generated `commands-by-task.md` row matches it)
+  - the readline-shell and TUI-shell dispatch
+
+  The surface defaults to `text`. Busy handling goes through the shared `classifyBusyDispatch`, the same as the TUI.
+- **Display-text parity:** Shell, CLI and ACP all render text through the same `src/assistant/display.ts` builders. The palette and help wording varies slightly ("and the requests…" vs "the requests…"), which follows the existing `/notes` and `/diag` convention and is not reported.
+- **Finding:** F-001 (minor). The ACP `/assistant` runner does not pass `host.configDir`, unlike its config-reading siblings and the readline shell.
+- I did not repeat the items you listed as already known.
+
+Routing audit: graph_used: no (the slice is a bounded diff, and call sites were found by text search); wiki_used: not-relevant; ctx_used: yes (`keryx ctx rg`); raw_rg_used: no. Raw `sed` was used to read exact line ranges.
+
+Not run: tests-to-run (operator instruction: CI runs tests)

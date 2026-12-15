@@ -1,0 +1,21 @@
+{
+  "reviewer": "review-frontend",
+  "wave": 1,
+  "waves": 4,
+  "slices": [
+    "slice-01"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-01",
+      "path": "/home/altsay/keryx-assistant/.metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-01.diff",
+      "bytes": 116493
+    }
+  ],
+  "result": "raw/review-frontend-w1.txt",
+  "tier": "strong",
+  "tierReason": "Broad assigned source changes require deeper analysis.",
+  "modelClass": "expert",
+  "declaredTier": "standard",
+  "definition": ".metaproject/skills/gdskills/review/review-frontend/SKILL.md"
+}

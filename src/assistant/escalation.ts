@@ -1,0 +1,598 @@
+// Posting an escalation to the operator's Telegram topic (flow 540, task T7, AC8, R13, R14).
+//
+// For every pending broker row that has not been posted yet, this step asks the AnswerProvider for its
+// suggestion and sends ONE message into the machine's assistant topic:
+//
+//   1 the request in one line, and its effective class
+//   2 project and session
+//   3 why the operator is being asked
+//   4 the suggested answer, with its reason
+//   5 the full request, redacted (for a question: the question and every option, the recommended one
+//     marked, and which option Allow selects)
+//   then only the buttons the request kind can use (`answerVerbs`).
+//
+// The operator can never allow what they cannot see. The full request is shown up to `DETAIL_MAX`
+// characters; when anything is still cut, no Allow button is offered and the message says to answer at
+// the session. The same holds for a question the session leg had to cut before it wrote the row (the row
+// carries `truncated: true`), and for a request holding bidi, zero-width, format or control characters:
+// those are shown as `⟦U+XXXX⟧` everywhere in the message, and a line break inside an option is shown as
+// `⏎`, so option text cannot fake an option line. A permission offers Allow and Deny (an own text means nothing to a permission). A
+// question offers Deny (the session's cancel), Other (an option id or label, or an own answer when the
+// question allows one), and Allow only when exactly one option is recommended and the question is not
+// a floor class, so Allow always selects an option the message names. The offered verbs are kept with
+// the record, and callbacks.ts refuses any other verb before anything is written.
+//
+// The whole phase is suggest-only. Nothing here writes an allow or a deny: the provider's outcome is
+// read for its suggestion and its reason, and an `answer` arm (A2) is ignored. What reaches the session
+// is decided by a verified button press in callbacks.ts, and by nothing else.
+//
+// The message id is kept next to the row, in `inbox/<id>.escalation.json`. That is a second file, not
+// a field of the request or the resolution: the request is written once by the session and the
+// resolution is created exactly once, so neither can carry a value that appears later, and an extra
+// file name is ignored by every existing reader (it is not a request id).
+//
+// A send that fails records the row `undelivered` and drops it from the assistant's hands: the session
+// is told at once, falls back to its own human legs, and no allow and no deny exists for the request.
+// A request already past its deadline is not posted at all (its session stopped waiting): it is
+// recorded `dropped`. The model is given only the row's remaining time (less a margin for the send),
+// and the deadline is checked again after it answers, so a slow model never posts a dead request.
+//
+// Status choice (spec section 5 says "a send failure or a timeout sets the row undelivered"): an expired
+// deadline stays `dropped` (nobody waits any more; nothing failed to arrive), while a failed delivery is
+// `undelivered` in the row AND in the journal (`journalUndelivered`), so the two always agree.
+//
+// Everything shown to the operator is redacted with `redactSensitiveText` and then escaped for
+// Telegram HTML; the request text is data and never markup.
+
+import path from "node:path";
+import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+import { escapeHtml } from "../remote/format-html";
+import { isBotApiError, type BotApi, type InlineKeyboard } from "../remote/types";
+import { redactSensitiveText } from "../security/service";
+import { decidedBeforeModel, effectiveClass, type AnswerOutcome, type AnswerProvider } from "./answer-provider";
+import { listPending, requestStatus, resolveRequest } from "./broker";
+import { journalDropped, journalEscalation, journalUndelivered, type DecisionBase } from "./journal";
+import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
+import { loadRights } from "./rights";
+import type { AssistantTelegramConfig } from "./telegram-config";
+import { sendToAssistantTopic } from "./telegram-topic";
+import { isFloorClass, type AssistantRequest } from "./types";
+
+/** `(kind, detail)`: a short fact the process may log. Never carries a token or a request body. */
+export type TelegramEventSink = (kind: string, detail: string) => void;
+
+export type CallbackVerb = "allow" | "deny" | "other";
+export const CALLBACK_PREFIX = "ast";
+/** Telegram's limit for `callback_data`. */
+export const CALLBACK_DATA_MAX_BYTES = 64;
+
+export function callbackData(verb: CallbackVerb, requestId: string): string {
+  const data = `${CALLBACK_PREFIX}:${verb}:${requestId}`;
+  if (Buffer.byteLength(data, "utf8") > CALLBACK_DATA_MAX_BYTES) throw new Error("callback data is longer than 64 bytes");
+  return data;
+}
+
+const CALLBACK_PATTERN = /^ast:(allow|deny|other):([A-Za-z0-9_-]{1,40})$/;
+const CALLBACK_VERBS: readonly CallbackVerb[] = ["allow", "deny", "other"];
+
+// ---------------------------------------------------------------------------------------------
+// What each request kind can use. Shared by the message (escalation.ts), the press (callbacks.ts) and
+// the session leg (src/acp/assistant-leg.ts), so the buttons offered, the answers recorded and the
+// answers the session acts on are the same set.
+
+export interface AskRowOption {
+  id: string;
+  label: string;
+  description: string;
+  recommended: boolean;
+}
+
+/** The arguments of an `_keryx/ask_user` row, as the session leg writes them. */
+export interface AskRowArgs {
+  question: string;
+  options: AskRowOption[];
+  allowFreeform: boolean;
+  /**
+   * The session leg cut the question, a label or a description before the row was written. The row then
+   * cannot show what the operator would allow, so Allow is never offered for it (logic F-001, SEC-R2-001).
+   */
+  truncated: boolean;
+}
+
+export const ASK_TOOL = "_keryx/ask_user";
+
+export function isAskRow(request: Pick<AssistantRequest, "kind" | "tool">): boolean {
+  return request.kind === "ask" && request.tool === ASK_TOOL;
+}
+
+/** The question and options of an ask row, or undefined when the row is not one or its args are not usable. */
+export function askArgsOf(request: Pick<AssistantRequest, "kind" | "tool" | "args">): AskRowArgs | undefined {
+  if (!isAskRow(request) || !isRecord(request.args)) return undefined;
+  const { question, options, allowFreeform } = request.args;
+  if (typeof question !== "string" || !Array.isArray(options)) return undefined;
+  const parsed: AskRowOption[] = [];
+  for (const option of options) {
+    if (!isRecord(option) || typeof option.id !== "string" || typeof option.label !== "string") return undefined;
+    parsed.push({
+      id: option.id,
+      label: option.label,
+      description: typeof option.description === "string" ? option.description : "",
+      recommended: option.recommended === true,
+    });
+  }
+  return { question, options: parsed, allowFreeform: allowFreeform === true, truncated: request.args.truncated === true };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Characters that change what the operator reads without being seen (SEC-R2-002): bidi embeddings,
+// overrides and isolates (Trojan Source), zero-width and other format characters, line and paragraph
+// separators, and control characters. Tab, line feed and carriage return are ordinary whitespace.
+// Everything shown makes them visible as `⟦U+XXXX⟧`, and a request that holds one is never allowed with
+// one press: what the operator reads may differ in order or structure from what Allow approves.
+
+const HIDDEN_CHAR = /(?![\t\n\r])[\p{Cc}\p{Cf}\u2028\u2029]/u;
+const HIDDEN_CHARS = /(?![\t\n\r])[\p{Cc}\p{Cf}\u2028\u2029]/gu;
+
+/** True when `text` holds a character `markHidden` would make visible. */
+export function hasHiddenChars(text: string): boolean {
+  return HIDDEN_CHAR.test(text);
+}
+
+/** `text` with every bidi, format and control character (but tab, LF, CR) replaced by `⟦U+XXXX⟧`. */
+export function markHidden(text: string): string {
+  return text.replace(HIDDEN_CHARS, (char) => `⟦U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}⟧`);
+}
+
+/** A label or description on one line: an embedded line break is shown as a visible `⏎`, never as a new line. */
+function flattenLines(text: string): string {
+  return text.replace(/\r\n|[\r\n\u2028\u2029]/g, " ⏎ ");
+}
+
+/** The request holds a character that changes what the operator reads (see `markHidden`). */
+export function requestHasHiddenChars(request: AssistantRequest): boolean {
+  return hasHiddenChars(fullRequestText(request));
+}
+
+export type AllowTarget = { ok: true; option: AskRowOption } | { ok: false; reason: string };
+
+/**
+ * The option Allow selects on a question: the single recommended one, shown in the message. Refused for a
+ * floor class (an irreversible question is `destructive`), for a question the session leg had to cut, for
+ * one holding hidden characters, and when not exactly one option is recommended.
+ */
+export function askAllowTarget(request: AssistantRequest): AllowTarget {
+  const args = askArgsOf(request);
+  if (args === undefined) return { ok: false, reason: "the question cannot be read" };
+  if (isFloorClass(effectiveClass(request))) return { ok: false, reason: "this kind of question is never answered with one press" };
+  if (args.truncated) return { ok: false, reason: "the question was cut before it reached the assistant, so it is not shown in full" };
+  if (requestHasHiddenChars(request)) return { ok: false, reason: "the question holds hidden or direction-changing characters" };
+  const recommended = args.options.filter((option) => option.recommended);
+  if (recommended.length !== 1 || recommended[0] === undefined) return { ok: false, reason: "no single option is recommended" };
+  return { ok: true, option: recommended[0] };
+}
+
+/** The verbs a request kind can use at all, before anything about the message is known. */
+export function kindVerbs(request: AssistantRequest): CallbackVerb[] {
+  if (!isAskRow(request)) return requestHasHiddenChars(request) ? ["deny"] : ["allow", "deny"];
+  return askAllowTarget(request).ok ? ["allow", "deny", "other"] : ["deny", "other"];
+}
+
+export type AskTextMatch = { kind: "option"; id: string } | { kind: "own"; text: string } | { kind: "refused" };
+
+/** What an Other text means for a question: an option (by id, then label), an own answer, or nothing usable. */
+export function matchAskText(args: AskRowArgs, raw: string): AskTextMatch {
+  const text = raw.trim();
+  const byId = args.options.find((option) => option.id === text);
+  if (byId !== undefined) return { kind: "option", id: byId.id };
+  const byLabel = args.options.find((option) => option.label === text);
+  if (byLabel !== undefined) return { kind: "option", id: byLabel.id };
+  if (args.allowFreeform && text.length > 0) return { kind: "own", text };
+  return { kind: "refused" };
+}
+
+export function parseCallbackData(data: string | undefined): { verb: CallbackVerb; requestId: string } | undefined {
+  if (data === undefined || Buffer.byteLength(data, "utf8") > CALLBACK_DATA_MAX_BYTES) return undefined;
+  const match = CALLBACK_PATTERN.exec(data);
+  return match === null ? undefined : { verb: match[1] as CallbackVerb, requestId: match[2] as string };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The record kept beside the row.
+
+export interface EscalationRecord {
+  requestId: string;
+  chatId: number;
+  threadId: number;
+  messageId: number;
+  sentAt: string;
+  /** The Telegram HTML as sent, so the final state can be the same text plus one line. */
+  text: string;
+  /** Why the request came to the operator (the provider's reason). */
+  reason: string;
+  model: string | null;
+  rightsVersion: number | null;
+  suggestion?: { verdict: string; reason: string };
+  /** The buttons the message offered. A press of any other verb is refused. Absent: the kind's verbs without Allow. */
+  verbs?: CallbackVerb[];
+}
+
+/** The verbs a posted message offers: what was recorded, never more than the kind can use. Fails closed on Allow. */
+export function offeredVerbs(request: AssistantRequest, record: Pick<EscalationRecord, "verbs">): CallbackVerb[] {
+  const kind = kindVerbs(request);
+  const recorded = record.verbs ?? kind.filter((verb) => verb !== "allow");
+  return kind.filter((verb) => recorded.includes(verb));
+}
+
+function escalationFile(requestId: string, dir?: string): string {
+  return path.join(assistantInboxDir(dir), `${requestId}.escalation.json`);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The escalation of `requestId`, or undefined when none was posted or the file cannot be used. */
+export function readEscalation(requestId: string, dir?: string): EscalationRecord | undefined {
+  const read = readConfigFile(escalationFile(requestId, dir));
+  if (!read.ok) return undefined;
+  try {
+    const value: unknown = JSON.parse(read.text);
+    if (!isRecord(value) || value.requestId !== requestId) return undefined;
+    if (typeof value.chatId !== "number" || typeof value.threadId !== "number" || typeof value.messageId !== "number") return undefined;
+    if (typeof value.sentAt !== "string" || typeof value.text !== "string" || typeof value.reason !== "string") return undefined;
+    if (value.verbs !== undefined && (!Array.isArray(value.verbs) || !value.verbs.every((verb) => (CALLBACK_VERBS as readonly unknown[]).includes(verb)))) return undefined;
+    return value as unknown as EscalationRecord;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeEscalation(record: EscalationRecord, dir?: string): void {
+  ensureAssistantDir(dir, INBOX_DIRNAME);
+  writeOwnerOnlyFileAtomic(escalationFile(record.requestId, dir), `${JSON.stringify(record, null, 2)}\n`);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The message.
+
+const REQUEST_LINE_MAX = 300;
+const FIELD_MAX = 150;
+const REASON_MAX = 300;
+/**
+ * Characters of the full request shown. Telegram's limit is 4096 characters of text AFTER entity parsing
+ * (escaping does not count); every other line of the message is bounded too, so the whole message stays
+ * well under it. Longer requests are cut and lose their Allow button.
+ */
+export const DETAIL_MAX = 1_500;
+
+function oneLine(text: string, max: number): string {
+  // Hidden characters are made visible before whitespace is folded (`\s` also matches U+FEFF and U+2028).
+  const flat = markHidden(redactSensitiveText(text)).replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${clipSafe(flat, max - 1)}…` : flat;
+}
+
+function argsSummary(args: unknown): string {
+  if (typeof args === "string") return args;
+  if (isRecord(args)) {
+    for (const key of ["command", "question", "path", "file_path", "url"]) {
+      const value = args[key];
+      if (typeof value === "string" && value.length > 0) return value;
+    }
+    try {
+      return JSON.stringify(args);
+    } catch {
+      return "";
+    }
+  }
+  return args === undefined || args === null ? "" : String(args);
+}
+
+/** The request in one line: the tool and the part of its arguments an operator reads. */
+export function requestLine(request: AssistantRequest): string {
+  const summary = argsSummary(request.args);
+  return oneLine(summary.length === 0 ? request.tool : `${request.tool}: ${summary}`, REQUEST_LINE_MAX);
+}
+
+/** The reason line, in words. An unknown reason is shown as it is, redacted and clipped. */
+export function escalationReasonText(reason: string): string {
+  switch (reason) {
+    case "suggest-only":
+      return "The assistant only suggests answers; you decide.";
+    case "floor-class":
+      return "This kind of request is never answered by the assistant.";
+    case "rights-never":
+      return "Your rights file says the assistant never answers this kind of request.";
+    case "deadline-near":
+      return "Too little time was left to ask the model for a suggestion; you decide.";
+    default:
+      return `The assistant could not suggest an answer (${oneLine(reason, REASON_MAX)}).`;
+  }
+}
+
+export interface EscalationView {
+  reason: string;
+  suggestion?: { verdict: string; reason: string };
+}
+
+/** Cut `text` at `max` UTF-16 units without splitting a surrogate pair. */
+function clipSafe(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let end = max;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  return text.slice(0, end);
+}
+
+/**
+ * The full request as the operator reads it before allowing: every argument, whitespace kept. Each option
+ * stays on its own line: a line break inside an id, label or description is shown as `⏎`, so option text
+ * cannot draw an extra option line or a false "(recommended)" mark (SEC-R2-002). Not yet redacted or marked.
+ */
+function fullRequestText(request: AssistantRequest): string {
+  const ask = askArgsOf(request);
+  if (ask !== undefined) {
+    const options = ask.options.map((option) => {
+      const description = option.description.trim().length === 0 ? "" : ` - ${flattenLines(option.description)}`;
+      return `${flattenLines(option.id)}: ${flattenLines(option.label)}${option.recommended ? " (recommended)" : ""}${description}`;
+    });
+    return [ask.question, "", "Options:", ...options, "", `Own answer allowed: ${ask.allowFreeform ? "yes" : "no"}`].join("\n");
+  }
+  const { args } = request;
+  if (typeof args === "string") return args;
+  if (args === undefined || args === null) return "";
+  try {
+    return JSON.stringify(args, null, 2) ?? String(args);
+  } catch {
+    return String(args);
+  }
+}
+
+export interface RenderedEscalation {
+  text: string;
+  inlineKeyboard: InlineKeyboard;
+  /** The verbs the buttons offer; kept with the record so a press of any other verb is refused. */
+  verbs: CallbackVerb[];
+  /** False when the full request was cut, here or by the session leg before the row was written: then no Allow button is offered. */
+  fullyShown: boolean;
+  /** True when the request held hidden characters (shown as `⟦U+XXXX⟧`): then no Allow button is offered. */
+  hiddenChars: boolean;
+}
+
+const BUTTON_TEXT: Record<CallbackVerb, string> = { allow: "Allow", deny: "Deny", other: "Other answer" };
+
+/** The message text (Telegram HTML), the buttons and the verbs they offer. Pure. */
+export function renderEscalation(request: AssistantRequest, view: EscalationView): RenderedEscalation {
+  const session = request.sessionName !== undefined && request.sessionName.trim().length > 0 ? request.sessionName : request.sessionId;
+  const suggested =
+    view.suggestion === undefined
+      ? "none."
+      : `${oneLine(view.suggestion.verdict, 20)}. ${oneLine(view.suggestion.reason, REASON_MAX)}`;
+  const raw = fullRequestText(request);
+  const hiddenChars = hasHiddenChars(raw);
+  const full = markHidden(redactSensitiveText(raw));
+  // A row the session leg cut is not shown in full however short it is now (logic F-001, SEC-R2-001).
+  const cutBySession = askArgsOf(request)?.truncated === true;
+  const fitsHere = full.length <= DETAIL_MAX;
+  const fullyShown = fitsHere && !cutBySession;
+  const shown = fitsHere ? full : `${clipSafe(full, DETAIL_MAX)}…`;
+  const ask = isAskRow(request);
+  // kindVerbs already drops Allow for a cut question and for hidden characters; the length is checked here.
+  const verbs = kindVerbs(request).filter((verb) => verb !== "allow" || (fullyShown && !hiddenChars));
+  const lines = [
+    `<b>Request</b>: ${escapeHtml(requestLine(request))}`,
+    `<b>Class</b>: ${escapeHtml(effectiveClass(request))}`,
+    `<b>Project</b>: ${escapeHtml(oneLine(request.project, FIELD_MAX))} | <b>Session</b>: ${escapeHtml(oneLine(session, FIELD_MAX))}`,
+    `<b>Why you are asked</b>: ${escapeHtml(escalationReasonText(view.reason))}`,
+    `<b>Suggested answer</b>: ${escapeHtml(suggested)}`,
+    `<b>Full request</b>:`,
+    `<pre>${escapeHtml(shown.length === 0 ? request.tool : shown)}</pre>`,
+  ];
+  if (!fitsHere) {
+    lines.push(`<b>Not shown in full</b>: ${escapeHtml("the request is longer than this message can show, so Allow is not offered here; answer at the session to allow it.")}`);
+  } else if (cutBySession) {
+    lines.push(`<b>Not shown in full</b>: ${escapeHtml("the session cut the request before it reached the assistant, so Allow is not offered here; answer at the session to allow it.")}`);
+  }
+  if (hiddenChars) {
+    lines.push(`<b>Hidden characters</b>: ${escapeHtml("the request holds invisible or direction-changing characters, shown as ⟦U+…⟧, so Allow is not offered here.")}`);
+  }
+  if (ask) {
+    const target = askAllowTarget(request);
+    if (target.ok && verbs.includes("allow")) {
+      lines.push(`<b>Allow selects</b>: ${escapeHtml(oneLine(`${target.option.id}: ${target.option.label}`, FIELD_MAX))}`);
+    } else {
+      lines.push(`<b>Allow</b>: ${escapeHtml(target.ok ? "not offered, the question is not shown in full." : `not offered, ${target.reason}.`)}`);
+    }
+    lines.push(`<b>Deny</b>: ${escapeHtml("dismisses the question.")} <b>Other answer</b>: ${escapeHtml("reply with an option id or label, or your own answer if the question takes one.")}`);
+  }
+  const row = (list: CallbackVerb[]) => list.map((verb) => ({ text: BUTTON_TEXT[verb], callback_data: callbackData(verb, request.id) }));
+  const firstRow = row(verbs.filter((verb) => verb !== "other"));
+  const inlineKeyboard: InlineKeyboard = [
+    ...(firstRow.length === 0 ? [] : [firstRow]),
+    ...(verbs.includes("other") ? [row(["other"])] : []),
+  ];
+  return { text: lines.join("\n"), inlineKeyboard, verbs, fullyShown, hiddenChars };
+}
+
+/** The posted text with one closing line and no buttons. `closing` is plain text; it is escaped here. */
+export function finalText(record: Pick<EscalationRecord, "text">, label: string, closing: string): string {
+  return `${record.text}\n\n<b>${escapeHtml(label)}</b>: ${escapeHtml(oneLine(closing, REASON_MAX))}`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The step.
+
+export interface EscalationDeps {
+  bot: BotApi;
+  telegram: AssistantTelegramConfig;
+  provider: AnswerProvider;
+  dir?: string;
+  /** How long a session waits; a request older than this is not posted. */
+  deadlineMs: number;
+  /** Test seam: the clock, in milliseconds. */
+  now?: () => number;
+  /** Test seam; production reads the rights file's version (null when it cannot be read). */
+  rightsVersion?: () => number | null;
+  /** The assistant was asked to stop. Checked between rows. */
+  isStopped?: () => boolean;
+  onEvent?: TelegramEventSink;
+}
+
+export interface EscalationReport {
+  /** Request ids posted this call. */
+  sent: string[];
+  /** Request ids whose send failed and were recorded `undelivered`. */
+  failed: string[];
+  /** Request ids past their deadline before the post (also after the model answered), recorded `dropped` without a post. */
+  expired: string[];
+  /** Rows that already had a post. */
+  alreadyPosted: number;
+}
+
+function currentRightsVersion(dir: string | undefined): number | null {
+  const loaded = loadRights(dir);
+  return loaded.ok ? loaded.rightsVersion : null;
+}
+
+/** Time kept back from the model for the send itself, so a post still lands before the deadline. */
+export const SEND_MARGIN_MS = 2_000;
+
+/**
+ * The provider's outcome, or a plain escalation when it cannot answer inside `budgetMs`. A floor-class or
+ * rights-never row never asks the model, so with no time left it keeps its own reason, not `deadline-near`
+ * (logic F-003).
+ */
+async function considerWithin(provider: AnswerProvider, row: AssistantRequest, budgetMs: number, dir: string | undefined): Promise<AnswerOutcome> {
+  if (budgetMs <= 0) {
+    let early: string | undefined;
+    try {
+      early = decidedBeforeModel(row, loadRights(dir));
+    } catch {
+      early = undefined;
+    }
+    return { kind: "escalate", reason: early ?? "deadline-near" };
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<AnswerOutcome>((resolve) => {
+    timer = setTimeout(() => resolve({ kind: "escalate", reason: "deadline-near" }), budgetMs);
+  });
+  try {
+    // The provider's own call is not cancelled here; it ends at the provider's timeout. Its late result is ignored.
+    return await Promise.race([provider.consider(row).catch((): AnswerOutcome => ({ kind: "escalate", reason: "provider-error" })), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function describeError(error: unknown): string {
+  return isBotApiError(error) ? `${error.kind}${error.status === undefined ? "" : ` ${error.status}`}` : "error";
+}
+
+/** Post every pending row that has not been posted. Sequential, oldest first; never throws for one row. */
+export async function escalatePending(deps: EscalationDeps): Promise<EscalationReport> {
+  const report: EscalationReport = { sent: [], failed: [], expired: [], alreadyPosted: 0 };
+  const now = deps.now ?? Date.now;
+  const rightsVersion = deps.rightsVersion ?? (() => currentRightsVersion(deps.dir));
+  const event = deps.onEvent ?? (() => undefined);
+  /** A journal that cannot be written is reported, never allowed to stop the loop. */
+  const journal = (id: string, write: () => unknown): void => {
+    try {
+      write();
+    } catch {
+      event("journal-failed", id);
+    }
+  };
+
+  for (const row of listPending(deps.dir)) {
+    if (deps.isStopped?.() === true) break;
+    if (readEscalation(row.id, deps.dir) !== undefined) {
+      report.alreadyPosted += 1;
+      continue;
+    }
+
+    const base: DecisionBase = { request: row, ruleMatched: null, rightsVersion: rightsVersion(), model: null };
+    const endsAt = Date.parse(row.raisedAt) + deps.deadlineMs;
+    /** A deadline that passed before the post closes the row `dropped` (see the header for the status choice). */
+    const expire = (note: string): void => {
+      const closed = resolveRequest(row.id, { status: "dropped", reason: "deadline-passed-before-send" }, deps.dir);
+      if (closed.ok) {
+        journal(row.id, () => journalDropped({ ...base, note }, deps.dir));
+        report.expired.push(row.id);
+      }
+    };
+    if (endsAt <= now()) {
+      expire("deadline passed before the request was posted");
+      continue;
+    }
+
+    // The model gets only the time the session still waits, less the send margin.
+    const outcome = await considerWithin(deps.provider, row, endsAt - now() - SEND_MARGIN_MS, deps.dir);
+    if (deps.isStopped?.() === true) break;
+    // The session may have settled the request elsewhere while the model was thinking.
+    const status = requestStatus(row.id, deps.dir);
+    if (!status.ok || status.status !== "pending") continue;
+    if (endsAt <= now()) {
+      expire("deadline passed while the suggestion was prepared; not posted");
+      continue;
+    }
+
+    // An `answer` outcome (A2) is not acted on here: this phase only ever suggests.
+    const reason = outcome.kind === "escalate" ? outcome.reason : "suggest-only";
+    const suggestion = outcome.kind === "escalate" ? outcome.suggestion : undefined;
+    const model = outcome.kind === "escalate" ? (outcome.model ?? null) : null;
+    const rendered = renderEscalation(row, { reason, ...(suggestion === undefined ? {} : { suggestion }) });
+
+    let sent: { messageId: number; threadId: number };
+    try {
+      sent = await sendToAssistantTopic(
+        { bot: deps.bot, ...(deps.dir === undefined ? {} : { dir: deps.dir }), telegram: deps.telegram },
+        { text: rendered.text, parseMode: "HTML", inlineKeyboard: rendered.inlineKeyboard },
+      );
+    } catch (error) {
+      const closed = resolveRequest(row.id, { status: "undelivered", reason: `send-failed: ${describeError(error)}` }, deps.dir);
+      if (closed.ok) {
+        journal(row.id, () => journalUndelivered({ ...base, ruleMatched: reason, model, note: `send failed (${describeError(error)})` }, deps.dir));
+        report.failed.push(row.id);
+      }
+      event("send-failed", `${row.id}: ${describeError(error)}`);
+      continue;
+    }
+
+    try {
+      writeEscalation(
+        {
+          requestId: row.id,
+          chatId: deps.telegram.chatId,
+          threadId: sent.threadId,
+          messageId: sent.messageId,
+          sentAt: new Date(now()).toISOString(),
+          text: rendered.text,
+          reason,
+          model,
+          rightsVersion: base.rightsVersion,
+          ...(suggestion === undefined ? {} : { suggestion: { verdict: suggestion.verdict, reason: suggestion.reason } }),
+          verbs: rendered.verbs,
+        },
+        deps.dir,
+      );
+    } catch {
+      // The buttons exist but nothing could be tied to them: take them away and hand the request back.
+      event("record-failed", row.id);
+      const closed = resolveRequest(row.id, { status: "undelivered", reason: "escalation-record-failed" }, deps.dir);
+      if (closed.ok) {
+        journal(row.id, () => journalUndelivered({ ...base, ruleMatched: reason, model, note: "the escalation record could not be written" }, deps.dir));
+        report.failed.push(row.id);
+      } else {
+        // Somebody else closed the row first (the session settled it, or a press landed): theirs stands.
+        event("record-failed-already-closed", `${row.id}: ${closed.reason}`);
+      }
+      await deps.bot
+        .editMessageText({ chatId: deps.telegram.chatId, messageId: sent.messageId, text: finalText({ text: rendered.text }, "Closed", "this request could not be recorded; answer it where the session asks"), parseMode: "HTML" })
+        .catch(() => undefined);
+      continue;
+    }
+
+    journal(row.id, () => journalEscalation({ ...base, ruleMatched: reason, model }, deps.dir));
+    report.sent.push(row.id);
+  }
+  return report;
+}

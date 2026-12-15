@@ -1,0 +1,628 @@
+{
+  "v": 1,
+  "round": 1,
+  "source": "none",
+  "sourcesTried": [
+    {
+      "source": "local-package",
+      "result": "none",
+      "detail": "no package for this target in this checkout"
+    },
+    {
+      "source": "git-history",
+      "result": "none",
+      "detail": "no committed package for this target in the last 200 package commits of the local branches and origin/main (180 days)"
+    },
+    {
+      "source": "github-block",
+      "result": "none",
+      "detail": "no keryx round block in our own comments"
+    },
+    {
+      "source": "github-comments",
+      "result": "none",
+      "detail": "no comments from others"
+    },
+    {
+      "source": "flow",
+      "result": "not-consulted",
+      "detail": "the package is not bound to a flow"
+    }
+  ],
+  "previous": null,
+  "mode": "first",
+  "range": {
+    "base": "bde606294a2a89574bab2b0607622f44ac59fbc1",
+    "head": "4878d56e56e027ccd125da0938a75d6fa88c3ae9"
+  },
+  "fixHunks": [],
+  "newHunks": [
+    {
+      "file": ".metaproject/flows/540-2026-12-14-operator-assistant/acceptance-criteria.md",
+      "startLine": 1,
+      "endLine": 35
+    },
+    {
+      "file": ".metaproject/flows/540-2026-12-14-operator-assistant/context.md",
+      "startLine": 1,
+      "endLine": 124
+    },
+    {
+      "file": ".metaproject/flows/540-2026-12-14-operator-assistant/description.md",
+      "startLine": 1,
+      "endLine": 31
+    },
+    {
+      "file": ".metaproject/flows/540-2026-12-14-operator-assistant/flow.json",
+      "startLine": 1,
+      "endLine": 432
+    },
+    {
+      "file": ".metaproject/flows/540-2026-12-14-operator-assistant/journal.md",
+      "startLine": 1,
+      "endLine": 56
+    },
+    {
+      "file": ".metaproject/flows/540-2026-12-14-operator-assistant/plan.md",
+      "startLine": 1,
+      "endLine": 23
+    },
+    {
+      "file": ".metaproject/flows/540-2026-12-14-operator-assistant/tasks.md",
+      "startLine": 1,
+      "endLine": 15
+    },
+    {
+      "file": "apps/desktop/dev/bridge.ts",
+      "startLine": 53,
+      "endLine": 62
+    },
+    {
+      "file": "apps/desktop/dev/bridge.ts",
+      "startLine": 708,
+      "endLine": 711
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/assistant.rs",
+      "startLine": 1,
+      "endLine": 42
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/lib.rs",
+      "startLine": 27,
+      "endLine": 27
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/lib.rs",
+      "startLine": 150,
+      "endLine": 151
+    },
+    {
+      "file": "apps/desktop/src/App.tsx",
+      "startLine": 22,
+      "endLine": 22
+    },
+    {
+      "file": "apps/desktop/src/App.tsx",
+      "startLine": 630,
+      "endLine": 630
+    },
+    {
+      "file": "apps/desktop/src/App.tsx",
+      "startLine": 905,
+      "endLine": 905
+    },
+    {
+      "file": "apps/desktop/src/App.tsx",
+      "startLine": 964,
+      "endLine": 964
+    },
+    {
+      "file": "apps/desktop/src/App.tsx",
+      "startLine": 1045,
+      "endLine": 1045
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantView.dom.test.tsx",
+      "startLine": 1,
+      "endLine": 114
+    },
+    {
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "startLine": 1,
+      "endLine": 144
+    },
+    {
+      "file": "apps/desktop/src/platform/assistant.ts",
+      "startLine": 1,
+      "endLine": 32
+    },
+    {
+      "file": "apps/desktop/src/shell/AppShell.tsx",
+      "startLine": 20,
+      "endLine": 21
+    },
+    {
+      "file": "apps/desktop/src/shell/AppShell.tsx",
+      "startLine": 166,
+      "endLine": 166
+    },
+    {
+      "file": "apps/desktop/src/shell/AppShell.tsx",
+      "startLine": 357,
+      "endLine": 361
+    },
+    {
+      "file": "apps/desktop/src/shell/ProjectNavigation.dom.test.tsx",
+      "startLine": 145,
+      "endLine": 167
+    },
+    {
+      "file": "docs/docs/cli-reference.md",
+      "startLine": 3339,
+      "endLine": 3383
+    },
+    {
+      "file": "docs/docs/commands-by-task.md",
+      "startLine": 69,
+      "endLine": 69
+    },
+    {
+      "file": "docs/docs/commands-by-task.md",
+      "startLine": 143,
+      "endLine": 143
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/README.md",
+      "startLine": 1,
+      "endLine": 41
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/implementation-plan.md",
+      "startLine": 1,
+      "endLine": 96
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "startLine": 1,
+      "endLine": 122
+    },
+    {
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "startLine": 1,
+      "endLine": 153
+    },
+    {
+      "file": "docs/requirements/roadmap.md",
+      "startLine": 2,
+      "endLine": 2
+    },
+    {
+      "file": "docs/requirements/roadmap.md",
+      "startLine": 814,
+      "endLine": 814
+    },
+    {
+      "file": "src/acp/assistant-leg.test.ts",
+      "startLine": 1,
+      "endLine": 240
+    },
+    {
+      "file": "src/acp/assistant-leg.ts",
+      "startLine": 1,
+      "endLine": 222
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 21,
+      "endLine": 21
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 231,
+      "endLine": 232
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 468,
+      "endLine": 470
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 945,
+      "endLine": 945
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 950,
+      "endLine": 957
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 959,
+      "endLine": 959
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 1461,
+      "endLine": 1470
+    },
+    {
+      "file": "src/acp/server.ts",
+      "startLine": 1494,
+      "endLine": 1494
+    },
+    {
+      "file": "src/acp/shell-command-runners.ts",
+      "startLine": 32,
+      "endLine": 32
+    },
+    {
+      "file": "src/acp/shell-command-runners.ts",
+      "startLine": 397,
+      "endLine": 397
+    },
+    {
+      "file": "src/acp/shell-commands.ts",
+      "startLine": 41,
+      "endLine": 41
+    },
+    {
+      "file": "src/acp/shell-commands.ts",
+      "startLine": 144,
+      "endLine": 144
+    },
+    {
+      "file": "src/acp/shell-commands.ts",
+      "startLine": 214,
+      "endLine": 214
+    },
+    {
+      "file": "src/acp/telegram-approval.ts",
+      "startLine": 19,
+      "endLine": 24
+    },
+    {
+      "file": "src/acp/telegram-approval.ts",
+      "startLine": 35,
+      "endLine": 35
+    },
+    {
+      "file": "src/acp/telegram-approval.ts",
+      "startLine": 51,
+      "endLine": 51
+    },
+    {
+      "file": "src/acp/telegram-approval.ts",
+      "startLine": 87,
+      "endLine": 91
+    },
+    {
+      "file": "src/acp/telegram-decision.ts",
+      "startLine": 1,
+      "endLine": 2
+    },
+    {
+      "file": "src/assistant/answer-provider.test.ts",
+      "startLine": 1,
+      "endLine": 141
+    },
+    {
+      "file": "src/assistant/answer-provider.ts",
+      "startLine": 1,
+      "endLine": 211
+    },
+    {
+      "file": "src/assistant/audit-journal.test.ts",
+      "startLine": 1,
+      "endLine": 177
+    },
+    {
+      "file": "src/assistant/broker.ts",
+      "startLine": 1,
+      "endLine": 177
+    },
+    {
+      "file": "src/assistant/callbacks.ts",
+      "startLine": 1,
+      "endLine": 324
+    },
+    {
+      "file": "src/assistant/classifier.test.ts",
+      "startLine": 1,
+      "endLine": 73
+    },
+    {
+      "file": "src/assistant/classifier.ts",
+      "startLine": 1,
+      "endLine": 113
+    },
+    {
+      "file": "src/assistant/config.ts",
+      "startLine": 1,
+      "endLine": 138
+    },
+    {
+      "file": "src/assistant/display.ts",
+      "startLine": 1,
+      "endLine": 124
+    },
+    {
+      "file": "src/assistant/escalation.ts",
+      "startLine": 1,
+      "endLine": 324
+    },
+    {
+      "file": "src/assistant/fail-open-to-human.test.ts",
+      "startLine": 1,
+      "endLine": 134
+    },
+    {
+      "file": "src/assistant/input-minimisation.test.ts",
+      "startLine": 1,
+      "endLine": 86
+    },
+    {
+      "file": "src/assistant/input-minimisation.ts",
+      "startLine": 1,
+      "endLine": 77
+    },
+    {
+      "file": "src/assistant/journal.ts",
+      "startLine": 1,
+      "endLine": 232
+    },
+    {
+      "file": "src/assistant/model-tier.test.ts",
+      "startLine": 1,
+      "endLine": 274
+    },
+    {
+      "file": "src/assistant/model-tier.ts",
+      "startLine": 1,
+      "endLine": 198
+    },
+    {
+      "file": "src/assistant/never-auto-floor.test.ts",
+      "startLine": 1,
+      "endLine": 80
+    },
+    {
+      "file": "src/assistant/paths.ts",
+      "startLine": 1,
+      "endLine": 85
+    },
+    {
+      "file": "src/assistant/process.test.ts",
+      "startLine": 1,
+      "endLine": 316
+    },
+    {
+      "file": "src/assistant/process.ts",
+      "startLine": 1,
+      "endLine": 422
+    },
+    {
+      "file": "src/assistant/restart-recovery.test.ts",
+      "startLine": 1,
+      "endLine": 193
+    },
+    {
+      "file": "src/assistant/rights-file.test.ts",
+      "startLine": 1,
+      "endLine": 129
+    },
+    {
+      "file": "src/assistant/rights-policy.test.ts",
+      "startLine": 1,
+      "endLine": 110
+    },
+    {
+      "file": "src/assistant/rights-policy.ts",
+      "startLine": 1,
+      "endLine": 110
+    },
+    {
+      "file": "src/assistant/rights.ts",
+      "startLine": 1,
+      "endLine": 181
+    },
+    {
+      "file": "src/assistant/session-feed.test.ts",
+      "startLine": 1,
+      "endLine": 162
+    },
+    {
+      "file": "src/assistant/session-feed.ts",
+      "startLine": 1,
+      "endLine": 223
+    },
+    {
+      "file": "src/assistant/stale-answer.test.ts",
+      "startLine": 1,
+      "endLine": 88
+    },
+    {
+      "file": "src/assistant/stale.ts",
+      "startLine": 1,
+      "endLine": 43
+    },
+    {
+      "file": "src/assistant/store.ts",
+      "startLine": 1,
+      "endLine": 152
+    },
+    {
+      "file": "src/assistant/telegram-callbacks.test.ts",
+      "startLine": 1,
+      "endLine": 315
+    },
+    {
+      "file": "src/assistant/telegram-config.test.ts",
+      "startLine": 1,
+      "endLine": 120
+    },
+    {
+      "file": "src/assistant/telegram-config.ts",
+      "startLine": 1,
+      "endLine": 220
+    },
+    {
+      "file": "src/assistant/telegram-escalation.test.ts",
+      "startLine": 1,
+      "endLine": 189
+    },
+    {
+      "file": "src/assistant/telegram-live-fake.test.ts",
+      "startLine": 1,
+      "endLine": 162
+    },
+    {
+      "file": "src/assistant/telegram-lock.ts",
+      "startLine": 1,
+      "endLine": 105
+    },
+    {
+      "file": "src/assistant/telegram-proxy.test.ts",
+      "startLine": 1,
+      "endLine": 227
+    },
+    {
+      "file": "src/assistant/telegram-proxy.ts",
+      "startLine": 1,
+      "endLine": 333
+    },
+    {
+      "file": "src/assistant/telegram-topic.test.ts",
+      "startLine": 1,
+      "endLine": 131
+    },
+    {
+      "file": "src/assistant/telegram-topic.ts",
+      "startLine": 1,
+      "endLine": 107
+    },
+    {
+      "file": "src/assistant/telegram.test-helpers.ts",
+      "startLine": 1,
+      "endLine": 105
+    },
+    {
+      "file": "src/assistant/types.ts",
+      "startLine": 1,
+      "endLine": 122
+    },
+    {
+      "file": "src/cli-registry.ts",
+      "startLine": 91,
+      "endLine": 91
+    },
+    {
+      "file": "src/cli-registry.ts",
+      "startLine": 206,
+      "endLine": 206
+    },
+    {
+      "file": "src/cli-registry.ts",
+      "startLine": 451,
+      "endLine": 457
+    },
+    {
+      "file": "src/cli-registry.ts",
+      "startLine": 570,
+      "endLine": 570
+    },
+    {
+      "file": "src/cli-registry.ts",
+      "startLine": 716,
+      "endLine": 716
+    },
+    {
+      "file": "src/commands/agent-commands.test.ts",
+      "startLine": 57,
+      "endLine": 57
+    },
+    {
+      "file": "src/commands/agent-commands.test.ts",
+      "startLine": 205,
+      "endLine": 205
+    },
+    {
+      "file": "src/commands/agent-commands.test.ts",
+      "startLine": 398,
+      "endLine": 398
+    },
+    {
+      "file": "src/commands/agent-commands.ts",
+      "startLine": 237,
+      "endLine": 242
+    },
+    {
+      "file": "src/commands/assistant.test.ts",
+      "startLine": 1,
+      "endLine": 299
+    },
+    {
+      "file": "src/commands/assistant.ts",
+      "startLine": 1,
+      "endLine": 290
+    },
+    {
+      "file": "src/commands/shell.ts",
+      "startLine": 275,
+      "endLine": 275
+    },
+    {
+      "file": "src/commands/shell.ts",
+      "startLine": 357,
+      "endLine": 357
+    },
+    {
+      "file": "src/commands/shell.ts",
+      "startLine": 3167,
+      "endLine": 3169
+    },
+    {
+      "file": "src/lib/group-subcommands.ts",
+      "startLine": 277,
+      "endLine": 278
+    },
+    {
+      "file": "src/lib/import-zones.ts",
+      "startLine": 290,
+      "endLine": 295
+    },
+    {
+      "file": "src/standard/help-groups.ts",
+      "startLine": 266,
+      "endLine": 271
+    },
+    {
+      "file": "src/standard/help-groups.ts",
+      "startLine": 532,
+      "endLine": 537
+    },
+    {
+      "file": "src/tui/assistant-command.test.ts",
+      "startLine": 1,
+      "endLine": 57
+    },
+    {
+      "file": "src/tui/assistant-command.ts",
+      "startLine": 1,
+      "endLine": 31
+    },
+    {
+      "file": "src/tui/tui-shell.ts",
+      "startLine": 246,
+      "endLine": 246
+    },
+    {
+      "file": "src/tui/tui-shell.ts",
+      "startLine": 10752,
+      "endLine": 10757
+    }
+  ],
+  "carried": [],
+  "mergeBase": "bde606294a2a89574bab2b0607622f44ac59fbc1"
+}

@@ -1,0 +1,42 @@
+STATUS: DONE
+
+```REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "slice-01 holds the flow-540 package documents (acceptance criteria, context, description, journal, plan, tasks, flow.json) and the read-only Desktop Assistant panel (dev bridge reader, Tauri assistant.rs, AssistantView, platform/assistant.ts, AppShell/App wiring, two DOM tests). It contains none of the src/assistant decision, rights, floor, callback, store or proxy code, so the focus areas for those were checked only where this slice touches them. No exploitable or reachable security defect was found in the changed code.",
+  "findings": [],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "slices": [
+    {
+      "id": "slice-01",
+      "coverage": "All 1683 lines read (flow docs, apps/desktop/dev/bridge.ts, apps/desktop/src-tauri/src/assistant.rs and lib.rs, apps/desktop/src/App.tsx, AppShell.tsx, assistant/AssistantView.tsx and its DOM test, platform/assistant.ts, ProjectNavigation.dom.test.tsx). Context reads: bridge.ts origin/binding, src/commands/assistant.ts --json output, src/assistant/telegram-proxy.ts host derivation.",
+      "status": "DONE"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 0
+  }
+}
+```
+
+## Security review, slice-01
+
+Scope: this slice is the flow-540 docs package plus the read-only Desktop Assistant panel. The assistant core (rights file, floor classes, AnswerProvider, Telegram callbacks, store/O_EXCL, proxy/TLS) is not in this slice; those focus areas belong to the slices that carry `src/assistant/**`.
+
+Checked and clean:
+- **Command injection, Desktop readers.** `assistant.rs` runs the bundled executable found by `crate::locator::bundled` with fixed args `["assistant", subcommand, "--json"]` (where `subcommand` is `&'static str`), `stdin` null and `stderr` null. Output is capped at 64 KB and the child is killed after 20 s. `bridge.ts` `assistantRead` uses `execFile` with an argument array, `maxBuffer` 65 536 and a 20 s timeout. Neither takes renderer input.
+- **Leaking process output.** Both readers return fixed error text and never return stdout or stderr in an error.
+- **Dev bridge exposure.** The new `assistant_status`/`assistant_pending` cases sit behind the bridge's existing loopback-only `Bun.serve` bind and its `Origin` allowlist (`^http://(localhost|127\.0\.0\.1):1420$`). Both were already there before this PR.
+- **XSS.** `AssistantView` renders session names, projects, tool names and error kind/host as React text nodes. It uses no `dangerouslySetInnerHTML`, and a DOM test enforces that the view has no form fields and no actions beyond Refresh and Retry.
+- **Secret exposure via status.** `PendingView` and `AssistantSessionView` carry no request arguments or reasons. `telegram.lastError.host` comes from `new URL(url).hostname` (the Telegram API host, not the `/bot<token>/` path), and the proxy host comes from `new URL(proxy).host`, which has no userinfo. Messages pass `redactProxyCredentials`. So no bot token or proxy credential reaches the panel.
+- **Flow docs.** These hold no secrets or credentials. The Telegram ids that appear are fake-API test constants and message references.
+
+Not run: tests-to-run (operator instruction: CI runs tests)
+
+Routing audit: graph_used: no (not-relevant: the slice and its few context files were given); wiki_used: no (not-relevant: code-level check); ctx_used: yes (`keryx ctx rg`); raw_rg_used: no.

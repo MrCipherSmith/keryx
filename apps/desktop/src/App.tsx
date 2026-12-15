@@ -15,10 +15,11 @@ import {
 import { watchAppearance, setPrefs, MOD } from "./lib/prefs";
 import { basename, errMessage } from "./lib/format";
 import { Dialog, overlayOpen } from "./components/ui";
-import { AppShell, PROJECT_VIEWS, projectViewForKey, type View } from "./shell/AppShell";
+import { AppShell, PROJECT_VIEWS, projectViewForKey, isGlobalView, type View } from "./shell/AppShell";
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
-import { navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
+import { globalViewExit, navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
 import { SettingsView, type SettingsTab } from "./shell/SettingsView";
+import { AssistantView } from "./assistant/AssistantView";
 import { ProjectsSettings } from "./shell/ProjectsSettings";
 import { prepareProjectSettings, restoreProject, useProjectCatalog, watchProjectSettings } from "./shell/projectCatalog";
 import { Welcome } from "./shell/Welcome";
@@ -294,9 +295,9 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   useEffect(() => {
     if (!githubConnected && board) setBoard(null);
   }, [githubConnected, board]);
-  // Settings replaces the work area and has no rail: the board modal is kept but not drawn there, and Back shows it again
-  // (the Issues board links to Integrations).
-  const shownBoard = githubConnected && view !== "settings" ? board : null;
+  // A global view (Settings, the Assistant) replaces the work area and has no rail: the board modal is kept but not drawn
+  // there. Settings' Back shows it again (the Issues board links to Integrations); leaving the Assistant for a module closes it.
+  const shownBoard = githubConnected && !isGlobalView(view) ? board : null;
   const [reviewsNotice, setReviewsNotice] = useState<{ binding?: string; indicator: ReviewsTabIndicator }>();
   const updateReviewsNotice = useCallback((indicator: ReviewsTabIndicator) => {
     setReviewsNotice({ binding: reviewViewer, indicator });
@@ -610,17 +611,23 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     return { tone: "ok", label: "Ready", detail: state.agentVersion ? `keryx ${state.agentVersion} · ${state.profile} profile` : undefined };
   }, [state.phase, state.busy, state.agentVersion, state.profile, s.fatal, host]);
 
-  // The palette's side-panel and board commands. Settings has no rail or panel and hides the board modal, so they leave
-  // Settings first for the module it was opened from, without the board or Project Settings that Back would bring back
-  // over the group or the board asked for; anywhere else they only open the group or the board.
+  // The palette's side-panel and board commands. A global view (Settings, the Assistant) has no rail or panel and hides
+  // the board modal, so they leave it first (`globalViewExit`): Settings for the module it was opened from, without the
+  // board or Project Settings that Back would bring back over the group or the board asked for; the Assistant (or a
+  // Settings opened from it) for the session view. Anywhere else they only open the group or the board.
+  const leaveGlobalView = useCallback(() => {
+    const exit = globalViewExit(view, settingsReturn.current);
+    if (exit.leaveSettings) leaveSettings();
+    if (exit.goSession) go("session");
+  }, [view, leaveSettings, go]);
   const paletteSideGroup = useCallback<NavigationPaletteInput["openSideGroup"]>((group, sub) => {
-    if (view === "settings") leaveSettings();
+    leaveGlobalView();
     openSideGroup(group, sub);
-  }, [view, leaveSettings]);
+  }, [leaveGlobalView]);
   const paletteBoard = useCallback((kind: BoardKind) => {
-    if (view === "settings") leaveSettings();
+    leaveGlobalView();
     openBoard(kind);
-  }, [view, leaveSettings, openBoard]);
+  }, [leaveGlobalView, openBoard]);
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [
@@ -686,7 +693,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const topAsk = firstAsk?.req._meta?.keryx?.irreversible === true ? firstAsk : undefined;
   const workView = view === "settings" ? settingsReturn.current : view;
   const offerGitHub = !localBrowsing && githubAccount?.eligible && !githubAccount.configured && !onboardingDismissed
-    && view !== "settings" && !s.fatal && !topAsk && !topPermission && !providers.request && !enrich && palette === null;
+    && !isGlobalView(view) && !s.fatal && !topAsk && !topPermission && !providers.request && !enrich && palette === null;
   const reviewDisconnected = host ? !reviewViewer : githubAccount?.configured && !githubAccount.login;
   const reviewAccount = useRef({ viewer: reviewViewer, disconnected: reviewDisconnected });
   reviewAccount.current = { viewer: reviewViewer, disconnected: reviewDisconnected };
@@ -900,7 +907,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const sessionTitle = state.sessionId === null ? "No session open" :
     reviewSessionTitle(state.title?.trim(), sessionReviews.at(-1)) ||
     state.sessions.find(session => session.sessionId === state.sessionId)?.title?.trim() || "New session";
-  const viewTitle = view === "session" ? sessionTitle : PROJECT_VIEWS.find(item => item.id === view)?.label ?? "Settings";
+  const viewTitle = view === "session" ? sessionTitle : view === "assistant" ? "Assistant" : PROJECT_VIEWS.find(item => item.id === view)?.label ?? "Settings";
   const windowTitle = `${viewTitle} — ${projectName}${host ? ` (SSH: ${host})` : ""}`;
   useEffect(() => { void setWindowTitle(windowTitle); }, [windowTitle]);
   const leasedSessionId = s.fatal?.kind === "leased" ? s.fatal.sessionId : undefined;
@@ -959,7 +966,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       onView={go}
       onProjectSettings={openProjectSettings}
       onManageProjects={() => openSettings("projects")}
-      title={<span className="truncate">{view === "session" || view === "settings" ? viewTitle : `${projectName} · ${viewTitle}`}</span>}
+      title={<span className="truncate">{view === "session" || view === "settings" || view === "assistant" ? viewTitle : `${projectName} · ${viewTitle}`}</span>}
       titleLinks={showSshGitHub ? <ProjectGitHubAccountButton host={host}
         account={{ configured: true, login: reviewViewer ?? null }} onOpen={openProjectSettings} />
         : view === "session" && <SessionSubjectLinks subject={shownSubject} flow={shownFlow}
@@ -991,7 +998,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     >
       {/* The session view stays mounted so the transcript and draft survive view switches. */}
       <div className="view" hidden={view !== "session"}>
-        <SessionView ref={composer} onDraftsChange={setHasDrafts} s={s} cwd={cwd} host={host} projectName={projectName} sidePanelVisible={view !== "settings"} visible={view === "session"} onGoFlows={() => go("flows")} onGoSettings={() => go("settings")} onTelegramSettings={() => openSettings("integrations")} narrow={narrow} onProviders={providers.openProviders} onRouting={() => openSettings("routing")}
+        <SessionView ref={composer} onDraftsChange={setHasDrafts} s={s} cwd={cwd} host={host} projectName={projectName} sidePanelVisible={!isGlobalView(view)} visible={view === "session"} onGoFlows={() => go("flows")} onGoSettings={() => go("settings")} onTelegramSettings={() => openSettings("integrations")} narrow={narrow} onProviders={providers.openProviders} onRouting={() => openSettings("routing")}
           reviewLinks={reviewLinks}
           reviewCards={reviewSlots.cards} pinnedReviews={reviewSlots.pinned} pinnedReviewKeys={reviewSlots.pinnedKeys}
           githubAccount={githubAccount?.eligible ? githubAccount : undefined} onProjectSettings={openProjectSettings} />
@@ -1040,6 +1047,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       ) : null}
       {/* After the board modal, so the issue work chooser opened from the Issues board is drawn over it. */}
       {issueWork.chooser}
+      {view === "assistant" ? <div className="view"><AssistantView /></div> : null}
       {view === "settings" ? (
         <div className="view">
           <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host

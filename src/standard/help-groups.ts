@@ -265,6 +265,12 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
   },
   {
     kind: "slash",
+    name: "/assistant",
+    group: "Working in keryx shell",
+    summary: "The operator assistant: whether it runs, the sessions it sees, and the requests waiting for you — /assistant [pending].",
+  },
+  {
+    kind: "slash",
     name: "/rewind",
     group: "Working in keryx shell",
     summary: "Roll back files and/or conversation to the start of an earlier turn — /rewind [N [files|history|both]]; snapshots cover the work tree only.",
@@ -522,6 +528,12 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
     name: "governance",
     group: "Automation",
     summary: "Read-only report over already-recorded spend, confirmations, signatures and gate outcomes.",
+  },
+  {
+    kind: "cli",
+    name: "assistant",
+    group: "Automation",
+    summary: "The operator assistant, a per-machine background process: start, stop, status, the requests waiting for you, revoke an answer, set its Telegram bot.",
   },
   {
     kind: "cli",

@@ -1,0 +1,21 @@
+{
+  "reviewer": "review-logic",
+  "wave": 2,
+  "waves": 6,
+  "slices": [
+    "slice-02"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-02",
+      "path": "/home/altsay/keryx-assistant/.metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-02.diff",
+      "bytes": 126291
+    }
+  ],
+  "result": "raw/review-logic-w2.txt",
+  "tier": "strong",
+  "tierReason": "Broad assigned source changes require deeper analysis.",
+  "modelClass": "expert",
+  "declaredTier": "standard",
+  "definition": ".metaproject/skills/gdskills/review/review-logic/SKILL.md"
+}

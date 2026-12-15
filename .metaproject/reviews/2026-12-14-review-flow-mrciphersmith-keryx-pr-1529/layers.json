@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "refreshedAt": "2026-12-14T22:59:53.444Z",
+  "prHead": "4878d56e56e027ccd125da0938a75d6fa88c3ae9",
+  "headSource": "input",
+  "base": "bde606294a2a89574bab2b0607622f44ac59fbc1",
+  "baseSource": "manifest",
+  "graphCommit": "4878d56e56e027ccd125da0938a75d6fa88c3ae9",
+  "graph": {
+    "status": "ok",
+    "commit": "4878d56e56e027ccd125da0938a75d6fa88c3ae9",
+    "builtAt": "2026-12-14T22:59:45.530Z",
+    "nodes": 5230,
+    "edges": 21003
+  },
+  "wiki": {
+    "status": "ok",
+    "commit": "4878d56e56e027ccd125da0938a75d6fa88c3ae9",
+    "builtAt": "2026-12-14T22:59:53.428Z",
+    "pagesRefreshed": 20,
+    "pagesStaleProse": 33,
+    "written": false,
+    "divergence": {
+      "state": "none",
+      "workingCopyCommit": "4878d56e56e027ccd125da0938a75d6fa88c3ae9",
+      "prHead": "4878d56e56e027ccd125da0938a75d6fa88c3ae9",
+      "commitsBetween": 0,
+      "changedPaths": []
+    }
+  },
+  "memory": {
+    "status": "ok",
+    "commit": "4878d56e56e027ccd125da0938a75d6fa88c3ae9",
+    "builtAt": "2026-12-14T22:59:53.444Z",
+    "entries": 61,
+    "divergence": {
+      "state": "none",
+      "workingCopyCommit": "4878d56e56e027ccd125da0938a75d6fa88c3ae9",
+      "prHead": "4878d56e56e027ccd125da0938a75d6fa88c3ae9",
+      "commitsBetween": 0,
+      "changedPaths": []
+    }
+  }
+}

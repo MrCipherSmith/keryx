@@ -1,0 +1,223 @@
+// The AnswerProvider and the session-side ask (flow 540, task T6, plan A1.1, R5, R6, AC3, AC4).
+//
+// Two halves, in two processes:
+//
+//   `createAssistantProvider(deps).consider(request)`   the assistant's side. Classifies, applies the
+//       rights policy, asks the model for a suggestion, and ALWAYS returns `escalate`. Suggest-only is the
+//       whole of this phase: the `answer` arm of `AnswerOutcome` exists for A2 and nothing here builds it.
+//       Every failure (a throw, no credential, a timeout, a stopped assistant, a reached cap, an unreadable
+//       or writable rights file, a stale session) is an `escalate` with a reason. It never allows, never
+//       denies, and never writes a resolution: the row stays `pending` so the operator can still answer
+//       it once (broker.ts), and the session's own human legs are untouched.
+//
+//   `askViaAssistant(request, deps)`   the session's side. A session that did not opt in gets
+//       `not-opted-in` before anything is read or written. An opted-in session puts the request in the
+//       inbox and waits for a resolution under a deadline; anything but an operator's answer, and the
+//       deadline itself, is `fall-back-to-human`, which the caller treats as "the assistant leg said
+//       nothing" (the human legs of the race decide).
+//
+// Why the class is checked twice: the session classified the request when it raised it, and the
+// assistant does not trust that. Where the stored command is a publish or a destructive command the
+// stricter class wins. A re-derivation that finds no evidence leaves the stored class alone, because
+// the row does not carry what the permission layer knew (its `ApprovalMeta`).
+
+import { isDestructiveCommand, isPublishCommand } from "../lib/command-risk";
+import { awaitResolution, submitRequest } from "./broker";
+import { loadAssistantConfig } from "./config";
+import { buildProposalPrompt } from "./input-minimisation";
+import { proposeWithModel, type ProposeDeps, type ProposeInput, type ProposeResult } from "./model-tier";
+import { decide, parseProposal, type AssistantSuggestion } from "./rights-policy";
+import { loadRights, type LoadRightsResult } from "./rights";
+import { dropIfStale } from "./stale";
+import { isFloorClass, isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantTier, type RequestClass } from "./types";
+
+export type AnswerOutcome =
+  | { kind: "escalate"; reason: string; suggestion?: AssistantSuggestion; model?: string }
+  /** For A2. This implementation never returns it. */
+  | { kind: "answer"; answer: AssistantAnswer; ruleMatched: string };
+
+export interface AnswerProvider {
+  consider(request: AssistantRequest): Promise<AnswerOutcome>;
+}
+
+export const DEFAULT_PROPOSE_TIMEOUT_MS = 30_000;
+
+export interface AssistantProviderDeps {
+  /** The user-global keryx directory seam. */
+  dir?: string;
+  /** Test seam; production reads `rights.json` on every call. */
+  rights?: () => LoadRightsResult;
+  /** Test seam; production is `proposeWithModel` on the configured triage tier. */
+  propose?: (input: ProposeInput) => Promise<ProposeResult>;
+  proposeDeps?: ProposeDeps;
+  /** The assistant was asked to stop. Checked before and after the model call. */
+  isStopped?: () => boolean;
+  /** A spend or request cap is reached (A2.2 builds the real one). */
+  capReached?: () => boolean;
+  timeoutMs?: number;
+  tier?: AssistantTier;
+  /** The session's current state ref, when known. A different one drops the request and asks again. */
+  currentStateRef?: (request: AssistantRequest) => string | undefined;
+  reask?: (request: AssistantRequest) => void;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function commandOf(args: unknown): string | undefined {
+  if (typeof args === "string") return args;
+  if (isRecord(args) && typeof args.command === "string") return args.command;
+  return undefined;
+}
+
+/** The class to judge: the session's, unless the stored command is evidence of a stricter one. */
+export function effectiveClass(request: AssistantRequest): RequestClass {
+  if (!isRequestClass(request.class)) return "unknown";
+  if (isFloorClass(request.class)) return request.class;
+  const command = commandOf(request.args);
+  if (command !== undefined) {
+    try {
+      if (isPublishCommand(command)) return "publish";
+      if (isDestructiveCommand(command)) return "destructive";
+    } catch {
+      return "unknown";
+    }
+  }
+  return request.class;
+}
+
+/**
+ * `floor-class` or `rights-never` when the request is settled before any model call: a floor class always
+ * (even when the rights file cannot be read), `rights-never` when the rights file says so. Undefined otherwise.
+ */
+export function decidedBeforeModel(request: AssistantRequest, loaded: LoadRightsResult): "floor-class" | "rights-never" | undefined {
+  const judged: AssistantRequest = { ...request, class: effectiveClass(request) };
+  if (isFloorClass(judged.class)) return "floor-class";
+  if (!loaded.ok) return undefined;
+  const early = decide(judged, loaded.rights, undefined);
+  return early.reason === "floor-class" || early.reason === "rights-never" ? early.reason : undefined;
+}
+
+const escalate = (reason: string, extra: Omit<Extract<AnswerOutcome, { kind: "escalate" }>, "kind" | "reason"> = {}): AnswerOutcome => ({ kind: "escalate", reason, ...extra });
+
+async function proposeWithTimeout(
+  propose: (input: ProposeInput) => Promise<ProposeResult>,
+  input: ProposeInput,
+  timeoutMs: number,
+): Promise<ProposeResult> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<ProposeResult>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve({ ok: false, reason: "timeout" });
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([propose({ ...input, signal: controller.signal }), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function createAssistantProvider(deps: AssistantProviderDeps = {}): AnswerProvider {
+  const propose = deps.propose ?? ((input: ProposeInput) => proposeWithModel(input, deps.proposeDeps ?? {}));
+  const timeoutMs = deps.timeoutMs ?? DEFAULT_PROPOSE_TIMEOUT_MS;
+
+  async function run(request: AssistantRequest): Promise<AnswerOutcome> {
+    if (deps.isStopped?.() === true) return escalate("assistant-stopped");
+    const loaded = (deps.rights ?? (() => loadRights(deps.dir)))();
+    if (!loaded.ok) return escalate(`rights-unavailable: ${loaded.reason}`);
+
+    const judged: AssistantRequest = { ...request, class: effectiveClass(request) };
+    // Floor and never decide before any model call: nothing is spent and nothing is sent for them.
+    const early = decide(judged, loaded.rights, undefined);
+    if (early.reason === "floor-class" || early.reason === "rights-never") return escalate(early.reason);
+
+    if (deps.capReached?.() === true) return escalate("cap-reached");
+
+    const tier = deps.tier ?? (() => {
+      const config = loadAssistantConfig(deps.dir);
+      return config.ok ? config.config.tiers.triage : "light";
+    })();
+    const prompt = buildProposalPrompt(judged);
+    const proposed = await proposeWithTimeout(propose, { tier, system: prompt.system, user: prompt.user, maxOutputTokens: 400 }, timeoutMs);
+
+    if (deps.isStopped?.() === true) return escalate("assistant-stopped");
+    if (!proposed.ok) return escalate(proposed.reason === "timeout" ? "timeout" : `model-unavailable: ${proposed.reason}`);
+
+    if (deps.currentStateRef !== undefined) {
+      const dropped = dropIfStale(request, deps.currentStateRef(request), {
+        ...(deps.dir === undefined ? {} : { dir: deps.dir }),
+        ...(deps.reask === undefined ? {} : { reask: deps.reask }),
+      });
+      if (dropped.stale) return escalate("stale-state");
+    }
+
+    const decision = decide(judged, loaded.rights, parseProposal(proposed.text));
+    return escalate(decision.reason, {
+      ...(decision.suggestion === undefined ? {} : { suggestion: decision.suggestion }),
+      model: `${proposed.model.providerId}/${proposed.model.modelId}`,
+    });
+  }
+
+  return {
+    async consider(request) {
+      try {
+        return await run(request);
+      } catch {
+        return escalate("provider-error");
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The session's side.
+
+export interface AskViaAssistantDeps {
+  /** The session opted in. False returns before anything is read or written. */
+  optedIn: boolean;
+  dir?: string;
+  /** How long to wait; the assistant's `deadlineSeconds` when the caller passes none. */
+  deadlineMs?: number;
+  pollMs?: number;
+  signal?: AbortSignal;
+}
+
+export type AskViaAssistantResult =
+  | { kind: "not-opted-in" }
+  | { kind: "answered"; answer: AssistantAnswer; decidedBy: "operator" }
+  | { kind: "fall-back-to-human"; reason: string };
+
+export const DEFAULT_POLL_MS = 500;
+
+export async function askViaAssistant(request: AssistantRequest, deps: AskViaAssistantDeps): Promise<AskViaAssistantResult> {
+  if (!deps.optedIn) return { kind: "not-opted-in" };
+  try {
+    const deadlineMs = deps.deadlineMs ?? (() => {
+      const config = loadAssistantConfig(deps.dir);
+      return (config.ok ? config.config.deadlineSeconds : 120) * 1000;
+    })();
+    const submitted = submitRequest(request, deps.dir);
+    if (!submitted.ok) return { kind: "fall-back-to-human", reason: submitted.reason };
+    const outcome = await awaitResolution(request.id, {
+      deadlineMs,
+      pollMs: deps.pollMs ?? DEFAULT_POLL_MS,
+      ...(deps.dir === undefined ? {} : { dir: deps.dir }),
+      ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+    });
+    if (outcome.kind === "deadline") return { kind: "fall-back-to-human", reason: "deadline" };
+    const resolution = outcome.resolution;
+    if (resolution.status !== "answered" || resolution.answer === undefined) {
+      return { kind: "fall-back-to-human", reason: resolution.status };
+    }
+    // This phase: only a verified operator answer settles anything. An answer the assistant itself
+    // wrote (A2) is not accepted by this arm until A2 changes this line on purpose.
+    if (resolution.decidedBy !== "operator") return { kind: "fall-back-to-human", reason: "unattributed-answer" };
+    return { kind: "answered", answer: resolution.answer, decidedBy: "operator" };
+  } catch {
+    return { kind: "fall-back-to-human", reason: "ask-failed" };
+  }
+}

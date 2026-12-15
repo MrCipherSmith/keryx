@@ -284,6 +284,15 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
     // Linked projects: `keryx ref`, a brand-new verb, so a USAGE_BODY block (wrapped over two lines).
     "  keryx ref [list | add <folder> [--name <n>] [--note <text>] | remove <name|folder>] [--json]\n",
     "                                               Linked projects: other folders this project organises\n",
+    // Operator assistant (flow 540): `keryx assistant`, a brand-new verb, so USAGE_BODY blocks and a Commands: summary row.
+    "  keryx assistant start|stop|status [--json]|pending [--json]\n",
+    "                                               The operator assistant: a per-machine background process that\n",
+    "                                               hands the requests of opted-in sessions to you in its own Telegram topic\n",
+    '  keryx assistant revoke <request-id> --reason "<why>"\n',
+    "                                               Mark a recorded operator answer as revoked in the assistant's journal\n",
+    "  keryx assistant telegram set-token|set-chat <chatId> <userId,...>\n",
+    "                                               Set the assistant's own bot token and its chat and allowed users\n",
+    "  assistant The operator assistant: start, stop, status, pending requests, revoke an answer, its Telegram setup\n",
   ];
 
   // R700-09: lines the pre-flow fixture already had, whose TEXT changed
