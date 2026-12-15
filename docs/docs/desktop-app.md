@@ -626,7 +626,7 @@ subagents and tasks; the Pull requests indicator sits on the **GitHub** button.
   the whole session, the latest turn and the last model call. Schedule runs
   are listed under Schedules.
 - **Code** has **Changes** and **Files**.
-- **Terminal** shows tabs and task output from the current session, plus project-wide terminals such as Setup and GitHub sign-in. Switching sessions does not start another shell; use **New terminal**. An agent can access only its session’s terminal tabs.
+- **Terminal** shows tabs and task output from the current session, plus project-wide terminals such as Setup and GitHub sign-in. Switching sessions does not start another shell; use **New terminal**. An agent can read its own session’s terminal tabs and the project-wide ones, and runs commands only in tabs of its own session.
 - **Browser** keeps open pages and picked elements with their originating session. This does not change the browser profile or sign-in settings. Background activity does not switch the sidebar to another session.
 - **Browser** adds **Open in Chrome**, optional **Use Chrome's sign-in** for the
   open site, and a connect control for the agent's own Chrome (remote debugging

@@ -55,6 +55,8 @@ mock.module("../platform/panels", () => ({
   cookieHint: async () => null,
   browserEngineRetry: async () => "webkit",
   panelMcpServers: async () => [],
+  discardPanelMcpScope: async () => {},
+  closePanelSession: async () => {},
 }));
 mock.module("./TermView", () => ({
   TermView: ({ id, active }: { id: number; active: boolean }) => {
@@ -377,8 +379,6 @@ test("opening a held session's archived delegate terminal selects its owner befo
     expect(Boolean(document.querySelector(".subagent-archive"))).toBe(false);
   } finally {
     await act(() => delegateBus.setDelegateApi(null));
-    const off = bus.onShowTab(() => {});
-    off();
   }
 });
 

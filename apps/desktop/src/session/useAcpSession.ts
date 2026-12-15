@@ -19,7 +19,8 @@ import {
 import { acpStart, acpTransport, acpStop, listenBridge, versionCheck } from "../platform/commands";
 import { isTauri } from "../platform/backend";
 import { buildUserPrompt, type UserPromptContext } from "./userPrompt";
-import { discardPanelMcpScope, onPtyExit, panelMcpServers, ptyOpenRun, ptyTail } from "../platform/panels";
+import { closePanelSession, discardPanelMcpScope, onPtyExit, panelMcpServers, ptyOpenRun, ptyTail } from "../platform/panels";
+import { clearPicks } from "../panels/elementPicks";
 import { notifyWorktreeChanged } from "../panels/useWorktreeRefresh";
 import { closeTerminalTab, onTabClosed, setRunTracker, showTerminalTab } from "../panels/panelBus";
 import { notifyDelegateChange, setDelegateApi } from "./delegateBus";
@@ -1452,6 +1453,13 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         if (l.client === client) dispatch({ t: "banner", level: "error", text: `Could not move the session to the Trash: ${errMessage(e)}` });
         return false;
       }
+      // What the session's panel scope owns (its terminal and browser tabs, its tool registration) can
+      // no longer be listed from any view: the host closes it. Best effort; the trash already happened.
+      const scope = panelSessionScope(sessionId);
+      if (scope) void closePanelSession(cwd, scope).catch((error: unknown) => {
+        console.warn("Could not close the trashed session's panel tabs:", errMessage(error));
+      });
+      clearPicks(cwd, undefined, sessionId);
       if (l.client !== client) return true;
       l.reg.release(sessionId);
       hubShareCommands.drop(sessionId);

@@ -171,7 +171,8 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
   const [engine, setEngine] = useState<BrowserEngine | null>(null);
   const [cookiesOpen, setCookiesOpen] = useState(false);
   // Why Chrome could not start (the project's browser fell back to WebKit), until dismissed or retried.
-  const [engineNote, setEngineNote] = useState<string | null>(null);
+  // Kept by the side panel for the project, so a session switch (a new incarnation of this view) keeps it.
+  const { engineNote, setEngineNote } = activity;
   // Chrome is signed in to the active page's site and this browser is not.
   const [hint, setHint] = useState<{ site: string; tab: number; offer: SignInHint } | null>(null);
   const [importing, setImporting] = useState(false);
@@ -244,8 +245,8 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
         setTabs((t) => applyBrowserTab(t, e.tab));
         if (e.tab.active) setActive(e.tab.id);
       } else if (e.kind === "engine") {
+        // Its reason goes to `activity.engineNote` (useBrowserActivity listens for it).
         setEngine(e.engine);
-        setEngineNote(e.reason ?? null);
       } else if (e.kind === "closed") {
         setTabs((t) => t.filter((x) => x.id !== e.id));
         setActive((a) => (a === e.id ? null : a));
@@ -364,7 +365,7 @@ function SessionBrowserPanel({ cwd, visible, remoteHost, sessionId, pickSessionI
   const retryChrome = async () => {
     setError(null);
     try {
-      const next = await browserEngineRetry();
+      const next = await browserEngineRetry(sessionId);
       setEngine(next);
       setEngineNote(null);
       if (next !== "chromium") setError("Chrome is not available, so this project's browser keeps using WebKit (see Settings → Browser panel).");

@@ -1126,11 +1126,7 @@ pub fn running_cdp(app: &AppHandle, label: &str) -> Option<Arc<super::cdp::Cdp>>
     existing(app, label).map(|v| v.browser.cdp.clone())
 }
 
-/// Open a tab on `url` (already normalised and allowed).
-pub fn open_tab(app: &AppHandle, label: &str, url: &str) -> Result<BrowserTabInfo, String> {
-    open_tab_for(app, label, url, None)
-}
-
+/// Open a tab of session `session_id` on `url` (already normalised and allowed).
 pub(crate) fn open_tab_for(app: &AppHandle, label: &str, url: &str, session_id: Option<String>) -> Result<BrowserTabInfo, String> {
     let v = view(app, label)?;
     let page = v.browser.open_page()?;
@@ -1170,11 +1166,7 @@ pub fn consent_url(app: &AppHandle, label: &str, id: u64) -> String {
     }
 }
 
-/// The page of tab `id` (or the active tab).
-pub fn page(app: &AppHandle, label: &str, id: Option<u64>) -> Result<(u64, Arc<Page>), String> {
-    page_for(app, label, &None, id)
-}
-
+/// The page of session `session_id`'s tab `id` (or its active tab).
 pub(crate) fn page_for(app: &AppHandle, label: &str, session_id: &Option<String>, id: Option<u64>) -> Result<(u64, Arc<Page>), String> {
     let v = view(app, label)?;
     let s = v.state.lock().unwrap();
@@ -1190,10 +1182,6 @@ pub(crate) fn navigation_tab(app: &AppHandle, label: &str, session_id: &Option<S
         // A failed lookup should not start a browser just to learn that there are no tabs.
         None => browser::navigation_target(id, new_tab, || None),
     }
-}
-
-pub fn list(app: &AppHandle, label: &str) -> Vec<BrowserTabInfo> {
-    list_for(app, label, &None)
 }
 
 pub(crate) fn has_tabs(app: &AppHandle, label: &str) -> bool {
@@ -1276,14 +1264,21 @@ fn apply_panel_layout_locked(v: &View, bounds: Option<browser::Bounds>, scale: f
 /// The view's canvas wants frames on `channel` (replacing any earlier one).
 pub(crate) fn attach_frames(app: &AppHandle, label: &str, session_id: Option<String>, seq: u64, channel: Channel<Frame>) -> Result<(), String> {
     let v = view(app, label)?;
-    {
+    let _cast = v.cast.lock().unwrap();
+    let restart = {
         let mut s = v.state.lock().unwrap();
         if seq < s.frame_channel_seq { return Ok(()); }
         s.frame_channel_seq = seq;
         s.frame_session = session_id;
         s.frames = Some(channel);
+        // A new canvas needs a first frame, and Chrome sends one unconditionally only when a cast
+        // starts: a cast already running (its first frame went to the channel before) is restarted.
+        s.casting.take()
+    };
+    if let Some(old) = restart {
+        let _ = v.browser.cdp.call_within(Some(&old), "Page.stopScreencast", json!({}), Duration::from_secs(5));
     }
-    refresh_screencast(&v);
+    refresh_screencast_locked(&v);
     Ok(())
 }
 

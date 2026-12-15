@@ -569,6 +569,21 @@ impl PtyManager {
         self.list(window).into_iter().filter(|tab| tab.session_id.as_deref() == session_id).collect()
     }
 
+    /// A tab the session sees, as the terminal panel shows it: a project-wide tab (no session) or
+    /// one of the session's own. Reading only; writing into a tab keeps `get_for`'s exact match.
+    pub fn get_visible_to(&self, window: &str, session_id: Option<&str>, id: u64) -> Result<Arc<Pty>, String> {
+        let tab = self.get(window, id)?;
+        if !visible_to(tab.session_id.as_deref(), session_id) {
+            return Err(format!("No terminal tab {id} in this session"));
+        }
+        Ok(tab)
+    }
+
+    /// The tabs the session sees: the project-wide ones and its own, as the terminal panel lists them.
+    pub fn list_visible_to(&self, window: &str, session_id: Option<&str>) -> Vec<TabInfo> {
+        self.list(window).into_iter().filter(|tab| visible_to(tab.session_id.as_deref(), session_id)).collect()
+    }
+
     pub fn list(&self, window: &str) -> Vec<TabInfo> {
         let mut out: Vec<TabInfo> =
             self.tabs.lock().unwrap().values().filter(|p| p.window == window).map(|p| p.info()).collect();
@@ -596,6 +611,17 @@ impl PtyManager {
         ids.into_iter().filter_map(|id| tabs.remove(&id)).collect()
     }
 
+    /// Every tab one session of the window owns (a trashed session), closed in parallel on
+    /// background threads. Project-wide tabs and other sessions' tabs stay. Returns how many closed.
+    pub fn close_session(&self, window: &str, session_id: &str) -> usize {
+        let closed = self.take_where(|p| p.window != window || p.session_id.as_deref() != Some(session_id));
+        let count = closed.len();
+        for p in closed {
+            std::thread::spawn(move || p.close(HANGUP_GRACE));
+        }
+        count
+    }
+
     /// Every tab of a destroyed window, closed in parallel on background threads.
     pub fn close_window(&self, window: &str) {
         for p in self.take_where(|p| p.window != window) {
@@ -614,6 +640,11 @@ impl PtyManager {
             let _ = h.join();
         }
     }
+}
+
+/// Whether a tab of `tab_session` is shown to `session_id`: project-wide tabs are shown to every session.
+fn visible_to(tab_session: Option<&str>, session_id: Option<&str>) -> bool {
+    tab_session.is_none() || tab_session == session_id
 }
 
 fn spawn_reader(pty: Arc<Pty>, mut reader: Box<dyn Read + Send>, on_exit: Option<ExitHook>, wait: impl FnOnce() -> Option<u32> + Send + 'static) {
@@ -829,6 +860,55 @@ mod tests {
         assert!(mgr.list("w1").is_empty());
         assert_eq!(mgr.list("w2").len(), 1);
         mgr.close("w2", b.id);
+    }
+
+    fn open_in_session(mgr: &PtyManager, dir: &Path, session_id: Option<&str>) -> u64 {
+        mgr.open(OpenSpec {
+            window: "w",
+            session_id,
+            owner: Owner::User,
+            cwd: dir,
+            env: &env(),
+            cols: 80,
+            rows: 24,
+            program: Some(("/bin/sh", &[])),
+            title: None,
+            on_exit: None,
+        })
+        .unwrap()
+        .id
+    }
+
+    #[test]
+    fn a_session_sees_project_wide_tabs_and_its_own_but_writes_only_to_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = PtyManager::default();
+        let project = open_in_session(&mgr, dir.path(), None);
+        let mine = open_in_session(&mgr, dir.path(), Some("s1"));
+        let other = open_in_session(&mgr, dir.path(), Some("s2"));
+        let ids = |tabs: Vec<TabInfo>| tabs.into_iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids(mgr.list_visible_to("w", Some("s1"))), vec![project, mine]);
+        assert!(mgr.get_visible_to("w", Some("s1"), project).is_ok());
+        assert!(mgr.get_visible_to("w", Some("s1"), mine).is_ok());
+        assert!(mgr.get_visible_to("w", Some("s1"), other).is_err());
+        assert_eq!(ids(mgr.list_for("w", Some("s1"))), vec![mine]);
+        assert!(mgr.get_for("w", Some("s1"), project).is_err());
+        mgr.close_all();
+    }
+
+    #[test]
+    fn closing_a_session_closes_only_its_own_tabs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = PtyManager::default();
+        let project = open_in_session(&mgr, dir.path(), None);
+        let mine = open_in_session(&mgr, dir.path(), Some("s1"));
+        let other = open_in_session(&mgr, dir.path(), Some("s2"));
+        assert_eq!(mgr.close_session("w", "s1"), 1);
+        assert!(mgr.get("w", mine).is_err());
+        let left: Vec<u64> = mgr.list("w").into_iter().map(|t| t.id).collect();
+        assert_eq!(left, vec![project, other]);
+        assert_eq!(mgr.close_session("other-window", "s2"), 0);
+        mgr.close_all();
     }
 
     #[test]

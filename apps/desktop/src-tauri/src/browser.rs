@@ -585,6 +585,18 @@ fn close_tab(app: &AppHandle, window: &str, session_id: &Option<String>, id: u64
     Ok(())
 }
 
+/// Close every browser tab session `session_id` owns, on both engines (the session ended). Blocking:
+/// Chromium tabs close over CDP. A tab that is gone meanwhile is skipped.
+pub(crate) fn close_session_tabs(app: &AppHandle, window: &str, session_id: &str) {
+    let scope = Some(session_id.to_string());
+    for tab in engine::list_for(app, window, &scope) {
+        let _ = engine::close_tab(app, window, &scope, tab.id);
+    }
+    for tab in app.state::<Browsers>().list_for(window, &scope) {
+        let _ = close_tab(app, window, &scope, tab.id);
+    }
+}
+
 /// Ask the window to show the panel on `id` (the agent acted on it).
 pub(crate) fn reveal(app: &AppHandle, window: &str, session_id: &Option<String>, id: u64) {
     if select(app, window, session_id, id).is_ok() {
@@ -939,12 +951,19 @@ pub fn browser_engine(app: AppHandle, view: Webview) -> engine::Kind {
 }
 
 /// Try Chrome again after it could not start: the view's engine is decided anew (from the setting)
-/// and returned. Its WebKit tabs must be closed first, since a view runs one engine at a time.
+/// and returned. Its WebKit tabs must be closed first, in every session, since a view runs one engine
+/// at a time; `session_id` is the asking panel's, which lists only its own tabs.
 #[tauri::command]
-pub fn browser_engine_retry(app: AppHandle, view: Webview) -> Result<engine::Kind, String> {
+pub fn browser_engine_retry(app: AppHandle, view: Webview, session_id: Option<String>) -> Result<engine::Kind, String> {
     let label = view.label();
     if app.state::<Browsers>().with_window(label, |w| !w.tabs.is_empty()) || engine::has_tabs(&app, label) {
-        return Err("Close this project's browser tabs first, then try Chrome again".into());
+        let own = !app.state::<Browsers>().list_for(label, &session_id).is_empty() || !engine::list_for(&app, label, &session_id).is_empty();
+        let refusal = if own {
+            "Close this project's browser tabs first, then try Chrome again"
+        } else {
+            "Close the browser tabs open in other sessions of this project first, then try Chrome again"
+        };
+        return Err(refusal.to_string());
     }
     engine::forget_kind(&app, label);
     Ok(engine::kind(&app, label))

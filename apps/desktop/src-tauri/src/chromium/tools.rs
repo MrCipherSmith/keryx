@@ -94,6 +94,11 @@ pub fn call(app: &AppHandle, window: &str, session_id: &Option<String>, name: &s
 
 /// Run one `chrome_*` tool for project view `window`: the `browser_*` tool of the same name, in the
 /// user's own Chrome, on tabs the agent opened there.
+///
+/// Project-wide by design, unlike the `browser_*` tools: the user's Chrome is one connection per
+/// app, its agent tabs are not owned by a session, and the agents of every session of the project
+/// share them (the tool descriptions say so). Each site still asks the user first (`consent`), and
+/// the acting ones keep keryx's untrusted-content floor (`panel_mcp::FLOOR_TOOLS`).
 pub fn call_in_chrome(app: &AppHandle, window: &str, name: &str, params: &Value) -> Result<String, String> {
     let tool = chrome_tool(name).ok_or_else(|| format!("Unknown tool {name}"))?;
     run(app, window, &tool, params, Place::UserChrome, &None)

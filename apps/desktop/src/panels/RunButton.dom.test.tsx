@@ -32,8 +32,8 @@ mock.module("../platform/panels", () => ({
     tabs = [...tabs, t];
     return t;
   },
-  ptyOpenRun: async (cwd: string, argv: string[], title: string) => {
-    calls.push(["openrun", cwd, argv, title]);
+  ptyOpenRun: async (cwd: string, argv: string[], title: string, _cols: number, _rows: number, sessionId: string | null = null) => {
+    calls.push(["openrun", cwd, argv, title, sessionId]);
     return tab(nextId++, title);
   },
   ptyOpenCommand: async (cwd: string, command: string, title: string, cols: number, rows: number, sessionId: string | null) => {
@@ -84,6 +84,8 @@ mock.module("../platform/panels", () => ({
   cookieHint: async () => null,
   browserEngineRetry: async () => "webkit",
   panelMcpServers: async () => [],
+  discardPanelMcpScope: async () => {},
+  closePanelSession: async () => {},
 }));
 mock.module("./TermView", () => ({
   TermView: ({ id, active, onError }: { id: number; active: boolean; onError: (message: string) => void }) => {

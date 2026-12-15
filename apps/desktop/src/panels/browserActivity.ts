@@ -9,12 +9,18 @@ const EMPTY: PendingActivity = { dialogs: [], download: null };
 export type BrowserActivity = PendingActivity & {
   dismissDialog: (dialog: PendingDialog) => void;
   dismissDownload: (download: Download) => void;
+  /**
+   * Why Chrome could not start (the project's browser fell back to WebKit), until dismissed or retried.
+   * The engine is the project view's, so the note outlives a session's browser panel.
+   */
+  engineNote: string | null;
+  setEngineNote: (note: string | null) => void;
 };
 
 /** The side panel stays subscribed even when its Browser pane is hidden or unmounted. */
 export function useBrowserActivity(cwd: string, sessionId: string | null, onShow?: () => void): BrowserActivity {
-  const [snapshot, setSnapshot] = useState(() => ({ cwd, scopes: new Map<string | null, PendingActivity>() }));
-  if (snapshot.cwd !== cwd) setSnapshot({ cwd, scopes: new Map() });
+  const [snapshot, setSnapshot] = useState(() => ({ cwd, scopes: new Map<string | null, PendingActivity>(), engineNote: null as string | null }));
+  if (snapshot.cwd !== cwd) setSnapshot({ cwd, scopes: new Map(), engineNote: null });
   const shown = useRef(sessionId);
   useLayoutEffect(() => { shown.current = sessionId; }, [sessionId]);
 
@@ -27,8 +33,12 @@ export function useBrowserActivity(cwd: string, sessionId: string | null, onShow
       const scopes = new Map(current.scopes);
       if (next.dialogs.length || next.download) scopes.set(scope, next);
       else scopes.delete(scope);
-      return { cwd, scopes };
+      return { ...current, scopes };
     });
+  }, [cwd]);
+
+  const setEngineNote = useCallback((engineNote: string | null) => {
+    setSnapshot((current) => (current.cwd !== cwd || current.engineNote === engineNote ? current : { ...current, engineNote }));
   }, [cwd]);
 
   useEffect(() => {
@@ -37,7 +47,11 @@ export function useBrowserActivity(cwd: string, sessionId: string | null, onShow
     void (async () => {
       try {
         const unlisten = await onBrowserEvent((e) => {
-          if (!live || e.kind === "engine") return;
+          if (!live) return;
+          if (e.kind === "engine") {
+            setEngineNote(e.reason ?? null);
+            return;
+          }
           const scope = e.sessionId ?? null;
           switch (e.kind) {
             case "show":
@@ -64,12 +78,15 @@ export function useBrowserActivity(cwd: string, sessionId: string | null, onShow
       }
     })();
     return () => { live = false; off?.(); };
-  }, [onShow, update]);
+  }, [onShow, update, setEngineNote]);
 
-  const pending = (snapshot.cwd === cwd ? snapshot.scopes.get(sessionId) : undefined) ?? EMPTY;
+  const current = snapshot.cwd === cwd ? snapshot : null;
+  const pending = current?.scopes.get(sessionId) ?? EMPTY;
   return {
     ...pending,
     dismissDialog: (dialog) => update(sessionId, (state) => ({ ...state, dialogs: state.dialogs.filter((d) => d !== dialog) })),
     dismissDownload: (download) => update(sessionId, (state) => state.download === download ? { ...state, download: null } : state),
+    engineNote: current?.engineNote ?? null,
+    setEngineNote,
   };
 }

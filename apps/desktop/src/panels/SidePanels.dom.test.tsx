@@ -33,8 +33,8 @@ mock.module("../platform/panels", () => ({
     tabs = [...tabs, t];
     return t;
   },
-  ptyOpenRun: async (cwd: string, argv: string[], title: string) => {
-    calls.push(["openrun", cwd, argv, title]);
+  ptyOpenRun: async (cwd: string, argv: string[], title: string, _cols: number, _rows: number, sessionId: string | null = null) => {
+    calls.push(["openrun", cwd, argv, title, sessionId]);
     const t = { ...tab(nextId++), title };
     tabs = [...tabs, t];
     return t;
@@ -101,8 +101,10 @@ mock.module("../platform/panels", () => ({
   cookieScan: async () => [],
   cookieImport: async (profile: string, domains: string[]) => (calls.push(["import", profile, domains]), { imported: 3, skipped: 0 }),
   cookieHint: async (url: string) => (calls.push(["hint", url]), hintOffer),
-  browserEngineRetry: async () => (calls.push(["retry"]), "chromium"),
+  browserEngineRetry: async (sessionId?: string | null) => (calls.push(["retry", sessionId ?? null]), "chromium"),
   panelMcpServers: async () => [],
+  discardPanelMcpScope: async () => {},
+  closePanelSession: async () => {},
 }));
 mock.module("./TermView", () => ({
   TermView: ({ id, active }: { id: number; active: boolean }) => {
@@ -549,14 +551,18 @@ test("Chrome's sign-in for a page's site is offered once it loads, copied on req
   }
 });
 
-test("when Chrome cannot start the panel says why, and Try Chrome again decides the engine anew", async () => {
+test("when Chrome cannot start the panel says why, also after a session switch, and Try Chrome again decides the engine anew", async () => {
   await renderBrowser();
   await act(async () => browserEvent({ kind: "engine", engine: "webkit", reason: "Chrome could not start: No Chrome is installed" }));
   await flush();
   expect(host.querySelector(".browser-note")!.textContent).toContain("Chrome could not start: No Chrome is installed");
+  // The engine is the project's: another session's panel (a new incarnation) still says why.
+  await act(() => root.render(createElement(StandaloneBrowser, { cwd: "/proj", visible: true, sessionId: "engine-other" })));
+  await flush();
+  expect(host.querySelector(".browser-note")!.textContent).toContain("Chrome could not start: No Chrome is installed");
   await act(async () => button("Try Chrome again")!.click());
   await flush();
-  expect(calls).toContainEqual(["retry"]);
+  expect(calls).toContainEqual(["retry", "engine-other"]);
   expect(host.querySelector(".browser-note")).toBeNull();
 });
 

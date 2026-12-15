@@ -122,8 +122,12 @@ export const browserLayout = (bounds: Bounds | null, visible: boolean, sessionId
 /** Which engine this project's browser runs on (decided by the host on first use). */
 export type BrowserEngine = "webkit" | "chromium";
 export const browserEngine = () => invoke<BrowserEngine>("browser_engine");
-/** Try Chrome again after it could not start (the project's browser tabs must be closed); resolves to the engine decided now. */
-export const browserEngineRetry = () => invoke<BrowserEngine>("browser_engine_retry");
+/**
+ * Try Chrome again after it could not start (the project's browser tabs must be closed, in every
+ * session; `sessionId` is the asking panel's, so the refusal can say where they are); resolves to the
+ * engine decided now.
+ */
+export const browserEngineRetry = (sessionId: string | null = null) => invoke<BrowserEngine>("browser_engine_retry", { sessionId });
 
 /**
  * A notice of a new Chromium screencast frame of `tab`, showing `width`×`height` CSS pixels of the
@@ -279,6 +283,16 @@ export async function discardPanelMcpScope(cwd: string, scope: string): Promise<
   const pending = entries.get(key);
   entries.delete(key);
   if ((await pending)?.length) await invoke<void>("panel_mcp_discard", { sessionId: scope });
+}
+
+/**
+ * Session scope `scope` ended (its session moved to the Trash): the host forgets its tool registration
+ * and closes the terminal and browser tabs it owns, which no view lists any more.
+ */
+export async function closePanelSession(cwd: string, scope: string): Promise<void> {
+  entries.delete(JSON.stringify([cwd, scope]));
+  if (!isTauri()) return;
+  await invoke<void>("panel_session_close", { sessionId: scope });
 }
 
 /** `mcpServers` for session/new and session/load: the side panel's tools inside the app, none elsewhere. */

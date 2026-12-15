@@ -43,6 +43,8 @@ export function TerminalPanel({ cwd, sessionId = null, visible = true }: { cwd: 
   const receive = useCallback((tab: PtyTab, focusScope = tab.sessionId ?? currentScope.current) => {
     setTabs((list) => list.some((t) => t.id === tab.id) ? list : [...list, tab]);
     focus(focusScope, tab.id);
+    // A tab arrived, so the host answers again: a failed enumeration before it is no longer the news.
+    setListError(null);
   }, [focus]);
 
   // Store the failure under the initiating scope, even when a shared bootstrap shell was requested.
@@ -52,6 +54,8 @@ export function TerminalPanel({ cwd, sessionId = null, visible = true }: { cwd: 
     try {
       const tab = await ptyOpen(cwd, 80, 24, owner);
       receive({ ...tab, sessionId: owner }, scope);
+      // The user has a working shell; an earlier failure to listen for agent tabs was shown already.
+      setListenerError(null);
       setShellErrors((old) => {
         const next = new Map(old);
         next.delete(scope);
@@ -161,12 +165,13 @@ export function TerminalPanel({ cwd, sessionId = null, visible = true }: { cwd: 
     [focus],
   );
   // The first visible panel may bootstrap one shared shell for an empty project. Neither a
-  // session change nor closing an existing tab should ever trigger another shell.
+  // session change nor closing an existing tab should ever trigger another shell. A failed enumeration
+  // does not use the bootstrap up: it may still run once the list is read (a new project root).
   useEffect(() => {
     if (sessionId !== initialScope.current) mayBootstrap.current = false;
-    if (!mayBootstrap.current || !visible || !loaded) return;
+    if (!mayBootstrap.current || !visible || !loaded || listError !== null) return;
     mayBootstrap.current = false;
-    if (listError === null && tabs.length === 0 && streams.length === 0) void openShell(null, sessionId);
+    if (tabs.length === 0 && streams.length === 0) void openShell(null, sessionId);
   }, [listError, loaded, openShell, sessionId, streams.length, tabs.length, visible]);
 
   const closeStream = (key: string) => setStreams((s) => s.filter((x) => x.key !== key));
