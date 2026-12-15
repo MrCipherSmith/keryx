@@ -10,31 +10,31 @@ Status: accepted
 
 ## Overview
 
-`src/governance` owns the governance report, the accountability view over flows and trigger runs: who owns and confirmed each acceptance criterion, what each flow's review rounds and dispatched runs cost, which gate attempts were recorded, and how much is reserved but not spent. It is strictly read-only over recorded artifacts (`flow.json`, review manifests, the trigger ledger). It never re-runs a gate or calls a provider, and it writes only its own `latest.md` and `latest.json` under `.metaproject/data/governance/artifacts`. Callers such as the governance command and the TUI reach it only through `src/governance/service.ts`.
+`src/governance` builds the governance report: a read-only view over flows and trigger runs that shows review spend, criterion confirmations, gate outcomes and unattended trigger spend. It reads recorded artifacts and does not re-run gates. Its only writes are `latest.md` and `latest.json` under `.metaproject/data/governance/artifacts`, and callers reach it through `src/governance/service.ts`.
 
 ## How it works
 
-The module has four layers. `service.ts` is a facade that re-exports the public surface and is deliberately kept out of `src/core.ts`, so the published package's owner list does not change. `report.ts` assembles and persists the report: `buildGovernanceReport` walks the current project and, with `allProjects`, every registry entry. A project whose path is missing or whose read throws becomes a `state: "skipped"` entry with a reason instead of failing the whole report. `aggregate.ts` is the per-project layer. `collectProjectGovernance` reads the trigger ledger once and shares it with `collectFlowGovernance`, which builds one `FlowGovernance` per flow directory, and `filterFlows` applies `--flow`, `--owner` and `--since`/`--until` against each flow's `updatedAt`. `spend.ts` holds the pure readers: `summarizeReviewSpend` sums each figure only over the rounds that reported it, `summarizeProjectTriggerSpend` computes the project total, and `collectFlowDispatch` slices the same ledger per flow.
+`service.ts` is the facade that callers import. `report.ts` builds and stores the report. `buildGovernanceReport` (`report.ts:68`) walks the current project and, with `allProjects`, every project in the user-global registry. A registered project whose path is missing is kept as `state: "skipped"` with a reason. `writeGovernanceArtifacts` (`report.ts:337`) writes `latest.md` and then `latest.json`, and `readLatestGovernanceReport` (`report.ts:356`) reads the stored JSON back.
 
-The key abstraction is `types.ts`. Its unions (`absent | unreadable | present`, or `recorded: false`) keep "not recorded" distinct from zero, so an unmeasured cost never shows as `$0`. `renderGovernanceMarkdown` is the human half of the artifact pair, and `writeGovernanceArtifacts` writes the markdown first and `latest.json` last, both atomically, so that the JSON file the TUI watcher and `show` read always matches the markdown beside it. `readLatestGovernanceReport` shape-guards the stored JSON and returns `absent`, `malformed` or `present` rather than trusting it.
+`aggregate.ts` collects one project. `collectProjectGovernance` (`aggregate.ts:122`) reads the trigger ledger with `readTriggerRuns`, builds each flow's governance in `collectFlowGovernance`, and sets the project's trigger total with `summarizeProjectTriggerSpend`. `accountability.ts` holds the per-flow readers: `summarizeConfirmations`, `summarizeAcceptance` and `summarizeGateOutcomes`. `spend.ts` holds the review and trigger spend readers, including `summarizeReviewSpend` and `collectFlowDispatch` (`spend.ts:193`). `flow-narrative.ts` builds the effect and work lines.
+
+`types.ts` defines the report shapes. Its unions (for example `absent | unreadable | present`, or `recorded: false`) keep "not recorded" distinct from zero, so an unmeasured cost never shows as `$0`. `renderGovernanceMarkdown` produces the human half of the artifact pair.
 
 ## Key concepts
 
-- **GovernanceReport**: `schemaVersion` 1, `generatedAt`, the applied `filters`, `allProjects`, and one `ProjectGovernance` per project.
-- **ProjectGovernance**: `state` (`ok` or `skipped`), its `flows`, the project-wide `triggerSpend`, and a `policyDecisions` note. The note states that interactive sessions' own allow/ask/deny decisions are not recorded anywhere in this build.
-- **FlowGovernance**: per flow, `spend` (review rounds), `confirmations`, `gateOutcomes`, `acceptance`, `dispatch`, plus the stated `effect` and a derived `summary`.
-- **ProjectTriggerSpend vs FlowDispatch**: a flow's dispatch spend is a slice of the project total, never an addition to it. `attributedToFlowsUsd` is the subset of the project total that is also shown under flows, and the rendered lines say "not additive" so a reader does not sum them.
-- **Open reservation**: a ledger `reserved` record that no closing record or `keryx trigger resolve` has closed. It counts toward `runsTotal` and is reported as "reserved, not spent".
-- **Acceptance coverage**: each criterion's verification kind (`exec`, `invariant`, `judged`, `none`, or `unclassified`). `exec` and `invariant` count as runnable. A flow frozen before kinds existed reads as fully unclassified, never as `0/0`.
-- **Identity and confirmations**: an `Identity` carries a value and a basis. A criterion confirmation is joined to its `ac-confirm` signature, and a completion signature may carry a terminal confirmation token, which the render marks as "an interactive step, not proof of who".
+- **GovernanceReport**: one report per run, carrying `GOVERNANCE_SCHEMA_VERSION` (currently `1`), the applied filters, and one `ProjectGovernance` entry per project.
+- **Not recorded is not zero**: the unions in `types.ts` keep an unmeasured figure apart from `$0`. A trigger run with no model call is shown as `cost: { recorded: false, reason }`.
+- **Project trigger spend and flow dispatch**: `FlowDispatch` is a slice of the project's `ProjectTriggerSpend`, not an addition to it. The rendered markdown says "not additive".
+- **Open reservation**: a trigger-ledger `reserved` record that no later record closed. It is listed in `openReservations` and rendered as "reserved, not spent".
+- **Acceptance coverage**: `FlowAcceptance`, built by `summarizeAcceptance` from a flow's state and the number of criteria in its file. A flow with no recorded data reads as unknown rather than as `0/0`.
 
 ## Main flows
 
-1. **Building and saving a report.** `buildGovernanceReport` (`report.ts`) takes the current root, plus registry entries under `allProjects`. Each root goes through `collectProjectGovernance` (`aggregate.ts`), which calls `readTriggerRuns` once, then `collectFlowGovernance` for each flow directory. Each flow's review spend, confirmations, gate outcomes and acceptance are summarized by `spend.ts` and the accountability readers, and `collectFlowDispatch` slices the ledger for that flow. `filterFlows` applies the filters, and `summarizeProjectTriggerSpend` produces the project total. The result goes to `writeGovernanceArtifacts`, which writes `latest.md` and then `latest.json`.
+1. **Build and save.** `buildGovernanceReport` (`report.ts:68`) calls `collectProjectGovernance` (`aggregate.ts:122`) for each root. That function reads the trigger ledger, filters the flows, and computes the project's trigger spend. `writeGovernanceArtifacts` (`report.ts:337`) then writes the markdown and JSON pair.
 
-2. **Reading the stored report.** `readLatestGovernanceReport` checks that `latest.json` exists and parses to an object, then checks for `schemaVersion`, `generatedAt` and `projects`. A missing file is `absent`, and a file that fails the check is `malformed` with the reason. Only a file that passes is `present`. The TUI watcher and the `show` view read this file, and they treat `absent` or `malformed` as "no report yet".
+2. **Read the stored report.** `readLatestGovernanceReport` (`report.ts:356`) reads `latest.json`. It returns `absent` when the file is missing and `malformed` when it does not hold a JSON object, so viewers can show the stored result without rebuilding it.
 
-3. **Attributing a trigger run to a flow.** A dispatch run writes a `reserved` record, then one closing record with the same run id. `closingRecordFlows` takes a closing record's `dispatch.flow`, or, for an operator's `reservation-resolved`, the flow of the reservation it closes. Closed runs with a flow go into that flow's `FlowDispatch.runs` and into `attributedToFlowsUsd`. A reservation with no closing record stays in `openReservations`, and it is never counted as spent.
+3. **Attribute a dispatch to a flow.** `collectFlowDispatch` (`spend.ts:193`) slices the trigger ledger for one flow. A closed run with that flow counts toward it. A reservation with no closing record stays open and is never counted as spent.
 
 ---
 

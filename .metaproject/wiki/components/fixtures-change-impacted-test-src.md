@@ -30,14 +30,7 @@ The fixture demonstrates that coverage-map selection achieves perfect precision 
 
 ## Overview
 
-This module lives under `fixtures/change-impacted-test/` and is used by keryx's own test suite. It is deliberately constructed so that:
-
-| Selection Method | Precision |
-|------------------|-----------|
-| Static/name-based | 0.5 (over-selects) |
-| Coverage-map based | 1.0 (exact) |
-
-The fixture provides a controlled, labeled scenario that proves coverage-map precision exceeds static precision.
+This directory is a test fixture for test impact analysis (TIA). It holds two small source files, `alpha.ts` and `beta.ts`, and four test-shaped files. The file comments state what each test really exercises, which shows where a name-based selection rule would pick the wrong test. The tests that read the fixture live outside this directory and are not described here.
 
 ## File Structure
 
@@ -60,63 +53,28 @@ Tests load these artifacts from `FIXTURE_DIR` (absolute path resolved at import 
 
 ## Key Concepts
 
-### Test Impact Analysis (TIA)
-The problem of selecting only tests genuinely affected by changed source files, rather than running the entire test suite.
+### Test impact analysis (TIA)
+Selecting only the tests affected by a source change, instead of running the whole suite.
 
-### Static / naming selection
-Selects test files whose names share a prefix with a changed source file. Fast but imprecise — over-selects `alpha.extra.test.ts` because its name starts with `alpha.`, even though it exercises `beta.ts`.
+### Name-based match
+A test file whose name shares a prefix with a changed source file would be selected. `alpha.extra.test.ts` starts with `alpha.`, but its `check` calls `beta(2)` from `./beta`, so a change to `alpha.ts` would select a test that never runs it.
 
-### Coverage-map selection
-Selects tests by looking up changed files in a pre-built map of runtime coverage. Because the map records `alpha.extra.test.ts` covered only `beta.ts`, a change to `alpha.ts` does not select it.
+### Coverage-based match
+A test would be selected only if the coverage data records it running the changed file. The `alpha.extra.test.ts` comment says it exercises only `beta.ts`, so a change to `alpha.ts` would not select it.
 
-### Precision metrics
-- **False positive**: selecting an unimpacted test
-- **False negative**: missing a truly impacted test
-- The fixture validates:
-  - Coverage-map: zero false negatives, perfect precision (1.0)
-  - Static selection: precision of 0.5 (one false positive)
-
-### Map-absent fallback (AC9)
-When a changed file has no coverage entry, the selector falls back to the naming heuristic. For example, `gamma.test.ts` corresponds to `gamma.ts` which is absent from the coverage map.
+### Gamma fallback
+`gamma.test.ts` has no imports and its `check` returns `true`. Its comment says `gamma.ts` is absent from the coverage map, the case that falls back to name matching (AC9).
 
 ## Main Flows
 
-### Flow 1 — Unit precision comparison (AC8)
+The source files are small pure functions. `alpha.ts` exports `alpha(n)`, which returns `n + 1`. `beta.ts` exports `beta(n)`, which returns `n * 2`.
 
-**File**: `coverage-map.test.ts`
+1. **`alpha.test.ts`** imports `./alpha` and its `check` asserts `alpha(1) === 2`. Its comment says it really exercises `alpha.ts`.
+2. **`alpha.extra.test.ts`** imports `./beta` and its `check` asserts `beta(2) === 4`. Its name matches `alpha`, but its comment says it exercises only `beta.ts`.
+3. **`beta.test.ts`** imports `./beta` and its `check` asserts `beta(3) === 6`.
+4. **`gamma.test.ts`** has no imports and its `check` returns `true`. Its comment notes that `gamma.ts` is absent from the coverage map.
 
-1. Load `coverage-map.json` from the fixture directory via `loadCoverageMap`
-2. Call `selectByCoverageMap(["src/alpha.ts"], map)` for coverage-driven selection
-3. Call `staticChangedSelection(change, testFiles)` for the naming baseline
-4. Assert:
-   - Coverage-map returns only `["src/alpha.test.ts"]` (precision = 1.0)
-   - Static selection also picks `alpha.extra.test.ts` (precision = 0.5)
-5. Match values against `expected.json`
-
-### Flow 2 — Map-absent file fallback (AC9)
-
-**File**: `coverage-map.test.ts`
-
-1. Verify `gamma.ts` is absent from coverage map via `coveredFilesInMap`
-2. Run `staticChangedSelection(["src/gamma.ts"], testFiles)`
-3. Assert returns `["src/gamma.test.ts"]`
-
-This validates the absence-to-naming-fallback path.
-
-### Flow 3 — Corpus gate (AC17)
-
-**File**: `block-d-corpora.test.ts`
-
-1. Plug fixture into Block 0 acceptance harness (`runCorpus` / `gateCorpus`)
-2. Load coverage map and call `selectByCoverageMap(["src/alpha.ts"], map)`
-3. Run `runCorpus(TIA_DIR, input => selected.has(input))` against labeled cases in `cases.json`
-4. Assert:
-   - `fnRate === 0`
-   - `precision === 1`
-   - `recall === 1`
-   - `gateCorpus` returns `"pass"`
-
-This is the named Block-D acceptance gate for keryx's TIA capability.
+The comment in `alpha.extra.test.ts` says a naming heuristic over-selects it for a change to `alpha.ts`, and the coverage map excludes it. The code that applies those rules is outside `src/` and is not described here.
 
 ---
 

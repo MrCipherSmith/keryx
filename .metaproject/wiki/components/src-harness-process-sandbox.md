@@ -22,107 +22,102 @@ Summary: "`src/harness/process/sandbox` owns the sandboxing layer for process ex
 
 ## Overview
 
-The module bridges what a run may touch and the platform mechanism that enforces it. It takes a `PolicyProfile` (or a default posture), turns it into a `SandboxProfile`, and produces a launcher-wrapped command that the OS enforces on the child process, whatever command was chosen.
+The module contains OS containment for harness process execution. It runs commands under `sandbox-exec` on macOS or `bwrap` on Linux. The policy pipeline turns a `PolicyProfile` into a `SandboxProfile` and wraps the approved command; it backs interactive `shell_exec`. The unattended pipeline, `planUnattendedSandbox`, builds an allow-list sandbox for dispatched runs. Both pipelines fail closed, refusing to run uncontained, when the launcher or the requested network posture cannot be enforced. Both share git control-path protection, and restricted network uses a loopback allowlist proxy.
 
-Its responsibilities are:
-
-- projecting policy onto a sandbox profile (`sandboxProfileFromPolicy`, `defaultSandboxProfile`),
-- defining the home-relative secret read deny list (`defaultReadDenyList`),
-- wrapping a command for seatbelt or bubblewrap (`wrapWithSandbox`),
-- detecting the launcher and resolving an adapter (`detectSandboxLauncher`, `resolveSandboxAdapter`),
-- running restricted-network commands through a proxy (`setupNetworkRun`).
-
-It depends on `src/harness/process` for the `ProcessAdapter` and `ContainedCommand` types in `executor`, and on `src/harness/policy` for the `PolicyProfile` type.
+It depends on `src/harness/process` for the `ProcessAdapter` and `ContainedCommand` types, and on `src/harness/policy` for the `PolicyProfile` type.
 
 ## How it works
 
-The module is a small pipeline that separates deciding the posture from enforcing it.
+### Policy profile, wrapping and the adapter
 
-### Profile layer
+`profile.ts` is pure: it reads no clock, environment or filesystem, and callers pass in `cwd`, `tmpDir` and `home`. `sandboxProfileFromPolicy` maps a `PolicyProfile` onto a `SandboxProfile`: a mode, a network posture, writable roots, a read deny list, allowed domains and a `required` flag. A domain allowlist narrows the network to `restricted`. `defaultSandboxProfile` is the baseline when no policy applies.
 
-`profile.ts` is pure: it reads no clock, environment or filesystem, and callers pass in `cwd`, `tmpDir` and `home`. `sandboxProfileFromPolicy` maps the policy onto a `SandboxProfile` with a mode, a network posture, writable roots, a read deny list, allowed domains and a `required` flag. `defaultSandboxProfile` is the fixed baseline: workspace-write, network off, not required.
+`wrap.ts` (`wrapWithSandbox`) dispatches on platform. A `danger-full-access` mode passes through unwrapped. `darwin` goes to `wrapSeatbelt` (`seatbelt.ts`), which builds an allow-default SBPL profile: writes are denied except in the writable roots, the secret read list is denied, and network is denied except the loopback proxy socket. `linux` goes to `wrapBwrap` (`bwrap.ts`), which binds the host read-only, re-binds the writable roots read-write, and masks each secret path with a tmpfs or `/dev/null`. Any other platform returns a fail-closed reason. On Linux, `restricted` network is refused here, because bwrap alone cannot force traffic through the proxy. Both builders call `resolveGitProtection` (`git-protect.ts`) to re-protect the repository's git control paths.
 
-### Wrapping layer
+`detect.ts` is the only impure file in this pipeline. `detectSandboxLauncher` checks for `SANDBOX_EXEC_PATH` on macOS and looks for `BWRAP_PROGRAM` on Linux, without spawning anything. `resolveSandboxAdapter` builds a `SandboxedProcessAdapter` from that result. The adapter decorates an inner `ProcessAdapter` and performs the one real spawn of the wrapped command. It fails closed, returning a `spawn-error` instead of spawning unsandboxed, when the launcher is missing or the wrap is refused and any of these holds: `profile.required`, a `restricted` network, or `failIfUnavailable` (default true). A wrapped exit code 71 (EX_OSERR) is also reported as a spawn error, because it usually means a sandbox-internal exec or path problem.
 
-`wrap.ts` dispatches on platform. `danger-full-access` passes through unwrapped, `darwin` goes to `wrapSeatbelt` (`seatbelt.ts`), `linux` goes to `wrapBwrap` (`bwrap.ts`), and any other platform returns a fail-closed reason. On Linux, `network: "restricted"` is refused, because bwrap alone cannot force traffic through the proxy.
+### Network allowlisting and credential masking
 
-### Detection and adapter layer
+`setupNetworkRun` (`network-run.ts`) does nothing unless the posture is `restricted`. For `restricted`, it starts the proxy in a worker thread (`proxy-worker.ts`), so the proxy keeps serving while the main thread blocks in the synchronous spawn. It waits for the worker's `ready` message, points the profile's proxy at `127.0.0.1` and the reported port, and returns `HTTP(S)_PROXY` variables. Each masked credential gets a `keryx-sentinel-` value in the child's environment, and the real value stays in the worker. `createAllowlistProxy` (`proxy.ts`) checks plain-HTTP requests and `CONNECT` tunnels against `matchesAllowlist`, which accepts exact hosts and `*.domain` wildcards. Client-supplied ports are parsed strictly with `parsePort`. With `refuseReservedAddresses` the proxy refuses IP-literal and non-public targets and connects to the address it checked. By default HTTPS is a blind relay. With `tlsTerminate` the proxy terminates allowlisted hosts with a run CA from `createRunCa` (`tls-ca.ts`), and `MAX_TERMINATORS` (64) caps the cached per-host certificates. `mask-resolve.ts` decides which credentials are masked, with `MaskMode` set to `auto`, `manual` or `off`. A project's `.keryx/sandbox-policy.json` can widen domains or masks only when `KERYX_SANDBOX_TRUST_PROJECT_POLICY` is set. The caller must call `close()` after the run.
 
-`detect.ts` is the only impure file. It checks for `sandbox-exec` at a fixed path on darwin, and searches `PATH` for `bwrap` on linux. It does not spawn anything. `resolveSandboxAdapter` builds a `SandboxedProcessAdapter` from the result and returns the launcher info alongside it.
+### Unattended allow-list sandbox
 
-`SandboxedProcessAdapter` decorates an inner `ProcessAdapter`. The enclosing `runContainedProcess` guards run on the original command first; the adapter then rewrites the command to its launcher form right before the single spawn. When the launcher is missing or the wrap is refused, it returns a `spawn-error` if the profile is `required`, the network is `restricted`, or `failIfUnavailable` is set (default true). Otherwise it spawns unsandboxed. A launcher exit code 71 on a wrapped command is also reported as a spawn error.
+`planUnattendedSandbox` (`unattended.ts`) is a second, independent planner. `trigger-dispatch.ts` and `trigger-agent-task.ts` call it through an injectable `planSandbox` argument, and it does not go through `wrap.ts`. Instead of denying a short list of secrets, it hides `$HOME`, `/run`, `/var/run` and keryx's own config directory behind empty tmpfs mounts. It binds back only the toolchain roots, the worktree and a scratch home. The child's environment is built from `UNATTENDED_ENV_ALLOWLIST`. Network is off by default, full host network, or an `UnattendedNetworkAllowlist` grant, which is Linux only. For a grant, `wrap()` runs `runForwarder` (`forwarder.ts`) inside the same bwrap invocation, as the hidden `__sandbox-net-forward` command. A readiness FIFO makes the wrapped command wait until the forwarder's listener is bound, within `UNATTENDED_ALLOWLIST_FORWARDER_READY_TIMEOUT_SECONDS`. The forwarder relays `127.0.0.1:UNATTENDED_ALLOWLIST_FORWARDER_PORT` to a unix socket that reaches the dispatcher's own proxy. `unattended-seatbelt.ts` is the macOS counterpart. It keeps the hide-then-bind-back approach but refuses the allowlist mode.
 
-### Network layer
+### Shared helpers and composition
 
-`network-run.ts` handles restricted runs. For any other posture, `setupNetworkRun` returns the profile unchanged. For `restricted`, it starts a proxy worker in a worker thread, so the proxy keeps serving while the main thread is blocked in `spawnSync`. It waits for the worker's ready port, sets `proxy` on the returned profile to `127.0.0.1` and that port, and returns proxy environment variables. Each masked credential gets a per-run sentinel in the child's environment; the real value stays in the worker. With `tlsTerminate`, the run CA certificate (created inside the worker, per the file's comment) is written to a temp PEM and the CA-trust variables point at it. The caller must call `close()`.
-
-### Module composition
-
-`index.ts` re-exports the public surface. The implementation is split across `profile.ts`, `detect.ts`, `wrap.ts`, `adapter.ts` and `network-run.ts`, with the platform builders in `seatbelt.ts` and `bwrap.ts`, and proxy and CA helpers in `proxy.ts` and `tls-ca.ts`.
+`git-protect.ts` is injected into both launcher builders and the unattended planner. Its `resolveGitProtection` takes the writable roots and returns the git control paths that must stay read-only. `capability-matrix.ts` holds `SANDBOX_CAPABILITY_MATRIX`, which `keryx sandbox status` renders and a doc-sync test checks against the verification runbook. `dual-axis-report.ts` is separate from runtime enforcement. It holds pure helpers for the credential-masking verification report (`buildDualAxisReportMarkdown`, `scanArtifactsForSecrets`, `overallDualAxisVerdict`).
 
 ## Key concepts
 
 ### Sandbox profile
 
-A `SandboxProfile` is the canonical posture: a `SandboxMode` (`read-only`, `workspace-write`, `danger-full-access`), a `SandboxNetwork` (`off`, `on`, `restricted`), writable roots, the read deny list, allowed domains, an optional proxy address, and `required`, which means fail closed.
+A `SandboxProfile` is the posture the policy pipeline enforces. It has a `SandboxMode` (`read-only`, `workspace-write` or `danger-full-access`), a `SandboxNetwork` (`off`, `on` or `restricted`), writable roots, a read deny list, allowed domains, an optional proxy address, and `required`, which means fail closed.
 
-Public APIs:
-
-- `defaultSandboxProfile`: the baseline profile when no policy applies.
-- `defaultReadDenyList`: home-relative secret paths such as `.ssh`, `.aws`, `.config/gh`, `.config/keryx` and `.local/share/keryx`, which holds keryx's own credentials and approval allowlist.
-- `sandboxProfileFromPolicy`: projects a policy profile onto a profile.
+- `defaultSandboxProfile`: the baseline when no policy applies.
+- `defaultReadDenyList(home)`: home-relative secret paths, such as `.ssh`.
+- `sandboxProfileFromPolicy`: projects a `PolicyProfile` onto a profile.
 
 ### Sandbox launcher
 
-The external mechanism that applies containment: `sandbox-exec` (Seatbelt) on macOS and `bwrap` (bubblewrap) on Linux.
-
-- `SANDBOX_EXEC_PATH`: the absolute path checked on macOS.
-- `BWRAP_PROGRAM`: the program name searched for on `PATH` on Linux.
+The external mechanism that applies containment: `sandbox-exec` (Seatbelt) on macOS, checked at `SANDBOX_EXEC_PATH` (`/usr/bin/sandbox-exec`), and `bwrap` (bubblewrap) on Linux, looked up as `BWRAP_PROGRAM`.
 
 ### Wrappers
 
-Wrappers turn a profile and command into the launcher invocation.
-
-- `wrapWithSandbox`: the platform dispatcher; returns a wrapped command, a pass-through, or a fail-closed reason.
-- `wrapSeatbelt` and `buildSeatbeltProfile`: Seatbelt-facing wrapping and profile text.
-- `wrapBwrap` and `buildBwrapArgs`: bubblewrap-facing wrapping and arguments.
+- `wrapWithSandbox`: the platform dispatcher. It returns a wrapped command, a pass-through for `danger-full-access`, or a fail-closed reason.
+- `wrapSeatbelt` and `buildSeatbeltProfile`: the SBPL profile text and the `sandbox-exec` argv.
+- `wrapBwrap` and `buildBwrapArgs`: the `bwrap` argument list and the wrapped argv.
 
 ### Adapter and detection
 
-- `detectSandboxLauncher`: reports whether the launcher is available, with its path or a reason when it is not.
-- `resolveSandboxAdapter`: builds the adapter for the current environment and returns the launcher info so callers can fail early.
-- `SandboxedProcessAdapter`: the decorator that performs the wrapped spawn.
+- `detectSandboxLauncher`: reports whether the launcher is present, with its path or a reason when it is not.
+- `resolveSandboxAdapter`: builds the adapter for the current environment and returns the launcher info, so callers can fail early.
+- `SandboxedProcessAdapter`: the `ProcessAdapter` decorator that performs the wrapped spawn and fails closed as described under How it works.
 
-### Network controls
+### Network controls and credential masking
 
-- `setupNetworkRun`: starts the proxy worker for restricted runs and returns the proxy-addressed profile and environment.
-- `createAllowlistProxy` and `matchesAllowlist`: the allowlist proxy and host matching; these appear to be used by the proxy worker, and `proxy.ts` was not read in detail.
-- `createRunCa`: creates the run CA for opt-in TLS termination; it appears to be used by the proxy worker (`tls-ca.ts`).
+- `setupNetworkRun`: starts the proxy for `restricted` runs. It returns the proxy-addressed profile, the proxy environment variables and `close()`.
+- `createAllowlistProxy` and `matchesAllowlist`: the loopback allowlist proxy and its host matching.
+- `createRunCa` (`tls-ca.ts`): creates the ephemeral run CA and the per-host leaf certificates used with `tlsTerminate`.
+- `MaskMode`, `resolveCredentialMasks` and `resolveMasksFromSandboxEnv` (`mask-resolve.ts`): decide which environment variables are masked and whether TLS termination is needed.
+- `keryx-sentinel-` values: the placeholders a masked credential has in the child's environment.
+
+### Git control-path protection
+
+`resolveGitProtection` (`git-protect.ts`) returns the git control paths of the writable roots that must stay read-only. It is used by both launcher builders and by the unattended planner.
+
+### Unattended allow-list sandbox
+
+`planUnattendedSandbox` and its input and plan types describe the second pipeline. `UnattendedNetwork` is `false` (off), `true` (full host network) or an `UnattendedNetworkAllowlist` grant (Linux only). `buildUnattendedSeatbeltProfile` is the macOS equivalent, and it refuses the allowlist mode. `runForwarder` (`forwarder.ts`) is the TCP-to-unix bridge, which the hidden `__sandbox-net-forward` command runs inside the sandbox.
+
+### Capability matrix and verification helpers
+
+`SANDBOX_CAPABILITY_MATRIX` (`capability-matrix.ts`) is the table of which capabilities each platform supports. `keryx sandbox status` renders from it, and a doc-sync test checks it against the runbook. `dual-axis-report.ts` holds the report and secret-scan helpers for the credential-masking verification.
 
 ## Main flows
 
-### Flow 1: Resolve a sandbox adapter and run a command
+### Flow 1: Build a policy profile, resolve the adapter and run the command
 
-1. A caller, such as one in `src/commands`, has a `SandboxProfile` and an inner `ProcessAdapter`.
-2. `resolveSandboxAdapter` calls `detectSandboxLauncher` to find the launcher for the platform.
-3. It returns a `SandboxedProcessAdapter` together with the launcher info.
-4. The caller spawns through the adapter. It wraps the command for the platform, and if the launcher is missing or the wrap is refused, it returns a `spawn-error` when the profile is fail-closed.
-5. The inner adapter performs the one real spawn of the wrapped command.
+1. The caller builds a `SandboxProfile` with `sandboxProfileFromPolicy`, from a `PolicyProfile` with `cwd`, `tmpDir` and `home`. A `danger-full-access` mode returns with no containment.
+2. The caller passes the profile and an inner `ProcessAdapter` to `resolveSandboxAdapter`. It calls `detectSandboxLauncher` and returns a `SandboxedProcessAdapter` with the launcher info.
+3. The caller spawns through the adapter. `wrapWithSandbox` wraps the command with `wrapSeatbelt` or `wrapBwrap`, and `resolveGitProtection` re-protects the git control paths. On Linux, a `restricted` profile is refused here.
+4. If the launcher is missing or the wrap is refused, the adapter returns `spawn-error` when the failure is fail-closed. Otherwise the inner adapter performs the one real spawn, and a wrapped exit code 71 is reported as a spawn error.
 
-### Flow 2: Build a sandbox profile from policy
+### Flow 2: Restricted network run with credential masking and TLS termination
 
-1. A caller passes a `PolicyProfile` with `cwd`, `tmpDir`, `home` and any allowed domains to `sandboxProfileFromPolicy`. `dangerFullAccess` returns early with no containment.
-2. The mode comes from `defaults.write`, the network from `defaults.network` and the allowed domains, and `required` from `requiredControls.isolation`. Writable roots are `cwd` and `tmpDir` unless the mode is read-only.
-3. The read deny list is filled in from `defaultReadDenyList(home)`.
-4. `wrapWithSandbox`, through `resolveSandboxAdapter`, selects the Seatbelt or bwrap builder by platform. On Linux, a `restricted` profile is refused at this step.
+1. The caller resolves the masks with `resolveMasksFromSandboxEnv` (`mask-resolve.ts`). In `auto` mode, known provider environment keys are masked, and `tlsTerminate` is derived automatically when there are masks. In `manual` mode, only explicit `NAME@host` specs are used.
+2. With a `restricted` profile, the caller calls `setupNetworkRun` with the masks and `tlsTerminate`. It starts `proxy-worker.ts` in a worker thread and waits for the worker's `ready` message. When TLS termination is requested, the worker creates its run CA with `createRunCa`.
+3. The returned profile carries the proxy address `127.0.0.1` and the reported port. The environment carries `HTTP(S)_PROXY`, the CA trust variables when TLS is terminated, and a `keryx-sentinel-` value for each masked credential.
+4. The command runs through the adapter from Flow 1, so the launcher allows only the proxy socket. `createAllowlistProxy` checks each request with `matchesAllowlist` and records the ruling.
+5. The caller reads the decisions and calls `close()`, which tears down the proxy.
 
-### Flow 3: Run a networked command with allowlisting
+### Flow 3: Unattended dispatch with an allowlist network grant (Linux)
 
-1. A caller with a `restricted` profile calls `setupNetworkRun`, optionally with credential masks and `tlsTerminate`.
-2. The function starts the proxy worker in a worker thread, waits up to five seconds for its ready port, and returns the profile with `proxy` set to `127.0.0.1` and that port.
-3. The worker rules on each host against the allowlist and reports each decision back, which is appended to `decisions`.
-4. `envAdditions` supplies the `HTTP(S)_PROXY` variables, CA-trust variables when TLS is terminated, and sentinel values for masked credentials. The worker substitutes the real secret on the wire for the configured hosts.
-5. The command is launched through the adapter, so the launcher allows only the proxy socket on macOS. The caller reads `decisions` and calls `close()` after the run. On Linux this flow fails closed, because `restricted` is not enforced there.
+1. `trigger-dispatch.ts` or `trigger-agent-task.ts` builds the unattended sandbox input, with the worktree, a scratch home and an `UnattendedNetworkAllowlist` grant that names the proxy socket and the forwarder command. It then calls `planUnattendedSandbox`, directly or through `planSandbox`.
+2. The planner hides `$HOME`, `/run`, `/var/run` and keryx's own config directory behind tmpfs mounts. It binds back the toolchain roots, the worktree and the scratch home, and binds the proxy's unix socket into the sandbox. The network namespace stays unshared.
+3. The plan's `wrap()` runs `__sandbox-net-forward` inside the same bwrap invocation. It then waits on a readiness FIFO until the forwarder reports `ready`, or until the timeout in `UNATTENDED_ALLOWLIST_FORWARDER_READY_TIMEOUT_SECONDS` passes.
+4. Once ready, the forwarder relays `127.0.0.1:UNATTENDED_ALLOWLIST_FORWARDER_PORT` to the proxy socket, and the wrapped command reaches the network only through that proxy.
+5. On macOS, and on any other platform, `planUnattendedSandbox` refuses the allowlist grant and allows only `off` or `full`. It does not fall back to an uncontained run.
 
 ## Module boundaries
 

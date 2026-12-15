@@ -16,95 +16,52 @@ Summary: "`src/capability` groups 10 file(s). Depends on `src/lib`, `src/command
 
 ## Overview
 
-`src/capability` is the project-wide opt-in capability seam. It provides a uniform substrate that lets every keryx block (A–E) wire optional, dependency- or asset-backed features into the CLI without coupling that logic to command code or breaking deterministic fallback paths. The module owns:
-
-- The four-gate resolution pipeline (`resolveCapability`)
-- The process-scoped degradation warning mechanism
-- The `metaproject.json` manifest read/write side for capability entries
-- The descriptor registry that `init`/`update` commands consume
-- The **external-agents** capability — the first concrete descriptor built on the seam, covering config parsing and CLI/CI transport detection for external agent integrations
-
-The module deliberately imports only shared libs, command entry points, and the asset resolver, keeping itself acyclic and free of any optional dependency at the top level.
+`src/capability` is the opt-in seam that lets a keryx feature depend on an optional npm module or a verified asset without breaking its deterministic path. A capability is off until `metaproject.json` enables it. When any gate fails, the caller gets `null` and at most one stderr warning, never an exception. The module also holds the warn-once guard, the init/update wiring for manifest entries, the shipped `CAPABILITY_REGISTRY`, and `external-agents.ts`, the first real capability. `seam.ts` imports only shared libs and the asset resolver, and loads an optional dependency only inside `resolveCapability`.
 
 ## How it works
 
-The module is structured in layers, from dependency-free primitives up to the command-facing wiring.
+The module is layered from dependency-free primitives up to command wiring.
 
-### Innermost layer: `warn-once.ts`
+`warn-once.ts` keeps a process-scoped `Set`. `warnOnce(key, message)` writes one stderr line per key, and `warnCapabilityDegraded(id, reason)` uses the key `capability:<id>`, so a capability resolved from many call sites warns once. `hasWarned` and `resetWarnOnce` exist for diagnostics and test isolation.
 
-A dependency-free, process-scoped `Set` that ensures each degradation warning is emitted to stderr exactly once per CLI invocation. This prevents log spam when multiple call sites trigger the same unavailable capability.
+`seam.ts` defines `CapabilitySpec`, `CapabilityAdapter` and `CapabilityLoadContext`. `resolveCapability` runs four gates in order: the manifest enables the id (`isCapabilityEnabled`), the optional dependency imports, the asset resolves and verifies through `loadAssetsLock`, `registryFromLock` and `resolveAsset`, and the built adapter's `isAvailable()` returns true. A disabled capability returns `null` silently. A failure after that point warns once. An outer try/catch ensures the function never throws. `runCapabilityOrFallback` runs `adapter.run()` and calls the caller's fallback when the adapter is `null` or `run()` throws.
 
-### Core layer: `seam.ts`
+`wiring.ts` is the write side. It defines `CapabilityDescriptor` (id, flag, module, kind, and optional dependency, asset, config and defaults) and the enriched `CapabilityManifestEntry`. It also provides `parseCapabilitySelections`, `upsertModuleCapability`, `reconcileManifestCapability`, `deepMerge`, `defaultCapabilityConfig`, `loadCapabilityConfig` and `renderCapabilityConfig`.
 
-Defines the public interfaces (`CapabilitySpec`, `CapabilityAdapter`, `CapabilityLoadContext`) and implements `resolveCapability` — a strict four-gate pipeline:
+`registry.ts` holds `CAPABILITY_REGISTRY`, which currently contains only `EXTERNAL_AGENTS_CAPABILITY_DESCRIPTOR`. It connects the registry to `init` through `registerCapabilitiesFromArgs` and `applyCapabilitySelections`, and to `update` through `reconcileCapabilitiesOnUpdate`. Writes go through `writeContained`. `REFERENCE_CAPABILITY_DESCRIPTOR` is a non-shipping fixture for tests.
 
-1. **Gate 1** – The capability must be listed as `{ enabled: true }` in `metaproject.json`.
-2. **Gate 2** – Any declared `optionalDependency` must be lazily importable via `await import()`.
-3. **Gate 3** – Any declared asset must resolve and pass SHA-256 verification through the asset resolver.
-4. **Gate 4** – The built adapter's `isAvailable()` must return true.
+`reference.ts` is a throwaway capability (`REFERENCE_CAPABILITY_ID` is `gdref.transform`) that exercises the seam end to end. Its `referenceFallback` upper-cases text and its adapter reverses it, so a test can tell which path ran.
 
-Every gate failure maps to `null`. If the capability was enabled, a warn-once degradation notice is emitted. `runCapabilityOrFallback` wraps the call-site pattern so even a throwing `run()` degrades gracefully.
-
-`golden-rule.test.ts` is the invariant suite for this layer: it pins down the gate ordering, the "no imports/no warnings on a disabled capability" guarantee, and the fallback behavior of `runCapabilityOrFallback` so that future descriptors cannot silently weaken the seam's contract.
-
-### Concrete capability: `external-agents.ts`
-
-The module's first real, user-facing capability, built entirely on the `seam.ts` contract:
-
-- `EXTERNAL_AGENTS_CAPABILITY_ID` and `EXTERNAL_AGENTS_CAPABILITY_DESCRIPTOR` register it with the descriptor registry.
-- `ExternalAgentConfig` / `ExternalAgentsConfig`, together with `DEFAULT_AGENT_CONFIG` and `EXTERNAL_AGENTS_DEFAULTS`, define the shape and defaults for per-agent configuration.
-- `parseExternalAgentsConfig`, `loadExternalAgentsConfig`, and `agentConfig` load and normalize that configuration from the module config file, deep-merging over the defaults.
-- `ExternalTransport`, `detectTransport`, `ENV_KERYX_TRANSPORT`, `LOCAL_TRANSPORT_MARKERS`, and `CI_ENV_VARS` determine, at runtime, whether the current process is running locally or inside CI/an external-agent transport, so the adapter can pick the right integration path.
-
-This file demonstrates the intended pattern for future block A–E capabilities: a self-contained descriptor + config + environment-detection module that plugs into `seam.ts` and `registry.ts` without touching command code.
-
-### Outer layer: `wiring.ts` and `registry.ts`
-
-Handle the write side:
-
-- **`wiring.ts`** provides pure functions for parsing `--<flag>` / `--no-<flag>` CLI args, deep-merging config defaults, and upserting enriched capability entries into a manifest object.
-- **`registry.ts`** connects these to the `init` and `update` command entry points and maintains `CAPABILITY_REGISTRY`, which now includes the `external-agents` descriptor alongside space for future entries.
-
-With `external-agents` registered, `init` and `update` are no longer pure no-ops: they actively provision and reconcile that capability's manifest entry and config, while the full substrate remains ready for blocks A–E to register further descriptors and gain the same uniform CLI wiring automatically.
+`external-agents.ts` is the first shipped capability. Its descriptor (`EXTERNAL_AGENTS_CAPABILITY_ID` is `gdskills.external-agents`, kind `ceiling`) declares no dependency, asset or config, because its settings are user-global and are read by `loadExternalAgentsConfig`. `resolveExternalAgentsCapability` applies a fixed order: hard disable on a remote transport (`detectTransport`) or under CI (`detectCi`), then the user-global `enabled` switch, then the project manifest state from `manifestCapabilityState`. `checkExternalAgentVendorGates` adds the block-list and one-time consent gates that `agentRequiresConsent` and `hasRecordedConsent` decide.
 
 ## Key concepts
 
-- **Floor vs. ceiling** – A capability entry in `metaproject.json` is a "floor" when it appears as a bare string (advertised but not opt-in) or a "ceiling" when it is an object with `{ enabled: true/false }`. `resolveCapability` only activates a ceiling; floors are never resolved. Ceilings default to off.
-
-- **CapabilityDescriptor** – The static registration record that a block provides: an `id` (namespaced `module.feature`), a CLI `flag` stem, the owning `module` key, an optional `optionalDependency` module specifier, an optional `asset` id, and an optional `config` path with defaults. Descriptors live in `registry.ts`; `EXTERNAL_AGENTS_CAPABILITY_DESCRIPTOR` is the current concrete example.
-
-- **CapabilitySpec** – The runtime counterpart to `CapabilityDescriptor`. It carries the `load` factory function that constructs a `CapabilityAdapter` from a resolved context. A spec is passed directly to `resolveCapability` at a command call site.
-
-- **CapabilityAdapter** – The interface a resolved capability exposes: `id`, `isAvailable()`, and `run(input)`. Returned by `resolveCapability` only after all four gates pass; `null` otherwise.
-
-- **CapabilityLoadContext** – The bundle passed to `spec.load()`: the lazily-imported optional-dependency module (or `undefined`) and the resolved+verified asset path (or `null`). Insulates adapters from the resolution mechanics.
-
-- **warn-once** – A process-scoped deduplication guard ensuring that a degradation warning for a given capability id reaches stderr at most once per CLI process, preventing log spam when multiple modules hit the same unavailable capability.
-
-- **Transport detection** – `detectTransport` classifies the current execution context (local shell, CI, or an external-agent transport) using `ENV_KERYX_TRANSPORT`, `LOCAL_TRANSPORT_MARKERS`, and the known `CI_ENV_VARS`. The `external-agents` capability uses this to select correct behavior without hard dependencies on any specific CI system.
+- **Ceiling and floor** – A manifest `capabilities[]` entry is a floor when it is a bare string (advertised, never enabled) and a ceiling when it is an object `{ id, enabled, ... }`. Only a ceiling with `enabled: true` activates, and new ceilings default off.
+- **CapabilityDescriptor** – The static record a block adds to `CAPABILITY_REGISTRY`. The `flag` stem yields `--<flag>` and `--no-<flag>`; `module` names the owning manifest module.
+- **CapabilitySpec** – The runtime counterpart: an `id`, an optional `optionalDependency` and `asset`, and a `load(ctx)` factory that builds the adapter.
+- **CapabilityAdapter** – `id`, `isAvailable()` and `run(input)`. `run` is called only after `isAvailable()` resolved true.
+- **CapabilityLoadContext** – The `{ dep, asset }` pair passed to `load`: the imported module (or `undefined`) and the verified asset path (or `null`).
+- **Warn-once** – The guard that limits a degradation warning per capability id to one stderr line per process.
+- **Transport** – `ExternalTransport` is `local` or `remote`. `KERYX_TRANSPORT` selects it, values in `LOCAL_TRANSPORT_MARKERS` mean local, and an unknown value counts as remote.
+- **ManifestCapabilityState** – `enabled`, `disabled`, `unlisted` or `no-manifest`. It lets external-agents tell a missing workspace from one that has not opted in, which `isCapabilityEnabled` cannot.
 
 ## Main flows
 
-### 1. Runtime capability resolution (seam.ts → warn-once.ts → assets)
+### 1. Runtime resolution (seam.ts, warn-once.ts, src/assets)
 
-A command calls `resolveCapability(cwd, spec)` in `seam.ts`:
+A caller passes a `CapabilitySpec` to `resolveCapability(cwd, spec)`. `isCapabilityEnabled` reads `.metaproject/metaproject.json` and returns `null` at once, with no import and no warning, when the entry is absent or disabled. If the spec names an `optionalDependency`, it is imported lazily, and a failure calls `warnCapabilityDegraded` and returns `null`. If it names an `asset`, `resolveAsset` must succeed, or the same warning fires. `spec.load` builds the adapter and `isAvailable()` is called inside a try/catch, where a throw or a false result warns and returns `null`. The caller then uses `runCapabilityOrFallback`, which falls back if `run()` throws. `golden-rule.test.ts` covers these transitions.
 
-- **Gate 1** reads `metaproject.json` via `isCapabilityEnabled` and returns `null` immediately if the entry is absent or `enabled: false` — no imports, no warnings.
-- **Gate 2** lazily runs `await import(spec.optionalDependency)` inside a try/catch; failure calls `warnCapabilityDegraded` in `warn-once.ts` and returns `null`.
-- **Gate 3** loads the assets lock, builds a registry, and calls `resolveAsset`; a missing or checksum-failing asset also triggers `warnCapabilityDegraded`.
-- **Gate 4** runs `adapter.isAvailable()`, catching throws.
+### 2. Opt-in at `keryx init` (registry.ts, wiring.ts)
 
-Only when all four gates pass is the adapter returned to the caller, which then calls `runCapabilityOrFallback` to execute `adapter.run()` with a deterministic fallback for any throw. `golden-rule.test.ts` exercises each gate transition to guard against regressions.
+`init` passes its raw args to `registerCapabilitiesFromArgs`. `parseCapabilitySelections` emits a selection for each registry descriptor whose `--<flag>` or `--no-<flag>` appears, and `--no-` wins when both are present. `applyCapabilitySelections` returns early when there are no selections or no manifest. Otherwise it calls `reconcileManifestCapability`, which upserts the entry into the owning module's `capabilities[]` and skips a module that is absent. When the descriptor has a `config` path, it writes `renderCapabilityConfig` output, then rewrites `metaproject.json` with `writeContained`. `external-agents` has no `config`, so only the manifest changes.
 
-### 2. Capability opt-in at `keryx init` (registry.ts → wiring.ts)
+### 3. Reconciliation at `keryx update` (registry.ts, wiring.ts)
 
-The `init` command passes raw CLI args to `registerCapabilitiesFromArgs` in `registry.ts`. That function calls `parseCapabilitySelections` in `wiring.ts`, which walks the `CAPABILITY_REGISTRY` (including `external-agents`) and emits a `CapabilitySelection` for each descriptor whose `--<flag>` or `--no-<flag>` appears in args (`--no-` wins ties). `applyCapabilitySelections` then calls `reconcileManifestCapability` for each selection, upserting the enriched manifest entry into the owning module's `capabilities[]` array in `metaproject.json`. If the descriptor carries a `config` path — as `external-agents` does — `renderCapabilityConfig` writes the module config file (deep-merged over `EXTERNAL_AGENTS_DEFAULTS` or another descriptor's defaults). The manifest is rewritten atomically only when something changed.
+`reconcileCapabilitiesOnUpdate` walks the registry. For each descriptor it reads the current state with `capabilityCurrentlyEnabled`, so an operator's choice survives, and calls `reconcileManifestCapability`. A newly registered capability is therefore added with `enabled: false`. If the descriptor has a `config` file that is missing, `loadCapabilityConfig` builds it from the defaults and writes it.
 
-### 3. Capability reconciliation at `keryx update` (registry.ts → wiring.ts)
+### 4. Gating an external agent dispatch (external-agents.ts)
 
-`reconcileCapabilitiesOnUpdate` walks the registry, reads the current enabled state of each descriptor from the manifest (preserving operator intent via `capabilityCurrentlyEnabled`), and calls `reconcileManifestCapability` to ensure every registered capability has an up-to-date enriched entry. If a descriptor declares a `config` path and the file does not yet exist on disk, `loadCapabilityConfig` materialises it by deep-merging the defaults with any existing on-disk content — for `external-agents` this means `loadExternalAgentsConfig` producing a normalized `ExternalAgentsConfig` on first run.
-
-Because `external-agents` is now part of the shipped registry, `init` and `update` actively provision and maintain its manifest entry and config; other, still-unregistered block A–E capabilities remain no-ops until they are added to `CAPABILITY_REGISTRY`.
+`resolveExternalAgentsCapability` refuses on a remote transport or when `detectCi` finds a CI variable such as `CI` or `GITHUB_ACTIONS`. It then loads the config, refuses with `ENABLE_HINT` when `enabled` is false, and consults the manifest only if one exists. A `disabled` entry refuses, and an `unlisted` one refuses unless `defaultOn` implied the switch. Every refusal carries a named reason, and a success returns the `ExternalAgentsConfig`.
 
 ---
 

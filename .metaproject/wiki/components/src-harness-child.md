@@ -21,86 +21,71 @@ Summary: "Child subagent harness: budget and policy inheritance, provenance, dis
 
 ## Overview
 
-`src/harness/child` provides the primitives for spawning and orchestrating child subagents within the harness system. A "child" in this context is a subagent or task executed under the umbrella of a parent execution—typically with inherited constraints, budget reservations, and policy guardrails.
+`src/harness/child` owns the rules a parent harness uses to hand bounded work to a child subagent. A child is a run under a parent: it gets a share of the parent's budget and policy, a provenance link back to the parent, and a result shape the parent can read. Its guards and builders are pure functions that return values and write no flow state, so the caller decides what runs. The one exception is `git-worktree-port.ts`, which runs `git` commands.
 
-This module answers several questions that arise whenever a parent harness needs to delegate work:
-
-- **What budget does the child have?** — Derived from the parent's remaining budget via `inheritBudget`.
-- **What policy applies?** — Carried over from the parent via `inheritPolicy`, with `isKnownCapability` validating each capability claim.
-- **Where did the child come from?** — Recorded as provenance metadata via `childProvenance`.
-- **How is the child integrated into the dispatch flow?** — Built into a `ChildContractExtension` via `buildChildDispatchExtension`.
-- **What does the child's result look like?** — Normalized into a `CanonicalSubagentResult` by `parseChildResult`.
-
-The module is a component of `src/harness`. It is used by `src/harness/extension`, `src/harness/parallel`, `src/harness/process`, and `src/harness/tool/builtin`, and is benchmarked by `scripts/benchmark`.
+The module answers the questions a parent faces when it delegates. `inheritBudget` and `inheritPolicy` in `isolation.ts` decide whether the child's requested budget and policy fit under the parent's, and deny rather than clamp. `childProvenance` records the derived link to the parent. `buildChildDispatchExtension` in `contract.ts` shapes the child contract metadata, and `parseChildResult` normalizes the child's reply into a `CanonicalSubagentResult`. The code graph lists dependents in `scripts/benchmark`, `src/harness/extension`, `src/commands`, `src/harness/external`, `src/harness/tool/builtin` and `src/bus`.
 
 ## How it works
 
-The module has three cooperating layers:
+The module has four groups: contract types, guards, spawn and orchestration, and a worktree adapter.
 
 ### Contract types
 
-`contract.ts` defines the public interfaces that both the parent harness and child execution agree on:
+`contract.ts` defines `ChildContractExtension`, the harness metadata layered over a canonical `subagent-dispatch` or `subagent-result` contract, and `CanonicalSubagentResult`, the normalized result shape. `buildChildDispatchExtension` assembles the extension and sets `schemaVersion` to 1. Nothing loads the frozen JSON schema, so the TypeScript types are the only check on the shape.
 
-- `ChildContractExtension` — describes how a child run attaches to the harness dispatch pipeline
-- `CanonicalSubagentResult` — the normalized outcome shape expected by consumers
-- `SpawnSubagentRequest` / `SpawnSubagentResult` — the request/response pair for spawning a subagent
-- `SubagentConfig` — configuration passed to a spawned subagent
-- `SubagentContext` — runtime context available to the subagent
+### Guards
 
-### Inheritance helpers
+`isolation.ts` holds three pure, fail-closed functions:
 
-These functions carry context from the parent to the child:
+- `inheritBudget(parentRemaining, childRequest)` grants the reservation only when `maxRuntimeMs`, and `maxToolCalls` if requested, fit within the parent's remaining budget. A child that asks for tool calls under a parent with no tool-call budget is denied.
+- `inheritPolicy(parent, childRequest)` checks the trust mode, each capability in `read`, `write`, `shell`, `network` and `delegate`, and the isolation control. Any escalation, or any unrecognized value, is denied.
+- `childProvenance(parent, deps)` marks the child `derived` and appends the parent's `provenanceId` to `taintIds`.
 
-- `inheritBudget(requestedReservation, parentRemainingBudget)` → `InheritBudgetResult` — derives the budget available to a child, given what the parent has left and what the child wants to reserve. The result includes a `BudgetReservation` and a `ParentRemainingBudget` reflecting the remainder.
-- `inheritPolicy(requestedCapabilities)` → `InheritPolicyResult` — carries policy constraints to the child. `isKnownCapability` guards this by checking whether a given capability is recognized by the policy system.
-- `allowedProvidersFromDetected` — determines which providers are permissible given detected capabilities.
+`isKnownCapability` reports whether a string is one of the five capability keys. `ledger.ts` provides `RemainingBudgetLedger`, the run-scoped record of remaining budget and child counts.
 
-### Lifecycle orchestration
+### Spawn and orchestration
 
-These files manage the child's execution and tracking:
+`spawn.ts` (`spawnChild`) runs the structural caps, then the budget, policy and model guards, in that order. Any denial returns `{ ok: false, reason }` with nothing built. The model step runs only when the parent supplies `parentModel`. On success `spawnChild` returns the extension, a `branch_metadata` session entry and append options, which the parent writes into its own session. `childRunModel` turns the chosen selection into the `provider` and `model` a child run uses. `childResultToEvidence` maps any canonical disposition into an `EvidenceRecord`.
 
-- `isolation.ts` — sets up the child's execution environment (imported by 16 other files, the most of any file in the module)
-- `spawn.ts` — handles the actual spawning of a subagent process or context
-- `orchestrate.ts` — coordinates the child's run, tracks progress, and manages timeouts
-- `ledger.ts` — records the child's execution ledger for auditability
+`orchestrate.ts` (`spawnSubagent`) composes these for one call. It applies `DEFAULT_MAX_TREE_DEPTH` (3) and `DEFAULT_MAX_CHILDREN` (16) when config leaves a cap unset, takes the remaining budget and child count from the `RemainingBudgetLedger`, and admits the reservation to the ledger only after the spawn is granted. `foldChildSummary` runs a child's summary through `quarantineChildSummary`.
 
-`buildChildDispatchExtension` is the main integration point: given inheritance inputs, it produces a `ChildContractExtension` that later consumers (extensions, parallel runners, process runners) can attach to a child run.
+`git-worktree-port.ts` (`createGitWorktreePort`) is a real `WorktreePort`. `create` runs `git worktree add --detach` and binds the project's Metaproject, removing the worktree again if binding fails. `remove` force-removes the worktree and prunes. `merge` reports success only when the worktree has no uncommitted changes outside a copied Metaproject. Otherwise it refuses and does not merge.
 
 ## Key concepts
 
 ### Budget reservation
 
-When a parent spawns a child, it must decide how much of its own remaining budget to allocate. `BudgetReservation` represents the child's allocation; `ParentRemainingBudget` represents what stays with the parent afterward. `InheritBudgetResult` bundles both values after the inheritance decision.
+`BudgetReservation` is the slice of budget granted to a child: a `reservationId`, `maxRuntimeMs` and an optional `maxToolCalls`. `inheritBudget` never clamps a request up, and it ignores any `costUnits` estimate. Totals across several children are the caller's job, tracked through the ledger.
 
-### Budget/policy inheritance
+### Policy escalation
 
-`inheritBudget` and `inheritPolicy` are the primary entry points for constraint propagation. `isKnownCapability` validates capability requests during policy inheritance, ensuring only recognized capabilities are passed through.
+`inheritPolicy` compares the child's `PolicyProfile` with the parent's on three layers: `trustMode` (`read-only` < `trusted-local` < `untrusted`), each capability default (`deny` < `ask` < `allow`), and `requiredControls.isolation`. The capability check runs whatever the trust modes are, so a narrower trust mode does not excuse a more permissive capability.
 
 ### Provenance
 
-`ChildProvenanceDeps` and `childProvenance` capture lineage: which parent produced this child, under what constraints, and with what results. This enables traceability back through the execution tree.
+A child's provenance is `derived`. Its `taintIds` hold the parent's own taints followed by the parent's `provenanceId`, so the link to the parent can be followed.
 
 ### Dispatch extension
 
-`ChildContractExtension` describes how a child run plugs into the harness dispatch flow. `BuildChildDispatchExtensionInput` provides the inputs needed to construct one. `buildChildDispatchExtension` performs the construction.
+`ChildContractExtension` carries the run, session, attempt, branch, context manifest hash, policy fingerprint, budget reservation and durable result artifact. The optional `modelSelection` records a provider, a model and a `source` of `env`, `explicit`, `tier` or `inherited`. It is absent on the legacy path, where the parent supplies no model context.
 
 ### Canonical child results
 
-Child executions may produce output in varying formats. `CanonicalSubagentResult` and `CanonicalSubagentStatus` provide a normalized shape. `parseChildResult` converts raw child output into a `ParsedChildResult`, while `serializeChildResult` goes the opposite direction. `ParseChildResultMeta` carries metadata about the parse.
+A worker's reply must start with `STATUS: <TOKEN>`, where the token is `DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT`, `BLOCKED` or `FAILED`. `parseChildResult` throws on any other first line or token, and the rest of the reply becomes the `summary`. Given an already-normalized object, it passes the value through unchanged. `serializeChildResult` writes JSON that parses back to the same value.
 
 ## Main flows
 
 ### 1. Budget and policy inheritance
 
-The caller invokes `inheritBudget` with the child's requested reservation and the parent's remaining budget, then `inheritPolicy` with the child's requested capabilities. The resulting `InheritBudgetResult` and `InheritPolicyResult` constrain the child's run.
+A parent calls `spawnSubagent` with a request and a `SubagentContext`. The facade builds the provider allowlist from detected providers and runs `spawnChild`. If the request sets `expectedModel` and the routed model differs, the call fails with `kind: "model-mismatch"`. Only after the spawn is granted does `ledger.admit` commit the reservation.
 
-### 2. Child dispatch
+### 2. Worker result back to the parent
 
-The caller assembles a `BuildChildDispatchExtensionInput`, calls `buildChildDispatchExtension`, and uses the returned `ChildContractExtension` to integrate the child into the harness dispatch pipeline.
+Before the orchestrator folds a child's summary into evidence, `foldChildSummary` marks instruction-shaped text. `parseChildResult` then turns the STATUS-first reply into a canonical result, and `childResultToEvidence` records it as an evidence entry with `artifact.kind` set to `child-result:<status>`. For `NEEDS_CONTEXT` the missing artifact is named in `artifact.path`. `serializeChildResult` produces the persisted JSON.
 
-### 3. Result canonicalization
+### 3. Isolated worktree for a run
 
-When the child finishes, `parseChildResult` normalizes its output into a `ParsedChildResult` / `CanonicalSubagentResult`, `childProvenance` attaches lineage, and `serializeChildResult` produces the serialized form used downstream.
+`createGitWorktreePort` gives a run its own detached worktree at a shared base commit. Its file header says the M1 ablation runner uses it, so the context-on and context-off runs cannot see each other's files.
 
 ---
 

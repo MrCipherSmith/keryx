@@ -16,117 +16,32 @@ VerifiedScope: sha256:1e60f5ac7a644f48352f7f476b84d5fc16da0414043f050119a4d922f4
 
 The module depends on `src/lib` and `src/commands`. Command handlers and the MCP server consume its structured results; output formatting and printing are handled by their callers.
 
-## Responsibilities
+## Overview
 
-The module covers four related concerns:
+`src/standard` is the reference implementation of the Metaproject Standard. `STANDARD_VERSION` is `"0.1.0"`, declared in `profiles.ts`. The module checks a workspace against the standard, works out which capability profiles the workspace satisfies, reads the capabilities declared in `metaproject.json`, and renders the `llms.txt` discovery file. Command handlers call it through `service.ts` and do their own printing.
 
-- **Profiles:** Derive profile declarations from enabled modules and evaluate which profiles a workspace satisfies.
-- **Validation:** Check the manifest, enabled modules, required files, and declared paths for conformance.
-- **Capabilities:** Normalize capability information from an in-memory manifest.
-- **Discovery:** Build deterministic `llms.txt` content from manifest and artifact information.
+## How it works
 
-## Profiles
+- **`types.ts`** holds the shared shapes: `ProfileName` and `PROFILE_NAMES`, `MetaprojectManifest`, `ProfileEvaluation`, `CapabilitiesReport` and `ModuleCapability`.
+- **`profiles.ts`** derives and checks profiles. `computeProfiles` turns the enabled module keys into the profiles a new manifest should declare. `minimal` is always included. `agent` is included when a module in `AGENT_MODULES` (`gdgraph`, `gdctx`, `gdskills`, `gdwiki`, `memory`) is enabled. `ci` is included for a module in `CI_MODULES` (`health`, `testing`), and `full` when both hold. `evaluateProfiles` checks the disk, not the manifest's module list. `minimal` needs `index.md`, `README.md` and `metaproject.json`, plus the `modules`, `rules`, `skills` and `data` directories. `agent` also needs an enabled agent module, a root entrypoint that links `.metaproject/index.md` (`namedEntrypoints`, `rootEntrypointLinksIndex`), and `rules/`. `ci` needs an enabled CI module with a `data/<module>/artifacts` directory. The result lists declared profiles that are not met (`unsatisfiedDeclared`) and met profiles that are not declared (`undeclaredSatisfied`).
+- **`validate.ts`** runs `validateWorkspace`. It checks `metaproject.json` against `MANIFEST_TOP_LEVEL_SCHEMA`, and each enabled module entry against `MODULE_SCHEMA` from `schemas.ts`, with the small schema walker `validateAgainstSchema`. It then runs structural checks: required paths, module manifest files, root entrypoint links, and any mismatch between declared and satisfied profiles.
+- **`capabilities.ts`** has `extractCapabilities`. It reads only the manifest in memory, and returns each module's `enabled` flag and capability ids. `capabilityId` accepts both a bare string and an object with an `id`.
+- **`emit-llms.ts`** renders `llms.txt`. `renderLlms` is a pure function of the manifest and the artifact paths. It writes a title, a summary, a Modules section for enabled modules, and a Generated artifacts section. `emitLlms` walks `.metaproject/data` for artifact files and leaves out local gdctx summaries, then returns the path and content. `validateLlms` checks the basic shape of the output.
+- **`service.ts`** is the facade. `runValidate` and `runDoctor` both call `validateWorkspace`. `runCapabilities` combines `extractCapabilities` with `evaluateProfiles`.
 
-The profile logic defines module categories and uses them to derive and evaluate workspace profiles.
+## Key concepts
 
-- `AGENT_MODULES` identifies agent-facing modules.
-- `CI_MODULES` identifies modules associated with CI and reporting.
-- `computeProfiles` derives profile declarations from enabled module keys. The `minimal` profile is always included; other profiles depend on the module categories.
-- `evaluateProfiles` inspects the workspace and compares the profiles it satisfies with those declared in `metaproject.json`.
-
-The profiles are:
-
-| Profile | Conditions |
-|---------|------------|
-| `minimal` | Core files and directories are present. |
-| `agent` | Agent-facing modules are enabled and root entrypoints are wired. |
-| `ci` | Report modules are enabled and an `artifacts/` directory is present. |
-| `full` | The `minimal`, `agent`, and `ci` conditions are all satisfied. |
-
-Declared and satisfied profiles may differ. Evaluation reports both declared profiles that are unsatisfied and satisfied profiles that were not declared.
-
-The module categories described by this page are:
-
-- `AGENT_MODULES`: `gdgraph`, `gdctx`, `gdskills`, `gdwiki`, and `memory`
-- `CI_MODULES`: `health` and `testing`
-
-## Validation
-
-`validateWorkspace` checks workspace conformance and returns structured validation results. It validates `metaproject.json` and each enabled module entry against their schemas, then performs additional structural checks, including:
-
-- Required files and directories exist.
-- Declared paths resolve on disk.
-- Module manifests are present.
-- Root agent entrypoints (`AGENTS.md` and `CLAUDE.md`) link to `.metaproject/index.md`.
-- Declared profiles match the profiles evaluated from the workspace.
-
-Validation issues include a machine-readable code and a human-readable message, with an optional fix hint. Errors indicate failed conformance; warnings are advisory. Missing `data/` directories are treated as warnings because they may be generated lazily and gitignored.
-
-The validation layer includes a JSON Schema draft-2020-12 walker. It resolves `#/$defs/` references and external named schemas through `SCHEMA_REGISTRY`.
-
-## Capabilities
-
-`extractCapabilities` reads the manifest in memory and produces a normalized `CapabilitiesReport`. It accepts both legacy bare-string entries and richer object forms in `capabilities[]`. The extraction itself does not access the filesystem.
-
-The report provides a manifest-sourced view of the standard version, declared profiles, and per-module enabled status, commands, and capability identifiers. `runCapabilities` combines this report with profile evaluation, which does inspect the workspace.
-
-## Discovery with `llms.txt`
-
-`renderLlms` is a pure, deterministic renderer. It produces an `llms.txt` document containing:
-
-- A title and summary blockquote.
-- A modules section linking to enabled module manifests.
-- A generated artifacts section based on the artifact index.
-
-`emitLlms` gathers the manifest and artifact information needed for rendering and returns the path and content. The command layer handles writing the file. With the same inputs, rendering produces byte-identical content.
-
-## Service entrypoints
-
-The service layer provides a facade for command handlers:
-
-- `runValidate` delegates to workspace validation.
-- `runDoctor` also delegates to workspace validation.
-- `runCapabilities` reads the manifest, extracts capabilities, and evaluates profiles.
-
-These entrypoints return structured results rather than printing or formatting output.
+- **`ProfileName` / `PROFILE_NAMES`**: the four standard profiles, `minimal`, `agent`, `ci` and `full`.
+- **`AGENT_MODULES` / `CI_MODULES`**: the module keys that make a workspace agent-capable or CI-reporting. They live in `profiles.ts`.
+- **`ProfileEvaluation`**: the declared and satisfied profiles, with `unsatisfiedDeclared` and `undeclaredSatisfied`.
+- **`CapabilitiesReport` / `ModuleCapability`**: the manifest's view of the standard version, the declared profiles, and each module's capabilities.
+- **`namedEntrypoints`**: the root files that must link the index, taken from the manifest's `agentEntrypoints` targets.
 
 ## Main flows
 
-### Validation and doctor
-
-```text
-src/commands handler
-  └── runValidate / runDoctor (service.ts)
-        └── validateWorkspace (validate.ts)
-              ├── Read and validate metaproject.json
-              ├── Validate enabled module entries
-              ├── Check required files, directories, and declared paths
-              ├── Check root entrypoint links
-              ├── Evaluate workspace profiles
-              └── Return validation issues
-```
-
-### Capabilities
-
-```text
-src/commands handler or MCP server
-  └── runCapabilities (service.ts)
-        ├── Read metaproject.json
-        ├── extractCapabilities (capabilities.ts)
-        └── evaluateProfiles (profiles.ts)
-```
-
-### Discovery
-
-```text
-src/commands handler
-  └── emitLlms (emit-llms.ts)
-        ├── Read manifest information
-        ├── Collect artifact paths
-        └── renderLlms(manifest, artifacts)
-              └── Return path and content
-  └── Command layer writes the file
-```
+1. **Validate and doctor.** `runValidate` or `runDoctor` in `service.ts` calls `validateWorkspace`. That runs the schema checks on `metaproject.json` and its enabled modules, then the structural checks, then compares `evaluateProfiles` with the declared profiles. `runDoctor` calls the same function.
+2. **Capabilities.** `runCapabilities` reads `metaproject.json`, passes it to `extractCapabilities`, and passes the same manifest to `evaluateProfiles`. It returns both results.
+3. **Discovery.** `emitLlms` reads the manifest, collects artifact paths under `.metaproject/data`, and passes both to `renderLlms`. It returns the path and content. The caller writes the file.
 
 ## Public API
 

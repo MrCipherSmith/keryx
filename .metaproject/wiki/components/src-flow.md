@@ -12,128 +12,50 @@ VerifiedScope: sha256:0d92eca77cf79ff8c96ef83a127840ad9233db1157284df69b02f87df9
 
 ## Overview
 
-`src/flow` owns the Task Manager lifecycle: it tracks a unit of work (a "flow") from initialization through implementation to gated completion. It is the single writer of flow state — all status changes, task updates, and acceptance-criteria bookkeeping are routed through the `FlowService` facade and never applied by hand.
+`src/flow` owns the Task Manager lifecycle: a "flow" is one unit of work, tracked from `flow init` to a gated `flow complete`. It is the only writer of flow state under `.metaproject/flows/`; status changes, task edits and acceptance-criteria bookkeeping all go through `createFlowService` in `service.ts`, so every change passes the same state machine, the same checksum check and the same journal. Its purpose is to make "done" a recorded, checkable condition instead of a claim.
 
-The module handles deterministic context assembly at flow creation time, pulling in:
+## How it works
 
-- Issue bodies from the tracker adapter
-- Related memory entries (episodic and procedural)
-- Code-graph artifacts from `gdgraph`
-- Health status
+The module has a pure core and one facade that wires it to the outside world.
 
-This ensures every flow package starts with structured, reproducible agent context.
+- **State machine (`machine.ts`).** A `TRANSITIONS` table lists the allowed successors of each `FlowStatus`: `initializing` to `ready`, `ready` to `in-progress`, `in-progress` to `implemented`, `implemented` to `completing`, and `completing` to `done` or back to `in-progress`. `canTransition` allows `blocked` from any status except `done` and `blocked`; `blocked` has no table entry, because `unblock` restores the previous status explicitly. `assertTransition` throws on anything else.
+- **Persistence (`store.ts`).** `flowsRoot` and `resolveFlowDir` locate the package folder; `readFlow` parses `flow.json` and runs `migrateFlow` in memory only (schema 1 to 2, nothing written on read); `writeFlow` writes through `writeFileAtomic`; `appendJournal` adds a line to `journal.md`. The acceptance-criteria file is parsed by `readAcCriteria`, hashed by `acChecksum` (normalised line endings and trailing space, SHA-256), and checked by `assertAcIntact`, which does nothing before the flow is frozen and throws once the file no longer matches `flow.acChecksum`.
+- **Context and templates (`context.ts`, `templates.ts`).** `collectContext` builds the deterministic `context.md`. `templates.ts` holds pure string renderers: `renderDescription`, `renderPlan`, `renderTasksDoc`, `renderAcceptanceCriteria`, `renderJournal`, and the flow skill texts (`renderFlowSkillRouter`, `renderFlowInitSkill`, `renderFlowManageSkill`, `renderFlowCompleteSkill`).
+- **Gates and labels.** `review-gate.ts` supplies `reviewGate`, which `evaluateCompletionGates` calls for the review gate; `ac-kinds.ts` parses the `[verify: ...]` marker of a criterion into an `AcKind`; `origin.ts` and `identity.ts` hold the origin label and signer identities. The kind and origin are reported, never enforced.
+- **Facade (`service.ts`).** `createFlowService(deps)` takes injected dependencies (clock, tracker, health gate, optional security gate, main-merge gate and others) and returns the `FlowService`. Inside it, `save` stamps `updatedAt`, appends to `flow.history`, writes `flow.json` and appends to the journal. `mutate` wraps load, change and save in `withFileLock` on a per-flow lock path, so concurrent agents cannot lose updates. `transition` runs `assertAcIntact`, then `assertTransition`, then `save`, and deliberately takes no lock of its own so callers that already hold it do not deadlock.
 
-## Architecture
+## Key concepts
 
-The module is organized into four layers that together enforce the flow lifecycle.
+- **Flow package:** the folder `<NNN>-<date>-<slug>` holding `flow.json`, `description.md`, `context.md`, `plan.md`, `tasks.md`, `acceptance-criteria.md` and `journal.md`. `flow.json` (`FlowState`) is the source of truth for status, tasks, history and attempts.
+- **FlowStatus:** `initializing`, `ready`, `in-progress`, `implemented`, `completing`, `done` or `blocked`.
+- **Acceptance criteria and seal:** one `- ACn: ...` line each. `flow freeze` records the checksum; after that, the file can change only through `acUpdate` (which voids earlier confirmations) or `acReseal` (which keeps them and is meant for a stale checksum).
+- **Gate:** a named `GateOutcome` with status `pass`, `fail` or `skipped`. `evaluateCompletionGates` produces them in order: acceptance-criteria, then pull-request (or `main-merge` when a merged commit is given), base-branch, tasks, owner, folder-committed, review, health, security when a security gate is injected, and finally confirmation. Tasks, owner, folder-committed, review and confirmation are opt-in per package through `flow.gates`; a package without the flag reports `skipped`. `flow init` turns the first four on for new packages and turns confirmation on only on request or by project default. A gate that throws is recorded as unevaluable and counts as a failure.
+- **Completion attempt:** each `complete` call appends an entry to `flow.completionAttempts` with every gate outcome, pass or fail.
+- **Completion exception:** a failing gate can be accepted through `acceptGates` plus a reason and an affirmative operator decision; the exception is recorded on the attempt and the signature.
+- **Signature:** an append-only entry in `flow.signatures` with signer identity, AC checksum and the head commit the pull-request gate saw.
+- **TrackerAdapter:** the injected interface to the issue tracker (`detect`, `fetchIssue`, `parseRef`, `prStatus`, `comment`).
 
-### State Machine (`machine.ts`)
+## Main flows
 
-Defines the strict status state machine with a `TRANSITIONS` table mapping each `FlowStatus` to its allowed successors:
+### Initialising a flow
 
-```
-initializing → ready → in-progress → implemented → completing → done
-```
+1. `init` validates its input (a title or an issue, a non-blank owner, the outcome author) and resolves the optional origin through `resolveOrigin`.
+2. `collectContext` gathers the issue body from the tracker (only when an issue is given), related memory, procedural memory, the gdgraph artifact paths, the latest health gate and the enabled modules.
+3. Under `withFileLock` on the allocation scope's lock, it reuses an existing flow for the same issue if there is one; otherwise `nextFlowId` picks a number that is neither recorded in the allocation ledger nor used on a known remote branch.
+4. It writes the six Markdown files from `templates.ts` and `flow.json` with status `initializing`, then records the allocation.
 
-`blocked` is reachable from any non-terminal state. `assertTransition` is the sole enforcement point — every caller in `service.ts` goes through it before touching `flow.status`.
+### Freeze, start, implement
 
-### Persistence (`store.ts`)
+1. `freeze` runs under `mutate`, checks `freezeBlocker`, stores `acChecksum` and the derived `acKinds`, and sets `ready`.
+2. `start` calls `transition` to `in-progress`; `assertAcIntact` runs first.
+3. `implemented` requires a draft PR URL, checks it with the tracker when one is available, records the base branch if none was set, and moves the flow to `implemented`.
 
-Owns the filesystem layout and all I/O:
+### Completing a flow
 
-- Directory structure: `<cwd>/.metaproject/flows/<NNN>-<YYYY-MM-DD>-<slug>/`
-- Atomic reads and writes of `flow.json` via `writeFileAtomic`
-- Sequential journal appends
-- Acceptance-criteria integrity via SHA-256 checksum (`flow.acChecksum`)
-
-`assertAcIntact` recomputes the checksum on every mutating call and rejects any out-of-band edit before the transition runs.
-
-### Context Assembly (`context.ts`)
-
-Assembles a `context.md` document at `flow init` time by querying:
-
-- The tracker adapter, for the source issue body
-- `src/memory`, for related episodic and procedural entries
-- `gdgraph` summary artifacts
-- The current health-gate status
-
-The result is a deterministic baseline that the flow-init skill enriches with brainstorm and interview results.
-
-### Templates (`templates.ts`)
-
-Generates all Markdown scaffolding for a new flow package:
-
-- `description.md`
-- `plan.md`
-- `tasks.md`
-- `acceptance-criteria.md`
-- `journal.md`
-
-Also renders the Markdown source of the flow skill router and its three sub-skill files (flow-init, flow-manager, flow-complete). These are pure string functions with no side effects.
-
-### Service Facade (`service.ts`)
-
-`createFlowService` accepts an injectable `FlowServiceDeps` (clock, tracker adapter, health gate, optional security gate) and returns a `FlowService` object.
-
-Key patterns:
-
-- All mutating operations go through the `mutate` helper, which holds a per-flow file lock (`withFileLock`) to serialize concurrent agents (F-100)
-- The `save` helper stamps `updatedAt`, appends a history entry, writes `flow.json`, and writes a journal line — every state change is automatically traced
-
-## Key Concepts
-
-- **Flow** — A named unit of work tracked from initialization to completion. Persisted as `flow.json` inside a versioned directory.
-- **FlowStatus** — The current lifecycle position: `initializing`, `ready`, `in-progress`, `implemented`, `completing`, `done`, or `blocked`. Transitions are strictly validated by `machine.ts`.
-- **Acceptance Criteria (AC)** — Verifiable completion conditions written in `acceptance-criteria.md` with the format `- ACn: <criterion>`. After `flow freeze`, the file is checksum-protected; any external edit is detected by `assertAcIntact` and blocks all further transitions.
-- **Flow Package** — The directory bundle for one flow, containing: `flow.json`, `description.md`, `context.md`, `plan.md`, `tasks.md`, `acceptance-criteria.md`, `journal.md`.
-- **Task** — A sub-unit of work inside a flow (`T1`–`T4` by default), typed as `context | implement | test | review`. Status lives exclusively in `flow.json`.
-- **Gate** — A completion check run by `flow complete`:
-  - Acceptance-criteria (all confirmed + checksum intact)
-  - Pull-request (exists, checks green)
-  - Code health
-  - Optional security gate
-
-  All gates must pass for the flow to reach `done`.
-- **TrackerAdapter** — The injected interface to the external issue tracker (GitHub). Used to fetch issue bodies, verify PR existence, check CI status, and post completion comments.
-
-## Main Flows
-
-### Flow Initialization (`flow init`)
-
-1. `service.init` invokes `collectContext` (`context.ts`) to assemble deterministic context from the tracker, memory, gdgraph artifacts, and health status
-2. Inside a `.flow-init.lock` file lock, `nextFlowId` allocates the next three-digit ID
-3. A directory is created under `.metaproject/flows/`
-4. `templates.ts` renders all six Markdown files
-5. The `FlowState` object starts at status `initializing` and is written atomically
-6. The caller receives the new flow's directory and any context-collection notes
-
-### Status Transitions (`flow freeze` → `flow start`)
-
-1. After criteria are written into `acceptance-criteria.md`, `service.freeze` reads the criteria via `store.readAcCriteria`
-2. Criteria are verified (non-empty, not placeholder text)
-3. A SHA-256 checksum is computed and stored in `flow.acChecksum`
-4. Status is recorded as `ready`
-5. `service.start` calls `transition`, which runs:
-   - `assertAcIntact` (checksum check)
-   - `assertTransition` (machine check)
-6. Status moves to `in-progress` and flushes to disk with a journal entry
-7. Every subsequent mutating call repeats `assertAcIntact` — criteria cannot be silently modified during implementation
-
-### Flow Completion (`flow complete`)
-
-1. `service.complete` takes a file lock on the flow
-2. Status transitions to `completing`
-3. Four gates evaluate in sequence:
-   - **AC gate**: All criteria confirmed with matching checksum
-   - **PR gate**: PR exists with green CI checks via tracker adapter
-   - **Health gate**: Code health via injected `healthGate` dependency
-   - **Security gate**: Optional, if configured
-4. If all gates pass:
-   - Flow moves to `done`
-   - If `--comment` is set and the source is a GitHub issue, a summary comment is posted via the tracker adapter
-5. If any gate fails:
-   - Flow reverts to `in-progress`
-   - Failure details are logged to journal and history
+1. `complete` takes the per-flow lock and moves the flow to `completing` (through `transition`, or directly when a merged commit is given for an `in-progress` flow).
+2. `evaluateCompletionGates` runs every gate; `checkComplete` calls the same function without writing, so a check cannot disagree with a completion.
+3. The attempt is saved before anything else, then `acTamperDetail` re-checks the criteria; a change after evaluation turns the attempt into a failure.
+4. On failure, `returnToInProgress` moves back to `in-progress` without re-checking the criteria. On success, a signature is appended, a confirmation token is consumed if one was checked, the status becomes `done`, and an issue comment is posted if requested.
 
 ---
 

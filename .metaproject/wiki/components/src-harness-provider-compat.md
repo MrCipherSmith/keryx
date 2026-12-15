@@ -13,17 +13,17 @@ Summary: OpenAI-compatible provider engine for the harness. `OpenAiCompatEngine`
 
 ## Overview
 
-This module owns the OpenAI-compatible wire adapter for the harness. It is a thin `fetch` and SSE adapter: every network call goes through the injected `OpenAiCompatProviderDeps.fetch`, and the global `fetch` is never touched. The only per-gateway variation is `OpenAiCompatIdentity` (provider id, revision, default base URL and model). `OllamaProvider` is a wrapper that builds this engine with Ollama's loopback defaults, which is why the engine is kept free of vendor details.
+This module owns the OpenAI-compatible wire adapter for the harness provider port. It is a thin `fetch` and SSE adapter: every request goes through the injected `OpenAiCompatProviderDeps.fetch`, and the global `fetch` is never used. A gateway is described by an `OpenAiCompatIdentity` (provider id, revision, default base URL and model) and an `OpenAiCompatCapabilityGrant` (base URL, key, headers, path and reasoning settings), so the engine carries no vendor code; `OllamaProvider` is one caller.
 
-Rather than copy lower-level code, the module reuses shared harness pieces: SSE framing from `src/harness/provider/anthropic`, the egress predicates from `src/harness/mutation`, secret redaction from `src/security`, and the retry and transport helpers from `src/harness/provider`.
+The module reuses shared pieces instead of copying them: SSE framing from `src/harness/provider/anthropic`, the egress predicates from `src/harness/mutation`, secret redaction from `src/security` and the retry and transport helpers from `src/harness/provider`.
 
 ## How it works
 
-The engine is one class, `OpenAiCompatEngine`, in `openai-compat-provider.ts`, with two pure helpers beside it. `stream()` runs in three layers:
+The engine is one class, `OpenAiCompatEngine`, in `openai-compat-provider.ts`. Its internal helpers classify errors (`classifyHttpError`, `inBandErrorStatusFor`), merge usage (`mergeUsage`) and resolve assistant replay (`resolveAssistantReplay`). The file exports one helper, `gatewayOperatorHint`. `stream()` runs in three layers:
 
-- **Gate and request build.** `stream()` first checks the capability grant. Without `network: true` it yields an `invalid_request` error and never calls `fetch`. It then resolves the target host against the egress rule: private, loopback, link-local and metadata hosts are denied unless the grant opts in. `allowLoopback` re-permits loopback only, and `allowPrivateLan` re-permits RFC1918 and CGNAT hosts only. Metadata and link-local addresses stay denied under both flags. The body is built from `NormalizedRequest`: tool-call pairs are linked by `linkToolCalls`, reasoning replay is attached per `grant.reasoning.replay`, and `grant.reasoning.requestParams` is merged last.
-- **Transport and errors.** One `fetch` runs per attempt. A non-2xx response is read once and classified by `classifyHttpError`: 401 and 403 become `authentication`, 429 `rate_limit`, a 400 with `context_length_exceeded` `context_overflow`, and 5xx `unavailable`; other 4xx are `invalid_request`. The server's reason is read from several JSON error shapes, redacted and capped at 300 characters. `gatewayOperatorHint` appends a remedy for free-tier and no-credit refusals.
-- **Stream normalization.** The success body is read incrementally. Each SSE record from `AnthropicSSEParser` becomes `model_start`, `text_delta`, `reasoning_delta`, tool-call start and end, `usage_update` or `model_end` events. Two deadlines guard the read: `firstByteTimeoutMs` before the first chunk and `idleTimeoutMs` between chunks, both defaulting to 120 seconds. An abort yields one terminal `cancelled` error. An in-band `error` envelope inside the stream is classified the same way as an HTTP error.
+- **Gate and request build.** Without `network: true` in the grant, `stream()` yields an `invalid_request` error and never calls `fetch`. The target host is checked against the egress rule: private, loopback, link-local and metadata hosts are denied unless the grant opts in. `allowLoopback` re-permits loopback only, and `allowPrivateLan` re-permits private LAN hosts only. Metadata and link-local hosts stay denied under both flags. The body is built from `NormalizedRequest`: tool-call pairs are linked by `linkToolCalls`, replay data is attached per `grant.reasoning.replay`, and `grant.reasoning.requestParams` is merged last.
+- **Transport and errors.** One `fetch` runs per attempt. A non-2xx response is read once and classified by `classifyHttpError`: 401 and 403 become `authentication`, 429 `rate_limit`, a 400 with code `context_length_exceeded` `context_overflow`, 5xx `unavailable`, and other 4xx `invalid_request`. The server's reason is taken from several JSON error shapes, redacted and capped at 300 characters. `gatewayOperatorHint` adds a remedy for free-tier and no-credit refusals.
+- **Stream normalization.** The body is read incrementally from `response.body.getReader()`. `AnthropicSSEParser` frames each record, and the engine turns it into `model_start`, `text_delta`, `reasoning_delta`, tool-call start, delta and end events, `usage_update` or `model_end`. Two deadlines guard the read: `firstByteTimeoutMs` before the first chunk and `idleTimeoutMs` between chunks, both 120 seconds by default. An abort yields one terminal `cancelled` error. An in-band `error` object inside the stream is classified the same way as an HTTP error.
 
 ### Public API
 
@@ -59,7 +59,7 @@ This module is imported by:
 
 - **Identity** (`OpenAiCompatIdentity`): the provider id, revision, default base URL and default model that distinguish one gateway from another. `providerLabel` only affects error wording.
 - **Capability grant** (`OpenAiCompatCapabilityGrant`): the explicit network permission. It carries `baseUrl`, `apiKey` (sent as a bearer token), `headers`, `chatPath`, `streamUsage` (asks for `stream_options.include_usage`) and the loopback and private-LAN opt-ins.
-- **Reasoning format**: `grant.reasoning.format` decides where reasoning arrives. `field` (the default) reads `reasoning` or `reasoning_content`; `inline-tags` routes `delta.content` through `ThinkTagParser`; `split` leaves content unchanged and expects reasoning out of band. `requestParams` can add payload keys but never overrides `model`, `messages`, `stream` or `tools`.
+- **Reasoning format**: `grant.reasoning.format` decides where reasoning arrives. `field` (the default) reads `reasoning` or `reasoning_content`; `inline-tags` routes `delta.content` through `ThinkTagParser` and skips the reasoning fields; `split` reads reasoning out of band and strips stray think tags from `delta.content` with its own `FieldThinkTagStripper`. `requestParams` can add payload keys but never overrides `model`, `messages`, `stream` or `tools`.
 - **Replay**: `grant.reasoning.replay` (`deepseek`, `minimax` or `none`) selects what a round stores and echoes back on later requests. Replay items are stamped with the `openai-compat` provider id, so items written by other adapters are ignored.
 - **Descriptor document**: `descriptorDocument()` pins storage, retention and continuation to `false`, so nothing is persisted.
 
@@ -67,7 +67,7 @@ This module is imported by:
 
 ### 1. A streamed request
 
-A consumer builds an `OpenAiCompatEngine` from `OpenAiCompatProviderDeps` and an `OpenAiCompatIdentity`, then calls `stream(request, opts)`. The engine runs the gate, egress check, payload build and `fetch` described under How it works. A successful stream ends with `model_end` on the `[DONE]` sentinel. If `opts.timeoutMs` is set, it is combined with `opts.signal` so either one aborts the in-flight request.
+A consumer builds an `OpenAiCompatEngine` from `OpenAiCompatProviderDeps` and an `OpenAiCompatIdentity`, then calls `stream(request, opts)`. The engine runs the gate, egress check, payload build and `fetch` described under How it works. A successful stream ends with `model_end` when the `[DONE]` sentinel arrives, or at end of body after a `finish_reason`. If `opts.timeoutMs` is set, an internal timer is combined with `opts.signal`, and either one aborts the in-flight request.
 
 ### 2. Inline reasoning in `delta.content`
 

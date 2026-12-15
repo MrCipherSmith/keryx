@@ -13,42 +13,41 @@ Summary: "`src/harness/session` groups 3 file(s). Depends on `src/contracts`. Ex
 
 ## Overview
 
-`src/harness/session` owns the durable record of harness activity: an ordered, immutable list of session entries plus a manifest that describes the session head. Other harness modules (child, resume, branch, run) build on these shapes. The module is deterministic by design. Clock and ID generation are injected through `SessionDeps`, and the store never opens a socket or writes to the filesystem.
+`src/harness/session` owns the append-only record of a harness session: the ordered `SessionEntry` values and the `SessionManifest` that points at the current head. Callers write through one deterministic in-memory store, `AppendOnlySession`, instead of handling entry ids, sequencing and resume themselves. `types.ts` defines the shapes, and `session.ts` implements the store with `resumeSession` and `migrateSession`.
 
 ## How it works
 
-The module has two layers. `types.ts` holds pure structural contracts that mirror the frozen session-manifest, session-entry and harness-envelope schemas, with no runtime code. `SessionEntryPayload` is a discriminated union on `type`, `SessionEntryCausal` carries the run, session and correlation IDs with an optional parent link, and `SessionManifest` is the head record (append cursor, current leaf, policy and context fingerprints). `session.ts` re-exports these types and adds the runtime.
+`types.ts` holds types only. `SessionEntryPayload` is a union discriminated on `type`, `SessionEntryCausal` carries `runId`, `sessionId` and `correlationId` plus optional `parentEventId`, `attemptId` and `branchId`, and `SessionManifest` is the head record. `session.ts` re-exports these types and adds `SessionDeps` and `AppendOptions`.
 
-The central class, `AppendOnlySession`, is built from a `SessionSeed`, a `SessionDeps` and optionally prior entries. It keeps entries in an array and in a map keyed by content hash. An entry's `entryId` is the SHA-256 of the key-sorted serialization of its payload and parent ID, so appending identical content returns the existing entry rather than a duplicate. `manifest()` and `currentLeaf()` derive the head from that state, and each appended entry is deep-frozen, so it cannot be changed afterwards. The implementation's tests live in `session.test.ts`.
+`AppendOnlySession` takes a `SessionSeed`, a `SessionDeps` (injected `clock()` and `idSeq()`) and an optional `{ entries, currentLeafEntryId }` for resume. It keeps entries in an array and in a `Map` keyed by `contentKey()`, which is the sha256 of `canonicalStringify({ entry, parentEventId })`. That key is also the entry's `entryId`, so `append()` returns the existing entry when the same payload is appended under the same parent. Stored entries are deep-frozen; payloads are cloned with `structuredClone` on append and on resume. `manifest()` and `currentLeaf()` are computed from the entries each time, not cached.
 
 ## Key concepts
 
-- **Session** — The append-only record of one run's activity, described by a `SessionManifest` and an ordered list of `SessionEntry` values.
-- **SessionEntry** — An immutable record with `entryId`, `sequence`, `timestamp`, `causal` and `entry` fields.
-- **SessionEntryPayload** — A union on `type`: messages (`user_message`, `assistant_message`), model request/response/error, tool and approval events, and lifecycle markers such as `checkpoint`, `compaction`, `run_pause` and `run_end`. Each branch carries either text or an `ArtifactRef`.
-- **SessionEntryCausal** — The run, session and correlation IDs of an entry, plus optional `parentEventId`, `attemptId` and `branchId` links.
-- **SessionManifest** — The session head: schema version, IDs, `appendCursor`, `currentLeafEntryId`, policy and context fingerprints, and an optional parent session.
-- **SessionSeed** — The immutable inputs a session starts from. The manifest is derived from it.
-- **SessionDeps** — The injected `clock` and `idSeq` functions that keep the store deterministic.
-- **AppendOptions** — Per-append hints: `parentEntryId`, `correlationId`, `attemptId`, `branchId` and `evidenceId`. `evidenceId` is bookkeeping for the caller and is not stored on the entry.
-- **ArtifactRef** — A pointer to an external artifact by `artifactId`, `kind`, optional `path`, and `hash`.
-- **Provenance** — Trust level, source kind and hash, and taint IDs. Optional on message entries.
-- **SchemaMigrationError** — Thrown when a session's `schemaVersion` is missing, non-numeric, or newer than this reader supports.
+- **AppendOnlySession** — the store class, with `append()`, `manifest()`, `entries()` and `currentLeaf()`.
+- **SessionEntry** — an immutable record with `schemaVersion`, `entryId`, `sequence`, `timestamp`, `causal` and `entry`.
+- **SessionEntryPayload** — a union on `type`. Message entries (`user_message`, `assistant_message`) carry `text`. Model entries (`model_request`, `model_response`, `model_error`) carry `modelAttemptId` and an `artifactRef`. Tool and approval entries (`tool_call`, `tool_result`, `policy_decision`, `approval_request`, `approval_result`) carry `toolCallId`. Lifecycle entries (`checkpoint`, `compaction`, `branch_metadata`, `evidence_link`, `run_pause`, `run_resume`, `run_end`, `hook_invocation`) carry an `artifactRef`.
+- **SessionEntryCausal** — `runId`, `sessionId`, `correlationId`, and optional `parentEventId`, `attemptId` and `branchId`. The parent link is `parentEventId`.
+- **SessionManifest** — the head record: `appendCursor`, `currentLeafEntryId`, `policyFingerprint`, `contextManifestHash` and the other required fields, plus optional `parentSessionId`, `branchIds` and `evidenceLedgerId`.
+- **SessionSeed** — the immutable constructor input (`sessionId`, `runId`, `createdAt`, `policyFingerprint`, `contextManifestHash`, optional `parentSessionId`).
+- **SessionDeps** — the injected `clock` and `idSeq` functions.
+- **AppendOptions** — per-append hints: `parentEntryId`, `correlationId`, `attemptId`, `branchId` and `evidenceId`. `evidenceId` is the caller's own bookkeeping and is not written to the stored entry.
+- **ArtifactRef** — `artifactId`, `kind`, optional `path`, and `hash`.
+- **Provenance** — `provenanceId`, `trustLevel` (`trusted`, `untrusted`, `derived` or `unknown`), `sourceKind`, optional `sourceHash` and `taintIds`. Only message payloads can carry it.
+- **SchemaMigrationError** — thrown by `migrateSession()` when the prior `schemaVersion` is not a finite number or is greater than `SCHEMA_VERSION` (1).
 
 ## Main flows
 
-### Session start
+### Session start and append
 
-`new AppendOnlySession(seed, deps)` creates an empty session. Its `manifest()` reports an append cursor of 0 and no current leaf until the first append.
+A new `AppendOnlySession(seed, deps)` is empty: `manifest()` reports `appendCursor: 0` and `currentLeafEntryId: ""`. `append(payload, opts)` computes `contentKey` from the payload and `opts.parentEntryId`. If that key is already stored, the existing entry is returned with no new sequence number. Otherwise the entry gets a `causal` built from the seed plus `opts.correlationId` (or `deps.idSeq()`), a `sequence` equal to the current entry count, and `deps.clock()` as its `timestamp`. It is then frozen, appended, and becomes the current leaf.
 
-### Entry append
+### Resume
 
-`append(payload, opts)` computes a content key from the payload and `opts.parentEntryId`. If an entry with that key already exists, it is returned unchanged, so a replayed append adds no sequence number and no evidence. Otherwise the store builds the causal block from `opts.correlationId` or `deps.idSeq()`, assigns the next sequence number and a `deps.clock()` timestamp, freezes the entry, and makes it the current leaf.
+`resumeSession(persisted, deps)` builds a `SessionSeed` from `persisted.manifest` and passes the entries and `currentLeafEntryId` to the constructor. The constructor clones and freezes each entry and rebuilds the content-key index, so an `append()` that repeats persisted content resolves to the stored entry.
 
-### Resume and migration
+### Migration
 
-- `resumeSession(persisted, deps)` rebuilds a live session from a manifest and its entries. It restores the current leaf and the dedup index, so re-appending accepted work stays idempotent.
-- `migrateSession(prior)` takes a prior record of loose shape. It rejects a `schemaVersion` that is missing, non-numeric, or above 1 by throwing `SchemaMigrationError`. Otherwise it fills missing IDs and timestamps with deterministic defaults and returns a schema-1 manifest and entries, without mutating its input.
+`migrateSession(prior)` throws `SchemaMigrationError` when `prior.manifest.schemaVersion` is not a finite number or is newer than `SCHEMA_VERSION`. Otherwise it fills missing ids and timestamps with deterministic defaults (`asId()`, `asTimestamp()`), maps each raw entry to a schema-1 `SessionEntry` with `correlationId` set to `corr-<entryId>`, and derives `policyFingerprint` and `contextManifestHash` as sha256 hashes of the session and run ids. The input objects are read but not mutated.
 
 ## Public API
 

@@ -10,19 +10,7 @@ Summary: "`src/forgetting` owns the deletion trail: it records what knowledge wa
 
 ## Overview
 
-The `src/forgetting` module owns the deletion trail for recorded knowledge. It keeps an append-only record of what was removed, when, by whose request and on what grounds, in its own file tree, so that deleting the knowledge does not delete the evidence of the deletion. Its facade in `src/forgetting/service.ts` runs a reconcile after a removal: it writes wiki identity tombstones, reports every knowledge layer with a cause, and appends a deletion record when the run actually removed something. Other surfaces read the trail to say why a wiki page or graph target is absent.
-
-### Dependencies
-
-| Module | Purpose |
-|--------|---------|
-| `src/gdgraph` | Code graph access and dangling-edge detection (`loadGraph`, `getDanglingEdges`, `namesDeletedFile`) |
-| `src/wiki` | Section registry and page collection (`syncSectionRegistry`, `readSectionRegistryState`, `resolveSectionIdentity`) |
-| `src/memory` | Memory entries and cross-layer references to wiki knowledge (`collectEntries`, `checkMemoryCrossLayer`) |
-| `src/lib` | Filesystem helpers (`isNotFound`, `pathExists`) |
-| `src/retention` | Retention policy; a journal test pins that retention never sweeps the deletion journal |
-
-Primary callers are `src/commands` and `src/harness/tool`.
+The `src/forgetting` module owns the deletion trail for recorded knowledge. It keeps an append-only record of what was removed, when, by whose request and on what grounds, in its own file tree, so that deleting the knowledge does not delete the evidence of the deletion. Its facade in `src/forgetting/service.ts` runs a reconcile after a removal: it writes wiki identity tombstones, reports every knowledge layer with a cause, and appends a deletion record when the run actually removed something. Other surfaces read the trail to say why a wiki page or graph target is absent. Primary callers are `src/commands` and `src/harness/tool`.
 
 ## How it works
 

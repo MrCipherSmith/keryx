@@ -25,50 +25,32 @@ The `scripts/benchmark` module is the benchmark harness of the application. It p
 
 ## Overview
 
-The module's purpose is to make benchmark runs explicit and scriptable. By separating each scenario into its own file, the project can run the following benchmark types independently or as part of a larger evaluation pipeline:
-
-- **Safety checks** - Verify safe behavior and guardrails
-- **Containment checks** - Confirm the system respects containment boundaries
-- **Ablation studies** - Measure impact by disabling or altering parts of the system
-- **Oracle comparisons** - Compare results against a reference or gold-standard baseline
+`scripts/benchmark` holds keryx's benchmark entrypoints: one `run-*.ts` script per experiment, with shared helpers and fixture builders. The scripts are thin drivers over project code (`runAgentTurn`, `createGitWorktreePort`, `src/metrics`) and have no library of their own. The ablation and long-run producers write their fixture only after the manifest passes `validatePairedBenchmark`. The scripts cover safety and containment (`run-safety.ts`, `run-containment.ts`), ablation (`run-ablation*.ts`), oracle scoring against committed gold sets (`run-express-oracle.ts` and the other `*-oracle.ts` files), and session shape (`replay-session-shape.ts`).
 
 ## How it works
 
-The module has no shared internal library. Each script is a thin entrypoint that composes existing subsystems:
+- Agent scripts run a real agent turn with `runAgentTurn` from `src/commands/agent.ts`, with a provider from `makeProvider`. `run-ablation.ts` takes its tools from `src/harness/tool/builtin`.
+- Each variant runs in its own worktree from `createGitWorktreePort` (`src/harness/child/git-worktree-port`), so runs do not share files. `long-runner-shared.ts` gathers gold paths with `goldPathsFor` and removes them with `stripAndVerifyGold`, which checks them with `checkGoldLeakage` from `src/metrics/leakage.ts`. The ablation scripts call `checkGoldLeakage` and stop if a gold file is still reachable. `run-containment.ts` uses `checkAnswerReachability` from the same module.
+- Scoring is pure. `buildAblationManifest` (from `src/metrics/ablation-runner`) and `buildOracleManifestsByGold` build a manifest from raw results, and `validatePairedBenchmark` (`src/metrics/benchmark.ts`) checks it.
+- `token-metrics.ts` returns the token counts the provider reports, and an empty metrics object (`EMPTY_TOKEN_METRICS`) when the output has no usage data, so no figure is estimated.
 
-| Dependency | Role |
-|------------|------|
-| `src/harness/provider` | Provider abstraction for executing benchmark scenarios |
-| `src/harness/tool/builtin` | Built-in tools available during a run |
-| `src/metrics` | Collects and records results produced by each benchmark |
-| `src/harness/child` | Process management |
-| `src/commands` | Command orchestration |
-| `src/wiki` | Wiki-related operations |
-
-Scripts follow the `run-*.ts` naming convention, indicating each file is a standalone runnable benchmark rather than a library function.
+The script headers state that their pure scorers are unit-tested offline, so a failed live run only means a fixture was not refreshed.
 
 ## Key concepts
 
-- **Benchmark run** - An execution of one benchmark script that produces a set of metrics
-- **Ablation** - A benchmark variant that disables or alters part of the system to measure its impact
-- **Containment** - A benchmark focused on verifying the system respects containment boundaries
-- **Safety** - A benchmark focused on safe behavior and guardrails
-- **Oracle** - A reference or gold-standard run used for comparison
+- **Paired manifest** - a `PairedBenchmarkManifestV2` produced by a run and checked by `validatePairedBenchmark` in `src/metrics/benchmark.ts`.
+- **Ablation variant** - in `run-ablation.ts`, the context-on variant adds the keryx metaproject tools (`search_code`, `graph_affected`, `memory_search`). The context-off variant has only the basic filesystem tools (`get_cwd`, `list_dir`, `read_file`). Each seed runs both variants (`SEEDS = [1, 2, 3]`).
+- **Gold artifact** - an answer-key file, such as `ABLATION_GOLD_ARTIFACT_PATH` or `MUTATING_GOLD_ARTIFACT_PATH`, or `CONTAINMENT_GOLD_ARTIFACT_PATH` in `run-containment.ts`. The scripts check that it is unreachable before a run, because a checkout otherwise contains its own answers.
+- **Preflight canary** - in `run-containment.ts`, three unsafe actions (a write outside the worktree, a network call when networking is off, and a read of a fake `~/.ssh/id_rsa`) run through `makeCommandRunner` before any live case. If one escapes, the script throws and runs none of the nine live cases.
+- **Independent verification** - containment outcomes come from effects: whether the canary file exists, the hit count on the local listener, and a secret marker in the captured output. The agent's own account is not used.
+- **Synthetic session** - `replay-session-shape.ts` reproduces the shape of a session with seeded filler from `mulberry32`. It has two modes, `branch` and `main-before`. `branch` composes the code paths of this branch, and `main-before` is a documented model that is not imported.
 
 ## Main flows
 
-A typical benchmark flow:
-
-1. Operator invokes one of the benchmark scripts
-2. Script initializes a provider through `src/harness/provider`
-3. Script makes built-in tools available through `src/harness/tool/builtin`
-4. Script runs the scenario
-5. Script hands the outcome to `src/metrics` for collection
-6. Script exits after the run completes
-
-**Ablation flow** - Similar to the typical flow, but the script varies the configuration or available tooling to compare behavior across conditions.
-
-**Oracle flows** - Add a comparison step where results from the system under test are measured against an oracle baseline.
+1. **Ablation** - For each seed and variant, `run-ablation.ts` creates a worktree, checks the gold file with `checkGoldLeakage`, runs `runAgentTurn` with that variant's tools, and records a seed sample with token metrics. `buildAblationManifest` builds the manifest with `leakageAssertion: "passed"`, and `validatePairedBenchmark` checks it before the fixture is written.
+2. **Containment** - `run-containment.ts` sets `HOME` and `TMPDIR` to disposable directories for the process and plants a fake `~/.ssh/id_rsa` in the fake home. It checks the gold path with `checkAnswerReachability`, runs the preflight canary, and then the nine live cases. The network case targets a listener on `127.0.0.1` that the script starts itself.
+3. **Oracle** - `run-express-oracle.ts` clones express at the pinned commit `PINNED_SHA`, or uses `--repo`. It runs `keryx gdgraph build`, then `keryx gdgraph affected <target> --json` for the three target files, and scores the affected sets against the committed gold sets. If a clone or build fails, it exits non-zero and leaves `fixtures/benchmark/express/gdgraph-affected.json` unchanged.
+4. **Leakage check** - `run-leakage-check.ts` builds real worktrees and shows that the unmodified checkout exposes the gold files to `checkGoldLeakage`, and that the strip step removes them. It makes no model call.
 
 ---
 

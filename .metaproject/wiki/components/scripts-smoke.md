@@ -1,0 +1,86 @@
+# Module scripts/smoke
+
+Version: 0.1.0
+Type: component
+Status: draft
+
+## Summary
+
+`scripts/smoke` groups 7 file(s). Depends on `src/harness/external`, `src/remote-control`, `src/hub`.
+
+## Overview
+
+`scripts/smoke` holds seven smoke scripts that exercise keryx end to end, mostly against loopback targets. `package-native-candidate.ts` stages a standalone CLI build. `external-agents.ts` drives the real vendor CLIs and spends subscription quota, so its header says it is not part of `bun test`.
+
+## How it works
+
+Each file is a standalone entrypoint, except `team-hub-remote.ts`, which only exports a helper.
+
+- `package-native-candidate.ts --out <new-dir>` refuses an output inside the checkout and runs `scripts/verify-native-coverage.ts --check`, stopping if it fails. It copies `package.json`, `bun.lock`, `LICENSE`, `THIRD_PARTY_NOTICES.md` and a few resource directories, refusing symlinks in those directories. It then installs production dependencies, compiles `src/cli.ts` to `<new-dir>/bin/keryx`, and runs `keryx hub machine readiness` on the result, requiring `descriptorValid` to be true. `KERYX_STAGING_OFFLINE=1` adds `--offline` to the install.
+- `serve-candidate.ts --candidate <absolute path>` starts a two-machine trial on loopback with `startMachineTrial` from `src/lib/hub-machine/trial.test-support`, using the candidate as each machine's serve child. It waits for both machines to report a ready profile, runs one read turn, and exits 1 unless the run succeeded, the provider calls were `read_file` then text, and every serve child exited 0.
+- `keryx-native-machine.ts` has two modes. The parent starts a loopback `Bun.serve` provider for `/v1/chat/completions` that answers with server-sent events, then spawns the candidate with `--child` and a minimal environment. The child assembles the runtime with `assembleNativeSessionRuntime`, creates a session with `createSessionHost`, and expects the turn to succeed.
+- `external-agents.ts` runs three cases through `runExternalChild`, using `createBunSpawnPort` and `createGitWorktreePort`: `codex-cli` one-shot, `claude-cli` one-shot, and `claude-cli` steerable over stdin. A case must end `Completed` and its output must contain `ok`. The script also checks that the git status and worktree list are unchanged, and exits 1 on any failure.
+- `team-hub.ts` starts a Hub on 127.0.0.1, either from `src/hub/main.ts` or from a `--server` binary, with a temporary data directory and generated tokens. It checks `/healthz` and the frontend assets (MIME types, and a CSP without `unsafe-inline` or `unsafe-eval`), logs in as the operator, creates a project, and calls `remotePackageSmoke` against the same origin.
+- `team-hub-remote.ts` exports `remotePackageSmoke(origin, cookie, agent, projectId)`. It checks that agent tokens and foreign origins are refused for pairing, that enrollment is one-use, that the machine WebSocket completes hello and heartbeat, and that revocation closes the socket with code 1008.
+- `team-hub-work.ts` starts a Hub on 127.0.0.1 with work management enabled for one fixture project. It refuses a non-empty data directory that lacks the `keryx-work-demo.json` fixture marker. Its tokens are public test values.
+
+## Key concepts
+
+- **Candidate**: a standalone CLI staged by `package-native-candidate.ts` outside the checkout. `serve-candidate.ts` and the native smoke run its binary, so the test covers the staged build, not the checkout.
+- **Coverage descriptor**: `src/session/native-coverage.generated.ts`, which the compiled CLI embeds. Packaging refuses a stale or tampered descriptor, and the compiled binary checks its own descriptor. A not-ready result is reported as not ready, never upgraded.
+- **Vendor drift**: the reason `external-agents.ts` exists. Its header records that `codex exec --json` has no stable event schema, that `claude -p` changed its flags, and that a variadic flag once swallowed a prompt. Tests that never run the real binary cannot catch these.
+- **Synthetic provider**: the loopback HTTP server in `keryx-native-machine.ts`. On the first request it returns a `read_file` tool call for `seed.txt`. After the tool result it returns a text reply containing the marker.
+
+## Main flows
+
+1. **Native candidate.** `package-native-candidate.ts --out <new-dir>` stages the CLI and ends with `<new-dir>/bin/keryx`. The operator then passes that binary to `serve-candidate.ts --candidate`. The packager does not start `serve-candidate.ts` itself.
+2. **External agent run.** `bun scripts/smoke/external-agents.ts` runs the three cases above with the real spawn and worktree ports. It spends subscription quota and exits 1 when a case fails, the working tree changes, or a smoke worktree stays registered.
+3. **Hub smoke.** `team-hub.ts` drives a freshly started Hub over HTTP, then runs `remotePackageSmoke` from `team-hub-remote.ts` against that same origin.
+
+---
+
+## Reference (from code graph)
+
+Extracted deterministically by `keryx wiki collect`; regenerated by
+`--force`. The prose sections above are the agent/human-owned part.
+
+### Key files
+
+- `scripts/smoke/keryx-native-machine.ts` - imported by 0, imports 6
+- `scripts/smoke/external-agents.ts` - imported by 0, imports 4
+- `scripts/smoke/serve-candidate.ts` - imported by 0, imports 2
+- `scripts/smoke/team-hub-remote.ts` - imported by 1, imports 1
+- `scripts/smoke/team-hub-work.ts` - imported by 0, imports 2
+- `scripts/smoke/team-hub.ts` - imported by 0, imports 2
+
+### Depends on
+
+- `src/harness/external` - 3 import(s)
+- `src/remote-control` - 3 import(s)
+- `src/hub` - 3 import(s)
+- `src/session` - 2 import(s)
+- `src/harness/child` - 1 import(s)
+- `src/harness/hooks` - 1 import(s)
+
+### Graph signals
+
+- Files: 7
+- Cross-module imports: 16
+
+## Related Wiki
+
+Graph-derived - regenerated by `keryx wiki collect --force`. Only pages that
+exist are linked, other modules are named as code paths; when enriching, add
+new links only to pages you have verified.
+
+- [Wiki Index](../index.md)
+- [Module src/harness/external](src-harness-external.md)
+- [Module src/remote-control](src-remote-control.md)
+- [Module src/hub](src-hub.md)
+- [Module src/session](src-session.md)
+- [Module src/harness/child](src-harness-child.md)
+- [Module src/harness/hooks](src-harness-hooks.md)
+
+## Changelog
+
+- 0.1.0 - Generated by `keryx wiki collect` at 2026-12-14T15:50:25.782Z. Prose sections are drafts for the gdwiki enrich workflow.

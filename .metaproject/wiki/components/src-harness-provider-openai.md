@@ -13,45 +13,34 @@ Summary: "`src/harness/provider/openai` groups 2 file(s). Depends on `src/harnes
 
 ## Overview
 
-The `src/harness/provider/openai` module owns everything that talks to OpenAI on the harness side: building the request, sending it, classifying failures and turning the streamed reply into the neutral event sequence. It targets the Responses API (`POST /v1/responses`, `stream: true`), not the older Chat Completions shape. The adapter is deliberately thin: `fetch` is injected, the global is never touched, and nothing is persisted (storage-off).
+`src/harness/provider/openai` is the harness adapter for OpenAI. It implements `ProviderPort` against the Responses API (`POST /v1/responses`, streamed) and turns the streamed output into `NormalizedEvent`s. The same class also drives the ChatGPT subscription transport (the Codex branch) when `deps.codex` is set. Every request needs an explicit network grant, and the adapter injects `fetch` so tests can run offline.
 
 ## How it works
 
-`OpenAiProvider` is constructed from an `OpenAiProviderDeps` bag. The mandatory `fetch` is injected, which keeps the adapter deterministic and testable offline. The class exposes three public methods. `describe()` returns the capability matrix, with streaming, tool calls, reasoning metadata and prompt caching advertised and vision, token counting and model listing declared `false`. `descriptorDocument()` returns a descriptor with storage, retention and continuation pinned to `false`. `stream()` performs one guarded attempt and yields normalized events.
+`OpenAiProvider` (`openai-provider.ts`) is built from an `OpenAiProviderDeps` bag. It exposes `describe()`, `descriptorDocument()` and `stream()`. `stream()` is an async generator that runs one guarded attempt. A private `providerId` getter returns `"openai"`, or `"openai-codex"` when `deps.codex` is set. That id is the one stamped on reasoning replay items and checked when reasoning items are sent back.
 
-Inside `stream()`, the work is split across module-private helpers. `toResponsesInput` serializes the normalized conversation into the flat Responses `input` array, pairing tool calls and outputs by `call_id` and degrading unpaired results to plain messages. `ownedReasoningItems` returns only the reasoning items this adapter itself produced. `classifyHttpError` maps non-2xx statuses into the neutral error taxonomy. The SSE body is read incrementally: `AnthropicSSEParser` (reused from `src/harness/provider/anthropic/sse`) frames the records, and `raceReadAgainstDeadline` races each read against a first-byte or idle timer.
+Helpers in the same file do the work inside `stream()`. `toResponsesInput` builds the flat Responses `input` array and pairs tool calls with their outputs through `linkToolCalls` from `../tool-call-linking`. `ownedReasoningItems` returns only the reasoning items whose provider id matches the current one. `extractErrorFields` and `classifyHttpError` map a failed response to the neutral error kinds. `mergeUsage` folds the split token counts into one usage record. The body is framed with `AnthropicSSEParser` from `../anthropic/sse`. `raceReadAgainstDeadline` races each read against a first-byte or idle deadline, and `drainAndCheckAbort` yields queued events while it checks the caller's abort signal. `isTransportFailure`, `retryableFor` and `withRetryAfter` from `../provider-port` classify and annotate the errors.
 
-Two wire branches share this code. The native branch posts to `<baseUrl>/v1/responses` (default `https://api.openai.com`) with the API key as a bearer token and sends `max_output_tokens`. The Codex branch, selected when `deps.codex` is set, posts to `https://chatgpt.com/backend-api/codex/responses` with account and session headers and `store: false`. It omits `max_output_tokens`, which the comments record that endpoint rejects. Reasoning is opt-in: `reasoning` is sent only for an effort other than `off`, `xhigh` and `max` are clamped to `high`, and `temperature` is dropped whenever reasoning is requested, because the API rejects that combination. The egress check reuses `isPrivateEgressHost` from `src/harness/mutation/guard`, and the tool-call pairing reuses `linkToolCalls` from `src/harness/provider/tool-call-linking`.
+Two wire branches share this code, chosen by whether `deps.codex` is set. The native branch posts to `<baseUrl>/v1/responses`, with the default base `https://api.openai.com`, and sends `max_output_tokens`. The Codex branch posts to `https://chatgpt.com/backend-api/codex/responses`, sends a `ChatGPT-Account-ID` header, and sends `store: false`, `tool_choice: "auto"` and `parallel_tool_calls: true` in place of `max_output_tokens`. When `promptCacheKey` is set, the body carries `prompt_cache_key`, clamped to 64 characters. Requested reasoning effort goes through `clampOpenAiReasoningEffort`. Before either branch calls `fetch`, `isPrivateEgressHost` from `../../mutation/guard` checks the base URL host.
 
 ## Key concepts
 
-- **`OpenAiProvider`**  
-  The `ProviderPort` implementation. It stamps every yielded event with a per-attempt `sequence` and the `attemptId`, and it scrubs the API key from any message that leaves the module.
-
-- **`OpenAiProviderDeps`**  
-  The injected dependencies: a mandatory `fetch`, an optional `grant`, an optional `codex: { accountId }` that switches to the subscription transport, an injectable `clock` for retry-after dates, and the `firstByteTimeoutMs` and `idleTimeoutMs` deadlines (120 s each by default).
-
-- **`OpenAiCapabilityGrant`**  
-  The explicit network authorization: `network: true`, an `apiKey` and an optional `baseUrl`. Without a valid grant, `stream()` yields an `authentication` error and never calls `fetch`.
-
-- **`OpenAiModelDescriptor`**  
-  A `modelId` and `revision` pair. `descriptorDocument()` advertises `gpt-4.1` on the native branch and `gpt-5.4` on the Codex branch.
-
-- **`OpenAiProviderDescriptorDocument`**  
-  The durable descriptor: `schemaVersion`, `providerId`, `providerRevision`, models, capabilities and a `remoteState` block pinned to `false`. The file comment says it is meant to validate against a frozen descriptor schema; that validation is not performed in this module.
-
-- **Reasoning replay item**  
-  A `ProviderReplayItem` with `kind: "reasoning_item"`, stamped with the adapter's own `providerId`. It carries the raw reasoning output item so a later round can resend it. Items stamped by another provider are skipped.
+- **`OpenAiProvider`**: the `ProviderPort` implementation. `stream()` stamps each event with a per-attempt `sequence` and the `attemptId`, and redacts the API key from any error message before it is yielded.
+- **`OpenAiProviderDeps`**: the injected dependencies. It holds `fetch` (required), `grant`, `codex` (`accountId`, which selects the subscription transport), `clock` (used for retry-after dates), and `firstByteTimeoutMs` and `idleTimeoutMs`. Both timeouts default to `DEFAULT_STREAM_TIMEOUT_MS`, 120 s.
+- **`OpenAiCapabilityGrant`**: the network grant, with `network: true`, an `apiKey` and an optional `baseUrl`. Without `network: true` and a non-empty key, `stream()` yields an `authentication` error and never calls `fetch`.
+- **`OpenAiModelDescriptor`**: a `modelId` and `revision` pair. `DEFAULT_MODEL` is `gpt-4.1`. The Codex branch reports `gpt-5.4` in `descriptorDocument()`.
+- **`OpenAiProviderDescriptorDocument`**: the durable descriptor that `descriptorDocument()` returns, with the provider id, models and capabilities.
+- **Reasoning replay item**: the `reasoning_replay` event. It carries the raw reasoning output item, stamped with the adapter's provider id, so a later turn can resend it. Items stamped with another id are skipped.
 
 ## Main flows
 
-1. **Guarded attempt.** `stream()` fails closed in order. A missing grant or empty `apiKey` yields an `authentication` error. A host that `isPrivateEgressHost` flags (loopback, private, link-local or metadata) yields `invalid_request`. Both happen before `fetch`. The header wait has its own deadline, and the caller's abort signal is forwarded to it: a header timeout yields a retryable `unavailable`, and an abort yields `cancelled`.
+1. **Guarded attempt.** `stream()` checks the grant first. A missing grant, `network` not `true`, or an empty key yields an `authentication` error, and `fetch` is never called. Next it checks the base URL host with `isPrivateEgressHost`. A loopback, private, link-local or metadata host yields `invalid_request`. Only then is `fetch` called, with the header wait under its own deadline. A header timeout yields a retryable `unavailable`, and an abort yields `cancelled`.
 
-2. **Error responses.** A non-2xx response is parsed as JSON when possible and classified. 401 becomes `authentication`, 429 `rate_limit`, and 400 becomes `context_overflow` when the code is `context_length_exceeded`, otherwise `invalid_request`. A 5xx becomes `unavailable`. A 403 whose message is the exact overload text becomes a retryable `overloaded`. `withRetryAfter` applies the retry hint, and the message is credential-redacted before it is yielded.
+2. **Error responses.** A non-2xx response is parsed with `extractErrorFields` and classified by `classifyHttpError`. 401 becomes `authentication` and 429 `rate_limit`. A 400 with `context_length_exceeded` becomes `context_overflow`, and other 400s `invalid_request`. A 5xx becomes `unavailable`. A 404 with `model_not_found` becomes `invalid_request` with `detail.modelNotFound`. A 403 whose message is the exact overload text becomes `overloaded`. The message is credential-redacted before it is yielded.
 
-3. **Streaming normalization.** Each complete SSE record is parsed as JSON and switched on its `type`. `response.output_text.delta` becomes `text_delta`, and `response.reasoning_summary_text.delta` becomes `reasoning_delta`. A function-call item becomes `tool_call_start`, `tool_call_delta` and `tool_call_end`, keyed on `call_id` rather than the item's own `id`. `response.completed` yields `usage_update` (with `cacheReadTokens` from `cached_tokens` and reasoning tokens under `openai.reasoning_tokens`) and then `model_end`. The terminal `error`, `response.failed` and `response.incomplete` events each produce a single `provider_error`. A stream that ends without `response.completed` is `malformed` and gets no `model_end`.
+3. **Streaming normalization.** The read loop switches on each SSE record's `type`. `response.output_text.delta` becomes `text_delta`, and `response.reasoning_summary_text.delta` becomes `reasoning_delta`. A `function_call` item becomes `tool_call_start`, `tool_call_delta` and `tool_call_end`, keyed on `call_id`. `response.completed` yields `usage_update` and then `model_end`. `response.failed` and `response.incomplete` each yield a `provider_error`. A stream that ends without a terminal event is `malformed` and gets no `model_end`.
 
-4. **Reasoning round trip.** On `response.output_item.done` for a reasoning item, the adapter emits a single redacted `reasoning_delta` only when no visible summary text arrived and encrypted content exists, then emits `reasoning_replay`. On the next turn, `toResponsesInput` places the owned reasoning items before that turn's message and `function_call` items, so reasoning survives a tool-call round trip.
+4. **Reasoning round trip.** On `response.output_item.done` for a reasoning item, the adapter emits a redacted `reasoning_delta` only when no visible summary arrived and `encrypted_content` is present. It then emits `reasoning_replay`. On the next turn, `toResponsesInput` places the owned reasoning items before that turn's message and function call items, so reasoning survives a tool-call round trip.
 
 ## Reference
 

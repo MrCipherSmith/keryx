@@ -10,39 +10,39 @@ Status: accepted
 
 ## Overview
 
-`bench/jev-review/adapters` holds the per-component adapters that the jev-review benchmark runs. Each adapter wraps one reviewed component (CI triage, review conformance, or a placeholder for a component still in flight) and reports its result for two arms: a `without-jev` baseline and a `with-jev` run of the real CLI. The module also owns the registry that fixes the order of components in the benchmark report.
+`bench/jev-review/adapters` holds one adapter per component that the jev-review benchmark runs. Two real adapters cover CI triage and review conformance. Each reports a `without-jev` baseline arm and a `with-jev` arm that runs the real CLI. Three placeholders report themselves unavailable for components that have not landed. The registry sets the order of components in the report.
 
 ## How it works
 
-The module is flat: one registry plus one file per component, all implementing the `ComponentAdapter` contract imported from `../types`. Each adapter has an `id`, an `available` flag and a `run(arm, ctx)` method that returns a `ComponentResult`.
+The module is flat: `registry.ts`, `ci-triage.ts`, `review-conform.ts` and `not-available.ts`. Tests are `registry.test.ts`, `ci-triage.test.ts` and `review-conform.test.ts`. All adapters implement the `ComponentAdapter` interface imported from `../types`. Each has an `id`, an `available` flag and a `run(arm, ctx)` method that returns a `ComponentResult`.
 
-`registry.ts` exports `registerAdapters()`, which returns the adapters in report display order. Available components come first, so a reader reaches the real numbers before the placeholders. The file comment says the benchmark runner iterates this list (the runner itself is outside this module).
+`registry.ts` exports `registerAdapters()`, which returns five adapters in report display order: `ciTriageAdapter()` and `reviewConformAdapter()` first, then the three placeholders. `run.ts` imports this function.
 
 `ci-triage.ts` and `review-conform.ts` are the two real adapters. They differ in how they reach Jev:
 
-- `ci-triage.ts` (`ciTriageAdapter`) uses a synthetic `without-jev` comparator. It flags every failing job as a real regression, the conservative escalate-everything default, and scores that against the truth labels in the eval manifest (`CI_TRIAGE_EVAL_MANIFEST`). The `with-jev` arm spawns `bun` against the CLI in the current worktree, running `review ci-triage --eval` with `--json` and, only when live, `--live`. Offline runs replay committed fixtures, and they inject a placeholder `OPENROUTER_API_KEY` so they never depend on the ambient credential.
-- `review-conform.ts` (`reviewConformAdapter`) runs `review conform` against committed fixtures in both arms. It runs from a separate fixtures project, so the conformance flag is not enabled for the whole repository. The `without-jev` arm marks every clause `not-evaluated`. The `with-jev` arm counts `likely-violated` clauses as candidate findings.
+- `ci-triage.ts` (`ciTriageAdapter`) uses a synthetic `without-jev` comparator. It flags every case in the eval manifest as a real regression, the conservative escalate-everything default, and scores that against the truth labels in the manifest (`CI_TRIAGE_EVAL_MANIFEST`). The `with-jev` arm spawns `bun` against the CLI in the current worktree, running `review ci-triage --eval` with `--json` and, only when live, `--live`. Offline runs replay committed fixtures, and they inject a placeholder `OPENROUTER_API_KEY` so they never depend on the ambient credential.
+- `review-conform.ts` (`reviewConformAdapter`) runs `review conform` against committed fixtures in both arms, because the command has no `--live` flag. It runs from `bench/jev-review/fixtures/conform-project`, a separate project that enables the conformance flag, so the flag is not enabled for the whole repository. The `without-jev` arm sets `flagged: false` on every clause, and its note records that the clauses are `not-evaluated` by construction. The `with-jev` arm flags `likely-violated` clauses and records their count as a note.
 
-`not-available.ts` builds placeholder adapters through a shared `notAvailableAdapter` factory. It covers flow 328 (`flowCheckAcAdapter`), flow 330 (`reviewJevRulesAdapter`) and the later severity-calibration work (`severityCalibrationAdapter`). Each one reports `available: false` with a reason for both arms and never invokes a CLI, so the module has no code dependency on those flows.
+`not-available.ts` builds placeholder adapters through a shared `notAvailableAdapter` factory. It covers flow 328 (`flowCheckAcAdapter`, `keryx flow check-ac`), flow 330 (`reviewJevRulesAdapter`, `keryx review jev-rules`) and the later severity-calibration work (`severityCalibrationAdapter`). Each reports `available: false` with a reason for both arms and never invokes a CLI, so the module has no code dependency on those flows.
 
 ## Key concepts
 
 - **ComponentAdapter**: the unit the benchmark runs. It has `id`, `available`, an optional `unavailableReason`, and `run(arm, ctx)`.
 - **Arm**: `without-jev` is the baseline and `with-jev` is the run through the Jev CLI. Both arms produce a result for the same component, so they can be compared.
-- **ComponentResult**: either a `ComponentArmResult` or an unavailable result that carries only a `reason`. The unavailable form is how placeholder adapters report that a component has not landed yet.
+- **ComponentResult**: either a `ComponentArmResult` or a `ComponentNotAvailable` with `component`, `arm`, `available: false` and `reason`. Placeholder adapters return the second form.
 - **ComponentPrediction**: one scored item, with `id`, `flagged` and `correct`. `correct` is `null` when there is no truth label (conformance).
-- **Usage**: `jevCalls`, `inputTokens`, `cost` and `wallClockMs` for an arm. The `ci-triage` adapter estimates `jevCalls` as two per case so the cost-cap pre-flight does not under-count.
+- **Usage**: `jevCalls`, `inputTokens`, `cost` and `wallClockMs` for an arm. The `ci-triage` adapter counts two Jev calls per case, a conservative figure for the cost-cap check.
 - **addedTruePositives**: a hand-labelled count. Both real adapters set it to `null`, because an unattended run cannot label findings. Conformance candidates appear only as a note.
-- **AdapterRunContext**: `root`, `cliPath`, `bunPath` and `live`. `live` selects real `gh` and Jev calls over the offline fixtures.
+- **AdapterRunContext**: `root`, `dataset`, `live`, `bunPath` and `cliPath`. `live` selects real `gh` and Jev calls over the offline fixtures. The adapters in this module do not read `dataset`.
 - **Eval manifest and fixtures**: committed under `src/commands/fixtures/` (`ci-triage-eval` and `conform`). The offline benchmark is hermetic because it replays these files.
 
 ## Main flows
 
-1. **Registry to report.** `registerAdapters()` in `registry.ts` returns five adapters: `ciTriageAdapter()`, `reviewConformAdapter()`, `flowCheckAcAdapter()`, `reviewJevRulesAdapter()` and `severityCalibrationAdapter()`. The runner calls `run(arm, ctx)` on each one for each arm. The three placeholders return unavailable results immediately.
+1. **Registry to report.** `registerAdapters()` in `registry.ts` returns the five adapters listed above. `run.ts` calls `run(arm, ctx)` on each available adapter for each arm. For the three placeholders, `runComponent` in `run.ts` builds the unavailable result itself and does not call `run`.
 
 2. **CI triage, `with-jev` arm.** `ciTriageAdapter().run` calls `withJev`, which calls `runEval`. That spawns `bun` with `review ci-triage --eval <manifest> --json`, adding `--live` only when the context is live. The JSON result is mapped to predictions with `flagged: true` and `correct` taken from `correctAfter`. `cost` comes from `after.costUsd`. The `without-jev` arm skips the subprocess and runs `naiveBaseline`, which reads the same manifest.
 
-3. **Review conformance, both arms.** `reviewConformAdapter().run` calls `runConform` once, spawning `review conform --ref invented-ref.md --pr 999 --fixtures <dir> --json` from `bench/jev-review/fixtures/conform-project`. It then calls `toResult` for the requested arm. The `without-jev` arm marks each clause `flagged: false`. The `with-jev` arm marks each `likely-violated` clause `flagged: true`, and records the count as a note with `addedTruePositives` left `null`.
+3. **Review conformance, both arms.** `reviewConformAdapter().run` calls `runConform` on every invocation, so each arm spawns `review conform --ref <fixtures>/invented-ref.md --pr 999 --fixtures <fixtures> --json` from `bench/jev-review/fixtures/conform-project`, with `<fixtures>` being `src/commands/fixtures/conform`. It then calls `toResult` for the requested arm. The `without-jev` arm marks each clause `flagged: false`. The `with-jev` arm marks each `likely-violated` clause `flagged: true`, and records the count as a note with `addedTruePositives` left `null`.
 
 ---
 

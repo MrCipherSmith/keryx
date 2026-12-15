@@ -13,40 +13,34 @@ Summary: "A two-file fixture for the import-policy check. A barrel `index.ts` re
 
 ## Overview
 
-The harness pins one case of the import-policy check: a file writes a forbidden import to the client zone, routes it through a re-export barrel, and never uses the binding. The fixtures README records that a build-based check reports `violations=0` for this shape, because the bundler does not keep the unused import. The direct-edge check must still flag it on the first hop, and this harness is the fixture that holds that expectation.
+`fixtures/import-policy/tree-shaken-through-barrel/harness` is a two-file fixture for the import-policy check. The barrel `index.ts` re-exports `CLIENT` from `leaf.ts`, and nothing uses that binding. The check must flag the crossing on its first hop. The import-policy test calls this one of three tree-shaken shapes that made a plainly written forbidden import report `violations=0`, because the bundler drops the unused import.
 
-The module has no cross-module imports and no external dependencies. It is one of the trees in the `import-policy` fixture suite.
+The directory has no cross-module imports.
 
 ## How it works
 
-The harness is two files in a single dependency chain. `leaf.ts` holds the implementation, `export const CLIENT = "client-leaf"`, and imports nothing. `index.ts` is the entry point, and its only statement is `export { CLIENT } from "./leaf"`, so a consumer reaches the symbol through the barrel rather than the leaf file.
+Two files form one chain. `leaf.ts` holds `export const CLIENT = "client-leaf";` and imports nothing. `index.ts` is the barrel, and its only statement is `export { CLIENT } from "./leaf";`. A consumer reaches `CLIENT` through `index.ts`, not the leaf file.
 
-The split separates the public surface from the module behind it. That is what makes the barrel a useful test subject: the import-policy check has to decide whether an edge to `index.ts` crosses into the client zone, even though the barrel itself carries no logic. The fixtures README also notes that a barrel whose binding is actually used is followed through by the bundler. This fixture deliberately leaves the binding unused, which is the case where the build-based check goes blind.
+The import-policy check has to judge the edge to `index.ts`, even though the barrel carries no logic. The test `catches a forbidden import routed through a re-export barrel` in `src/lib/import-policy.fixtures.test.ts` runs `checkImportPolicy` on this tree and expects exactly one `owner-imports-client` finding whose `to` ends in `harness/index.ts`. The check stops at the barrel and does not follow the re-export down to `leaf.ts`.
 
 ## Key concepts
 
-### Harness
-A small supporting fixture with a fixed module shape, used to test import-policy findings for a barrel-routed import. The "client-zone" meaning is a fixture convention, stated in the file comments.
+### Barrel entry point (`index.ts`)
+A pure re-export, `export { CLIENT } from "./leaf";`. It is the module the owner-side file imports, so it is the module the policy check reports on.
 
-### Barrel entry point
-`index.ts` is a pure re-export: `export { CLIENT } from "./leaf"`. It is the module the owner-side file imports, so it is the module the policy check reports on.
+### Leaf module (`leaf.ts`)
+The implementation layer. It has no local imports and defines `CLIENT` as a string constant.
 
-### Leaf module
-`leaf.ts` is the implementation layer. It has no local imports and defines `CLIENT` as a string constant.
-
-### Public fixture symbol
-`CLIENT` is the sole exposed symbol. It is never consumed by the fixture's `gdgraph` entry (the binding is unused, per the fixtures README), so the bundler does not reach `leaf.ts`.
+### Fixture symbol `CLIENT`
+The only exported name. Its binding is unused, so a bundle does not keep the edge.
 
 ## Main flows
 
 ### 1. Policy check on the barrel edge
-`checkImportPolicy({ root })` run on the `tree-shaken-through-barrel` fixture must return exactly one `owner-imports-client` finding, and its `to` path ends in `harness/index.ts`. The check reports the crossing on the first hop and does not follow the re-export down to `leaf.ts`. This is the "catches a forbidden import routed through a re-export barrel" test in `src/lib/import-policy.fixtures.test.ts`.
+Running `checkImportPolicy({ root })` on the `tree-shaken-through-barrel` tree must return one `owner-imports-client` finding whose `to` path ends in `harness/index.ts`. The check reports the crossing on the first hop and does not follow the re-export down to `leaf.ts`.
 
-### 2. Bundler reachability
-`reachableModules({ entry, root })`, with the entry at the fixture's `gdgraph/entry.ts`, is the bundler-side view. The companion test asserts that no module under `harness/` is reached. This is why the build-based check reports `violations=0` for this shape. The contents of `gdgraph/entry.ts` were not read for this page; the claim that the binding goes unused rests on the fixtures README.
-
-### 3. Re-export resolution
-The symbol chain is `leaf.ts` (`export const CLIENT`) → `index.ts` (`export { CLIENT } from "./leaf"`) → any importer of `index.ts`. Per the code graph, the `gdgraph` fixture is the only module that imports `index.ts`.
+### 2. Re-export chain
+The symbol chain is `leaf.ts` (`export const CLIENT`), then `index.ts` (`export { CLIENT } from "./leaf"`), then any importer of `index.ts`. The code graph shows the `gdgraph` fixture as the only module that imports `index.ts`.
 
 ---
 

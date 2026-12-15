@@ -12,71 +12,30 @@ VerifiedScope: sha256:11f6ddb4a58b4969c59bfd9d4600d392fb41236e9b015c68ec3691cf55
 
 ## Overview
 
-`src/memory/embedding` provides the semantic-search layer for the memory subsystem. It builds a derived vector cache from memory entries and uses cosine similarity to rerank lexical search results.
+`src/memory/embedding` is the optional semantic layer of the memory subsystem. It turns memory entries into vectors, keeps them in a disposable cache, and reranks a lexical candidate pool by cosine similarity. It only reads entries and never changes the Markdown store. The cache lives under `.metaproject/data/memory/embeddings/`. If the runtime or model asset is missing, callers keep the lexical result.
 
-The module reads memory entries but does not modify the Markdown store. Its disposable derived index is written under `.metaproject/data/memory/embeddings/`. If the optional embedding runtime or model asset is unavailable, callers can continue with lexical results.
+## How it works
 
-The module exposes 10 public symbols and depends on `src/memory`, `src/capability`, and `src/lib`.
+Two files cooperate.
 
-## Architecture
-
-The module has two cooperating layers:
-
-### Adapter layer (`adapter.ts`)
-
-The adapter defines the pluggable vectorization contract:
-
-- **`Embedder`** is an asynchronous function with the shape `(texts: string[]) => Promise<Float32Array[]>`.
-- **`CapabilitySpec`** connects an optional runtime (`@xenova/transformers`, loaded lazily) to a verified model asset.
-- The runtime is considered available only when the optional dependency resolves and the model asset passes SHA-256 verification.
-- If `run()` fails, the capability seam handles the failure and falls back to lexical search.
-
-### Index layer (`index.ts`)
-
-The index layer manages the derived cache:
-
-- Reads `MemoryEntry` objects from the store.
-- Converts each entry to a stable text representation with `entryText`.
-- Computes a 16-character SHA-256 content hash for that text.
-- Calls the embedder and writes `index.meta.json` and `vectors.jsonl` to the embeddings directory.
-- Sorts entries by path before writing, making rebuild output byte-stable.
+- **Adapter (`adapter.ts`).** `Embedder` is the plain function type `(texts: string[]) => Promise<Float32Array[]>`, which is all the index and reranker call. `makeEmbeddingSpec` builds a `CapabilitySpec` with id `MEMORY_EMBEDDING_ID`. The spec reports itself available only when its declared optional dependency and model asset both resolved. Its `run` calls either an injected embedder or `runRuntimeEmbedder`, which drives a `feature-extraction` pipeline from the lazily imported runtime. The runtime is never imported statically, and a throw is left to the capability seam, which falls back to lexical search. `memoryEmbeddingSpec(runtime, modelAssetId)` is the form the memory service uses. `deterministicEmbedder` is a dependency-free FNV-1a bag-of-tokens vectorizer, L2-normalized, for tests and offline use.
+- **Index (`index.ts`).** `buildEmbeddingIndex` embeds entries and writes `index.meta.json` and `vectors.jsonl` under `embeddingsDir(cwd)`. `loadEmbeddingIndex` reads them back, or returns `null` when the files are absent or unparsable. `rerankByEmbedding` reorders a candidate pool.
 
 ## Key concepts
 
-| Concept | Description |
-|---------|-------------|
-| **Embedder** | An asynchronous function that vectorizes a batch of text. Keeping it independent of a specific runtime allows tests to inject a deterministic implementation. |
-| **Embedding index** | The in-memory representation of the cache: an `EmbeddingIndexMeta` header containing model, dimensions, timestamp, and entry count, plus a `byPath` map of entry paths to content hashes and vectors. |
-| **Content hash** | A 16-character SHA-256 prefix derived from an entry’s stable text representation (title, summary, tags, and details). A changed hash marks a cached vector as stale; an unchanged hash allows it to be reused. |
-| **Capability spec** | Exposes the optional embedding runtime through the `src/capability` seam. A `"ceiling"` capability entry in `metaproject.json` can disable the runtime globally. |
-| **Deterministic embedder** | A dependency-free FNV-1a bag-of-token vectorizer. Its cosine similarity is equivalent to TF cosine and is suitable for tests and as a documented fallback. |
+- **Embedder.** The vectorizer function type. Keeping it separate from any runtime lets tests inject `deterministicEmbedder`.
+- **EmbeddingIndex.** An `EmbeddingIndexMeta` (model, dims, generation time, entry count) plus a `byPath` map from entry path to content hash and vector.
+- **Content hash.** `contentHash` is the first 16 hex characters of the SHA-256 of `entryText`, which joins title, summary, tags and details. A changed hash marks a cached vector as stale.
+- **Capability spec.** The `CapabilitySpec` that `src/capability` resolves. It resolves to nothing when the dependency or asset is absent, and the service then stays lexical.
+- **Candidate pool.** The `ScoredEntry[]` handed in by `src/memory`. Reranking never adds entries that are not in it.
 
 ## Main flows
 
-### Build an index
+**Build the index.** `memory index` with embeddings calls `buildEmbeddingIndex` with entries, an embedder and a model id. Entries are sorted by `relativePath` and converted with `entryText`. The embedder runs once over all texts. The function writes `index.meta.json` and `vectors.jsonl` in that stable order and returns the index built by `toIndex`.
 
-1. `buildEmbeddingIndex(cwd, entries, embedder, model, now)` receives the entries and embedder.
-2. Entries are sorted by path and converted to text with `entryText`.
-3. The embedder vectorizes the texts in one batch.
-4. The module assembles `EmbeddingVectorRecord` objects containing each path, content hash, and vector as a plain number array.
-5. It writes `index.meta.json` and `vectors.jsonl` to the embeddings directory.
-6. The records are converted to an in-memory `EmbeddingIndex` with `toIndex`.
+**Rerank a search.** `rerankByEmbedding(query, pool, embedder, index)` embeds the query. For each pool entry it reuses the cached vector when the hash from `contentHash(entryText(...))` matches, and otherwise collects the entry for one batch re-embed. It sorts by `cosine` against the query vector, with the original lexical order as tiebreaker. Entries with no vector sort last.
 
-The Markdown store is not modified during this flow.
-
-### Rerank results
-
-1. `rerankByEmbedding(query, pool, embedder, index)` embeds the query.
-2. For each entry in the lexical candidate pool, it reuses a cached vector when the content hash matches.
-3. Entries with missing or stale cached vectors are collected and re-embedded in one batch.
-4. The module computes cosine similarity between the query vector and each candidate vector.
-5. Results are sorted by descending similarity, preserving their original order as a tiebreaker.
-
-### Lexical-only fallback
-
-When the capability seam resolves the adapter to `null`, callers in `src/memory` skip embedding reranking. `loadEmbeddingIndex` also returns `null` when the cache is missing or corrupt. In these cases, lexical results remain available without requiring the embedding runtime.
-
-`buildEmbeddingIndex` can also be called with the deterministic embedder.
+**Fall back.** When `resolveCapability` returns no adapter, `semanticRerank` in `src/memory/service.ts` returns the lexical result unchanged. A `null` from `loadEmbeddingIndex` only means every pool entry is embedded on the fly.
 
 ---
 

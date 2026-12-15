@@ -15,80 +15,42 @@ Summary: `src/memory` groups 36 file(s). Depends on `src/lib`, `src/security`, `
 
 ## Overview
 
-`src/memory` is keryx's long-lived project knowledge store. It owns the full lifecycle of typed memory entries — creating, optionally cataloging, purely searching, ingesting, transitioning, and superseding Markdown files that live under `.metaproject/memory/`. Markdown is canonical; catalogs, embedding caches, and explicitly saved reports are disposable generated views. The module gives agents and humans a queryable, ranked, bounded record while automatic consumers receive only accepted/current scoped projections. It is consumed by commands, flow, gdskills, harness, MCP, and wiki integrations.
+`src/memory` owns keryx's long-lived project knowledge: typed Markdown entries under `.metaproject/memory/`. It creates, searches, ingests, checks, transitions and supersedes those entries, and exposes them to commands, flows, wiki, SAC and MCP tools through one facade. Markdown is the only source of truth. The catalog, the embedding cache and saved reports are disposable views that can be deleted and rebuilt.
 
 ## How it works
 
-The module is organized into three logical layers that compose from the bottom up.
+The code is a set of small layers around the facade in `service.ts`.
 
-### Data layer (`store.ts`)
-
-The source of truth. It walks the filesystem under `.metaproject/memory/`, reads every Markdown file in the typed sub-folders registered in `MEMORY_TYPES` (e.g. `lessons/`, `decisions/`, `constraints/`, `known-mistakes/`), and parses each file into a `MemoryEntry` struct. Parsing is purely text-based — the store splits files into header fields (`field()`) and named Markdown sections (`splitSections()`), then populates bitemporal fields (`validFrom`, `validTo`, `recordedAt`), scope annotations, and the resolved `MemoryClass` (`semantic | episodic | procedural`) without any external dependency.
-
-### Search layer (`search.ts`)
-
-Operates entirely on in-memory `MemoryEntry` arrays and never persists a report. It runs a deterministic lexical scoring pipeline:
-
-- Entries are first filtered by status, module/entity scope, knowledge class, and a bitemporal validity window.
-- Then scored across five configurable dimensions (relevance, recency, confidence, status boost, scope match) whose weights come from `MemoryConfig`.
-- The top-k results are returned as `ScoredEntry` objects with per-dimension score breakdowns.
-
-On the opt-in semantic path (`filters.semantic === true` or `config.index.enabled`), `search.ts` also exposes a `candidatePool` function used by `service.ts` to widen a bounded candidate set before embedding reranking. Capability failure falls back to lexical results. The generated catalog is optional and is not consumed by runtime recall.
-
-### Service layer (`service.ts`)
-
-The single public façade created by `createMemoryService()`. It orchestrates the data and search layers plus a set of peer modules (`ingest.ts`, `dedup.ts`, `check.ts`, `supersede.ts`, `templates.ts`) to implement the full `MemoryService` interface. When embedding support is requested, it resolves an `Embedder` through `src/capability`'s capability seam (`resolveCapability`) and delegates to `src/memory/embedding` for index build and cosine reranking; when the capability is unavailable the service degrades silently to the lexical result. `memory index` writes an optional disposable catalog/cache; `search()` is pure, and only CLI `--save-report` writes a bounded unique report under ignored `.metaproject/runtime/memory/`.
-
-### Configuration (`config.ts`)
-
-A thin layer that reads an optional `.metaproject/memory.config.json` file and deep-merges it over `DEFAULT_MEMORY_CONFIG`, providing tunable ranking weights, dedup thresholds, ingest defaults, and embedding settings.
-
-### Ingest pipeline (`ingest.ts`)
-
-Bridges external tool outputs (health reports, code reviews, job results) into memory entries. It reads the source file, extracts candidate texts (JSON or Markdown), maps each to a memory type by source (`health` → `known-mistake`, `review`/`job`/`skill-verifier` → `lesson`), checks for duplicates and conflicts against existing entries, applies the security write seam (`guardOutput`) before any disk write, and performs reconciliation (appending a provenance note to an existing entry rather than creating a duplicate).
+- **Store (`store.ts`).** `collectEntries` walks the folders listed in `MEMORY_TYPES` under `memoryRoot(cwd)`, skips symlinked folders and non-regular files, and turns each `.md` file into a `MemoryEntry` with `parseEntry`. Parsing is plain text: header fields and named sections are split out, and the bitemporal, class, scope and harness fields are filled in. `collectEntriesStrict` does a stricter scan that returns scan problems instead of skipping them, and `memoryRootFor` can point at a user-level root as well as the project one.
+- **Search (`search.ts`).** `searchEntries` works on an in-memory entry list. It validates the query and filters, drops entries that fail the status, module, entity, class or temporal filter, scores the rest with weights from `MemoryConfig.ranking`, and returns the top results as `ScoredEntry` values. `candidatePool` applies the same filters but keeps low-relevance entries, to feed the semantic reranker.
+- **Recall (`relevant.ts`).** `acceptedCurrentSearchFilters` builds the accepted-and-current filter for automatic consumers and caps the result count. `relevantAcceptedMemory` returns accepted decisions, constraints and known mistakes that match a skill scope. `proceduralMemoryForScope` returns accepted, current entries of the injectable classes.
+- **Writes (`write.ts`).** `writeCanonicalEntry` and `writeCanonicalPair` confine paths to the memory root, pass content through the security guard, and replace files atomically. `service.ts`, `ingest.ts` and `supersede.ts` write only through them.
+- **Lifecycle (`lifecycle.ts`).** `transitionMemoryStatus` is a pure table of allowed status edges. `superseded` is terminal. `computeLifecycle` is the shared freshness classifier that wiki provenance also uses.
+- **Supersession (`supersede.ts`).** `supersedeEntry` closes the old entry and links the new one, keeping both files.
+- **Ingest, dedup and check.** `ingestMemory` turns tool outputs into draft entries. `dedup.ts` supplies `findDuplicates` and `findConflicts`. `checkMemory` audits entries for a missing version or summary, unknown types, missing related files, near-duplicates and conflicts.
+- **Config (`config.ts`).** `loadMemoryConfig` merges `.metaproject/memory.config.json` over `DEFAULT_MEMORY_CONFIG` section by section and validates the result. The embedding index is off by default and the default `index.runtime` is empty, so recall is lexical unless a project opts in.
+- **Embedding.** When semantic search is requested, `service.ts` resolves an `Embedder` through `resolveCapability` and hands reranking to `src/memory/embedding`.
 
 ## Key concepts
 
-- **MemoryEntry** — the core domain object. A parsed representation of one `.md` file: type, title, status, confidence, summary, details, tags, scopes, and bitemporal fields (`validFrom`, `validTo`, `recordedAt`, `supersedes`, `supersededBy`).
-
-- **MemoryStatus** — lifecycle state of an entry: `draft | accepted | deprecated | conflict | superseded`. Accepted entries receive the highest status boost in ranking; superseded entries are excluded from default "current" queries.
-
-- **MemoryClass** — a three-way knowledge classification (`semantic | episodic | procedural`) used for filtering and procedural injection. Every memory type maps to exactly one class (e.g. `decision` → `semantic`, `lesson` → `episodic`, `pattern` → `procedural`). The mapping is enforced to be total via an exhaustiveness assertion in `types.ts`.
-
-- **MemoryType** — one of eleven named entry kinds (e.g. `lesson`, `decision`, `constraint`, `known-mistake`, `incident`) each mapped to a filesystem folder. Template-able types have an MVP Markdown scaffold.
-
-- **ScoredEntry** — a search result wrapper that pairs a `MemoryEntry` with a weighted composite score and per-dimension breakdowns (`relevance`, `recency`, `confidence`, `status`, `scope`), enabling transparent ranking explanation.
-
-- **MemoryConfig** — the project-local configuration object that controls ranking weights, recency decay, dedup thresholds, ingest defaults, the opt-in embedding index, bitemporal behavior, and class injection limits. Loaded from `.metaproject/memory.config.json` with deep-merge fallback to `DEFAULT_MEMORY_CONFIG`.
-
-- **Bitemporal fields** — optional `Valid-From` / `Valid-To` header fields on an entry that enable point-in-time queries (`asOf`) and automatic exclusion of expired or superseded entries from the default "current" search.
+- **MemoryEntry.** One parsed Markdown file: type, title, status, confidence, summary, details, tags, scopes, provenance, and optional `validFrom`, `validTo`, `recordedAt`, `supersedes`, `supersededBy`, `sourceHarness` and `targetHarnesses`.
+- **MemoryStatus.** `draft`, `accepted`, `deprecated`, `conflict` or `superseded`. Only accepted entries are treated as current by automatic recall.
+- **MemoryType and MEMORY_TYPES.** Eleven entry kinds, each mapped to a folder, for example `lesson` to `lessons` and `known-mistake` to `known-mistakes`.
+- **MemoryClass.** `semantic`, `episodic` or `procedural`. `MEMORY_CLASS_MAP` assigns one class per type and `classForType` defaults unknown types to `semantic`.
+- **ScoredEntry.** An entry with its total score and per-dimension components: relevance, recency, confidence, status and scope.
+- **MemoryConfig.** Ranking weights, recency decay, status boosts, dedup thresholds, ingest defaults, the embedding index settings, temporal defaults and injection limits.
+- **Current.** An entry is current when it is accepted, its `Valid-From` has arrived, `Valid-To` has not passed and nothing supersedes it.
+- **Harness visibility.** `filterEntriesForHarness` hides entries restricted to other harnesses, and hides any entry whose harness header is malformed.
 
 ## Main flows
 
-**1. Pure memory search (`keryx memory search <query>`).**
-`service.ts` scans canonical Markdown through `store.ts`, applies validated
-status/class/scope/temporal filters, ranks bounded results, and returns them
-without writing files or consuming a generated catalog. `--semantic` may
-rerank a bounded lexical candidate pool through the optional embedding seam;
-failure falls back to lexical results. `--save-report` is a separate explicit
-operation that validates and atomically publishes a unique bounded Markdown/JSON
-report under ignored `.metaproject/runtime/memory/`.
+**Search.** A caller invokes `search` on the service created by `createMemoryService`. It loads the config, reads entries with `collectEntries` and computes the lexical result with `searchEntries`. Only if `filters.semantic` is true or `config.index.enabled` is set does `semanticRerank` run: it resolves the embedder, builds `candidatePool`, loads the index with `loadEmbeddingIndex` and calls `rerankByEmbedding`. Any failure or missing capability returns the lexical result. Nothing is written. `writeReport` is a separate call.
 
-**2. Automated ingest from a health or review artifact.**
-`service.ts` delegates to `ingestMemory()`, which extracts candidate text,
-maps it to a type, checks duplicate/conflict state, applies the security write
-seam, and creates or reconciles draft entries. It never auto-accepts content.
+**Ingest.** `ingest` calls `ingestMemory` with a source name and file path. The source selects the type (`health` gives `known-mistake`; `review`, `job` and `skill-verifier` give `lesson`). Candidate texts are extracted, near-duplicates of existing entries are reconciled with a provenance note, conflicts are reported, and new entries are written as `draft` through `writeCanonicalEntry`.
 
-**3. Manual creation and lifecycle transition.**
-`create()` validates type and writes a draft through the guarded seam. The
-explicit `transition` command validates allowed edges, next headers, path
-confinement, and security before same-directory atomic replacement; repeated
-transitions are idempotent and invalid/terminal edges preserve bytes.
+**Transition.** `transition` resolves the path inside the memory root, reads the current status, and asks `transitionMemoryStatus` whether the edge is allowed. An allowed change rewrites the `Status` header, sets `Recorded-At` if missing, updates provenance and appends a changelog line, then writes through `writeCanonicalEntry`. A repeat to the same status changes nothing.
 
-**4. Non-destructive supersession.**
-`supersede` pre-validates and guards both entries, closes the old validity
-interval, records provenance/changelog metadata, and retains both Markdown
-files for git-diffable history.
+**Supersede.** `supersedeEntry` reads both entries and returns unchanged if they already point at each other. Otherwise it sets the old entry to `superseded` with `Valid-To` and `Superseded-By`, sets `Supersedes` and, if unset, `Valid-From` on the new one, and writes both with `writeCanonicalPair`.
 
 ---
 ```markdown

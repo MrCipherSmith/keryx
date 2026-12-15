@@ -22,26 +22,25 @@ Summary: "`src/retention` groups 7 file(s). Depends on `src/lib`. Exposes 15 pub
 
 ## Overview
 
-`src/retention` decides which retention-relevant artifacts under `.metaproject/` are too old or too large to keep, and removes them. It covers the gdctx raw and artifact directories and the `*-write-conflicts` directories under `.metaproject/workspaces/`, which had no cleanup before this module. The module holds the policy and the mechanism; the `keryx retention sweep` command and the ctx write path decide when a sweep runs.
+`src/retention` bounds two stores under `.metaproject/` that grow without limit: the gdctx raw and artifact directories, and the `*-write-conflicts` directories under `.metaproject/workspaces/`. The module owns the policy, the discovery of targets and the removal. Each sweep reports every target as `ok`, `incomplete` or `empty`. A failure is never reported as a clean result.
 
 ## How it works
 
-The module has four layers. `src/retention/fs-deps.ts` defines `RetentionFsDeps` (`readdir`, `statEntry`, `remove`) as the only way sweep logic touches the filesystem. `defaultFsDeps` is the Node `fs/promises` implementation. The seam exists so the unreachable-store path can be tested with a fake that throws, instead of relying on OS permission tricks that fail when run as root.
+The module has four files.
 
-`src/retention/policy.ts` holds the domain types, the limits, and discovery. `gdctxTargets` returns the two fixed gdctx targets. `discoverOwnerConflictTargets` walks `workspaces/<id>/` for `*-write-conflicts` directories, and records unreadable paths as issues instead of hiding them behind an empty result.
-
-`src/retention/sweep.ts` is the single place that decides eligibility. It sorts entries oldest first and selects those past the age cutoff, then evicts the oldest survivors until the byte cap holds. Dry run runs the same decision logic with `deps.remove` never called. `sweepAll` runs the targets, and `sweepProject` adds discovery and folds any discovery issue into an `incomplete` report.
-
-`src/retention/auto-sweep.ts` applies the same policy to the gdctx targets only, at most once per 24 hours, from the ctx write path. A stamp file records start and completion separately, and an exclusive `wx` claim keeps concurrent ctx runs from sweeping at the same time.
+- `fs-deps.ts` defines `RetentionFsDeps` (`readdir`, `statEntry`, `remove`), the only way sweep code touches the filesystem. `defaultFsDeps` uses `node:fs/promises`. A test can pass a fake that throws, which makes a store unreadable without depending on OS permissions.
+- `policy.ts` holds the limits and discovery. `gdctxTargets` returns the two fixed gdctx targets. `discoverOwnerConflictTargets` finds `*-write-conflicts` directories under `workspaces/<id>/`. A missing `workspaces/` is not an issue. Any other unreadable path goes into `issues`. `discoverTargets` combines both sets.
+- `sweep.ts` is the one place that decides eligibility. `sweepTarget` lists a directory, stats each entry and sorts oldest first. It selects entries older than `maxAgeDays` with reason `age`, then evicts the oldest survivors with reason `bytes-cap` until the total fits. A dry run makes the same decisions and reports `would-remove`. Otherwise each selected entry goes to `deps.remove`. `sweepAll` runs a list of targets, and `sweepProject` adds discovery. A discovery issue makes the report `incomplete`.
+- `auto-sweep.ts` runs the same policy over the gdctx targets only, from the ctx write path. It runs at most once per `AUTO_SWEEP_INTERVAL_MS`, which is 24 hours. Its state lives in `last-auto-sweep.json` and an exclusive `last-auto-sweep.claim` file.
 
 ## Key concepts
 
-- **`RetentionUnit`**: `"file" | "directory"`. A file target sweeps one file per entry. A directory target sweeps a whole subdirectory, and `statEntry` recurses to total its bytes.
-- **`RetentionEntryStat`**: the two facts the policy needs, `bytes` and `mtimeMs`.
-- **`RetentionTarget`**: one directory to sweep, with its `id`, `unit`, `maxAgeDays` and `maxBytes`.
-- **`TargetDiscoveryResult`**: `targets` plus `issues`. The two are kept apart so "nothing found" cannot be mistaken for "could not look".
-- **`TargetSweepResult` and `SweepReport`**: each target ends `ok`, `incomplete` or `empty`, with `reasons` whenever it is not `ok`. Report-level `discoveryIssues` make the whole report `incomplete`.
-- **`describeError`**: returns the Node error `code` when there is one, such as `EACCES`, and the message otherwise.
+- **RetentionUnit**: `file` or `directory`. A directory target sweeps a whole subdirectory, and its size is the recursive total.
+- **RetentionEntryStat**: `bytes` and `mtimeMs`, the two facts the policy uses.
+- **RetentionTarget**: `id`, `label`, `dir`, `unit`, `maxAgeDays` and `maxBytes`.
+- **TargetDiscoveryResult**: `targets` and `issues`, kept apart so "nothing found" cannot be mistaken for "could not look".
+- **SweepEntryOutcome and TargetSweepStatus**: an entry ends `removed`, `would-remove`, `kept` or `remove-failed`. A target ends `ok`, `incomplete` or `empty`, with `reasons` whenever it is not `ok`. `discoveryIssues` make the whole report `incomplete`. `scopeNote` states what the sweep does not touch.
+- **describeError**: returns the Node error `code` when there is one, such as `EACCES`, and the message otherwise.
 
 | Constant | Value | Applies to |
 |----------|-------|------------|
@@ -55,15 +54,15 @@ The module has four layers. `src/retention/fs-deps.ts` defines `RetentionFsDeps`
 
 ### 1. Discover targets
 
-`discoverTargets` concatenates the fixed gdctx pair from `gdctxTargets` with what `discoverOwnerConflictTargets` finds. A missing `workspaces/` directory yields no targets and no issue. An unreadable `workspaces/`, or an unreadable workspace under it, adds to `issues`, and discovery continues with the rest. `sweepProject` carries those issues into the report.
+`discoverTargets` joins the gdctx pair from `gdctxTargets` with the results of `discoverOwnerConflictTargets`. An unreadable `workspaces/`, or an unreadable workspace under it, adds an issue, and discovery continues with the rest.
 
 ### 2. Sweep one target
 
-`sweepTarget` lists the directory and stats each entry. A failed stat marks the target `incomplete` and skips that entry. Entries older than `maxAgeDays` are selected with reason `age`. If the surviving bytes still exceed `maxBytes`, the oldest unselected entries are selected with reason `bytes-cap` until the total fits. With `dryRun`, selected entries are reported as `would-remove`. Otherwise each is passed to `deps.remove`. A failed removal is recorded as `remove-failed`, and the loop continues. A removal that finds the entry already gone counts as removed.
+`sweepTarget` stats each entry. An entry that cannot be stat'ed marks the target `incomplete` and is skipped. A failed removal is recorded as `remove-failed`, and the loop continues. An entry already gone when removal runs counts as removed.
 
 ### 3. Automatic sweep from the ctx write path
 
-`maybeAutoSweepGdctx` returns early when `KERYX_RETENTION_AUTO` is `0`, `off` or `false`. Otherwise it reads `.metaproject/data/retention/last-auto-sweep.json`. A stamp whose `startedAtMs` is under 24 hours old throttles the run. A stamp with no `completedAtMs` means a sweep started and its outcome is unknown, so the claim's pid is checked to tell a live sweep (`in-progress`) from a dead one. Otherwise the process takes the `wx` claim, re-reads the stamp under the claim, writes a started-only stamp, runs `sweepAll` over `gdctxTargets` with `dryRun: false`, and writes `completedAtMs` only after the sweep returns. The function is documented as never throwing and never printing. Its result goes back to the caller, and the ctx command's own output is unchanged.
+`maybeAutoSweepGdctx` does nothing when `KERYX_RETENTION_AUTO` is `0`, `off` or `false`. A stamp with `startedAtMs` inside the interval throttles the run. A stamp with `completedAtMs: null` still counts as a sweep, because a crashed sweep must not repeat on every write. `claimIsLive` checks the claim's pid with signal 0, so a live sweep is reported `in-progress` and a dead claim is not. Otherwise the process takes the `wx` claim, writes a started-only stamp, runs `sweepAll` over `gdctxTargets` with `dryRun: false`, and writes `completedAtMs` only after the sweep returns. The function does not throw and does not print.
 
 ## Reference
 

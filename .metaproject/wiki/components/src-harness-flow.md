@@ -14,30 +14,28 @@ Summary: "`src/harness/flow` is the harness-side bridge that maps a completion-g
 
 ## Overview
 
-This module owns the harness's channel for advancing a managed flow's completion state. It has two implementation files: `managed-flow-port.ts`, which maps a completion gate onto one `FlowService.taskDone` call, and `parity.ts`, a pure comparison that verifies the gate and the Task Manager task agree. Both are marked as flow 014 work (FI-01 and FI-02) and are bound by the frozen acceptance tags `@SC_R09_SINGLE_COORDINATOR` and `@SC_R09_DIRECT_FLOW_FILE_EDIT_DENIED`.
+This module is the harness's one-way channel for advancing a managed flow's completion. `managed-flow-port.ts` turns a completion gate result into a single `FlowService.taskDone` call on the Task Manager, which stays the only writer of flow state. `parity.ts` is a read-only check that the persisted task agrees with the gate that produced it. The module never writes `flow.json` and has no filesystem or network access.
 
 ## How it works
 
-The dependency direction is one-way. `managed-flow-port.ts` imports only types: the Task Manager types from `src/flow/types` and the `CompletionGateResult` type from `src/harness/completion/gate`. It deliberately does not import `src/flow/store`, which is the flow-state writer, and it performs no filesystem or network access. `parity.ts` follows the same rule; it imports only `FlowTask` and `CompletionGateResult` types.
+The module has two files that depend only on types.
 
-The port is a factory. `createTaskManagerFlowPort(service)` returns a `ManagedFlowPort` whose `completeFromGate` calls the injected `FlowService.taskDone` exactly once and returns the `FlowState` it produces. The disposition and the reason are computed by two pure helpers, `gateToDisposition` and `gateToReason`, so the mapping from gate to task state lives in one place.
-
-Parity checking is a separate, read-only step. `completionParity(task, gate)` compares a persisted `FlowTask` with the gate that should have produced it and returns a `ParityResult` (`consistent`, plus an optional `reason`). `isFailureDisposition` is a companion predicate that treats every gate status other than `pass` as a failure disposition.
+- `managed-flow-port.ts` imports the Task Manager types from `src/flow/types` and the `CompletionGateResult` type from `src/harness/completion/gate`. It does not import `src/flow/store`, which is the flow-state writer. `createTaskManagerFlowPort(service)` returns a `ManagedFlowPort` whose `completeFromGate` calls the injected `FlowService.taskDone` exactly once and returns the `FlowState` it produces. The disposition and reason come from two pure helpers, `gateToDisposition` and `gateToReason`.
+- `parity.ts` holds `completionParity(task, gate)`, which compares a `FlowTask` with a `CompletionGateResult` and returns a `ParityResult` (`consistent`, plus an optional `reason`). `isFailureDisposition` returns true for any gate status other than `pass`. It imports only `FlowTask` and `CompletionGateResult` types.
 
 ## Key concepts
 
 - **Completion gate result.** `CompletionGateResult` from `src/harness/completion/gate`. Its `status` is `pass`, `fail`, `blocked` or `unknown`, and it may carry `unresolvedBlockerIds` and per-check details.
-- **Task disposition.** `TaskDisposition` from `src/flow/types`. The gate maps as follows: `pass` to `completed`, `blocked` to `blocked`, and `fail` or `unknown` to `failed`. The `unknown` case defaults to `failed` so a false completion is never recorded.
-- **Managed-flow port.** `ManagedFlowPort`, the harness's only channel for advancing managed-flow completion. It is built by `createTaskManagerFlowPort`.
-- **Run link and evidence refs.** `TaskRunLink` and `evidenceRefs` are passed through with the `taskDone` call, so a recorded disposition can be traced back to the run and the evidence behind it.
-- **Parity rule.** The agreement the module checks: `pass` requires a task that is `done` and `completed`; `fail` requires `failed`; `blocked` requires `blocked`; and no non-pass gate may coincide with a completed task.
-- **Single coordinator.** The invariant that only the Task Manager (`FlowService`) changes task and flow state. Both files are written to keep it.
+- **Task disposition.** `TaskDisposition` from `src/flow/types`. `gateToDisposition` maps `pass` to `completed`, `blocked` to `blocked`, and `fail` or `unknown` to `failed`. An `unknown` gate therefore never records a completion.
+- **Managed-flow port.** `ManagedFlowPort`, built by `createTaskManagerFlowPort`. It is the harness's only channel for advancing managed-flow completion.
+- **Run link and evidence refs.** `TaskRunLink` and `evidenceRefs` are passed to `taskDone` unchanged, so a recorded disposition can be traced to its run and evidence.
+- **Parity rule.** `pass` requires a task that is `done` and `completed`; `fail` requires `failed`; `blocked` requires `blocked`; and no non-pass gate may coincide with a completed task.
+- **Single coordinator.** The rule that only the Task Manager (`FlowService`) changes task and flow state. Both files are written to keep it.
 
 ## Main flows
 
-1. **Completing a task from a gate.** A caller supplies `cwd`, `flowId`, `taskId`, the `CompletionGateResult`, the evidence refs and the `TaskRunLink` to `completeFromGate`. The port calls `gateToDisposition`, then `gateToReason`, then `service.taskDone` once, and returns the resulting `FlowState`. A `pass` gate gets no reason. A blocked gate gets a reason of the form `unresolved blockers: <ids>`, and a failing gate joins the detail of each failing check.
-
-2. **Checking parity after completion.** Given the persisted `FlowTask` and the gate, `completionParity` applies the parity rule. A `pass` gate is consistent only when the task is `done` with disposition `completed`. Any other gate status is inconsistent if the task is completed. A `fail` or `blocked` gate is consistent only when the task's disposition is `failed` or `blocked` respectively. The result is `{ consistent: true }`, or `{ consistent: false, reason }` naming the mismatch.
+1. **Completing a task from a gate.** The caller passes the `CompletionGateResult`, the evidence refs and the `TaskRunLink` to `completeFromGate`. The port computes the disposition with `gateToDisposition` and the reason with `gateToReason`, calls `service.taskDone` once, and returns the resulting `FlowState`. `gateToReason` returns nothing for a passing gate. Otherwise it lists the unresolved blocker ids, or the detail of each failing check.
+2. **Checking parity after completion.** Given the persisted `FlowTask` and the gate, `completionParity` applies the parity rule. A `pass` gate is consistent only with a task that is `done` and `completed`. Any other gate is inconsistent if the task is completed. A `fail` or `blocked` gate is consistent only when the task's disposition is `failed` or `blocked` respectively. The result is `{ consistent: true }`, or `{ consistent: false, reason }` naming the mismatch.
 
 ## Reference (from code graph)
 

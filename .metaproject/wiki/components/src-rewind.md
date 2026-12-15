@@ -10,33 +10,33 @@ Status: accepted
 
 ## Overview
 
-`src/rewind` owns the session's undo log. Before the first mutating tool call of each turn it captures the project tree into a private git object store, so the user can later list the turns, preview one, and restore the files and/or the conversation to that point. It sits between the agent's tool loop, which triggers snapshots, and the shell or TUI, which lists and applies rewinds.
+`src/rewind` is the session's undo log. Before the first mutating tool call of each turn, it snapshots the work tree into a private git store. Later, `/rewind` can list the turns, preview one, and restore the files, the conversation, or both to that point. The recorder sits between the agent's tool loop, which triggers snapshots, and the shell or TUI, which lists and applies rewinds.
 
 ## How it works
 
-The module is layered around one stateful object. `createRewindRecorder` in `src/rewind/recorder.ts` returns a `RewindRecorder` that holds the current turn (`beginTurn`), a serial work queue, a cached per-session manifest, and a per-turn guard so that `beforeMutation` takes at most one snapshot per turn. Its `record` step is the only place a snapshot entry is created: it captures the tree, writes a `refs/rewind/<seq>` ref, appends to the manifest and applies retention.
+`createRewindRecorder` in `recorder.ts` returns a `RewindRecorder`. It keeps the current turn (`beginTurn`), a serial work queue, a cached manifest per session, and a per-turn guard, so `beforeMutation` takes at most one snapshot per turn. The snapshot is written by `record`: it captures the tree, writes the `refs/rewind/<seq>` ref, appends to the manifest and applies retention.
 
-Storage is a git repository used as a content-addressed store, not as the user's repository. `src/rewind/shadow.ts` points a `shadow.git` directory under the session's rewind directory at the real work tree through explicit `GIT_DIR` and `GIT_WORK_TREE`. Git is run with hooks, global config and system config disabled, and it excludes `.git`, `node_modules/` and `.metaproject/data/`. Files over `REWIND_MAX_FILE_BYTES` (5 MB) are recorded as skipped rather than stored. `src/rewind/snapshot.ts` turns the tree into a tree id by updating the shadow index from `ls-files` and `write-tree`, and computes the changed paths between two trees with `diff-tree`.
+The store is a git repository used only as a content store. `shadow.ts` points `shadow.git`, under the session's rewind directory, at the real work tree through `GIT_DIR` and `GIT_WORK_TREE`. It sets `core.hooksPath` to `/dev/null` and turns off global and system config. It excludes `.git`, `node_modules/` and `.metaproject/data/`. Files over `REWIND_MAX_FILE_BYTES` (5 MiB) are recorded as skipped. A host can supply a `ShadowNativeBoundary` instead of spawning git. Only the fixed command shapes in `safeShadowArguments` are then accepted, and a failed snapshot is rethrown to the caller rather than reported. `snapshot.ts` provides `captureTree` (the index-to-tree step), `writeSnapshotRef`, and `changedFiles` (a `diff-tree` between two trees).
 
-Rewinding is split into a file half and a history half. `applyRewind` in `src/rewind/apply.ts` takes a mode (`files`, `history` or `both`), checks a persistence lease, and does files first, because a file restore can be undone through its pre-rewind snapshot while a history cut cannot. History is cut through `applyConversationRewind` from `src/rewind/history`, after which `detachHistoryAfter` leaves later snapshots as file-only restore points. `src/rewind/readline-command.ts` is the plain-shell front end: it lists snapshots, previews a pick, and applies it only on `/rewind confirm`.
+Rewinding has a file half and a history half. `applyRewind` in `apply.ts` takes a mode, `files`, `history` or `both`, checks `canPersist`, and does the files first. A file restore can be undone through its pre-rewind snapshot, but a history cut cannot. The history cut goes through `applyConversationRewind` in `history.ts`, after which `detachHistoryAfter` turns later snapshots into file-only restore points. `readline-command.ts` is the front end for the plain shell. It lists snapshots, previews a pick, and applies only on `/rewind confirm`.
 
 ## Key concepts
 
-- **Snapshot (`RewindEntry`)**: one manifest row with a sequence number `seq`, a `kind` (`turn` for a turn's pre-mutation state, `pre-rewind` for the safety copy taken before a restore), the git tree id, a timestamp, an optional `archiveIndex` that marks the conversation position, a truncated prompt, and the list of skipped files.
-- **Manifest**: the per-session list of entries plus `nextSeq`, loaded and saved through `loadManifest` and `saveManifest` and kept in memory as a cache keyed by directory.
-- **Shadow repo (`ShadowRepo`)**: the `gitDir` and `workTree` pair. It is never the user's own `.git`.
-- **Listing (`RewindListing`)**: what `describe()` returns for the UI. Each listing's changed files are the diff between that snapshot's tree and the next one, or the live tree for the newest entry.
-- **Retention**: `enforceRetention` trims old entries to `REWIND_MAX_SNAPSHOTS` (or the `maxSnapshots` option) when a turn is recorded or a restore runs.
-- **Outcome types**: `RewindFilesOutcome` is either a restore result with `preRewindSeq`, or a reason string when nothing could be restored.
-- **Kill switch**: `rewindDisabledByEnv` reads `KERYX_REWIND=off`, and an `enabled` option can override it.
+- **Snapshot (`RewindEntry`)**: one manifest row with `seq`, `kind` (`turn`, or `pre-rewind` for the safety copy taken before a restore), the tree id, `at`, an optional `archiveIndex` that marks the conversation position, a truncated prompt, and the skipped files.
+- **Manifest**: the per-session list of entries and `nextSeq`, read and written by `loadManifest` and `saveManifest`.
+- **`ShadowRepo`**: the `gitDir` and `workTree` pair. It is never the user's own `.git`.
+- **`RewindListing`**: what `describe()` returns. Each listing's changed files are the diff between its tree and the next tree, or the live tree for the newest entry.
+- **Retention**: `enforceRetention` trims entries to `REWIND_MAX_SNAPSHOTS`, or to the `maxSnapshots` option, when a turn is recorded or a restore runs.
+- **`RewindFilesOutcome`**: either a restore result with `preRewindSeq`, or a `reason` string.
+- **Kill switch**: `rewindDisabledByEnv` returns true for `KERYX_REWIND=off`.
 
 ## Main flows
 
-1. **Snapshot before the first write of a turn.** The host calls `beginTurn` with the prompt and the conversation's archive index. When a mutating tool is about to run, it calls `beforeMutation`. If rewind is enabled and a session directory exists, the call is queued on the serial chain, `record` runs `captureTree`, writes the ref, pushes the entry and applies retention. Later calls in the same turn return the same promise. Errors go to `onError` once and never throw into the tool loop.
+1. **Snapshot before the first write of a turn.** The host calls `beginTurn` with the prompt and archive index. When a mutating tool is about to run, it calls `beforeMutation`. If rewind is enabled and a session directory exists, the call joins the serial queue. `record` captures the tree, writes the ref, pushes the entry and applies retention. Later calls in the same turn get the same promise. Errors go to `onError` once and never throw into the tool loop, except in native mode.
 
-2. **Listing.** `describe()` copies the manifest, then walks the entries newest to oldest. Each entry is diffed against the next entry's tree with `changedFiles`, and the diff is cached by the pair of tree ids. The result is reversed so the newest snapshot comes first. The shell's `/rewind` with no argument prints this list.
+2. **Listing.** `describe()` copies the manifest and walks the entries from newest to oldest. Each entry is diffed against the next tree with `changedFiles`, and diffs are cached by the pair of tree ids. The result is reversed so the newest snapshot comes first. A bare `/rewind` prints this list.
 
-3. **Rewind from the shell.** `/rewind N [mode]` checks that the snapshot exists and that the mode is available, then stores a pending choice and prints a preview. `/rewind confirm` calls `applyRewind`. In `files` or `both` mode, `restoreFiles` first records a `pre-rewind` snapshot, then calls `restoreTree` and applies retention. Only if that succeeds does the history cut run through `applyConversationRewind`, followed by `detachHistoryAfter` and the host's `afterHistoryRewind` callback. Any other input line cancels the pending choice.
+3. **Rewind from the shell.** `/rewind N [mode]` checks the snapshot and the mode, stores the pending choice, and prints a preview. `/rewind confirm` calls `applyRewind`. In `files` or `both` mode, `restoreFiles` records a `pre-rewind` snapshot first, then calls `restoreTree` and applies retention. The history cut runs only if the file step succeeded. Any other input line cancels the pending choice.
 
 ---
 

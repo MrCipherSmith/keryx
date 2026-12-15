@@ -12,34 +12,30 @@ Summary: `src/security/agent-hooks` groups 2 file(s). Depends on `src/security`.
 
 ## Overview
 
-`src/security/agent-hooks` provides runtime-specific configuration hooks for Keryx security checks. It defines a `RuntimeHook` interface and a registry of runtime adapters used by the parent `src/security` module.
+`src/security/agent-hooks` is the registry that installs Keryx's two security checks, the input check and the output check, into each agent runtime's settings file. Each runtime says where its settings live and how to merge, strip and validate the managed entries. The module adds no runtime of its own. It is a view over the adapters in `src/integrations`, and `src/security` uses it.
 
-Adapters describe where a runtime's settings live and how to merge, remove, and validate Keryx-managed hook configuration. The module is intended to keep those operations consistent while accommodating different settings formats.
+## How it works
 
-## Runtime adapters
+`runtimes.ts` is the whole module. A runtime is a `RuntimeHook` with `settingsPath` and `relativePathFor`, plus `merge`, `strip` and `validate`. `RUNTIME_HOOKS` is built by mapping over `HARNESS_ADAPTERS` from `src/integrations/service`. An adapter is included only if it registers both a `prompt-gate` surface (the input check) and a `block` surface (the output check). The file's comment names codex, antigravity, opencode and zed as adapters that are skipped.
 
-The module provides adapters for Claude Code, Cursor, Windsurf, and generic MCP targets. Claude Code configuration is event-keyed; the other adapters use a flat hook-array model.
+`composed` builds each runtime from those two surfaces. `merge` applies the input surface's merge and then the output surface's merge. `strip` runs the same steps in reverse. `validate` concatenates both surfaces' messages. The settings path comes from `surfaceRelativePath`, with the registry default as fallback. Claude Code's path depends on the project, so callers with a project root should use `relativePathFor`.
 
-The public API includes:
+Managed entries carry the sentinel `AGENT_HOOKS_SENTINEL` under the `_keryxManaged` key (`MANAGED_KEY`). `isManagedGroup` recognises them, so an uninstall removes only Keryx's entries and a re-install does not add duplicates. Claude Code keeps its event-keyed settings schema. The other runtimes use a flat array of managed groups.
 
-- `RuntimeHook` and `Settings` for describing runtime hooks and settings.
-- `RUNTIME_HOOKS`, `runtimeIds()`, and `getRuntime()` for enumerating and looking up adapters.
-- `AGENT_HOOKS_SENTINEL`, `MANAGED_KEY`, and `SECURITY_HOOKS_KEY` for identifying managed configuration.
-- `AGENT_CHECK_INPUT_COMMAND`, `AGENT_CHECK_OUTPUT_COMMAND`, `checkInputCommand`, and `checkOutputCommand` for the security-check commands.
-- `isManagedGroup()` for recognizing managed hook groups.
+## Key concepts
 
-## Configuration ownership
+- **`RuntimeHook`**: the per-runtime contract above. `id` is the runtime's name, such as `claude`. `runtimeIds()` lists the registered ids, and `getRuntime(id)` returns one or `undefined`.
+- **Security check commands**: `AGENT_CHECK_INPUT_COMMAND` and `AGENT_CHECK_OUTPUT_COMMAND`, built by `checkInputCommand` and `checkOutputCommand`. The rendered hook entries run these.
+- **Managed group**: a settings entry tagged with `AGENT_HOOKS_SENTINEL`.
+- **`Settings`**: the settings shape from `src/integrations`, re-exported here.
+- **`CLAUDE_RUNTIME`**: the Claude Code entry, looked up by id at module load.
 
-Hook installation and removal use ownership markers so managed configuration can be distinguished from other settings. The intended behavior is to avoid duplicating managed entries during repeated merges and to remove managed entries without deleting unrelated user configuration.
+## Main flows
 
-The adapters provide the operations needed to:
-
-- Resolve a runtime's settings path beneath a project root.
-- Merge managed hook configuration into settings.
-- Strip managed configuration while retaining unrelated settings.
-- Validate the resulting configuration.
-
-The exact configuration layout and command placement depend on the runtime adapter. Callers should use the adapter contract rather than assume every runtime uses the same schema.
+1. **Build the registry.** At import, `RUNTIME_HOOKS` maps over `HARNESS_ADAPTERS`, keeps the adapters that have both security surfaces, and composes each one into a `RuntimeHook`.
+2. **Install.** `merge` adds the input and output check entries to the parsed settings. The sentinel tag keeps a repeated install from duplicating them. `settingsPath(projectRoot)` gives the file to write.
+3. **Uninstall.** `strip` removes only the tagged entries and keeps the user's own settings.
+4. **Validate.** `validate` checks the rendered settings and returns a list of problems. An empty list means input and output are routed through the security commands.
 
 ## Related Wiki
 

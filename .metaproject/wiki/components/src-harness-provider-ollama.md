@@ -9,57 +9,45 @@ Summary: "`src/harness/provider/ollama` is the Ollama provider adapter: a thin `
 
 ## Overview
 
-`src/harness/provider/ollama` makes a local or gateway-hosted Ollama server usable as a harness provider. Its only real code is `ollama-provider.ts`, which defines `OllamaProvider` as a thin wrapper: it supplies Ollama's identity and re-exports the public types that callers import. The wire logic (streaming, SSE parsing, tool-call accumulation, egress guard) lives in the shared `OpenAiCompatEngine` in `src/harness/provider/compat`.
-
-**Dependencies:**
-- `src/harness/provider` — provider-layer abstractions (`ProviderPort`, normalized request and event types)
-- `src/contracts` — shared harness contracts, including the schema validator used by the descriptor tests
-- `src/harness/provider/compat` — the OpenAI-compatible engine that does the actual work
-
-**Consumers:**
-- `src/harness/provider` — uses the module for provider discovery and metadata resolution
-- `src/harness/mutation` — uses provider-related metadata and capability grants
+`src/harness/provider/ollama` is the Ollama adapter for the harness `ProviderPort`. Its source file, `ollama-provider.ts`, is a thin `OllamaProvider` that supplies Ollama's identity (default base URL, provider id, revision and default model) to the OpenAI-compatible engine `OpenAiCompatEngine` in `src/harness/provider/compat`. Ollama needs no wire logic of its own, so a local or gateway-hosted Ollama server can be used through the same `ProviderPort` as any other OpenAI-compatible endpoint.
 
 ## How it works
 
-`OllamaProvider` implements `ProviderPort`. Its constructor builds an `OpenAiCompatEngine` with fixed Ollama values: default base URL `http://localhost:11434`, provider revision `ollama-2024-10-22`, provider id `"ollama"`, label `"Ollama"`, and default model `llama3.1:latest`. The three port methods (`describe`, `descriptorDocument`, `stream`) are one-line delegations to that engine.
+The constructor of `OllamaProvider` builds one `OpenAiCompatEngine` with an identity of `defaultBaseUrl: "http://localhost:11434"`, `providerRevision: "ollama-2024-10-22"`, `providerId: "ollama"`, `providerLabel: "Ollama"` and `defaultModel: { modelId: "llama3.1:latest", revision: "latest" }`. `describe`, `descriptorDocument` and `stream` each delegate to that engine. The class keeps no other state.
 
-The file header describes the security posture: egress is denied fail-closed for private, loopback, link-local and metadata hosts unless the destination is loopback and the grant explicitly sets `allowLoopback`. The file says this lives in the extracted engine, so this module does not enforce it itself. `fetch` is always injected through `deps.fetch`, and nothing is persisted.
+The engine does the rest: SSE parsing with `AnthropicSSEParser`, the egress guard, request-side tool-result linking with `linkToolCalls`, the tool-call accumulation and the whole `stream()` body. The guard denies private, loopback, link-local and metadata hosts unless the destination is loopback and the grant sets `allowLoopback`, or the host is on a private LAN and the grant sets `allowPrivateLan`. Metadata and link-local hosts stay denied in both cases. `fetch` always comes from `deps.fetch`, and nothing is persisted.
 
-The supporting types are aliases of the compat types. They describe three things the harness reasons about:
-
-- **Descriptors** (`OllamaModelDescriptor`, `OllamaProviderDescriptorDocument`) describe models and the provider document, which is schema-checked with storage, retention and continuation pinned to `false`.
-- **Capability grants** (`OllamaCapabilityGrant`) carry the network opt-in, base URL, `allowLoopback`, an optional `apiKey` and optional extra headers.
-- **Dependencies** (`OllamaProviderDeps`) carry the injected `fetch` and the grant.
+The module re-exports four types that the harness uses, each an alias of the compat engine's type: `OllamaCapabilityGrant` (the `network: true` grant with `baseUrl`, `allowLoopback`, `allowPrivateLan`, `apiKey`, `headers`, `chatPath`, `streamUsage` and `reasoning`), `OllamaProviderDeps` (`fetch` and `grant`), `OllamaModelDescriptor` and `OllamaProviderDescriptorDocument`.
 
 ## Key concepts
 
-- **OllamaProvider** — the `ProviderPort` implementation for Ollama. Holds a private `OpenAiCompatEngine`.
-- **OpenAiCompatEngine** (in `src/harness/provider/compat`) — the shared engine that performs the request and normalization. Ollama's behavior is configured entirely through its constructor options.
+- **OllamaProvider** — the `ProviderPort` implementation for Ollama; holds a private `OpenAiCompatEngine` and otherwise just forwards.
+- **OpenAiCompatEngine** (`src/harness/provider/compat/openai-compat-provider.ts`) — the shared engine that performs the HTTP request, SSE parsing and normalization. Ollama's behavior is configured entirely through the `OpenAiCompatIdentity` passed to its constructor.
 - **OllamaProviderDeps** — injected `fetch` (mandatory, never the global one) plus the capability `grant`.
-- **OllamaCapabilityGrant** — the explicit permission to reach the network. A keyless grant (local Ollama) sends no `Authorization` header. A grant with `apiKey` sends `Authorization: Bearer <key>`, and extra grant headers are forwarded alongside it.
-- **Normalized events** — `stream()` yields `model_start`, `text_delta`, `reasoning_delta`, `tool_call_start`, `tool_call_delta`, `tool_call_end`, `usage_update` and `model_end`, or ends with a `provider_error`.
-- **Error kinds** — failures map onto the harness taxonomy (`invalid_request`, `unavailable`, `malformed`, `cancelled`), each with a retryable flag.
+- **OllamaCapabilityGrant** — the explicit permission to reach the network (`network: true`). A keyless grant (local Ollama) sends no `Authorization` header; a grant with `apiKey` sends `Authorization: Bearer <apiKey>`, and any `headers` are forwarded alongside it.
+- **Normalized events** — `stream()` yields events with `kind` one of `model_start`, `text_delta`, `reasoning_delta`, `reasoning_replay`, `tool_call_start`, `tool_call_delta`, `tool_call_end` and `usage_update`, ending in `model_end` or a terminal `provider_error`. Every event carries the caller's `attemptId` and a monotonic `sequence` starting at 0.
+- **Error kinds** — failures map onto the harness taxonomy: `authentication` (401/403), `rate_limit` (429), `context_overflow` (400 with code `context_length_exceeded`), `invalid_request` (other 4xx, including 404 model-not-found), `unavailable` (5xx or a thrown/failed fetch), `malformed` (a torn or unparseable SSE body) and `cancelled` (an aborted signal) — each carrying a `retryable` flag.
 
 ## Main flows
 
 ### Streaming a request
 
-1. The caller invokes `OllamaProvider.stream(request, opts)`, which delegates to the engine.
-2. The engine sends `POST {baseUrl}/v1/chat/completions` with `stream: true`, the model id, the messages and, when present, the tools and `max_tokens`. The test suite pins this shape.
-3. Each SSE chunk is normalized in order. Non-empty `delta.content` becomes `text_delta`, and `delta.reasoning` or `delta.reasoning_content` becomes `reasoning_delta`, which comes before the answer text. Tool-call argument fragments are accumulated by index or id, and `tool_call_end` is emitted once with the full JSON input string.
-4. The trailing usage chunk becomes `usage_update`, and the stream closes with `model_end`. Every event carries the caller's `attemptId` and a monotonic `sequence` starting at 0.
+1. The caller invokes `OllamaProvider.stream(request, opts)` (`ollama-provider.ts`), which returns `this.engine.stream(request, opts)`.
+2. The engine's `stream()` (`openai-compat-provider.ts`) builds the body with `model: request.modelId`, `stream: true`, `messages`, `max_tokens: request.budget.maxOutputTokens` and, when the request has tools, a `tools` array. It POSTs the body to `{baseUrl}{grant.chatPath ?? "/v1/chat/completions"}` through `deps.fetch`. The usage option (`stream_options.include_usage`) is added only when the grant sets `streamUsage`.
+3. Each SSE record is parsed with `AnthropicSSEParser` and normalized in order. Non-empty `delta.content` becomes `text_delta`. `delta.reasoning` or `delta.reasoning_content` becomes `reasoning_delta`. Tool-call argument fragments are accumulated by index or id and closed with one `tool_call_end` carrying the full JSON input string, when a `finish_reason` or `[DONE]` arrives.
+4. A usage-bearing chunk becomes `usage_update`. The stream closes with `model_end` on `[DONE]`, or at end of body after a `finish_reason`.
 
 ### Failure mapping
 
-1. HTTP 404 (model not found) becomes a terminal `provider_error` with kind `invalid_request`, not retryable.
-2. HTTP 500 or a thrown fetch (for example connection refused) becomes `unavailable`, retryable. Fetch is attempted once.
-3. A torn or malformed SSE body becomes `malformed`, not retryable. Events already emitted are kept, and no `model_end` is sent.
-4. An aborted `opts.signal`, including one aborted before the stream starts, becomes `cancelled`, not retryable.
+1. A 401 or 403 response becomes `provider_error` with kind `authentication`, not retryable; a 429 becomes `rate_limit`, retryable.
+2. A 400 whose body carries `error.code: "context_length_exceeded"` becomes `context_overflow`, not retryable; other 4xx (including a 404 for an unknown model) become `invalid_request`, not retryable.
+3. A 5xx response, or `deps.fetch` itself throwing (for example connection refused), becomes `unavailable`, retryable — unless the request's `signal` was already aborted, in which case it becomes `cancelled` instead.
+4. A read failure partway through the SSE body becomes `unavailable` (retryable) when it is a transport failure, or `malformed` (not retryable) otherwise; events already emitted are kept and no `model_end` follows.
+5. An aborted `opts.signal`, at any point in the read loop, becomes `cancelled`, not retryable.
 
 ### Message shaping for tool results
 
-Before sending, the engine rewrites the conversation for OpenAI-compatible servers. A tool result that is linked to an assistant tool call is sent as a `role: "tool"` message with `tool_call_id`. An orphaned tool result, such as one whose pair was cut by compaction, is re-framed as a user message prefixed with `Tool result:`. An assistant turn that has no text and an unanswered tool call is dropped. These rules are pinned by the test suite.
+Before sending, the engine rewrites the conversation using `linkToolCalls` from `src/harness/provider/tool-call-linking`. A tool result linked to a preceding assistant call is sent as `{ role: "tool", tool_call_id, content }`. A tool result whose call is not in the same request (compaction cut the window, or a resumed transcript starts mid-turn) is sent as `{ role: "user", content: "Tool result:\n" + content }`, so the request is not rejected for a dangling link. An assistant turn with no text and no linked calls is dropped.
 
 ## Reference (from code graph)
 

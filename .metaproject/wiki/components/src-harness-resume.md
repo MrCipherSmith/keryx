@@ -19,59 +19,59 @@ Summary: "`src/harness/resume` groups 7 file(s). Depends on `src/harness/session
 
 ## Overview
 
-This module owns how a harness session survives interruption. It turns a persisted session back into a live one, decides what a resume may do given the recorded environment fingerprints, retries transient provider failures within a fixed attempt budget, and classifies how to recover from a crash, a torn write or a cancellation. Every source of non-determinism is injected, and storage sits behind an interface, so a durable backend can replace the in-memory store without changing resume logic.
+This module owns how a harness session survives interruption. `resumeSessionFrom` reads a persisted session back through the `SessionStore` boundary and decides, from the worktree and toolchain fingerprints, whether recorded work continues or starts a new attempt. `runWithResume` retries retryable provider errors up to a caller-set attempt count, and `recoverFrom` classifies recovery from a crash, a torn write or a cancellation without acting on it. Time and ids are injected, and storage sits behind an interface, so a durable store can replace the in-memory one.
 
 ## Key concepts
 
-- **Session snapshot** — `SessionSnapshot`: the authoritative append-only `manifest` and `entries` read back for a resume, plus an optional `checkpoint`.
-- **Checkpoint** — `Checkpoint`: a derived recovery view that records the `atEntryId`, `stateHash` and `evidenceLedgerCursor` a recovery may resume against. It never replaces history or evidence, and resume does not require it; `resumeSessionFrom` reads the manifest and entries.
-- **Session store** — `SessionStore`: the durable boundary with `read`, `append` (idempotent by `entryId`) and `writeCheckpoint`. Implementations must not mutate a persisted entry.
-- **In-memory store** — `InMemorySessionStore`: a `Map` seeded at construction, with no filesystem, clock or network. It serves tests and the offline scenarios.
-- **Fingerprints** — the recorded and current environment fingerprints compared by `fingerprintsMatch`. Drift marks the recorded work as stale.
-- **Resume reason and attempt** — `ResumeReason` (`continue`, `stale-fingerprint`, `new-work`) and `ResumeResult`. A stale resume starts a new attempt one above the base attempt.
-- **Recovery decision** — `RecoveryDecision`, the typed and inert output of `recoverFrom`. The caller enacts it.
-- **Typed errors** — `UnknownSessionError` is thrown by the store's `append` and `writeCheckpoint` for an unknown session id. `ResumeSessionNotFoundError` is thrown by `resumeSessionFrom` when the store has no snapshot.
+- **SessionSnapshot** — what a store returns for a session: the append-only `manifest` and `entries`, plus an optional `checkpoint`.
+- **Checkpoint** — a derived recovery view with `atEntryId`, `stateHash` and `evidenceLedgerCursor`. It never replaces history or evidence, and `resumeSessionFrom` does not read it.
+- **SessionStore** — the durable boundary with `read`, `append` (idempotent by `entryId`) and `writeCheckpoint`. Implementations must not change a persisted entry.
+- **InMemorySessionStore** — a `Map` seeded at construction, with no filesystem, clock or network.
+- **Fingerprints** — `worktree` and `toolchain`, compared by `fingerprintsMatch`. Any drift marks the recorded work as stale.
+- **ResumeReason and ResumeResult** — the reason is `continue`, `stale-fingerprint` or `new-work`. A stale resume starts an attempt one above the base attempt.
+- **RecoveryDecision** — the typed, inert output of `recoverFrom`. The caller carries it out.
+- **Typed errors** — `UnknownSessionError` (in `store.ts`) is thrown by `append` and `writeCheckpoint` for an unknown session id. `ResumeSessionNotFoundError` (in `resume.ts`) is thrown by `resumeSessionFrom` when the store has no snapshot.
 
 ## How it works
 
 ### Contracts
 
-`store.ts` defines `SessionStore` and the `Checkpoint` interface, which mirrors `checkpoint.schema.json`. `resume.ts` defines `SessionSnapshot`, `ResumeInput` and `ResumeResult`. The snapshot's `entries` are the source of truth; the checkpoint is an optional side view.
+`store.ts` defines `SessionStore`, `SessionSnapshot`, `Checkpoint` (which mirrors `checkpoint.schema.json`), `UnknownSessionError` and `InMemorySessionStore`. `resume.ts` defines `ResumeInput`, `ResumeResult`, `ResumeReason` and `ResumeSessionNotFoundError`. `fingerprint.ts` defines `Fingerprints` and `fingerprintsMatch`. The snapshot's `entries` are the source of truth, and the checkpoint is an optional side view.
 
 ### Persistence
 
-`InMemorySessionStore` keeps snapshots in a map keyed by session id. `append` skips an entry whose `entryId` is already stored, and otherwise advances the manifest's `appendCursor` and `currentLeafEntryId`. `read` returns the live snapshot object, so the resume path treats it as read-only. A different backend would implement the same three methods.
+`InMemorySessionStore` keeps snapshots in a `Map` keyed by session id. `append` skips an entry whose `entryId` is already stored; otherwise it advances the manifest's `appendCursor` and `currentLeafEntryId`. `read` returns the live snapshot object, so callers must treat it as read-only.
 
 ### Resume
 
-`resumeSessionFrom` reads the snapshot, rebuilds the leaf with `resumeSession` from `src/harness/session`, and then compares fingerprints. It never appends, so prior entries and any pending approval are left as they were.
+`resumeSessionFrom` reads the snapshot, rebuilds the session with `resumeSession` from `src/harness/session`, derives the base attempt, and compares fingerprints. It never appends, so prior entries and any pending approval are left as they were.
 
 ### Retry
 
-`runWithResume` in `resume.ts` calls `runOffline` from `src/harness/run` once per attempt, up to `maxAttempts`. `runOffline` itself is not modified. Events from every attempt are kept, so a failed `provider_error` remains in the trail.
+`runWithResume` in `resume.ts` calls `runOffline` from `src/harness/run` once per attempt, up to `max(1, maxAttempts)`. It does not change `runOffline`. Events from every attempt are kept, so a failed `provider_error` stays in the trail.
 
 ### Recovery
 
-`recovery.ts` holds `recoverFrom`, a pure function that maps an injected `Failpoint` to a `RecoveryDecision`. Its only dependency beyond its inputs is the frozen session-entry schema, which `lastIntactEntryId` uses to find the last entry that still validates. `UnknownSessionError` is defined in `store.ts`.
+`recovery.ts` holds `recoverFrom`, which maps an injected `Failpoint` to a `RecoveryDecision` and performs no action. The only input it reads beyond its arguments is the frozen `session-entry.schema.json`, which `lastIntactEntryId` uses to find the last entry that still validates.
 
 ## Main flows
 
 ### 1. Durable resume
 
 1. `resumeSessionFrom` calls `store.read`. A missing snapshot throws `ResumeSessionNotFoundError`.
-2. It rebuilds the session with `resumeSession` and derives the base attempt from the distinct `causal.attemptId` values on the entries.
+2. It rebuilds the session with `resumeSession` and sets the base attempt to the number of distinct `causal.attemptId` values on the entries, with a minimum of 1.
 3. With no entries the result is `new-work`. With matching fingerprints it is `continue` at the base attempt. Otherwise it is `stale-fingerprint`, with `attempt` one higher and `startedNewAttempt` set to true.
 
 ### 2. Bounded transient retry
 
-1. `runWithResume` runs one `runOffline` attempt, then checks the status.
+1. `runWithResume` runs one `runOffline` attempt and inspects its status and events.
 2. It stops when the status is `completed`, or when no event is a `provider_error` with `retryable: true`.
-3. Otherwise it records another attempt, up to `max(1, maxAttempts)`. The result carries the events of all attempts and the number of attempts, and its output is the last attempt's.
+3. Otherwise it starts another attempt while the count is below `max(1, maxAttempts)`. The result carries the events of all attempts, the attempt count, and the last attempt's output.
 
 ### 3. Crash and torn-write classification
 
-1. `recoverFrom` receives a snapshot, a `Failpoint` and, for a post-effect crash, an optional `ExecutionReceipt`. It returns a decision and performs no action.
-2. `crash-pre-effect` gives `safe-reexecute`. `crash-post-effect` gives `reconciled` only when the receipt outcome is `effect-confirmed`. Any other outcome, or no receipt, gives `blocked-unknown-outcome` with a reason.
+1. `recoverFrom` receives a snapshot, a `Failpoint` and, for `crash-post-effect`, an optional `ExecutionReceipt`. It returns a decision and performs no action.
+2. `crash-pre-effect` gives `safe-reexecute`. `crash-post-effect` gives `reconciled` only when the receipt's `outcome` is `effect-confirmed`. Any other outcome, or no receipt, gives `blocked-unknown-outcome` with a reason.
 3. `torn-write` gives `recovered-torn-write` at the last entry that validates. `cancellation` gives `cancelled-resumable`, and `isolated-replay-reexecute` gives `replay-deferred`.
 
 ## Public API

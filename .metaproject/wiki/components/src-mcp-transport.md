@@ -22,31 +22,33 @@ Summary: `src/mcp/transport` groups 2 file(s). Exposes 3 public symbol(s).
 
 ## Overview
 
-`src/mcp/transport` provides the two concrete MCP transport adapters used by the keryx MCP server: a default stdio adapter and an opt-in HTTP/SSE adapter. This module bridges the MCP SDK's transport contract to whichever I/O channel the server is started with, while keeping the two paths fully isolated so neither affects the other's startup or runtime behaviour.
+`src/mcp/transport` holds the two transport adapters the keryx MCP server can run on: stdio, the default, and an opt-in HTTP/SSE endpoint bound to loopback only. Each adapter connects the MCP SDK transport to the I/O channel the server was started with. The two stay separate, so neither affects the other's startup, and the HTTP path checks its bind address and each request instead of assuming they are local.
 
 ## How it works
 
-The module consists of exactly two files, each exporting a single async function that sets up one transport variant. Both files load the MCP SDK transport class lazily via a dynamic `import()` inside the function body — there are no top-level SDK imports at the module boundary. The SDK is only pulled in when the function is actually called. Both files also define a minimal local `ConnectableServer` structural interface instead of importing the SDK's `Server` type, keeping the module free of compile-time SDK coupling.
+`stdio.ts` and `http-sse.ts` each export one async start function. `loopback-host.ts` holds the bind-address check that the HTTP path uses. All three load the SDK transport class with a dynamic `import()` inside the function, so the module has no top-level SDK import. Both start functions take a local `ConnectableServer` type (`connect(transport)`) instead of the SDK's `Server` type.
 
-- **`stdio.ts`** is the default transport. It dynamically imports `StdioServerTransport` from the MCP SDK, instantiates it, and calls `server.connect(transport)`. This opens a JSON-RPC channel over the process's stdin/stdout without binding any network socket.
-- **`http-sse.ts`** is the opt-in transport. It dynamically imports `StreamableHTTPServerTransport` from the SDK and instantiates it in stateless mode (no session ID generator). After connecting the transport to the server, it creates a Node.js `http.Server` that forwards every incoming request to `transport.handleRequest`. The HTTP server binds strictly to the configured host and port, defaulting to the IPv4 loopback address (`[REDACTED:ip]`) to ensure localhost-only exposure. The endpoint is intentionally unauthenticated — it is a developer-local bridge, not a public endpoint.
+- **`stdio.ts`**: `startStdioTransport(server)` imports `StdioServerTransport` from `@modelcontextprotocol/sdk/server/stdio.js`, creates it and calls `server.connect`. JSON-RPC then runs over stdin and stdout, and no socket is opened.
+- **`loopback-host.ts`**: `resolveMcpLoopbackHost(host)` runs before anything listens. It rejects an empty, untrimmed or over-253-character host. A literal address must pass `isLoopbackAddress` from `../../lib/serve-config`. A hostname is resolved with `lookup` from `node:dns/promises`, under a 3-second timeout, and every answer must be loopback and unique. Failures throw `McpHttpConfigError` with a code such as `MCP_HTTP_LOOPBACK_REQUIRED`, `MCP_HTTP_RESOLUTION_FAILED` or `MCP_HTTP_AMBIGUOUS_HOST`. The function returns the numeric address, so the server binds the address that was checked.
+- **`http-sse.ts`**: `startHttpTransport(server, { host, port })` checks the port (`MCP_HTTP_INVALID_PORT` otherwise) and calls `resolveMcpLoopbackHost` before it imports the SDK or opens a socket. It creates a `StreamableHTTPServerTransport` with `sessionIdGenerator: undefined`, which is stateless mode, and wraps it in a `node:http` server. Each request must pass `isTrustedMcpHttpRequest`. The Host header must match the verified address or `localhost` plus the listening port, `sec-fetch-site: cross-site` is refused, and any `Origin` must match the Host. A failed request gets a 403 and never reaches the transport. Beyond that origin check the endpoint has no authentication. The file header describes it as a developer-local bridge.
 
-The parent `src/mcp` module is the only importer of this module; it selects which of the two functions to call based on whether the `--http` CLI flag is present.
+The file header says `http-sse.ts` is imported only from the `--http` branch of `server.ts`.
 
 ## Key concepts
 
-- **Transport**: the MCP SDK abstraction that moves JSON-RPC messages between a `Server` instance and an I/O channel. This module provides concrete implementations of that abstraction.
-- **Stdio transport**: carries JSON-RPC over process stdin/stdout; no network socket required; the default and primary transport for CLI-driven MCP usage.
-- **HTTP/SSE (Streamable-HTTP) transport**: carries JSON-RPC over an HTTP endpoint using the SDK's `StreamableHTTPServerTransport` in stateless mode; opt-in, localhost-only, developer-local only.
-- **Stateless mode**: the `StreamableHTTPServerTransport` is configured with `sessionIdGenerator: undefined`, meaning each request is handled independently with no server-side session state. This simplifies the transport but means the client must re-send any session context with each request.
-- **ConnectableServer**: a structural interface (`{ connect(transport: unknown): Promise<void> }`) used in both files to accept the MCP `Server` without a top-level SDK type import, keeping the transport files decoupled from the SDK at compile time.
-- **Lazy SDK import**: both transport functions use dynamic `import()` to load the relevant SDK transport class at call time rather than at module load time. This ensures the SDK is only pulled in for the transport path that is actually used, reducing initial load overhead.
+- **Transport**: the MCP SDK abstraction that carries JSON-RPC between a `Server` and an I/O channel. This module supplies two implementations.
+- **Stdio transport**: JSON-RPC over stdin and stdout. No socket, and the default path.
+- **Streamable HTTP, stateless**: the SDK's `StreamableHTTPServerTransport` with `sessionIdGenerator: undefined`. Each request is handled alone, so the server keeps no session state.
+- **Loopback verification**: two checks. `resolveMcpLoopbackHost` resolves a hostname and binds only the verified numeric address. `isTrustedMcpHttpRequest` runs on every request, because a loopback socket alone does not stop a browser page on another origin from reaching it.
+- **`ConnectableServer`**: the structural type both start functions accept, so the files need no compile-time SDK type import.
+- **`McpHttpConfigError`**: the error class for every rejected bind or port, carrying a `code`.
 
 ## Main flows
 
-- **Default stdio startup**: `src/mcp/server.ts` calls `startStdioTransport(server)`. The function dynamically imports `StdioServerTransport` from the SDK, constructs the transport, and calls `server.connect(transport)`. From that point the MCP server reads requests from stdin and writes responses to stdout. No port is opened and no network resources are consumed.
-- **Opt-in HTTP startup**: when the `--http` flag is passed, `src/mcp/server.ts` calls `startHttpTransport(server, { host, port })`. The function dynamically imports `StreamableHTTPServerTransport`, constructs it in stateless mode, connects it to the server, then creates a `node:http` server that routes all requests to `transport.handleRequest`. The HTTP server listens on the configured host and port; binding completes when the `listen` callback fires. After this, the MCP server is reachable over HTTP/SSE at that address.
-- **Transport isolation**: neither file imports the other, and neither is referenced outside `src/mcp`. Deleting `http-sse.ts` leaves the stdio path fully intact. The two transport variants cannot interfere with each other at startup or runtime, and unused transport code is never loaded.
+1. **Default stdio startup.** The MCP server calls `startStdioTransport(server)`. The transport reads requests from stdin and writes responses to stdout. No port is opened.
+2. **Opt-in HTTP startup.** With `--http`, the server calls `startHttpTransport(server, { host, port })`. The port is checked, then the host is resolved by `resolveMcpLoopbackHost`. The SDK transport is created in stateless mode and connected, and the `node:http` server listens on the verified address. Listen completes through its callback. A bind error closes the transport and is rethrown.
+3. **Rejected bind and rejected request.** A non-loopback host, whether a literal or a name that resolves elsewhere, throws `McpHttpConfigError` before the SDK is imported. A request whose Host, origin or `sec-fetch-site` fails the check gets a 403. The tests for this path are in `http-sse.loopback.test.ts`.
+4. **Transport isolation.** `stdio.ts` has no imports. `http-sse.ts` imports only `loopback-host.ts` and Node modules. Removing `http-sse.ts` and `loopback-host.ts` leaves the stdio path unchanged.
 
 ---
 

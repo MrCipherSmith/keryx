@@ -14,7 +14,7 @@ Summary: "`src/harness/provider/gemini` groups 2 file(s). Depends on `src/harnes
 
 ## Overview
 
-`src/harness/provider/gemini` owns the translation between the harness's neutral provider contract and Google's Gemini API. `GeminiProvider` (in `gemini-provider.ts`) implements `ProviderPort`: `describe()` and `descriptorDocument()` advertise its capabilities and a pinned default model, and `stream()` performs one credential-guarded request and normalizes the server-sent events into `NormalizedEvent`s. The module takes no vendor SDK. It takes an injected `fetch`, requires an explicit network grant (`GeminiCapabilityGrant`) before it sends anything, and advertises that it stores nothing.
+`src/harness/provider/gemini` owns the adapter that lets the harness talk to Google's Gemini models through the generic `ProviderPort` contract. Its single class, `GeminiProvider` (in `gemini-provider.ts`), is built on Google's legacy `generateContent`/`streamGenerateContent` REST endpoint rather than the newer, session-shaped Interactions API, because the harness's `NormalizedRequest` is stateless and flat. `describe()` and `descriptorDocument()` advertise its capabilities and one pinned default model, and `stream()` performs a single credential-guarded `fetch` and SSE read, normalizing Gemini's wire format into `NormalizedEvent`s. The module takes no vendor SDK: only an injected `fetch`, an explicit capability grant, and helpers reused from elsewhere in the harness.
 
 The module sits between the generic provider layer and Gemini's wire format. It follows the same template as the Anthropic provider, reuses `AnthropicSSEParser` from `src/harness/provider/anthropic` because Gemini's `alt=sse` framing matches it, and uses `isPrivateEgressHost` from `src/harness/mutation/guard` as its SSRF guard. Shared helpers for tool-call linking, retry-after handling and transport-failure detection come from `src/harness/provider`.
 
@@ -40,7 +40,7 @@ Reasoning is configured by `buildThinkingConfig`. When `options.reasoning` reque
 
 ### Response normalization
 
-The body is read incrementally from `response.body.getReader()`, so events reach the caller as chunks arrive. `AnthropicSSEParser` splits the stream into records, and each record is one complete `GenerateContentResponse` JSON object. Each part maps as follows:
+The body is read incrementally from `response.body.getReader()`, so events reach the caller as chunks arrive. `AnthropicSSEParser` splits the stream into records, and each record is one complete `GenerateContentResponse` JSON object. The first chunk that is neither an in-band error envelope nor malformed JSON emits `model_start`; each part in `candidates[0].content.parts` then maps as follows:
 
 - Text with `thought: true` becomes `reasoning_delta`. Other text becomes `text_delta`.
 - A `functionCall` becomes `tool_call_start` followed at once by `tool_call_end` carrying the full arguments. The adapter does not enable incremental argument streaming, so no deltas appear in between. A call without an `id` gets a `name#index` identifier so that repeated calls to the same tool stay distinct.
@@ -61,12 +61,13 @@ Two deadlines, `firstByteTimeoutMs` and `idleTimeoutMs` (120 seconds by default)
 - **Descriptor document** (`GeminiProviderDescriptorDocument`): the durable description of the provider. It has a provider revision (`gemini-2026-08-20`), the pinned models, a capability set, and a `remoteState` block with storage, retention and continuation all set to `false`.
 - **Model descriptor** (`GeminiModelDescriptor`): a `modelId` and `revision` pair. The one default model is `gemini-2.5-flash`.
 - **Thought signature replay** (`GeminiThoughtSignatureReplayData`): an opaque `thoughtSignature` captured from a response part. Its `target` is `functionCall` or `text`, and a function-call index and/or call id point it back at the part it came from, so the next request can reattach it verbatim.
-- **Normalized events**: the neutral vocabulary every provider emits, including `text_delta`, `reasoning_delta`, `tool_call_start`, `tool_call_end`, `reasoning_replay`, `usage_update`, `model_end` and `provider_error`.
+- **Normalized events**: the neutral vocabulary every provider emits, including `model_start`, `text_delta`, `reasoning_delta`, `tool_call_start`, `tool_call_end`, `reasoning_replay`, `usage_update`, `model_end` and `provider_error`.
+- **Declared capabilities** (`describe()`): streaming, tool calls, parallel tool calls, structured output, reasoning metadata, prompt caching and vision are all advertised `true`; token counting and model listing are advertised `false` because the adapter does not wire the `{model}:countTokens` endpoint or a model-listing call.
 
 ## Main flows
 
 1. **A turn with tool calls.** The caller passes a `NormalizedRequest`. `toGeminiContents` serializes it, and `stream()` posts it and reads the SSE. Each `functionCall` part becomes a start and end event pair. The caller's tool result returns on the next request as a `functionResponse` part, and any signature captured on the previous response is reattached to its matching `functionCall` part.
-2. **A reasoning-enabled turn.** When `options.reasoning` requests an effort, `buildThinkingConfig` adds `thinkingConfig` to the request. Thought parts come back as `reasoning_delta`. The stream stops at `finishReason` and emits `usage_update` followed by `model_end`.
+2. **A reasoning-enabled turn.** When `options.reasoning` requests an effort, `buildThinkingConfig` adds `thinkingConfig` to the request. The first chunk emits `model_start`, and thought parts come back as `reasoning_delta`. The stream stops at `finishReason` and emits `usage_update` followed by `model_end`.
 3. **The failure and guard path.** A missing grant, a private or loopback host, a non-2xx response, a stalled stream past its deadline, or an abort each end `stream()` with a single typed `provider_error` or `cancelled` event. The API key is redacted from any message before it leaves the module.
 
 ---

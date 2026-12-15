@@ -10,40 +10,29 @@ VerifiedScope: sha256:224af889eada5beda9cc1c97fce4e8998940efdad610e2741d3e1f7faa
 
 ## Overview
 
-`fixtures/churn-complexity/src` is a test fixture — not production code. It contains four small TypeScript files that cover the four quadrants of the churn-vs-complexity space: high/low churn crossed with high/low cyclomatic complexity. These files are used by Block D acceptance tests (AC1–AC6, AC17) in `keryx`’s hotspot-detection suite. The fixture provides known ground truth so the hotspot detector can be validated without a live git repository.
+`fixtures/churn-complexity/src` is a test fixture, not production code. It holds four small TypeScript files, one for each combination of high or low churn with high or low cyclomatic complexity. The churn and expected values for these files sit one level up, in `churn.json` and `expected.json`.
 
 ## How it works
 
-Each `.ts` file in `src/` is annotated with a comment stating its intended quadrant and cyclomatic complexity, making the fixture self-documenting. The files are pure TypeScript — no internal imports and no dependencies on one another (0 cross-module imports).
+Each file's comment states its intended churn level and complexity, and none of the files import anything.
 
-Three JSON sidecar files complete the fixture:
+- `hot.ts` exports `classify(value)`, a chain of five `if` branches. Its comment gives high churn and complexity 6.
+- `churny-simple.ts` exports `greet(name)`, which returns `hello, ${name}`. Its comment gives high churn and complexity 1.
+- `complex-stable.ts` exports `grade(score)`, a five-branch function that returns grades A to F. Its comment gives low churn and complexity 6.
+- `cold.ts` exports `identity(value)`. Its comment gives low churn and complexity 1.
 
-- **`churn.json`** — seeded churn count per file (substituted for real `git log` counts).
-- **`expected.json`** — pre-computed score and expected ranking for every file.
-- **`cases.json`** — labels each file as `positive` (a true hotspot) or `negative`, so the corpus harness (`runCorpus`/`gateCorpus`) can measure precision and recall.
-
-Tests load the sidecar JSON directly and pass the churn data to `rankHotspots` instead of calling `getChurn` against a real repository. This keeps the suite fast and deterministic.
+The source files do not contain churn numbers. `churn.json` gives 100, 80, 10 and 2 for `hot.ts`, `churny-simple.ts`, `complex-stable.ts` and `cold.ts`. `expected.json` records the score (churn × complexity) of 600, 80, 60 and 2 for those files, and the ranking `hot.ts`, `churny-simple.ts`, `complex-stable.ts`, `cold.ts`.
 
 ## Key concepts
 
-- **Churn** — number of git commits that touched a file. Seeded artificially (values range from 2 to 100).
-- **Cyclomatic complexity** — number of independent paths: `1 + decision_points`. Straight-line functions score 1; the five-branch functions `classify` and `grade` score 6 each.
-- **Hotspot score** — product `churn × complexity`. Only high churn *and* high complexity indicates a true maintenance hotspot.
-- **Quadrant labeling** — four files represent four cases:
-  - `hot.ts` — high churn (100) × high complexity (6) → top hotspot, score 600.
-  - `churny-simple.ts` — high churn (40) × low complexity (2) → high rank but not a hotspot, score 80.
-  - `complex-stable.ts` — low churn (10) × high complexity (6) → low rank despite complexity, score 60.
-  - `cold.ts` — low churn (2) × low complexity (1) → lowest rank, score 2.
-- **Threshold** — score > 100 distinguishes the single true positive (`hot.ts`) from the three negatives.
-- **Corpus cases** — `cases.json` marks each file as `positive` or `negative` so the harness computes false-negative rate and precision.
+- **Churn**: how often a file changes. Here it is a seeded number in `churn.json`, not a value read from git.
+- **Cyclomatic complexity**: the number of independent paths through a function. The comments give 1 for straight-line code and 6 for the branching functions.
+- **Hotspot score**: churn × complexity, as recorded in `expected.json`. Only `hot.ts` is high on both inputs.
+- **Quadrants**: the four files cover high churn with high complexity (`hot.ts`), high churn with low complexity (`churny-simple.ts`), low churn with high complexity (`complex-stable.ts`), and low churn with low complexity (`cold.ts`).
 
 ## Main flows
 
-- **Hotspot ranking test (AC2/AC3):** `hotspot.test.ts` reads `churn.json` into a `Map`, calls `analyzeSourceFiles` on the four `src/` files to compute complexity, then passes both to `rankHotspots`. The returned ranking is compared against `expected.json` for exact file order and per-file `{ churn, complexity, score }`. Running the same call twice (AC3) asserts byte-identical output, verifying determinism.
-
-- **Corpus precision/recall test (AC17):** `block-d-corpora.test.ts` builds the hotspot score map from the same inputs, then feeds it into `runCorpus` using `cases.json`. The harness checks whether each file is correctly flagged (`score > 100`) against its `positive`/`negative` label, then asserts zero false-negative rate and perfect precision before calling `gateCorpus`.
-
-- **End-to-end gate invariance test (AC5/AC6):** `hotspot.test.ts` passes the fixture files to `computeMetrics` with a real `HealthConfig`. It verifies that the hotspot penalty term is zero at the default weight of 0 (score equals pre-D1 formula) and that a non-zero weight produces a measurable penalty and triggers a gate failure, confirming the fixture exercises the full scoring and gate pipeline.
+The directory has no entry point. The four files are inputs to tests that live outside it, and those tests are not described here.
 
 ---
 ```markdown

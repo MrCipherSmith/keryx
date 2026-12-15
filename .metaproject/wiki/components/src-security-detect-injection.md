@@ -18,58 +18,42 @@ The semantic detector supplements the regex detector; it does not replace it. If
 
 ## Overview
 
-The module defines a `CapabilitySpec` that the capability seam can resolve at runtime. When both the optional text-classification runtime and a verified model asset are available, the adapter can classify content and identify paraphrased injections that regex patterns may miss.
-
-The implementation is in `adapter.ts`; `adapter.test.ts` covers the adapter and its integration with detection.
+`src/security/detect/injection` is an optional semantic-model adapter for the injection detection in `src/security/detect`. It builds a `CapabilitySpec` that the capability seam resolves lazily. When both the classifier runtime and a verified model asset resolve, the adapter can flag paraphrased injections that the regex detector `detectInjection` misses. It only adds findings; the regex detector always runs.
 
 ## How it works
 
-### Capability specification
+`adapter.ts` has three layers. `makeInjectionSpec` returns a spec with id `INJECTION_MODEL_ID`, the declared optional dependency and asset, and a `load({ dep, asset })` callback. The adapter that `load` returns reports `isAvailable()` as true only when every declared dependency and asset resolved. Its `run(content)` gets a score from the injected `InjectionClassifier` if one was given, and from `runRuntimeClassifier` otherwise. It then calls `injectionMatchesFromScore`.
 
-`makeInjectionSpec` creates the capability specification. It declares the optional runtime dependency and verified asset requirement, then provides a `load()` factory for the seam to call once those requirements are resolved.
+`runRuntimeClassifier` treats the dependency as an object with a `pipeline` function, builds a `"text-classification"` pipeline on the asset path and classifies the content. It throws if that shape is missing, and the seam handles the error. `injectionScoreOf` turns the result rows into one probability.
 
-The resulting adapter provides:
+`injectionMatchesFromScore` returns nothing when the score is below `minConfidence` (default 0.5 in `makeInjectionSpec`). Otherwise it returns one match.
 
-- `isAvailable()`, which reports whether the runtime dependency and asset are available.
-- `run(content)`, which classifies the content and passes the normalized score to `injectionMatchesFromScore`.
-
-### Classification and score normalization
-
-`runRuntimeClassifier` calls the runtime through a duck-typed `pipeline()` interface rather than importing a particular ML package statically.
-
-`injectionScoreOf` accepts transformer-style rows containing `label` and `score` fields. It maps injection-related labels such as `INJECTION`, `JAILBREAK`, and `LABEL_1` to their scores, and benign labels such as `BENIGN` and `LABEL_0` to `1 - score`. When there are multiple rows, it uses the maximum resulting score.
-
-The normalized score is compared with the configured `minConfidence` threshold. Scores below the threshold do not produce a model finding. A qualifying score is converted into a detector match by `injectionMatchesFromScore`.
-
-### Availability and fallback
-
-The seam only runs the semantic adapter when its requirements are resolved. When either the runtime or verified asset is missing, the adapter is unavailable and detection continues with the regex-based detector. The optional model therefore supplements the existing path rather than making it a prerequisite.
+`injectionModelSpec(runtime, modelAssetId, minConfidence)` is the shipped wrapper that `runDetectorsAsync` uses.
 
 ## Key concepts
 
-- **CapabilitySpec and CapabilityAdapter** — The contract from `src/capability` for declaring and using optional runtime capabilities.
-- **`INJECTION_MODEL_ID`** — The capability key, `"security.injectionModel"`, used to register and look up the injection model capability.
-- **`InjectionClassifier`** — An injectable classifier function that takes text and returns a score synchronously or asynchronously. It allows tests to use a deterministic classifier without model weights.
-- **`minConfidence`** — The score threshold for emitting a model-based finding.
-- **Regex detector** — The detector in `src/security/detect` remains the baseline and continues to run independently of this optional adapter.
+- **`INJECTION_MODEL_ID`**: the capability id `"security.injectionModel"`.
+- **`InjectionClassifier`**: a function from text to a 0..1 score, sync or async, so tests need no model.
+- **`MakeInjectionSpecOptions`**: `optionalDependency`, `asset`, `minConfidence` and `classifier`.
+- **Score normalization**: labels containing `INJECTION` or `JAILBREAK`, and `LABEL_1`, contribute their score. Labels containing `BENIGN`, and `LABEL_0`, contribute `1 - score`. Any other label contributes its raw score. `injectionScoreOf` takes the maximum.
+- **Model match**: category `prompt-injection`, policy id `prompt-injection.model`, severity `low`, confidence equal to the score, offsets 0 and an empty `value`.
 
 ## Main flows
 
 ### Model available
 
-1. The security detection flow resolves the injection capability.
-2. The seam loads the adapter when the runtime dependency and verified asset are available.
-3. The adapter classifies the content and normalizes the classifier result.
-4. If the score meets the confidence threshold, the adapter creates a prompt-injection match.
-5. The match is combined with the other detector findings for security decision-making.
+1. `runDetectorsAsync` builds the spec with `injectionModelSpec` and passes it to `mergeAdapter`.
+2. The seam resolves the dependency and asset and loads the adapter.
+3. `run` classifies the content, `injectionScoreOf` normalizes the output, and `injectionMatchesFromScore` applies the threshold.
+4. Any match is merged with the deterministic matches.
 
 ### Model unavailable
 
-If the runtime dependency or verified asset is unavailable, the semantic adapter does not run. Detection uses the regex-based path without model findings.
+If the dependency or asset does not resolve, the seam returns no adapter and `mergeAdapter` returns without adding matches. Only regex findings remain. An error thrown inside `run` is caught in `mergeAdapter` with the same effect.
 
-### Test or offline use
+### Test use
 
-Tests can supply a deterministic classifier when creating the specification. This bypasses the runtime classifier call while allowing the adapter’s scoring and match behavior to be tested without downloading model weights.
+A test passes `classifier` to `makeInjectionSpec` (or `specs.injection` to `runDetectorsAsync`). The runtime call is skipped and the threshold and match shape can be tested without model weights.
 
 ---
 

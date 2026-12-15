@@ -17,56 +17,46 @@ VerifiedScope: sha256:ecd960023b0f563a279052626cadfac61b2506485bca7bfe90471aa46c
 
 ## Overview
 
-`src/review` supports managed review packages: structured artifacts that capture a review’s scope, reviewer coverage, findings, learning candidates, and decisions. Packages can be stored as standalone artifacts under `.metaproject/reviews/` or attached to a flow under `.metaproject/flows/<flow>/reviews/`.
-
-The module connects review operations to the flow system and makes them available to CLI commands.
+`src/review` owns managed review packages: structured artifacts that record a review's scope, reviewer coverage, findings and decisions. A package is stored either as a standalone artifact under `.metaproject/reviews/` or attached to a flow under `.metaproject/flows/<flow>/reviews/`. The module also decides whether a review may stop: the readiness checklist, the reviewer coverage check and the completion gate all live here, and the CLI commands and the flow system call into them.
 
 ## How it works
 
-The module has six files. `types.ts` defines review-related types, while `managed.ts` contains the managed-package operations. The remaining files cover specialized concerns:
+`types.ts` defines the manifest and status vocabulary. `managed.ts` holds the package operations. `createManagedReviewPackage` (`managed.ts:364`) builds a package for the requested mode. `writeManagedReviewPackage` (`managed.ts:384`) is internal to the file and writes the package to disk. `completeManagedReview` (`managed.ts:1103`) closes a package. `package-location.ts` gives the two roots: `reviewsRoot` (`package-location.ts:18`) and `flowReviewsRoot`, which is the `reviews` folder of one flow.
 
-- `pr-comments.ts` — pull request comment integration
-- `blast-radius.ts` — impact analysis for findings
-- `verification.ts` — verification of review state
-- `filter-stats.ts` — filtering and statistical aggregation
+The other files cover one concern each:
 
-The managed-package logic has three broad parts:
+- `scope.ts` decides what a review covers.
+- `coverage.ts` checks reviewer coverage. It requires `review-pr-contract` when the package holds `pr-context.md`.
+- `readiness.ts` holds the 12-item checklist (`READINESS_ITEMS`, `readiness.ts:36`), and `computeReadiness` (`readiness.ts:498`) evaluates it.
+- `parity.ts` (`readReviewParity`, `parity.ts:94`) reports what a round left undone.
+- `completion-gate.ts` decides whether a review may stop (`decideReviewGate`, `completion-gate.ts:1292`).
 
-- **Package operations:** `createManagedReviewPackage`, `getManagedReviewStatus`, `completeManagedReview`, and `validateManagedReviewManifest` work with review packages and their filesystem representation.
-- **Builders and renderers:** Helpers such as `buildManifest`, `normalizeCoverage`, `normalizeFindings`, and the `render*` functions transform review inputs into package artifacts.
-- **Path resolution:** `reviewsRoot`, `packagePath`, and `resolveReviewPackagePath` determine where packages are stored and how they are found.
-
-`findRelatedFlow` connects reviews to flows by examining known flow directories for a match against a review target, such as a pull request, issue, or branch. This allows a review to be attached to a matching flow without requiring the caller to provide a flow ID.
-
-Manifest validation runs during package creation and before a package is closed. It checks required fields, supported enum values, schema version, and required artifact paths. The implementation may load a JSON Schema document from `docs/requirements/managed-review-feedback-loop/schemas/managed-review-package.schema.json` when present, but does not apply that schema in the current implementation.
+Manifest validation runs when a package is created and again before it is closed.
 
 ## Key concepts
 
-- **Managed review package:** A directory containing a `manifest.json` and review artifacts: `scope.md`, `coverage.md`, `report.md`, `findings.json`, `learning.md`, and `decisions.md`.
-- **Managed review mode:** Controls how a package is created and stored:
-  - `attach-review` associates a review with a flow.
-  - `review-flow` creates a standalone review without flow lookup.
-  - `ingest` imports an external report and requires report text.
-- **Review target kind:** Identifies the reviewed item: `pr`, `issue`, `branch`, `path`, or `report`.
-- **Review package status:** Describes the package lifecycle: `draft`, `reviewed`, `decided`, `learned`, and `closed`. `completeManagedReview` validates the artifacts and transitions the package to `closed`.
-- **Review coverage entry:** Records a reviewer and their status (`run`, `skipped`, `failed`, or `needs_context`), with a reason. When no coverage is provided, coverage defaults to a `review-orchestrator` entry.
-- **Normalized review finding:** A structured finding extracted from report text by matching `F-NNN` codes. Findings include severity, classification, and flow relevance.
-- **Finding classification:** Describes a finding’s disposition: `missed_by_flow_gate`, `valid_followup`, `out_of_scope`, `skill_learning_candidate`, or `false_positive`. In `ingest` mode, findings default to `valid_followup`; in other modes, they default to `skill_learning_candidate`.
-- **Flow match result:** Reports the matched flow, its directory, and the match reason, such as an explicit flow ID, pull request URL, issue URL, or branch.
+- **Managed review package:** The stored review, described by `ManagedReviewManifest`. Its `manifest.json` lists the artifacts that `completeManagedReview` checks.
+- **Managed review mode:** `MANAGED_REVIEW_MODES`: `attach-review`, `review-flow` and `ingest`. `ingest` is the mode that loads the project review overlay. `createManagedReviewPackage` branches on the mode.
+- **Review target:** `ManagedReviewTarget`, of a kind listed in `REVIEW_TARGET_KINDS`: `pr`, `issue`, `branch`, `path` or `report`.
+- **Package status:** `REVIEW_PACKAGE_STATUSES`: `draft`, `reviewed`, `decided`, `learned` and `closed`.
+- **Coverage entry:** `ReviewCoverageEntry`, which records a reviewer and its status from `REVIEW_COVERAGE_STATUSES`.
+- **Finding:** `REVIEW_FINDING_SEVERITIES` and `REVIEW_FINDING_CONFIDENCES` give a finding its severity and confidence, and `FINDING_CLASSIFICATIONS` gives its disposition.
+- **Clean context:** `ReviewCleanContext` describes the context a review runs in.
+- **Readiness waiver:** `ReadinessWaiver` records a readiness item that is deliberately waived. Each item resolves to `pass`, `fail` or `waived` (`ReadinessStatus`).
 
 ## Main flows
 
-### Create a flow-attached review package
+### Create a package
 
-A CLI command can call `createManagedReviewPackage` with `mode: "attach-review"` and a target such as a pull request URL. The module looks for a matching flow, then stores the package under `.metaproject/flows/<flow-dir>/reviews/<reviewId>/`. The manifest records the matched flow. After validation, the package artifacts are written to the directory.
+`createManagedReviewPackage` (`managed.ts:364`) builds a package for the requested mode, and validates its manifest. In `ingest` mode it also loads the project review overlay through `projectReviewOverlay` (`managed.ts:688`). The internal `writeManagedReviewPackage` (`managed.ts:384`) then writes the package to disk.
 
-### Ingest an external review report
+### Gate a review
 
-A CLI command can call `createManagedReviewPackage` with `mode: "ingest"` and provide either `reportPath` or `reportText`. The report is read from the supplied source; creation fails if neither is available. The module extracts findings from report text by scanning for `F-NNN` tokens, assigns severity based on detected keywords, and defaults classifications to `valid_followup`. If no flow matches, the package is stored under `.metaproject/reviews/<reviewId>/`.
+`computeReadiness` (`readiness.ts:498`) evaluates the 12 items in `READINESS_ITEMS`, and each item is `pass`, `fail` or `waived`. `decideReviewGate` (`completion-gate.ts:1292`) takes that result and decides whether the review may stop.
 
 ### Close a review package
 
-A CLI command can call `completeManagedReview(cwd, ref)`. The module resolves the reference as a direct path or review ID, including IDs found in flow review directories. It checks that all required artifacts exist, updates the manifest status to `closed` and refreshes `updatedAt`, validates the updated manifest, and writes it back.
+`completeManagedReview` (`managed.ts:1103`) takes a package reference, validates the manifest again, and closes the package by setting its status to `closed`.
 
 ### Review parity
 

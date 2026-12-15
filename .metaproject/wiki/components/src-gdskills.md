@@ -34,7 +34,7 @@ The module groups 14 files and exposes 10 public symbols. It is the primary depe
 
 3. **Learning** — `learn.ts` closes the feedback loop between codebase signals and skill content. It reads source artifacts (review reports, test failure logs, health JSON, or memory entries), resolves the relevant registry entry, and extracts candidate lessons. Output is a `LearningProposal` that can be reviewed and applied to update skill sections.
 
-4. **Export** — `export.ts` packages a project-local skill for external runtimes (`codex`, `claude`, `plugin`). It copies skill files to `.metaproject/runtime/skills/<runtime>/<module>-<name>/`, excluding management-only artifacts. All operations support a `dryRun` flag.
+4. **Export** — `export.ts` packages a project-local skill for one of six runtimes: five harnesses (`claude`, `codex`, `cursor`, `zed`, `opencode`) plus `plugin`. It copies skill files to `.metaproject/runtime/skills/<runtime>/<module>-<name>/`, excluding management-only artifacts. All operations support a `dryRun` flag.
 
 ## How it works
 
@@ -92,7 +92,7 @@ Output is written as:
 
 ### Export
 
-`export.ts` packages a project-local skill for consumption by external runtimes. For standard runtimes (`codex`, `claude`) it copies `SKILL.md` and safe auxiliary directories (`references`, `templates`, `assets`, `scripts`) to `.metaproject/runtime/skills/<runtime>/<module>-<name>/`, excluding management-only files. The `plugin` runtime delegates to `export-plugin.ts` for a distinct package layout.
+`export.ts` packages a project-local skill for consumption by external runtimes. For the five harness runtimes (`claude`, `codex`, `cursor`, `zed`, `opencode`) it picks that harness's own build when the skill ships one (`SKILL.<runtime>.md`), falling back to the shared `SKILL.md`, then copies the chosen build plus safe auxiliary directories (`references`, `templates`, `assets`, `scripts`) to `.metaproject/runtime/skills/<runtime>/<module>-<name>/`, excluding management-only files. The `plugin` runtime is not a harness build; it delegates to `export-plugin.ts` for a distinct marketplace package layout.
 
 All operations support a `dryRun` flag that returns a planned file list without touching the filesystem.
 
@@ -106,7 +106,7 @@ All operations support a `dryRun` flag that returns a planned file list without 
 | **VerificationSignal** | Atomic check result (`pass` / `warn` / `fail`) emitted during verification, covering file presence, metadata, registry membership, target existence, and evidence artifacts. |
 | **ProjectSkillVerificationStatus** | Four-state verdict: `fresh` (all checks pass, evidence present), `needs-review` (no prior verification or missing evidence), `stale` (non-blocking failures), `blocked` (missing required files). |
 | **LearningProposal** | Structured JSON artifact capturing candidate lessons extracted from a source artifact, mapped to one project skill, with confidence rating and suggested sections. |
-| **SkillRuntime** | Export target (`codex`, `claude`, `plugin`) determining the output package layout. |
+| **SkillRuntime** | Export target: one of the five `HarnessSkillRuntime` values (`claude`, `codex`, `cursor`, `zed`, `opencode`) or `plugin`. Each harness runtime reads its own build (`SKILL.<runtime>.md`) when the skill ships one, else the shared `SKILL.md`; `plugin` uses the distinct marketplace layout. |
 
 ## Main flows
 

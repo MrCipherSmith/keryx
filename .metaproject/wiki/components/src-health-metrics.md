@@ -7,74 +7,53 @@ VerifiedAt: 7d38dba02fad6f8f81d8f244f76b08d0b2f59682
 VerifiedScope: sha256:a76be4d64e521e3aad00ce7ab4c21ec463c8fac6b32040f634963ac0b56c16db
 Summary: `src/health/metrics` groups 8 file(s). Depends on `src/health`, `fixtures/churn-complexity`, `src/health/sources`. Exposes 3 public symbol(s).
 ---
-```markdown
----
-Title: Module src/health/metrics
-Version: 1.0.0
-Type: component
-Status: accepted
-VerifiedAt: 7d38dba02fad6f8f81d8f244f76b08d0b2f59682
-VerifiedScope: sha256:a76be4d64e521e3aad00ce7ab4c21ec463c8fac6b32040f634963ac0b56c16db
-Summary: `src/health/metrics` groups 8 file(s). Depends on `src/health`, `fixtures/churn-complexity`, `src/health/sources`. Exposes 3 public symbol(s).
----
 
-# Module src/health/metrics
+## Overview
 
-`src/health/metrics` is the computation layer of the health subsystem. It owns three distinct metric signals — git churn, cyclomatic complexity, and hotspot scoring — and converts raw source data into ranked findings that the parent `src/health` module can gate and report on. The module is intentionally pure and I/O-minimal: churn is the only piece that shells out to git; complexity analysis and hotspot ranking are dependency-free, deterministic functions that operate on already-loaded data.
+`src/health/metrics` holds the measurements that the health run computes itself rather than importing from an external tool: git churn, token-based cyclomatic complexity, hotspot ranking and the complexity findings built from them. It also reads coverage reports (`coverage.ts`) and projects the last wiki freshness report into a health metric (`wiki-freshness.ts`). The parent `src/health` module feeds these results into scoring and the gate.
 
 ## How it works
 
-The module is organized around three orthogonal concerns that compose into a single enriched signal.
+Most files are pure functions over data the caller has already loaded. Only `churn.ts` and `coverage.ts` touch the outside world.
 
-### `complexity.ts`
-
-The lowest layer: a self-contained, token-based cyclomatic complexity approximator for TypeScript/JavaScript. It strips comments and string literals, locates function bodies via brace matching (handling arrow functions, generics, and return-type annotations), then counts decision points per function while masking nested bodies so inner functions are measured in isolation. It exposes a `FileComplexity` shape (`functions`, `max`) consumed by the layers above.
-
-### `churn.ts`
-
-Wraps `git log --numstat` to accumulate added-plus-deleted line counts per source file over a configurable day window. Returns a `Map<string, number>` keyed by relative file path, falling back gracefully to an empty map when git is absent or the command fails.
-
-### `hotspot.ts`
-
-Sits atop both: combines a churn map and a `SourceFileAnalysis` map (produced by `src/health/source-analysis`) into a ranked `FileHotspot[]`. The score for each file is `churn × complexity`; only files that are both frequently changed and complex rank high, matching the CodeScene behavioral-code-analysis model. The sort is score-descending then path-ascending for reproducibility.
-
-### `complexity-findings.ts`
-
-Bridges metrics into the health finding system. Calls `analyzeSourceFiles` (from `src/health`) to obtain per-function complexity arrays, then emits one P2 `Finding` per file where at least one function exceeds the configured `complexityThreshold`. The finding includes the count of over-threshold functions, the maximum complexity seen, and a suggested refactoring action.
+- `complexity.ts` has `computeComplexity`, which strips strings and comments, finds function bodies by brace matching, masks nested bodies, and counts decision points in each body. It returns a `FileComplexity` with one number per function.
+- `churn.ts` has `getChurn`, which runs `git log --numstat` over a day window and sums added and deleted lines per source file. It returns an empty map when git is missing or the command fails.
+- `hotspot.ts` has `rankHotspots`, which combines a churn map with the per-file analysis from `src/health/source-analysis`.
+- `complexity-findings.ts` has `getComplexityFindings`, which turns per-function complexity into findings through `makeFinding` from `src/health/sources`.
+- `coverage.ts` has `getCoverage`, which reads `coverage/coverage-summary.json` or `coverage/coverage-final.json` and returns line percentages.
+- `wiki-freshness.ts` has `readWikiFreshnessMetric`, which reads the last freshness report and never computes one.
 
 ## Key concepts
 
-- **Cyclomatic complexity (token-based):** a count of independent execution paths in a function, approximated by counting decision keywords (`if`, `for`, `while`, `case`, `catch`, logical operators `&&`, `||`, `??`, ternary `?`) without a full AST parse.
-- **Churn:** the total number of added and deleted lines in a source file over a rolling time window, derived from `git log --numstat`.
-- **Hotspot score:** `churn × complexity` — a file must be both complex and frequently changed to score high. Files that are merely complex (but stable) or frequently changed (but trivial) score low by design.
-- **FileHotspot:** the output shape of `rankHotspots` — `{ file, churn, complexity, score }`, sorted deterministically.
-- **Finding (P2/warning):** the normalized output shape used by the broader health subsystem; `complexity-findings.ts` is the only file in this module that produces `Finding` objects.
-- **SourceFileAnalysis:** an external type from `src/health/source-analysis` that carries per-function complexity arrays; hotspot and findings layers both accept it as an optional pre-computed input to avoid redundant analysis.
+- **Token-based complexity:** each function starts at 1 and gains one for each `if`, `for`, `while`, `case`, `catch`, `&&`, `||`, `??` and ternary `?`. No AST is built, and nested function bodies are counted on their own.
+- **Churn:** added plus deleted lines per source file in the window. Binary entries count as 0, and non-source files are skipped.
+- **`FileHotspot`:** `file`, `churn`, `complexity` and `score`. The score is churn times the sum of the file's per-function complexities (`hotspotScore`, `fileComplexity`). Ranking is by score descending, then path ascending, so output is reproducible.
+- **Complexity finding:** one P2 warning per file with `ruleKey` `complexity-threshold` when at least one function exceeds `complexityThreshold`. The message gives the count and the maximum.
+- **`CoverageData`:** a status, a total percentage and a per-file map. A missing report gives `missing`, and an unparseable one gives `configured-but-failed`.
+- **`WikiFreshnessMetric`:** a status of `measured`, `no-report`, `unreadable-report` or `stale-evidence`, with a ratio of fresh pages to scorable pages. Undecidable pages are excluded from the ratio and counted separately. An absent report never yields a number. The staleness limit defaults to `DEFAULT_STALE_EVIDENCE_DAYS` (7).
 
 ## Main flows
 
-### Hotspot ranking flow
+### Hotspot ranking
 
-1. The `src/health` coordinator calls `getChurn(cwd, windowDays)` to obtain the churn map.
-2. Calls `analyzeSourceFiles` to obtain the `SourceFileAnalysis` map.
-3. Passes both to `rankHotspots(files, churn, sourceAnalysis)`.
-4. Inside `rankHotspots`, each file is scored via `hotspotScore(churn, complexity)` where complexity is the sum of all per-function values from `fileComplexity(analysis)`.
-5. Returns a sorted `FileHotspot[]` ready for health scoring and reporting.
+1. `runHealth` calls `getChurn` with the configured window and `analyzeSourceFiles` for the file analysis.
+2. `rankHotspots` scores each file as churn times total complexity. Files unknown to git count as churn 0.
+3. `computeMetrics` calls it again for each scope's files, and `runHealth` calls it for the project-level list.
 
-### Complexity findings flow
+### Complexity findings
 
-1. `getComplexityFindings(cwd, sourceFiles, config, sourceAnalysis?)` optionally accepts a pre-computed `SourceFileAnalysis`; if absent, it runs `analyzeSourceFiles` itself.
-2. For each file, reads the per-function complexity array.
-3. Finds the maximum and the count of functions exceeding `config.metrics.complexityThreshold`.
-4. Emits a P2 `Finding` via `makeFinding` for any file with at least one violation.
-5. These findings flow back to the parent health module for gate evaluation.
+1. `getComplexityFindings` uses the supplied analysis, or runs `analyzeSourceFiles` when none is passed.
+2. For each file it counts functions above `config.metrics.complexityThreshold` and records the maximum.
+3. Each file with at least one such function gets one finding, which `runHealth` filters by the ignore patterns and adds to the report.
 
-### Complexity computation flow (internal)
+### Complexity computation
 
-1. `computeComplexity(source)` first runs `stripStringsAndComments` to neutralize string literals and comments.
-2. Runs `extractFunctionBodyRanges` to locate every function body via brace matching.
-3. For each body, calls `maskNestedFunctionBodies` to blank out inner functions.
-4. Calls `countDecisions` on the cleaned slice to produce a per-function complexity value starting at 1 (the function itself always has at least one path).
+1. `computeComplexity` calls `stripStringsAndComments`, then `extractFunctionBodyRanges` to locate arrow bodies and named function or method bodies.
+2. For each body, `maskNestedFunctionBodies` blanks out inner bodies so they are not counted twice.
+3. `countDecisions` counts decision points in the remaining text, and the function value is 1 plus that count.
+
+
+---
 
 ## Code Graph
 
@@ -122,4 +101,3 @@ Bridges metrics into the health finding system. Calls `analyzeSourceFiles` (from
 
 - **1.0.0** — Prose enriched by gdwiki enrich workflow: Overview, How it works, Key concepts, Main flows filled from code reads of all four module core files.
 - **0.1.0** — Generated by `keryx wiki collect` at 2026-07-10T08:14:04.890Z. Prose sections are drafts for the gdwiki enrich workflow.
-```

@@ -16,16 +16,25 @@ Summary: "`src/harness/tool` groups 13 file(s). Depends on `src/gdgraph`, `src/m
 
 The module also adapts metaproject operations for use in the harness. Its primary dependencies are `src/gdgraph`, `src/memory`, and `src/contracts`; it also has supporting dependencies on `src/mcp`, `src/flow`, and `src/wiki`.
 
+## Overview
+
+This module is the tool boundary of the harness. It defines how a tool is described, called, executed and recorded, and it is the only route by which the model reaches a tool: a call runs only after it passes the registry gate. Metaproject operations (graph, memory, wiki, skills) are exposed as tools through an adapter in the same module.
+
+## How it works
+
+Five files carry the contract and the gate. `types.ts` holds the shapes, mirroring `tool-definition.schema.json` and `harness-tool-call.schema.json`, plus a few in-memory-only fields such as `classification`. `registry.ts` (`ToolRegistry`) keeps definitions keyed by `toolId` and builds `ToolRegistrySnapshot`s. `tool-port.ts` (`validateToolCall`) is the gate: envelope, registration and input checks, with all their errors combined. `fake-tool.ts` (`FakeToolExecutor`, the read-only `fake.read` tool) implements `ToolExecutorPort` on top of that gate. `output-spill.ts` bounds large results. The metaproject layer is `metaproject-port.ts` (the `MetaprojectPort` interface), `metaproject-operations.ts` (the operation table and its projections) and `metaproject-adapter.ts` (`createMetaprojectAdapter`, which implements the port).
+
 ## Key concepts
 
-- **`ToolDefinition`** describes a tool, including its limits, classification, risk, replay behavior, and provenance.
-- **`ToolCall` and `ToolInvocation`** represent a concrete tool invocation.
-- **`ToolExecutionState` and `ToolExecutionStateValue`** describe execution state.
-- **`ToolResult`** represents an execution outcome.
-- **`ToolExecutorPort`** defines the boundary for requesting tool execution.
-- **`ToolRegistrySnapshot`** represents a snapshot of the registered tool set.
-- **`CausalIds`** provides identifiers for tracing causal relationships between invocations.
-- **`MetaprojectAdapterDeps` and `createMetaprojectAdapter`** define the dependencies and factory for the metaproject adapter.
+- **`ToolDefinition`** describes one tool: `toolId`, `version`, `inputSchema`, `outputSchema`, `risk` (`ToolRisk`), `capabilities`, `limits` (`ToolLimits`), `replay` (`ToolReplay`) and the in-memory `classification` (`ToolClassification`).
+- **`ToolProvenance`** ties an invocation to its project root, worktree, session, turn and tool-call id.
+- **`ToolCall` and `ToolInvocation`** are the call envelope (`toolName`, `input`, `runId`, `sessionId`) and the value passed to the port: the call, its provenance, an optional budget and an `AbortSignal`.
+- **`CausalIds`** holds `runId`, `sessionId` and `correlationId`, the identifiers that trace an execution back to its run.
+- **`ToolExecutionState` and `ToolExecutionStateValue`** record the write-ahead state of an execution: `prepared`, `executing`, `succeeded`, `failed`, `cancelled`, `outcome-unknown` or `reconciled`.
+- **`ToolResult`** is the persisted outcome, carrying `status`, `outputHash` and `redaction`.
+- **`ToolExecutorPort`** has one method, `invoke(invocation)`. It exposes no filesystem or shell handle.
+- **`ToolRegistrySnapshot`** is an immutable view of the registry. Its wire form is `ToolWireRecord`.
+- **`MetaprojectPort`, `MetaprojectAdapterDeps` and `createMetaprojectAdapter`** are the port the adapter implements, its injectable dependencies, and the factory that builds it.
 
 ## Architecture
 
@@ -56,15 +65,17 @@ The module also has supporting dependencies on `src/mcp`, `src/flow`, and `src/w
 
 ### Registering and inspecting tools
 
-Tool definitions are collected into a registry. Consumers can use a `ToolRegistrySnapshot` to inspect the available tools before making a call.
+`ToolRegistry.register` (`registry.ts`) stores a definition under its `toolId`, replacing any earlier one with that id. `ToolRegistry.snapshot` returns a `ToolRegistrySnapshot`. Its `registryHash` is a sha256 over the sorted `{toolId, version, definitionHash}` records, so it depends only on the registered tools, not on registration order or on `snapshotId`.
 
-### Requesting tool execution
+### Executing a call
 
-Callers submit a `ToolCall` through the `ToolExecutorPort`. The module's shared types describe the call, execution state, and result. `fake-tool.ts` provides a fake tool for test or simulation paths.
+`FakeToolExecutor.invoke` (`fake-tool.ts`) calls `validateToolCall(call, registry, schemaDir)` from `tool-port.ts` before anything else. The gate runs three stages: the envelope against `harness-tool-call.schema.json`; the registration check (`registry.get(call.toolName)`); and `call.input` against the definition's `inputSchema`. Any failure makes `invoke` throw, so no `ToolResult` is built for a rejected call. A valid call returns `status: "succeeded"` with an `outputHash` taken from `recordedOutputHash(call.input)`. The fake performs no I/O.
 
-### Adapting metaproject operations
+Large results are handled separately. `spillToolOutput` (`output-spill.ts`) returns the text unchanged when it is under 2 000 lines and 50 KiB, or when there is no session directory. Otherwise it writes the full text to a new file under `<sessionDir>/tool-output/` (directory mode 0700, file mode 0600) and returns a preview of 16 KiB, head and tail, with a marker that names the file. `resolveSpillReadable` is the one path outside the project root that `read_file` and `search_code` may open. If the write fails, the original text is returned.
 
-`createMetaprojectAdapter` constructs an adapter using `MetaprojectAdapterDeps` and the metaproject port. The adapter uses operations from `metaproject-operations.ts` to connect tool behavior with metaproject concerns and the wider harness environment.
+### Exposing metaproject operations
+
+`METAPROJECT_OPERATIONS` (`metaproject-operations.ts`) is a table of descriptors, each with a name, a risk, schemas and an `invoke(port, input)` function. `toToolDefinitions` projects them into registry definitions with `toolId` `metaproject:<name>`, read-only capabilities and a 10 s, 64 KiB budget. `toInteractiveTools(ops, port)` binds them to a port. `createMetaprojectAdapter(cwd, overrides)` (`metaproject-adapter.ts`) builds the `MetaprojectPort` from `DEFAULT_DEPS` merged with the overrides. Its `searchCode` runs ripgrep with a fixed argument list and the pattern after `--`. Graph staleness is cached for `STALENESS_TTL_MS` (3 s) and recomputed when the graph files change.
 
 ## Consumers
 
