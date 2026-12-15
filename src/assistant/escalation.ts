@@ -130,8 +130,8 @@ export function askArgsOf(request: Pick<AssistantRequest, "kind" | "tool" | "arg
 // Everything shown makes them visible as `⟦U+XXXX⟧`, and a request that holds one is never allowed with
 // one press: what the operator reads may differ in order or structure from what Allow approves.
 
-const HIDDEN_CHAR = /(?![\t\n\r])[\p{Cc}\p{Cf}  ]/u;
-const HIDDEN_CHARS = /(?![\t\n\r])[\p{Cc}\p{Cf}  ]/gu;
+const HIDDEN_CHAR = /(?![\t\n\r])[\p{Cc}\p{Cf}\u2028\u2029]/u;
+const HIDDEN_CHARS = /(?![\t\n\r])[\p{Cc}\p{Cf}\u2028\u2029]/gu;
 
 /** True when `text` holds a character `markHidden` would make visible. */
 export function hasHiddenChars(text: string): boolean {
@@ -145,7 +145,7 @@ export function markHidden(text: string): string {
 
 /** A label or description on one line: an embedded line break is shown as a visible `⏎`, never as a new line. */
 function flattenLines(text: string): string {
-  return text.replace(/\r\n|[\r\n  ]/g, " ⏎ ");
+  return text.replace(/\r\n|[\r\n\u2028\u2029]/g, " ⏎ ");
 }
 
 /** The request holds a character that changes what the operator reads (see `markHidden`). */
