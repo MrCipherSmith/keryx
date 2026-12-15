@@ -244,6 +244,7 @@ import {
   type GitHubPort,
   type PrCommentState,
 } from "../review/pr-comments";
+import { ensureStartedProgressCommentForReview } from "../review/pr-progress-comment";
 import {
   DEFAULT_MAX_FINDINGS_PER_REVIEWER,
   MAX_REVIEWERS_PER_WAVE_FULL,
@@ -1321,6 +1322,22 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   console.log(`path: ${result.path}`);
   console.log(`flow: ${result.manifest.flow?.id ?? "none"}`);
   if (result.premisesCarriedForward === true) console.log("premise claims: carried forward, the holds from this package's previous findings.json (no --premises given; the held findings are unchanged)");
+  // KER-18: one PR progress comment at start (status=started). Soft-skips when gh/token/permission is missing.
+  // TODO(KER-18 slice 2): throttle stage → in_progress from desk/autonomous ticks; set completed|failed|cancelled on terminal transitions.
+  if (mode === "review-flow" && targetKind === "pr") {
+    const progress = await ensureStartedProgressCommentForReview({
+      cwd,
+      targetRef,
+      reviewId: result.reviewId,
+      ...(result.manifest.target.head === undefined ? {} : { headSha: result.manifest.target.head }),
+      packageDir: result.path,
+    });
+    if (progress.ok) {
+      console.log(`progress comment: ${progress.url ?? `#${progress.commentId}`}`);
+    } else {
+      console.error(`progress comment skipped: ${progress.reason}`);
+    }
+  }
   if (mode !== "ingest") {
     const profile = buildRunProfile({ unattended: args.includes("--unattended"), host: hostArg });
     await writeRunProfile(result.path, profile, { stampManifest: true });
