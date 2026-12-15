@@ -1,0 +1,101 @@
+STATUS: DONE_WITH_CONCERNS
+
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-testing-practices",
+  "slices": ["slice-01"],
+  "summary": "Slice-01 holds two test files: AssistantView.dom.test.tsx (new, 5 tests) and a new test in ProjectNavigation.dom.test.tsx. Both can fail on the behaviour they name and follow the repo dom-test convention (fakeHost-style injected load, registerDom). No test cannot fail outright. Gaps: the AC14 Shell parity claim rests on a hand-written literal, the view's stale-response guard and the App wiring are unpinned, and two telegramLine branches are uncovered. The mutation pass was not run (run-tests not allowed); mutant_candidates are listed. The src/assistant/*.test.ts suites named by AC1-AC13, AC15 and AC18 are not in this slice and were not reviewed here.",
+  "findings": [
+    {
+      "id": "TP-01",
+      "severity": "minor",
+      "file": "apps/desktop/src/platform/assistant.ts",
+      "quote": "export const assistantPending = () => invoke<PendingView[]>(\"assistant_pending\");",
+      "problem": "AC14 says the Desktop panel 'matches the Shell for the same state'. The only Desktop test feeds AssistantView a hand-written AssistantStatusView literal through the injected `load`. Nothing in this slice ties that literal, or the PendingView/AssistantStatusView types, to what `keryx assistant status|pending --json` prints. The flow journal itself records the unverified assumption that `pending --json` prints a bare array while the view reads `status.pending`.",
+      "impact": "If the CLI JSON shape drifts (a field renamed, `telegram` shaped differently, `pending` wrapped in an object), the dom test stays green because it asserts the fixture it supplied; the parity AC14 names is not pinned from this side. The bridge `assistantRead` and the Rust `assistant.rs` command have no test at all.",
+      "suggested_fix": "Add one contract test that runs the CLI status/pending path against a seeded assistant dir (or imports the CLI's JSON builder) and feeds that exact output through the view, asserting the same session and pending rows as the Shell text. At minimum assert the fixture satisfies a shared type or schema imported from src/assistant.",
+      "evidence": "AssistantView.dom.test.tsx defines `const status: AssistantStatusView = {...}` inline and passes `load={load}`; no import from src/assistant or src/commands/assistant in the diff. The platform type is hand-declared in assistant.ts ('Field names match the CLI'). Only AC14's `src/commands/assistant.test.ts` (other slice) could cover the CLI half.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "ac14-parity-unpinned"
+    },
+    {
+      "id": "TP-02",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "quote": "if (!alive.current || mine !== version.current) return;\n      setStatus(next);",
+      "problem": "The stale-response guard (`mine !== version.current`) and the unmounted guard (`alive.current`) were added deliberately and no test builds the input that separates them: no test resolves an older load after a newer one, and none unmounts with a load in flight. Likewise no test shows that a failed poll after a success keeps or clears the earlier status.",
+      "impact": "Deleting either guard leaves all five tests green, so a later edit can reintroduce out-of-order overwrite (an old poll replacing a newer Refresh) or a setState after unmount unnoticed. Mutation not executed (run-tests not allowed); this is a mutant candidate, not a measured survivor.",
+      "suggested_fix": "Add a test with two deferred promises: start load 1, click Refresh to start load 2, resolve 2 then 1 with different data, assert the DOM shows load 2's data. Add one that unmounts before resolving and asserts no error or state update.",
+      "evidence": "Read of AssistantView.tsx refresh() and the five tests: every `load` mock resolves or rejects immediately and in order; `LONG` poll interval prevents overlap. Candidate mutants listed under mutant_candidates; none run.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "assistantview-stale-guard-unpinned"
+    },
+    {
+      "id": "TP-03",
+      "severity": "minor",
+      "file": "apps/desktop/src/App.tsx",
+      "quote": "{view === \"assistant\" ? <div className=\"view\"><AssistantView /></div> : null}",
+      "problem": "The wiring that makes the feature reachable has no test in this slice: the App branch rendering AssistantView, the palette entry `v-assistant`, and the `view === \"assistant\"` title changes. The new ProjectNavigation test mounts AppShell with a `<span>{view}</span>` child, not App, so it proves only the rail button and the hidden project nav.",
+      "impact": "Removing the App render branch or the palette item, or breaking `go(\"assistant\")`, leaves the suite green while the panel is unreachable or blank, which is the AC14 deliverable. The bridge cases `assistant_status` and `assistant_pending` and the Rust commands are likewise untested; desktop CI runs `tsc` and bun tests only.",
+      "suggested_fix": "Add one fixture-based test (as app-navigation.fixture.tsx does) that renders App, clicks the Assistant rail button or palette item, and asserts the Assistant heading is present with the stubbed `assistant_status` backend response.",
+      "evidence": "ProjectNavigation test: `<span>{view}</span>` is the AppShell child; assertions are `main nav` null, aria-current on the button, and nav label after returning. No assertion renders AssistantView through App. Mutant candidate (delete the branch) listed; not run.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "assistant-app-wiring-untested"
+    },
+    {
+      "id": "TP-04",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/AssistantView.dom.test.tsx",
+      "quote": "await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 120)); });\n  expect(calls).toBeGreaterThan(first);",
+      "problem": "The polling test depends on real timers: a 20 ms interval and a 120 ms wall-clock wait. The intent (the view polls) is sound and the assertion can fail if polling is removed, but it relies on the scheduler giving at least one tick in 120 ms.",
+      "impact": "Low flake risk on a loaded CI runner; on a stalled runner the test could fail without a defect. The tdd-workflow rule asks for no real clock in tests.",
+      "suggested_fix": "Use fake timers (or an injectable scheduler) and advance by pollMs, or wait on a state with an `until(() => calls > first)` helper bounded by a generous timeout instead of a fixed sleep.",
+      "evidence": "Test 'Refresh reads again and the view polls on its interval': pollMs 20, sleep 120, `expect(calls).toBeGreaterThan(first)`.",
+      "confidence": "low",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "assistantview-poll-real-timer"
+    },
+    {
+      "id": "TP-05",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "quote": "return telegram.lastError ? { label: \"Last delivery failed\", error: telegram.lastError } : { label: \"Configured\" };",
+      "problem": "telegramLine has four outcomes; the tests cover 'not-configured' and the object-with-lastError case. The string 'configured' and the object without `lastError` (the healthy state once the bot has worked) are not exercised, nor the `pid: null` branch of a running assistant.",
+      "impact": "A swap of the healthy and failed labels, or showing a failure when `lastError` is absent, would not be caught. The healthy path is the most common one an operator sees.",
+      "suggested_fix": "Add a status fixture with `telegram: \"configured\"` and one with `telegram: {}`, assert 'Configured' and no 'Last delivery failed'; add `running: true, pid: null` and assert 'Running' with no 'pid'.",
+      "evidence": "Fixtures in the file: `status` (lastError object) and the stopped one (`\"not-configured\"`, `pid: null`, `running: false`) only.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "dedupe_key": "assistantview-telegram-branches"
+    }
+  ],
+  "mutant_candidates": [
+    { "id": "m1", "file": "apps/desktop/src/assistant/AssistantView.tsx", "anchor": "if (!alive.current || mine !== version.current) return;\n      setStatus(next);", "replacement": "setStatus(next);", "kind": "behavior" },
+    { "id": "m2", "file": "apps/desktop/src/assistant/AssistantView.tsx", "anchor": "if (alive.current && mine === version.current) setBusy(false);", "replacement": "setBusy(false);", "kind": "behavior" },
+    { "id": "m3", "file": "apps/desktop/src/assistant/AssistantView.tsx", "anchor": "return telegram.lastError ? { label: \"Last delivery failed\", error: telegram.lastError } : { label: \"Configured\" };", "replacement": "return { label: \"Configured\" };", "kind": "behavior" },
+    { "id": "m4", "file": "apps/desktop/src/App.tsx", "anchor": "{view === \"assistant\" ? <div className=\"view\"><AssistantView /></div> : null}", "replacement": "{null}", "kind": "behavior" },
+    { "id": "m5", "file": "apps/desktop/src/shell/AppShell.tsx", "anchor": "{p.view !== \"settings\" && p.view !== \"assistant\" && (", "replacement": "{p.view !== \"settings\" && (", "kind": "behavior" },
+    { "id": "m6", "file": "apps/desktop/src/assistant/AssistantView.tsx", "anchor": "const timer = window.setInterval(() => void refresh(), pollMs);", "replacement": "const timer = 0 as unknown as number;", "kind": "behavior" }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 3, "info": 2 }
+}
+```
+
+## Summary
+
+Slice-01 is mostly flow documents plus Desktop code; the only tests are `AssistantView.dom.test.tsx` and one new case in `ProjectNavigation.dom.test.tsx`. Both follow the repo dom-test convention (injected `load`, registerDom, no real backend) and can fail on what they name: the read-only test pins the button set, the retry test pins the error and recovery, and the rail test pins `aria-current` as a positive artifact before the falsy `main nav` check.
+
+Concerns, all minor or info:
+- TP-01 (minor): AC14 parity with the Shell is asserted against a hand-written fixture. Nothing ties it to `keryx assistant ... --json`. The bare-array assumption for `pending` is untested, and the bridge and Rust commands have no tests.
+- TP-02 (minor): the stale-response and unmount guards in `refresh()` are unpinned; no out-of-order or unmount test.
+- TP-03 (minor): App wiring (render branch, palette entry, titles) is untested; the nav test mounts AppShell only.
+- TP-04 (info): the polling test uses real timers (20 ms / 120 ms).
+- TP-05 (info): the healthy Telegram states and `pid: null` while running are not covered.
+
+Mutation pass: not run (payload did not allow `run-tests`). 6 mutant_candidates are listed (m1-m6); 0 executed, 6 not reached. No result is claimed. The `src/assistant/*.test.ts` and `src/commands/assistant.test.ts` suites that AC1-AC13, AC15 and AC18 name are not in slice-01, so the fail-open and floor negative cases are out of this slice's review; the slice's flow docs only record that CI, not a local run, is the check.
+
+Not run: tests-to-run (operator instruction: CI runs tests)

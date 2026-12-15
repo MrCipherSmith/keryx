@@ -1,0 +1,36 @@
+STATUS: DONE
+
+```REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "slice-04 adds src/assistant/telegram-topic.test.ts, the AC10 verify command. Every test was traced against src/assistant/telegram-topic.ts and FakeBotApi (failNext, chatActionFor, deleteTopicFor). Each test can fail: removing the probe, the per-send store read, the single retry or the network-error guard breaks at least one assertion. AC10 is covered. One minor defect is in the code under test: the recovery path forgets the topic record without checking that it still holds the thread that failed.",
+  "slices": ["slice-04"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/assistant/telegram-topic.ts",
+      "quote": "      if (attempt > 0 || !isTopicGone(error)) throw error;\n      forgetAssistantTopic(dir, telegram);",
+      "problem": "When a send hits the gone-topic path, the code calls forgetAssistantTopic, and that function deletes the stored record by name only. It does not check that the record still holds the threadId that just failed. Suppose two senders (escalatePending and the callbacks.ts send in the same process, or a second process) both see the old topic as gone. Sender A forgets the record, creates topic T2 and stores it. Sender B then forgets T2's fresh record and creates T3. ensureAssistantTopic also has no guard against two creations running at once when the store is empty.",
+      "impact": "An orphan duplicate assistant topic (T2) is left behind, and the message A sent into it no longer sits in the stored assistant topic. Any code that later treats the stored threadId as the assistant topic does not recognise replies posted in T2. The file header admits a race with the hub's whole-file writes, but this race is between the assistant's own senders.",
+      "suggested_fix": "Make the forget conditional: forgetAssistantTopic(dir, telegram, threadId) removes the record only when get(topicName, chatId)?.threadId === threadId. If the record already points at another thread, loop and use that thread without creating a new one. A test can cover it: two sends, the second fails its probe with gone after the store was repointed to a live topic, and createForumTopic must not be called again.",
+      "evidence": "telegram-topic.ts sendToAssistantTopic catch block, and forgetAssistantTopic -> ServiceTopics.remove(name), which deletes by nameKey with no thread or chat check (service-topics.ts remove). Callers: escalation.ts:279 (sequential loop) and callbacks.ts:192 (callback handler, which can run alongside the escalation loop).",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "slices": ["slice-04"]
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 0 }
+}
+```
+
+## Logic Review (slice-04, wave 4)
+
+- Spec compliance gate: ran against AC10 ("verified before each send and its id is read again on every send"). The test file covers both halves: the probe order in "probes the topic before it sends" and the re-read in "reads the topic id from the store again on every send". The deletion, gone-refusal, double-refusal and network-error paths can each fail, as checked against FakeBotApi. For example, "a second refusal" expects 2 createForumTopic calls, and an implementation with no retry would give 1.
+- Logic bugs: one minor (F-001). The recovery path forgets the topic without checking which thread failed, so concurrent senders can race and leave duplicate assistant topics.
+- No new defect in the test file itself. Known items from earlier waves were not repeated.
+
+Not run: tests-to-run (operator instruction: CI runs tests)
+
+Routing audit: graph_used: no (narrow single-file slice; callers found with ctx rg); wiki_used: not-relevant; ctx_used: yes (keryx ctx rg); raw_rg_used: no.

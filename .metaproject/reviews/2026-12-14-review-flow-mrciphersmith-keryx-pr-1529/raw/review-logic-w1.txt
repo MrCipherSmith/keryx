@@ -1,0 +1,58 @@
+STATUS: DONE_WITH_CONCERNS
+
+```REVIEW_RESULT
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "summary": "slice-01 holds the flow-540 package files (AC, context, journal, plan, flow.json) and the Desktop read-only Assistant panel: dev bridge reader, Tauri assistant.rs, platform types, AssistantView, AppShell/App wiring and DOM tests. The Desktop types match src/assistant/display.ts exactly and the Rust/bridge readers bound output and time correctly. One major: the panel's Telegram error line is wired to a field the status view never fills for a delivery failure, so classified connection failures (AC18) read as 'Configured' and a broken config reads as 'Last delivery failed'. One minor: overlapping polls discard every result when a status read takes longer than the 5 s poll interval.",
+  "slices": ["slice-01"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "line": null,
+      "quote": "  return telegram.lastError ? { label: \"Last delivery failed\", error: telegram.lastError } : { label: \"Configured\" };",
+      "problem": "The panel renders `lastError` as 'Last delivery failed', but the status view it parses never carries a delivery failure. `buildStatusView` in src/assistant/display.ts calls `telegramViewOf(status.telegram.state)`, passing only the state and dropping `status.telegram.lastError` (the classified connection failure that telegramStatus reads via readTelegramLastError, added for AC18). `telegramViewOf` produces a `lastError` object only for `state === \"invalid\"`, with kind `config-invalid`. So: (a) a real delivery failure (proxy-blocked, tls-untrusted, invalid token at send, outage) shows 'Configured'; (b) an unreadable config.json or a group/world-readable bot-token file shows 'Last delivery failed: config-invalid at api.telegram.org', although nothing was ever delivered.",
+      "impact": "Silent wrong result on named inputs. Behind a TLS-inspecting proxy (the R19/AC18 case) the Desktop panel, and the Shell text built by renderStatusText from the same view, says Telegram is 'Configured' while every escalation fails; the operator gets no signal from either read-only surface that escalations are not reaching Telegram. Conversely a config error is mislabelled as a delivery failure.",
+      "suggested_fix": "In src/assistant/display.ts pass the whole TelegramStatus: `invalid` -> `{ lastError: { kind: \"config-invalid\", host } }` (or a distinct shape), `configured` with `lastError` -> `{ lastError: { kind: lastError.kind, host: lastError.host } }`, plain `configured` -> \"configured\". In AssistantView label `config-invalid` as 'Configuration invalid' rather than 'Last delivery failed'. Add a display.test case where telegramStatus has a lastError and assert the view and the panel text carry its kind and host.",
+      "evidence": "src/assistant/telegram-config.ts:155-161 returns `{ state: \"configured\", ..., lastError }`; src/assistant/display.ts:84 `telegram: telegramViewOf(status.telegram.state)` and :73-76 `if (state === \"invalid\") return { lastError: { kind: \"config-invalid\", host: TELEGRAM_HOST } }; return state;`. The Desktop DOM test feeds `telegram: { lastError: { kind: \"timeout\", ... } }` directly, a shape buildStatusView never emits for a timeout, so the test passes against an unreachable branch.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "class_scope": {
+        "sites": [
+          "src/assistant/display.ts:84 (buildStatusView drops status.telegram.lastError)",
+          "src/assistant/display.ts:73 (telegramViewOf maps only the state)",
+          "apps/desktop/src/assistant/AssistantView.tsx:8 (telegramLine labels any lastError as a delivery failure)",
+          "src/assistant/display.ts:101-105 (renderStatusText, Shell /assistant and status text, same view)"
+        ],
+        "enumeration_method": "keryx ctx rg --all over src/assistant for telegramStatus|readTelegramLastError|telegram: and lastError; the only producer of TelegramStatus.lastError is telegramStatus (telegram-config.ts:155), its only view consumer is buildStatusView (display.ts:84), and the view's lastError is read by telegramLine (Desktop) and renderStatusText (Shell)."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "line": null,
+      "quote": "    const timer = window.setInterval(() => void refresh(), pollMs);",
+      "problem": "Each poll bumps `version.current` and starts a new `keryx assistant status --json` process even while the previous read is in flight; a result is kept only if no newer read started. When one read takes longer than `pollMs` (5 s; the Rust and bridge readers allow up to 20 s), every result, success or error, arrives after the next poll has bumped the version and is discarded.",
+      "impact": "On a slow machine or a cold bundled binary the panel stays on the spinner (or the last stale state) indefinitely and runs up to four overlapping reader processes, each scanning the session feed.",
+      "suggested_fix": "Skip a poll while a read is in flight (an `inFlight` ref checked in the interval callback), or schedule the next poll with setTimeout after the current read settles; keep the version guard only for the manual Refresh/Retry case.",
+      "evidence": "refresh: `const mine = ++version.current;` then `if (!alive.current || mine !== version.current) return;` after `await load()`; the interval calls refresh unconditionally every pollMs. assistant.rs TIMEOUT is 20 s, bridge.ts timeout 20_000.",
+      "confidence": "medium",
+      "reviewer": "review-logic"
+    }
+  ],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 1, "minor": 1, "info": 0 }
+}
+```
+
+## Logic Review (slice-01)
+
+- Scope: slice-01 of PR 1529 (flow 540 package files and the Desktop read-only Assistant panel). Spec compliance for AC14 checked on the Desktop side: the panel types match `src/assistant/display.ts` field for field.
+- **F-001 (major):** the panel's "Last delivery failed" line cannot show a delivery failure. `buildStatusView` passes only `status.telegram.state` and drops the classified `lastError` that AC18 adds. A connection blocked by a proxy or TLS failure therefore reads as "Configured" in both the Desktop panel and the Shell text. A broken config, meanwhile, is labelled "Last delivery failed: config-invalid". The fix belongs in `src/assistant/display.ts`, which is outside this slice, plus the label in `AssistantView.tsx`.
+- **F-002 (minor):** polls overlap, and a version guard discards every result when a status read takes longer than the 5 s poll interval. On a slow machine the panel never leaves the spinner.
+- No defects found in `assistant.rs` (bounded read, timeout, kill and wait), the bridge reader, or the AppShell/App view wiring.
+
+Not run: tests-to-run (operator instruction: CI runs tests)

@@ -54,3 +54,4 @@
 - Concern: `assistantPending()` in Desktop assumes `assistant pending --json` prints a bare array; the view uses `status.pending`. The hidden `--dir` is accepted by every verb. There is no `reset-breaker` verb (phase A2). `src/standard/command-registry.ts` (agent-callable registry) was not touched.
 - 2026-12-14T22:57:41.169Z - task-done: T10: A1.9: corporate proxy and certificate support for the assistant bot connection, classified errors (AC18)
 - 2026-12-14T22:57:41.565Z - task-done: T8: A1.8: keryx assistant CLI, Shell /assistant view, read-only Desktop panel (AC14)
+- 2026-12-14T22:59:00.927Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1529 (warning: PR is not a draft) (base: main)

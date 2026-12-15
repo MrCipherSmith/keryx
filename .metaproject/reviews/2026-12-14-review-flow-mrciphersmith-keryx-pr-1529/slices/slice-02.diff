@@ -1,0 +1,1742 @@
+--- docs/docs/cli-reference.md
+@@ 3319,3403 @@
+ 
+ - **The machine must be on.** A suspended laptop misses runs. systemd
+   (`Persistent=true`) and launchd run **one** catch-up run on the next boot or
+   wake, not one per missed slot. cron catches up nothing.
+ - **Linger.** Without linger (`loginctl show-user $USER -p Linger`), a systemd
+   `--user` timer does not run while you are logged out. keryx reads and shows
+   the linger state and never runs `loginctl enable-linger` for you.
+ - **The hardened sandbox on macOS is Seatbelt.** `trust` runs shell commands
+   there under the macOS unattended profile (see "The unattended sandbox on macOS"
+   above); `network: allowlist` stays Linux-only and refuses on macOS. A schedule's
+   report names the sandbox (`sandbox: hardened macOS Seatbelt sandbox, network off`).
+ - **Pinned paths.** The installed timer bakes in the absolute interpreter and
+   script that created it, and the absolute path of each granted program. After a
+   version-manager switch, remove the schedule and add it again.
+ - **Report text from third parties.** Granted tools return text anyone can
+   write (PR bodies). Under `ask` it cannot cause a write, but it can mislead the
+   summary.
+ 
+ ---
+ 
++## assistant
++
++The operator assistant: one background process per machine that receives the
++requests of sessions that opted in (set `KERYX_ASSISTANT=1` for the session),
++asks a model for a suggested answer, and sends each request to you in its own
++Telegram topic with that suggestion. In this release it never answers on its
++own: nothing is answered without your button press, and a session whose request
++is not answered before its deadline falls back to its usual prompts. The
++assistant runs its own Telegram bot, separate from the one `keryx serve` uses.
++
++```
++keryx assistant start
++keryx assistant stop
++keryx assistant status [--json]
++keryx assistant pending [--json]
++keryx assistant revoke <request-id> --reason "<why>"
++keryx assistant telegram set-token
++keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...>
++```
++
++| Subcommand | Description |
++|---|---|
++| `start` | Start the assistant as a detached background process. Says so when one already runs for this machine. |
++| `stop` | Send `SIGTERM` and wait for the process to exit. It is never killed by force: a process that does not exit is reported, and you decide. |
++| `status` | Whether it runs (and its pid), whether its Telegram bot is set up, which session sources it covers, the sessions it sees with their pending counts, and the pending requests. |
++| `pending` | The requests waiting for an answer, oldest first: id, time, class, tool, project and session. |
++| `revoke <request-id> --reason "<why>"` | Mark a recorded operator answer as revoked in the assistant's own decision journal. The reason is required. The session already acted on the answer; nothing is undone there. A request that was only escalated or dropped has no answer to revoke. |
++| `telegram set-token` | Store the assistant's bot token in an owner-only file. The token is read from standard input (`printf '%s' "$TOKEN" \| keryx assistant telegram set-token`) or, on a terminal, from a prompt that does not echo it. It is never printed. |
++| `telegram set-chat <chatId> <allowedUserId,...>` | Save the supergroup (forum) the assistant's topic lives in and the Telegram user ids whose presses and replies count. Nobody else can answer; with no list, nobody can. |
++| `run` | The foreground loop `start` spawns. Not meant to be typed: it stops on `SIGTERM` or `SIGINT`, and removes its lock and pid files on the way out. |
++| `--json` | With `status` or `pending`: print the same JSON the Shell `/assistant` command and the Desktop panel render. |
++
++`status --json` prints one object: `running`, `pid`, `telegram` (`"not-configured"`,
++`"configured"`, or `{ "lastError": { "kind", "host" } }`), `sourcesCovered`,
++`sessions` (`sessionId`, `name`, `project`, `source`, `pendingCount`) and
++`pending`. `pending --json` prints the `pending` array: `id`, `sessionId`,
++`project`, `class`, `kind`, `tool`, `raisedAt`, `status`. Neither carries a
++token, a Telegram user id or the arguments of a request.
++
++In `keryx shell`, `/assistant` prints the same status and `/assistant pending`
++the same list. Starting, stopping, revoking and the Telegram setup stay in the
++CLI.
++
++---
++
+ ## governance
+ 
+ One report over what is already recorded — spend, confirmations, signatures
+ and gate outcomes, unified across flows and (optionally) across projects.
+ Read-only: it never re-runs a gate, never calls a model or a network service,
+ and the only files it writes are its own report artifacts. A figure nobody
+ recorded is reported as "not recorded", never as zero — the same rule
+ `keryx review budget`'s `spend_status: not-recorded` and `keryx trigger
+ status`'s `cost: not recorded (<reason>)` already follow.
+ 
+ ```
+ keryx governance report [--flow <id>] [--owner <name>] [--since <iso>] [--until <iso>] [--all-projects] [--json]
+ keryx governance show [--json]
+ ```
+ 
+ | Subcommand | Description |
+ |---|---|
+ | `report` | Build the report from what is on disk right now, write `.metaproject/data/governance/artifacts/latest.md` and `latest.json`, and print it. |
+ | `show` | Reprint the most recently written report without regenerating it. Prints "No governance report yet" if `report` has never run. |
+ | `--flow <id>` | Narrow to one flow, by its bare id (e.g. `291`). |
+
+--- docs/docs/commands-by-task.md
+@@ 49,89 @@
+ | `/mode` | Show or switch the permission mode — /mode [ask\|trust\|auto]. Round limit: 40 rounds per turn, 200 in trust, 200 in auto and in automatic review; KERYX_AGENT_MAX_ROUNDS overrides. |
+ | `/think` | Expand the last reasoning block — /think [auto\|expand\|hide\|collapse]. |
+ | `/reasoning` | Show or set reasoning effort — /reasoning [off\|minimal\|low\|medium\|high\|xhigh\|max]. |
+ 
+ ## Working in keryx shell
+ 
+ | CLI command | Summary |
+ |---|---|
+ | `keryx sessions` | List or export per-project shell sessions. |
+ 
+ | Shell command | Summary |
+ |---|---|
+ | `/sessions` | Open the session list and switch to one. |
+ | `/resume` | Resume a prior session in this project. |
+ | `/new` | Start a new session (old kept on disk). |
+ | `/clear` | New session (alias of /new). |
+ | `/compact` | Compact model context — /compact [focus] (archive kept). |
+ | `/trail` | The tool calls this session recorded (what stays when older rounds leave the request) — /trail [count] [tool=NAME] [file=TEXT] [from=STEP] [to=STEP]. |
+ | `/diag` | Dump the tool-call diagnostics (in-flight calls, stage ages, dock queue) to a file for a bug report — /diag. |
+ | `/notes` | The notes the model keeps for itself (the facts that survive older rounds) — /notes [key]. |
++| `/assistant` | The operator assistant: whether it runs, the sessions it sees, and the requests waiting for you — /assistant [pending]. |
+ | `/rewind` | Roll back files and/or conversation to the start of an earlier turn — /rewind [N [files\|history\|both]]; snapshots cover the work tree only. |
+ | `/copy` | Copy the newest transcript block to the clipboard. |
+ | `/expand` | Expand the last tool output block. |
+ | `/status` | Show session identity, context window, limits, workspaces, and flows. |
+ | `/queue` | Manage the main queue — /queue <remove\|edit\|force> [N] (N = qN position, default 1). |
+ | `/tasks` | List supervised shell tasks — /tasks [output <task_id> [cursor] \| kill <task_id>]. |
+ | `/interrupt` | Interrupt the running main agent turn. |
+ | `/exit` | Leave the shell (/quit works too). |
+ | `/game` | Games against the model — /game [seconds] raises the model-turn deadline. |
+ 
+ ## Project knowledge
+ 
+ | CLI command | Summary |
+ |---|---|
+ | `keryx hub` | Connect, sync and exchange revisions with the Team Hub prototype. |
+ | `keryx metaproject-explorer` | Read the project graph and wiki for Desktop. |
+ | `keryx gdgraph` | Build and query the code dependency graph. |
+ | `keryx ctx` | Run compact context commands and save raw output. |
+ | `keryx openspec` | Browse OpenSpec requirements, changes and archive. |
+ | `keryx wiki` | Manage the local project knowledge base. |
+
+--- docs/docs/commands-by-task.md
+@@ 123,163 @@
+ | `/route` | Opt-in routing classifier: each request runs on its routing category's model — /route [on\|off]. |
+ | `/editguard` | Jev EDIT GUARD status, threshold and recent flags for the Claude Code PostToolUse hook, with a toggle. |
+ | `/projectctx` | Project rules for implementation: the last resolve, the context cap, warn/block enforcement and conditional references — /projectctx [warn\|block\|refs]. |
+ | `/ref` | Linked projects: list, add and remove the folders this project organises — /ref [list\|add <folder>\|remove <name>]. |
+ | `/ref-list` | List the linked projects with a summary of each. |
+ | `/add-ref` | Link a folder (usually a sibling repository) to this project. |
+ | `/ref-remove` | Unlink a linked project; the folder itself is not touched. |
+ | `/jevprofile` | Every review.jev.* setting next to its measured verdict; toggle one or apply the recommended profile. |
+ | `/plan` | Toggle read-only mode — /plan [on\|off]. |
+ | `/goal` | Deterministically start a goal — /goal <text> [--workspace <id>] [--auto [N]]. |
+ 
+ ## Automation
+ 
+ | CLI command | Summary |
+ |---|---|
+ | `keryx trigger` | Fire one declared project trigger (git hook, cron line, CI job) — one pass, one exit code. |
+ | `keryx schedule` | Scheduled agent tasks in the background: create (with confirmation), list, pause, resume, remove; `add --digest` makes a GitHub and board digest that `keryx serve` sends to Telegram. |
+ | `keryx approvals` | Pending remote approvals: list them, allow or deny one call, once (the local answer path of keryx serve). |
+ | `keryx permissions` | The saved shell rules an Always answer leaves behind: list them (honoured or not, with the reason) and remove one. |
+ | `keryx governance` | Read-only report over already-recorded spend, confirmations, signatures and gate outcomes. |
++| `keryx assistant` | The operator assistant, a per-machine background process: start, stop, status, the requests waiting for you, revoke an answer, set its Telegram bot. |
+ | `keryx decisions` | Recommendation journal: record each agent question with options and its recommendation, the human's choice, and report how often they agree (a third are asked blind). A question also takes your own text: the last row "Свой ответ…" in the shell, the "✍ Свой ответ" button in Telegram, and Tab after an option adds a typed reason. |
+ | `keryx intake` | GitHub work intake: tickets, review requests, failed CI, PR comments and board movement as cards in Telegram; status, pause, poll by hand, and a usefulness report. |
+ | `keryx research` | Part 1 materials: sync refreshes the -latest counts, the text-free decisions export and the status page next to the catalog; no commit, only when the content changed. |
+ | `keryx product` | The product's intent as a derived index, and the intents closed in code that nobody looked back at. |
+ | `keryx hooks` | Keryx shell lifecycle hooks: list/validate/test, trust project hooks, enable/disable a registration. |
+ | `keryx learn` | Self-learning loop: observe, extract, review, accept/reject, apply, promote, graduate, prune. |
+ | `keryx remote` | Preview how Telegram replies are rendered (tables, lists, rules) in every mode, with no network: format-sample. |
+ 
+ | Shell command | Summary |
+ |---|---|
+ | `/triggers` | Declared triggers: last outcome, spend, reservations — run one now. |
+ | `/schedule` | Schedule a background agent task — shows a confirmation card first (keryx schedule add). |
+ | `/schedules` | Scheduled tasks: next run, last outcome, report — pause, resume, run now, delete. |
+ | `/autoreview` | Autonomous PR review with nobody at the keyboard: start, list, stop, arbiter — phase, rounds and tokens in the sidebar; arbiter lists what the question arbiter decided. |
+ | `/approvals` | Pending remote approvals with scope, consequence and expiry — allow or deny one call, once. |
+ | `/permissions` | The saved shell rules (what Always remembered): honoured or not, session grants — remove one. |
+ | `/external-diff` | External agent write runs awaiting review: patch and flagged paths — apply (typed hash prefix) or discard. |
+ | `/governance` | Flows with their summary and stated effect — check an open one, complete it once the check passes and the PR is merged; the last report in its own tab, or run one in the background. |
+ | `/decisions` | Recommendation journal report: match share by mode and stage, the deviations with their reasons, and your own answers and typed reasons in full (marked ✍ in the sidebar row), and the Telegram review cards waiting or answered (review_confirm_plan, review_decide_premise, review_waive_readiness, review_waive_coverage, review_complete). |
+ | `/product` | Intents closed in code that nobody looked back at, with their outcome criteria. |
+
+--- docs/requirements/keryx-operator-assistant/README.md
+@@ 1,41 @@
++# Keryx Operator Assistant
++Version: 0.1.1
++
++**Status: draft.** Nothing in this package is implemented. Every capability below is `future` until code proves otherwise.
++
++## Purpose
++
++A persistent assistant agent that lives outside any one session. The operator configures it once (model tier, rights, channel). It sees every Keryx session on its machine, answers the clarifying questions and routine approvals that sessions raise when the operator's rights allow it, and sends everything else to the operator in Telegram with a short explanation. It has its own chat and settings in Keryx Desktop, a `/assistant` entry in Keryx Shell, and one Telegram topic per machine.
++
++It is not another session. It carries no task context of the sessions it serves.
++
++## Document index
++
++| File | Content |
++|---|---|
++| [prd.md](prd.md) | Problem, goal, users, requirements R1-R19 with verification fields, release and outcome criteria, risks, recommendation |
++| [specification.md](specification.md) | Identity, storage, config and rights file, request pipeline, Telegram contract, data contracts, integration points, acceptance criteria |
++| [implementation-plan.md](implementation-plan.md) | Phases A0-A4, tasks, dependencies, open decisions |
++
++## Scope
++
++- One assistant process per machine, started and stopped from Desktop and from the CLI.
++- Interception of session approval requests and agent questions before they reach a human.
++- A rights policy with a hard floor of request classes that are never answered automatically.
++- Escalation to the operator through a Telegram topic, with a short explanation and a suggested answer.
++- A decision journal entry for every answer, with one-step revoke.
++- Desktop panel (chat plus settings) and a Shell command, both required for each capability.
++
++## Non-goals
++
++- Running tasks or writing code for the operator. The assistant answers requests; it does not start work.
++- Replacing the permission modes of a session. `ask`, `trust` and `auto` keep their meaning.
++- A hosted or shared assistant across machines. Each machine has its own.
++- Answering requests of a session the assistant cannot identify.
++
++## Related modules
++
++- [keryx-telegram-transport](../keryx-telegram-transport/README.md), [keryx-telegram-permissions](../keryx-telegram-permissions/prd.md), [keryx-remote-entry](../keryx-remote-entry/README.md), [keryx-desktop-telegram](../keryx-desktop-telegram/README.md): the Telegram path and its policies.
++- `src/decisions`: the journal that records who decided.
++- `src/harness/routing`: the model tiers (`light`, `standard`, `deep`) the assistant resolves through.
++- `src/governance`: spend caps.
+
+--- docs/requirements/keryx-operator-assistant/implementation-plan.md
+@@ 1,96 @@
++# Keryx Operator Assistant: Implementation Plan
++Version: 0.1.3
++
++Status: draft. Nothing here is built. Each phase ends with a state the operator can use and stop at.
++
++## Phases
++
++### A0 Foundations (no request is answered)
++
++- A0.1 Spike: confirm whether `src/remote/service-topics.ts` can host the assistant topic, and whether one bot per machine in a shared supergroup works against a fake Bot API. Result recorded in the package.
++- A0.2 Decide the durable store format (existing session store or a small file store) and write the restart contract. Covers R15.
++- A0.3 `src/assistant/` skeleton: process, `status`, `start`, `stop`, data directory, `config.json`. Covers R1.
++- A0.4 Model tier resolution through routing with config re-read. Covers R2.
++- A0.5 Session feed from the registry, Hub sessions and bus presence. Covers R4.
++
++Exit: `keryx assistant status` lists the machine's sessions and shows the model it would use.
++
++### A1 Suggest-only through Telegram
++
++- A1.1 `AnswerProvider` interface and the interception at the remote client and the ACP prompts, opt-in per session. Covers R5, R6.
++- A1.2 Request classifier from existing permission reason codes, with `unknown` as a floor class. Covers R8.
++- A1.3 Rights file loader, floor validation, read-only mode check. In A0-A1 the value `answer` is loaded and validated but treated as `suggest-only`. The floor test (`never-auto-floor.test.ts`) lands here and is extended in A2.4. Open choice: a separate user or an immutable flag for the file. Covers R7, R8, R11.
++- A1.4 Model proposal step with minimised input. Covers R9.
++- A1.5 Telegram escalation message, callbacks, idempotence, topic verification, `undelivered`. Covers R13, R14.
++- A1.6 Decision journal writes and revoke. Covers R16.
++- A1.7 Stale-state re-check. Covers R10.
++- A1.9 Corporate network support for the assistant bot connection: proxy variables, extra root certificates, classified errors (`proxy-blocked`, `tls-untrusted`, `token-invalid`, `network-down`). Covers R19.
++- A1.8 Read-only surfaces: `keryx assistant pending`, the Shell `/assistant` view, and a read-only Desktop panel with the session list and pending requests. This is the slice of A3 that flow 540 needs; the chat, settings and rights editor stay in A3. Covers R17 in part.
++
++Exit: every request of an opted-in session reaches the operator in Telegram with a suggested answer. Nothing is answered without a button press.
++
++### A2 Automatic answers for granted classes
++
++- A2.1 Deterministic decide step: answer only when rights say `answer` and the proposal is in the class's allowed set. Covers R7.
++- A2.2 Circuit breaker and spend cap. Covers R3, R12.
++- A2.3 Child-agent path through `decideChildRequest`. Covers R5 for children.
++- A2.4 Floor invariants test covering every floor class under a permissive rights file. Covers R8.
++
++Entry condition: one week of suggest-only data and the operator's decision on which classes to open (outcome criterion 1).
++
++### A3 Desktop and Shell surfaces
++
++- A3.1 Desktop global panel: chat, session list, pending view. Covers R17.
++- A3.2 Desktop settings: tier, rights editor that writes the rights file as the operator, cap, Telegram.
++- A3.3 Shell `/assistant` command and `keryx assistant` subcommands. Covers R17.
++- A3.4 Parity check: same pending list in both surfaces. Covers R18.
++
++### A4 Several machines
++
++- A4.1 Topic-per-machine naming and the routing of a request to the topic of its own machine.
++- A4.2 Decision on answering one machine's request from another machine's topic (open).
++- A4.3 Rate budget lanes shared across the assistants in one group.
++
++## Open decisions for the operator
++
++1. Start in suggest-only (recommended), or allow `answer` for `read-only-tool` from the first release.
++2. Default model tier for triage and for judgement.
++3. Whether a request from machine X may be answered from the topic of machine Y.
++4. Which request classes to open first after the suggest-only week.
++
++## Requirement to task map
++
++| Requirement | Tasks |
++|---|---|
++| R1 | A0.3 |
++| R2 | A0.4 |
++| R3 | A2.2 |
++| R4 | A0.5 |
++| R5 | A1.1, A2.3 |
++| R6 | A1.1 |
++| R7 | A1.3, A2.1 |
++| R8 | A1.2, A1.3, A2.4 |
++| R9 | A1.4 |
++| R10 | A1.7 |
++| R11 | A1.3 |
++| R12 | A2.2 |
++| R13 | A1.5 |
++| R14 | A1.5 |
++| R15 | A0.2 |
++| R16 | A1.6 |
++| R17 | A1.8 (read-only slice), A3.1, A3.3 |
++| R18 | A3.4 |
++| R19 | A1.9 |
++
++## Decisions from context collection (flow 540, T1)
++
++Code facts found on main that change the plan; each is a decision of the implementing agent, open to the operator's reversal.
++
++1. **Request channel (A0.2, A1.1).** No transport exists between a separate assistant process and session processes. Decision: a durable directory broker, modelled on `src/lib/serve-approvals-store.ts`. An opted-in session writes `<id>.json` into the assistant inbox, the assistant writes `<id>.resolution.json` with `O_EXCL`, and the session waits with a deadline and then falls back to its human legs. This gives R6 and R15 directly. A0.2 is therefore "store plus request channel".
++2. **Interception seam (A1.1).** `RemoteClient.askApproval` and `askChoice` are Telegram transports, not the origin of requests. The seam is a new `assistant` leg in the race the ACP server already runs (`raceProjectedApproval`, `raceAskUser`) and `decideChildRequest` for children. There is no per-session opt-in field today; A1.1 adds one.
++3. **Sessions and pending counts (A0.5, R4).** Live sources are the remote registry, session leases (`src/session/lease.ts`) and per-project bus presence; Hub sessions are stored sessions, not live ones. Pending counts are only readable for opted-in sessions, from the assistant's own rows. `status` states which sources it covers.
++4. **Model tier (A0.4).** No new routing category. The assistant issues a routing request with `origin: "unattended"`, no user override and `recommendation.modelClass` of `light` or `standard`, and calls `runModelTurn` for the one-shot completion.
++5. **Journal (A1.6).** The decision journal has no `decided-by` and is built for a randomised-arm study. Decision: the assistant keeps its own journal under its data directory, with the fields of AssistantDecision; mirroring to the repository decision journal is deferred and recorded as a gap, so R16's wording "written to the decision journal" is met by the assistant journal until then.
++6. **Rights file writes (A1.3).** The config-dir guards require `readConfigFile` and `writeOwnerOnlyFile*`, which conflicts with a `0444` file. The assistant reads with `readConfigFile` and `statSync`; the operator-side writer arrives with A3.2.
++7. **Telegram (A1.5).** A second bot cannot reuse `RemoteHub` (one token, one config, one poller lock). The assistant owns its token file, its poller and its lock, and reuses `BotApi`, `createHttpBotApi`, `FakeBotApi`, `ServiceTopics({dir})` and the outbound queue. `BotApi` has no topic probe; `sendChatAction` is the candidate.
++8. **Surface cost (A1.8).** A new CLI verb needs rows in the CLI registry, usage and group help, `docs/docs/cli-reference.md` and import zones; a Shell slash command needs six edits; the Desktop panel needs a Rust command, a mirror in `dev/bridge.ts` and a view in `AppShell`. Desktop is checked separately (`cd apps/desktop && bun test src`).
+
+--- docs/requirements/keryx-operator-assistant/prd.md
+@@ 1,122 @@
++# Keryx Operator Assistant: PRD
++Version: 0.1.3
++
++Status: draft. All requirements are `future`.
++
++## Problem
++
++Several sessions run at once, in several projects and on several machines. Each one stops and waits for the operator: a tool approval, a clarifying question, a review confirmation. Most of these are routine and low risk, but each one still needs the operator's attention, wherever the session happens to be. Today only a client attached to that exact session can answer. The existing Telegram path delivers a question to the operator but has no one in front of it who can answer the routine ones, and the permission modes (`ask`, `trust`, `auto`) are per session and all-or-nothing.
++
++## Goal
++
++A persistent per-machine assistant that answers the requests the operator has granted it rights over, escalates the rest to the operator in Telegram with a short explanation and a suggested answer, and leaves a decision record for every answer. The operator can read, revoke and tighten what it did.
++
++## Users
++
++- The operator running several sessions in Keryx Desktop and Keryx Shell, on one or more machines.
++- A session (agent) that raises an approval request or a question and needs an answer.
++- Anyone auditing what was decided on the operator's behalf.
++
++## Requirements
++
++### Process and model
++
++**R1.** One assistant process per machine, with its own data directory, independent of any session or project, started and stopped from Desktop and from the CLI.
++Verification: exec `bun test src/assistant/process.test.ts`
++
++**R2.** The assistant resolves its model through the global routing tiers (`light` for triage, `standard` for judgement) and never stores a model id. A change to the routing config takes effect without a restart.
++Verification: exec `bun test src/assistant/model-tier.test.ts`
++
++**R3.** The assistant has a spend cap enforced by governance. When the cap is reached it stops answering and escalates everything.
++Verification: exec `bun test src/assistant/spend-cap.test.ts`
++
++### Seeing sessions
++
++**R4.** The assistant has one read-only list of every live session on the machine, across projects, built from the remote-session registry, Hub sessions and bus presence. It shows project, session name and pending request count.
++Verification: exec `bun test src/assistant/session-feed.test.ts`
++
++### Interception and answering
++
++**R5.** A request (tool approval, `ask_user` question, review confirmation) from a session that opted in goes to the assistant before it goes to a human. The interception sits behind one `AnswerProvider` interface returning `answer` or `escalate`. A request from a session that did not opt in is untouched.
++Verification: exec `bun test src/assistant/answer-provider.test.ts`
++
++**R6.** If the assistant is stopped, unreachable, over its cap, or fails to answer within its deadline, the request goes to the operator as if the assistant did not exist. It never denies by default and never allows by default.
++Verification: exec `bun test src/assistant/fail-open-to-human.test.ts`
++
++**R7.** The deciding layer is deterministic code over a rights file. The model proposes an answer and a reason. Code decides whether that proposal may be sent. The model cannot widen its own rights.
++Verification: exec `bun test src/assistant/rights-policy.test.ts`
++
++**R8.** A hard floor of request classes is never answered automatically, in any mode and by any rights file: agent launch outside Keryx limits, publish or push, destructive shell, any request the permission layer marks as escalated, any request whose asker is the assistant itself, and any request in a class the assistant cannot classify.
++Verification: invariant `bun test src/assistant/never-auto-floor.test.ts`
++
++**R9.** The assistant sees only the request fields (kind, tool, arguments, project, session name, stated reason). It never receives the asking agent's reasoning, and it treats tool output and question text as untrusted data.
++Verification: exec `bun test src/assistant/input-minimisation.test.ts`
++
++**R10.** An answer is never sent against stale state. If the session state differs from the state recorded when the request was raised, the answer is dropped and the request is asked again.
++Verification: exec `bun test src/assistant/stale-answer.test.ts`
++
++### Rights and modes
++
++**R11.** The rights file belongs to the operator. The assistant has no tool that writes it, the file carries no write bit, and the process refuses to answer if it finds one; a deliberate `chmod` by code running as the same user is out of reach of this check and is a stated limit. A default or floor class set to `answer` is rejected at load. In phases A0-A1 the value `answer` is treated as `suggest-only`. It lists, per request class and per project, `answer`, `suggest-only` or `never`. The default for every class is `suggest-only`.
++Verification: exec `bun test src/assistant/rights-file.test.ts`
++
++**R12.** A circuit breaker stops automatic answering after a configured number of consecutive escalations, denials or errors, or on a flood of requests, and tells the operator. It stays stopped until the operator resets it.
++Verification: exec `bun test src/assistant/circuit-breaker.test.ts`
++
++### Telegram
++
++**R13.** Each machine's assistant is a bot of its own and posts into one topic of a shared Telegram supergroup, named for the machine. An escalation is one message: what is asked, project and session, why it was escalated, the suggested answer with its reason, and buttons. The topic is verified to exist before each send.
++Verification: exec `bun test src/assistant/telegram-escalation.test.ts src/assistant/telegram-topic.test.ts`
++
++**R14.** Buttons are idempotent: a second press, a press on an answered request, or a press by a user who is not allowed is ignored, and the message shows the answered state. A send failure or an unanswered timeout leaves the request with the operator's other channels and records `undelivered`.
++Verification: exec `bun test src/assistant/telegram-callbacks.test.ts`
++
++**R15.** Pending requests survive a restart of the assistant or of Keryx: each request has a durable row with a status, and the assistant resumes the pending ones.
++Verification: exec `bun test src/assistant/restart-recovery.test.ts`
++
++**R19.** The assistant's Telegram connection works from a machine behind a TLS-inspecting corporate proxy. It uses long polling (outbound HTTPS only, no inbound endpoint), honours `HTTPS_PROXY` and the usual proxy variables, and trusts extra root certificates named by `NODE_EXTRA_CA_CERTS` or the system store. A failure caused by a blocked or intercepted connection is reported distinctly from an invalid token and from a network outage, with the host that failed. It does not tunnel around, disguise or disable the proxy.
++Verification: exec `bun test src/assistant/telegram-proxy.test.ts`
++
++### Audit and control
++
++**R16.** Every answer, whether by the assistant or by the operator through it, is written to the decision journal with request id, session, project, class, matched rule, rights file version, model, and who decided. The operator can revoke one answer, and can stop the assistant at once.
++Verification: exec `bun test src/assistant/audit-journal.test.ts`
++
++### Interfaces
++
++**R17.** Keryx Desktop has a global assistant panel, outside any project window, with a chat, the session list, a pending-requests view, and settings for tier, rights, spend cap and Telegram. Keryx Shell has an `/assistant` command with the same status and the pending list.
++Verification: exec `bun test apps/desktop/src/assistant/ src/commands/assistant.test.ts`
++
++**R18.** Each capability reachable through the assistant has a Desktop surface and a Shell surface, or states in this package why it has only one.
++Verification: judged
++
++## Success criteria
++
++### Release criteria
++
++1. `bun run check:static` passes on the branch.
++2. Every requirement R1-R17 has a passing test at the path named in its `Verification:` field.
++3. A test proves that each class in the R8 floor is escalated under a rights file that says `answer` for it.
++4. A test proves that stopping the assistant mid-request leaves the request with the operator, with no allow and no deny recorded.
++5. A live run against a fake Telegram Bot API posts one escalation, handles a duplicate press, and returns the answer to the session (`bun test src/assistant/telegram-live-fake.test.ts`).
++6. Desktop and Shell show the same pending list for the same state.
++
++### Outcome criteria
++
++1. After one week of use in suggest-only mode, the share of suggested answers the operator accepted unchanged is read from the decision journal. Target not set; measured to decide which classes may move to `answer`.
++2. After classes are moved to `answer`, the number of approval prompts that reach the operator per session-hour is compared with the suggest-only week, using the decision journal. No baseline exists from before the assistant, so that first week is the baseline.
++3. Wrong answers the operator revoked are counted from the journal each week. Observation: `keryx governance report` once it reads the new records. A single revoked answer in a never-auto class is treated as a defect.
++4. Operator trust in answering from the Telegram topic of another machine: not measured — no instrument exists and one would have to be built for a single user.
++
++## Risks
++
++- Prompt injection through request text or tool output tries to make the assistant approve something. Mitigated by R7, R8 and R9. Not eliminated.
++- Approval fatigue moves from the operator to the escalation topic. Mitigated by the suggest-only default and by grouping, which this package does not yet specify.
++- A sub-agent or child agent bypasses the gate. Mitigated by R5 only for sessions that opted in; the managed child channel needs the same interception, and the plan carries it as a task.
++- Telegram quirks: duplicate callbacks, a deleted topic that still accepts messages, stale cached topic ids. Mitigated by R13 and R14.
++- Several machines in one group: bots do not see each other's messages, and a request belongs to the topic of its own machine. Answering one machine's request from another machine's topic is an open decision.
++- The model is wrong and the operator trusts it. Mitigated by the rights floor, the journal and revoke, not by the model.
++
++## Recommendation
++
++Build in this order: suggest-only first, so no request is answered without the operator; automatic answering only for classes the operator moves to `answer` after reading a week of suggestions. Reuse the Telegram path of the existing transport and desktop packages and add only the interception seam, the rights policy and the assistant topic. Freeze the acceptance criteria with the operator before implementation.
+
+--- docs/requirements/keryx-operator-assistant/specification.md
+@@ 1,153 @@
++# Keryx Operator Assistant: Specification
++Version: 0.1.4
++
++Status: draft. No part of this specification is implemented. File names named below are planned; where an existing seam is named, it was found in the code on main at bde606294 and is the integration point, not a promise that it already fits.
++
++## 1. Identity
++
++- Module name: `assistant`. Planned code: `src/assistant/`, Desktop panel `apps/desktop/src/assistant/`, Shell command `src/commands/assistant.ts`.
++- CLI: `keryx assistant start|stop|status|pending|rights|revoke <id>|reset-breaker`.
++- One process per machine. Data directory: `<keryx-global-dir>/assistant/` (the user-global keryx directory that already holds `remote/`).
++
++## 2. Storage
++
++```text
++<keryx-global-dir>/assistant/
++  state/             durable request rows and the breaker state (format chosen in plan task A0.2)
++  rights.json        the rights file; written only by the operator (section 4)
++  config.json        telegram topic, deadlines, breaker limits
++  journal/           local copy of what was written to src/decisions
++```
++
++The assistant process opens `rights.json` read-only and has no tool that writes it. The file mode is `0444`, and the process checks on every read that no write bit is set, refusing to answer otherwise. Limit, stated honestly: the process runs as the operator's own user, so the mode check stops accidents and a model-driven write through the assistant's own tools, not a deliberate `chmod` by code running as the same user. A separate user or an immutable flag is the stronger option and is task A1.3's open choice.
++
++## 3. Request pipeline
++
++```text
++request raised -> AnswerProvider.consider(request)
++  1 classify          -> class | unknown
++  2 floor check       -> if class in floor or unknown: escalate
++  3 rights lookup     -> never | suggest-only | answer
++  4 breaker, cap     -> if tripped or over cap: escalate
++  5 model proposes    -> { answer, reason, confidence }   (tier light, then standard)
++  6 code decides      -> answer only if rights = answer and proposal is within the class's allowed answers
++  7 re-check state    -> if session state changed since raise: drop and ask again
++  8 deliver           -> send answer, write journal
++  otherwise           -> escalate to the operator with the proposal as suggestion
++```
++
++`AnswerProvider` returns `answer | escalate`. Unavailability, a timeout, an exception, or a cap return `escalate`.
++
++### 3.1 Request classes
++
++| Class | Examples | Floor |
++|---|---|---|
++| `read-only-tool` | read, search, list | no |
++| `project-write` | edit or create files in the project | no |
++| `project-shell` | shell command inside the project, non-destructive | no |
++| `question-clarify` | `_keryx/ask_user` with a bounded set of options | no |
++| `review-confirm` | review confirmation prompts | no |
++| `agent-launch-unbounded` | agent launch outside Keryx limits | yes |
++| `publish` | push, release, merge, post externally | yes |
++| `destructive` | delete, reset, force, drop | yes |
++| `escalated-by-permission-layer` | any request `permissionIsEscalated` flags | yes |
++| `self-request` | request raised by the assistant | yes |
++| `unknown` | anything the classifier cannot place | yes |
++
++The class names above are the spec's; the classifier is built in task A1.2 from the existing permission reason codes in `src/acp/permission.ts`.
++
++### 3.2 What the model sees
++
++Kind, tool name, arguments, project name, session name, and the stated reason. It does not see the asking agent's reasoning, earlier messages, or other requests. Text from the request is wrapped as untrusted data in the prompt.
++
++## 4. Rights file
++
++```json
++{
++  "version": 1,
++  "default": "suggest-only",
++  "classes": { "read-only-tool": "answer", "project-write": "suggest-only" },
++  "projects": { "<project-path>": { "project-shell": "never" } },
++  "breaker": { "consecutive": 3, "flood": 20 },
++  "deadlineSeconds": 120
++}
++```
++
++- Classes in the floor accept only `never` or `suggest-only`; a file that sets one to `answer`, or that sets `"default": "answer"`, is rejected at load and the assistant refuses to start.
++- In phases A0-A1 the value `answer` is loaded and validated but treated as `suggest-only`: nothing is answered without a button press. Automatic answering starts in A2.
++- The rights file version is recorded in every journal record.
++- The assistant cannot write this file. Its own tools do not include a write to it.
++
++## 5. Telegram contract
++
++- One bot per machine; one shared supergroup; one topic per machine named `<host> assistant`.
++- Topic checked before each send with a probe that confirms the returned `message_thread_id`; the topic id is read again from state on every send, never cached.
++- Escalation message, in this order: the request in one line; project and session; the reason for escalation; the suggested answer with its reason; buttons.
++- Callback data: `ast:<verb>:<requestId>`, at most 64 bytes in total, so `requestId` is at most 40 bytes. Verbs: `allow`, `deny`, and `other`, which opens a reply in the topic whose text becomes the operator's own answer.
++- A button press is handled only when the request row is `pending`, the chat matches, and the user passes the single allow-check. That check tests both the sender id and the chat id and denies when its config is missing.
++- A send failure or a timeout sets the row `undelivered`. The request is not answered; it stays with the other channels.
++- Rate: one budget per chat with a priority lane for escalations and a background lane for status.
++- Corporate networks: the bot connection uses long polling only and needs no inbound endpoint. It honours `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, and trusts extra root certificates from `NODE_EXTRA_CA_CERTS` or the system store, because a TLS-inspecting proxy re-signs `api.telegram.org`. Errors are classified as `proxy-blocked` (the proxy refused or returned a block page), `tls-untrusted` (certificate chain not trusted, with the issuer named), `token-invalid` (Telegram answered 401) or `network-down`; each names the host that failed. No code path tunnels around or disables the proxy; if the proxy blocks the host, the fix is an allow rule or a trusted certificate, and the assistant says so.
++- Voice replies: not in scope for A0-A2.
++
++### 5.1 Files created by phase A1 (Telegram and journal)
++
++Added in 0.1.4 to record what flow 540 task T7 built; no requirement above changed.
++
++- `<assistant dir>/bot-token`: the assistant's own bot token, owner-only. It is never the serve-side hub's `remote/bot-token`.
++- `<assistant dir>/config.json`, `telegram` block: `chatId`, `allowedUserIds`, `topicName` (default `<hostname> assistant`). Without `chatId` and `allowedUserIds`, or without the token file, the assistant stays idle on Telegram and `status` shows `telegram: not-configured`.
++- `<assistant dir>/telegram-poller.lock`: the assistant's own `getUpdates` lock. The hub's `remote/poller.lock` is never read or written.
++- `<assistant dir>/inbox/<id>.escalation.json`: the posted message id, topic id and the text as sent, kept beside the row. It is a separate file so the request and resolution formats do not change.
++- `<assistant dir>/journal/decisions.jsonl`: the assistant's own append-only decision journal (records of `AssistantDecision` plus session, project and class, and revocation records). Mirroring into `src/decisions` is deferred.
++- The topic id is stored in `<keryx-global-dir>/remote/service-topics.json` through `ServiceTopics`, under the topic's name, and is read again on every send. The probe is `sendChatAction` with `messageThreadId`; a refusal that names the topic makes the assistant forget the id, create the topic again and retry once.
++- Source: `src/assistant/telegram-config.ts`, `telegram-topic.ts`, `telegram-lock.ts`, `escalation.ts`, `callbacks.ts`, `journal.ts`; wired into `process.ts`.
++
++## 6. Data contracts
++
++The contracts below are inline in this version. Machine-readable `schemas/*.json` for the rights file, `AssistantRequest` and `AssistantDecision` are produced in task A0.2 and referenced from here when they exist.
++
++`AssistantRequest`: `id`, `sessionId`, `project`, `class`, `kind`, `tool`, `args`, `reason`, `raisedAt`, `sessionStateRef`.
++
++`AssistantDecision`: `requestId`, `outcome` (`answered` | `escalated` | `dropped`), `answer`, `ruleMatched`, `rightsVersion`, `model`, `decidedBy` (`assistant` | `operator`), `decidedAt`.
++
++`decidedBy: assistant` is written through the `src/decisions` journal. The assistant cannot write `decidedBy: operator`; only a verified operator answer from Telegram, Desktop or Shell can.
++
++## 7. Integration points (found on main, not verified to fit)
++
++- Interception seam: the approval and choice calls in `src/remote/client.ts` (`askApproval`, `askChoice`) and the ACP prompts `session/request_permission` and `_keryx/ask_user` in `src/acp/server.ts` and `src/acp/ask-user.ts`. Child agents pass through `decideChildRequest` in `src/acp/child-channel-gate.ts`.
++- Model tiers: `resolveRoutingDecision` in `src/harness/routing/resolver.ts` and `routingDigest` in `src/harness/routing/config.ts`.
++- Sessions: `src/remote/registry.ts`, `src/acp/hub-sessions.ts`, the bus presence in `src/bus`.
++- Spend: `src/governance/spend.ts`.
++- Decisions: `src/decisions`.
++- Desktop: `AcpClient` in `apps/desktop/src/acp/client.ts`, settings in `RoutingSettings.tsx`, panels registered through `sideSlots.ts`.
++- Telegram: `src/remote/hub.ts`, `command-router.ts`, `service-topics.ts`. Whether service topics can host the assistant chat is an open question (plan task A0.1).
++
++## 8. Acceptance criteria
++
++1. A session that opted in and raises a `read-only-tool` request under `answer` is answered by the assistant, and the journal has one record with `decidedBy: assistant`.
++2. The same request under `suggest-only` produces one Telegram message with a suggested answer, no answer reaches the session until a button is pressed, and the journal records `decidedBy: operator`.
++3. For each floor class, a rights file set to `answer` is rejected at load.
++4. Stopping the assistant while a request is pending leaves the request with the operator. No allow and no deny is recorded for it.
++5. A duplicate button press changes nothing.
++6. A request whose session state changed before delivery is dropped and asked again.
++7. After a restart, a pending request is shown again and can still be answered once.
++8. Revoking an answer sets the record to revoked and shows it in Desktop and Shell.
++9. The Desktop panel and `keryx assistant pending` show the same pending list for the same state.
++10. With a spend cap of zero, every request is escalated.
++
++Verification for each criterion is the test named in the PRD requirement it covers. Mapping of specification criteria to the PRD requirements and tests:
++
++| Criterion | Requirement | Test |
++|---|---|---|
++| 1 | R5, R16 | `src/assistant/answer-provider.test.ts` (A2), `audit-journal.test.ts` |
++| 2 | R13, R14, R16 | `telegram-escalation.test.ts`, `audit-journal.test.ts` |
++| 3 | R8, R11 | `never-auto-floor.test.ts`, `rights-file.test.ts` |
++| 4 | R6 | `fail-open-to-human.test.ts` |
++| 5 | R14 | `telegram-callbacks.test.ts` |
++| 6 | R10 | `stale-answer.test.ts` |
++| 7 | R15 | `restart-recovery.test.ts` |
++| 8 | R16 | `audit-journal.test.ts` |
++| 9 | R17 | `src/commands/assistant.test.ts`, `apps/desktop/src/assistant/` |
++| 10 | R3 | `spend-cap.test.ts` (A2) |
++
++Criteria 1 and 10 need phase A2 and are not in flow 540; the flow's own criteria are in its `acceptance-criteria.md`.
+
+--- docs/requirements/roadmap.md
+@@ 1,22 @@
+ # Requirements Roadmap
+-Version: 0.29.45
++Version: 0.29.46
+ 
+ ## Status
+ 
+ This roadmap tracks Metaproject requirements packages and their implementation
+ state. Runtime claims must be backed by source, tests, or a verification report.
+ 
+ Loose findings that have no package yet live in `backlog.md` beside this file —
+ work found while doing something else and deliberately left undone, each entry
+ carrying the measurement that found it and the reason it was not done then.
+ 
+ <!-- retired-spellings-ok: section — a dated record of what each release stated at the time; renaming commands inside it would make the record claim a spelling that did not exist on that date -->
+ > **Changelog**
+ >
+ > - **0.29.45** — [Keryx Desktop: навигация, правая панель и GitHub](keryx-desktop-navigation/README.md). **Stages 0–4 on `main`; Stage 5 cleanup + built-app acceptance open.** Stages 0–4 shipped (kit, GitHub layer, item modal, side rail, GitHub group / four modules — PRs including #1500, #1501, #1507). Stage 5 drops leftover IssuesView origin wiring, adds [built-app-acceptance.md](keryx-desktop-navigation/built-app-acceptance.md) (operator-filled; empty until a person runs a built Desktop), updates package status. Owner two-week benefit note still empty. AC1–AC20 covered by Desktop CI tests; not claimed from a built app until the operator table says so. Package 0.4.0.
+ > - **0.29.44** — [Keryx Desktop: навигация, правая панель и GitHub](keryx-desktop-navigation/README.md). **Spec ready: decisions D1–D13 and criteria AC1–AC20 frozen by the owner on 2026-12-12; nothing implemented, no Flow.** Four main views instead of six; a vertical rail of side-panel groups replaces the six flat tabs and the title-bar toggles; Pull requests and Issues move into a GitHub group shown only while GitHub is connected, with details in a modal and full boards in an "Expand" modal; GitHub data, the watcher-status read and the Pull requests indicator move into a per-window layer first (GitHub polling stays with keryx on the project host). Decision D6 revises the title-bar toggles of Desktop Client D-13, which now carries a note.
+ > - **0.29.43** — [Hub session sync, shared metaproject and phone client](hub-session-sync/README.md). **All ten phases (P1 to P7) and the first round of review fixes are merged into the package branch `docs/hub-session-sync`; nothing is released and nothing is on `main`.** Proven by tests inside one process and by CI, plus a real-browser script run by hand (Chrome only). Not run: a deployed Hub, a second machine, a real phone, a real push service, real Telegram. Four more owner decisions (D-19 to D-22) settle rewind of a restored session, who controls a live share, restore with an unconfigured model, and the author of a live shell. User guide: `docs/docs/guides/team-hub-session-sync.md`; operator guide: `docs/docs/team-hub-deployment.md`.
+ > - **0.29.42** — [Hub session sync, shared metaproject and phone client](hub-session-sync/README.md). **Spec ready; implementation started 2026-12-07, nothing merged yet.** The owner settled every open decision, including the reversal of "no hosted shared memory". Phases land as separate pull requests into the package branch.
+ > - **0.29.41** — [Hub session sync, shared metaproject and phone client](hub-session-sync/README.md). **Draft requirements; nothing implemented, no Flow, no frozen criteria.** The Hub becomes a store for restorable session history — one-way upload from the local session store at turn boundaries, restore on any client as a new local session, private to the author by default — without executing agents. Adds more metaproject document kinds to Hub import and context sync, and a phone client as the installable Hub web application with Web Push plus links from Telegram. Seven open decisions remain for the owner freeze. Decided so far: personal tokens identify a person from the command line, synced sessions upload tool calls and results but no reasoning, and restore simplifies tool history for providers that need replay data.
+ > - **0.29.40** — [Keryx External Child Channel](keryx-external-child-channel/README.md) is implemented on `main`: status moved from "draft — not implemented" to "implemented; not yet run in Keryx Desktop". Waves 1 to 3 of its implementation plan are merged (contracts and escalation rules in `src/harness/external/child/`, channel core, gate, idle wake and review floor in `src/acp/child-channel*.ts`, Desktop views in `apps/desktop/src/session/`), and eleven scenarios ran with real `claude`, `codex` and Grok Build children through a script ACP client (`evidence/e2e-runs.md`). Not shown by a run: the Desktop application itself, `agy`, a review that clears the review floor, a child that repeats itself. Escalation thresholds are the specification's defaults, not tuned. Package 0.7.0.
+ > - **0.29.39** — [Keryx External Child Channel](keryx-external-child-channel/README.md). Draft requirements, nothing implemented. A parent-to-children channel inside one Keryx Desktop session: the model starts several external agents (`claude`, `codex`, `agy`, Grok Build) as managed children without waiting, receives every ended turn as a child message, sends follow-ups, stops a child, and is woken when idle under the wake cap. Children run headless, one turn at a time, continued by the vendor's session resume, each in its own git worktree and branch from the shared `src/worktree/` mechanism; a child's permission requests go to keryx's gate and a child never publishes. A child is started with a structured brief and ends every turn with a report in one JSON schema; keryx delivers an envelope with its own measurements and loop signals, and keryx continues a healthy child by itself, escalating to the parent by fixed rules when the child is done, needs context, is blocked, loops or drifts (no turn limit, up to ten children). The parent merges children's branches and merged work is held to review before publishing. One level; shown in the session tree and the Subagents tab. The agent bus is not changed. The headless and resume paths, each agent's permission tier, the ACP wake path and the Metaproject inside a child's worktree are unverified and are the first phase; Grok Build has no adapter yet.
+
+--- docs/requirements/roadmap.md
+@@ 794,822 @@
+ | [Keryx Metaproject-Native Harness](keryx-metaproject-native/README.md) | implemented (Phases 1–3 + S1/MP-6/MP-5a; Phase 4 and legacy-adapter retirement pending) | A single typed `MetaprojectPort` + schemas so the harness, interactive agent, and MCP server reach graph/wiki/memory/context in-process from one source (replacing subprocess wrappers and hardcoded MCP adapters), plus a universal, schema-published Task Manager (`flow-state.schema.json` + `ManagedFlowPort`) any runtime can drive while preserving the D-02 invariant. **Phases 1–3 shipped** (`src/harness/tool/metaproject-{port,adapter,operations}.ts`, `src/mcp/metaproject-tools.ts`, `flow-state` schema + `keryx flow schema` CLI; flows 037/038/040). **Flow 122 (PR #207) closed the harness-core `RunDeps.metaprojectPort` seam (S1), the MP-6 blast-radius escalation wiring, and the MP-5 `wikiBacklinks` operation.** Genuinely open: Phase 4 policy-context enrichment, legacy MCP adapter retirement, and subprocess-wrapper retirement. |
+ | [Keryx Skills Runtime Tools](keryx-skills-runtime-tools/README.md) | draft, nothing implemented | Two new `MetaprojectOperation` descriptors, `skills_catalog` and `skill_load`, extending the Metaproject-Native Harness's single-source operation registry so `.metaproject/skills/` gains a structured discovery/load path in all three existing projections (agent tool, `ToolRegistry`, MCP) instead of relying solely on `CLAUDE.md`/`index.md` prose a connected agent must voluntarily read and obey. Complementary Claude-Code-specific step materializes installed gdskills into `.claude/skills/<name>/SKILL.md` so that assistant's own native `Skill` tool handles discovery/disclosure without new keryx code. Grounded in a comparative review of Claude Code's own Skill/WebFetch design and five open-source CLI forks. Verification mechanism and non-Claude-Code slash-command exposure explicitly deferred (D-03/D-04); prose routing stays as fallback, not removed (D-05). |
+ | [Keryx Multi-Agent Engine](keryx-multi-agent-engine/README.md) | implemented (A→B→C→D, flows 088–101, 171) | Subagent orchestration over the Project Agent Harness: a fail-closed `resolveChildModel` resolver adding explicit-or-inherit model/provider selection, a policy-gated provider allowlist with scoped credentials, subagent depth/count caps and a single shared budget ledger (including the previously-deferred `maxCostUnits` cost dimension landed in flow 101), a deterministic monitoring fold (`keryx agents monitor <events-file>`), child-output injection quarantine, adaptive cost-aware model escalation, git-worktree isolation, and bounded peer messaging. **All of A→B→C shipped** as flows 088–101 with AC1–AC8 tests green. **Phase D (added 2026-08-18, shipped flow 171):** bounded concurrent execution of sibling `spawn_subagent` calls in one turn via new `executeWaves` executor in `scheduler.ts` (AC9/SC7, with `AgentDeps.maxSubagentConcurrency` default 3 and concurrent grant safety verified) and a structured six-value completion status (`Completed|BudgetExhausted|Timeout|Denied|Error|NoProgress`) via new `SubagentCompletionStatus` type and `finishReason` threading (AC11/SC8), closing a silent-false-success gap — both found via direct code investigation plus reference study against OpenAI Codex CLI and two other harnesses. Genuinely remaining: a live `keryx agents` snapshot against a running run and a dedicated `orchestrator-state` fold. |
+ | [Keryx MCP Servers](keryx-mcp-servers/README.md) | **P0–P3a all shipped in the 0.2.94 release (PRs #522, #526, #527, #528). Versions 0.2.90–0.2.93 were bumped during development and never published. P3b (OAuth) open** | Shipped in P0: native JSON user/project config with `${VAR}` expansion and the personal enable/disable overlay (`src/mcp-servers/config.ts`, `store.ts`), the stdio connect seam on the existing `src/mcp-client/`, concurrent start that survives a server that fails (`manager.ts`, AC8), the `server__tool` catalog (`catalog.ts`), the fixed `search_tool`/`use_tool` pair (`tools.ts`), per-call risk classification routed into keryx's own `resolveApprovalDecision` and fail-closed when headless (`approval.ts`), a credential-stripped child environment reusing `EXTERNAL_ENV_DENY` (`spawn-env.ts`), and `keryx mcp list\|add\|remove\|enable\|disable\|doctor` (`src/commands/mcp-servers.ts`). Verified end to end against a real spawn: `keryx mcp doctor` dialling `keryx serve-mcp`. That run raised **D-13 (open)** — 19 of keryx's own 45 tools reachable, 26 skipped for a `.` in the name, because §5.1 specifies skip rather than sanitise; P0 ships the specification as written. Genuinely open: HTTP/SSE transports, OAuth + owner-only credentials, read-only compat import of Cursor/Claude/`.mcp.json`/Grok TOML, and repointing TUI `/mcp` at the consumer (`/mcps` is never registered, D-04, already guarded). Outbound consumer of operator-configured third-party MCP servers in `keryx shell`, specified as a two-tool model bridge: native JSON user/project config, stdio + streamable HTTP, `server__tool` catalog, model access via `search_tool`/`use_tool` (not a dump of every MCP tool onto the provider list), `keryx mcp add\|list\|remove\|enable\|disable\|doctor` on the name freed by the 0.2.85 publisher rename, TUI `/mcp` becoming the consumer while the installer keeps `/integrations` (`/mcps` is never registered, D-04, already guarded), OAuth + owner-only credentials, read-only compat import of Cursor/Claude/`.mcp.json`/Grok TOML. New module `src/mcp-servers/`; generalizes `src/mcp-client/` transports only. Does not change inbound `keryx serve-mcp` or Codex elicitation. |
+ | [Keryx MCP Client](keryx-mcp-client/README.md) | **implemented (flow 182); all 9 acceptance criteria confirmed, including live-process verification** | Gives keryx's agent loop an MCP client, scoped to one consumer: `codex mcp-server`'s `elicitation/create` requests, the mechanism `keryx-external-agent-runtime` D-03 named as the credible path to the mutating external worker D-04 deferred. Scoped to codex only — Claude's non-interactive `--permission-prompt-tool` restriction blocks the same path for `claude-cli`, confirmed via public documentation. Reaffirms push over pull (studied a Telegram-relayed Pattern 1, which works only under an interactive, non-`-p` Claude Code session). Ships a second, MCP-shaped supervision path for `codex-cli` (`src/mcp-client/`, `src/harness/external/supervise-mcp.ts`'s `gatedSuperviseCodexMcpRun`), additive alongside the existing line-stream `superviseExternalRun` path which `claude-cli` keeps unchanged — real, tested, and capability-gated the same way the existing path is, but **not wired into `dispatch.ts`/`registry.ts`'s default production routing in this release**; `codex-cli` dispatches still resolve through the existing `codex exec` codec until a follow-up package makes that cutover. Elicitation responses route through `resolveApprovalDecision` (`src/commands/agent.ts`'s only caller, already gating every `spawn_subagent` dispatch) via the existing `requestApproval` prompt — not `src/harness/mutation/`, whose one caller is the unrelated extension-execution system. No tool registry touched. Capability-gated via the existing `gdskills.external-agents` descriptor; TUI surfaces a pending elicitation through the existing write-risk approval prompt path. `keryx-external-agent-runtime`'s D-03/D-04 were revised accordingly, without lifting that package's own release gate. Verified against the real, live `codex mcp-server` (codex-cli 0.147.0), not only fixture replay: `fixtures/mcp-client/codex/` has three genuinely `captured: true` scenarios plus two honestly `*.SYNTHETIC.jsonl`-caveated ones, and two flag-gated live smoke tests (excluded from CI, matching the flow-176 precedent) prove spawn+handshake and a full approve/decline elicitation round-trip against the real binary. The deferred general consumer is now [keryx-mcp-servers](keryx-mcp-servers/README.md). |
+ | [Keryx External Agent Runtime](keryx-external-agent-runtime/README.md) | **implemented (read-only release, flow 176); never run against a real process** | A second child **runtime** behind the already-shipped `spawnChild`: instead of an in-process agent loop, an external child spawns the vendor's own coding CLI (`codex exec`, `claude -p`) and its event stream is folded onto the existing `agent-event` contract, so `reduceAgents`, the shared `RemainingBudgetLedger`, `maxTreeDepth`, `quarantineChildSummary` and `SubagentCompletionStatus` all apply unchanged. Motivation: the operator's paid subscriptions drive capable agents keryx cannot otherwise reach, because `keryx-provider-auth` D-01 rightly refuses to consume subscription OAuth tokens. **D-01 here draws the boundary narrowly** — keryx runs the vendor's already-authenticated client and never obtains, reads, stores or proxies a credential, *not even to check whether a login exists*; the consequence accepted deliberately is that there is no cheap liveness probe, so availability has a third state, `not probed`. **Read-only only in this release**, held by three mechanisms of which only one is a guarantee: the CLI's sandbox flag, a tool deny-list naming delegation routes (which cannot be shown complete — escape routes in the reference implementation were found only by interrogating the agent), and a **disposable detached worktree**, which is the load-bearing layer. The `runtime` block on `subagent-dispatch` carries `sandbox: read-only \| worktree-write` from the first version, and `worktree-write` is schema-valid but refused at runtime, so the mutating worker needs no breaking change later. A **metadata registry plus one codec module per CLI** (`codex-cli`, `claude-cli`), because the two differ structurally rather than parametrically — `codex exec` narrates itself on stderr and prints the files it reads, while `claude -p` prints its login refusal to *stdout with exit 0*, so "exit 0 and non-empty means success" is true for one and false for the other. Headless is **not** fire-and-forget: `--input-format stream-json` makes the channel bidirectional, so the operator steers a running agent through the existing `src/tui/main-queue.ts` helpers (`force` becomes kill-plus-resume against a keryx-assigned session id) while the parent agent reads only a folded, trigger-driven view — a parent reading the raw stream would spend more of its own budget than the subscription saves. External output is **input, never evidence**; failure returns a named status with no fallback of any kind. Off by default, opt-in via `src/capability/`, hard disabled under remote transports and CI. |
+ | [Keryx OS Sandbox](keryx-os-sandbox/README.md) | implemented (macOS full; Linux filesystem + network-off only) | Kernel-enforced containment under the policy engine: workspace-write filesystem boundaries and secret read-deny via macOS Seatbelt / Linux bubblewrap, network off/on/restricted, a loopback domain-allowlist proxy with reported allow/deny rulings, credential masking behind a per-run sentinel, and opt-in TLS termination for HTTPS masking. Zero new npm dependencies. Fails closed when a launcher is missing or a posture is unsupported — the domain allowlist, credential masking and TLS termination are macOS-only and refuse to run on Linux rather than degrading to full host network. Includes human and agent guides plus a manual verification runbook. |
+ | [Keryx Sandbox Credential Auto-Mask](keryx-sandbox-credential-auto-mask/README.md) | implemented (P0–P0.b; PR #175–179) | Auto-derive HTTPS credential masks when restricted OS sandbox is on; fail-closed TLS (ADR-0007). **P0** resolver. **Verify** dual-axis. **P1** global `sandbox.json`. **P2** project `.keryx/sandbox-policy.json` + init skeleton. **P0.b** flipped the built-in unset-`maskMode` default from `manual` to **`auto`** and added a flag-gated live dual-axis smoke test (flow 108). Order: env → project → global → built-in (`auto`). Secrets: user-global `auth.json` only. |
+ | [Keryx Sandbox Harness Hardening](keryx-sandbox-harness-hardening/README.md) | implemented (H1+H2+H3-light) | Operator/security edge after live deep probe: harness **mask-without-TLS fail-closed**, structured spawn diagnostics (exit-71 class), portable **deep-probe** script + REPORT schema, agent rules for **network.decisions** over curl exitCode. Does not re-architect OS sandbox. H0 docs were already on main. Related already-landed UX: tool budget 48 (PR #180), multiline shell allow (PR #181). |
+ | [Keryx Project Agent Harness](keryx-project-agent-harness/README.md) | implemented (Release 0 + most of Release 1/2) | The execution loop that lets a model operate on a project through controlled tools while keeping the project brain local, durable, auditable, and reproducible. `src/harness/` is a substantial runtime (~175 files across 30 subdirectories): append-only session, allow/ask/deny policy engine, tool registry, provider port (fake + Anthropic + Ollama adapters), resume/recovery, branch/compaction, guarded mutation + approval, child-agent isolation (see Multi-Agent Engine), bounded parallel scheduling, extensions, OS sandbox integration, replay, completion, budget, and monitor. CLI: `keryx harness run|exec|extension|wave`. Release 2+ still open: harness TUI, network broker-mediated tools, full-strength executable extensions, provider-side session storage, external compatibility adapters. |
+ | [Keryx OpenTUI Shell](keryx-opentui-shell/README.md) | implemented (default shell; flows 059–066) | Full-screen OpenTUI (`@opentui/core`) interactive shell replacing the line-based `node:readline` renderer: live `/` command composer, persistent composer region, component-based rendering, with the deterministic agent driver and pure render helpers unchanged. The TUI is **the default shell when `stdout.isTTY`**; `--tui`/`--no-tui` flags and a graceful readline fallback remain. ADR-0005 Accepted. Additive features shipped beyond the original Phase 0–5 spec: side-workers, multi-agent spawn wiring, dual-store session persistence. Shared interactive tools + approval across TUI and readline (`web_fetch` is not TUI-only). |
+ | [Keryx OpenTUI Modal and Tabs](keryx-opentui-modal-tabs/README.md) | implemented (flow 154) | Reusable `openModal` host in `src/tui/modal-host.ts`: dimmed backdrop, titled panel, tab strip, Esc dismiss, `shell-chrome` overlay registration. No slash command of its own. |
+ | [Keryx OpenTUI Session Info](keryx-opentui-session-info/README.md) | implemented (flows 155; 0.2.36–0.2.37) | `/status` inspector on the shared host (Status + Context; Workspaces / Flow only when the session referenced them). `/session-info` and `/info` are not aliases. Sibling `/flows` lists project flows on the same host. |
+ | [Keryx OpenTUI Shell UX & Layout Remediation](keryx-tui-ux-remediation/README.md) | proposed (PRD + spec ready) | Remediation of modal backdrop bleed-through, unified /model and /sessions modals, auto-follow scroll tracking, non-destructive block navigation exit, adaptive modal height, and responsive typography polish. |
+ | [Living Wiki + Graph](keryx-living-wiki-graph/README.md) | **implemented (phases 0, 1, 2, 5 + agent surfaces); phase 3 deferred on measurement, phase 4 an unneeded optimisation** | Makes gdwiki observably fresh by connecting it to gdgraph, which today it is not connected to at all: `src/gdgraph/**` contains zero references to the wiki, `GraphNode` is `{id, kind, path, language}`, and no "page describes code" edge exists — so "which pages does this change affect" is currently unanswerable by construction. Adds `wiki-page` nodes and a `describes` edge (LWG-1), content hashes on file nodes (LWG-2), a `VerifiedAt: <git sha>` page provenance field so staleness is `git log <VerifiedAt>..HEAD -- <paths>` rather than a hash comparison (LWG-4), and machine markers around the `## Reference (from code graph)` section so a deterministic writer can refresh it on `accepted` pages without touching human prose (LWG-5) — closing the gap where `writeCollectedPage` (`src/wiki/service.ts:791-804`) freezes the machine half along with the human half, by design and with a comment saying so. Change classification (`added`/`removed`/`signature`/`body`/`cosmetic`/`moved`, LWG-7) reuses the existing symbol layer's `SymbolNode.signature` rather than adding an AST diff, and the `cosmetic` class exists specifically to stop the current `computePageNodeHash` sha256 from manufacturing work on reformatting. A git hook appends to an append-only freshness queue within a 50 ms budget (LWG-9) and `keryx wiki freshness` drains it into a read-only categorized backlog modeled on `src/sac/catch-up.ts` (LWG-10). Prose enrichment stays delta-scoped and may route through the already-real SAC propose/review path (`src/sac/wiki-owner-writer.ts`, today limited to emitting `decisions/sac-<id>.md`), never auto-accepting (LWG-12). Adapted from RepoDoc (arXiv 2604.26523) — its four-stage pipeline, doc nodes in the code graph, and edge-type-driven propagation without a hop limit — with three deliberate departures: git-revision provenance instead of hashes alone, a human review contour RepoDoc has no equivalent of, and an explicit anti-entropy anchor against model-rewrites-model drift. Explicit non-goals: file-watcher realtime, auto-accepted prose, and the `semantic-impact` edge (needs embeddings; would make v1 non-deterministic). Depends on nothing; Phase 4 (incremental graph build) is pure optimization and blocks no other phase. |
+ | [Structured File-Edit Tools](structured-file-edit-tools/README.md) | implemented (P0–P3, package complete) | `apply_patch`: a `risk: "write"` tool taking a standard multi-file unified diff, applied via a constrained `git apply` argv call (stdin, no shell string) and confined by the existing `confineToRoot`. Collapses N `shell_exec`-per-edit calls into 1 non-read budget slot. The approval gate (`GatedToolRisk`/`executeCall`/`resolveApprovalDecision`) was extended to a real `write` path — previously hard-denied unconditionally — backed by **ADR-0010**, with a new escalation classifier (`src/lib/patch-risk.ts`: delete / `.git` touch / many-files / credential-path). System prompt steers edits toward `apply_patch` over `shell_exec`. The approval prompt (readline and TUI) renders the full patch via `classifyDiffLine` instead of raw JSON. Documented non-goal: a "remember this pattern" auto-allow mechanic for edits. |
+ | [Keryx Shell Split](keryx-shell-split/README.md) | P1/P2 implemented (flows 276-278, PRs #623, #625, #631); P3/P4 not started | The two shell god-files were pinned by 17 test files reading them as text — 51 read sites of substrings, `indexOf` offset comparisons and fixed character windows — so a behaviour-preserving move failed tests that could not distinguish a move from a break. Down to 34 sites across 12 files. The seam work also found a live bug: `serve.ts` registered a `process.once` teardown handler that a repo-wide ban had never scanned for, so a second Ctrl-C killed `keryx serve` mid-drain. Remaining audits and the seam each waits on are listed in the package. |
+ | [Keryx Audit Remediation](keryx-audit-remediation/README.md) | R1, R2 implemented (flow 354, PR #774, 0.3.18); R3–R5 draft | 22 confirmed findings from the 2026-09-27 audit left open: provider stream contracts (EOF mid tool-call, in-stream errors, call ids), harness/shell error boundaries, redaction entropy and injection evasions, outbound URL screening, eight import cycles, the secret scan and health gates on keryx's own tree. Same-day fixes (0.3.14–0.3.16) recorded as closed. |
+ | [Keryx P0 Improvements](keryx-p0-improvements/README.md) | W5 implemented (flow 353, PR #773, 0.3.17); W1–W4 draft | Five workstreams from the 2026-09-27 functional review: external agents run live (W1), `/rewind` file snapshots (W2), review as a GitHub Action with verifier status (W3), remote approval transport (W4), first-hour fixes — `keryx doctor`, did-you-mean, `mcp list` exit codes, memory search, health detection (W5). Package carries the review and the P1/P2 backlog. |
+ | [Keryx Antigravity Agent](keryx-antigravity-agent/README.md) | **implemented (read-only, flow 357, 0.3.26)**; live run through keryx recorded | Google's Antigravity CLI (`agy`) as a line-stream external agent: registry row, stream-json codec, empty credential allowlist, `/external` block-list default, one-time consent, tool denials reported as `Denied`. `worktree-write` refused until line-stream writes exist. |
++| [Keryx Operator Assistant](keryx-operator-assistant/README.md) | draft (PRD, specification and plan written; nothing implemented) | A persistent per-machine assistant that answers granted approval requests and questions for sessions, escalates the rest to the operator in a Telegram topic with a suggested answer, and journals every decision; Desktop panel and Shell command; suggest-only first. |
+ 
+ ## Collaborative Hub work metadata — implementation started 2026-11-01
+ 
+ [PRD, specification and implementation plan](hub-work-management/README.md) define Flow / Intent / Attempt / Evidence / Decision. Implementation is tracked in local Flow480 on feat-hub-work-management, UI in feat-hub-workspace-design. Git code exchange is out of scope. Candidate tests/review and owner acceptance remain required; this is not a deployed or accepted release.
+ 
+ ## Understandable Hub Flow acceptance — implementation started 2026-11-03
+ 
+ [PRD, frozen specification and plan](hub-flow-acceptance/README.md) define result narrative, reproducible checks, honest criterion coverage and human acceptance/return. Owner froze Hub Flow `01ca60d4-7607-494f-9fcb-c23fa01d6aac` and started implementation. Branch `feat-hub-flow-acceptance` starts from current main; API, migration-on-copy, UI and independent-review gates remain pending. No production deployment or owner acceptance is claimed.
+
+--- src/acp/assistant-leg.test.ts
+@@ 1,240 @@
++// The assistant leg of the ACP races (flow 540, task T6, A1.1). Without opt-in the race is the one that
++// was there before; with it, the operator's answer through the assistant is one more way to settle it.
++
++import { afterEach, beforeEach, describe, expect, test } from "bun:test";
++import { existsSync, mkdtempSync, rmSync } from "node:fs";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import { listPending, requestStatus, resolveRequest } from "../assistant/broker";
++import { assistantDirPath } from "../assistant/paths";
++import type { AcpClientRequestOutcome } from "./client-requests";
++import { assistantOptedIn, createAssistantSeam, raceWithAssistant, stateRefOf } from "./assistant-leg";
++import { raceProjectedApproval } from "./telegram-approval";
++
++let dir: string;
++beforeEach(() => {
++  dir = mkdtempSync(path.join(tmpdir(), "keryx-acp-assistant-"));
++});
++afterEach(() => {
++  rmSync(dir, { recursive: true, force: true });
++});
++
++const choices = [
++  { optionId: "allow_always", name: "Always allow", kind: "allow_always" as const },
++  { optionId: "allow_once", name: "Allow once", kind: "allow_once" as const },
++  { optionId: "reject_once", name: "Reject", kind: "reject_once" as const },
++];
++const ON = { KERYX_ASSISTANT: "1" };
++const allowOnce = { outcome: { outcome: "selected", optionId: "allow_once" } } as const;
++
++function pendingDesktop() {
++  let resolve!: (outcome: AcpClientRequestOutcome) => void;
++  const promise = new Promise<AcpClientRequestOutcome>((r) => { resolve = r; });
++  let cancelled = 0;
++  return { promise, resolve, cancelled: () => cancelled, cancel: () => { cancelled += 1; } };
++}
++
++async function waitFor<T>(read: () => T | undefined, ms = 2_000): Promise<T> {
++  const end = Date.now() + ms;
++  for (;;) {
++    const value = read();
++    if (value !== undefined) return value;
++    if (Date.now() > end) throw new Error("timed out");
++    await Bun.sleep(5);
++  }
++}
++
++describe("opt-in", () => {
++  test("only an explicit flag opts in", () => {
++    expect(assistantOptedIn({})).toBe(false);
++    expect(assistantOptedIn({ KERYX_ASSISTANT: "" })).toBe(false);
++    expect(assistantOptedIn({ KERYX_ASSISTANT: "0" })).toBe(false);
++    expect(assistantOptedIn({ KERYX_ASSISTANT: "yes please" })).toBe(false);
++    expect(assistantOptedIn({ KERYX_ASSISTANT: "1" })).toBe(true);
++  });
++
++  test("a session that did not opt in gets no seam and touches nothing of the assistant", async () => {
++    const seam = createAssistantSeam({ env: {}, dir });
++    expect(seam).toBeUndefined();
++    expect(existsSync(assistantDirPath(dir))).toBe(false);
++  });
++});
++
++describe("without the assistant leg the race is unchanged", () => {
++  test("the desktop answers and the result is the desktop's, with no assistant involved", async () => {
++    const desktop = pendingDesktop();
++    const result = raceProjectedApproval({ desktop: () => desktop.promise, cancelDesktop: desktop.cancel, current: () => true, choices, turnSignal: new AbortController().signal });
++    desktop.resolve({ kind: "result", result: allowOnce });
++    expect(await result).toEqual(allowOnce);
++    expect(desktop.cancelled()).toBe(0);
++    expect(existsSync(assistantDirPath(dir))).toBe(false);
++  });
++
++  test("a turn abort still settles it as before", async () => {
++    const desktop = pendingDesktop();
++    const turn = new AbortController();
++    const result = raceProjectedApproval({ desktop: () => desktop.promise, cancelDesktop: desktop.cancel, current: () => true, choices, turnSignal: turn.signal });
++    turn.abort();
++    expect(await result).toBeUndefined();
++    expect(desktop.cancelled()).toBe(1);
++  });
++});
++
++describe("the permission leg", () => {
++  const context = (over: object = {}) => ({ sessionId: "sess1", project: "/work/app", tool: "read_file", input: "src/a.ts", reason: "read a file", stateRef: stateRefOf("sess1", undefined), ...over });
++
++  function race(seam: NonNullable<ReturnType<typeof createAssistantSeam>>, desktop: ReturnType<typeof pendingDesktop>, ctx: object = {}, turn = new AbortController()) {
++    return raceProjectedApproval({
++      desktop: () => desktop.promise,
++      cancelDesktop: desktop.cancel,
++      assistant: seam.approvalLeg(context(ctx)),
++      current: () => true,
++      choices,
++      turnSignal: turn.signal,
++    });
++  }
++  const seamOf = () => {
++    const seam = createAssistantSeam({ env: ON, dir, deadlineMs: 5_000, pollMs: 5 });
++    if (seam === undefined) throw new Error("expected a seam");
++    return seam;
++  };
++
++  test("the operator's allow through the assistant settles the race as allow_once and closes the desktop", async () => {
++    const desktop = pendingDesktop();
++    const result = race(seamOf(), desktop);
++    const row = await waitFor(() => listPending(dir)[0]);
++    expect(row).toMatchObject({ sessionId: "sess1", project: "/work/app", tool: "read_file", class: "read-only-tool" });
++    resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "operator" }, dir);
++    expect(await result).toEqual(allowOnce);
++    expect(desktop.cancelled()).toBe(1);
++    expect(requestStatus(row.id, dir)).toMatchObject({ status: "answered" });
++  });
++
++  test("deny becomes reject_once, never an always option", async () => {
++    const desktop = pendingDesktop();
++    const result = race(seamOf(), desktop);
++    const row = await waitFor(() => listPending(dir)[0]);
++    resolveRequest(row.id, { status: "answered", answer: { decision: "deny" }, decidedBy: "operator" }, dir);
++    expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
++  });
++
++  test("an answer the assistant wrote itself is not accepted in this phase", async () => {
++    const desktop = pendingDesktop();
++    const result = race(seamOf(), desktop);
++    const row = await waitFor(() => listPending(dir)[0]);
++    resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "assistant" }, dir);
++    await Bun.sleep(50);
++    desktop.resolve({ kind: "result", result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
++    expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
++  });
++
++  test("an own-text answer is not a permission answer", async () => {
++    const desktop = pendingDesktop();
++    const result = race(seamOf(), desktop);
++    const row = await waitFor(() => listPending(dir)[0]);
++    resolveRequest(row.id, { status: "answered", answer: { decision: "other", text: "allow_always" }, decidedBy: "operator" }, dir);
++    await Bun.sleep(50);
++    desktop.resolve({ kind: "result", result: allowOnce });
++    expect(await result).toEqual(allowOnce);
++  });
++
++  test("the desktop winning closes the row so the operator cannot answer it afterwards", async () => {
++    const desktop = pendingDesktop();
++    const result = race(seamOf(), desktop);
++    const row = await waitFor(() => listPending(dir)[0]);
++    desktop.resolve({ kind: "result", result: allowOnce });
++    await result;
++    await waitFor(() => (requestStatus(row.id, dir).ok && (requestStatus(row.id, dir) as { status: string }).status === "dropped" ? true : undefined));
++    expect(resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "operator" }, dir)).toMatchObject({ ok: false, reason: "already-resolved" });
++  });
++
++  test("a deadline leaves the human legs to decide", async () => {
++    const seam = createAssistantSeam({ env: ON, dir, deadlineMs: 30, pollMs: 5 });
++    if (seam === undefined) throw new Error("expected a seam");
++    const desktop = pendingDesktop();
++    const result = race(seam, desktop);
++    await Bun.sleep(100);
++    desktop.resolve({ kind: "result", result: allowOnce });
++    expect(await result).toEqual(allowOnce);
++    expect(desktop.cancelled()).toBe(0);
++  });
++
++  test("a publish command is classified as a floor class in the row", async () => {
++    const desktop = pendingDesktop();
++    const result = race(seamOf(), desktop, { tool: "shell_exec", input: "git push origin main" });
++    const row = await waitFor(() => listPending(dir)[0]);
++    expect(row.class).toBe("publish");
++    desktop.resolve({ kind: "result", result: allowOnce });
++    await result;
++  });
++});
++
++describe("the question leg", () => {
++  const ask = {
++    question: "Which format?",
++    options: [
++      { id: "a", label: "Concise", description: "short", recommended: true },
++      { id: "b", label: "Detailed", description: "long" },
++    ],
++  };
++  const seamOf = () => {
++    const seam = createAssistantSeam({ env: ON, dir, deadlineMs: 5_000, pollMs: 5 });
++    if (seam === undefined) throw new Error("expected a seam");
++    return seam;
++  };
++
++  test("the operator naming an option settles the question and closes the desktop", async () => {
++    const desktop = pendingDesktop();
++    let cancelled = 0;
++    const raced = raceWithAssistant({
++      desktop: desktop.promise,
++      assistant: seamOf().askLeg({ sessionId: "s", project: "/work/app", request: ask, stateRef: "r" }),
++      cancelDesktop: () => { cancelled += 1; },
++    });
++    const row = await waitFor(() => listPending(dir)[0]);
++    expect(row).toMatchObject({ tool: "_keryx/ask_user", class: "question-clarify" });
++    resolveRequest(row.id, { status: "answered", answer: { decision: "other", text: "Detailed" }, decidedBy: "operator" }, dir);
++    expect(await raced).toEqual({ from: "assistant", answer: "b" });
++    expect(cancelled).toBe(1);
++  });
++
++  test("allow picks the recommended option; deny and unmatched text pick nothing", async () => {
++    for (const [answer, expected] of [[{ decision: "allow" as const }, "a"], [{ decision: "deny" as const }, undefined], [{ decision: "other" as const, text: "something else" }, undefined]] as const) {
++      const desktop = pendingDesktop();
++      const raced = raceWithAssistant({
++        desktop: desktop.promise,
++        assistant: seamOf().askLeg({ sessionId: "s", project: "/work/app", request: ask, stateRef: "r" }),
++        cancelDesktop: () => undefined,
++      });
++      const row = await waitFor(() => listPending(dir)[0]);
++      resolveRequest(row.id, { status: "answered", answer, decidedBy: "operator" }, dir);
++      await Bun.sleep(40);
++      desktop.resolve({ kind: "result", result: "desktop" } as unknown as AcpClientRequestOutcome);
++      const outcome = await raced;
++      if (expected === undefined) expect(outcome.from).toBe("desktop");
++      else expect(outcome).toEqual({ from: "assistant", answer: expected });
++    }
++  });
++
++  test("the desktop answering first wins and the leg stops waiting", async () => {
++    const desktop = pendingDesktop();
++    const raced = raceWithAssistant({
++      desktop: desktop.promise,
++      assistant: seamOf().askLeg({ sessionId: "s", project: "/work/app", request: ask, stateRef: "r" }),
++      cancelDesktop: () => { throw new Error("must not cancel the desktop"); },
++    });
++    await waitFor(() => listPending(dir)[0]);
++    desktop.resolve({ kind: "result", result: "x" } as unknown as AcpClientRequestOutcome);
++    expect((await raced).from).toBe("desktop");
++  });
++});
++
++describe("stateRefOf", () => {
++  test("is stable for one turn and different between turns", () => {
++    const a = {};
++    const b = {};
++    expect(stateRefOf("s", a)).toBe(stateRefOf("s", a));
++    expect(stateRefOf("s", a)).not.toBe(stateRefOf("s", b));
++    expect(stateRefOf("s", undefined)).toBe("s:idle");
++  });
++});
+
+--- src/acp/assistant-leg.ts
+@@ 1,222 @@
++// The seam between an ACP session and the operator assistant (flow 540, task T6, plan A1.1).
++//
++// A session that opted in gains one more leg in the races the server already runs: the permission
++// race (`raceProjectedApproval`) and the `_keryx/ask_user` question. The leg hands the request to the
++// assistant's inbox (src/assistant/broker.ts) and resolves when the OPERATOR's answer arrives there.
++// In this phase the assistant never answers by itself, so the leg is one more place a human can answer
++// from, next to the desktop and Telegram legs. It says nothing at a deadline or on any failure, and the
++// human legs carry on exactly as they did.
++//
++// Opt-in is a flag, `KERYX_ASSISTANT=1`, read ONCE when the server starts (one ACP server serves one
++// client connection, so this is per connection and, in practice, per session). A session without it
++// gets `createAssistantSeam() === undefined`: the server builds no leg, makes no call into the
++// assistant and touches no file of it. The race is then the code that was there before.
++//
++// What a leg may claim: for a permission, `allow_once` or `reject_once` only (the race enforces it, a
++// remote answer can never reach `allow_always`). For a question, an option the operator named, or the
++// recommended one when the operator pressed allow. Anything else is not claimed.
++
++import { randomBytes } from "node:crypto";
++import type { ApprovalMeta } from "../commands/agent";
++import { askViaAssistant } from "../assistant/answer-provider";
++import { resolveRequest } from "../assistant/broker";
++import { classifyRequest } from "../assistant/classifier";
++import type { AssistantRequest } from "../assistant/types";
++import type { AskUserAnswer, AskUserRequest } from "../lib/ask-user-contract";
++import { toolKindFor } from "./agent-io";
++
++export const ASSISTANT_ENV_FLAG = "KERYX_ASSISTANT";
++
++export interface AcpAssistantOptions {
++  /** Test seam for the environment the flag is read from. `process.env` otherwise. */
++  readonly env?: Record<string, string | undefined>;
++  /** Test seam for the assistant directory seam (`keryxConfigDir(dir)`). */
++  readonly dir?: string;
++  /** Test seam: how long a leg waits. The assistant's configured deadline otherwise. */
++  readonly deadlineMs?: number;
++  readonly pollMs?: number;
++}
++
++export function assistantOptedIn(env: Record<string, string | undefined>): boolean {
++  const value = env[ASSISTANT_ENV_FLAG]?.trim().toLowerCase();
++  return value === "1" || value === "true" || value === "on";
++}
++
++let turnCounter = 0;
++const turnRefs = new WeakMap<object, string>();
++/** A stable reference to "this turn of this session", for `sessionStateRef`: a new turn is a new state. */
++export function stateRefOf(sessionId: string, turn: object | undefined): string {
++  if (turn === undefined) return `${sessionId}:idle`;
++  let ref = turnRefs.get(turn);
++  if (ref === undefined) {
++    turnCounter += 1;
++    ref = `${sessionId}:turn-${turnCounter}`;
++    turnRefs.set(turn, ref);
++  }
++  return ref;
++}
++
++export interface ApprovalLegContext {
++  sessionId: string;
++  project: string;
++  sessionName?: string;
++  tool: string;
++  input: string;
++  meta?: ApprovalMeta;
++  reason: string;
++  stateRef: string;
++}
++
++export type ApprovalLeg = (signal: AbortSignal, claim: (answer: { decision: "allow" | "deny" }) => boolean) => void;
++
++export interface AskLegContext {
++  sessionId: string;
++  project: string;
++  sessionName?: string;
++  request: AskUserRequest;
++  stateRef: string;
++}
++
++export interface AssistantSeam {
++  approvalLeg(context: ApprovalLegContext): ApprovalLeg;
++  askLeg(context: AskLegContext): (signal: AbortSignal) => Promise<AskUserAnswer | undefined>;
++}
++
++/** Ids are at most 40 bytes of `[A-Za-z0-9_-]` (store.ts). */
++function newRequestId(): string {
++  return `ast${randomBytes(15).toString("hex")}`;
++}
++
++function clip(text: string, max: number): string {
++  return text.length > max ? text.slice(0, max) : text;
++}
++
++/** The seam for a session that opted in, or `undefined` for one that did not. Reads the flag once. */
++export function createAssistantSeam(options: AcpAssistantOptions = {}): AssistantSeam | undefined {
++  const env = options.env ?? process.env;
++  if (!assistantOptedIn(env)) return undefined;
++  const base = {
++    optedIn: true as const,
++    ...(options.dir === undefined ? {} : { dir: options.dir }),
++    ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
++    ...(options.pollMs === undefined ? {} : { pollMs: options.pollMs }),
++  };
++
++  /** A request nobody is waiting for any more must not stay pending for the operator. */
++  const closeWhenSettledElsewhere = (id: string, signal: AbortSignal): void => {
++    const close = (): void => {
++      try {
++        resolveRequest(id, { status: "dropped", reason: "settled-by-session" }, options.dir);
++      } catch {
++        // The row stays pending; the operator's press then finds nobody waiting. Never worse than that.
++      }
++    };
++    if (signal.aborted) close();
++    else signal.addEventListener("abort", close, { once: true });
++  };
++
++  return {
++    approvalLeg(context) {
++      return (signal, claim) => {
++        const kind = toolKindFor(context.tool);
++        const request: AssistantRequest = {
++          id: newRequestId(),
++          sessionId: context.sessionId,
++          project: context.project,
++          class: classifyRequest({
++            tool: context.tool,
++            kind,
++            project: context.project,
++            ...(context.meta === undefined ? {} : { meta: context.meta }),
++            ...(context.tool === "shell_exec" ? { command: context.input } : {}),
++          }),
++          kind,
++          tool: context.tool,
++          args: clip(context.input, 16_000),
++          reason: clip(context.reason, 1_000),
++          raisedAt: new Date().toISOString(),
++          sessionStateRef: context.stateRef,
++          ...(context.sessionName === undefined ? {} : { sessionName: context.sessionName }),
++        };
++        void askViaAssistant(request, { ...base, signal }).then((result) => {
++          if (result.kind !== "answered" || signal.aborted) return;
++          const decision = result.answer.decision;
++          if (decision === "allow" || decision === "deny") claim({ decision });
++        }).catch(() => undefined);
++        closeWhenSettledElsewhere(request.id, signal);
++      };
++    },
++
++    askLeg(context) {
++      return async (signal) => {
++        const { request: ask } = context;
++        const request: AssistantRequest = {
++          id: newRequestId(),
++          sessionId: context.sessionId,
++          project: context.project,
++          class: classifyRequest({
++            tool: "_keryx/ask_user",
++            kind: "ask",
++            project: context.project,
++            askUser: {
++              options: ask.options.length,
++              allowFreeform: ask.allowFreeform === true,
++              irreversible: ask.irreversible === true,
++              untrustedContent: ask.untrustedContent === true,
++            },
++          }),
++          kind: "ask",
++          tool: "_keryx/ask_user",
++          args: { question: clip(ask.question, 2_000), options: ask.options.map((o) => ({ id: o.id, label: clip(o.label, 200), description: clip(o.description, 500) })) },
++          reason: clip(ask.question, 1_000),
++          raisedAt: new Date().toISOString(),
++          sessionStateRef: context.stateRef,
++          ...(context.sessionName === undefined ? {} : { sessionName: context.sessionName }),
++        };
++        const pending = askViaAssistant(request, { ...base, signal });
++        closeWhenSettledElsewhere(request.id, signal);
++        const result = await pending;
++        if (result.kind !== "answered" || signal.aborted) return undefined;
++        const answer = result.answer;
++        if (answer.decision === "other") {
++          const text = answer.text.trim();
++          return ask.options.find((o) => o.id === text)?.id ?? ask.options.find((o) => o.label === text)?.id;
++        }
++        if (answer.decision === "allow") {
++          const recommended = ask.options.filter((o) => o.recommended === true);
++          return recommended.length === 1 ? recommended[0]?.id : undefined;
++        }
++        return undefined;
++      };
++    },
++  };
++}
++
++export type AssistantRace<D> = { from: "desktop"; value: D } | { from: "assistant"; answer: AskUserAnswer };
++
++/**
++ * The desktop's question raced against the assistant leg. The desktop's own outcome wins unless the
++ * assistant leg yields an answer first; an assistant leg that yields nothing never ends the wait.
++ */
++export async function raceWithAssistant<D>(options: {
++  desktop: Promise<D>;
++  assistant: (signal: AbortSignal) => Promise<AskUserAnswer | undefined>;
++  cancelDesktop: () => void;
++}): Promise<AssistantRace<D>> {
++  const controller = new AbortController();
++  const assistant = options.assistant(controller.signal).catch(() => undefined).then((answer) =>
++    answer === undefined ? new Promise<AssistantRace<D>>(() => undefined) : ({ from: "assistant", answer } as AssistantRace<D>),
++  );
++  const desktop = options.desktop.then((value): AssistantRace<D> => ({ from: "desktop", value }));
++  try {
++    const first = await Promise.race([desktop, assistant]);
++    if (first.from === "assistant") {
++      options.cancelDesktop();
++      // The desktop request settles as cancelled; its late result is dropped.
++      void desktop.catch(() => undefined);
++    }
++    return first;
++  } finally {
++    controller.abort();
++  }
++}
+
+--- src/acp/server.ts
+@@ 1,41 @@
+ import { loadLinkedProjectsPromptBlock } from "../lib/linked-projects";
+ import { readProcessIdentity } from "../lib/hub-machine/process-identity";
+ import { callerSessionEnv } from "../lib/caller-session";
+ // The ACP agent server loop (flow 285, T7/T8): wires the framer + dispatcher
+ // + keryx session/turn handlers over one stdio connection.
+ //
+ // Nothing but protocol frames reaches `options.write` — every diagnostic goes
+ // through `options.logError` instead, per the transport's own MUST NOT
+ // (`context.md` §0: "a stray console.log corrupts the stream").
+ //
+ // One call to `runAcpServer` is one connection, matching how a real ACP
+ // client launches the agent: a fresh subprocess per session. `initialized`
+ // and `clientCapabilities` are therefore connection-scoped local state, never
+ // module-level globals — two connections in the same test process (or two
+ // launches of the CLI) never see each other's state.
+ 
+ import { randomBytes, randomUUID } from "node:crypto";
+ import { RemoteClient } from "../remote/client";
+ import { ChannelsClient } from "../remote/channels-client";
+ import { raceProjectedApproval } from "./telegram-approval";
++import { createAssistantSeam, raceWithAssistant, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
+ import { AcpHubShares, trackHubPreview } from "./hub-share";
+ import { acpSessionSyncUpdates } from "./session-sync-status";
+ import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
+ import { addRestoreOriginNote, isRestoreOriginNoteLine } from "../session/sync/restore-note";
+ import { ProjectedDecision } from "./telegram-decision";
+ import { redactSensitiveText } from "../security/service";
+ import { ACP_TELEGRAM_SESSION_METHOD, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
+ import {
+   agentContextWindow,
+   buildAgentSystemInstruction,
+   generateControlNonce,
+   harnessEnvelopePrefix,
+   isReasoningEffortLevel,
+   REASONING_EFFORT_LEVELS,
+   resolveMaxAutoWake,
+   runAgentTurn,
+   scrubControlNonce,
+   type AgentDeps,
+   type AgentFinishReason,
+   type ReasoningEffortLevel,
+
+--- src/acp/server.ts
+@@ 211,252 @@
+ } from "./terminal-result";
+ import type { RunExternalFn, CreateRunExternalOptions } from "../harness/run-external-factory";
+ import type { SlateSessionRef } from "../session/slate-lifecycle";
+ import { busyRefusalText, findShellCommand, shellAvailableCommands, viewNotServedText } from "./shell-commands";
+ import {
+   createAcpSessionRewind,
+   runShellTextCommand,
+   type AcpSessionRewind,
+   type ShellCommandEffect,
+   type ShellCommandHost,
+   type ShellCommandOutcome,
+ } from "./shell-command-runners";
+ import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
+ import type { MetaprojectPort } from "../harness/tool/metaproject-port";
+ 
+ export interface AcpServerOptions {
+   /** Test-only binding seam. Production keeps Telegram session control disabled. */
+   readonly telegramBindingTestOnly?: { create?: TelegramBindingDependencies["create"] };
+   /** Trusted host composition gate; absent by default, never set from an ACP request. */
+   readonly telegramSessionEnabled?: boolean;
++  /** Operator assistant seam (flow 540). Opt-in is `KERYX_ASSISTANT=1`; these are test seams. */
++  readonly assistant?: AcpAssistantOptions;
+   readonly input: AsyncIterable<Uint8Array | string>;
+   readonly write: (chunk: string) => void;
+   readonly logError: (line: string) => void;
+   /**
+    * The provider every turn runs against. Absent only together with
+    * `providerUnavailable` (flow 287, AC2): the connection still initialises,
+    * and every `session/new`/`session/load` is refused with that message —
+    * never answered by a stand-in.
+    */
+   readonly provider?: ProviderPort;
+   /** Why there is no provider, naming what to configure and how. Sent as the refusal. */
+   readonly providerUnavailable?: string;
+   readonly providerId: string;
+   readonly modelId: string;
+   readonly agentInfo?: AcpImplementation;
+   /** Test seam: makes the control-nudge nonce of a session on its first prompt (default: `generateControlNonce`). */
+   readonly newControlNonce?: () => string;
+   readonly dataDir?: string;
+   /** Test seam for `_keryx/session_trash`: where the trash is (default: the user's real one). */
+   readonly trash?: Pick<TrashOptions, "home" | "platform" | "env">;
+
+--- src/acp/server.ts
+@@ 448,490 @@
+ }
+ 
+ /** Runs one ACP agent-server connection to completion (until `input` ends). */
+ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
+   let initialized = false;
+   let clientCapabilities: AcpClientCapabilities | undefined;
+   const profile: AcpProfile = options.profile ?? DEFAULT_ACP_PROFILE;
+   const shellProfile = profile === "shell";
+   const slashCommands = shellProfile ? ACP_SHELL_SLASH_COMMANDS : ACP_SLASH_COMMANDS;
+   const idSeq = options.idSeq ?? (() => randomUUID());
+   const registry = new AcpSessionRegistry({
+     providerId: options.providerId,
+     modelId: options.modelId,
+     ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+   });
+ 
+   const writeMessage = (message: JsonRpcResponseMessage | JsonRpcNotificationMessage): void => {
+     options.write(encodeAcpMessage(message));
+   };
+ 
++  // Operator assistant (flow 540): undefined unless this connection opted in, read once here.
++  const assistant = createAssistantSeam(options.assistant);
++
+   const telegramQuestions = new Map<string, { sessionId: string; project: () => boolean; revoke: () => void }>();
+ 
+   // This integration is not advertised and defaults closed until delegated turns,
+   // permissions and question projection have their own trusted execution boundary.
+   const telegramBindings = new TelegramSessionBindings({
+     incarnation: randomUUID(),
+     generation: () => randomUUID(),
+     held: (sessionId) => {
+       const state = registry.get(sessionId);
+       return state === undefined ? undefined : { project: state.resolvedRoot, lease: state.lease };
+     },
+     owns: (sessionId, lease) => registry.get(sessionId)?.lease === lease && registry.canPersist(sessionId),
+     create: options.telegramBindingTestOnly?.create ?? ((input) => new RemoteClient({
+       sessionId: input.sessionId, project: input.project, owner: input.owner,
+       ...(input.topicName === undefined ? {} : { name: input.topicName }),
+       ...(options.shellConfigDir === undefined ? {} : { dir: options.shellConfigDir }),
+       onLine: input.onLine, onStatus: input.onStatus, onChannelRevoked: input.onChannelRevoked, hubLink: input.hubLink,
+     })),
+     hubLink: (sessionId) => {
+       const dir = registry.get(sessionId)?.handle.dir;
+
+--- src/acp/server.ts
+@@ 925,979 @@
+ 
+   function handleProjectTelegramQuestion(params: unknown): { projected: boolean } {
+     requireInitialized("_keryx/telegram/project-question");
+     refuseIfStopping("_keryx/telegram/project-question");
+     const value = requireObjectParams(params, "_keryx/telegram/project-question");
+     const sessionId = requireStringField(value, "sessionId", "_keryx/telegram/project-question");
+     const requestId = requireStringField(value, "requestId", "_keryx/telegram/project-question");
+     if (Object.keys(value).some((key) => key !== "sessionId" && key !== "requestId") || !telegramControlEnabled() || !registry.canPersist(sessionId)) return { projected: false };
+     const pending = telegramQuestions.get(requestId);
+     return { projected: pending?.sessionId === sessionId && pending.project() };
+   }
+ 
+   /** `_keryx/ask_user` for one session; every non-answer is a declined question. */
+   const askClientFor = (sessionId: string): AskUserFn => async (request) => {
+     const turn = activeTurns.get(sessionId);
+     if (turn?.cancelled === true) return ASK_USER_CANCEL;
+     const generation = telegramBindings.currentGeneration(sessionId);
+     if (generation !== undefined && turn !== undefined && telegramControlEnabled() && vettedFormatQuestion(request)) return askVettedQuestion(sessionId, request, turn, generation);
+     if (generation !== undefined) void telegramBindings.send(sessionId, generation, "Waiting for the Desktop operator to answer a question.").catch(() => false);
+     let requestId: string | undefined;
+-    const outcome = await clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, askUserParams(sessionId, request), (id) => {
++    const desktopAsk = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, askUserParams(sessionId, request), (id) => {
+       requestId = id;
+       // Settled by `session/cancel` exactly like a pending permission ask.
+       turn?.permissionRequestIds.add(id);
+     });
++    // An opted-in session also lets the operator answer through the assistant (flow 540); without it this is the plain await.
++    const assistantAsk = assistant?.askLeg({ sessionId, project: registry.get(sessionId)?.resolvedRoot ?? "", request, stateRef: stateRefOf(sessionId, turn) });
++    const raced = assistantAsk === undefined ? undefined : await raceWithAssistant({
++      desktop: desktopAsk,
++      assistant: assistantAsk,
++      cancelDesktop: () => { if (requestId !== undefined) clientRequests.cancel(requestId, "the question was answered through the assistant"); },
++    });
++    const outcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
+     if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
++    if (outcome === undefined) return raced?.from === "assistant" ? raced.answer : ASK_USER_CANCEL;
+     if (outcome.kind === "error") {
+       options.logError(
+         `acp: ${KERYX_ACP_EXTENSION_METHODS.askUser} refused by the client (${outcome.error.code}: ${outcome.error.message}); ` +
+           "the question counts as declined",
+       );
+       return ASK_USER_CANCEL;
+     }
+     if (outcome.kind === "closed") {
+       options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.askUser} went unanswered (${outcome.reason}); the question counts as declined`);
+       return ASK_USER_CANCEL;
+     }
+     return askUserAnswerFromResult(outcome.result, request);
+   };
+ 
+   const openIssueAsks = new Map<string, ReturnType<AskUserFn>>();
+   const askUserFor = (sessionId: string): AskUserFn => async (request) => {
+     const state = registry.get(sessionId);
+     const bound = state && issueContextForSession(state.handle.dir, options.dataDir);
+     if (!state || !bound?.launch.flow) return askClientFor(sessionId)(request);
+     const saved = rememberIssueQuestion(state.handle.dir, bound, request);
+
+--- src/acp/server.ts
+@@ 1441,1514 @@
+       if (turn.cancelled) {
+         return undefined;
+       }
+       if (!clientAnswersPermissions) {
+         options.logError(
+           `acp: ${ACP_CLIENT_METHODS.sessionRequestPermission} not asked for ${ask.toolCall.name ?? "a tool call"}: ` +
+             "this client already refused the method; the call is denied",
+         );
+         return undefined;
+       }
+       const params: AcpRequestPermissionRequest = {
+         sessionId,
+         toolCall: ask.toolCall,
+         options: [...ask.options],
+       };
+       let requestId: string | undefined;
+       const currentGeneration = telegramBindings.currentGeneration(sessionId);
+       const generation = ask.telegramPrompt === undefined ? undefined : currentGeneration;
+       if (generation === undefined && currentGeneration !== undefined) void telegramBindings.send(sessionId, currentGeneration, "Waiting for the Desktop operator to review a permission request.").catch(() => false);
+       const telegramPrompt = generation === undefined ? undefined : ask.telegramPrompt;
+-      if (telegramPrompt !== undefined || hub?.answerable === true) {
++      const assistantLeg = assistant === undefined || ask.approval === undefined ? undefined : assistant.approvalLeg({
++        sessionId,
++        project: registry.get(sessionId)?.resolvedRoot ?? "",
++        tool: ask.approval.tool,
++        input: ask.approval.input,
++        ...(ask.approval.meta === undefined ? {} : { meta: ask.approval.meta }),
++        reason: ask.toolCall.title ?? ask.approval.tool,
++        stateRef: stateRefOf(sessionId, turn),
++      });
++      if (telegramPrompt !== undefined || hub?.answerable === true || assistantLeg !== undefined) {
+         try {
+           return await raceProjectedApproval({
+             desktop: async () => {
+               const outcome = await clientRequests.request(ACP_CLIENT_METHODS.sessionRequestPermission, params, (id) => { requestId = id; turn.permissionRequestIds.add(id); });
+               // Shared with the Hub only: a client that cannot be asked latches as it does for an unshared ask.
+               if (outcome.kind === "error" && telegramPrompt === undefined) {
+                 clientAnswersPermissions = false;
+                 options.logError(`acp: ${ACP_CLIENT_METHODS.sessionRequestPermission} refused by the client (${outcome.error.code}: ${outcome.error.message}); the call is denied`);
+               }
+               return outcome;
+             },
+             cancelDesktop: () => {
+               if (requestId !== undefined && clientRequests.cancel(requestId, "the decision was settled elsewhere")) {
+                 sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
+               }
+             },
+             ...(generation !== undefined && telegramPrompt !== undefined
+               ? { project: (signal, claim) => telegramBindings.projectApproval(sessionId, generation, telegramPrompt, 300_000, signal, claim), timeoutMs: 300_000 }
+               : {}),
+             // One ask goes to at most one remote surface today: a Telegram prompt exists for the routine root
+             // listing only (`routineRootListing`, agent-io.ts), and the Hub may answer a patch or a shell command
+             // only (`exactSummary`, hub-share.ts). The race itself holds for both at once.
+             ...(hub?.answerable === true ? { projectHub: hub.project } : {}),
++            ...(assistantLeg === undefined ? {} : { assistant: assistantLeg }),
+             current: (source) => !turn.cancelled && activeTurns.get(sessionId) === turn && registry.canPersist(sessionId) &&
+               (source !== "telegram" || (generation !== undefined && telegramBindings.isCurrent(sessionId, generation))),
+             turnSignal: turn.controller.signal,
+             choices: ask.options,
+           });
+         } finally { if (requestId !== undefined) turn.permissionRequestIds.delete(requestId); }
+       }
+       const outcome = await clientRequests.request(
+         ACP_CLIENT_METHODS.sessionRequestPermission,
+         params,
+         (id) => {
+           requestId = id;
+           turn.permissionRequestIds.add(id);
+         },
+       );
+       if (requestId !== undefined) {
+         // Settled one way or another (answered, errored, closed, or — F-14 —
+         // cancelled out from under it by `handleSessionCancel`): it is no
+         // longer a request `session/cancel` needs to reach.
+         turn.permissionRequestIds.delete(requestId);
+
+--- src/acp/shell-command-runners.ts
+@@ 12,52 @@
+ 
+ import type { AcpModelChoice } from "./models";
+ import { parseDemoteCommand } from "../commands/agent-commands";
+ import { runRefSlashLine } from "../commands/ref";
+ import { buildDoctorReport, formatDoctorReport } from "../commands/doctor";
+ import { approvalsSlashText } from "../commands/approvals";
+ import { permissionsSlashText } from "../commands/permissions-command";
+ import { remotePolicyText } from "../commands/remote-policy-command";
+ import { renderSetupSlash } from "../commands/setup-guide";
+ import { runJevContractForShell } from "../tui/jev-contract-command";
+ import { runJevRiskForShell } from "../tui/jev-risk-command";
+ import { runJevRulesForShell } from "../tui/jev-rules-command";
+ import { runJevScenariosForShell } from "../tui/jev-scenarios-command";
+ import { runJevTriageForShell } from "../tui/jev-triage-command";
+ import { runStaledocsForShell } from "../tui/jev-docs-command";
+ import { runOpencommentsForShell } from "../tui/jev-comments-command";
+ import { runFlowOriginForShell } from "../tui/flow-origin-command";
+ import { runExternalAgentsCommand, renderExternalStatusLines } from "../tui/external-command";
+ import { runRenderingCommand } from "../tui/rendering-command";
+ import { runDiagCommand } from "../tui/diag-command";
++import { runAssistantCommand } from "../tui/assistant-command";
+ import { runNotesCommand, runTrailCommand } from "../tui/working-memory-command";
+ import { runTasksCommand } from "../tui/tasks-command";
+ import { conversationHistoryText } from "../tui/conversation-history";
+ import { findFlowItem, formatFlowDetailText, formatFlowListText } from "../tui/flow-inspector-text";
+ import { loadInspectorFlows } from "../tui/inspector-sources";
+ import { loadReviewDepth } from "../tui/review-panel";
+ import {
+   isReviewLayersCommand,
+   isReviewParityCommand,
+   isReviewReadinessCommand,
+   renderReviewLayersText,
+   renderReviewParityText,
+   renderReviewReadinessText,
+   readlineReviewsText,
+ } from "../tui/reviews-inspector-text";
+ import { hubShareUsage, parseHubShareCommand, readlineRemoteControlText } from "../tui/remote-control-text";
+ import { loadChannelsSnapshot, readlineChannelsText } from "../tui/channels-text";
+ import { readlineIntakeText } from "../tui/intake-text";
+ import { defaultExternalDiffDeps, externalDiffSlashText } from "../tui/external-diff-text";
+ import { buildSettingsRows, formatSettingsTable } from "../tui/settings-model";
+
+--- src/acp/shell-command-runners.ts
+@@ 377,417 @@
+     return text(`${renderExternalStatusLines(status, resolveJevApiKey(process.env) !== undefined, config).join("\n")}\n`);
+   } catch (error) {
+     return text(failure("external", error));
+   }
+ }
+ 
+ const NO_BUS = "The agent bus is not joined over keryx acp, so /bus send, ask and reply have no peers to reach. Use keryx shell for bus messaging.";
+ 
+ const RUNNERS: Readonly<Record<string, Runner>> = {
+   server: (host, args, row) => host.serverCommand(row.name, args),
+   help: async () => text(`${shellCommandHelpText()}\n`),
+   doctor: async (host) => text(`${formatDoctorReport(await buildDoctorReport(host.cwd))}\n`),
+   setup: async (_host, args) => text(renderSetupSlash(args)),
+   flows: async (host, args) => text(await flowsText(host.cwd, args)),
+   history: async (host) => {
+     const { archive, history } = host.session;
+     return text(conversationHistoryText(archive.messages.length > 0 ? archive.messages : history));
+   },
+   trail: async (host, args) => text(await runTrailCommand(args, host.sessionDir())),
+   notes: async (host, args) => text(await runNotesCommand(args, host.sessionDir())),
++  assistant: async (_host, args) => text(await runAssistantCommand(args)),
+   diag: async () => text(runDiagCommand()),
+   compact: async (host, args) => compact(host, args),
+   rewind: async (host, args) => {
+     const before = host.session.history.length;
+     const output = await host.rewind().run(args);
+     // Only a confirmed history rollback moves the transcript; a files-only rewind leaves it as it was.
+     return text(output, host.session.history.length !== before ? ["transcript"] : undefined);
+   },
+   plan: async (host, args) => planText(host, args),
+   tasks: async (host, args) =>
+     text(await runTasksCommand(args, host.jobs()), words(args)[0] === "kill" ? ["tasks"] : undefined),
+   demote: async (host, args) => demoteText(host, args),
+   reviews: async (host) => text(await readlineReviewsText(host.cwd)),
+   review: async (host, args) => {
+     const sub = await reviewSubText(host.cwd, args);
+     return sub === undefined ? undefined : text(sub);
+   },
+   "remote-control": async (host, args) => {
+     const line = `/remote-control ${args}`.trim();
+     const hub = host.hubShare === undefined ? undefined : parseHubShareCommand(line);
+
+--- src/acp/shell-commands.ts
+@@ 21,61 @@
+  * Who acts on a command.
+  *  - `text`: `_keryx/command` runs it and answers with text.
+  *  - `view`: `_keryx/command` answers with a structured view (§3.9.1 "Views").
+  *  - `dialog`: the client opens its own dialog (`/connect`, `/search-provider`).
+  *  - `client`: the client acts alone (`/new`, `/clear`, `/resume`, `/sessions`, `/interrupt`, `/queue`).
+  */
+ export type ShellCommandSurface = "text" | "view" | "dialog" | "client";
+ 
+ export type ShellCommandBusy = "run" | "refuse";
+ 
+ /** The family of text functions that answer a command. `none` = the client's, or not served yet. */
+ export type ShellCommandRunnerId =
+   | "server"
+   | "help"
+   | "doctor"
+   | "setup"
+   | "flows"
+   | "history"
+   | "trail"
+   | "notes"
++  | "assistant"
+   | "diag"
+   | "compact"
+   | "rewind"
+   | "plan"
+   | "tasks"
+   | "demote"
+   | "reviews"
+   | "review"
+   | "remote-control"
+   | "channels"
+   | "intake"
+   | "rendering"
+   | "remote-policy"
+   | "permissions"
+   | "approvals"
+   | "external-diff"
+   | "mcp"
+   | "settings"
+   | "search-connect"
+   | "jev"
+
+--- src/acp/shell-commands.ts
+@@ 124,164 @@
+  * runner answers its own, so this is the server's last resort): `{ text, _meta: { keryx:
+  * { refused: true } } }`, the shape a refused command has.
+  */
+ export function viewNotServedText(name: string): string {
+   return `${name} is not served yet`;
+ }
+ 
+ /** Which runner family answers a command that is not the client's. */
+ const RUNNERS: Readonly<Record<string, ShellCommandRunnerId>> = {
+   help: "help",
+   status: "server",
+   model: "server",
+   reasoning: "server",
+   mode: "server",
+   doctor: "doctor",
+   setup: "setup",
+   flows: "flows",
+   history: "history",
+   trail: "trail",
+   notes: "notes",
++  assistant: "assistant",
+   diag: "diag",
+   compact: "compact",
+   rewind: "rewind",
+   plan: "plan",
+   tasks: "tasks",
+   demote: "demote",
+   reviews: "reviews",
+   review: "review",
+   "remote-control": "remote-control",
+   channels: "channels",
+   intake: "intake",
+   rendering: "rendering",
+   "remote-policy": "remote-policy",
+   permissions: "permissions",
+   approvals: "approvals",
+   "external-diff": "external-diff",
+   mcp: "mcp",
+   settings: "settings",
+   "search-connect": "search-connect",
+   risk: "jev",
+
+--- src/acp/shell-commands.ts
+@@ 194,234 @@
+   autoreview: "view",
+   jevprofile: "view",
+   ac: "view",
+   workspace: "view",
+   decisions: "view",
+ };
+ 
+ /** What each command takes, for the palette's input hint. Only commands with an argument. */
+ const HINTS: Readonly<Record<string, string>> = {
+   compact: "focus (optional)",
+   rewind: "N [files|history|both] | confirm",
+   plan: "on | off",
+   tasks: "output <id> [cursor] | kill <id>",
+   demote: "task id",
+   goal: "goal text",
+   delegate: "agent and task",
+   flows: "flow id (optional)",
+   flow: "origin [<id>] | origin <id> <kind> --reason ...",
+   trail: "[count] [tool=NAME] [file=TEXT]",
+   notes: "key (optional)",
++  assistant: "pending (optional)",
+   guard: "on | off",
+   route: "on | off",
+   editguard: "on | off",
+   projectctx: "warn | block | refs",
+   ref: "list | add <folder> [--name n] [--note text] | remove <name>",
+   "add-ref": "folder [--name n] [--note text]",
+   "ref-remove": "name or folder",
+   external: "on | off",
+   "external-agents": "on | off",
+   rendering: "auto | rich | html | plain",
+   intake: "status | list | pause | resume | poll",
+   channels: "status",
+   "remote-control": "name | off | status",
+   review: "layers | parity | readiness",
+   setup: "init | refresh | repair",
+   "search-connect": "provider id",
+   opencomments: "owner/repo pr",
+   mcp: "trust list | trust revoke <server__tool> | all",
+   bus: "send | ask | reply | name",
+   routing: "status | set <category> <provider/model | baseline> | trust",
+
+--- src/acp/telegram-approval.ts
+@@ 1,95 @@
+ import type { AcpClientRequestOutcome } from "./client-requests";
+ import type { AcpPermissionOption, AcpRequestPermissionResponse } from "./protocol";
+ import type { PressedApproval } from "../remote/client";
+ import type { LiveShellDecision } from "../remote-control/live-shell";
+ import { ProjectedDecision, type DecisionSource } from "./telegram-decision";
+ 
+ /**
+  * Race projections of the same host-vetted, one-shot permission request: the desktop's own request, and
+  * a Telegram topic and/or a shared Hub session when the caller projects it there. A remote answer can
+  * claim only the `allow_once` or the `reject_once` option; the first valid claim settles the decision.
+  */
+ export async function raceProjectedApproval(options: {
+   desktop: () => Promise<AcpClientRequestOutcome>;
+   cancelDesktop: () => void;
+   /** Telegram projection. Its signal aborts when the decision settles any other way. */
+   project?: (signal: AbortSignal, claim: (answer: PressedApproval) => boolean) => boolean;
+   /** Hub projection. Its signal aborts as soon as the decision settles, whoever settled it. */
+   projectHub?: (signal: AbortSignal, claim: (decision: LiveShellDecision) => boolean) => void;
++  /**
++   * Assistant leg (flow 540): present only for a session that opted in. The operator's answer arrives through the
++   * assistant's broker and may claim only `allow_once` or `reject_once`, like any other remote answer. Its signal
++   * aborts as soon as the decision settles, whoever settled it.
++   */
++  assistant?: (signal: AbortSignal, claim: (answer: { decision: "allow" | "deny" }) => boolean) => void;
+   current: (source: DecisionSource) => boolean;
+   turnSignal: AbortSignal;
+   choices: readonly AcpPermissionOption[];
+   /** Absent: the decision waits as long as the desktop request does. */
+   timeoutMs?: number;
+   now?: () => number;
+ }): Promise<AcpRequestPermissionResponse | undefined> {
+   if (options.turnSignal.aborted) return undefined;
+   const projection = new AbortController();
+   const hubProjection = new AbortController();
++  const assistantProjection = new AbortController();
+   const isResponse = (value: unknown): value is AcpRequestPermissionResponse => {
+     if (typeof value !== "object" || value === null) return false;
+     const outcome = (value as { outcome?: unknown }).outcome;
+     if (typeof outcome !== "object" || outcome === null) return false;
+     const candidate = outcome as { outcome?: unknown; optionId?: unknown };
+     return candidate.outcome === "cancelled" || (candidate.outcome === "selected" && options.choices.some((choice) => choice.optionId === candidate.optionId));
+   };
+   const now = options.now ?? Date.now;
+   const decision = new ProjectedDecision<AcpRequestPermissionResponse>({
+     deadline: options.timeoutMs === undefined ? Number.POSITIVE_INFINITY : now() + options.timeoutMs,
+     now,
+     current: options.current,
+     validate: isResponse,
+     onSettled: (outcome) => {
+       hubProjection.abort();
++      assistantProjection.abort();
+       if (outcome.kind !== "answered" || outcome.source !== "telegram") {
+         // "shell" is what the topic is told for an answer given at the desktop, and it says so in the topic.
+         // An answer given in the Hub was not given there: its close is the plain one, which claims no origin.
+         // No tool is projected to both today (server.ts, the call of this race), so only the desktop's is sent.
+         projection.abort(outcome.kind === "answered" && outcome.source === "desktop" ? "shell" : "cancelled");
+       }
+       if (outcome.kind !== "answered" || outcome.source !== "desktop") options.cancelDesktop();
+     },
+   });
+   /** The one option a remote answer may select; no other option kind is reachable remotely. */
+   const remoteChoice = (allow: boolean): AcpRequestPermissionResponse | undefined => {
+     const choice = options.choices.find((item) => item.kind === (allow ? "allow_once" : "reject_once"));
+     return choice === undefined ? undefined : { outcome: { outcome: "selected", optionId: choice.optionId } };
+   };
+   const abort = (): void => decision.cancel();
+   options.turnSignal.addEventListener("abort", abort, { once: true });
+   if (options.turnSignal.aborted) {
+     decision.cancel();
+     options.turnSignal.removeEventListener("abort", abort);
+     return undefined;
+   }
+   const desktop = options.desktop();
+   void desktop.then((outcome) => {
+     if (outcome.kind !== "result" || !decision.claim("desktop", outcome.result)) decision.cancel();
+   }, () => decision.cancel());
+   options.project?.(projection.signal, (answer) => {
+     if (!Number.isSafeInteger(answer.fromId) || (answer.fromId ?? 0) <= 0 || (answer.decision !== "allow" && answer.decision !== "deny")) return false;
+     const response = remoteChoice(answer.decision === "allow");
+     return response !== undefined && decision.claim("telegram", response);
+   });
+   options.projectHub?.(hubProjection.signal, (answer) => {
+     if (answer !== "allow" && answer !== "deny") return false;
+     const response = remoteChoice(answer === "allow");
+     return response !== undefined && decision.claim("hub", response);
+   });
++  options.assistant?.(assistantProjection.signal, (answer) => {
++    if (answer.decision !== "allow" && answer.decision !== "deny") return false;
++    const response = remoteChoice(answer.decision === "allow");
++    return response !== undefined && decision.claim("assistant", response);
++  });
+   const result = await decision.result;
+   options.turnSignal.removeEventListener("abort", abort);
+   return result.kind === "answered" ? result.value : undefined;
+ }
+
+--- src/acp/telegram-decision.ts
+@@ 1,22 @@
+-/** Who may answer a projected operation: the desktop client, a Telegram topic, or a shared Hub session. */
+-export type DecisionSource = "desktop" | "telegram" | "hub";
++/** Who may answer a projected operation: the desktop client, a Telegram topic, a shared Hub session, or the operator through the assistant. */
++export type DecisionSource = "desktop" | "telegram" | "hub" | "assistant";
+ 
+ /** A single decision shared by projections of one pending ACP operation. */
+ export type DecisionOutcome<T> =
+   | { kind: "answered"; source: DecisionSource; value: T }
+   | { kind: "expired" | "cancelled" };
+ 
+ /**
+  * The caller supplies its trusted operation/generation check and answer validator.
+  * Neither a caller-controlled eligibility flag nor a malformed answer can settle it.
+  */
+ export class ProjectedDecision<T> {
+   readonly result: Promise<DecisionOutcome<T>>;
+   private resolve!: (outcome: DecisionOutcome<T>) => void;
+   private settled = false;
+   private readonly timer: ReturnType<typeof setTimeout> | undefined;
+ 
+   constructor(private readonly options: {
+     /** `Infinity`: the decision never expires by itself, like a desktop-only ask. */
+     deadline: number;
+     current: (source: DecisionSource) => boolean;

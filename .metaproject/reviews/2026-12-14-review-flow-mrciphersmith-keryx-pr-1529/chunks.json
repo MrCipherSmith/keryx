@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "reviewer": "review-regression",
+  "tier": "middle",
+  "source": "blast-radius.json",
+  "maxFiles": 40,
+  "maxBytes": 150000,
+  "dropped": 26,
+  "droppedKey": "4021b87b8abfc42d",
+  "fileBytes": {
+    ".metaproject/flows/376-2026-10-01-remote-control/journal.md": 11565,
+    ".metaproject/reviews/2026-11-23-review-flow-branch-r02/blast-radius.json": 285901,
+    ".metaproject/reviews/2026-11-23-review-flow-branch-r02/research-evidence/blast-radius-brief.txt": 164485,
+    ".metaproject/reviews/2026-11-23-review-flow-branch/blast-radius.json": 272802,
+    ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/scope.json": 461727,
+    "apps/desktop/src/main.tsx": 927,
+    "apps/desktop/src/test/app-fix-findings.fixture.tsx": 17872,
+    "apps/desktop/src/test/app-navigation.fixture.tsx": 68348,
+    "apps/desktop/src/test/app-work-row.fixture.tsx": 22918,
+    "apps/desktop/src/test/reviews-account-error.fixture.tsx": 6757,
+    "apps/desktop/src/test/ssh-project.fixture.tsx": 28792,
+    "apps/desktop/src/test/window-title.fixture.tsx": 11423,
+    "docs/docs/guides/desktop-telegram.md": 10087,
+    "docs/requirements/keryx-desktop-telegram/specification.md": 21549,
+    "docs/requirements/keryx-telegram-rendering/spike.md": 9223,
+    "docs/requirements/keryx-telegram-transport/README.md": 8390,
+    "docs/requirements/keryx-telegram-transport/brainstorm.md": 9477,
+    "docs/requirements/keryx-telegram-transport/transport-protocol.md": 10364,
+    "fixtures/routing-shell-pty.ts": 4860,
+    "scripts/generate-commands-by-task.ts": 785,
+    "src/commands/hub-machine.ts": 13592,
+    "src/commands/issues.ts": 3823,
+    "src/lib/hub-machine/production.ts": 6282,
+    "src/session/commands/handlers.ts": 11302,
+    "src/session/host.ts": 150445,
+    "src/session/native-runtime.ts": 40925
+  },
+  "chunks": [
+    {
+      "id": "chunk-001",
+      "files": [
+        ".metaproject/flows/376-2026-10-01-remote-control/journal.md"
+      ],
+      "bytes": 11565
+    },
+    {
+      "id": "chunk-002",
+      "files": [
+        ".metaproject/reviews/2026-11-23-review-flow-branch-r02/blast-radius.json"
+      ],
+      "bytes": 285901
+    },
+    {
+      "id": "chunk-003",
+      "files": [
+        ".metaproject/reviews/2026-11-23-review-flow-branch-r02/research-evidence/blast-radius-brief.txt"
+      ],
+      "bytes": 164485
+    },
+    {
+      "id": "chunk-004",
+      "files": [
+        ".metaproject/reviews/2026-11-23-review-flow-branch/blast-radius.json"
+      ],
+      "bytes": 272802
+    },
+    {
+      "id": "chunk-005",
+      "files": [
+        ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/scope.json"
+      ],
+      "bytes": 461727
+    },
+    {
+      "id": "chunk-006",
+      "files": [
+        "apps/desktop/src/main.tsx",
+        "apps/desktop/src/test/app-fix-findings.fixture.tsx",
+        "apps/desktop/src/test/app-navigation.fixture.tsx",
+        "apps/desktop/src/test/app-work-row.fixture.tsx",
+        "apps/desktop/src/test/reviews-account-error.fixture.tsx",
+        "apps/desktop/src/test/ssh-project.fixture.tsx"
+      ],
+      "bytes": 145614
+    },
+    {
+      "id": "chunk-007",
+      "files": [
+        "apps/desktop/src/test/window-title.fixture.tsx",
+        "docs/docs/guides/desktop-telegram.md",
+        "docs/requirements/keryx-desktop-telegram/specification.md",
+        "docs/requirements/keryx-telegram-rendering/spike.md",
+        "docs/requirements/keryx-telegram-transport/README.md",
+        "docs/requirements/keryx-telegram-transport/brainstorm.md",
+        "docs/requirements/keryx-telegram-transport/transport-protocol.md",
+        "fixtures/routing-shell-pty.ts",
+        "scripts/generate-commands-by-task.ts",
+        "src/session/commands/handlers.ts",
+        "src/session/native-runtime.ts"
+      ],
+      "bytes": 138385
+    },
+    {
+      "id": "chunk-008",
+      "files": [
+        "src/session/host.ts"
+      ],
+      "bytes": 150445
+    },
+    {
+      "id": "chunk-009",
+      "files": [
+        "src/lib/hub-machine/production.ts",
+        "src/commands/hub-machine.ts",
+        "src/commands/issues.ts"
+      ],
+      "bytes": 23697
+    }
+  ]
+}

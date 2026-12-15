@@ -9,9 +9,9 @@
   "id": "540",
   "slug": "operator-assistant",
   "title": "Operator assistant: persistent per-machine agent that answers or escalates session requests",
-  "status": "in-progress",
+  "status": "implemented",
   "createdAt": "2026-12-14T21:14:58.200Z",
-  "updatedAt": "2026-12-14T22:57:41.565Z",
+  "updatedAt": "2026-12-14T22:59:00.927Z",
   "source": {
     "type": "description",
     "ref": null
@@ -19,7 +19,7 @@
   "acChecksum": "sha256:05437835ed49627729e40c6510b7013d0c057bdadd0bc0fbf9f8212e223a607c",
   "acConfirmed": {},
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1529"
   },
   "owner": {
     "value": "MrCipherSmith",
@@ -349,6 +349,11 @@
       "at": "2026-12-14T22:57:41.565Z",
       "event": "task-done",
       "detail": "T8: A1.8: keryx assistant CLI, Shell /assistant view, read-only Desktop panel (AC14)"
+    },
+    {
+      "at": "2026-12-14T22:59:00.927Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1529 (warning: PR is not a draft) (base: main)"
     }
   ],
   "origin": {
@@ -428,5 +433,6 @@
       "kind": "exec",
       "check": "bun test src/assistant/telegram-proxy.test.ts"
     }
-  }
+  },
+  "baseBranch": "main"
 }

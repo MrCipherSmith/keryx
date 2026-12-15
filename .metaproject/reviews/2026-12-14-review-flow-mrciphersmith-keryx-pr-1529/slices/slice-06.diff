@@ -1,0 +1,2524 @@
+--- src/assistant/telegram-config.ts
+@@ 1,220 @@
++// The assistant's own Telegram identity: its bot token, its chat, its allowlist (flow 540, task T7).
++//
++// The assistant runs its OWN bot. A second bot cannot reuse `RemoteHub`: that has one token, one
++// config and one poller lock, and the assistant must not touch any of them. So the token lives in
++// `<assistant dir>/bot-token` (owner-only, refused when group or others can read it), the chat and the
++// allowlist live in the `telegram` block of `<assistant dir>/config.json`, and the poller lock is the
++// assistant's own (telegram-lock.ts).
++//
++// `isAllowedPress` is the one allow-check. It tests BOTH the sender id and the chat id, and it denies
++// when its config is missing or empty: an assistant that was never told who may answer lets nobody
++// answer (fail closed). Every inbound update goes through it, and nothing else decides.
++//
++// The token is read here, handed to `createHttpBotApi` and never returned from a function that also
++// returns text for display, never put in a reason string and never written anywhere else. Every
++// failure reason is built from fixed words and a file PATH, never from file content.
++
++import { statSync } from "node:fs";
++import { hostname as osHostname } from "node:os";
++import { isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
++import { createHttpBotApi, type HttpBotApiOptions } from "../remote/bot-api-http";
++import { createAssistantFetch, createLastErrorRecorder, readTelegramLastError, type TelegramLastError } from "./telegram-proxy";
++import { isBotTokenShape } from "../remote/config";
++import type { BotApi } from "../remote/types";
++import { loadAssistantConfig, parseAssistantConfig } from "./config";
++import { assistantBotTokenPath, assistantConfigPath, ensureAssistantDir } from "./paths";
++import type { AssistantConfig } from "./types";
++
++/** Telegram caps a forum topic name at 128 characters. */
++export const TOPIC_NAME_MAX = 128;
++
++/** What the Telegram side of the assistant needs, resolved from `config.json`. */
++export interface AssistantTelegramConfig {
++  chatId: number;
++  allowedUserIds: readonly number[];
++  /** The resolved topic name: the configured one, or `<hostname> assistant`. */
++  topicName: string;
++}
++
++export function defaultTopicName(host: string): string {
++  const name = `${host.trim().length === 0 ? "machine" : host.trim()} assistant`;
++  return name.length > TOPIC_NAME_MAX ? name.slice(0, TOPIC_NAME_MAX) : name;
++}
++
++/**
++ * The single allow-check. A press or a reply counts only when the sender is on the list AND the chat
++ * is the configured one. A missing config, an empty list, a missing sender or a missing chat is a no.
++ */
++export function isAllowedPress(
++  config: Pick<AssistantTelegramConfig, "chatId" | "allowedUserIds"> | null | undefined,
++  fromId: number | undefined,
++  chatId: number | undefined,
++): boolean {
++  if (config === null || config === undefined) return false;
++  if (!Number.isSafeInteger(config.chatId) || !Array.isArray(config.allowedUserIds) || config.allowedUserIds.length === 0) return false;
++  if (fromId === undefined || chatId === undefined) return false;
++  return config.chatId === chatId && config.allowedUserIds.includes(fromId);
++}
++
++/** The Telegram settings of a loaded config, or undefined when the chat or the allowlist is missing. */
++export function telegramFromConfig(config: AssistantConfig, host: string = osHostname()): AssistantTelegramConfig | undefined {
++  const { chatId, allowedUserIds, topicName } = config.telegram;
++  if (chatId === undefined || allowedUserIds === undefined || allowedUserIds.length === 0) return undefined;
++  return { chatId, allowedUserIds: [...allowedUserIds], topicName: topicName ?? defaultTopicName(host) };
++}
++
++export type LoadTokenResult = { ok: true; value: string } | { ok: false; reason: "absent" | "invalid"; detail: string };
++
++/** Read the assistant's bot token. Refuses a file others can read; refuses content that is not token-shaped, without echoing it. */
++export function loadAssistantBotToken(dir?: string): LoadTokenResult {
++  const file = assistantBotTokenPath(dir);
++  let mode: number;
++  try {
++    const stats = statSync(file);
++    if (!stats.isFile()) return { ok: false, reason: "invalid", detail: `bot token path ${file} is not a regular file` };
++    mode = stats.mode & 0o777;
++  } catch {
++    return { ok: false, reason: "absent", detail: `no bot token file at ${file}` };
++  }
++  if (process.platform !== "win32" && (mode & 0o077) !== 0) {
++    return { ok: false, reason: "invalid", detail: `bot token file ${file} is accessible to other users (mode ${mode.toString(8)}); run: chmod 600 ${file}` };
++  }
++  const read = readConfigFile(file);
++  if (!read.ok) {
++    return isDefiniteAbsence(read.reason)
++      ? { ok: false, reason: "absent", detail: `no bot token file at ${file}` }
++      : { ok: false, reason: "invalid", detail: `bot token file ${file} cannot be read (${read.reason})` };
++  }
++  const token = read.text.trim();
++  if (!isBotTokenShape(token)) {
++    return { ok: false, reason: "invalid", detail: `bot token file ${file} does not hold a bot token (expected <digits>:<secret> on a single line)` };
++  }
++  return { ok: true, value: token };
++}
++
++export type LoadAssistantBotResult =
++  | { ok: true; bot: BotApi; telegram: AssistantTelegramConfig }
++  | { ok: false; reason: "not-configured" | "invalid"; detail: string };
++
++export interface LoadAssistantBotDeps {
++  /** Replaces the real HTTP client; tests pass the in-process fake. The token file is then not read. */
++  api?: BotApi;
++  hostname?: () => string;
++  fetchImpl?: HttpBotApiOptions["fetchImpl"];
++  /** Environment read for proxy and certificate settings; default `process.env`. */
++  env?: Record<string, string | undefined>;
++  baseUrl?: string;
++}
++
++/**
++ * The bot and the Telegram settings of this machine's assistant. `not-configured` (no chat, no
++ * allowlist or no token file) means the assistant stays idle on Telegram and says so in `status`; it
++ * is not an error. `invalid` means a file exists and cannot be used, which the operator must hear about.
++ */
++export function loadAssistantBot(dir?: string, deps: LoadAssistantBotDeps = {}): LoadAssistantBotResult {
++  const config = loadAssistantConfig(dir);
++  if (!config.ok) return { ok: false, reason: "invalid", detail: config.reason };
++  const telegram = telegramFromConfig(config.config, (deps.hostname ?? osHostname)());
++  if (telegram === undefined) {
++    return { ok: false, reason: "not-configured", detail: "telegram.chatId and telegram.allowedUserIds are not set in config.json" };
++  }
++  if (deps.api !== undefined) return { ok: true, bot: deps.api, telegram };
++  const token = loadAssistantBotToken(dir);
++  if (!token.ok) {
++    return { ok: false, reason: token.reason === "absent" ? "not-configured" : "invalid", detail: token.detail };
++  }
++  // Without an injected fetch the real one honours the machine's proxy and extra root certificate
++  // settings and records a classified failure for `status` (R19).
++  const fetchImpl = deps.fetchImpl ?? createAssistantFetch(deps.env ?? process.env, createLastErrorRecorder(dir));
++  const bot = createHttpBotApi({
++    token: token.value,
++    fetchImpl,
++    ...(deps.baseUrl === undefined ? {} : { baseUrl: deps.baseUrl }),
++  });
++  return { ok: true, bot, telegram };
++}
++
++/** What `status` shows about Telegram. No token and no user id: only whether it is set up. */
++export interface TelegramStatus {
++  state: "not-configured" | "configured" | "invalid";
++  detail?: string;
++  chatId?: number;
++  topicName?: string;
++  allowedUsers?: number;
++  /** The last classified connection failure (kind, host, one-sentence remedy); absent while the connection works. No secrets. */
++  lastError?: TelegramLastError;
++}
++
++export function telegramStatus(dir?: string, hostname: () => string = osHostname): TelegramStatus {
++  const config = loadAssistantConfig(dir);
++  if (!config.ok) return { state: "invalid", detail: config.reason };
++  const telegram = telegramFromConfig(config.config, hostname());
++  if (telegram === undefined) return { state: "not-configured", detail: "telegram.chatId and telegram.allowedUserIds are not set in config.json" };
++  const token = loadAssistantBotToken(dir);
++  if (!token.ok) return { state: token.reason === "absent" ? "not-configured" : "invalid", detail: token.detail };
++  const lastError = readTelegramLastError(dir);
++  return {
++    state: "configured",
++    chatId: telegram.chatId,
++    topicName: telegram.topicName,
++    allowedUsers: telegram.allowedUserIds.length,
++    ...(lastError === undefined ? {} : { lastError }),
++  };
++}
++
++export type SaveResult = { ok: true } | { ok: false; reason: string };
++
++/** Store the assistant's bot token owner-only. The reason never contains the token. */
++export function saveAssistantBotToken(token: string, dir?: string): SaveResult {
++  const trimmed = token.trim();
++  if (!isBotTokenShape(trimmed)) return { ok: false, reason: "that is not a bot token (expected <digits>:<secret>)" };
++  try {
++    ensureAssistantDir(dir);
++    writeOwnerOnlyFileAtomic(assistantBotTokenPath(dir), `${trimmed}\n`);
++    return { ok: true };
++  } catch {
++    return { ok: false, reason: `the bot token file ${assistantBotTokenPath(dir)} could not be written` };
++  }
++}
++
++export interface AssistantTelegramInput {
++  chatId: number;
++  allowedUserIds: number[];
++  /** Null or absent keeps the default `<hostname> assistant`. */
++  topicName?: string | null;
++}
++
++/**
++ * Write the `telegram` block of `config.json`. The file is edited as it is: the other keys keep their
++ * place, and the result goes through the same closed schema as a load, so a bad value is refused and
++ * the file is not touched.
++ */
++export function saveAssistantTelegramConfig(input: AssistantTelegramInput, dir?: string): SaveResult {
++  const file = assistantConfigPath(dir);
++  let doc: Record<string, unknown> = {};
++  const read = readConfigFile(file);
++  if (read.ok) {
++    try {
++      const parsed: unknown = JSON.parse(read.text);
++      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false, reason: "config.json must be a JSON object" };
++      doc = { ...(parsed as Record<string, unknown>) };
++    } catch {
++      return { ok: false, reason: "config.json is not valid JSON" };
++    }
++  } else if (!isDefiniteAbsence(read.reason)) {
++    return { ok: false, reason: `config.json cannot be read (${read.reason})` };
++  }
++  const previous = typeof doc.telegram === "object" && doc.telegram !== null && !Array.isArray(doc.telegram) ? (doc.telegram as Record<string, unknown>) : {};
++  const telegram: Record<string, unknown> = { ...previous, chatId: input.chatId, allowedUserIds: input.allowedUserIds };
++  if (input.topicName !== undefined) telegram.topicName = input.topicName;
++  doc.telegram = telegram;
++  const checked = parseAssistantConfig(doc);
++  if (!checked.ok) return { ok: false, reason: checked.reason };
++  try {
++    ensureAssistantDir(dir);
++    writeOwnerOnlyFileAtomic(file, `${JSON.stringify(doc, null, 2)}\n`);
++    return { ok: true };
++  } catch {
++    return { ok: false, reason: `${file} could not be written` };
++  }
++}
+
+--- src/assistant/telegram-lock.ts
+@@ 1,105 @@
++// The assistant's own getUpdates lock (flow 540, task T7).
++//
++// Telegram lets exactly one `getUpdates` consumer own a bot token. The assistant has its own bot and
++// its own token, so it has its own lock: `<assistant dir>/telegram-poller.lock`, holding the owner's
++// pid. It never touches `remote/poller.lock`, and the serve-side hub never touches this one.
++//
++// Same rules as the other locks of this package (process.ts, src/remote/poll-lock.ts): a lock whose
++// holder is dead is replaced by renaming it aside and looking at what was actually moved, never by
++// unlink-then-create; a lock with no readable pid is somebody mid-write while it is young.
++
++import { randomBytes } from "node:crypto";
++import { linkSync, renameSync, statSync, unlinkSync } from "node:fs";
++import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile } from "../lib/config-dir";
++import { assistantTelegramLockPath, ensureAssistantDir } from "./paths";
++
++const EMPTY_LOCK_GRACE_MS = 5_000;
++
++export type TelegramLock = { ok: true; release(): void } | { ok: false; holderPid: number; reason: string };
++
++export interface AcquireTelegramLockOptions {
++  dir?: string;
++  pid?: number;
++  isAlive?: (pid: number) => boolean;
++}
++
++function processIsAlive(pid: number): boolean {
++  try {
++    process.kill(pid, 0);
++    return true;
++  } catch (error) {
++    return typeof error === "object" && error !== null && "code" in error && error.code === "EPERM";
++  }
++}
++
++function parsePid(text: string): number {
++  const pid = Number.parseInt(text.trim(), 10);
++  return Number.isInteger(pid) && pid > 0 ? pid : Number.NaN;
++}
++
++function readPid(file: string): number {
++  const read = readConfigFile(file);
++  return read.ok ? parsePid(read.text) : Number.NaN;
++}
++
++function unlinkQuietly(file: string): void {
++  try {
++    unlinkSync(file);
++  } catch {
++    // Already gone.
++  }
++}
++
++export function acquireTelegramLock(options: AcquireTelegramLockOptions = {}): TelegramLock {
++  ensureAssistantDir(options.dir);
++  const file = assistantTelegramLockPath(options.dir);
++  const pid = options.pid ?? process.pid;
++  const isAlive = options.isAlive ?? processIsAlive;
++  const refusal = (holder: number): TelegramLock => ({
++    ok: false,
++    holderPid: holder,
++    reason: holder > 0 ? `another assistant process (pid ${holder}) already polls this bot` : `could not take the telegram lock at ${file}`,
++  });
++  for (let attempt = 0; attempt < 4; attempt += 1) {
++    if (createOwnerOnlyFileExclusive(file, `${pid}\n`)) {
++      return {
++        ok: true,
++        release() {
++          if (readPid(file) === pid) unlinkQuietly(file);
++        },
++      };
++    }
++    const held = readConfigFile(file);
++    if (!held.ok && isDefiniteAbsence(held.reason)) continue;
++    const holder = held.ok ? parsePid(held.text) : Number.NaN;
++    if (Number.isInteger(holder) && isAlive(holder)) return refusal(holder);
++    if (!Number.isInteger(holder)) {
++      let young: boolean;
++      try {
++        young = Date.now() - statSync(file).mtimeMs < EMPTY_LOCK_GRACE_MS;
++      } catch {
++        continue;
++      }
++      if (young) return refusal(0);
++    }
++    const aside = `${file}.stale-${pid}-${randomBytes(6).toString("hex")}`;
++    try {
++      renameSync(file, aside);
++    } catch {
++      continue;
++    }
++    const moved = readPid(aside);
++    if (Number.isInteger(moved) && moved !== holder && isAlive(moved)) {
++      // We moved somebody's fresh lock: put it back if the name is still free; either way we do not poll.
++      try {
++        linkSync(aside, file);
++      } catch {
++        // Somebody else created one meanwhile; theirs stands.
++      }
++      unlinkQuietly(aside);
++      return refusal(moved);
++    }
++    unlinkQuietly(aside);
++  }
++  return refusal(0);
++}
+
+--- src/assistant/telegram-proxy.ts
+@@ 1,333 @@
++// Corporate proxy and certificate support for the assistant's Telegram connection (flow 540, R19, AC18).
++//
++// Scope: HONOUR what the machine's administrator already configured (HTTPS_PROXY / HTTP_PROXY /
++// NO_PROXY, a corporate root certificate in NODE_EXTRA_CA_CERTS) and, when the network still says no,
++// SAY SO plainly. There is no tunnelling, no fallback endpoint, no certificate-verification bypass
++// and no suggestion to disable inspection. `rejectUnauthorized` is never set anywhere in this file.
++//
++// Runtime: keryx runs under Bun (`#!/usr/bin/env bun`, engines.bun). Bun's fetch takes a per-request
++// `proxy` URL and `tls.ca`; both are passed explicitly here so the behaviour does not depend on how a
++// given Bun version reads the environment. Under Node (tests, tooling) the extra options are ignored
++// by the built-in fetch and Node's own NODE_EXTRA_CA_CERTS handling applies; no dependency is added.
++
++import { rmSync } from "node:fs";
++import path from "node:path";
++import tls from "node:tls";
++import { ensureAssistantDir, assistantDirPath } from "./paths";
++import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
++
++export type ProxyEnv = Record<string, string | undefined>;
++
++/** `user:pass@` in a URL becomes `***@`. Safe on text that is not a URL. */
++export function redactProxyCredentials(text: string): string {
++  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, "$1***@");
++}
++
++function envValue(env: ProxyEnv, name: string): string | undefined {
++  // Lower case wins over upper case, as in curl and undici; an empty value counts as unset.
++  for (const key of [name.toLowerCase(), name.toUpperCase()]) {
++    const value = env[key];
++    if (value !== undefined && value.trim().length > 0) return value.trim();
++  }
++  return undefined;
++}
++
++function defaultPort(protocol: string): string {
++  return protocol === "https:" ? "443" : protocol === "http:" ? "80" : "";
++}
++
++function noProxyMatches(entryRaw: string, host: string, port: string): boolean {
++  let entry = entryRaw.trim().toLowerCase();
++  if (entry.length === 0) return false;
++  if (entry === "*") return true;
++  let entryPort = "";
++  const portMatch = /^(.*):(\d+)$/.exec(entry);
++  if (portMatch !== null && !entry.startsWith("[")) {
++    entry = portMatch[1] ?? "";
++    entryPort = portMatch[2] ?? "";
++  }
++  if (entryPort !== "" && entryPort !== port) return false;
++  entry = entry.replace(/^\*\./, ".");
++  if (entry === "*" || entry === "") return entry === "*";
++  if (entry.startsWith(".")) {
++    return host.endsWith(entry) || host === entry.slice(1);
++  }
++  return host === entry || host.endsWith(`.${entry}`);
++}
++
++/** True when NO_PROXY exempts this URL. Wildcard `*`, suffix (`.corp`, `*.corp`, `corp`) and `host:port` rules. */
++export function isExemptFromProxy(url: string, env: ProxyEnv): boolean {
++  const list = envValue(env, "NO_PROXY");
++  if (list === undefined) return false;
++  let parsed: URL;
++  try {
++    parsed = new URL(url);
++  } catch {
++    return false;
++  }
++  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
++  const port = parsed.port !== "" ? parsed.port : defaultPort(parsed.protocol);
++  return list.split(/[,\s]+/).some((entry) => noProxyMatches(entry, host, port));
++}
++
++/**
++ * The proxy URL that applies to `url`, or undefined for a direct connection. https uses HTTPS_PROXY and
++ * falls back to HTTP_PROXY (as undici does); http uses HTTP_PROXY. NO_PROXY is honoured first.
++ */
++export function resolveProxyFor(url: string, env: ProxyEnv): string | undefined {
++  let parsed: URL;
++  try {
++    parsed = new URL(url);
++  } catch {
++    return undefined;
++  }
++  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined;
++  if (isExemptFromProxy(url, env)) return undefined;
++  const proxy = parsed.protocol === "https:" ? (envValue(env, "HTTPS_PROXY") ?? envValue(env, "HTTP_PROXY")) : envValue(env, "HTTP_PROXY");
++  if (proxy === undefined) return undefined;
++  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(proxy) ? proxy : `http://${proxy}`;
++  try {
++    new URL(withScheme);
++  } catch {
++    return undefined;
++  }
++  return withScheme;
++}
++
++export type ConnectionErrorKind = "proxy-blocked" | "tls-untrusted" | "token-invalid" | "network-down" | "other";
++
++export interface ConnectionClassification {
++  kind: ConnectionErrorKind;
++  host: string;
++  message: string;
++}
++
++export interface ClassifyContext {
++  /** Proxy URL in use, if any. Only its host is used. */
++  proxy?: string | undefined;
++}
++
++const TLS_CODES = new Set([
++  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
++  "SELF_SIGNED_CERT_IN_CHAIN",
++  "DEPTH_ZERO_SELF_SIGNED_CERT",
++  "CERT_HAS_EXPIRED",
++  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
++  "UNABLE_TO_GET_ISSUER_CERT",
++  "CERT_UNTRUSTED",
++  "ERR_TLS_CERT_ALTNAME_INVALID",
++]);
++const NETWORK_CODES = new Set(["ENOTFOUND", "ETIMEDOUT", "ECONNRESET", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "ENETDOWN", "ConnectionClosed", "FailedToOpenSocket"]);
++
++function chain(err: unknown): Record<string, unknown>[] {
++  const out: Record<string, unknown>[] = [];
++  let current: unknown = err;
++  for (let i = 0; i < 5 && typeof current === "object" && current !== null; i += 1) {
++    out.push(current as Record<string, unknown>);
++    current = (current as { cause?: unknown }).cause;
++  }
++  return out;
++}
++
++function proxyHostOf(proxy: string | undefined): string | undefined {
++  if (proxy === undefined) return undefined;
++  try {
++    return new URL(proxy).host;
++  } catch {
++    return undefined;
++  }
++}
++
++function issuerOf(layers: Record<string, unknown>[]): string | undefined {
++  for (const layer of layers) {
++    const cert = layer.cert;
++    const issuer = typeof cert === "object" && cert !== null ? (cert as { issuer?: unknown }).issuer : layer.issuer;
++    let name: string | undefined;
++    if (typeof issuer === "string") name = issuer;
++    else if (typeof issuer === "object" && issuer !== null) {
++      const record = issuer as Record<string, unknown>;
++      const pick = record.CN ?? record.O;
++      if (typeof pick === "string") name = pick;
++    }
++    if (name !== undefined) {
++      // eslint-disable-next-line no-control-regex
++      const clean = redactProxyCredentials(name).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 80);
++      if (clean.length > 0) return clean;
++    }
++  }
++  return undefined;
++}
++
++const ASK_IT_ALLOW = (host: string): string => `ask IT for an allow rule for ${host}, or trust the corporate root certificate through NODE_EXTRA_CA_CERTS`;
++
++function build(kind: ConnectionErrorKind, host: string, message: string): ConnectionClassification {
++  return { kind, host, message: redactProxyCredentials(message) };
++}
++
++/** Classify a failed fetch. Messages are built from fixed text and the host only, never from the error text. */
++export function classifyConnectionError(err: unknown, host: string, context: ClassifyContext = {}): ConnectionClassification {
++  const layers = chain(err);
++  const codes = layers.flatMap((layer) => [layer.code, layer.name].filter((v): v is string => typeof v === "string"));
++  const text = layers.map((layer) => (typeof layer.message === "string" ? layer.message : "")).join(" ");
++  const lower = text.toLowerCase();
++  const proxyHost = proxyHostOf(context.proxy);
++
++  const tlsCode = codes.find((code) => TLS_CODES.has(code));
++  if (tlsCode !== undefined || /self[- ]signed certificate|unable to verify the first certificate|certificate has expired|unable to get local issuer|unknown ca|certificate verify failed/.test(lower)) {
++    const issuer = issuerOf(layers);
++    const who = issuer === undefined ? "" : ` (issuer: ${issuer})`;
++    return build("tls-untrusted", host, `The certificate presented for ${host} is not trusted${who}; a corporate inspection proxy usually causes this. To fix it, ${ASK_IT_ALLOW(host)}.`);
++  }
++  if (/\b(407|403|502)\b/.test(lower) && /proxy|tunnel|connect/.test(lower)) {
++    return build("proxy-blocked", host, `The proxy refused the connection to ${host}. To fix it, ${ASK_IT_ALLOW(host)}.`);
++  }
++  if (codes.includes("ECONNREFUSED") && proxyHost !== undefined) {
++    return build("proxy-blocked", host, `The proxy ${proxyHost} refused the connection to ${host}. To fix it, ${ASK_IT_ALLOW(host)}.`);
++  }
++  if (codes.some((code) => code === "ProxyConnectionRefused" || code === "ERR_PROXY_CONNECT_FAILED")) {
++    return build("proxy-blocked", host, `The proxy refused the connection to ${host}. To fix it, ${ASK_IT_ALLOW(host)}.`);
++  }
++  if (layers.some((layer) => layer.status === 401 || layer.statusCode === 401) || /\b401\b.*unauthorized/.test(lower)) {
++    return build("token-invalid", host, `Telegram at ${host} rejected the bot token (401). Re-enter the token from BotFather with the assistant's Telegram setup.`);
++  }
++  if (codes.some((code) => NETWORK_CODES.has(code)) || /network is unreachable|offline|timed out|timeout|dns/.test(lower)) {
++    return build("network-down", host, `${host} cannot be reached (network down, DNS failure or timeout). Check the machine's connection and retry.`);
++  }
++  return build("other", host, `The connection to ${host} failed for a reason keryx does not recognise.`);
++}
++
++export interface ResponseLike {
++  status: number;
++  contentType?: string | null | undefined;
++}
++
++/**
++ * Classify a response that arrived but is not what Telegram sends. Telegram answers JSON; an HTML body
++ * where JSON was expected, or a 407 / 403 / 502 from the path, is a proxy or filter, not Telegram.
++ * Returns undefined for an ordinary Telegram answer.
++ */
++export function classifyResponse(response: ResponseLike, host: string): ConnectionClassification | undefined {
++  const type = (response.contentType ?? "").toLowerCase();
++  const isJson = type.includes("json");
++  const blocked = `The proxy or content filter refused ${host}. To fix it, ${ASK_IT_ALLOW(host)}.`;
++  if (response.status === 407) return build("proxy-blocked", host, blocked);
++  if (response.status === 401 && isJson) {
++    return build("token-invalid", host, `Telegram at ${host} rejected the bot token (401). Re-enter the token from BotFather with the assistant's Telegram setup.`);
++  }
++  if (type.includes("html")) return build("proxy-blocked", host, blocked);
++  if ((response.status === 403 || response.status === 502) && !isJson) return build("proxy-blocked", host, blocked);
++  return undefined;
++}
++
++export interface AssistantFetchDeps {
++  fetchImpl?: typeof fetch | undefined;
++  /** Guarded file read for NODE_EXTRA_CA_CERTS; returns undefined when unreadable. */
++  readCa?: ((file: string) => string | undefined) | undefined;
++  rootCertificates?: readonly string[] | undefined;
++  onFailure?: ((failure: ConnectionClassification) => void) | undefined;
++  onSuccess?: (() => void) | undefined;
++}
++
++function defaultReadCa(file: string): string | undefined {
++  const read = readConfigFile(file);
++  return read.ok && read.text.includes("BEGIN CERTIFICATE") ? read.text : undefined;
++}
++
++/** Extra per-request options: the proxy for this URL and, when set, the corporate CA appended to the default roots. Never `rejectUnauthorized`. */
++export function buildTransportOptions(url: string, env: ProxyEnv, deps: AssistantFetchDeps = {}): { proxy?: string; tls?: { ca: string[] } } {
++  const options: { proxy?: string; tls?: { ca: string[] } } = {};
++  const proxy = resolveProxyFor(url, env);
++  if (proxy !== undefined) options.proxy = proxy;
++  const file = env.NODE_EXTRA_CA_CERTS?.trim();
++  if (file !== undefined && file.length > 0) {
++    const pem = (deps.readCa ?? defaultReadCa)(file);
++    if (pem !== undefined) options.tls = { ca: [...(deps.rootCertificates ?? tls.rootCertificates), pem] };
++  }
++  return options;
++}
++
++/** A fetch that honours the proxy environment and extra roots, and reports classified failures to `deps`. */
++export function createAssistantFetch(env: ProxyEnv, deps: AssistantFetchDeps = {}): typeof fetch {
++  const inner = deps.fetchImpl ?? globalThis.fetch;
++  const wrapped = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
++    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
++    let host = "unknown host";
++    try {
++      host = new URL(url).hostname;
++    } catch {
++      // keep the placeholder
++    }
++    const transport = buildTransportOptions(url, env, deps);
++    let response: Response;
++    try {
++      response = await inner(input, { ...init, ...transport } as RequestInit);
++    } catch (error) {
++      if (init?.signal?.aborted !== true) deps.onFailure?.(classifyConnectionError(error, host, { proxy: transport.proxy }));
++      throw error;
++    }
++    const failure = classifyResponse({ status: response.status, contentType: response.headers.get("content-type") }, host);
++    if (failure !== undefined) deps.onFailure?.(failure);
++    else deps.onSuccess?.();
++    return response;
++  };
++  return wrapped as typeof fetch;
++}
++
++// ---- persisted last error, so `status` (another process) can show it ----
++
++export const TELEGRAM_LAST_ERROR_FILE = "telegram-last-error.json";
++
++export interface TelegramLastError {
++  kind: ConnectionErrorKind;
++  host: string;
++  message: string;
++  at: string;
++}
++
++function lastErrorPath(dir?: string): string {
++  return path.join(assistantDirPath(dir), TELEGRAM_LAST_ERROR_FILE);
++}
++
++const KINDS: readonly string[] = ["proxy-blocked", "tls-untrusted", "token-invalid", "network-down", "other"];
++
++export function readTelegramLastError(dir?: string): TelegramLastError | undefined {
++  const read = readConfigFile(lastErrorPath(dir));
++  if (!read.ok) return undefined;
++  try {
++    const parsed = JSON.parse(read.text) as Partial<TelegramLastError>;
++    if (typeof parsed.kind === "string" && KINDS.includes(parsed.kind) && typeof parsed.host === "string" && typeof parsed.message === "string" && typeof parsed.at === "string") {
++      return { kind: parsed.kind as ConnectionErrorKind, host: parsed.host, message: redactProxyCredentials(parsed.message), at: parsed.at };
++    }
++  } catch {
++    // unreadable file means no error to show
++  }
++  return undefined;
++}
++
++/** Writes on a change of state only, so a long poll loop does not touch the disk every request. */
++export function createLastErrorRecorder(dir?: string, now: () => Date = () => new Date()): Pick<AssistantFetchDeps, "onFailure" | "onSuccess"> {
++  let current: string | undefined;
++  return {
++    onFailure(failure) {
++      const key = `${failure.kind}|${failure.host}`;
++      if (key === current) return;
++      current = key;
++      try {
++        ensureAssistantDir(dir);
++        const row: TelegramLastError = { ...failure, at: now().toISOString() };
++        writeOwnerOnlyFileAtomic(lastErrorPath(dir), `${JSON.stringify(row)}\n`);
++      } catch {
++        // status is best effort; the poller must not fail because of it
++      }
++    },
++    onSuccess() {
++      if (current === "ok") return;
++      current = "ok";
++      try {
++        rmSync(lastErrorPath(dir), { force: true });
++      } catch {
++        // best effort
++      }
++    },
++  };
++}
+
+--- src/assistant/telegram-topic.ts
+@@ 1,107 @@
++// The machine's assistant topic: created once, verified before every send (flow 540, task T7, AC10).
++//
++// The topic id lives in `ServiceTopics({dir})`, the same owner-only store the serve-side hub uses for
++// its service topics. This module never keeps the id in memory:
++//
++//   - every send builds a fresh `ServiceTopics`, calls `load()` and reads the id from disk, so a topic
++//     recreated by another process (or by this one a moment ago) is the one that is used;
++//   - before the message goes out the topic is PROBED. `BotApi` has no probe method; `sendChatAction`
++//     with `messageThreadId` is the cheapest call that fails for a topic Telegram no longer has (400
++//     "message thread not found"), and it sends nothing the operator sees beyond a typing indicator;
++//   - a probe or send that says the topic is gone makes this module forget the stored id, create the
++//     topic again and retry ONCE. A second failure is thrown to the caller.
++//
++// Only a refusal that names the topic counts as "gone". A network error, a 5xx or a 429 says nothing
++// about the topic, and recreating on one would leave a duplicate topic behind every outage; those are
++// thrown, and the caller decides (the escalation step records the row `undelivered`).
++//
++// Limit, stated honestly: `service-topics.json` is shared with the serve-side hub, whose in-memory
++// copy is loaded once and written whole. This module loads right before each write to keep the window
++// small, but a hub that saves its own topics in the same instant can still overwrite the record; the
++// next send then simply creates the topic again.
++
++import { ServiceTopics } from "../remote/service-topics";
++import { type BotApi, isBotApiError, type InlineKeyboard } from "../remote/types";
++import type { AssistantTelegramConfig } from "./telegram-config";
++
++export interface TopicContext {
++  bot: BotApi;
++  /** The user-global keryx directory seam. */
++  dir?: string;
++  telegram: Pick<AssistantTelegramConfig, "chatId" | "topicName">;
++}
++
++const TOPIC_GONE = /thread not found|topic[_ ]?(id[_ ])?(invalid|deleted|not found|closed)/i;
++
++/** True when the Bot API refused because the topic does not exist (or can no longer take messages). */
++export function isTopicGone(error: unknown): boolean {
++  return isBotApiError(error) && error.kind === "rejected" && TOPIC_GONE.test(error.message);
++}
++
++function openStore(dir: string | undefined): ServiceTopics {
++  const store = new ServiceTopics(dir === undefined ? {} : { dir });
++  store.load();
++  return store;
++}
++
++/** The stored topic id, read from disk now. Never cached. */
++export function readAssistantTopicId(dir: string | undefined, telegram: Pick<AssistantTelegramConfig, "chatId" | "topicName">): number | undefined {
++  return openStore(dir).get(telegram.topicName, telegram.chatId)?.threadId;
++}
++
++/** Drop the stored id so the next send creates the topic again. */
++export function forgetAssistantTopic(dir: string | undefined, telegram: Pick<AssistantTelegramConfig, "chatId" | "topicName">): void {
++  openStore(dir).remove(telegram.topicName);
++}
++
++/**
++ * The topic id for this machine's assistant, creating the topic on first use. The id is read from the
++ * store on every call; a created id is written to the store before it is returned.
++ */
++export async function ensureAssistantTopic(bot: BotApi, dir: string | undefined, telegram: Pick<AssistantTelegramConfig, "chatId" | "topicName">): Promise<number> {
++  const existing = readAssistantTopicId(dir, telegram);
++  if (existing !== undefined) return existing;
++  const created = await bot.createForumTopic({ chatId: telegram.chatId, name: telegram.topicName });
++  // Load again right before the write: another process may have saved a record since the read above.
++  const store = openStore(dir);
++  store.put({ name: telegram.topicName, chatId: telegram.chatId, threadId: created.message_thread_id });
++  return created.message_thread_id;
++}
++
++export interface TopicMessage {
++  text: string;
++  parseMode?: "HTML";
++  inlineKeyboard?: InlineKeyboard;
++  forceReply?: { placeholder?: string };
++}
++
++export interface TopicSendResult {
++  messageId: number;
++  threadId: number;
++}
++
++/**
++ * Send one message into the assistant topic: read the id, probe it, send. When the probe or the send
++ * says the topic is gone, forget it, recreate it and try once more.
++ */
++export async function sendToAssistantTopic(context: TopicContext, message: TopicMessage): Promise<TopicSendResult> {
++  const { bot, dir, telegram } = context;
++  for (let attempt = 0; ; attempt += 1) {
++    const threadId = await ensureAssistantTopic(bot, dir, telegram);
++    try {
++      await bot.sendChatAction({ chatId: telegram.chatId, action: "typing", messageThreadId: threadId });
++      const sent = await bot.sendMessage({
++        chatId: telegram.chatId,
++        text: message.text,
++        messageThreadId: threadId,
++        ...(message.parseMode === undefined ? {} : { parseMode: message.parseMode }),
++        ...(message.inlineKeyboard === undefined ? {} : { inlineKeyboard: message.inlineKeyboard }),
++        ...(message.forceReply === undefined ? {} : { forceReply: message.forceReply }),
++      });
++      return { messageId: sent.message_id, threadId };
++    } catch (error) {
++      if (attempt > 0 || !isTopicGone(error)) throw error;
++      forgetAssistantTopic(dir, telegram);
++    }
++  }
++}
+
+--- src/assistant/telegram.test-helpers.ts
+@@ 1,105 @@
++// Shared scaffolding for the T7 Telegram tests (flow 540): a temp assistant directory, a request
++// factory, a stub AnswerProvider, and helpers that post an escalation and press its buttons against the
++// in-process FakeBotApi. Nothing here opens a socket or waits on real time.
++
++import { mkdtempSync } from "node:fs";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import type { FakeBotApi } from "../remote/fake-bot-api";
++import { FAKE_CHAT_ID, OWNER_ID } from "../remote/remote.test-helpers";
++import type { BotUpdate } from "../remote/types";
++import type { AnswerOutcome, AnswerProvider } from "./answer-provider";
++import { submitRequest } from "./broker";
++import { callbackData, escalatePending, readEscalation, type CallbackVerb } from "./escalation";
++import type { AssistantTelegramConfig } from "./telegram-config";
++import type { AssistantRequest } from "./types";
++
++/** The clock every Telegram test starts on, in ms. `raisedAt` of `request()` is this instant. */
++export const T0 = Date.parse("2026-12-14T10:00:00.000Z");
++export const DEADLINE_MS = 120_000;
++
++export const TELEGRAM: AssistantTelegramConfig = {
++  chatId: FAKE_CHAT_ID,
++  allowedUserIds: [OWNER_ID],
++  topicName: "testhost assistant",
++};
++
++export function makeDir(label: string): string {
++  return mkdtempSync(path.join(tmpdir(), `keryx-assistant-${label}-`));
++}
++
++export function request(id = "r1", over: Partial<AssistantRequest> = {}): AssistantRequest {
++  return {
++    id,
++    sessionId: "s1",
++    project: "/work/app",
++    class: "read-only-tool",
++    kind: "read",
++    tool: "read_file",
++    args: { path: "src/a.ts" },
++    reason: "read a source file",
++    raisedAt: "2026-12-14T10:00:00.000Z",
++    sessionStateRef: "state-1",
++    sessionName: "refactor",
++    ...over,
++  };
++}
++
++export const SUGGEST_ALLOW: AnswerOutcome = {
++  kind: "escalate",
++  reason: "suggest-only",
++  suggestion: { verdict: "allow", reason: "reads one file in the project" },
++  model: "p/m",
++};
++
++/** A provider that returns `outcome` for every request and records the ids it was asked about. */
++export function stubProvider(outcome: AnswerOutcome = SUGGEST_ALLOW, asked: string[] = []): AnswerProvider {
++  return {
++    async consider(row) {
++      asked.push(row.id);
++      return outcome;
++    },
++  };
++}
++
++/** Submit a request and post its escalation. Returns where the message went. */
++export async function post(
++  api: FakeBotApi,
++  dir: string,
++  id = "r1",
++  over: Partial<AssistantRequest> = {},
++  provider: AnswerProvider = stubProvider(),
++): Promise<{ messageId: number; threadId: number }> {
++  const submitted = submitRequest(request(id, over), dir);
++  if (!submitted.ok) throw new Error(`test setup: request ${id} was refused (${submitted.reason})`);
++  const report = await escalatePending({
++    bot: api,
++    telegram: TELEGRAM,
++    provider,
++    dir,
++    deadlineMs: DEADLINE_MS,
++    now: () => T0 + 30_000,
++    rightsVersion: () => 3,
++  });
++  const record = readEscalation(id, dir);
++  if (record === undefined || !report.sent.includes(id)) throw new Error(`test setup: request ${id} was not posted`);
++  return { messageId: record.messageId, threadId: record.threadId };
++}
++
++export interface PressOptions {
++  fromId?: number;
++  chatId?: number;
++  messageId?: number;
++  threadId?: number;
++}
++
++/** A button press, queued on the fake and returned so a test can hand it to the handler directly. */
++export function press(api: FakeBotApi, verb: CallbackVerb, requestId: string, options: PressOptions = {}): BotUpdate {
++  return api.pushCallback({
++    fromId: options.fromId ?? OWNER_ID,
++    data: callbackData(verb, requestId),
++    ...(options.chatId === undefined ? {} : { chatId: options.chatId }),
++    ...(options.messageId === undefined ? {} : { messageId: options.messageId }),
++    ...(options.threadId === undefined ? {} : { threadId: options.threadId }),
++  });
++}
+
+--- src/assistant/types.ts
+@@ 1,122 @@
++// Data contracts of the operator assistant (flow 540, task T5, specification sections 3.1 and 6).
++//
++// Types and constants only: nothing here reads or writes a file. The request classes are the
++// specification's, and the floor is the subset an `answer` right can never open (R8). A class this
++// module does not name cannot be placed, so the classifier (A1.2) must return `unknown`, which sits
++// in the floor. That is the fail-closed default: a request nobody can classify is never answered by
++// the assistant.
++
++/** The request classes of specification section 3.1, in table order. */
++export const REQUEST_CLASSES = [
++  "read-only-tool",
++  "project-write",
++  "project-shell",
++  "question-clarify",
++  "review-confirm",
++  "agent-launch-unbounded",
++  "publish",
++  "destructive",
++  "escalated-by-permission-layer",
++  "self-request",
++  "unknown",
++] as const;
++
++export type RequestClass = (typeof REQUEST_CLASSES)[number];
++
++/** Classes that accept only `never` or `suggest-only` in a rights file. `unknown` is in the floor. */
++export const FLOOR_CLASSES: readonly RequestClass[] = [
++  "agent-launch-unbounded",
++  "publish",
++  "destructive",
++  "escalated-by-permission-layer",
++  "self-request",
++  "unknown",
++];
++
++export function isRequestClass(value: unknown): value is RequestClass {
++  return typeof value === "string" && (REQUEST_CLASSES as readonly string[]).includes(value);
++}
++
++export function isFloorClass(value: RequestClass): boolean {
++  return FLOOR_CLASSES.includes(value);
++}
++
++/** The state of one request row. `pending` is derived (no resolution file), the rest are stored. */
++export const REQUEST_STATUSES = ["pending", "answered", "escalated", "dropped", "undelivered"] as const;
++export type RequestStatus = (typeof REQUEST_STATUSES)[number];
++export type ResolvedStatus = Exclude<RequestStatus, "pending">;
++
++/**
++ * One request an opted-in session hands to the assistant (specification section 6).
++ * `id` is at most 40 bytes so `ast:<verb>:<id>` fits a 64 byte Telegram callback.
++ */
++export interface AssistantRequest {
++  id: string;
++  sessionId: string;
++  project: string;
++  class: RequestClass;
++  kind: string;
++  tool: string;
++  args: unknown;
++  reason: string;
++  raisedAt: string;
++  sessionStateRef: string;
++  /** Session name for display only; never an input to a decision. */
++  sessionName?: string;
++}
++
++export type AssistantAnswer = { decision: "allow" | "deny" } | { decision: "other"; text: string };
++
++/**
++ * What closes a row. Written once, `O_EXCL`. A row resolved as `escalated`, `dropped` or
++ * `undelivered` is handed back to the human legs of the session: it carries no allow and no deny.
++ */
++export interface AssistantResolution {
++  status: ResolvedStatus;
++  answer?: AssistantAnswer;
++  decidedBy?: "assistant" | "operator";
++  reason?: string;
++  /** ISO time; set by the broker when absent. */
++  at?: string;
++}
++
++/** The audit record of specification section 6. Written by the journal (A1.6), declared here. */
++export interface AssistantDecision {
++  requestId: string;
++  outcome: "answered" | "escalated" | "dropped";
++  answer: AssistantAnswer | null;
++  ruleMatched: string | null;
++  rightsVersion: number | null;
++  model: string | null;
++  decidedBy: "assistant" | "operator";
++  decidedAt: string;
++}
++
++export type AssistantTier = "light" | "standard";
++export const ASSISTANT_TIERS: readonly AssistantTier[] = ["light", "standard"];
++
++/** `config.json`. Holds a tier name, never a model id (AC2). */
++export interface AssistantConfig {
++  telegram: {
++    /** Topic name; null means the default `<host> assistant`, derived at send time. */
++    topicName: string | null;
++    /** The supergroup (forum) the assistant's topic lives in. Absent: Telegram stays idle (T7). */
++    chatId?: number;
++    /** Telegram user ids whose button presses and replies count. Absent or empty: nobody is allowed. */
++    allowedUserIds?: number[];
++  };
++  /** Seconds a session waits for the assistant before falling back to its human legs. */
++  deadlineSeconds: number;
++  breaker: {
++    /** Consecutive failures that trip the breaker. */
++    consecutive: number;
++    /** Requests inside one window that count as a flood. */
++    flood: number;
++  };
++  tiers: {
++    /** Cheap first pass over a request. */
++    triage: AssistantTier;
++    /** Judgement pass on what triage could not settle. */
++    judgement: AssistantTier;
++  };
++}
+
+--- src/cli-registry.ts
+@@ 71,111 @@
+ import { updateCommand } from "./commands/update";
+ import { dashboardCommand } from "./commands/dashboard";
+ import { agentsCommand } from "./commands/agents";
+ import { metricsCommand } from "./commands/metrics";
+ import { versionCommand } from "./commands/version";
+ import { workspaceCommand } from "./commands/workspace";
+ import { providersCommand } from "./commands/providers";
+ import { printRoutingHelp, routingCommand } from "./commands/routing";
+ import { externalCommand } from "./commands/external";
+ import { authCommand } from "./commands/auth";
+ import { retentionCommand } from "./commands/retention";
+ import { remoteCommand } from "./commands/remote";
+ import { forgettingCommand } from "./commands/forgetting";
+ import { worktreeCommand } from "./commands/worktree";
+ import { printTriggerHelp, triggerCommand } from "./commands/trigger";
+ import { scheduleCommand } from "./commands/schedule";
+ import { decisionsCommand, printDecisionsHelp } from "./commands/decisions";
+ import { intakeCommand, printIntakeHelp } from "./commands/intake";
+ import { researchCommand, printResearchHelp } from "./commands/research-sync";
+ import { governanceCommand, printGovernanceHelp } from "./commands/governance";
++import { assistantCommand, printAssistantHelp } from "./commands/assistant";
+ import { productCommand, readDigestBoard, readOpenIntents } from "./commands/product";
+ import { registerBoardReader } from "./scheduler/digest-board";
+ import { registerOpenIntentReader } from "./session/commands/open-intents";
+ import { hooksCommand, printHooksHelp } from "./commands/hooks";
+ import { bundleCommand, printBundleHelp } from "./commands/bundle";
+ import { learnCommand, printLearnHelp } from "./commands/learn";
+ import { PROBE_HELP } from "./commands/learn-probe";
+ import { sandboxNetForwardCommand } from "./commands/sandbox-net-forward";
+ import { doctorCommand } from "./commands/doctor";
+ import { setupCommand } from "./commands/setup";
+ import { GROUP_SUBCOMMANDS } from "./lib/group-subcommands";
+ import { MCP_CONSUMER_SUBCOMMANDS } from "./commands/mcp-servers";
+ import packageJson from "../package.json" with { type: "json" };
+ 
+ // Flow 389: the scheduled digest reads the flow board through the product command, the only reader of the product index.
+ registerBoardReader(readDigestBoard);
+ // The native session `/product` inspection reads the open report the same way, through the product command's reader.
+ registerOpenIntentReader(readOpenIntents);
+ 
+ export { applyProjectGithubAccount } from "./review/project-github-env";
+
+--- src/cli-registry.ts
+@@ 186,226 @@
+   integrations: integrationsCommand,
+   // Retired spelling of the two verbs above; kept working, kept thin.
+   mcp: mcpCommand,
+   harness: harnessCommand,
+   shell: shellCommand,
+   sessions: sessionsCommand,
+   session: sessionsCommand,
+   acp: acpCommand,
+   app: appCommand,
+   bus: busCommand,
+   report: reportCommand,
+   version: versionCommand,
+   workspace: workspaceCommand,
+   retention: retentionCommand,
+   remote: remoteCommand,
+   forgetting: forgettingCommand,
+   trigger: triggerCommand,
+   worktree: worktreeCommand,
+   schedule: scheduleCommand,
+   governance: governanceCommand,
++  assistant: (args) => assistantCommand(args),
+   decisions: decisionsCommand,
+   intake: intakeCommand,
+   research: researchCommand,
+   product: productCommand,
+   hooks: hooksCommand,
+   bundle: bundleCommand,
+   learn: learnCommand,
+   // Flow 301 (AC5): internal helper only — `planUnattendedSandbox.wrap()` invokes this
+   // from inside the sandbox; no operator ever types it. Excluded from the CLI
+   // reference with a reason (`DOCUMENTED_ELSEWHERE` in `cli-reference-coverage.test.ts`).
+   "__sandbox-net-forward": sandboxNetForwardCommand,
+ };
+ 
+ /**
+  * The client supplies the model turn that core refuses to import.
+  *
+  * `src/sac/**` declares a port and holds no provider: the norm forbids a
+  * provider registry, model selection, credentials and live model calls
+  * inside core, and a build-graph test fails if any of them reappear there.
+  * Without this registration the SAC paths that need a model turn refuse by
+
+--- src/cli-registry.ts
+@@ 431,477 @@
+   keryx retention status [--json]
+   keryx retention sweep [--apply] [--target <id>]... [--max-age-days <n>] [--max-bytes <n>] [--json]
+                                                Bound gdctx raw/artifacts logs and owner write-conflict
+                                                sidecars; dry run by default, --apply removes
+   keryx remote format-sample [--mode auto|rich|html|plain] [--full] [--json]
+                                                Print the sample reply in each Telegram rendering mode
+                                                (tables, lists, rules); no network
+   keryx forgetting trail [--limit <n>] [--json]
+   keryx forgetting lookup "<ref-or-path>" [--layer <layer>] [--search] [--json]
+                                                Read the deletion trail: what was removed, when, at
+                                                whose request, on what basis
+   keryx trigger run <name>                      Perform exactly one pass of a declared trigger's
+                                                action (.metaproject/triggers.json)
+   keryx schedule add|list|show|pause|resume|run|remove
+                                                Scheduled agent tasks: confirm a card, keryx installs
+                                                a systemd --user timer (launchd/cron elsewhere)
+   keryx governance report [--flow <id>] [--owner <name>] [--since <iso>] [--until <iso>] [--all-projects] [--json]
+                                                Spend, confirmations, signatures and gate outcomes,
+                                                unified across flows; writes latest.md/latest.json
+   keryx governance show [--json]                Reprint the most recently written governance report
++  keryx assistant start|stop|status [--json]|pending [--json]
++                                               The operator assistant: a per-machine background process that
++                                               hands the requests of opted-in sessions to you in its own Telegram topic
++  keryx assistant revoke <request-id> --reason "<why>"
++                                               Mark a recorded operator answer as revoked in the assistant's journal
++  keryx assistant telegram set-token|set-chat <chatId> <userId,...>
++                                               Set the assistant's own bot token and its chat and allowed users
+   keryx decisions open|answer|reason|report [--json|--line]|import <file.jsonl> [--dry-run] [--json]
+                                                Recommendation journal: record a question with options and its
+                                                recommendation before showing it, the human's choice after;
+                                                report = match share by mode and stage, deviations (no model);
+                                                import = earlier decisions from a JSON-lines file, kept apart
+   keryx intake status|list|pause|resume|poll|report [--json]
+                                                GitHub work intake: tickets, reviews, failed CI, PR comments and board
+                                                movement as Telegram cards; report = decisions, answer times, card -> flow -> PR
+   keryx research sync                          Refresh the Part 1 materials: counts at HEAD, text-free decisions export, sync-status.md (no commit)
+   keryx research sync --schedule daily | --unschedule
+                                                Run that sync once a day inside keryx serve (the daily entry), or take the entry away
+   keryx product index [--json]                  Read every flow and requirements package into a disposable intent index; reports entries with no stated intent
+   keryx product open [--json]                   Intents closed in code with no recorded look back, each with its outcome criterion
+   keryx hooks list [--json]                     Resolved keryx shell lifecycle hooks (built-in -> user -> project)
+   keryx hooks validate [--json] [--ci]          Validate .metaproject/hooks.json and ~/.keryx/hooks.json
+   keryx hooks test <id> [--event <name>] [--payload-file <path>] [--json] [--profile <id>]
+                                                Run one hook once against a synthetic or captured payload
+   keryx hooks enable <id> [--user]              Flip a hook's enabled state (project file, or --user for ~/.keryx/hooks.json)
+   keryx hooks trust [--yes]                     Show every command in .metaproject/hooks.json and trust exactly that version
+   keryx hooks untrust                           Withdraw trust; project command hooks stop running
+
+--- src/cli-registry.ts
+@@ 550,590 @@
+   flow      Agent-first flow lifecycle (Task Manager)
+   job       Agent-first job packages (job-orchestrator state, steps, documents)
+   review    Managed review packages and lightweight report-only review mode
+   standard  Validate the workspace against the Metaproject Standard
+   commands  Agent-callable command registry (intents, args, output, model usage)
+   security  Policy-based scanning, redaction, guardrails and audit reports
+   sandbox   Report OS sandbox launcher availability and the per-capability containment matrix
+   herdr     Register Keryx with the Herdr desktop app and herdr-core (opt-in)
+   serve-mcp Expose Metaproject services over the Model Context Protocol (opt-in)
+   integrate Wire this project into an editor or agent as an MCP server
+   integrations Install/uninstall/audit Keryx's hooks and instructions in another coding agent, and the generated capability matrix
+   mcp       Retired spelling of serve-mcp / integrate; still works, names its replacement
+   metrics   Provenance-aware execution observability: run records, baselines, benchmarks
+   workspace Shared Agent Context: workspaces, FWK reads, propose/review (module sac)
+   retention Bound stores that grow without bound (gdctx raw/artifacts, owner write-conflict sidecars)
+   remote    Telegram remote control: preview how replies are rendered, with no network
+   forgetting Read the deletion trail — was this removed, or did it never exist?
+   trigger   Fire one declared project trigger (git hook, cron line, CI job) — one pass, one exit code
+   schedule  Scheduled agent tasks in the background: create (with confirmation), list, pause, resume, remove
+   governance Read-only report over already-recorded spend, confirmations, signatures and gate outcomes
++  assistant The operator assistant: start, stop, status, pending requests, revoke an answer, its Telegram setup
+   decisions Recommendation journal: every agent question with options, what was recommended, what the human chose
+   issues    Browse GitHub issues and projects, open linked sessions and prepare issue flows
+   intake    GitHub work intake: tickets, reviews, failed CI and PR comments as Telegram cards, with a usefulness report
+   research  Part 1 materials: sync the -latest counts, the decisions export and the status page
+   product   The product's intent as a derived index, and the intents closed in code that nobody looked back at
+   hooks     Keryx shell lifecycle hooks: list/validate/test, trust project hooks, enable/disable a registration
+   bundle    Portable bundle export/import of skills, rules, agents, memory and hooks across scopes and harnesses
+   learn     Self-learning loop: observe, extract, review, accept/reject, apply, promote, graduate, prune
+   worktree  Ready a linked git worktree (env files, dependencies, ports, memory index) and carry its findings out before removal
+ `;
+ 
+ /**
+  * Does this argument list ask for help?
+  *
+  * `--help`/`-h` is recognized only as the FIRST argv token, so
+  * `keryx skills install --help` used to RUN the install — which is how a
+  * read-only question about a subcommand's usage installed 52 skills. Tokens
+  * after a bare `--` belong to a CHILD process (`harness exec -- <cmd>`,
+  * `ctx run -- <cmd>`), where `--help` is the child's own flag and must pass
+  * through untouched. Pure.
+
+--- src/cli-registry.ts
+@@ 696,736 @@
+  * group can answer `keryx <group> <subcommand> --help` with that subcommand's
+  * own usage. It is still a PRINTER, never the route: `review` and `skills`
+  * look the subcommand up in a table of help functions their own module owns
+  * (`printReviewHelpFor`, `printSkillsHelpFor`) and fall back to the group help
+  * when it has none. That is what makes it safe for `review import`,
+  * `review comments reply` or `skills install` — the subcommand is named, not
+  * called — and why a new subcommand's help needs one entry in its own module's
+  * table and no edit here. The entries that ignore the arguments print the
+  * group help for every subcommand, as before.
+  */
+ const RICH_GROUP_HELP: ReadonlyMap<string, (rest: readonly string[]) => void> = new Map<
+   string,
+   (rest: readonly string[]) => void
+ >([
+   ["hub", printHubHelp],
+   ["routing", () => printRoutingHelp()],
+   ["flow", () => printFlowHelp()],
+   ["trigger", () => printTriggerHelp()],
+   ["serve-mcp", () => printServeMcpHelp()],
+   ["governance", () => printGovernanceHelp()],
++  ["assistant", () => printAssistantHelp()],
+   ["decisions", () => printDecisionsHelp()],
+   ["intake", () => printIntakeHelp()],
+   ["research", () => printResearchHelp()],
+   ["hooks", () => printHooksHelp()],
+   ["bundle", () => printBundleHelp()],
+   ["learn", (rest) => rest[0] === "probe" ? console.log(PROBE_HELP) : printLearnHelp()],
+   ["review", printReviewHelpFor],
+   ["skills", printSkillsHelpFor],
+   // `pull`, `share` and `forget` do not read `--help`, so `sessions` cannot be a HELP_SAFE_VERBS
+   // entry (only a bare `--help` reaches the handler there, `sessions pull --help` would not).
+   ["sessions", () => printSessionsHelp()],
+   ["session", () => printSessionsHelp()],
+ ]);
+ 
+ /**
+  * Should the group's own usage be printed instead of running anything? Pure, so
+  * the property is testable without a terminal: `skills install --help` is a
+  * question, `agents bootstrap --help` is answered deeper, and `harness exec --
+  * cmd --help` is the CHILD's question.
+  */
+
+--- src/commands/agent-commands.test.ts
+@@ 37,77 @@
+     "/resume",
+     "/sessions",
+     "/status",
+     "/flows",
+     "/task",
+     "/doctor",
+     "/setup",
+     "/ac",
+     "/workspace",
+     "/review",
+     "/reviews",
+     "/remote-control",
+     "/history",
+     "/channels",
+     "/intake",
+     "/rendering",
+     "/remote-policy",
+     "/trail",
+     "/notes",
+     "/diag",
++    "/assistant",
+     "/product",
+     "/governance",
+     "/triggers",
+     "/routing",
+     "/schedule",
+     "/schedules",
+     "/autoreview",
+     "/approvals",
+     "/permissions",
+     "/decisions",
+     "/integrate",
+     "/ci",
+     "/conform",
+     "/risk",
+     "/scenarios",
+     "/jevrules",
+     "/staledocs",
+     "/flow",
+     "/opencomments",
+     "/contract",
+
+--- src/commands/agent-commands.test.ts
+@@ 185,225 @@
+     "/resume",
+     "/sessions",
+     "/status",
+     "/flows",
+     "/task",
+     "/doctor",
+     "/setup",
+     "/ac",
+     "/workspace",
+     "/review",
+     "/reviews",
+     "/remote-control",
+     "/history",
+     "/channels",
+     "/intake",
+     "/rendering",
+     "/remote-policy",
+     "/trail",
+     "/notes",
+     "/diag",
++    "/assistant",
+     "/product",
+     "/governance",
+     "/triggers",
+     "/routing",
+     "/schedule",
+     "/schedules",
+     "/autoreview",
+     "/approvals",
+     "/permissions",
+     "/decisions",
+     "/integrate",
+     "/ci",
+     "/conform",
+     "/risk",
+     "/scenarios",
+     "/jevrules",
+     "/staledocs",
+     "/flow",
+     "/opencomments",
+     "/contract",
+
+--- src/commands/agent-commands.test.ts
+@@ 378,418 @@
+     "/resume",
+     "/sessions",
+     "/status",
+     "/flows",
+     "/task",
+     "/doctor",
+     "/setup",
+     "/ac",
+     "/workspace",
+     "/review",
+     "/reviews",
+     "/remote-control",
+     "/history",
+     "/channels",
+     "/intake",
+     "/rendering",
+     "/remote-policy",
+     "/trail",
+     "/notes",
+     "/diag",
++    "/assistant",
+     "/product",
+     "/governance",
+     "/triggers",
+     "/routing",
+     "/schedule",
+     "/schedules",
+     "/autoreview",
+     "/approvals",
+     "/permissions",
+     "/decisions",
+     "/integrate",
+     "/ci",
+     "/conform",
+     "/risk",
+     "/scenarios",
+     "/jevrules",
+     "/staledocs",
+     "/flow",
+     "/opencomments",
+     "/contract",
+
+--- src/commands/assistant.test.ts
+@@ 1,299 @@
++// `keryx assistant` (flow 540, task T8): the verbs, the JSON shapes both surfaces render, the revoke
++// path, the usage errors, and the promise that no token is ever printed.
++
++import { afterEach, beforeEach, describe, expect, test } from "bun:test";
++import { EventEmitter } from "node:events";
++import { readFileSync, rmSync, statSync } from "node:fs";
++import { mkdtempSync } from "node:fs";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import { submitRequest } from "../assistant/broker";
++import { buildPendingView, buildStatusView, type AssistantStatusView, type PendingView } from "../assistant/display";
++import { journalOperatorAnswer, listDecisions } from "../assistant/journal";
++import { assistantBotTokenPath, assistantConfigPath } from "../assistant/paths";
++import type { RunAssistantOptions, RunAssistantResult } from "../assistant/process";
++import type { AssistantRequest } from "../assistant/types";
++import { assistantCommand } from "./assistant";
++
++let dir: string;
++let out: string[];
++let err: string[];
++const realLog = console.log;
++const realError = console.error;
++
++beforeEach(() => {
++  dir = mkdtempSync(path.join(tmpdir(), "keryx-assistant-cli-"));
++  out = [];
++  err = [];
++  console.log = (...parts: unknown[]): void => {
++    out.push(parts.map(String).join(" "));
++  };
++  console.error = (...parts: unknown[]): void => {
++    err.push(parts.map(String).join(" "));
++  };
++});
++
++afterEach(() => {
++  console.log = realLog;
++  console.error = realError;
++  rmSync(dir, { recursive: true, force: true });
++  process.exitCode = 0;
++});
++
++// Built from two halves so no scanner mistakes the fixture for a credential.
++const FAKE_TOKEN = `1234567890:${"FAKE_TEST_VALUE_".repeat(2)}abcdef`;
++
++function request(id: string, over: Partial<AssistantRequest> = {}): AssistantRequest {
++  return {
++    id,
++    sessionId: "s1",
++    project: "/work/demo",
++    class: "read-only-tool",
++    kind: "permission",
++    tool: "read_file",
++    args: { path: "src/a.ts" },
++    reason: "read a source file",
++    raisedAt: "2026-12-14T10:00:00.000Z",
++    sessionStateRef: "t1",
++    ...over,
++  };
++}
++
++function printed(): string {
++  return out.join("\n");
++}
++
++const STATUS_KEYS = ["pending", "pid", "running", "sessions", "sourcesCovered", "telegram"];
++const PENDING_KEYS = ["class", "id", "kind", "project", "raisedAt", "sessionId", "status", "tool"];
++
++describe("help and usage errors", () => {
++  test("no argument prints the help, names every verb and offers no reset-breaker", async () => {
++    await assistantCommand([]);
++    const text = printed();
++    for (const verb of ["start", "stop", "status", "pending", "revoke", "telegram set-token", "telegram set-chat"]) {
++      expect(text).toContain(`keryx assistant ${verb}`);
++    }
++    expect(text).not.toContain("reset-breaker");
++    expect(process.exitCode ?? 0).toBe(0);
++  });
++
++  test("an unknown subcommand exits 1 and says so on stderr", async () => {
++    await assistantCommand(["frobnicate"]);
++    expect(err.join("\n")).toContain("Unknown assistant subcommand: frobnicate");
++    expect(process.exitCode).toBe(1);
++  });
++
++  test("an unknown flag is refused with the accepted list", async () => {
++    await expect(assistantCommand(["status", "--bogus"])).rejects.toThrow("Unknown option for `keryx assistant status`: --bogus");
++    await expect(assistantCommand(["pending", "--bogus"])).rejects.toThrow("--bogus");
++  });
++
++  test("reset-breaker is not a verb in this flow", async () => {
++    await assistantCommand(["reset-breaker"]);
++    expect(process.exitCode).toBe(1);
++  });
++});
++
++describe("status", () => {
++  test("--json prints exactly the AssistantStatusView keys and equals the builder", async () => {
++    submitRequest(request("r1"), dir);
++    await assistantCommand(["status", "--json", "--dir", dir]);
++    const view = JSON.parse(printed()) as AssistantStatusView;
++    expect(Object.keys(view).sort()).toEqual(STATUS_KEYS);
++    expect(view.running).toBe(false);
++    expect(view.pid).toBeNull();
++    expect(view.telegram).toBe("not-configured");
++    expect(Array.isArray(view.sourcesCovered)).toBe(true);
++    expect(Array.isArray(view.sessions)).toBe(true);
++    expect(view.pending.map((row) => row.id)).toEqual(["r1"]);
++    expect(Object.keys(view.pending[0] as PendingView).sort()).toEqual(PENDING_KEYS);
++    const direct = await buildStatusView(dir);
++    expect(view).toEqual(JSON.parse(JSON.stringify(direct)) as AssistantStatusView);
++  });
++
++  test("plain text names the process state, Telegram and the pending count", async () => {
++    submitRequest(request("r1"), dir);
++    await assistantCommand(["status", "--dir", dir]);
++    expect(printed()).toContain("Assistant: not running");
++    expect(printed()).toContain("Telegram: not-configured");
++    expect(printed()).toContain("Pending requests: 1");
++    expect(printed()).toContain("r1");
++  });
++});
++
++describe("pending", () => {
++  test("--json prints the PendingView array, oldest first, with no arguments", async () => {
++    submitRequest(request("r2", { raisedAt: "2026-12-14T10:05:00.000Z" }), dir);
++    submitRequest(request("r1"), dir);
++    await assistantCommand(["pending", "--json", "--dir", dir]);
++    const rows = JSON.parse(printed()) as PendingView[];
++    expect(rows.map((row) => row.id)).toEqual(["r1", "r2"]);
++    expect(rows.every((row) => Object.keys(row).sort().join() === PENDING_KEYS.join())).toBe(true);
++    expect(rows.every((row) => row.status === "pending")).toBe(true);
++    expect(printed()).not.toContain("src/a.ts");
++    expect(rows).toEqual(JSON.parse(JSON.stringify(buildPendingView(dir))) as PendingView[]);
++  });
++
++  test("an empty list says so, and --json prints an empty array", async () => {
++    await assistantCommand(["pending", "--dir", dir]);
++    expect(printed()).toBe("No pending requests.");
++    out.length = 0;
++    await assistantCommand(["pending", "--json", "--dir", dir]);
++    expect(JSON.parse(printed())).toEqual([]);
++  });
++
++  test("free text is clipped to 200 characters", async () => {
++    submitRequest(request("r1", { tool: "t".repeat(500) }), dir);
++    const rows = buildPendingView(dir);
++    expect(rows[0]?.tool.length).toBeLessThanOrEqual(200);
++  });
++});
++
++describe("revoke", () => {
++  function answer(id: string): void {
++    journalOperatorAnswer(
++      {
++        request: { id, sessionId: "s1", project: "/work/demo", class: "read-only-tool" },
++        ruleMatched: null,
++        rightsVersion: 1,
++        model: null,
++        answer: { decision: "allow" },
++        press: { via: "telegram", fromId: 4242, chatId: -100123 },
++      },
++      dir,
++    );
++  }
++
++  test("marks an answered request revoked and says nothing was undone", async () => {
++    answer("r1");
++    await assistantCommand(["revoke", "r1", "--reason", "wrong file", "--dir", dir]);
++    expect(printed()).toContain("Marked the answer to r1 as revoked");
++    expect(process.exitCode ?? 0).toBe(0);
++    expect(listDecisions(dir)).toMatchObject([{ requestId: "r1", revoked: true, revokeReason: "wrong file" }]);
++  });
++
++  test("a second revoke is refused", async () => {
++    answer("r1");
++    await assistantCommand(["revoke", "r1", "--reason", "wrong file", "--dir", dir]);
++    out.length = 0;
++    await assistantCommand(["revoke", "r1", "--reason", "again", "--dir", dir]);
++    expect(err.join("\n")).toContain("already revoked");
++    expect(process.exitCode).toBe(1);
++  });
++
++  test("an unknown request id is refused", async () => {
++    await assistantCommand(["revoke", "nope", "--reason", "x", "--dir", dir]);
++    expect(err.join("\n")).toContain("No decision is recorded");
++    expect(process.exitCode).toBe(1);
++  });
++
++  test("a reason is required and so is an id", async () => {
++    await assistantCommand(["revoke", "r1", "--dir", dir]);
++    expect(err.join("\n")).toContain("A reason is required");
++    expect(process.exitCode).toBe(1);
++    err.length = 0;
++    await assistantCommand(["revoke", "--reason", "x", "--dir", dir]);
++    expect(err.join("\n")).toContain("Usage: keryx assistant revoke");
++    err.length = 0;
++    await assistantCommand(["revoke", "r1", "--reason", "   ", "--dir", dir]);
++    expect(err.join("\n")).toContain("A reason is required");
++  });
++});
++
++describe("telegram", () => {
++  test("set-token stores the token owner-only and never prints it", async () => {
++    await assistantCommand(["telegram", "set-token", "--dir", dir], { readSecret: async () => `${FAKE_TOKEN}\n` });
++    expect(printed()).toContain("Bot token saved");
++    expect(`${printed()}${err.join("")}`).not.toContain(FAKE_TOKEN);
++    expect(readFileSync(assistantBotTokenPath(dir), "utf8").trim()).toBe(FAKE_TOKEN);
++    if (process.platform !== "win32") expect(statSync(assistantBotTokenPath(dir)).mode & 0o077).toBe(0);
++  });
++
++  test("a value that is not token-shaped is refused without echoing it", async () => {
++    const wrong = "definitely-not-a-token-value";
++    await assistantCommand(["telegram", "set-token", "--dir", dir], { readSecret: async () => wrong });
++    expect(process.exitCode).toBe(1);
++    expect(`${printed()}${err.join("")}`).not.toContain(wrong);
++  });
++
++  test("a failing prompt reports that the token was not read", async () => {
++    await assistantCommand(["telegram", "set-token", "--dir", dir], {
++      readSecret: async () => {
++        throw new Error(`cancelled ${FAKE_TOKEN}`);
++      },
++    });
++    expect(process.exitCode).toBe(1);
++    expect(`${printed()}${err.join("")}`).not.toContain(FAKE_TOKEN);
++  });
++
++  test("status never shows the token or the user ids once Telegram is set up", async () => {
++    await assistantCommand(["telegram", "set-token", "--dir", dir], { readSecret: async () => FAKE_TOKEN });
++    await assistantCommand(["telegram", "set-chat", "-1003908750902", "4242,4343", "--dir", dir]);
++    out.length = 0;
++    await assistantCommand(["status", "--json", "--dir", dir]);
++    const view = JSON.parse(printed()) as AssistantStatusView;
++    expect(view.telegram).toBe("configured");
++    expect(printed()).not.toContain(FAKE_TOKEN);
++    expect(printed()).not.toContain("4242");
++  });
++
++  test("set-chat writes the chat and the allowed users into config.json", async () => {
++    await assistantCommand(["telegram", "set-chat", "-1003908750902", "4242, 4343", "--dir", dir]);
++    expect(printed()).toContain("2 allowed users");
++    const config = JSON.parse(readFileSync(assistantConfigPath(dir), "utf8")) as { telegram: { chatId: number; allowedUserIds: number[] } };
++    expect(config.telegram.chatId).toBe(-1003908750902);
++    expect(config.telegram.allowedUserIds).toEqual([4242, 4343]);
++  });
++
++  test("set-chat refuses a missing list and non-numeric ids", async () => {
++    await assistantCommand(["telegram", "set-chat", "-100123", "--dir", dir]);
++    expect(err.join("\n")).toContain("Usage: keryx assistant telegram set-chat");
++    expect(process.exitCode).toBe(1);
++    err.length = 0;
++    await assistantCommand(["telegram", "set-chat", "-100123", "abc", "--dir", dir]);
++    expect(err.join("\n")).toContain("whole numbers");
++    err.length = 0;
++    await assistantCommand(["telegram", "set-chat", "-100123", "42,-5", "--dir", dir]);
++    expect(err.join("\n")).toContain("whole numbers");
++  });
++
++  test("an unknown telegram subcommand is refused", async () => {
++    await assistantCommand(["telegram", "reset", "--dir", dir]);
++    expect(err.join("\n")).toContain("Unknown assistant telegram subcommand: reset");
++    expect(process.exitCode).toBe(1);
++  });
++});
++
++describe("run (hidden)", () => {
++  test("passes the hidden --dir through and aborts the signal on SIGTERM", async () => {
++    const target = new EventEmitter();
++    let received: RunAssistantOptions | undefined;
++    const run = (options: RunAssistantOptions): Promise<RunAssistantResult> => {
++      received = options;
++      return new Promise((resolve) => {
++        options.signal?.addEventListener("abort", () => resolve({ ok: true, ticks: 1 }), { once: true });
++      });
++    };
++    const finished = assistantCommand(["run", "--dir", dir], { run, signalTarget: target });
++    await new Promise((resolve) => setTimeout(resolve, 5));
++    expect(received?.dir).toBe(dir);
++    expect(received?.signal?.aborted).toBe(false);
++    target.emit("SIGTERM");
++    await finished;
++    expect(received?.signal?.aborted).toBe(true);
++    expect(target.listenerCount("SIGTERM")).toBe(0);
++    expect(target.listenerCount("SIGINT")).toBe(0);
++  });
++
++  test("SIGINT aborts too, and an already-running refusal exits 1", async () => {
++    const target = new EventEmitter();
++    const run = async (options: RunAssistantOptions): Promise<RunAssistantResult> => {
++      target.emit("SIGINT");
++      expect(options.signal?.aborted).toBe(true);
++      return { ok: false, reason: "already-running", pid: 99 };
++    };
++    await assistantCommand(["run"], { run, signalTarget: target });
++    expect(err.join("\n")).toContain("already running (pid 99)");
++    expect(process.exitCode).toBe(1);
++  });
++});
+
+--- src/commands/agent-commands.ts
+@@ 217,262 @@
+     modes: AGENT_ONLY,
+   },
+   {
+     // Flow 393: the operator's view of the working memory. Both are plain text, so they run in the
+     // readline REPL and the full-screen shell alike.
+     name: "/trail",
+     description: "The tool calls this session recorded: /trail [count] [tool=NAME] [file=TEXT] [from=STEP] [to=STEP]",
+     modes: AGENT_ONLY,
+   },
+   {
+     name: "/notes",
+     description: "The notes the model keeps for itself: /notes [key]",
+     modes: AGENT_ONLY,
+   },
+   {
+     // Flow 487: dump the tool-call diagnostics (in-flight calls, stage ages, dock queue) to a file.
+     name: "/diag",
+     description: "Dump the tool-call diagnostics (in-flight calls, stage ages, dock queue) to a file: /diag",
+     modes: AGENT_ONLY,
+   },
++  {
++    // Flow 540: the operator assistant's status and the requests waiting for the operator, as text.
++    name: "/assistant",
++    description: "The operator assistant: whether it runs, the sessions it sees, the requests waiting for you: /assistant [pending]",
++    modes: AGENT_ONLY,
++  },
+   {
+     // Flow 362: TUI-only, same reasoning as /governance — the list modal needs
+     // the OpenTUI surface. Reads the index; never rebuilds it.
+     name: "/product",
+     description: "Intents closed in code that nobody looked back at, with their outcome criteria",
+     modes: AGENT_ONLY,
+   },
+   {
+     // Flow 300: TUI-only, same reasoning as /review — the sidebar section, the
+     // background run and the report modal all need the OpenTUI surface.
+     name: "/governance",
+     description: "Flows with summary and effect — check and complete them; the governance report: /governance run | check <flow id> | close <flow id>",
+     modes: AGENT_ONLY,
+   },
+   {
+     // Flow 300: TUI-only — the sidebar section and the list+detail modal with
+     // run-now (`keryx trigger run <name>` in a child process).
+     name: "/triggers",
+     description: "Declared triggers: last outcome, spend, reservations — run one now: /triggers run <name>",
+     modes: AGENT_ONLY,
+
+--- src/commands/assistant.ts
+@@ 1,290 @@
++// `keryx assistant` — the operator assistant's command line (flow 540, task T8, AC1, AC13, AC14, R17).
++//
++// The assistant is one background process per machine (src/assistant/process.ts). This file is only
++// the thin verb layer over it:
++//
++//   start | stop | status [--json] | pending [--json] | revoke <id> --reason <why>
++//   telegram set-token | telegram set-chat <chatId> <userId,...>
++//   run (hidden, foreground loop the detached child executes)
++//
++// `status --json` and `pending --json` print the view shapes of src/assistant/display.ts exactly, the
++// same shapes the Shell `/assistant` command and the Desktop panel render. Nothing here prints a bot
++// token: `set-token` reads it from stdin or a prompt without echo and hands it to the owner-only
++// token file, and every message it prints is built from fixed words.
++//
++// There is no `reset-breaker` verb: the breaker is phase A2.
++
++import { optionValue, rejectUnknownFlags } from "../lib/args";
++import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
++import { revokeDecision } from "../assistant/journal";
++import { runAssistant, startAssistant, stopAssistant, type RunAssistantOptions, type RunAssistantResult } from "../assistant/process";
++import { saveAssistantBotToken, saveAssistantTelegramConfig } from "../assistant/telegram-config";
++
++const HIDDEN_DIR_FLAG = "--dir";
++const JSON_FLAGS = ["--json", HIDDEN_DIR_FLAG] as const;
++const START_READY_MS = 5_000;
++
++export interface SignalTarget {
++  once(signal: "SIGTERM" | "SIGINT", listener: () => void): unknown;
++  off(signal: "SIGTERM" | "SIGINT", listener: () => void): unknown;
++}
++
++/** Seams. The registry passes none; tests inject each of them. */
++export interface AssistantCommandDeps {
++  /** Reads the bot token from stdin or a prompt without echo. */
++  readSecret?: () => Promise<string>;
++  run?: (options: RunAssistantOptions) => Promise<RunAssistantResult>;
++  /** The process that receives SIGTERM and SIGINT for `run`. Default: the real process. */
++  signalTarget?: SignalTarget;
++}
++
++function fail(message: string): void {
++  console.error(message);
++  process.exitCode = 1;
++}
++
++/** Positional words of `args`: flags are dropped, and so is the value that follows a value flag. */
++function positionals(args: readonly string[], valueFlags: readonly string[]): string[] {
++  const words: string[] = [];
++  for (let index = 0; index < args.length; index += 1) {
++    const argument = args[index] as string;
++    if (argument.startsWith("--")) {
++      if (valueFlags.includes(argument)) index += 1;
++      continue;
++    }
++    words.push(argument);
++  }
++  return words;
++}
++
++function dirOf(args: string[]): string | undefined {
++  const value = optionValue(args, HIDDEN_DIR_FLAG);
++  return value === undefined || value.length === 0 ? undefined : value;
++}
++
++async function runStart(args: string[]): Promise<void> {
++  rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant start", { valueFlags: [HIDDEN_DIR_FLAG] });
++  const dir = dirOf(args);
++  const result = await startAssistant({ ...(dir === undefined ? {} : { dir }), readyTimeoutMs: START_READY_MS });
++  if (result.ok) {
++    console.log(`Assistant started (pid ${result.pid}).`);
++    return;
++  }
++  if (result.reason === "already-running") {
++    console.log(`Assistant is already running (pid ${result.pid}).`);
++    return;
++  }
++  if (result.reason === "not-ready") {
++    fail(`Assistant was started (pid ${result.pid ?? "unknown"}) but did not report ready in time. Check \`keryx assistant status\`.`);
++    return;
++  }
++  fail(`Assistant could not be started${result.detail === undefined ? "" : `: ${result.detail}`}.`);
++}
++
++async function runStop(args: string[]): Promise<void> {
++  rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant stop", { valueFlags: [HIDDEN_DIR_FLAG] });
++  const dir = dirOf(args);
++  const result = await stopAssistant(dir === undefined ? {} : { dir });
++  if (result.ok) {
++    console.log(result.stopped ? `Assistant stopped (pid ${result.pid ?? "unknown"}).` : "Assistant is not running.");
++    return;
++  }
++  fail(
++    result.reason === "timeout"
++      ? `Assistant (pid ${result.pid}) did not exit after SIGTERM. It is never killed by force; stop it yourself if it hangs.`
++      : `Assistant (pid ${result.pid}) could not be signalled.`,
++  );
++}
++
++async function runStatus(args: string[]): Promise<void> {
++  rejectUnknownFlags(args, JSON_FLAGS, "assistant status", { valueFlags: [HIDDEN_DIR_FLAG] });
++  const view = await buildStatusView(dirOf(args));
++  console.log(args.includes("--json") ? JSON.stringify(view, null, 2) : renderStatusText(view).trimEnd());
++}
++
++function runPending(args: string[]): void {
++  rejectUnknownFlags(args, JSON_FLAGS, "assistant pending", { valueFlags: [HIDDEN_DIR_FLAG] });
++  const rows = buildPendingView(dirOf(args));
++  console.log(args.includes("--json") ? JSON.stringify(rows, null, 2) : renderPendingText(rows).trimEnd());
++}
++
++const REVOKE_REFUSALS: Record<string, string> = {
++  "invalid-id": "That is not a request id.",
++  "not-found": "No decision is recorded for that request.",
++  "not-answered": "That request was never answered, so there is no answer to revoke.",
++  "already-revoked": "That answer is already revoked.",
++  "write-failed": "The revocation could not be written.",
++};
++
++function runRevoke(args: string[]): void {
++  rejectUnknownFlags(args, ["--reason", HIDDEN_DIR_FLAG], "assistant revoke", { valueFlags: ["--reason", HIDDEN_DIR_FLAG] });
++  const [id] = positionals(args, ["--reason", HIDDEN_DIR_FLAG]);
++  const reason = optionValue(args, "--reason");
++  if (id === undefined) {
++    fail('Usage: keryx assistant revoke <request-id> --reason "<why>"');
++    return;
++  }
++  if (reason === undefined || reason.trim().length === 0) {
++    fail('A reason is required. Usage: keryx assistant revoke <request-id> --reason "<why>"');
++    return;
++  }
++  const dir = dirOf(args);
++  const result = revokeDecision(id, reason, dir);
++  if (result.ok) {
++    console.log(`Marked the answer to ${id} as revoked at ${result.revokedAt}. The session already acted on it; nothing was undone there.`);
++    return;
++  }
++  fail(REVOKE_REFUSALS[result.reason] ?? "The answer could not be revoked.");
++}
++
++/** Read a whole piped stdin, or prompt on a terminal without echoing what is typed. */
++export async function readSecretFromStdin(): Promise<string> {
++  const input = process.stdin;
++  if (input.isTTY !== true) {
++    const chunks: Buffer[] = [];
++    for await (const chunk of input) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
++    return Buffer.concat(chunks).toString("utf8");
++  }
++  process.stderr.write("Bot token (input is hidden): ");
++  return new Promise<string>((resolve, reject) => {
++    let text = "";
++    const finish = (error?: Error): void => {
++      input.setRawMode(false);
++      input.off("data", onData);
++      input.pause();
++      process.stderr.write("\n");
++      if (error === undefined) resolve(text);
++      else reject(error);
++    };
++    const onData = (chunk: Buffer): void => {
++      for (const char of chunk.toString("utf8")) {
++        if (char === "\r" || char === "\n") return finish();
++        if (char === "\u0003") return finish(new Error("cancelled"));
++        if (char === "\u007f" || char === "\b") text = text.slice(0, -1);
++        else text += char;
++      }
++    };
++    input.setRawMode(true);
++    input.resume();
++    input.on("data", onData);
++  });
++}
++
++async function runTelegram(args: string[], deps: AssistantCommandDeps): Promise<void> {
++  const sub = args[0];
++  const rest = args.slice(1);
++  if (sub === "set-token") {
++    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant telegram set-token", { valueFlags: [HIDDEN_DIR_FLAG] });
++    let token: string;
++    try {
++      token = await (deps.readSecret ?? readSecretFromStdin)();
++    } catch {
++      fail("The token was not read.");
++      return;
++    }
++    const dir = dirOf(rest);
++    const saved = saveAssistantBotToken(token, dir);
++    if (saved.ok) console.log("Bot token saved (owner-only file). It is not shown again.");
++    else fail(saved.reason);
++    return;
++  }
++  if (sub === "set-chat") {
++    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant telegram set-chat", { valueFlags: [HIDDEN_DIR_FLAG] });
++    const [chat, users] = positionals(rest, [HIDDEN_DIR_FLAG]);
++    const usage = "Usage: keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...>";
++    if (chat === undefined || users === undefined) {
++      fail(usage);
++      return;
++    }
++    const chatId = Number(chat);
++    const userIds = users.split(",").map((part) => part.trim());
++    const parsed = userIds.map(Number);
++    if (!Number.isSafeInteger(chatId) || chatId === 0 || parsed.length === 0 || parsed.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
++      fail(`The chat id and every user id must be whole numbers (user ids positive). ${usage}`);
++      return;
++    }
++    const dir = dirOf(rest);
++    const saved = saveAssistantTelegramConfig({ chatId, allowedUserIds: parsed }, dir);
++    if (saved.ok) console.log(`Telegram chat set to ${chatId} with ${parsed.length} allowed user${parsed.length === 1 ? "" : "s"}.`);
++    else fail(saved.reason);
++    return;
++  }
++  fail(`Unknown assistant telegram subcommand: ${sub ?? "(none)"}. Use set-token or set-chat.`);
++}
++
++/** The hidden foreground loop. SIGTERM and SIGINT abort it, which is what `keryx assistant stop` sends. */
++async function runForeground(args: string[], deps: AssistantCommandDeps): Promise<void> {
++  rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant run", { valueFlags: [HIDDEN_DIR_FLAG] });
++  const dir = dirOf(args);
++  const controller = new AbortController();
++  const target = deps.signalTarget ?? process;
++  const abort = (): void => controller.abort();
++  target.once("SIGTERM", abort);
++  target.once("SIGINT", abort);
++  try {
++    const result = await (deps.run ?? runAssistant)({ ...(dir === undefined ? {} : { dir }), signal: controller.signal });
++    if (result.ok) return;
++    if (result.reason === "already-running") fail(`Assistant is already running (pid ${result.pid}).`);
++    else if (result.reason === "invalid-config") fail(`The assistant config is invalid: ${result.detail}`);
++    else fail("The assistant could not take its lock.");
++  } finally {
++    target.off("SIGTERM", abort);
++    target.off("SIGINT", abort);
++  }
++}
++
++export async function assistantCommand(args: string[] = [], deps: AssistantCommandDeps = {}): Promise<void> {
++  const command = args[0];
++  if (!command || command === "--help" || command === "-h") {
++    printHelp();
++    return;
++  }
++  const rest = args.slice(1);
++  if (command === "start") return runStart(rest);
++  if (command === "stop") return runStop(rest);
++  if (command === "status") return runStatus(rest);
++  if (command === "pending") return runPending(rest);
++  if (command === "revoke") return runRevoke(rest);
++  if (command === "telegram") return runTelegram(rest, deps);
++  if (command === "run") return runForeground(rest, deps);
++  console.error(`Unknown assistant subcommand: ${command}`);
++  printHelp();
++  process.exitCode = 1;
++}
++
++/** The single source of truth for `keryx assistant`'s own help (the registry calls it too). */
++export function printAssistantHelp(): void {
++  printHelp();
++}
++
++function printHelp(): void {
++  console.log(`keryx assistant — the operator assistant, a per-machine background process
++
++Usage:
++  keryx assistant start
++  keryx assistant stop
++  keryx assistant status [--json]
++  keryx assistant pending [--json]
++  keryx assistant revoke <request-id> --reason "<why>"
++  keryx assistant telegram set-token
++  keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...>
++
++The assistant watches the requests that opted-in sessions hand it (set KERYX_ASSISTANT=1 for
++the session). It never answers on its own in this release: every request goes to you in its
++own Telegram topic with a suggested answer, and a session whose request is not answered in time
++falls back to its usual prompts.
++
++start runs it as a detached background process; stop sends SIGTERM and waits, and never kills
++by force. status shows whether it runs, whether its Telegram bot is set up, which session
++sources it covers, the sessions it sees and what is pending. pending lists the requests
++waiting for an answer. --json prints exactly what the Shell /assistant command and the
++Desktop panel read.
++
++revoke marks a recorded operator answer as revoked in the assistant's own journal. It does
++not undo what the session already did with that answer.
++
++telegram set-token reads the bot token from standard input (pipe it) or asks for it without
++echo, and stores it in an owner-only file. The token is never printed. telegram set-chat saves
++the supergroup id and the Telegram user ids whose button presses count; nobody else can answer.
++`);
++}
+
+--- src/commands/shell.ts
+@@ 255,295 @@
+   SessionLeasedError,
+   type SessionLeaseHandle,
+   gateBoxByLease,
+   LOST_LEASE_COMPACT_REFUSAL,
+   switchLeasedSession,
+   switchPreservedSession,
+   watchLeaseLoss,
+ } from "../session/lease";
+ import {
+   describeLeasedSession,
+   describeSkippedSession,
+   type LeasedChoice,
+   leasedChoiceRows,
+ } from "../session/lease-choice";
+ import { closeSlateSession, mintTimestampAttemptId, type SlateSessionRef } from "../session/slate-lifecycle";
+ import { detachSlateSession } from "../session/slate-lifecycle";
+ import { runGoalCommand } from "./goal-command";
+ import { journaledAskUser } from "../tui/ask-user-bridge";
+ import { callDiagnostics } from "../lib/call-diagnostics";
+ import { composerDockDiagnostics } from "../tui/composer-choice";
++import { isAssistantCommand, runAssistantCommand } from "../tui/assistant-command";
+ import { isDiagCommand, maybeDumpOnInterrupt, runDiagCommand } from "../tui/diag-command";
+ 
+ 
+ let resolvedKeryxPath: string | undefined;
+ /** The keryx executable, looked up once per process so the herdr-core prompt section never changes between turns. */
+ function startupKeryxPath(): string {
+   resolvedKeryxPath ??= Bun.which("keryx") ?? "keryx";
+   return resolvedKeryxPath;
+ }
+ 
+ export type { ShellDeps, ShellIO, ShellSessionOpts } from "./shell-types";
+ 
+ /** A short, trusted system instruction assembled by the (trusted) shell itself. */
+ const SYSTEM_INSTRUCTION =
+   "You are the keryx interactive shell assistant. Be economical with output tokens: " +
+   "lead with the conclusion, give the shortest correct answer, prefer bullet points over " +
+   "prose, and omit preamble and restated context.";
+ 
+ /** Static guidance for `/connect` — never reads/echoes an actual credential. */
+ const CONNECT_GUIDANCE = [
+
+--- src/commands/shell.ts
+@@ 337,377 @@
+   "/rewind",
+   "/status",
+   "/flows",
+   "/approvals",
+   "/permissions",
+   "/external-diff",
+   "/doctor",
+   "/setup",
+   "/reviews",
+   "/schedule",
+   "/decisions",
+   "/remote-control",
+   "/history",
+   "/channels",
+   "/intake",
+   "/rendering",
+   "/remote-policy",
+   "/trail",
+   "/notes",
+   "/diag",
++  "/assistant",
+   "/theme",
+   "/settings",
+   "/mode",
+   "/reasoning",
+   "/plan",
+   "/mcp",
+   "/exit",
+ ];
+ 
+ /**
+  * Agent-REPL help: registry-derived command list, grouped the same way
+  * `keryx help` and the TUI's `/help` modal group everything (AC7), plus the
+  * agent-specific preamble.
+  */
+ export function readlineAgentHelpText(): string {
+   return (
+     "Agent mode — describe a task; tools: get_cwd, list_dir, read_file, search_code, " +
+     "graph_affected, memory_search, web_fetch, web_search, shell_exec (approval).\n" +
+     renderGroupedNamedHelp(commandsForMode("agent").filter((c) => READLINE_AGENT_COMMANDS.includes(c.name))) +
+     SHARED_SUBCOMMAND_HELP +
+
+--- src/commands/shell.ts
+@@ 3147,3189 @@
+         agentIo.onSystem?.(readlineRemoteControlText(line));
+       } else if (isHistoryCommand(command)) {
+         agentIo.onSystem?.(conversationHistoryText(archive.length > 0 ? archive : history));
+       } else if (isChannelsCommand(command)) {
+         // Flow 377: the state as text; Connect needs the hidden token entry of the full-screen shell.
+         agentIo.onSystem?.(readlineChannelsText(line, await loadChannelsSnapshot(new ChannelsClient())));
+       } else if (isIntakeCommand(command)) {
+         // Flow 403: the same status and cards as the full-screen modal, as text; a decision is a Telegram button.
+         agentIo.onSystem?.(await readlineIntakeText(line, { root: sessionCwd }));
+       } else if (isRenderingCommand(command)) {
+         // Flow 395: same text as the full-screen shell and the /settings row, no modal needed.
+         agentIo.onSystem?.(await runRenderingCommand(rest, configDir));
+       } else if (command === "/remote-policy") {
+         // Flow 396: the saved Telegram defaults. This shell has no bridge, so it edits the file only.
+         agentIo.onSystem?.(await remotePolicyText(rest, { ...(configDir !== undefined ? { dir: configDir } : {}) }));
+       } else if (isTrailCommand(command)) {
+         // Flow 393: the Trail of the live session, the same list the model reads with slate_trail.
+         agentIo.onSystem?.(await runTrailCommand(rest, slateSession?.dir));
+       } else if (isNotesCommand(command)) {
+         agentIo.onSystem?.(await runNotesCommand(rest, slateSession?.dir));
++      } else if (isAssistantCommand(command)) {
++        // Flow 540: the operator assistant's status and pending requests, the same text as `keryx assistant`.
++        agentIo.onSystem?.(await runAssistantCommand(rest, configDir));
+       } else if (isDiagCommand(command)) {
+         agentIo.onSystem?.(runDiagCommand());
+       } else if (isSessionInfoCommand(command)) {
+         const cwd = sessionCwd;
+         const [workspaces, flows] = await Promise.all([
+           loadInspectorWorkspaces(cwd),
+           loadInspectorFlows(cwd),
+         ]);
+         agentIo.onSystem?.(
+           formatSessionInfoText(
+             buildSessionInfoSnapshot({
+               summary: live?.summary,
+               selection: { provider: deps.providerId, model: deps.modelId },
+               version: packageJson.version,
+               usage: lastUsage,
+               estimateTokens: estimateContextTokens(history),
+               limits: await loadSessionLimits({
+                 provider: deps.providerId,
+                 model: deps.modelId,
+               }),
+
+--- src/lib/group-subcommands.ts
+@@ 257,298 @@
+       "review",
+       "dismiss-candidate",
+       "handoff",
+       "collaboration",
+       "policy-readiness",
+       "catch-up",
+       "list-proposals",
+       "help",
+     ],
+   ],
+   // commands/retention.ts:90-93
+   ["retention", ["status", "sweep"]],
+   // commands/forgetting.ts:41-45
+   ["forgetting", ["trail", "lookup"]],
+   // commands/trigger.ts:116-128
+   ["trigger", ["run", "install", "uninstall", "list", "status", "schedule", "resolve"]],
+   // commands/schedule.ts:173-189
+   ["schedule", ["add", "list", "show", "pause", "resume", "run", "remove"]],
+   // commands/governance.ts:86-90
+   ["governance", ["report", "show"]],
++  // commands/assistant.ts (assistantCommand dispatch; `run` is the hidden foreground loop)
++  ["assistant", ["start", "stop", "status", "pending", "revoke", "telegram", "run"]],
+   // commands/decisions.ts (decisionsCommand dispatch)
+   ["decisions", ["open", "answer", "reason", "report", "import", "rate", "export"]],
+   // commands/intake.ts (intakeCommand dispatch)
+   ["intake", ["status", "list", "pause", "resume", "poll", "report"]],
+   // commands/research-sync.ts (researchCommand dispatch)
+   ["research", ["sync"]],
+   // commands/product.ts (productCommand dispatch)
+   ["product", ["index", "open"]],
+   // commands/hooks.ts:1247-1271 (excludes the unrelated hook-event-name switch earlier in the same file)
+   ["hooks", ["list", "validate", "test", "enable", "disable", "trust", "untrust"]],
+   // commands/bundle.ts:52-68
+   ["bundle", ["export", "import", "inspect", "verify", "uninstall"]],
+   // commands/learn.ts:684-693
+   ["learn", ["observe", "extract", "list", "review", "accept", "reject", "apply", "promote", "graduate", "prune"]],
+   // commands/sessions.ts:18-155; "session" (singular) routes to the SAME handler
+   ["sessions", ["list", "fork", "export", "path", "sync", "pull", "share", "forget", "help"]],
+   ["session", ["list", "fork", "export", "path", "sync", "pull", "share", "forget", "help"]],
+   // commands/serve.ts:159-167 (top level only — "token"/"config" have their own nested subcommands this file does not check)
+   ["serve", ["status", "token", "config"]],
+   // commands/bus.ts:72-116
+
+--- src/lib/import-zones.ts
+@@ 270,315 @@
+   // registry, no model selection and no LLM call. Core because of the direction
+   // its imports take: one core primitive (`flow/machine.ts`, the transition
+   // table it reuses) and shared modules (`lib/git-revision.ts`,
+   // `remote-control/`), never the shell, the CLI or the native session host —
+   // the boundary `scripts/package-team-hub.ts` ships it on, as an allowlisted
+   // archive holding two `src/flow/` files. Under `adapter` or `client` that one
+   // flow edge would be an avoidable facade bypass whose only fix,
+   // `flow/service.ts`, bundles 178 modules; under `core`, RULE 1 holds the
+   // boundary at zero tolerance instead. Its HTTP, MCP and argv fronts live
+   // inside it because the standalone server and client binaries are built from
+   // this directory alone. No `service.ts`: `src/commands/hub.ts` (adapter)
+   // wires `client-command.ts` to the CLI verb directly, the facadeless shape
+   // `impact-evidence` has, and `src/lib/hub-machine/` (shared) reaches its
+   // connector, context sync and Git delivery.
+   { segment: "hub", zone: "core" },
+   // Remote control (flow 376): the serve-side hub that mirrors a shell session
+   // into a Telegram forum topic. It reaches the filesystem only through
+   // `lib/config-dir` and the network only through its single HTTP client file,
+   // and only the shell (`tui/`, `commands/`) imports it, so it is a client-zone leaf.
+   { segment: "remote", zone: "client" },
++  // The operator assistant (flow 540): a per-machine process that answers or escalates the requests
++  // of opted-in sessions. It reads the remote registry, session leases and bus presence and runs one
++  // model turn through harness routing, and reaches the filesystem only through `lib/config-dir`.
++  // Client for the same reason `remote` is: only the shell and the commands layer import it, and it
++  // needs the harness and session modules a core zone may not import.
++  { segment: "assistant", zone: "client" },
+   // The scheduled digest (flow 389): the serve-side ticker that fires the
+   // stored digest schedule, builds its read-only GitHub + product-index report
+   // and hands it to the remote hub. It builds ON the flow 295 agent-task and
+   // owns no project state of its own beyond its snapshot and delivery files,
+   // and only `commands/` and `tui/` import it, so it is a client-zone leaf.
+   { segment: "scheduler", zone: "client" },
+   // Flow 387: tests that keep the docs in step with the code (the Telegram command lists against
+   // `src/remote/command-gateway.ts`). It holds only tests, reads the markdown files, and imports a
+   // client-zone module, so it is a client-zone leaf; nothing imports it.
+   { segment: "docs", zone: "client" },
+   // Work intake (flow 403): the serve-side poller that turns GitHub issues, reviews, CI runs and
+   // comments into Telegram cards and runs the card actions. It builds ON the flow 295 agent-task
+   // and the remote hub, owns no project state beyond its own cards/ledger/state files, and only
+   // `commands/` and `tui/` import it, so it is a client-zone leaf like `scheduler`.
+   { segment: "intake", zone: "client" },
+ ];
+ 
+ const ZONE_BY_SEGMENT: ReadonlyMap<string, ImportZone> = new Map(
+   ZONE_TABLE.map((entry) => [entry.segment, entry.zone]),
+ );
+
+--- src/standard/help-groups.ts
+@@ 246,291 @@
+     summary: "Compact model context — /compact [focus] (archive kept).",
+   },
+   {
+     kind: "slash",
+     name: "/trail",
+     group: "Working in keryx shell",
+     summary: "The tool calls this session recorded (what stays when older rounds leave the request) — /trail [count] [tool=NAME] [file=TEXT] [from=STEP] [to=STEP].",
+   },
+   {
+     kind: "slash",
+     name: "/diag",
+     group: "Working in keryx shell",
+     summary: "Dump the tool-call diagnostics (in-flight calls, stage ages, dock queue) to a file for a bug report — /diag.",
+   },
+   {
+     kind: "slash",
+     name: "/notes",
+     group: "Working in keryx shell",
+     summary: "The notes the model keeps for itself (the facts that survive older rounds) — /notes [key].",
+   },
++  {
++    kind: "slash",
++    name: "/assistant",
++    group: "Working in keryx shell",
++    summary: "The operator assistant: whether it runs, the sessions it sees, and the requests waiting for you — /assistant [pending].",
++  },
+   {
+     kind: "slash",
+     name: "/rewind",
+     group: "Working in keryx shell",
+     summary: "Roll back files and/or conversation to the start of an earlier turn — /rewind [N [files|history|both]]; snapshots cover the work tree only.",
+   },
+   {
+     kind: "slash",
+     name: "/copy",
+     group: "Working in keryx shell",
+     summary: "Copy the newest transcript block to the clipboard.",
+   },
+   { kind: "slash", name: "/expand", group: "Working in keryx shell", summary: "Expand the last tool output block." },
+   {
+     kind: "slash",
+     name: "/status",
+     group: "Working in keryx shell",
+     summary: "Show session identity, context window, limits, workspaces, and flows.",
+   },
+   {
+
+--- src/standard/help-groups.ts
+@@ 512,557 @@
+     summary: "Scheduled agent tasks in the background: create (with confirmation), list, pause, resume, remove; `add --digest` makes a GitHub and board digest that `keryx serve` sends to Telegram.",
+   },
+   {
+     kind: "cli",
+     name: "approvals",
+     group: "Automation",
+     summary: "Pending remote approvals: list them, allow or deny one call, once (the local answer path of keryx serve).",
+   },
+   {
+     kind: "cli",
+     name: "permissions",
+     group: "Automation",
+     summary: "The saved shell rules an Always answer leaves behind: list them (honoured or not, with the reason) and remove one.",
+   },
+   {
+     kind: "cli",
+     name: "governance",
+     group: "Automation",
+     summary: "Read-only report over already-recorded spend, confirmations, signatures and gate outcomes.",
+   },
++  {
++    kind: "cli",
++    name: "assistant",
++    group: "Automation",
++    summary: "The operator assistant, a per-machine background process: start, stop, status, the requests waiting for you, revoke an answer, set its Telegram bot.",
++  },
+   {
+     kind: "cli",
+     name: "decisions",
+     group: "Automation",
+     summary:
+       "Recommendation journal: record each agent question with options and its recommendation, the human's choice, and report how often they agree (a third are asked blind). A question also takes your own text: the last row \"Свой ответ…\" in the shell, the \"✍ Свой ответ\" button in Telegram, and Tab after an option adds a typed reason.",
+   },
+   {
+     kind: "cli",
+     name: "intake",
+     group: "Automation",
+     summary: "GitHub work intake: tickets, review requests, failed CI, PR comments and board movement as cards in Telegram; status, pause, poll by hand, and a usefulness report.",
+   },
+   {
+     kind: "cli",
+     name: "research",
+     group: "Automation",
+     summary: "Part 1 materials: sync refreshes the -latest counts, the text-free decisions export and the status page next to the catalog; no commit, only when the content changed.",
+   },
+   {
+
+--- src/tui/assistant-command.test.ts
+@@ 1,57 @@
++// Flow 540: `/assistant` prints the same status and pending list as `keryx assistant`, built from the
++// same builders, and never throws.
++
++import { afterEach, beforeEach, expect, test } from "bun:test";
++import { mkdtempSync, rmSync } from "node:fs";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import { submitRequest } from "../assistant/broker";
++import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
++import { ASSISTANT_COMMAND, isAssistantCommand, runAssistantCommand } from "./assistant-command";
++
++let dir: string;
++beforeEach(() => {
++  dir = mkdtempSync(path.join(tmpdir(), "keryx-assistant-slash-"));
++});
++afterEach(() => {
++  rmSync(dir, { recursive: true, force: true });
++});
++
++test("recognises its own command word and nothing that merely starts with it", () => {
++  expect(ASSISTANT_COMMAND).toBe("/assistant");
++  expect(isAssistantCommand("/assistant")).toBe(true);
++  expect(isAssistantCommand("  /assistant pending")).toBe(true);
++  expect(isAssistantCommand("/assist")).toBe(false);
++  expect(isAssistantCommand("/assistants")).toBe(false);
++});
++
++test("bare and `status` print the same text the CLI renders from the status view", async () => {
++  submitRequest(
++    {
++      id: "r1",
++      sessionId: "s1",
++      project: "/work/demo",
++      class: "read-only-tool",
++      kind: "permission",
++      tool: "read_file",
++      args: {},
++      reason: "read",
++      raisedAt: "2026-12-14T10:00:00.000Z",
++      sessionStateRef: "t1",
++    },
++    dir,
++  );
++  const expected = renderStatusText(await buildStatusView(dir));
++  expect(await runAssistantCommand("", dir)).toBe(expected);
++  expect(await runAssistantCommand("status", dir)).toBe(expected);
++  expect(expected).toContain("Pending requests: 1");
++});
++
++test("`pending` prints the pending list the CLI prints", async () => {
++  expect(await runAssistantCommand("pending", dir)).toBe("No pending requests.\n");
++  expect(await runAssistantCommand("pending", dir)).toBe(renderPendingText(buildPendingView(dir)));
++});
++
++test("an unknown argument is answered with the usage line, not an error", async () => {
++  expect(await runAssistantCommand("revoke r1", dir)).toContain("Usage: /assistant [pending]");
++});
+
+--- src/tui/assistant-command.ts
+@@ 1,31 @@
++// Flow 540: `/assistant [pending]`, the operator's view of the operator assistant from inside the shell.
++//
++// A plain-text command like `/notes`: it prints what `keryx assistant status` and `keryx assistant
++// pending` print, built from the same view builders (src/assistant/display.ts), so the Shell, the CLI
++// and the Desktop panel read the same state. It is read-only: starting, stopping, revoking and the
++// Telegram setup stay in `keryx assistant`.
++
++import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
++
++export const ASSISTANT_COMMAND = "/assistant";
++export const ASSISTANT_SUMMARY = `The operator assistant: whether it runs, the sessions it sees, and the requests waiting for you: ${ASSISTANT_COMMAND} [pending]`;
++
++function firstToken(line: string): string {
++  return line.trim().split(/\s+/)[0] ?? "";
++}
++
++export function isAssistantCommand(line: string): boolean {
++  return firstToken(line) === ASSISTANT_COMMAND;
++}
++
++/** The text to print for `/assistant`. Never throws. */
++export async function runAssistantCommand(argText: string, dir?: string): Promise<string> {
++  const word = argText.trim();
++  try {
++    if (word.length === 0 || word === "status") return renderStatusText(await buildStatusView(dir));
++    if (word === "pending") return renderPendingText(buildPendingView(dir));
++    return `${ASSISTANT_COMMAND}: unknown argument '${word}'. Usage: ${ASSISTANT_COMMAND} [pending]\n`;
++  } catch (error) {
++    return `${ASSISTANT_COMMAND}: ${error instanceof Error ? error.message : String(error)}\n`;
++  }
++}
+
+--- src/tui/tui-shell.ts
+@@ 226,266 @@
+ } from "./routing-classifier-source";
+ import { isRouteCommand, ROUTE_COMMAND } from "./route-command";
+ import type { RoutingCategory } from "../harness/routing/table";
+ import type { RoutingCapability } from "../harness/routing/routing-request";
+ import { createMeteredRoutingProvider } from "../harness/routing/routing-provider";
+ import { prepareRoutingCandidate } from "../harness/routing/routing-execution";
+ // Flow 346: the EXTERNAL switch's `/external on|off` command + status line —
+ // no modal (see the flow's own AC8 scope note); the sidebar row and bare
+ // status text are rendered from `external-command.ts`.
+ import {
+   EXTERNAL_COMMAND,
+   isExternalAgentsCommand,
+   isExternalCommand,
+   renderExternalSidebarValue,
+   renderExternalStatusLines,
+   runExternalAgentsCommand,
+ } from "./external-command";
+ import { isRenderingCommand, runRenderingCommand } from "./rendering-command";
+ import { isRefSlashCommand, runRefSlashLine } from "../commands/ref";
+ import { isNotesCommand, isTrailCommand, runNotesCommand, runTrailCommand } from "./working-memory-command";
++import { isAssistantCommand, runAssistantCommand } from "./assistant-command";
+ import { isDiagCommand, maybeDumpOnInterrupt, runDiagCommand } from "./diag-command";
+ import { resolveExternalSetting, writeUserExternalSetting, type ResolvedExternalSetting } from "../lib/external-switch";
+ import { loadExternalProvidersConfig } from "../lib/external-providers";
+ import { resolveJevApiKey } from "../harness/decision/jev-client";
+ // flow 343: the Jev EDIT GUARD's `/editguard` modal — everything else
+ // (the CLI hook, the config/log I/O) lives in
+ // `../commands/review-jev-edit-guard.ts`/`../review/jev-edit-guard*.ts`.
+ import {
+   EDIT_GUARD_COMMAND,
+   isEditGuardCommand,
+   loadEditGuardStatus as loadSharedEditGuardStatus,
+   openEditGuard,
+   renderEditGuardSidebarValue,
+   type EditGuardStatusSnapshot,
+ } from "./jev-edit-guard-inspector";
+ import { writeJevEditGuardEnabled } from "../review/jev-edit-guard-config";
+ // flow 461: the project rules/implementation context line and `/projectctx` modal.
+ import { writeProjectContextEnforcement } from "../gdskills/project-context-config";
+ import { loadProjectContextStatus, type ProjectContextStatus } from "../gdskills/project-context-status";
+ import {
+
+--- src/tui/tui-shell.ts
+@@ 10732,10777 @@
+             showProjectContext(parsed.tab);
+           }
+           return;
+         }
+         if (isRenderingCommand(command.name)) {
+           // flow 395: how Telegram replies are written. Bare prints the mode and what each does;
+           // with a mode it saves it, and serve reads it before the next message part.
+           const arg = line.trim().split(/\s+/).slice(1).join(" ");
+           trackCommandWork(async () => io.onSystem?.(await runRenderingCommand(arg)));
+           return;
+         }
+         if (isTrailCommand(command.name) || isNotesCommand(command.name)) {
+           // flow 393: the working memory, as text. Both read the live session's slate.json.
+           const arg = line.trim().split(/\s+/).slice(1).join(" ");
+           const dir = liveSlateSession()?.dir;
+           trackCommandWork(() =>
+             (isTrailCommand(command.name) ? runTrailCommand(arg, dir) : runNotesCommand(arg, dir)).then((text) => io.onSystem?.(text)),
+           );
+           return;
+         }
++        if (isAssistantCommand(command.name)) {
++          // flow 540: the operator assistant's status and pending requests, as text.
++          const arg = line.trim().split(/\s+/).slice(1).join(" ");
++          trackCommandWork(() => runAssistantCommand(arg).then((text) => io.onSystem?.(text)));
++          return;
++        }
+         if (isDiagCommand(command.name)) {
+           // flow 487: dump the tool-call diagnostics and say where.
+           io.onSystem?.(runDiagCommand());
+           return;
+         }
+         if (isExternalAgentsCommand(command.name)) {
+           // flow 373: the shell's one-step opt-in to the agent RUNTIME (the same
+           // enable/disable the CLI calls). Not `/external`, the privacy switch.
+           const arg = line.trim().split(/\s+/).slice(1).join(" ");
+           trackCommandWork(() => runExternalAgentsCommand(arg, opts.session?.cwd ?? process.cwd()).then((text) => io.onSystem?.(text)));
+           return;
+         }
+         if (isExternalCommand(command.name)) {
+           // flow 346: `/external on|off` toggles + persists the PER-USER
+           // layer; bare `/external` prints the full status block (no modal —
+           // see the flow's own AC8 scope note, mirroring `/route`'s header).
+           const arg = line.trim().split(/\s+/).slice(1).join(" ").trim().toLowerCase();
+           if (arg === "on" || arg === "off") {
+             trackCommandWork(() => setExternalEnabled(arg));
+             return;

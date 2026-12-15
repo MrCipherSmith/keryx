@@ -1,0 +1,131 @@
+STATUS: DONE_WITH_CONCERNS
+
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-testing-practices",
+  "summary": "Slice-02 holds one test file (src/acp/assistant-leg.test.ts); the rest is docs and wiring. No blocker or major: the suite can fail on the main behaviours (allow/deny mapping, assistant-authored answer refused, own-text refused). Six minor/info coverage defects: one assertion that cannot fail, the deadline/fail-open test with no positive artifact, fixed-sleep negatives, unpinned gates in the question leg, no negative case for a failing assistant leg, and no test of the server.ts opt-in wiring that AC3 names. Mutation pass not run (operator instruction: CI runs tests); mutant_candidates listed instead.",
+  "findings": [
+    {
+      "id": "TP-1",
+      "severity": "minor",
+      "file": "src/acp/assistant-leg.test.ts",
+      "line": null,
+      "quote": "expect(desktop.cancelled()).toBe(0);\n    expect(existsSync(assistantDirPath(dir))).toBe(false);",
+      "problem": "In 'the desktop answers and the result is the desktop's, with no assistant involved', no seam is created and `dir` is never handed to raceProjectedApproval. The existsSync assertion is on a fresh mkdtemp directory nothing in the test can touch, so it is true whatever raceProjectedApproval does.",
+      "impact": "The test reads as proof that a race without the assistant leg leaves the assistant directory alone (AC3 'a session that did not opt in is untouched'), but that assertion cannot fail. If the assistant option started creating files on the no-leg path, this test stays green.",
+      "suggested_fix": "Drop the assertion, or make it real: build the no-opt-in path through createAssistantSeam({ env: {}, dir }) and runAcpServer, then assert the directory is absent after a race.",
+      "evidence": "Read of the test: `raceProjectedApproval({ desktop, cancelDesktop, current, choices, turnSignal })` takes no dir and no assistant; `dir` is only created in beforeEach and used here in assistantDirPath(dir). The only test that actually exercises a path to that directory is the createAssistantSeam({ env: {}, dir }) test above it, which asserts the same thing after the factory returns undefined.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "slices": ["slice-02"],
+      "dedupe_key": "assistant-leg.test:vacuous-existsSync"
+    },
+    {
+      "id": "TP-2",
+      "severity": "minor",
+      "file": "src/acp/assistant-leg.test.ts",
+      "line": null,
+      "quote": "const seam = createAssistantSeam({ env: ON, dir, deadlineMs: 30, pollMs: 5 });",
+      "problem": "'a deadline leaves the human legs to decide' asserts only the falsy outcome (desktop result passes through, desktop not cancelled). It never shows the assistant leg ran: no waitFor on listPending, no assertion on the row's final status, and nothing that no allow or deny was recorded. It also relies on a fixed 30 ms deadline against a fixed Bun.sleep(100).",
+      "impact": "AC4 requires 'no allow and no deny recorded' when the assistant is past its deadline. If approvalLeg never wrote a row, or the deadline path wrote an answer, the test would still pass (a leg that does nothing satisfies it). The fixed 30/100 ms pair is a clock-ratio dependency on loaded CI.",
+      "suggested_fix": "Wait for the pending row first, then wait on a state (requestStatus(row.id) reaching the timed-out/undelivered status) instead of sleeping, and assert the row carries no answer. Only then resolve the desktop and assert the passthrough.",
+      "evidence": "The test body is `const result = race(seam, desktop); await Bun.sleep(100); desktop.resolve(...); expect(await result).toEqual(allowOnce); expect(desktop.cancelled()).toBe(0);` with no read of listPending or requestStatus. Mutant: make approvalLeg return before calling askViaAssistant; this test stays green.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "slices": ["slice-02"],
+      "dedupe_key": "assistant-leg.test:deadline-no-positive-artifact"
+    },
+    {
+      "id": "TP-3",
+      "severity": "minor",
+      "file": "src/acp/assistant-leg.test.ts",
+      "line": null,
+      "quote": "resolveRequest(row.id, { status: \"answered\", answer: { decision: \"allow\" }, decidedBy: \"assistant\" }, dir);",
+      "problem": "The two refusal tests ('an answer the assistant wrote itself is not accepted', 'an own-text answer is not a permission answer') wait a fixed Bun.sleep(50) for the 5 ms poller to see the row, then settle the desktop. Nothing proves the leg read and refused the answer before the desktop settled.",
+      "impact": "If the poller is slower than 50 ms the leg has not yet looked, the desktop wins, and the test passes without the refusal logic having run. Sleeps are what tdd-workflow forbids, and here they turn a negative into a test that can pass for the wrong reason.",
+      "suggested_fix": "Wait on a state: for example, wait until the row's status changes or a poll counter exposed by the test seam advances past the resolve, then settle the desktop.",
+      "evidence": "Both tests call resolveRequest, `await Bun.sleep(50)`, then desktop.resolve(...) and assert the desktop's value. Mutant: accept decidedBy 'assistant' in askViaAssistant is covered only if the poll lands within 50 ms.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "slices": ["slice-02"],
+      "dedupe_key": "assistant-leg.test:sleep-negatives"
+    },
+    {
+      "id": "TP-4",
+      "severity": "minor",
+      "file": "src/acp/assistant-leg.ts",
+      "line": null,
+      "quote": "return recommended.length === 1 ? recommended[0]?.id : undefined;",
+      "problem": "Three gates of the question leg survive deletion with the suite green. (a) `recommended.length === 1`: the only fixture has exactly one recommended option, so a mutant to `>= 1` or `recommended[0]` for two recommended options is not distinguished. (b) The option-by-id branch `ask.options.find((o) => o.id === text)?.id`: only a label ('Detailed') is ever sent as free text. (c) `closeWhenSettledElsewhere(request.id, signal)` in askLeg: no question-leg test reads the row status after the desktop wins (that is asserted only in the permission leg).",
+      "impact": "An allow press on a question with two or no recommended options is a guess; today nothing pins that it must pick nothing. A question row left pending after the desktop answered shows the operator a request nobody waits for. Both regressions pass CI.",
+      "suggested_fix": "Add: allow with two recommended options and with none expects the desktop to win; free text equal to an option id selects it; after 'the desktop answering first wins', waitFor requestStatus(row.id) === 'dropped'.",
+      "evidence": "Test file read: the question-leg fixture `ask` has one recommended option; 'allow picks the recommended option' loops allow/deny/unmatched only; 'the desktop answering first wins' ends at `expect((await raced).from).toBe('desktop')`. Not run (operator instruction); listed in mutant_candidates M1-M3.",
+      "confidence": "high",
+      "reviewer": "review-testing-practices",
+      "slices": ["slice-02"],
+      "dedupe_key": "assistant-leg:question-gates-unpinned"
+    },
+    {
+      "id": "TP-5",
+      "severity": "minor",
+      "file": "src/acp/assistant-leg.ts",
+      "line": null,
+      "quote": "void askViaAssistant(request, { ...base, signal }).then((result) => {",
+      "problem": "AC4 (fail open to the human on a failing assistant) has no negative case at the ACP leg: no test makes askViaAssistant reject, makes the inbox unwritable, or makes the leg throw synchronously. The `.catch(() => undefined)` in approvalLeg and in raceWithAssistant, and the try/catch in closeWhenSettledElsewhere, are unexercised.",
+      "impact": "These handlers are the fail-open guarantee for this seam. Remove them and a broker error becomes an unhandled rejection or an exception inside raceProjectedApproval, while every test here stays green. A synchronous throw from approvalLeg (e.g. classifyRequest) is called after the desktop request started and is not covered at all.",
+      "suggested_fix": "Add tests with a seam whose `dir` is a file path or an unwritable directory: the permission race still resolves from the desktop, the ask race resolves with from 'desktop', and no unhandled rejection is raised. Add one for raceWithAssistant with an assistant leg that rejects.",
+      "evidence": "No test in assistant-leg.test.ts passes a failing broker; every test uses a valid tmp dir. Mutants M4-M5 in mutant_candidates. The broker-level fail-open file named in AC4 (src/assistant/fail-open-to-human.test.ts) is outside this slice and tests the broker, not this seam.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "slices": ["slice-02"],
+      "dedupe_key": "assistant-leg:no-failure-negative"
+    },
+    {
+      "id": "TP-6",
+      "severity": "info",
+      "file": "src/acp/server.ts",
+      "line": null,
+      "quote": "const assistant = createAssistantSeam(options.assistant);",
+      "problem": "The server wiring this slice adds (opt-in read once per connection, `assistant === undefined || ask.approval === undefined` guard, the `raced` selection in askClientFor) has no test: no test in the repository passes an `assistant` option to runAcpServer (searched src for `assistant: {` and runAcpServer calls). AC3 says a session that did not opt in is untouched; the test only proves the factory returns undefined.",
+      "impact": "Wiring regressions (leg built for a non-opted-in session, leg passed when ask.approval is missing, desktop outcome lost when the assistant yields nothing) are invisible to the suite. The ask-path rewrite replaced `const outcome = await ...` with a three-way expression, so the no-assistant path itself changed.",
+      "suggested_fix": "Add a server-level test in the style of server-archive.test.ts: with `assistant: { env: {}, dir }` an ask_user and a permission request behave as before and create no assistant files; with `env: ON` the request appears in listPending and an operator answer settles it.",
+      "evidence": "keryx ctx rg for `runAcpServer\\(\\{[^}]*assistant|assistant: \\{` over src test files: 0 matches. Only assistant-leg.test.ts and src/assistant/telegram-live-fake.test.ts use KERYX_ASSISTANT, both through createAssistantSeam directly.",
+      "confidence": "medium",
+      "reviewer": "review-testing-practices",
+      "slices": ["slice-02"],
+      "dedupe_key": "server:assistant-wiring-untested"
+    }
+  ],
+  "mutant_candidates": [
+    {"id": "M1", "file": "src/acp/assistant-leg.ts", "anchor": "recommended.length === 1 ? recommended[0]?.id : undefined", "replacement": "recommended.length >= 1 ? recommended[0]?.id : undefined", "kind": "behavior"},
+    {"id": "M2", "file": "src/acp/assistant-leg.ts", "anchor": "ask.options.find((o) => o.id === text)?.id ?? ask.options.find((o) => o.label === text)?.id", "replacement": "ask.options.find((o) => o.label === text)?.id", "kind": "behavior"},
+    {"id": "M3", "file": "src/acp/assistant-leg.ts", "anchor": "        closeWhenSettledElsewhere(request.id, signal);\n        const result = await pending;", "replacement": "        const result = await pending;", "kind": "behavior"},
+    {"id": "M4", "file": "src/acp/assistant-leg.ts", "anchor": "}).catch(() => undefined);\n        closeWhenSettledElsewhere(request.id, signal);", "replacement": "});\n        closeWhenSettledElsewhere(request.id, signal);", "kind": "behavior"},
+    {"id": "M5", "file": "src/acp/assistant-leg.ts", "anchor": ".catch(() => undefined).then((answer) =>", "replacement": ".then((answer) =>", "kind": "behavior"},
+    {"id": "M6", "file": "src/acp/server.ts", "anchor": "const assistant = createAssistantSeam(options.assistant);", "replacement": "const assistant = createAssistantSeam({ ...options.assistant, env: { KERYX_ASSISTANT: \"1\" } });", "kind": "behavior"},
+    {"id": "M7", "file": "src/acp/assistant-leg.ts", "anchor": "if (result.kind !== \"answered\" || signal.aborted) return;", "replacement": "if (result.kind !== \"answered\") return;", "kind": "behavior"}
+  ],
+  "stats": {"blocker": 0, "major": 0, "minor": 5, "info": 1},
+  "slices": [{"id": "slice-02", "coverage": "whole diff read; one test file present (src/acp/assistant-leg.test.ts); docs, wiring and shell-command registration read for test relevance", "status": "DONE"}]
+}
+```
+
+## Summary
+
+Slice-02 has a single test file, `src/acp/assistant-leg.test.ts`. Its core cases can fail: allow maps to `allow_once` and deny to `reject_once`, an answer the assistant itself wrote is refused, an own-text answer is refused for permissions, and the desktop winning closes the row.
+
+Concerns, all `minor` or `info`:
+
+- TP-1: the "without the assistant leg" test asserts the assistant directory is absent, but nothing in that test can touch it, so the assertion cannot fail.
+- TP-2: the deadline/fail-open test (AC4) has no positive artifact. It never shows the leg ran or that no allow or deny was recorded, and it depends on a 30 ms deadline against a fixed 100 ms sleep.
+- TP-3: the two refusal tests wait a fixed 50 ms instead of waiting on a state.
+- TP-4: in the question leg, three gates survive deletion: the exactly-one-recommended rule, the id-match branch, and closing the row when the desktop wins.
+- TP-5: no negative case for a failing broker or an unwritable inbox at the ACP seam, though that is the fail-open guarantee of this seam.
+- TP-6 (info): the `server.ts` opt-in wiring has no test. No test passes `assistant` to `runAcpServer`, so AC3's "not opted in is untouched" is proven for the factory only.
+
+On the floor classes: this slice only checks that one publish command is classified as `publish` in the row. The other floor classes belong to the classifier tests, which are not in this slice.
+
+Mutation pass: not executed, so no results table. Seven candidates (M1-M7) are listed for the main session, and none were reached by this reviewer (0 of 7).
+
+Not run: tests-to-run (operator instruction: CI runs tests)

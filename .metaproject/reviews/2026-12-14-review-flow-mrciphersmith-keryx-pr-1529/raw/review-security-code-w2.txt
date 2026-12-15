@@ -1,0 +1,60 @@
+STATUS: DONE_WITH_CONCERNS
+
+```REVIEW_RESULT
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-security-code",
+  "summary": "Slice-02 (docs, src/acp/assistant-leg.ts, the server.ts wiring, telegram-approval/telegram-decision, the /assistant shell runner) read in full. Opt-in isolation holds: without KERYX_ASSISTANT the seam is undefined, no assistant file is touched, and both races are the code that was there before. A remote assistant answer can reach only allow_once/reject_once, goes through the same `current` staleness check as the other legs, and every failure, deadline or abort leaves the decision with the human legs (no default allow or deny). Files are owner-only and the resolution is O_EXCL. One major: for an `_keryx/ask_user` question the Telegram Allow button selects the option the asking agent marked `recommended`, which the operator is never shown (the row drops the flag and the message renders only the question). One info: the session trusts a self-declared `decidedBy: operator` in any resolution file in the inbox.",
+  "slices": ["slice-02"],
+  "findings": [
+    {
+      "id": "SEC-W2-001",
+      "severity": "major",
+      "file": "src/acp/assistant-leg.ts",
+      "quote": "        if (answer.decision === \"allow\") {\n          const recommended = ask.options.filter((o) => o.recommended === true);\n          return recommended.length === 1 ? recommended[0]?.id : undefined;\n        }",
+      "problem": "For a question, pressing Allow in the assistant's Telegram message answers with the option the asking agent marked `recommended`. The operator is never shown which option that is. The row the session writes drops the flag (`options: ask.options.map((o) => ({ id: o.id, label: clip(o.label, 200), description: clip(o.description, 500) }))`), and `renderEscalation` in src/assistant/escalation.ts prints only `_keryx/ask_user: <question>` with Allow / Deny / Other buttons. Neither the options nor the recommended one appear. A question with `irreversible: true` is classed `destructive` (a floor class), but this mapping still applies to it.",
+      "impact": "Trigger: an agent steered by injected content, or one that is simply wrong, raises `_keryx/ask_user` with options such as `a: keep the branch` and `b (recommended): delete the branch and force-push`, phrased so that 'Allow' reads as 'go ahead'. The operator presses Allow in Telegram. Outcome: option b is returned to the session as the operator's own answer (`{ from: \"assistant\", answer: \"b\" }`) and journalled `decidedBy: operator`, although the operator never saw b. The Other path has the same blind spot: the reply must match an option id or label the operator was never shown. The desktop dialog shows every option, so this path gives the operator less to go on than the path it races.",
+      "suggested_fix": "Stop mapping Allow to a hidden option. Either (a) render the options in the escalation message, marking the recommended one, and attach one callback per option (`ast:opt<N>:<id>` fits the 64-byte budget for up to 6 options), or (b) keep the `recommended` flag in the row, show it in the message as 'Allow = <label>', and refuse Allow (fall back to the human legs) when no option is marked recommended or when the class is a floor class. In both cases add a test asserting that the rendered message names the option Allow selects.",
+      "evidence": "src/acp/assistant-leg.ts askLeg: the args construction drops `recommended`; `answer.decision === \"allow\"` returns the single recommended option id. src/assistant/escalation.ts renderEscalation: the lines are Request (`argsSummary` picks `question`), Project/Session, Why you are asked, Suggested answer, then the buttons Allow, Deny and Other answer. No option label is rendered. src/assistant/classifier.ts classifyAsk: `irreversible` -> `destructive`, which changes the label shown but not this mapping. The test `allow picks the recommended option` in src/acp/assistant-leg.test.ts confirms that this behaviour is intended.",
+      "confidence": "high",
+      "reviewer": "review-security-code",
+      "class_scope": {
+        "sites": [
+          "src/acp/assistant-leg.ts:170 (args drop `recommended`)",
+          "src/acp/assistant-leg.ts:185-188 (allow -> recommended option)",
+          "src/acp/assistant-leg.ts:183 (other -> id/label match of unseen options)",
+          "src/assistant/escalation.ts:165-186 renderEscalation (no options rendered)"
+        ],
+        "enumeration_method": "Read every place an assistant answer is turned into a session answer. The leg has two arms: approvalLeg, which maps allow/deny to allow_once/reject_once and was checked as correct, and askLeg, with its allow, other and deny arms. Then read every place the operator is shown the request: renderEscalation is the only message builder in src/assistant/escalation.ts. `keryx ctx rg 'recommended'` over src/assistant/escalation.ts, callbacks.ts and display.ts found no match."
+      }
+    },
+    {
+      "id": "SEC-W2-002",
+      "severity": "info",
+      "file": "src/assistant/answer-provider.ts",
+      "quote": "if (resolution.decidedBy !== \"operator\") return { kind: \"fall-back-to-human\", reason: \"unattributed-answer\" };",
+      "problem": "The session accepts as the operator's answer any `inbox/<id>.resolution.json` whose `decidedBy` field says `operator`. That field is self-declared. Nothing binds it to a verified Telegram press, such as the escalation record or a journal entry carrying `press.fromId`. Request ids are random but can be listed by name in `inbox/`. Specification section 6 says 'only a verified operator answer from Telegram, Desktop or Shell can' write `decidedBy: operator`. In practice any process running as the user can.",
+      "impact": "Not shown to be reachable in the current code: the attacker has to be code running as the operator's user that writes outside its own workspace, for example an unsandboxed agent of another session. Code with that access could also act directly. If it is reachable, such code could answer a pending floor-class permission request (publish, destructive) of an opted-in session as allow_once. The same-user limit is stated for the rights file (R11) but not for the inbox.",
+      "suggested_fix": "Either state the same-user limit for the inbox in the specification next to the rights-file limit, or have the session accept an `operator` answer only when a matching journal record with a press (`fromId`, `chatId`) exists for that id. The second option does not remove the same-user limit, but it does make a forged answer leave an inconsistent record.",
+      "evidence": "src/assistant/store.ts writeResolution/readResolution: the shape is checked, provenance is not. src/assistant/broker.ts resolveRequest accepts any caller-supplied `decidedBy`. src/acp/assistant-leg.ts approvalLeg passes an `answered` result straight to `claim`.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "publication": "question"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 0, "info": 1 }
+}
+```
+
+## Summary
+
+- **Opt-in isolation:** this holds. `createAssistantSeam` returns `undefined` unless `KERYX_ASSISTANT` is set. When it is unset, `askClientFor` takes the plain `await desktopAsk` path, the permission branch condition is the same as before, and no file in the assistant directory is touched.
+- **Fail-open (never automatically allow or deny):** this holds on the session side. A deadline, an abort, a failed submit (including `secret-in-request`) or an unattributed answer all make the leg say nothing, and the human legs decide. A remote answer can claim only `allow_once` or `reject_once`, and it passes through the same `current` turn and staleness check as the other legs.
+- **Files and races:** the inbox files are owner-only. The resolution file is created with `O_EXCL`. A settled race writes `dropped`, so a later press cannot answer it.
+- **Major (SEC-W2-001):** on a question, Telegram's Allow button selects the option the asking agent marked `recommended`, and that option is never shown to the operator. Options are not shown at all, so an injected agent can get a harmful option recorded as the operator's answer.
+- **Info (SEC-W2-002):** `decidedBy: operator` is a field the resolution file declares about itself, so any process running as the same user can forge it. This same-user limit is not stated for the inbox.
+- **Not in this slice:** the callbacks allow-check, the bot token handling and the proxy/TLS handling. They were only skimmed for context, and the slices that contain them should be relied on for those.
+
+Routing audit: graph_used: no (bounded slice review; the files were named in the payload). wiki_used: not-relevant. ctx_used: yes (`keryx ctx rg`). raw_rg_used: no.
+
+Not run: tests-to-run (operator instruction: CI runs tests)

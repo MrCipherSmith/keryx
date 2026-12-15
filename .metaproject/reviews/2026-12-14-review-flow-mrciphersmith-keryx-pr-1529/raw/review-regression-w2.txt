@@ -1,0 +1,74 @@
+STATUS: DONE_WITH_CONCERNS
+
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-regression",
+  "summary": "Slice-02 read in full (1742 lines: docs, src/acp/assistant-leg.ts and its test, src/acp/server.ts, shell-command-runners.ts, shell-commands.ts, telegram-approval.ts, telegram-decision.ts). A session WITHOUT KERYX_ASSISTANT=1 behaves as before: createAssistantSeam returns undefined, the permission ask keeps its old branch condition (assistantLeg is undefined), the ask_user path awaits the same desktop request it awaited before, and stateRefOf is not evaluated (optional call and ternary short-circuit). The widened DecisionSource ('assistant') has no exhaustive consumer: its only readers are ProjectedDecision, raceProjectedApproval and askVettedQuestion's `current`, and none of them switches over the union. Listener and timer handling in the leg is clean: broker.sleep removes its abort listener, closeWhenSettledElsewhere uses `once`, and raceWithAssistant aborts its controller in `finally`. One defect in the opted-in ask_user race: when the operator answers through the assistant, the Desktop question is settled with clientRequests.cancel and the client is never told, so its dialog stays open. The permission race and askVettedQuestion do tell it.",
+  "slices": ["slice-02"],
+  "findings": [
+    {
+      "id": "RR2-001",
+      "severity": "major",
+      "file": "src/acp/server.ts",
+      "line": null,
+      "quote": "      cancelDesktop: () => { if (requestId !== undefined) clientRequests.cancel(requestId, \"the question was answered through the assistant\"); },",
+      "problem": "In askClientFor, the new raceWithAssistant call (src/acp/assistant-leg.ts) settles the Desktop's pending `_keryx/ask_user` request with `clientRequests.cancel` alone. `cancel` only settles the local promise as `closed` (client-requests.ts: it neither sends `$/cancel_request`, which `withdraw` does, nor anything else). The two sibling sites that settle a Desktop request from elsewhere both follow the cancel with `sendUpdate(sessionId, { sessionUpdate: \"_keryx/telegram/decision\", requestId, phase: \"closed\" })`: askVettedQuestion (server.ts, `onSettled`) and the permission race's cancelDesktop (server.ts, askPermissionFor). The Desktop drops a dialog only on that update (apps/desktop/src/session/useAcpSession.ts: `dialogs.dropRequest(u.sessionId, u.update.requestId)`).",
+      "impact": "In an opted-in session where the operator answers a question in the assistant's Telegram topic, the turn continues with that answer, but the Desktop still shows the question dialog as open and answerable. An answer typed there afterwards goes to a request id that is no longer pending and is dropped without being used. The operator sees a question that was already decided and gives an answer that is thrown away. Sessions that did not opt in are not affected.",
+      "suggested_fix": "Do what the sibling sites do: `cancelDesktop: () => { if (requestId !== undefined && clientRequests.cancel(requestId, \"the question was answered through the assistant\")) sendUpdate(sessionId, { sessionUpdate: \"_keryx/telegram/decision\", requestId, phase: \"closed\" }); }`. Using `clientRequests.withdraw` would also work. Add a server-level test: an opted-in session raises ask_user, the operator resolves the broker row, and the client receives the close for that requestId.",
+      "evidence": "src/acp/server.ts askClientFor: `cancelDesktop: () => { if (requestId !== undefined) clientRequests.cancel(requestId, ...) }`. Sibling sites: server.ts askVettedQuestion: `if (clientRequests.cancel(requestId, \"the question was settled elsewhere\")) sendUpdate(sessionId, { sessionUpdate: \"_keryx/telegram/decision\", requestId, phase: \"closed\" });`. server.ts askPermissionFor cancelDesktop: `if (requestId !== undefined && clientRequests.cancel(requestId, \"the decision was settled elsewhere\")) { sendUpdate(... phase: \"closed\" }); }`. src/acp/client-requests.ts `cancel(id, reason)`: deletes the pending entry and settles it `closed`, with no notification; `withdraw` is the variant that notifies. apps/desktop/src/session/useAcpSession.ts: the dialog is dropped only on `_keryx/telegram/decision` phase `closed`. src/acp/assistant-leg.test.ts checks raceWithAssistant with a stub cancelDesktop and never checks what reaches the client.",
+      "confidence": "high",
+      "reviewer": "review-regression",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/acp/server.ts askClientFor cancelDesktop (raceWithAssistant): missing the close notice",
+          "src/acp/server.ts askPermissionFor cancelDesktop (raceProjectedApproval): sends the close, correct",
+          "src/acp/server.ts askVettedQuestion onSettled: sends the close, correct"
+        ],
+        "enumeration_method": "`keryx ctx rg -n --all \"_keryx/telegram/decision\" apps/desktop/src src` found 2 senders in server.ts and 1 Desktop consumer. Every `cancelDesktop`/`clientRequests.cancel` site in server.ts that settles a Desktop request from another source was then read; there are three, and askClientFor's is the only one that sends no close."
+      }
+    }
+  ],
+  "follow_ups": [
+    "The deadline path of the assistant leg (scope A, src/assistant/broker.ts awaitResolution and src/acp/assistant-leg.ts): when the session's deadline passes, the row stays `pending` until the human legs settle the request. An operator press in the topic during that window writes an `answered` resolution that nobody reads, and the later drop then fails as already-resolved. The operator's answer is lost without notice. This is not a regression, so it is handed to the scope-A reviewers."
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 0, "info": 0 }
+}
+```
+
+## Summary
+
+**Sessions that did not opt in:** they behave as before. For a session without `KERYX_ASSISTANT=1`:
+- `createAssistantSeam` returns `undefined`.
+- The permission branch condition reduces to the old `telegramPrompt !== undefined || hub?.answerable === true`.
+- `askClientFor` awaits the same `clientRequests.request` it awaited before.
+- `stateRefOf` is never evaluated.
+
+**Widened `DecisionSource`:** adding `"assistant"` breaks no existing caller. It is read only by:
+- `ProjectedDecision.claim`;
+- `current` in `raceProjectedApproval`;
+- `current` in `askVettedQuestion`.
+
+None of them switches over the union exhaustively. In `onSettled`, a settlement from the assistant source takes the "not desktop / not telegram" branches: the Telegram projection is aborted as `cancelled` and the Desktop is cancelled.
+
+**Timeouts and listeners:** no leak found.
+- `broker.sleep` removes its abort listener.
+- `closeWhenSettledElsewhere` registers its listener with `once`, and every race aborts that leg's signal when it settles.
+- `raceWithAssistant` aborts in `finally`.
+- An assistant leg that yields nothing parks on a promise that never settles, so it holds no timer.
+
+**Finding:** one defect, in the ask_user race of an opted-in session (RR2-001). The assistant-won branch cancels the Desktop request locally but does not send the `_keryx/telegram/decision closed` update that the two sibling sites send. The Desktop question dialog therefore stays open after the operator has answered through the assistant.
+
+**Behaviour change for opted-in sessions, noted but not filed:** every permission ask that has `ask.approval` now goes through `raceProjectedApproval`, not only the Telegram- and Hub-projected ones. That race differs slightly from the plain path:
+- the `closed` outcome is not logged;
+- a Desktop answer is rejected if the lease was lost meanwhile.
+
+**Coverage:**
+- The radius held 40 files at hop 1; the cap dropped 26 more, and 174 test consumers were dropped as "run, not read".
+- 16 changed non-code files (Markdown, JSON, Rust) are unresolved; the graph could not answer for them.
+- The graph also cannot see runtime edges: the broker directory handoff between the session and the assistant process, and the `/assistant` registry lookup by string key. Those were checked by reading the code (the command is wired in agent-commands, catalogue, coverage and help-groups).
+
+Not run: tests-to-run (operator instruction: CI runs tests)
+
+Routing audit: graph_used: yes (the blast-radius record); wiki_used: not-relevant (a bounded regression read of a known diff); ctx_used: yes (`keryx ctx rg`); raw_rg_used: no.

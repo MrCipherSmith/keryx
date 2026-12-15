@@ -1,0 +1,68 @@
+STATUS: DONE_WITH_CONCERNS
+
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-security-code",
+  "summary": "slice-06 (src/assistant telegram-config, telegram-lock, telegram-proxy, telegram-topic, telegram.test-helpers, types; src/commands/assistant.ts and its test; the /assistant slash command; registry, help and import-zone entries) was read in full, all 2524 lines. One new major: the press allowlist (and the chat) are loaded once when the assistant starts and never re-read, so `keryx assistant telegram set-chat` that removes a user does not take effect in the running process, and the CLI reports success without saying a restart is needed. The token handling (owner-only write, a mode refusal on read, no echo, fixed-word reasons), the proxy and TLS code (no rejectUnauthorized, credentials never reach a message, only the proxy host is used), the lock and the topic code turned up no other exploitable defect.",
+  "slices": [
+    {
+      "id": "slice-06",
+      "coverage": "All 2524 lines read. To confirm the finding, read the use sites outside the slice: src/assistant/process.ts (runAssistant, lines 190-278) and src/assistant/callbacks.ts (deps.telegram at 44, 160, 193, 219). Also read src/assistant/paths.ts, and checked src/remote/bot-api-http.ts for token redaction in transport errors.",
+      "status": "DONE"
+    }
+  ],
+  "findings": [
+    {
+      "id": "SEC-W4-001",
+      "severity": "major",
+      "file": "src/commands/assistant.ts",
+      "line": null,
+      "quote": "    const saved = saveAssistantTelegramConfig({ chatId, allowedUserIds: parsed }, dir);\n    if (saved.ok) console.log(`Telegram chat set to ${chatId} with ${parsed.length} allowed user${parsed.length === 1 ? \"\" : \"s\"}.`);",
+      "problem": "The allowlist that `isAllowedPress` checks is captured once. `runAssistant` calls `loadAssistantBot(options.dir, ...)` before its loop (process.ts) and passes the resulting `bot.telegram` object into `startTelegramPoller` and `escalatePending`. callbacks.ts then checks every press and reply against that fixed `deps.telegram` (`isAllowedPress(deps.telegram, query.from.id, chatId)` and `isAllowedPress(deps.telegram, fromId, message.chat.id)`). Nothing re-reads config.json while the process runs. `keryx assistant telegram set-chat` writes the new chat and allowlist to config.json and prints that the chat is set with N allowed users. It does not tell the running assistant, and it does not say that a restart is needed.",
+      "impact": "Attack vector: the operator removes a Telegram user from the allowlist (a teammate who left, or an account believed compromised) by running `keryx assistant telegram set-chat <chat> <remaining ids>` while the assistant runs. That user is still a member of the supergroup and presses Allow, or answers with a reply, on an escalation in the assistant topic. The running process still has the old list, so the press counts as the operator's answer and is handed to the session. Allow on project-write, project-shell or review-confirm requests lets the session act. The CLI's success line leads the operator to believe the revocation is already in force. Moving the chat to a new supergroup does not take effect either: escalations keep going to the old chat, and presses from the old chat keep counting.",
+      "suggested_fix": "Make the allow-check read the current allowlist. One way: have callbacks.ts resolve `telegram` through a getter that calls `loadAssistantConfig(dir)` and `telegramFromConfig` (cheap; config.json is small), and fail closed when the reload fails. Another way: have `runAssistant` re-read config.json on each tick and swap the poller's config, the way AC2 already requires routing to be re-read without a restart. At minimum, `set-chat` should check whether the assistant is running and print `restart the assistant (keryx assistant stop && keryx assistant start) for this to take effect`, or restart it itself. Add a test: start the poller with users [A, B], save the config with [A], press as B, and expect the press to be refused.",
+      "evidence": "src/assistant/process.ts runAssistant: `const bot = loadAssistantBot(options.dir, {...})` runs once before `while (!aborted())`, then `startTelegramPoller({ bot: bot.bot, telegram: bot.telegram, ... })` and `telegram = { bot: bot.bot, config: bot.telegram, started }`; each tick passes `telegram: telegram.config` to escalatePending. src/assistant/callbacks.ts:44 `telegram: AssistantTelegramConfig;` (a fixed value, not a getter), :160 and :219 check presses and replies against it. src/assistant/telegram-config.ts saveAssistantTelegramConfig only writes the file. The spec and AC text name no restart requirement for the allowlist; AC2 requires a reload without a restart only for routing.",
+      "confidence": "high",
+      "reviewer": "review-security-code",
+      "slices": ["slice-06"],
+      "dedupe_key": "assistant-allowlist-captured-at-start",
+      "class_scope": {
+        "sites": [
+          "src/assistant/process.ts (runAssistant: loadAssistantBot once, telegram.config reused every tick)",
+          "src/assistant/callbacks.ts:160 (callback press allow-check against deps.telegram)",
+          "src/assistant/callbacks.ts:219 (reply allow-check against deps.telegram)",
+          "src/assistant/callbacks.ts:193 (deps.telegram passed on to topic sends)",
+          "src/commands/assistant.ts runTelegram set-chat (success message, no restart notice)"
+        ],
+        "enumeration_method": "keryx ctx rg 'loadAssistantBot|telegramFromConfig|isAllowedPress|acquireTelegramLock' src --glob '!*.test.ts': loadAssistantBot has one production caller (process.ts:209), and isAllowedPress has two production callers (callbacks.ts:160, 219), both reading deps.telegram. keryx ctx rg 'deps\\.telegram|telegram:' src/assistant/callbacks.ts found no reload path."
+      }
+    }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 0, "info": 0 },
+  "inputs_unreadable": []
+}
+```
+
+## Security Review — slice-06, wave 4
+
+- **Major (SEC-W4-001):** the press allowlist and the chat are fixed when `keryx assistant` starts. `telegram set-chat` changes config.json, but the running process keeps the old list. A user the operator removed can still press Allow until a restart, and the CLI says the change succeeded without mentioning that restart.
+
+**Checked and clean in this slice:**
+- **Token file.** It is written owner-only and atomically. A read refuses group- or other-readable modes. A wrong shape is refused without echoing the content, every reason string is built from fixed words and the path, and the TTY prompt does not echo.
+- **Token in errors.** bot-api-http.ts scrubs transport errors that carry the URL.
+- **Proxy and TLS.**
+  - No `rejectUnauthorized` and no fallback endpoint.
+  - The extra CA is added to the default roots, not swapped in for them.
+  - Proxy credentials never reach a message: only `new URL(proxy).host` is used, and the issuer text is redacted, stripped of control characters and clipped.
+  - The last-error file is owner-only and holds no secrets.
+- **Shell injection.** None: no child process is spawned in this slice.
+- **Telegram lock.** It uses rename-aside with the O_EXCL owner-only create.
+- **Topic recreation.** A topic is recreated only on a refusal that names the topic, never on a 5xx, a 429 or a network error.
+- **set-chat input.** Input is validated as safe integers, and user ids must be positive.
+
+The three issues already known were not repeated: escalation summary truncation, config.json having no write-bit check, and stop killing a reused pid.
+
+Not run: tests-to-run (operator instruction: CI runs tests)
+
+Routing audit: graph_used: no (bounded slice review; the use sites were found with ctx rg) · wiki_used: not-relevant · ctx_used: yes (keryx ctx rg) · raw_rg_used: no

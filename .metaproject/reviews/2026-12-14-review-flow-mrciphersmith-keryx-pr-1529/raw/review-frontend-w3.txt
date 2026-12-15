@@ -1,0 +1,16 @@
+STATUS: DONE
+
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "summary": "slice-05 holds 17 files, all under src/assistant (answer-provider, broker, callbacks, classifier, config, display, escalation, input-minimisation, journal, model-tier, paths, process, rights-policy, rights, session-feed, stale, store). There is no React, MobX, Desktop or TUI code. The only surface-facing file is display.ts, which builds the JSON views and the Shell text for status and pending. Its one known defect (the telegram lastError is dropped) was reported in an earlier wave, so nothing new is reported.",
+  "findings": [],
+  "slices": ["slice-05"],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```
+
+Summary: slice-05 is backend-only (src/assistant). I read display.ts (the Shell and Desktop view builders) in full and checked the other files' headers and the file list. No React/MobX/TUI/Desktop code, so no frontend findings.
+
+Not run: tests-to-run (operator instruction: CI runs tests)

@@ -1,0 +1,134 @@
+STATUS: DONE
+
+```REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "slice-01 adds the flow 540 package files and the read-only Desktop Assistant view (Tauri command, dev bridge case, platform wrapper, AppShell/App wiring, DOM tests). The Desktop side reads the machine-global state through the bundled CLI's `assistant status --json`, which keeps it off the ACP server and the broker store. That is the right boundary. No blocker or major. Minor findings: the JSON contract is hand-copied into the Desktop without a shared type module or schema version; the view is called global but is held as per-project-window state, and the PR updates only 3 of the scattered `view !== \"settings\"` checks; every AssistantView mount polls by spawning a process every 5 s, with no visibility gate; the producer drops the classified Telegram lastError, so the Desktop 'Last delivery failed' branch can only show a config error. Info: the Rust runner is a copy of telegram_channel.rs, the palette item bypasses navigationPaletteItems, and assistant_pending has no consumer.",
+  "slices": ["slice-01"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/desktop/src/platform/assistant.ts",
+      "line": null,
+      "quote": "export type AssistantTelegramView = \"not-configured\" | \"configured\" | { lastError?: { kind: string; host: string } };",
+      "problem": "The Desktop re-declares by hand the CLI's JSON contract (PendingView, SessionView, TelegramView, AssistantStatusView from src/assistant/display.ts). The other platform wrappers import such contracts as types from the root package, e.g. apps/desktop/src/platform/review.ts uses `import type { ReviewsSnapshot } from \"../../../../src/review/review-entity\"`. The JSON also carries no schema version, while the sibling bundled-CLI bridge telegram_serve.rs checks `schema_version` and refuses an incompatible CLI.",
+      "impact": "Nothing ties the three copies together: display.ts, this file, and the untyped `Value` in assistant.rs. The root `tsc` does not check apps/desktop, and the Desktop `tsc` does not see display.ts, so a field rename in display.ts compiles on both sides and the panel silently renders `undefined`. The assistant process can also run from a different keryx (npm global) than the bundled reader, so this version skew is realistic.",
+      "suggested_fix": "Move the four view types into a type-only module such as `src/assistant/view-types.ts` (no runtime imports, so the Desktop program does not pull in process.ts or the security service). Have display.ts re-export them and change platform/assistant.ts to `import type { AssistantStatusView, PendingView } from \"../../../../src/assistant/view-types\"`. Optionally add a `schemaVersion` to the status JSON and have the Rust bridge reject a mismatch, as telegram_serve.rs does.",
+      "evidence": "src/assistant/display.ts declares the same four types (lines 19-47). apps/desktop/src/platform/review.ts:2-7 show the established `import type` seam to root src types. apps/desktop/src-tauri/src/telegram_serve.rs:99 has `if result.schema_version != 1 { return Err(\"The bundled serve control is incompatible.\".into()); }`.",
+      "confidence": "high",
+      "reviewer": "review-architecture"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "apps/desktop/src/shell/AppShell.tsx",
+      "line": null,
+      "quote": "const showRail = p.view !== \"settings\";",
+      "problem": "The PR calls `assistant` 'global like settings', but the codebase has no global-view predicate. Global-ness is spread over literal `view !== \"settings\"` checks, and the PR adds `assistant` to only three of them: the project-views nav, viewTitle and the title span. The rest still treat Assistant as a project view: the per-project side rail and side panel (AppShell `showRail`/`side`), the current project's rail button staying `active` (`active={path === cwd && view !== \"settings\"}`), the project's GitHub onboarding offer (`offerGitHub ... && view !== \"settings\"`), `sidePanelVisible={view !== \"settings\"}`, and `workView`. The view state itself is `useState<View>` inside ProjectWindow, so each project window has its own Assistant view.",
+      "impact": "On the 'global' Assistant view the current project's side panel and rail button stay highlighted next to the Assistant button, and a project-scoped GitHub onboarding dialog can open over it. Every later change to global views must find the literal comparisons by hand.",
+      "suggested_fix": "Add one predicate next to `View`, e.g. `export const isGlobalView = (v: View): v is \"assistant\" | \"settings\" => v === \"assistant\" || v === \"settings\";`. Use it at each global-vs-project site listed in class_scope. Keep `settingsReturn` and `workView` settings-only, since those are about Back.",
+      "evidence": "keryx ctx rg '\"settings\"|\"assistant\"' over App.tsx and AppShell.tsx: App.tsx:300, 418, 689, 691, 996 and AppShell.tsx:151, 343 compare only with \"settings\". App.tsx:905, 964 and AppShell.tsx:166 were updated for \"assistant\". The AppShell.tsx:20 comment says global like settings. App.tsx:270 `const [view, setView] = useState<View>(\"session\");` sits inside ProjectWindow.",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "class_scope": {
+        "sites": ["apps/desktop/src/shell/AppShell.tsx:151", "apps/desktop/src/shell/AppShell.tsx:166", "apps/desktop/src/shell/AppShell.tsx:343", "apps/desktop/src/App.tsx:300", "apps/desktop/src/App.tsx:691", "apps/desktop/src/App.tsx:905", "apps/desktop/src/App.tsx:964", "apps/desktop/src/App.tsx:996"],
+        "enumeration_method": "keryx ctx rg -n --all '\"settings\"|\"assistant\"' apps/desktop/src/App.tsx apps/desktop/src/shell/AppShell.tsx apps/desktop/src/shell/paletteNav.ts; kept the sites that decide project-scoped vs global UI; Back-related sites (settingsReturn, openSettings, closeSettings, 418) excluded as settings-specific"
+      }
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "line": null,
+      "quote": "const timer = window.setInterval(() => void refresh(), pollMs);",
+      "problem": "A machine-global feed is polled once per mounted view. AssistantView is rendered inside each ProjectWindow, and every poll goes through Tauri `assistant_status`, which spawns the bundled keryx CLI. That CLI then runs the session feed across every active project (resolveBusRoot per project). The poll has no visibility gate: unlike RetainedView/MetaprojectWork, the view takes no `visible` prop.",
+      "impact": "A project window left on Assistant and then hidden by switching project keeps polling, because App.tsx says 'the one we leave keeps running in its own (hidden) window'. Each hidden window keeps spawning a keryx process every 5 s, and the cost grows with the number of windows and projects.",
+      "suggested_fix": "Pause the interval while `document.visibilityState !== \"visible\"` (or pass `visible` from App), and refresh once on becoming visible. A longer-term fix is to hold the status in one app-level store shared by windows, or to push it from the assistant process.",
+      "evidence": "App.tsx:1045 renders `<AssistantView />` inside ProjectWindow. AssistantView.tsx sets POLL_MS = 5000 and calls window.setInterval with no visibility check. assistant.rs `run` spawns `Command::new(executable).args([\"assistant\", subcommand, \"--json\"])`. src/assistant/session-feed.ts:180-187 iterates listProjects and resolves a bus root per project.",
+      "confidence": "medium",
+      "reviewer": "review-architecture"
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "src/assistant/display.ts",
+      "line": null,
+      "quote": "function telegramViewOf(state: \"not-configured\" | \"configured\" | \"invalid\"): TelegramView {",
+      "problem": "The view builder that feeds the Desktop panel drops the classified connection failure. TelegramStatus carries `lastError?: TelegramLastError`, added by T10 (AC18): proxy-blocked, tls-untrusted, with the host. telegramViewOf takes only `status.telegram.state`, so a configured bot with a lastError becomes the bare string \"configured\". The only object it ever produces is `{lastError: {kind: \"config-invalid\"}}`.",
+      "impact": "The Desktop branch `telegram.lastError ? { label: \"Last delivery failed\", ... }` in AssistantView.tsx (this slice) can only show a configuration error, under a 'delivery failed' label. A proxy-blocked or TLS-intercepted connection never reaches the Desktop panel or the Shell `/assistant` text, though AC18 asks for it to be reported distinctly with the host.",
+      "suggested_fix": "Pass the whole TelegramStatus to telegramViewOf and map `state === \"configured\" && lastError` to `{ lastError: { kind: lastError.kind, host: lastError.host } }`. Give `invalid` its own kind/label so that the Desktop's 'Last delivery failed' wording does not cover a config error. Add a display test for a configured status with lastError.",
+      "evidence": "src/assistant/telegram-config.ts:138-162: TelegramStatus.lastError is set from readTelegramLastError when state is configured. src/assistant/display.ts:73-76 and :84: `telegram: telegramViewOf(status.telegram.state)`. apps/desktop/src/assistant/AssistantView.tsx `telegramLine`.",
+      "confidence": "high",
+      "reviewer": "review-architecture"
+    },
+    {
+      "id": "F-005",
+      "severity": "info",
+      "file": "apps/desktop/src-tauri/src/assistant.rs",
+      "line": null,
+      "quote": "let result = stdout.take((MAX_OUTPUT + 1) as u64).read_to_end(&mut output).map(|_| output);",
+      "problem": "`run` copies the bounded bundled-CLI runner of telegram_channel.rs almost line for line: locator::bundled, a reader thread with MAX_OUTPUT+1, a try_wait loop with a 20 s deadline, kill and wait, then recv_timeout. It differs only in having no stdin and in its messages. This is now the second copy of that seam (telegram_serve.rs has a third variant).",
+      "impact": "A fix to the runner (for example the reader-thread/deadline interplay, or the choice of executable) must be applied to each copy.",
+      "suggested_fix": "Extract a `run_bundled_json(args: &[&str], stdin: Option<&[u8]>, max_output, timeout) -> Result<Value, &'static str>` helper (e.g. in process.rs or a new bundled_cli.rs) and call it from telegram_channel.rs and assistant.rs.",
+      "evidence": "apps/desktop/src-tauri/src/telegram_channel.rs:27-56 against assistant.rs `run`.",
+      "confidence": "high",
+      "reviewer": "review-architecture"
+    },
+    {
+      "id": "F-006",
+      "severity": "info",
+      "file": "apps/desktop/src/App.tsx",
+      "line": null,
+      "quote": "{ id: \"v-assistant\", group: \"Go to\", label: \"Assistant\", detail: \"Sessions and pending requests across projects\", icon: \"bell\", run: () => go(\"assistant\") },",
+      "problem": "The Go to navigation items are owned by `navigationPaletteItems` in shell/paletteNav.ts (spec §6.2: 'Go to for each module and then Settings'), whose `go` is typed `ProjectViewId | \"settings\"`. The Assistant item is added inline in App.tsx instead, outside that seam and its ordering contract.",
+      "impact": "Palette navigation now has two sources, and the paletteNav ordering tests do not see the Assistant entry.",
+      "suggested_fix": "Widen `NavigationPaletteInput.go` to accept \"assistant\" and push the item in navigationPaletteItems next to Settings.",
+      "evidence": "apps/desktop/src/shell/paletteNav.ts:19 and :39. App.tsx:630.",
+      "confidence": "high",
+      "reviewer": "review-architecture"
+    },
+    {
+      "id": "F-007",
+      "severity": "info",
+      "file": "apps/desktop/src/platform/assistant.ts",
+      "line": null,
+      "quote": "export const assistantPending = () => invoke<PendingView[]>(\"assistant_pending\");",
+      "problem": "The PR adds `assistant_pending` in three places (the Tauri command in assistant.rs and lib.rs, the dev bridge case, and this wrapper), but nothing calls it. AssistantView reads `status.pending` from `assistant_status`.",
+      "impact": "Both backends (Tauri and dev/bridge.ts) must carry and keep in sync a backend command that has no consumer.",
+      "suggested_fix": "Drop assistant_pending from the Tauri handler list, assistant.rs, dev/bridge.ts and this wrapper until a consumer exists, or use it in the view.",
+      "evidence": "keryx ctx rg 'assistantPending' over apps/desktop/src finds only the declaration. The T8 journal entry notes the view uses status.pending.",
+      "confidence": "medium",
+      "reviewer": "review-architecture"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 4, "info": 3 },
+  "follow_ups": [],
+  "inputs_unreadable": []
+}
+```
+
+## Architecture Review: slice-01 (PR 1529)
+
+- **Scope:** flow 540 package files (acceptance criteria, context, plan, journal, flow.json) and the read-only Desktop Assistant view: `assistant.rs` and `lib.rs`, `dev/bridge.ts`, `platform/assistant.ts`, `AssistantView.tsx` with its DOM test, and the AppShell/App wiring.
+- **Stack:** React, Tauri (Rust) and generic TS.
+
+**What looks right:** The Desktop reaches the assistant only through the bundled CLI's read-only `assistant status --json`. That follows the `telegram_channel` precedent: bounded output, a timeout, no stdin, no credentials. It also keeps the Desktop off the ACP server and the broker store, and status and pending share one source (`listPending`).
+
+**Findings:**
+- **F-001 (minor):** the JSON contract is hand-copied into `platform/assistant.ts` instead of a shared `import type` module, and it has no schema version. Version skew between the bundled reader and the running assistant is realistic.
+- **F-002 (minor):** "global like settings" is not modelled. The PR adds `assistant` to 3 of 8 scattered `view !== "settings"` checks. The view is per-project-window state, and the project side panel and rail highlight stay on.
+- **F-003 (minor):** every AssistantView mount polls by spawning a process every 5 s, with no visibility gate. Hidden project windows keep polling.
+- **F-004 (minor):** `display.ts` drops `TelegramStatus.lastError`, so the Desktop "Last delivery failed" branch only ever shows `config-invalid`. AC18's classified errors never reach Desktop or Shell.
+- **F-005 to F-007 (info):** the Rust runner duplicates `telegram_channel.rs`, the palette item bypasses `navigationPaletteItems`, and `assistant_pending` has no consumer.
+
+**Stats:** blocker 0, major 0, minor 4, info 3.
+
+**Routing audit:**
+- graph_used: no (not-relevant: a bounded slice with known files)
+- wiki_used: no (not-relevant: code-level contract checks)
+- ctx_used: yes (`keryx ctx rg`)
+- raw_rg_used: no
+
+Not run: tests-to-run (operator instruction: CI runs tests)
