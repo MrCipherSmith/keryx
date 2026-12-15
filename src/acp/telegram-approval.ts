@@ -3,6 +3,7 @@ import type { AcpPermissionOption, AcpRequestPermissionResponse } from "./protoc
 import type { PressedApproval } from "../remote/client";
 import type { LiveShellDecision } from "../remote-control/live-shell";
 import { ProjectedDecision, type DecisionSource } from "./telegram-decision";
+import { DESKTOP_ANSWERED } from "./assistant-leg";
 
 /**
  * Race projections of the same host-vetted, one-shot permission request: the desktop's own request, and
@@ -48,7 +49,9 @@ export async function raceProjectedApproval(options: {
     validate: isResponse,
     onSettled: (outcome) => {
       hubProjection.abort();
-      assistantProjection.abort();
+      // The assistant leg is told when the desktop's card selected an option (flow 541: "answered in the chat").
+      const desktopSelected = outcome.kind === "answered" && outcome.source === "desktop" && outcome.value.outcome.outcome === "selected";
+      assistantProjection.abort(desktopSelected ? DESKTOP_ANSWERED : undefined);
       if (outcome.kind !== "answered" || outcome.source !== "telegram") {
         // "shell" is what the topic is told for an answer given at the desktop, and it says so in the topic.
         // An answer the operator gave through the assistant (flow 540) was also given elsewhere, not cancelled:

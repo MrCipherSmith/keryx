@@ -23,6 +23,16 @@
 // A row the session settled elsewhere is closed `dropped` here and journaled (`journalDropped`), like
 // every other way a row leaves the assistant's hands; the assistant takes the buttons away on the next
 // press. The session is the only writer that knows the race settled, so the drop is written here.
+//
+// The relay (flow 541, R22). A session of the `assistant` profile is the assistant's own chat. The server
+// builds its seam with `asker: "assistant-chat"` (`assistantSeamOptionsFor`), which needs no
+// `KERYX_ASSISTANT` flag. Its rows carry the asker and classify as `self-request`, a floor class, so the
+// assistant posts them to its Telegram topic as they are, without a model call, and never answers them.
+// When the relay cannot reach the operator (the assistant process is not running, or its Telegram is not
+// configured) the leg says nothing at once and writes nothing: only the chat card decides, and the
+// assistant records no allow and no deny (R6). When the chat card answers first, the row is closed
+// `dropped` with the reason `answered-in-chat`, and the assistant edits the Telegram message into its
+// answered state on its next poll (src/assistant/callbacks.ts).
 
 import { randomBytes } from "node:crypto";
 import type { ApprovalMeta } from "../commands/agent";
@@ -31,11 +41,19 @@ import { resolveRequest } from "../assistant/broker";
 import { classifyRequest } from "../assistant/classifier";
 import { askAllowTarget, askArgsOf, matchAskText } from "../assistant/escalation";
 import { journalDropped } from "../assistant/journal";
-import type { AssistantRequest } from "../assistant/types";
+import { assistantRelayAvailable } from "../assistant/process";
+import { ANSWERED_IN_CHAT_REASON, ASSISTANT_CHAT_ASKER, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest } from "../assistant/types";
 import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../lib/ask-user-contract";
 import { toolKindFor } from "./agent-io";
+import type { AcpProfile } from "./profile";
 
 export const ASSISTANT_ENV_FLAG = "KERYX_ASSISTANT";
+
+/**
+ * The abort reason a race gives the assistant leg when the desktop's own card (the chat card) answered the
+ * request. Any other abort (a cancel, a turn end, an answer given through the assistant) carries none.
+ */
+export const DESKTOP_ANSWERED = "desktop-answered";
 
 export interface AcpAssistantOptions {
   /** Test seam for the environment the flag is read from. `process.env` otherwise. */
@@ -45,6 +63,18 @@ export interface AcpAssistantOptions {
   /** Test seam: how long a leg waits. The assistant's configured deadline otherwise. */
   readonly deadlineMs?: number;
   readonly pollMs?: number;
+  /**
+   * Set by the server for the `assistant` profile only (`assistantSeamOptionsFor`): the session is the
+   * assistant's own chat. Builds the relay seam without the flag; every row carries this asker.
+   */
+  readonly asker?: AssistantAsker;
+  /** Test seam: whether the relay can reach the operator now. `assistantRelayAvailable(dir)` otherwise. */
+  readonly relayAvailable?: () => boolean;
+}
+
+/** The seam options the server uses for a connection of `profile`: the assistant profile is the relay. */
+export function assistantSeamOptionsFor(profile: AcpProfile, options: AcpAssistantOptions = {}): AcpAssistantOptions {
+  return profile === "assistant" ? { ...options, asker: ASSISTANT_CHAT_ASKER } : options;
 }
 
 export function assistantOptedIn(env: Record<string, string | undefined>): boolean {
@@ -101,10 +131,22 @@ function clip(text: string, max: number): string {
   return text.length > max ? text.slice(0, max) : text;
 }
 
-/** The seam for a session that opted in, or `undefined` for one that did not. Reads the flag once. */
+/** The seam for a session that opted in (or is the assistant's own chat), `undefined` otherwise. Reads the flag once. */
 export function createAssistantSeam(options: AcpAssistantOptions = {}): AssistantSeam | undefined {
   const env = options.env ?? process.env;
-  if (!assistantOptedIn(env)) return undefined;
+  const asker = options.asker;
+  if (asker === undefined && !assistantOptedIn(env)) return undefined;
+  const relayAvailable = options.relayAvailable ?? (() => assistantRelayAvailable(options.dir));
+  /** The relay says nothing when nobody can answer it in Telegram; an opted-in session's leg always runs. */
+  const relayUnavailable = (): boolean => {
+    if (asker === undefined) return false;
+    try {
+      return !relayAvailable();
+    } catch {
+      return true;
+    }
+  };
+  const askerField = asker === undefined ? {} : { asker };
   const base = {
     optedIn: true as const,
     ...(options.dir === undefined ? {} : { dir: options.dir }),
@@ -115,11 +157,13 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
   /** A request nobody is waiting for any more must not stay pending for the operator. */
   const closeWhenSettledElsewhere = (request: AssistantRequest, signal: AbortSignal): void => {
     const close = (): void => {
+      // Only the relay says where it was settled: the chat card's answer is one the operator gave in the chat.
+      const inChat = asker !== undefined && signal.reason === DESKTOP_ANSWERED;
       try {
-        const closed = resolveRequest(request.id, { status: "dropped", reason: "settled-by-session" }, options.dir);
+        const closed = resolveRequest(request.id, { status: "dropped", reason: inChat ? ANSWERED_IN_CHAT_REASON : SETTLED_BY_SESSION_REASON }, options.dir);
         // Only the call that closed the row journals it; an answered or already-closed row has its own record.
         if (closed.ok) {
-          journalDropped({ request, ruleMatched: null, rightsVersion: null, model: null, note: "settled by the session elsewhere" }, options.dir);
+          journalDropped({ request, ruleMatched: null, rightsVersion: null, model: null, note: inChat ? "answered in the assistant chat" : "settled by the session elsewhere" }, options.dir);
         }
       } catch {
         // The row stays pending (or closed without its line); the operator's press then finds nobody waiting.
@@ -132,6 +176,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
   return {
     approvalLeg(context) {
       return (signal, claim) => {
+        if (relayUnavailable()) return;
         const kind = toolKindFor(context.tool);
         const request: AssistantRequest = {
           id: newRequestId(),
@@ -143,6 +188,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
             project: context.project,
             ...(context.meta === undefined ? {} : { meta: context.meta }),
             ...(context.tool === "shell_exec" ? { command: context.input } : {}),
+            ...askerField,
           }),
           kind,
           tool: context.tool,
@@ -151,6 +197,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           raisedAt: new Date().toISOString(),
           sessionStateRef: context.stateRef,
           ...(context.sessionName === undefined ? {} : { sessionName: context.sessionName }),
+          ...askerField,
         };
         void askViaAssistant(request, { ...base, signal }).then((result) => {
           if (result.kind !== "answered" || signal.aborted) return;
@@ -163,6 +210,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
 
     askLeg(context) {
       return async (signal) => {
+        if (relayUnavailable()) return undefined;
         const { request: ask } = context;
         // A cut is marked (`…`) and recorded on the row: a row whose text was cut never offers Allow, because
         // the operator would allow an option whose full text they never saw (logic F-001, SEC-R2-001).
@@ -188,6 +236,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
               irreversible: ask.irreversible === true,
               untrustedContent: ask.untrustedContent === true,
             },
+            ...askerField,
           }),
           kind: "ask",
           tool: "_keryx/ask_user",
@@ -202,6 +251,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           raisedAt: new Date().toISOString(),
           sessionStateRef: context.stateRef,
           ...(context.sessionName === undefined ? {} : { sessionName: context.sessionName }),
+          ...askerField,
         };
         const pending = askViaAssistant(request, { ...base, signal });
         closeWhenSettledElsewhere(request, signal);
@@ -236,8 +286,11 @@ export async function raceWithAssistant<D>(options: {
   desktop: Promise<D>;
   assistant: (signal: AbortSignal) => Promise<AskUserAnswer | undefined>;
   cancelDesktop: () => void;
+  /** Whether the desktop's outcome is an answer (not a cancel or an error); the leg is told so (`DESKTOP_ANSWERED`). */
+  desktopAnswered?: (value: D) => boolean;
 }): Promise<AssistantRace<D>> {
   const controller = new AbortController();
+  let settledBy: string | undefined;
   const assistant = options.assistant(controller.signal).catch(() => undefined).then((answer) =>
     answer === undefined ? new Promise<AssistantRace<D>>(() => undefined) : ({ from: "assistant", answer } as AssistantRace<D>),
   );
@@ -248,9 +301,11 @@ export async function raceWithAssistant<D>(options: {
       options.cancelDesktop();
       // The desktop request settles as cancelled; its late result is dropped.
       void desktop.catch(() => undefined);
+    } else if (options.desktopAnswered?.(first.value) === true) {
+      settledBy = DESKTOP_ANSWERED;
     }
     return first;
   } finally {
-    controller.abort();
+    controller.abort(settledBy);
   }
 }

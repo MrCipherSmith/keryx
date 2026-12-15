@@ -41,6 +41,32 @@ export function isFloorClass(value: RequestClass): boolean {
   return FLOOR_CLASSES.includes(value);
 }
 
+/**
+ * Who raised a request when it is not an ordinary opted-in session (flow 541, R22). `assistant-chat` is the
+ * assistant's own chat session: its approvals are relayed to the operator verbatim and are never answered
+ * by the assistant, because the asker is the assistant itself (the R8 floor class `self-request`).
+ */
+export const ASSISTANT_ASKERS = ["assistant-chat"] as const;
+export type AssistantAsker = (typeof ASSISTANT_ASKERS)[number];
+export const ASSISTANT_CHAT_ASKER: AssistantAsker = "assistant-chat";
+
+export function isAssistantAsker(value: unknown): value is AssistantAsker {
+  return typeof value === "string" && (ASSISTANT_ASKERS as readonly string[]).includes(value);
+}
+
+/** The row was raised by the assistant's own chat session. */
+export function isAssistantChatRequest(request: Pick<AssistantRequest, "asker">): boolean {
+  return request.asker === ASSISTANT_CHAT_ASKER;
+}
+
+/**
+ * Why the session side closed a row it no longer waits for (the `reason` of a `dropped` resolution). An
+ * answer given in the assistant chat is `answered-in-chat`; any other settlement is `settled-by-session`.
+ * Neither carries an allow or a deny.
+ */
+export const ANSWERED_IN_CHAT_REASON = "answered-in-chat";
+export const SETTLED_BY_SESSION_REASON = "settled-by-session";
+
 /** The state of one request row. `pending` is derived (no resolution file), the rest are stored. */
 export const REQUEST_STATUSES = ["pending", "answered", "escalated", "dropped", "undelivered"] as const;
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];
@@ -63,6 +89,8 @@ export interface AssistantRequest {
   sessionStateRef: string;
   /** Session name for display only; never an input to a decision. */
   sessionName?: string;
+  /** Absent for an ordinary session. `assistant-chat` puts the row in the floor whatever its stored class. */
+  asker?: AssistantAsker;
 }
 
 export type AssistantAnswer = { decision: "allow" | "deny" } | { decision: "other"; text: string };

@@ -29,7 +29,7 @@ import { proposeWithModel, type ProposeDeps, type ProposeInput, type ProposeResu
 import { decide, parseProposal, type AssistantSuggestion } from "./rights-policy";
 import { loadRights, type LoadRightsResult } from "./rights";
 import { dropIfStale } from "./stale";
-import { isFloorClass, isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantTier, type RequestClass } from "./types";
+import { isAssistantChatRequest, isFloorClass, isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantTier, type RequestClass } from "./types";
 
 export type AnswerOutcome =
   | { kind: "escalate"; reason: string; suggestion?: AssistantSuggestion; model?: string }
@@ -71,8 +71,12 @@ function commandOf(args: unknown): string | undefined {
   return undefined;
 }
 
-/** The class to judge: the session's, unless the stored command is evidence of a stricter one. */
+/**
+ * The class to judge: the session's, unless the stored command is evidence of a stricter one. A row the
+ * assistant's own chat raised is `self-request` (the R8 floor) whatever class it was stored with (R22).
+ */
 export function effectiveClass(request: AssistantRequest): RequestClass {
+  if (isAssistantChatRequest(request)) return "self-request";
   if (!isRequestClass(request.class)) return "unknown";
   if (isFloorClass(request.class)) return request.class;
   const command = commandOf(request.args);

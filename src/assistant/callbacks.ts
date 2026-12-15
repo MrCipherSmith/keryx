@@ -26,6 +26,12 @@
 // text. That wait lives in memory only: a restart forgets it, the row stays `pending`, and the
 // operator presses `other` again.
 //
+// A row the assistant's own chat raised (asker `assistant-chat`, flow 541 R22) that the chat closed itself
+// (answered there, or the card went away) is not waited on for a press: `sweep` edits its message into the
+// final state on the next poll, "Answered" for an answer given in the chat, and marks the record
+// `closedAt` so a restart does not edit it again. A later press finds the row closed, is told so, and
+// changes nothing.
+//
 // Nothing here throws for one bad update: a throw would make the poller serve the same update again
 // forever. Failures are reported through `onEvent` and the update is dropped.
 //
@@ -41,11 +47,14 @@ import {
   askArgsOf,
   finalText,
   isAskRow,
+  listEscalatedIds,
   matchAskText,
   offeredVerbs,
   parseCallbackData,
   readEscalation,
   requestLine,
+  sessionClosure,
+  writeEscalation,
   type EscalationRecord,
   type TelegramEventSink,
 } from "./escalation";
@@ -54,7 +63,7 @@ import { acquireTelegramLock } from "./telegram-lock";
 import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from "./telegram-config";
 import { sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
-import type { AssistantAnswer, AssistantRequest } from "./types";
+import { ANSWERED_IN_CHAT_REASON, isAssistantChatRequest, SETTLED_BY_SESSION_REASON, type AssistantAnswer, type AssistantRequest } from "./types";
 
 export const DEFAULT_OTHER_WAIT_MS = 10 * 60_000;
 const ANSWER_TEXT_MAX = 2_000;
@@ -92,6 +101,8 @@ export interface CallbackDeps {
 export interface SweepReport {
   /** Request ids dropped because their deadline passed with no press. */
   expired: string[];
+  /** Rows of the assistant's own chat that the chat closed, whose message was edited into its final state now. */
+  settledInChat: string[];
 }
 
 export interface CallbackHandler {
@@ -104,6 +115,11 @@ export interface CallbackHandler {
 interface AwaitingOther {
   requestId: string;
   expiresAt: number;
+}
+
+/** A `dropped` reason the session side writes when it stops waiting (src/acp/assistant-leg.ts). */
+function closedBySession(reason: string | undefined): boolean {
+  return reason === ANSWERED_IN_CHAT_REASON || reason === SETTLED_BY_SESSION_REASON;
 }
 
 function clip(text: string, max: number): string {
@@ -138,7 +154,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
 
   const isExpired = (request: AssistantRequest): boolean => Date.parse(request.raisedAt) + deps.deadlineMs <= now();
 
-  const editClosed = async (record: EscalationRecord, label: string, closing: string): Promise<void> => {
+  /** Edit the posted message into its final state. False when the edit failed (the resolution is what matters). */
+  const editClosed = async (record: EscalationRecord, label: string, closing: string): Promise<boolean> => {
     try {
       await deps.bot.editMessageText({
         chatId: record.chatId,
@@ -146,10 +163,54 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         text: finalText(record, label, closing),
         parseMode: "HTML",
       });
+      return true;
     } catch {
       // The message may be gone, or already in this state. The resolution is what matters.
       event("edit-failed", record.requestId);
+      return false;
     }
+  };
+
+  /** Rows already judged by `closeSettledInChat`: not a chat row, or already in their final state. In memory only. */
+  const settledChecked = new Set<string>();
+
+  /**
+   * Edit the message of every assistant-chat row the chat closed into its final state, once. The mark on
+   * the record (`closedAt`) survives a restart; a failed edit is retried on the next poll.
+   */
+  const closeSettledInChat = async (): Promise<string[]> => {
+    const closed: string[] = [];
+    for (const id of listEscalatedIds(deps.dir)) {
+      if (settledChecked.has(id)) continue;
+      const read = readRequest(id, deps.dir);
+      if (!read.ok || !isAssistantChatRequest(read.request)) {
+        settledChecked.add(id);
+        continue;
+      }
+      const status = requestStatus(id, deps.dir);
+      if (!status.ok) {
+        settledChecked.add(id);
+        continue;
+      }
+      if (status.status === "pending") continue;
+      const record = readEscalation(id, deps.dir);
+      // An operator answer, an expiry and a failed record each edited the message when they closed the row.
+      if (record === undefined || record.closedAt !== undefined || status.status !== "dropped" || !closedBySession(status.resolution?.reason)) {
+        settledChecked.add(id);
+        continue;
+      }
+      const closure = sessionClosure(status.status, status.resolution);
+      if (!(await editClosed(record, closure.label, closure.closing))) continue;
+      settledChecked.add(id);
+      try {
+        writeEscalation({ ...record, closedAt: new Date(now()).toISOString() }, deps.dir);
+      } catch {
+        // Unmarked, a restart edits the message once more into the same state; nothing else depends on it.
+        event("record-failed", id);
+      }
+      closed.push(id);
+    }
+    return closed;
   };
 
   /** Close a row whose deadline passed. Returns true when this call closed it. */
@@ -222,10 +283,12 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     }
     const record = readEscalation(parsed.requestId, deps.dir);
     if (status.status !== "pending") {
-      await notice(query.id, `Already ${status.status}.`);
-      // A row closed some other way (the session settled elsewhere) leaves live buttons behind; take them away.
-      if (record !== undefined && status.status !== "answered") {
-        await editClosed(record, "Closed", status.resolution?.reason ?? status.status);
+      const closure = sessionClosure(status.status, status.resolution);
+      await notice(query.id, closure.notice);
+      // A row closed some other way (the session settled elsewhere) leaves live buttons behind; take them away,
+      // unless the message was already put in its final state.
+      if (record !== undefined && record.closedAt === undefined && status.status !== "answered") {
+        await editClosed(record, closure.label, closure.closing);
       }
       return;
     }
@@ -330,7 +393,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     },
 
     async sweep() {
-      const report: SweepReport = { expired: [] };
+      const report: SweepReport = { expired: [], settledInChat: [] };
       try {
         for (const [userId, wait] of awaiting) {
           if (wait.expiresAt <= now()) awaiting.delete(userId);
@@ -342,6 +405,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
           if (record === undefined) continue;
           if (await closeExpired(request, record)) report.expired.push(request.id);
         }
+        report.settledInChat = await closeSettledInChat();
       } catch {
         event("sweep-failed", "");
       }

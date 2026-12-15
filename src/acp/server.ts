@@ -18,7 +18,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { RemoteClient } from "../remote/client";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
-import { createAssistantSeam, raceWithAssistant, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
+import { assistantSeamOptionsFor, createAssistantSeam, raceWithAssistant, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
@@ -173,7 +173,10 @@ import {
   type AcpProfile,
 } from "./profile";
 import { ensureAssistantWorkspace } from "./assistant-workspace";
+import { clientSendsToProject, type AcpAssistantToolsInput, type SendToProjectFn } from "./assistant-tools";
 import { assistantWorkspaceDir } from "../lib/keryx-home";
+import { listProjects } from "../lib/project-registry";
+import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
 import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, type AcpShellRosterInput } from "./shell-roster";
 import type { ShellConfirmAction, ShellView } from "./shell-views";
 import type { FlatPickerProvider } from "../harness/routing/table";
@@ -314,7 +317,7 @@ export interface AcpServerOptions {
    * (the default) is the narrowed editor agent, unchanged; `shell` adds the
    * `keryx shell` roster, permission modes, `ask_user`, and plan/usage/title
    * updates. `assistant` (flow 541) is the shell profile with every session
-   * bound to `assistantWorkspace` and the roster built with `assistant: true`.
+   * bound to `assistantWorkspace` and the roster built with the assistant's tools (`assistant-tools.ts`).
    */
   readonly profile?: AcpProfile;
   /**
@@ -323,6 +326,12 @@ export interface AcpServerOptions {
    * Ignored by the other profiles. Test seam.
    */
   readonly assistantWorkspace?: string;
+  /**
+   * Assistant profile test seam: the sources `sessions_list` reads (`listLiveSessions`), over the defaults
+   * (`shellConfigDir` and `dataDir`). The real sources otherwise. `projects_list` reads the registry in
+   * `shellConfigDir`.
+   */
+  readonly assistantSessionFeed?: SessionFeedDeps;
   /** Shell profile: a project's stored default mode. `getProjectPermissionMode` otherwise. */
   readonly permissionModeDefault?: (projectRoot: string) => PermissionMode | undefined;
   /**
@@ -483,8 +492,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     options.write(encodeAcpMessage(message));
   };
 
-  // Operator assistant (flow 540): undefined unless this connection opted in, read once here.
-  const assistant = createAssistantSeam(options.assistant);
+  // Operator assistant (flow 540): undefined unless this connection opted in, read once here. The assistant
+  // profile is the assistant's own chat (flow 541): its approvals always race a relay leg to the assistant's bot.
+  const assistant = createAssistantSeam(assistantSeamOptionsFor(profile, options.assistant));
 
   const telegramQuestions = new Map<string, { sessionId: string; project: () => boolean; revoke: () => void }>();
 
@@ -970,6 +980,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const raced = assistantAsk === undefined ? undefined : await raceWithAssistant({
       desktop: desktopAsk,
       assistant: assistantAsk,
+      desktopAnswered: (outcome) => outcome.kind === "result",
       // Like the sibling sites: the Desktop drops its dialog only on the `closed` decision update.
       cancelDesktop: () => {
         if (requestId !== undefined && clientRequests.cancel(requestId, "the question was answered through the assistant")) {
@@ -1027,6 +1038,43 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (requestId !== undefined) turn.permissionRequestIds.delete(requestId);
     }
   };
+
+  /**
+   * `_keryx/assistant/send_to_project` for one assistant session (flow 541). Called by `project_session_send`
+   * only after its approval was allowed. Settled by `session/cancel` like a pending ask; an aborted `signal`
+   * (the turn's stop, or the tool's wait running out) withdraws it, which tells the client too.
+   */
+  const sendToProjectFor = (sessionId: string): SendToProjectFn => async (request, signal) => {
+    const turn = activeTurns.get(sessionId);
+    let requestId: string | undefined;
+    const withdraw = (): void => {
+      if (requestId !== undefined) clientRequests.withdraw(requestId, "the send to the project was withdrawn");
+    };
+    const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, { sessionId, ...request }, (id) => {
+      requestId = id;
+      turn?.permissionRequestIds.add(id);
+    });
+    if (signal.aborted) withdraw();
+    else signal.addEventListener("abort", withdraw, { once: true });
+    try {
+      return await pending;
+    } finally {
+      signal.removeEventListener("abort", withdraw);
+      if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
+    }
+  };
+
+  /** The assistant tools' sources for one session; the send only for a client that advertised it. */
+  const assistantToolsFor = (sessionId: string, state: AcpSessionState): AcpAssistantToolsInput => ({
+    listProjects: (onWarn) => listProjects(options.shellConfigDir, onWarn),
+    listSessions: () =>
+      listLiveSessions({
+        ...(options.shellConfigDir !== undefined ? { dir: options.shellConfigDir } : {}),
+        ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+        ...options.assistantSessionFeed,
+      }),
+    ...(clientSendsToProject(state.clientCapabilities) ? { sendToProject: sendToProjectFor(sessionId) } : {}),
+  });
 
   async function recoveryMeta(state: AcpSessionState): Promise<Pick<AcpLoadSessionResponse, "_meta">> {
     if (!shellProfile || !clientAnswersAskUser(state.clientCapabilities)) return {};
@@ -2434,7 +2482,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Read through the registry, not captured: `persistHistory` replaces the handle.
       getSessionDir: () => registry.get(sessionId)?.handle.dir,
       sessionId,
-      ...(assistantWorkspace !== undefined ? { assistant: true as const } : {}),
+      ...(assistantWorkspace !== undefined ? { assistant: assistantToolsFor(sessionId, state) } : {}),
       referenceFolders,
       metaprojectPort: metaprojectFor(root),
       ...(clientAnswersAskUser(state.clientCapabilities) ? { askUser: askUserFor(sessionId) } : {}),

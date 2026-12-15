@@ -320,6 +320,20 @@ function runningPid(dir: string | undefined, isAlive: (pid: number) => boolean):
   return Number.isInteger(pid) && isAlive(pid) ? pid : null;
 }
 
+/**
+ * Whether a relayed request can reach the operator now (flow 541, R22): the assistant process is running for
+ * this directory and its Telegram is configured. Anything unreadable counts as unavailable, so the chat card
+ * alone decides (R6).
+ */
+export function assistantRelayAvailable(dir?: string, isAlive: (pid: number) => boolean = processIsAlive): boolean {
+  try {
+    return runningPid(dir, isAlive) !== null && telegramStatus(dir).state === "configured";
+  } catch {
+    // An unreadable pid or config file: nobody is there to post the request, so the relay stays out of the race.
+    return false;
+  }
+}
+
 /** Read-only snapshot: is it running, which sessions it sees, from which sources, and what is pending. */
 export async function assistantStatus(options: AssistantStatusOptions = {}): Promise<AssistantStatus> {
   const pid = runningPid(options.dir, options.isAlive ?? processIsAlive);
