@@ -165,7 +165,7 @@ try {
   await until("New session — project");
   await React.act(async () => { await emit("projects://open-session", saved.sessionId); });
   await until("Release notes — project");
-  const approval = document.querySelector('[role="dialog"]');
+  const approval = [...document.querySelectorAll<HTMLElement>("[data-permission-card]")].find(el => !el.closest("[hidden]"));
   assert.ok(approval);
   assert.ok(approval.contains(document.activeElement), "selecting another waiting session focuses its approval");
   await React.act(async () => {

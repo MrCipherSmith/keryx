@@ -1,7 +1,6 @@
 import { Badge, Banner } from "../components/Status";
 import { Button } from "../components/Button";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AskUserResult, PermissionOption, PermissionOutcome, PermissionReasons, ToolKind } from "../acp/types";
 import type { Fatal, PendingAsk, PendingPermission } from "./useAcpSession";
 import { Icon, type IconName } from "../components/Icon";
@@ -153,49 +152,75 @@ export function operatorCard(meta: unknown): OperatorCard | null {
   return { title, lines: lines.filter((line): line is string => typeof line === "string") };
 }
 
-interface PermissionDialogProps {
+interface PermissionProps {
   pending: PendingPermission;
   modeId: string | null;
   queued: number;
   onAnswer: (p: PendingPermission, o: PermissionOutcome) => void;
 }
 
-/** A permission request: the operator's yes/no card when keryx sent one, the tool approval otherwise. */
-export function PermissionDialog(props: PermissionDialogProps) {
+/**
+ * A permission request, docked above the message box like a question: the operator's yes/no card when keryx sent one,
+ * the tool approval otherwise. It never takes focus by itself and keys typed in the message box never reach it: only its
+ * own buttons answer, or Enter/Esc pressed after focus was moved into it.
+ */
+export function PermissionCard(props: PermissionProps) {
   const card = operatorCard(props.pending.req.toolCall._meta);
-  // Permissions must remain above project navigation, review dialogs and composer menus.
-  return createPortal(card ? <OperatorCardDialog {...props} card={card} /> : <ToolPermissionDialog {...props} />, document.body);
+  return card ? <OperatorCardPrompt {...props} card={card} /> : <ToolPermissionPrompt {...props} />;
+}
+
+/** The frame both permission prompts share; `data-permission-card` lets a deliberate reveal focus it. */
+function PermissionFrame({ title, icon, tone, bodyLabel, onKeyDown, footer, children }: {
+  title: string;
+  icon: IconName;
+  tone: "warn" | "danger";
+  bodyLabel: string;
+  onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => void;
+  footer: ReactNode;
+  children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <section className={`ask-card permission-card tone-${tone}`} data-permission-card aria-labelledby={id} tabIndex={-1} onKeyDown={onKeyDown}>
+      <header className="ask-card-head permission-card-head" role="status">
+        <Icon name={icon} size={14} />
+        <h2 id={id} className="permission-card-title">{title}</h2>
+      </header>
+      <div className="permission-card-body" role="region" aria-label={bodyLabel} tabIndex={0}>{children}</div>
+      <footer className="permission-card-foot">{footer}</footer>
+    </section>
+  );
+}
+
+/** Esc inside a permission card answers it with `decline`; true when it did. */
+function escapeDeclines(e: React.KeyboardEvent<HTMLElement>, decline: () => void): boolean {
+  if (e.key !== "Escape" || e.nativeEvent.isComposing || e.defaultPrevented) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  decline();
+  return true;
 }
 
 /**
  * A decision only the operator takes (close a review round, uphold a finding's premise, waive a gate), asked as a
  * card. The text is the one keryx built from the state the decision changes, not the model's arguments. No is the
- * default: Esc and the focused button decline, and Yes takes a click or a deliberate move to it.
+ * default: Esc declines, and Yes takes a click or a deliberate move to it.
  */
-function OperatorCardDialog({ pending, queued, onAnswer, card }: PermissionDialogProps & { card: OperatorCard }) {
+function OperatorCardPrompt({ pending, queued, onAnswer, card }: PermissionProps & { card: OperatorCard }) {
   const options = pending.req.options ?? [];
   const allow = options.find((o) => o.kind === "allow_once");
   const reject = defaultReject(options);
   const decline = () => onAnswer(pending, reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" });
   return (
-    <Dialog
+    <PermissionFrame
       title={visibleProse(card.title)}
-      overlayClassName="permission-overlay"
       icon="shield"
       tone="warn"
-      onClose={null}
-      ownEscape
-      onKeyDown={(e) => {
-        if (e.key !== "Escape" || e.nativeEvent.isComposing || e.defaultPrevented) return;
-        e.preventDefault();
-        decline();
-      }}
-      width={560}
+      bodyLabel="Decision details"
+      onKeyDown={(e) => { escapeDeclines(e, decline); }}
       footer={
         <div className="approval-main">
-          <Button data-autofocus onClick={decline}>
-            No <Kbd>esc</Kbd>
-          </Button>
+          <Button onClick={decline}>No</Button>
           <Button variant="primary" disabled={!allow} onClick={() => allow && onAnswer(pending, { outcome: "selected", optionId: allow.optionId })}>
             Yes
           </Button>
@@ -218,11 +243,11 @@ function OperatorCardDialog({ pending, queued, onAnswer, card }: PermissionDialo
         </p>
         {queued > 0 ? <p className="approval-queue">{queued} more request{queued > 1 ? "s" : ""} waiting</p> : null}
       </div>
-    </Dialog>
+    </PermissionFrame>
   );
 }
 
-function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionDialogProps) {
+function ToolPermissionPrompt({ pending, modeId, queued, onAnswer }: PermissionProps) {
   const { req } = pending;
   const options = req.options ?? [];
   const allow = defaultAllow(options);
@@ -235,9 +260,9 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
   const contentRef = useRef<HTMLDivElement>(null);
   const [blocked, setBlocked] = useState(false);
 
-  // The dialog body scrolls too: a call taller than the window hides its last boxes below the fold.
-  const body = useOverflowRead(() => contentRef.current?.closest<HTMLElement>(".dialog-body") ?? null, []);
-  useReport("dialog-body", body.overflows && !body.readToEnd, reportUnread);
+  // The card body scrolls too: a call taller than the card hides its last boxes below the fold.
+  const body = useOverflowRead(() => contentRef.current?.closest<HTMLElement>(".permission-card-body") ?? null, []);
+  useReport("card-body", body.overflows && !body.readToEnd, reportUnread);
 
   /** A blocked Enter shows where the unread part is. */
   const pointAtUnread = () => {
@@ -247,20 +272,16 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
       first.scrollIntoView({ block: "nearest" });
       first.querySelector<HTMLElement>("button")?.focus();
     } else {
-      const bodyEl = contentRef.current?.closest<HTMLElement>(".dialog-body");
+      const bodyEl = contentRef.current?.closest<HTMLElement>(".permission-card-body");
       bodyEl?.scrollBy({ top: bodyEl.clientHeight * 0.8 });
     }
   };
 
-  // Enter/Esc act only on keys that start inside this dialog, never on text fields, and never right after it opens.
+  // Enter/Esc act only on keys that start inside this card, never on text fields, and never right after it appears.
   const openedAt = useRef(performance.now());
-  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape") {
-      if (e.nativeEvent.isComposing || e.defaultPrevented) return;
-      e.preventDefault();
-      onAnswer(pending, reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" });
-      return;
-    }
+  const decline = () => onAnswer(pending, reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" });
+  const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (escapeDeclines(e, decline)) return;
     const v = permissionEnter({ ...enterKeyOf(e, openedAt.current, PERMISSION_CONTROLS, performance.now()), allow, unread: unreadBoxes.size > 0 });
     if (v.verdict === "pass") return;
     e.preventDefault();
@@ -290,17 +311,12 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
   const label = (o: PermissionOption) => visibleProse(o.name);
 
   return (
-    <Dialog
+    <PermissionFrame
       title={child ? `Allow @${visibleText(child.child)} to ${copy.verb}?` : `Allow keryx to ${copy.verb}?`}
-      overlayClassName="permission-overlay"
       bodyLabel="Request details"
       icon={copy.icon}
       tone={danger ? "danger" : "warn"}
-      onClose={null}
-      ownEscape
-      focusRoot
       onKeyDown={onKeyDown}
-      width={560}
       footer={
         <div className="approval-foot">
           {always.length > 0 ? (
@@ -321,14 +337,14 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
               .filter((o) => o.kind === "reject_once")
               .map((o) => (
                 <Button key={o.optionId} onClick={() => answer(o)}>
-                  {label(o)} <Kbd>esc</Kbd>
+                  {label(o)}
                 </Button>
               ))}
             {once
               .filter((o) => o.kind === "allow_once")
               .map((o) => (
                 <Button key={o.optionId} variant={danger ? "danger" : "primary"} onClick={() => answer(o)}>
-                  {label(o)} {unread ? null : <Kbd>↵</Kbd>}
+                  {label(o)}
                 </Button>
               ))}
             {once.length === 0
@@ -403,7 +419,7 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
         )}
         {queued > 0 ? <p className="approval-queue">{queued} more request{queued > 1 ? "s" : ""} waiting</p> : null}
       </div>
-    </Dialog>
+    </PermissionFrame>
   );
 }
 
