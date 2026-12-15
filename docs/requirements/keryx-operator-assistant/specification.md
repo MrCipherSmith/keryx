@@ -1,13 +1,16 @@
 # Keryx Operator Assistant: Specification
-Version: 0.2.0
+Version: 0.3.0
 
-Status: A0-A1 implemented (flow 540, PR 1529); A2-A4 future. Parts of this specification that belong to A2-A4 (automatic answers, circuit breaker, spend cap, Desktop chat and settings, several machines) are planned, not built. Where an existing seam is named, it was found in the code on main at bde606294.
+Status: A0-A1 implemented (flow 540, PR 1529); A3 planned (flow 541); A2 and A4 future. Section 6 (chat agent, Settings tab, CLI write verbs) is planned in flow 541 and not built. Parts that belong to A2 and A4 (automatic answers, circuit breaker, spend cap, several machines) are future. Where an existing seam is named, it was found in the code on main at bde606294.
 
 ## 1. Identity
 
-- Module name: `assistant`. Planned code: `src/assistant/`, Desktop panel `apps/desktop/src/assistant/`, Shell command `src/commands/assistant.ts`.
-- CLI: `keryx assistant start|stop|status|pending|rights|revoke <id>|reset-breaker`.
-- One process per machine. Data directory: `<keryx-global-dir>/assistant/` (the user-global keryx directory that already holds `remote/`).
+- Module name: `assistant`. Code: `src/assistant/`, Desktop view `apps/desktop/src/assistant/`, Shell command `src/commands/assistant.ts`.
+- CLI, shipped in A0-A1: `keryx assistant start|stop|status|pending|revoke <id>`, `keryx assistant telegram set-token|set-chat`.
+- CLI, planned in flow 541 (section 6.6): `keryx assistant config set`, `keryx assistant telegram set-users|set-topic`, `keryx assistant rights show|set`.
+- CLI, A2: `keryx assistant reset-breaker`.
+- One decider process per machine. Data directory: `<keryx-global-dir>/assistant/` (the user-global keryx directory that already holds `remote/`; `keryxConfigDir()` in code).
+- Chat agent (A3, planned): ACP profile `assistant` (`keryx acp --profile assistant`), workspace `~/.keryx/assistant`. The workspace is not the decider's data directory and holds none of its files.
 
 ## 2. Storage
 
@@ -20,6 +23,14 @@ Status: A0-A1 implemented (flow 540, PR 1529); A2-A4 future. Parts of this speci
 ```
 
 The assistant process opens `rights.json` read-only and has no tool that writes it. The file mode is `0444`, and the process checks on every read that no write bit is set, refusing to answer otherwise. Limit, stated honestly: the process runs as the operator's own user, so the mode check stops accidents and a model-driven write through the assistant's own tools, not a deliberate `chmod` by code running as the same user. A separate user or an immutable flag is the stronger option and is task A1.3's open choice.
+
+The operator-side writer is `keryx assistant rights set` (section 6.6), called by the Desktop rights editor. It runs as the operator's own command, not inside the assistant process, and the assistant's tools never call it.
+
+The chat agent's workspace is a separate tree:
+
+```text
+~/.keryx/assistant/   root of the assistant chat session; created on demand; shell and file tools are bound to it
+```
 
 ## 3. Request pipeline
 
@@ -77,6 +88,7 @@ Kind, tool name, arguments, project name, session name, and the stated reason. I
 - In phases A0-A1 the value `answer` is loaded and validated but treated as `suggest-only`: nothing is answered without a button press. Automatic answering starts in A2.
 - The rights file version is recorded in every journal record.
 - The assistant cannot write this file. Its own tools do not include a write to it.
+- Planned in flow 541: `keryx assistant rights set` reads the whole file as JSON on standard input, validates it with the loader's floor rules, refuses a floor class or default set to `answer` by naming the class and writes nothing, and otherwise writes the file with no write bit and a `version` higher than the previous one. `keryx assistant rights show` prints the current file.
 
 ## 5. Telegram contract
 
@@ -111,10 +123,74 @@ Stated so the package does not claim more than the code does.
 - The assistant topic record is stored in the hub's shared service-topics file (`remote/service-topics.json`), not in a file of the assistant's own.
 - Mirroring the assistant journal into `src/decisions` is deferred; R16 is met by the assistant's own `journal/decisions.jsonl`.
 - `keryx assistant telegram` config is read per press, not cached, so a config change applies to the next press and a missing or unreadable config denies it.
-- The Desktop panel is read-only: session list and pending requests. Chat, settings and the rights editor are A3.
+- The Desktop panel is read-only: session list and pending requests. The chat, the Settings tab and the rights editor are planned in flow 541 (section 6).
 - Tests were not run locally for this revision; they run in CI.
 
-## 6. Data contracts
+## 6. Chat agent and settings (A3, planned in flow 541)
+
+Planned, not built. Decided by the operator on 2026-12-15; the decisions are listed in the implementation plan.
+
+### 6.1 Session
+
+- `keryx acp --profile assistant` resolves to the `shell` profile's behaviour plus the assistant roster and a pinned root. It is not a third profile branch through the ACP server.
+- The root is `~/.keryx/assistant`, created when missing, and stays the root when a parent directory is a git repository. Both the TypeScript root resolution and the Desktop Rust side respect the pin.
+- The session sees every project and live session but edits no project's files. It acts in a project only through `project_session_send`.
+
+### 6.2 Tools
+
+| Tool | Reads or writes | Source | Approval |
+|---|---|---|---|
+| `projects_list` | reads | project registry (`src/lib/project-registry.ts`) | no |
+| `sessions_list` | reads | live session feed (`src/assistant/session-feed.ts`), with the sources it covers | no |
+| `project_session_send {project, text, newSession?}` | sends | client request `_keryx/assistant/send_to_project` | yes, under the session's permission mode |
+
+A `shell` profile session does not get these tools.
+
+`project_session_send` sends the client request only after an allow. Desktop opens or focuses that project's window, opening it when closed, and submits the text to its session. A denied approval, a client that did not advertise the send-to-project capability, or a project that cannot be opened sends nothing and returns a tool error naming the cause. A client without the capability gets an error that names Desktop.
+
+### 6.3 Approval relay
+
+```text
+chat session raises an approval
+  -> chat card (the ACP approval race, as today)
+  -> relay leg: inbox row with asker "assistant-chat"
+       assistant process running and Telegram configured:
+         class self-request (floor) -> post to the assistant topic verbatim, no model call
+       otherwise:
+         leg resolves "unavailable" at once; only the chat card remains
+answer in either place -> one O_EXCL resolution file -> Telegram message shows the answered state
+```
+
+The assistant never answers a relayed request, under any rights file. With the process stopped the assistant records no allow and no deny for it. The chat agent's approvals go only through the assistant's own bot, never the `keryx serve` bot.
+
+### 6.4 Desktop chat
+
+- One assistant chat per app, in its own ACP process apart from project sessions: a dedicated bridge channel or webview, whichever is smaller; the implementing task records the choice. It is never registered as a project and never shown in the projects rail.
+- The view reuses the transcript, composer and approval components, not the project-bound session view. The former read-only status becomes a side section: process, sessions, pending.
+- The bottom sidebar item "Assistant" shows `BrandMark` (the `keryx-mark` asset, swappable later); the command palette entry follows. The welcome screen has an entry point.
+- The session launches with the bundled keryx. A usage error on `--profile assistant` shows "update keryx" in the assistant view, never the project fatal error. When the agent process exits, the view shows the error with a restart action that starts exactly one new process.
+- Switching projects keeps the same session id and transcript; a running turn and a pending approval card survive the switch.
+
+### 6.5 Settings, Assistant tab
+
+- Present in both call sites of the Settings view (project window and welcome screen) and loads without a project connection.
+- Shows: process status with start and stop; Telegram (bot token as set or not set, chat id, allowed users, topic name, the last connection error class: `token-invalid`, `proxy-blocked`, `tls-untrusted`, `network-down`); tiers; deadline; the rights editor.
+- Every write goes through a CLI verb of section 6.6, called by a Desktop Rust command that has a `dev/bridge.ts` mirror. The bot token travels on standard input only and is never shown.
+- After a save the tab re-reads and shows the saved values. A refused save shows an inline error naming the field or class and keeps the previous values on screen.
+
+### 6.6 CLI write verbs
+
+| Verb | Writes | Input | Refuses |
+|---|---|---|---|
+| `keryx assistant config set` | `config.json` | key and value | an unknown key or an invalid value, with a named error; the file is left unchanged |
+| `keryx assistant telegram set-users` | `config.json`, `telegram.allowedUserIds` | user ids | an invalid value, with a named error; the file is left unchanged |
+| `keryx assistant telegram set-topic` | `config.json`, `telegram.topicName` | topic name | an invalid value, with a named error; the file is left unchanged |
+| `keryx assistant rights show` | nothing | none | none |
+| `keryx assistant rights set` | `rights.json` | JSON on standard input | a floor class or the default set to `answer`, naming the class (section 4) |
+
+`config set` validates through the existing config loader. The exact argument shapes are documented in `docs/docs/cli-reference.md`.
+
+## 7. Data contracts
 
 The contracts below are inline in this version. Machine-readable `schemas/*.json` for the rights file, `AssistantRequest` and `AssistantDecision` are produced in task A0.2 and referenced from here when they exist.
 
@@ -122,9 +198,11 @@ The contracts below are inline in this version. Machine-readable `schemas/*.json
 
 `AssistantDecision`: `requestId`, `outcome` (`answered` | `escalated` | `dropped`), `answer`, `ruleMatched`, `rightsVersion`, `model`, `decidedBy` (`assistant` | `operator`), `decidedAt`.
 
+Planned in flow 541: an inbox request carries the asker, and a request with asker `assistant-chat` classifies as `self-request`. Today the classifier takes a `fromAssistant` flag.
+
 `decidedBy: assistant` is written through the `src/decisions` journal. The assistant cannot write `decidedBy: operator`; only a verified operator answer from Telegram, Desktop or Shell can.
 
-## 7. Integration points (found on main, not verified to fit)
+## 8. Integration points (found on main, not verified to fit)
 
 - Interception seam: the approval and choice calls in `src/remote/client.ts` (`askApproval`, `askChoice`) and the ACP prompts `session/request_permission` and `_keryx/ask_user` in `src/acp/server.ts` and `src/acp/ask-user.ts`. Child agents pass through `decideChildRequest` in `src/acp/child-channel-gate.ts`.
 - Model tiers: `resolveRoutingDecision` in `src/harness/routing/resolver.ts` and `routingDigest` in `src/harness/routing/config.ts`.
@@ -133,8 +211,9 @@ The contracts below are inline in this version. Machine-readable `schemas/*.json
 - Decisions: `src/decisions`.
 - Desktop: `AcpClient` in `apps/desktop/src/acp/client.ts`, settings in `RoutingSettings.tsx`, panels registered through `sideSlots.ts`.
 - Telegram: `src/remote/hub.ts`, `command-router.ts`, `service-topics.ts`. Whether service topics can host the assistant chat is an open question (plan task A0.1).
+- Chat agent (flow 541): the `shell` profile in `src/acp`, the project registry `src/lib/project-registry.ts`, the session feed `src/assistant/session-feed.ts`, the Desktop Settings view `apps/desktop/src/shell/SettingsView.tsx` and the sidebar `BrandMark`.
 
-## 8. Acceptance criteria
+## 9. Acceptance criteria
 
 1. A session that opted in and raises a `read-only-tool` request under `answer` is answered by the assistant, and the journal has one record with `decidedBy: assistant`.
 2. The same request under `suggest-only` produces one Telegram message with a suggested answer, no answer reaches the session until a button is pressed, and the journal records `decidedBy: operator`.
@@ -146,6 +225,12 @@ The contracts below are inline in this version. Machine-readable `schemas/*.json
 8. Revoking an answer sets the record to revoked and shows it in Desktop and Shell.
 9. The Desktop panel and `keryx assistant pending` show the same pending list for the same state.
 10. With a spend cap of zero, every request is escalated.
+11. The assistant chat session's root is its workspace, also under a git repository parent, and only it has the assistant tools.
+12. `project_session_send` sends nothing without an allow, without the client capability, or when the project cannot be opened.
+13. A chat-session approval is posted to the assistant topic without a model call and is never answered by the assistant; with the process stopped it resolves through the chat card alone.
+14. Switching projects in Desktop keeps the same assistant session and transcript, with one assistant process.
+15. The Settings tab loads without a project connection, and a refused save names the field or class and keeps the saved values.
+16. `keryx assistant rights set` refuses a floor class set to `answer` and writes nothing; an accepted file has no write bit and a higher version.
 
 Verification for each criterion is the test named in the PRD requirement it covers. Mapping of specification criteria to the PRD requirements and tests:
 
@@ -161,5 +246,11 @@ Verification for each criterion is the test named in the PRD requirement it cove
 | 8 | R16 | `audit-journal.test.ts` |
 | 9 | R17 | `src/commands/assistant.test.ts`, `apps/desktop/src/assistant/` |
 | 10 | R3 | `spend-cap.test.ts` (A2) |
+| 11 | R20, R21 | `src/acp/assistant-profile.test.ts`, `src/acp/assistant-tools.test.ts` |
+| 12 | R21 | `src/acp/assistant-tools.test.ts`, `cargo test assistant` in `apps/desktop/src-tauri` |
+| 13 | R22 | `src/assistant/chat-relay.test.ts` |
+| 14 | R23 | `apps/desktop/src/assistant`, `apps/desktop/src/shell` |
+| 15 | R24 | `apps/desktop/src/shell/SettingsView.dom.test.tsx`, `apps/desktop/src/assistant` |
+| 16 | R25, R26 | `src/assistant/rights-write.test.ts`, `src/commands/assistant.test.ts` |
 
-Criteria 1 and 10 need phase A2 and are not in flow 540; the flow's own criteria are in its `acceptance-criteria.md`.
+Criteria 1 and 10 need phase A2 and are not in flow 540; the flow's own criteria are in its `acceptance-criteria.md`. Criteria 11-16 are planned in flow 541, whose `acceptance-criteria.md` is the binding list for that flow.

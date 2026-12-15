@@ -1,7 +1,7 @@
 # Keryx Operator Assistant: PRD
-Version: 0.2.0
+Version: 0.3.0
 
-Status: A0-A1 implemented (flow 540, PR 1529); A2-A4 future. R3, R12 and R18 are `future`; the other requirements are implemented for A0-A1 only, with the limits named in each Status line and in the specification section "Known gaps after A0-A1".
+Status: A0-A1 implemented (flow 540, PR 1529). A3 reshaped by the operator on 2026-12-15 and planned in flow 541: R17 and R18 rewritten, R20-R26 added, all `planned (flow 541)`. A2 and A4 future. R3 and R12 are `future`; the other A0-A1 requirements are implemented with the limits named in each Status line and in the specification section "Known gaps after A0-A1".
 
 ## Problem
 
@@ -11,11 +11,14 @@ Several sessions run at once, in several projects and on several machines. Each 
 
 A persistent per-machine assistant that answers the requests the operator has granted it rights over, escalates the rest to the operator in Telegram with a short explanation and a suggested answer, and leaves a decision record for every answer. The operator can read, revoke and tighten what it did.
 
+From A3 the assistant also has a chat in Keryx Desktop: a full agent that runs above the projects of the machine, sees every project and live session, and acts in a project by sending a message to that project's session through Desktop. Two roles, one brand: the chat agent is an ordinary agent session with its own approvals; the decider (R5-R11) stays narrow and never receives the chat.
+
 ## Users
 
 - The operator running several sessions in Keryx Desktop and Keryx Shell, on one or more machines.
 - A session (agent) that raises an approval request or a question and needs an answer.
 - Anyone auditing what was decided on the operator's behalf.
+- The operator talking to the assistant chat in Desktop to see and steer work across projects.
 
 ## Requirements
 
@@ -101,24 +104,67 @@ Verification: exec `bun test src/assistant/audit-journal.test.ts`
 
 ### Interfaces
 
-**R17.** Keryx Desktop has a global assistant panel, outside any project window, with a chat, the session list, a pending-requests view, and settings for tier, rights, spend cap and Telegram. Keryx Shell has an `/assistant` command with the same status and the pending list.
-Status: implemented for A0-A1 (flow 540, PR 1529); read-only surface only (Shell `/assistant`, read-only Desktop panel), chat, settings and rights editor are A3.
-Verification: exec `bun test apps/desktop/src/assistant/ src/commands/assistant.test.ts`
+**R17.** Keryx Desktop has a global assistant surface outside any project window: the assistant chat (R23) with a side section for process status, the session list and pending requests, and the assistant's settings (process, tiers, deadline, Telegram, rights) in the Assistant tab of the global Settings (R24, R25). Keryx Shell has an `/assistant` command with the same status and the pending list.
+Status: read-only slice implemented (flow 540, PR 1529): Shell `/assistant` and a read-only Desktop panel. The chat and the Settings tab are planned (flow 541).
+Verification: exec `bun test src/commands/assistant.test.ts && cd apps/desktop && bun test src/assistant`
 
-**R18.** Each capability reachable through the assistant has a Desktop surface and a Shell surface, or states in this package why it has only one.
-Status: future.
+**R18.** Each capability reachable through the assistant has a Desktop surface and a Shell or CLI surface, or states here why it has only one:
+
+| Capability | Desktop | Shell or CLI |
+|---|---|---|
+| Status, sessions, pending | side section of the assistant chat | `/assistant`, `keryx assistant status`, `keryx assistant pending` |
+| Process start and stop | Settings, Assistant tab | `keryx assistant start`, `keryx assistant stop` |
+| Tiers and deadline | Settings, Assistant tab | `keryx assistant config set` |
+| Telegram | Settings, Assistant tab | `keryx assistant telegram set-token`, `set-chat`, `set-users`, `set-topic` |
+| Rights | Settings, rights editor | `keryx assistant rights show`, `keryx assistant rights set` |
+| Revoke | none in flow 541 | `keryx assistant revoke` |
+| Chat with the assistant agent | assistant chat | none |
+
+The chat is Desktop-only. The chat agent acts in a project by asking Desktop to open or focus that project's window and submit a message to its session (R21); `keryx shell` has no project windows to forward to, and the operator chose this Desktop path over headless project sessions. `keryx shell` is itself an agent session bound to one directory, so a chat inside it would be a session inside a session. Shell keeps the read-only `/assistant` view, and the CLI verbs (R26) cover every setting. Revoke has no Desktop control yet; it stays a CLI verb until a later phase adds one.
+Status: planned (flow 541).
 Verification: judged
+
+### Assistant chat agent (A3, flow 541)
+
+**R20.** `keryx acp --profile assistant` starts the assistant chat session. It behaves as the `shell` profile, and its root is pinned to the assistant workspace (`~/.keryx/assistant`, created when missing), also when a parent directory of the workspace is a git repository; shell and file tools are bound to that root. The workspace is separate from the decider's data directory. Desktop always launches the session with its bundled keryx; when that keryx is too old to know the profile, the assistant view says "update keryx" instead of the project fatal error.
+Status: planned (flow 541).
+Verification: exec `bun test src/acp/assistant-profile.test.ts && cd apps/desktop && bun test src/assistant`
+
+**R21.** The assistant session has three tools beyond the shell roster: `projects_list` (rows from the project registry), `sessions_list` (rows from the machine-wide live session feed of R4, with the sources it covers) and `project_session_send {project, text, newSession?}`. `project_session_send` asks for approval under the session's permission mode and only after an allow sends the client request `_keryx/assistant/send_to_project`; Desktop opens or focuses that project's window and submits the text to its session. A denied approval, a client that did not advertise the capability, or a project that cannot be opened sends nothing and returns a tool error naming the cause. The agent never edits a project's files itself. A `shell` profile session does not get these tools.
+Status: planned (flow 541).
+Verification: exec `bun test src/acp/assistant-tools.test.ts && cd apps/desktop/src-tauri && cargo test assistant`
+
+**R22.** An approval raised by the assistant chat session is shown as a chat card and also written to the assistant inbox with asker `assistant-chat`. The assistant process posts it to its own Telegram topic verbatim, without a model call, and never answers it: the R8 floor class `self-request` covers it under any rights file. An answer given in either place resolves the request once, and the Telegram message then shows the answered state. With the process stopped or Telegram not configured, the request resolves through the chat card alone and the assistant records no allow and no deny (R6).
+Status: planned (flow 541).
+Verification: exec `bun test src/assistant/chat-relay.test.ts`
+
+**R23.** Keryx Desktop has an assistant chat surface. The bottom sidebar item "Assistant" shows the Keryx mark (`BrandMark`) and opens the chat: transcript, composer, approval cards, and a side section with process, sessions and pending. The welcome screen has an entry point too. The chat is one session per machine, run in its own ACP process apart from project sessions and never registered as a project. Switching projects and back keeps the same session and transcript, with no second assistant process. When the agent process exits, the view offers a restart that starts exactly one new process.
+Status: planned (flow 541).
+Verification: exec `cd apps/desktop && bun test src/assistant src/shell`
+
+**R24.** The global Settings has an Assistant tab, in the project window and on the welcome screen, that loads without a project connection. It shows process status with start and stop, Telegram (bot token shown only as set or not set, chat id, allowed users, topic name, the connection error class of R19), tiers, deadline and the rights editor (R25). The bot token travels on standard input only. A save the CLI refuses shows an inline error naming the field or class and keeps the previously saved values on screen; a retry after correction saves once.
+Status: planned (flow 541).
+Verification: exec `cd apps/desktop && bun test src/shell/SettingsView.dom.test.tsx src/assistant`
+
+**R25.** The rights editor writes the rights file as the operator, never through the assistant process or its tools. It refuses a file that sets a floor class or the default to `answer`, names the class, and writes nothing. An accepted file is written with no write bit and a version higher than the previous one, and the decider loads it. R11 still holds: the assistant itself has no tool that writes the file.
+Status: planned (flow 541).
+Verification: exec `bun test src/assistant/rights-write.test.ts`
+
+**R26.** The CLI has write verbs for every setting the Settings tab shows: `keryx assistant config set` (validated by the existing loader, unknown keys and invalid values refused with a named error, the file left unchanged), `keryx assistant telegram set-users` and `set-topic`, and `keryx assistant rights show` and `rights set` (JSON on standard input, the R25 rules). The Desktop tab calls these verbs. Every new verb is documented in `docs/docs/cli-reference.md`.
+Status: planned (flow 541).
+Verification: exec `bun test src/commands/assistant.test.ts src/assistant/rights-write.test.ts`
 
 ## Success criteria
 
 ### Release criteria
 
 1. `bun run check:static` passes on the branch.
-2. Every requirement R1-R17 has a passing test at the path named in its `Verification:` field.
+2. Every requirement R1-R17 and R19-R26 that is not `future` has a passing test at the path named in its `Verification:` field.
 3. A test proves that each class in the R8 floor is escalated under a rights file that says `answer` for it.
 4. A test proves that stopping the assistant mid-request leaves the request with the operator, with no allow and no deny recorded.
 5. A live run against a fake Telegram Bot API posts one escalation, handles a duplicate press, and returns the answer to the session (`bun test src/assistant/telegram-live-fake.test.ts`).
 6. Desktop and Shell show the same pending list for the same state.
+7. A live run in Desktop dev (flow 541): the assistant chat answers a message, lists the machine's projects, sends a message to a project session after an approval shown in the chat, and the Settings tab saves a Telegram chat id that `keryx assistant status --json` then reports.
 
 ### Outcome criteria
 
@@ -126,6 +172,7 @@ Verification: judged
 2. After classes are moved to `answer`, the number of approval prompts that reach the operator per session-hour is compared with the suggest-only week, using the decision journal. No baseline exists from before the assistant, so that first week is the baseline.
 3. Wrong answers the operator revoked are counted from the journal each week. Observation: `keryx governance report` once it reads the new records. A single revoked answer in a never-auto class is treated as a defect.
 4. Operator trust in answering from the Telegram topic of another machine: not measured — no instrument exists and one would have to be built for a single user.
+5. The Desktop chat replaces the CLI `keryx assistant` commands for daily work: not measured — no instrument for chat versus CLI usage exists; the operator judges after a week of use.
 
 ## Risks
 
@@ -135,7 +182,12 @@ Verification: judged
 - Telegram quirks: duplicate callbacks, a deleted topic that still accepts messages, stale cached topic ids. Mitigated by R13 and R14.
 - Several machines in one group: bots do not see each other's messages, and a request belongs to the topic of its own machine. Answering one machine's request from another machine's topic is an open decision.
 - The model is wrong and the operator trusts it. Mitigated by the rights floor, the journal and revoke, not by the model.
+- Prompt injection from project content into the chat agent, which reads session lists and tool output. Mitigated because every send to a project and every mutating tool is approval-gated (R21, R22) and the decider never sees the chat. Not eliminated.
+- Two bot token files (the `keryx serve` bot and the assistant bot) confuse the operator. Mitigated by the Settings tab naming the assistant bot explicitly.
+- The chat agent can act in a project only while Desktop is open. Stated, not mitigated: the operator chose the Desktop path over headless sessions.
 
 ## Recommendation
 
 Build in this order: suggest-only first, so no request is answered without the operator; automatic answering only for classes the operator moves to `answer` after reading a week of suggestions. Reuse the Telegram path of the existing transport and desktop packages and add only the interception seam, the rights policy and the assistant topic. Freeze the acceptance criteria with the operator before implementation.
+
+For A3, build the chat as an ordinary agent session on the `shell` profile with a pinned root, not as a part of the decider, so the decider's narrow input (R9) and its floor (R8) stay unchanged. Put every setting behind a CLI verb first and let Desktop call it, so Shell and Desktop write the same files through the same checks.
