@@ -1,0 +1,406 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "541",
+  "slug": "assistant-chat-agent-full-agent-above-pr",
+  "title": "Assistant chat agent: full agent above projects in Desktop, assistant settings tab",
+  "status": "in-progress",
+  "createdAt": "2026-12-15T19:37:54.172Z",
+  "updatedAt": "2026-12-15T20:06:08.339Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "context map collected by Explore subagent, folded into context.md"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by T5-T12 split per layer"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "tests land with each implement task (TDD in task-implementer)"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "review runs as Phase 3 review-orchestrator on the PR"
+    },
+    {
+      "id": "T5",
+      "title": "Requirements package v0.3.0: R20-R26, R17/R18, A3 reshaped, cli-reference",
+      "kind": "docs",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T6",
+      "title": "ACP profile assistant: pinned workspace root, shell behaviour alias",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T7",
+      "title": "Assistant tools: projects_list, sessions_list, project_session_send",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T6"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T8",
+      "title": "Chat-agent approval relay through assistant inbox and bot",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T6"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T9",
+      "title": "CLI write verbs: config set, telegram set-users/set-topic, rights show/set",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T10",
+      "title": "Desktop Rust: assistant ACP channel, send_to_project forwarding, settings commands, bridge mirror",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T7",
+        "T9"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T11",
+      "title": "Desktop UI: assistant chat panel, sidebar mark, welcome entry, version gate",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T10"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T12",
+      "title": "Desktop UI: Settings Assistant tab with Telegram, config and rights editor",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T10"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T13",
+      "title": "Verify: check:static, docs:check and Desktop build",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [
+        "T5",
+        "T8",
+        "T11",
+        "T12"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T14",
+      "title": "Verify: live Desktop run of chat, project send and settings (AC15)",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [
+        "T13"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-15T19:37:54.172Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-15T20:00:59.696Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-15T20:01:00.152Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-15T20:01:00.564Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-15T20:01:00.919Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-15T20:01:01.347Z",
+      "event": "task-added",
+      "detail": "T5: Requirements package v0.3.0: R20-R26, R17/R18, A3 reshaped, cli-reference"
+    },
+    {
+      "at": "2026-12-15T20:01:01.816Z",
+      "event": "task-added",
+      "detail": "T6: ACP profile assistant: pinned workspace root, shell behaviour alias"
+    },
+    {
+      "at": "2026-12-15T20:01:02.232Z",
+      "event": "task-added",
+      "detail": "T7: Assistant tools: projects_list, sessions_list, project_session_send"
+    },
+    {
+      "at": "2026-12-15T20:01:02.689Z",
+      "event": "task-added",
+      "detail": "T8: Chat-agent approval relay through assistant inbox and bot"
+    },
+    {
+      "at": "2026-12-15T20:01:03.205Z",
+      "event": "task-added",
+      "detail": "T9: CLI write verbs: config set, telegram set-users/set-topic, rights show/set"
+    },
+    {
+      "at": "2026-12-15T20:01:03.719Z",
+      "event": "task-added",
+      "detail": "T10: Desktop Rust: assistant ACP channel, send_to_project forwarding, settings commands, bridge mirror"
+    },
+    {
+      "at": "2026-12-15T20:01:04.252Z",
+      "event": "task-added",
+      "detail": "T11: Desktop UI: assistant chat panel, sidebar mark, welcome entry, version gate"
+    },
+    {
+      "at": "2026-12-15T20:01:04.638Z",
+      "event": "task-added",
+      "detail": "T12: Desktop UI: Settings Assistant tab with Telegram, config and rights editor"
+    },
+    {
+      "at": "2026-12-15T20:01:05.019Z",
+      "event": "task-added",
+      "detail": "T13: Verify: check:static, docs:check and Desktop build"
+    },
+    {
+      "at": "2026-12-15T20:01:05.383Z",
+      "event": "task-added",
+      "detail": "T14: Verify: live Desktop run of chat, project send and settings (AC15)"
+    },
+    {
+      "at": "2026-12-15T20:06:08.027Z",
+      "event": "frozen",
+      "detail": "16 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-15T20:06:08.339Z",
+      "event": "started"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/acp/assistant-profile.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/acp/assistant-tools.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/acp/assistant-tools.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/acp/assistant-tools.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/assistant/chat-relay.test.ts",
+      "sensitivity": "failure-scenario"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/assistant/chat-relay.test.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/commands/assistant.test.ts"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "bun test src/assistant/rights-write.test.ts",
+      "sensitivity": "mutation"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/assistant src/shell"
+    },
+    "AC10": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/shell/SettingsView.dom.test.tsx src/assistant"
+    },
+    "AC11": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/assistant"
+    },
+    "AC12": {
+      "kind": "exec",
+      "check": "cd apps/desktop/src-tauri && cargo test assistant"
+    },
+    "AC13": {
+      "kind": "exec",
+      "check": "bun run docs:check"
+    },
+    "AC14": {
+      "kind": "exec",
+      "check": "bun run check:static && cd apps/desktop && bun run build"
+    },
+    "AC15": {
+      "kind": "judged"
+    },
+    "AC16": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/assistant"
+    }
+  }
+}
