@@ -12,75 +12,51 @@ Summary: `src/security/detect` groups 12 file(s). Depends on `src/security`, `sr
 
 ## Overview
 
-`src/security/detect` contains content-detection logic for the Keryx security pipeline. Its detectors cover secrets, entropy, personally identifiable information (PII), prompt injection, outbound egress, exfiltration, and MCP tool manifests.
+`src/security/detect` holds the content detectors of the keryx security pipeline: secrets, entropy, PII, prompt injection, egress, exfiltration and MCP tool manifests. It turns a string into `DetectorMatch` findings and leaves redaction and policy decisions to `src/security`. The deterministic detectors always run; model-backed PII and injection adapters are optional extras. The shipped `SECURITY_MODEL_RUNTIME` is an empty string, so those adapters stay off.
 
-The module provides a synchronous, policy-gated scan through `runDetectors` and an asynchronous scan through `runDetectorsAsync`. The asynchronous path can add optional model-backed results; deterministic results remain available when those backends are disabled or unavailable.
+## How it works
 
-## Architecture
+`index.ts` is the orchestrator. `runDetectors(content, config)` reads the `SecurityConfig` policy flags and calls `detectSecrets` (plus `detectEntropy` when `backends.entropy` is enabled), `detectPii`, `detectInjection`, and, for the egress policy, `detectEgress` and `detectExfil` with the configured allowlist. The combined list goes through `dedupeOverlaps`, which sorts by confidence and drops a match whose span is already covered by a kept match of the same category. A Fenwick tree per category answers that coverage query in O(log n). The result is returned in start order.
 
-### Deterministic detection
+`detectEgress` (`egress.ts`) scans for external URLs and flags private, loopback and metadata hosts (`isSsrfHost`, policy `egress.ssrf-metadata`), hosts missing from a non-empty allowlist (`hostAllowed`, `egress.non-allowlisted-domain`), and URLs preceded by a send verb (`egress.external-url-send`). It also flags bare SSRF host tokens and private-file references near a send verb (`egress.private-file-publish`). `detectExfil` (`exfil.ts`) covers markdown links, images, reference definitions and HTML tags that make a request when rendered. Its findings carry `mask: "url"`.
 
-The deterministic detectors use patterns and heuristics and run synchronously:
+`scanMcpManifest` (`mcp.ts`) is separate from `runDetectors`. It parses a manifest into tools and checks each tool's text against poisoning and line-jumping patterns and invisible Unicode. It also reports duplicate names (`mcp.line-jumping.tool-shadowing`) and drift from a pinned baseline (`mcp.rug-pull.definition-drift`).
 
-- `detectSecrets`
-- `detectEntropy`
-- `detectPii`
-- `detectInjection`
-- `detectEgress`
-- `detectExfil`
-
-`runDetectors` uses the security configuration to decide which detector families to run. It collects their findings, resolves overlapping matches, and returns the results in content order.
-
-### Optional model-backed detection
-
-`runDetectorsAsync` starts with the synchronous results and can add results from model-backed prompt-injection and PII adapters. Adapter resolution uses the capability seam, which allows backends to be supplied lazily rather than requiring the model runtime by default.
-
-If a backend is disabled, cannot be resolved, or fails while running, the asynchronous path retains the deterministic results.
-
-## Egress and exfiltration
-
-`detectEgress` looks for indications that content may send data externally. Its checks include send-related wording near URLs, potentially unsafe network targets, domains outside a configured allowlist, and private-file references associated with sending.
-
-`detectExfil` focuses on markdown and HTML constructs that can trigger outbound requests when rendered, including inline and reference-style links, images, and HTML `<img>` tags. It checks extracted hosts against the egress allowlist. Findings can include `mask: "url"` to indicate that the URL should be neutralized during redaction.
-
-## MCP manifest scanning
-
-The MCP manifest scanner checks tool definitions without making network requests. It examines human-facing text, including tool descriptions and nested schema descriptions and titles, for patterns associated with tool poisoning, line jumping, and invisible Unicode. It also checks for duplicate tool names and, when a baseline is supplied, changes to tool definitions.
-
-Manifest findings use category tokens in their `value` field rather than copying raw manifest content.
+The model-backed adapters live in the `injection` and `pii` subdirectories as `CapabilitySpec` values. `runDetectorsAsync` resolves them through `resolveCapability` and merges their output with `mergeAdapter`.
 
 ## Key concepts
 
-- **`DetectorMatch`** — A shared finding shape used by detectors. It includes a category, policy identifier, severity, confidence, content offsets, a value, and remediation information; a match may also include a mask.
-- **`SecurityConfig`** — Configuration for detector policies and optional backends. Policy flags control which detector families run, while backend settings control optional enhancements.
-- **Capability seam** — The lazy-resolution mechanism used to obtain optional model adapters. It keeps model-runtime dependencies out of the default deterministic path.
-- **Egress allowlist** — The configured set of permitted hosts used by egress and exfiltration checks. The behavior for an empty allowlist depends on the detector: exfiltration treats external markdown URLs strictly, while egress uses proximity-based checks.
-- **MCP baseline** — A mapping of tool names to expected SHA-256 values. When a supplied baseline does not match a tool definition, the scanner can report definition drift.
+- **`DetectorMatch`**: a finding with category, `policyId`, severity, confidence, `start`/`end` offsets, `value`, remediation and an optional `mask`.
+- **`SecurityConfig`**: the policy flags (`policies.secrets`, `pii`, `promptInjection`, `egress`) and backend settings (`backends.entropy`, `injectionModel`, `piiModel`) that choose which detectors run.
+- **`DetectorBackendSpecs`**: optional `injection` and `piiNer` specs that replace the default adapters, so tests can supply a deterministic classifier or recognizer.
+- **Capability seam**: `resolveCapability` loads an optional runtime and asset lazily. An adapter that cannot resolve returns nothing and the deterministic results stand.
+- **Egress allowlist**: hosts passed to `detectEgress` and `detectExfil`. `hostAllowed` decides membership.
+- **MCP baseline**: a map of tool name to SHA-256 from `hashToolDefinition`, built by `buildMcpBaseline`.
 
 ## Main flows
 
 ### Synchronous scan
 
-1. The caller passes content and a `SecurityConfig` to `runDetectors`.
-2. The orchestrator checks the relevant policy settings and runs enabled detectors.
-3. Detector findings are collected and overlapping matches are deduplicated.
-4. The results are returned in content-offset order.
+1. A caller passes content and a `SecurityConfig` to `runDetectors`.
+2. Each enabled detector pushes matches into one list.
+3. `dedupeOverlaps` removes spans covered by a higher-confidence match of the same category.
+4. The surviving matches are returned sorted by start offset.
 
 ### Asynchronous scan
 
-1. `runDetectorsAsync` obtains the deterministic results by calling `runDetectors`.
-2. If the relevant model backends are enabled, it attempts to resolve and run their adapters.
-3. Adapter results are merged with the deterministic findings.
-4. Resolution or adapter errors do not discard the deterministic results.
-5. Overlaps are deduplicated before the results are returned.
+1. `runDetectorsAsync(cwd, content, config, specs)` starts from the `runDetectors` result.
+2. If `policies.promptInjection` and `backends.injectionModel` are enabled, it builds `injectionModelSpec` (or uses `specs.injection`) and calls `mergeAdapter`.
+3. If `policies.pii` and `backends.piiModel` are enabled and an `assetId` is set, it does the same with `piiNerSpec`.
+4. `mergeAdapter` calls `resolveCapability`. A null adapter returns early, and an error from `run()` is swallowed.
+5. The combined list passes through `dedupeOverlaps` again.
 
 ### MCP manifest scan
 
-1. The scanner extracts tool definitions from the parsed manifest.
-2. It combines each tool’s human-facing text and checks it for suspicious patterns and invisible Unicode.
-3. It checks for duplicate tool names.
-4. If a baseline is provided, it compares each tool definition with its pinned hash.
-5. Findings use category tokens rather than raw manifest text.
+1. `scanMcpManifest` reads the tools with `parseTools`.
+2. For each tool it emits a match for an oversized schema, each poisoning or line-jumping pattern hit, and invisible Unicode.
+3. It counts names to catch duplicates.
+4. With `options.baseline`, it compares `hashToolDefinition(tool)` against the pinned hash and reports drift.
+5. Matches carry a `tool:<name>` value rather than raw manifest text.
 
 ---
 

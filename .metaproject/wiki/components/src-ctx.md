@@ -17,172 +17,72 @@ VerifiedScope: sha256:c9039ae87d8a3712d0545322645bbc7d4ee9630452c55d7bd68ebcdedf
 
 ## Overview
 
-`src/ctx` owns the gdctx routing guard: the pre-execution hook layer that intercepts shell commands issued by AI coding harnesses (Claude Code, Codex, Cursor, Windsurf, Antigravity, OpenCode) and forces token-heavy commands (`rg`, `cat`, `git diff`, etc.) through `keryx ctx` instead of letting them run raw. It also produces orientation context — a bounded project-root Metaproject excerpt followed by a compact code-graph map and wiki index — so an agent sees the mandatory local entrypoint and structured navigation before it starts broad work. The module is the enforcement and awareness layer for the gdctx discipline enforced across the whole workspace.
+`src/ctx` owns the gdctx routing guard and the orientation block that agent harnesses receive at turn start. The guard is a pre-execution hook: `classifyCommand` refuses raw `rg`/`grep`, `cat`/`head`/`tail`, `find`, recursive `ls`, `sed`/`awk` that print file content, and routine `git diff`/`log`/`show`, and names the `keryx ctx` form to use instead. The orientation half injects a bounded Metaproject excerpt, a graph summary and the wiki index, so the agent sees the routing before it starts broad search.
 
 ## How it works
 
-The module is organized into three layers.
+The guard path has three layers, and orientation is a separate path beside them.
 
-### 1. Classifier (bottom layer)
+1. **Classifier** (`hook-classify.ts`). `classifyCommand(command)` is harness-agnostic. It returns early when an escape marker is present. Otherwise it walks each pipeline stage, skips env assignments and the wrappers in `LEADING_SKIP` (`sudo`, `env`, `time` and others), and matches the first token against `ROUTES` and `GIT_ROUTABLE`. Git subcommands that `isGitReadonlyAllowed` accepts, such as `git status` and `git diff --stat`, pass unrouted. `buildBlockMessage` writes the refusal text. The escape marker `# keryx:raw <reason>` allows a raw command only when the `#` sits outside quotes (`escapeReasonOf`).
 
-The harness-agnostic **classifier** (`hook-classify.ts`) is a pure function that:
+2. **Runtime registry** (`runtimes.ts`). `CTX_RUNTIMES` maps `HARNESS_ADAPTERS` from `src/integrations` over their `ctx-guard` surfaces. The per-harness facts (install path, payload codec, native search tools, confidence) stay on the surfaces in `src/integrations/surfaces.ts`, not in this module. Each `CtxRuntime` parses the payload with `parseCommand`, builds block and allow actions through the adapter's decision codec, and carries either `merge`/`strip`/`validate` for a JSON settings file or `customInstall`/`customUninstall` for a non-JSON artifact. Managed JSON groups carry the `ctx-agent-hooks` sentinel, so uninstall removes only the keryx entry. Harnesses with no scriptable pre-exec gate are listed in `UNSUPPORTED_RUNTIMES`.
 
-- Receives a raw shell command string
-- Splits it into pipeline segments
-- Skips over environment assignments and benign wrappers (`sudo`, `env`, etc.)
-- Returns a `HookClassification` containing:
-  - Whether to block
-  - Which command family matched
-  - The suggested `keryx ctx` replacement
-  - Whether an explicit escape marker (`# keryx:raw <reason>`) was present
+3. **Entry points**. `hook.ts` (`runCtxHook`) is the process a harness runs for `keryx ctx hook <runtime>`. It reads stdin under a 2-second deadline (`STDIN_DEADLINE_MS`) and allows anything it cannot classify. The one exception is a payload that names the runtime's own native search tool, which is refused with `nativeSearchMessage`. `hook-install.ts` (`installRuntimeHook`, `uninstallRuntimeHook`) reads the existing settings of a JSON runtime before writing, so `describeExistingGuard` can report an upgraded matcher, and then delegates to `installIntegration` and `uninstallIntegration` on the `ctx-guard` surface.
 
-The classifier has no knowledge of any specific harness.
-
-### 2. Runtime registry (middle layer)
-
-Each `CtxRuntime` implementation in `runtimes.ts` encapsulates four harness-specific concerns:
-
-| Concern | Description |
-|---------|-------------|
-| Payload parsing | How to parse the payload from stdin |
-| Signaling | How to signal BLOCK vs ALLOW (exit-code-based for Claude/Codex/Windsurf; stdout JSON for Cursor/Antigravity) |
-| Install artifact | Where the install artifact lives |
-| Merge/strip | How to merge/strip the managed hook entry in that artifact |
-
-- **JSON-config runtimes** share generic sentinel helpers (`_keryxManaged: "ctx-agent-hooks"`) for idempotent install and surgical uninstall.
-- **OpenCode** (no JSON hook config) instead gets a generated JS bridge plugin at `.opencode/plugin/keryx-ctx-guard.js`.
-
-### 3. Adapters (top layer)
-
-Two thin adapters provide the CLI surface:
-
-- **`hook.ts`** — CLI entry point for `keryx ctx hook <runtime>`:
-  1. Reads the harness payload from stdin
-  2. Resolves the runtime
-  3. Calls the classifier
-  4. Writes the block/allow signal to stdout/stderr/exitCode
-
-- **`hook-install.ts`** — Generic read/write loop for JSON-config runtimes:
-  1. Reads the existing settings file (if any)
-  2. Delegates to the runtime's `merge` function
-  3. Writes the result back
-  4. Re-reads and runs the runtime's `validate` function
-
-### Orientation module (`orient.ts`)
-
-Stands apart from the hook pipeline. Generates a bounded, freshness-aware Markdown block combining:
-
-1. A project-root `.metaproject/index.md` excerpt (max 60 useful lines)
-2. A trimmed code-graph summary
-3. The wiki page index
-
-Notes:
-- Index lookup deliberately does not walk ancestors — the harness launch cwd is treated as the project boundary.
-- The excerpt skips low-value `Data` and `Refresh` sections.
-- It ends with a marker directing the model to read the full file whenever truncation occurred.
+Orientation has its own path. `orient.ts` (`buildOrientation`) returns an empty string unless `offersIndexTools` reports that the project has indexes. Otherwise it gathers `metaprojectIndexContext`, `graphContext`, `wikiContext` and `worktreeAgentLines` in parallel. `orient-runtimes.ts` registers the injection per harness (`ORIENT_RUNTIMES`, with `CLAUDE_ORIENT`, `CODEX_ORIENT` and `CURSOR_ORIENT`). `assembly.ts` is a separate helper that this path does not call: `assembleContext` selects candidates within item and token caps, and `assembleAndRecordContext` writes a metadata-only trace under `.metaproject/context-operations/traces`. Its callers are in `src/sac`.
 
 ## Key concepts
 
 ### CtxRuntime
 
-The central interface every harness adapter implements. It bundles:
-
-- Payload parser
-- Block/allow signalers
-- Install locator
-- Optional merge/strip/validate methods (or `customInstall`/`customUninstall` for non-JSON harnesses)
+The interface each harness adapter fills in: `id`, `label`, `confidence`, `groupShape`, `groupKey`, `nativeSearchTools`, `parseCommand`, `block`, `allow` and `locate`, plus optional `merge`/`strip`/`validate` for a JSON settings file or `customInstall`/`customUninstall` for a non-JSON artifact.
 
 ### HookClassification
 
-Result of the classifier:
+The classifier result: `block` (whether to refuse), `matched` (the command family, such as `rg`), `suggestion` (the `keryx ctx` form), and `escapeReason`, which is set when an escape marker allowed a raw command.
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `block` | `boolean` | Whether to block the command |
-| `matched` | `string` | The command family matched |
-| `suggestion` | `string` | The `keryx ctx` replacement form |
-| `escapeReason` | `string \| undefined` | Present when an escape marker opted the command out |
+### Confidence
 
-### HookAction
-
-What the hook process should emit:
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `exitCode` | `number` | Process exit code |
-| `stdout` | `string \| undefined` | Optional stdout content |
-| `stderr` | `string \| undefined` | Optional stderr content |
-
-### Constants
-
-| Constant | Purpose |
-|----------|---------|
-| `CTX_HOOK_SENTINEL` / `MANAGED_KEY` | Sentinel values written into managed JSON groups for idempotent install and surgical uninstall |
-| `Confidence` | `"verified"` (first-party docs) or `"experimental"` (community docs, with warning) |
+`verified` when the harness contract comes from first-party docs, `experimental` when it comes from community docs. An experimental install prints a warning.
 
 ### Escape marker
 
-`# keryx:raw <reason>` appended to a command opts it out of the guard and self-documents why raw output was genuinely needed.
+`# keryx:raw <reason>` appended to a Bash command, outside quotes. `classifyCommand` returns `block: false` with the reason in `escapeReason`. For exit-code harnesses the allow action echoes the reason on stderr; harnesses that answer through stdout JSON get no note.
+
+### Sentinel
+
+`CTX_HOOK_SENTINEL` (also exported as `MANAGED_KEY`) marks the managed group in a JSON settings file. Install replaces only that group and uninstall removes only that group.
 
 ### Orientation block
 
-A Markdown snapshot from `orient.ts` combining:
-
-- A bounded project-root Metaproject entrypoint excerpt
-- Code-graph stats
-- The wiki index
-
-The excerpt is precedence guidance, not an enforced runtime gate. The full `.metaproject/index.md` remains the authoritative routing source.
+The Markdown that `buildOrientation` returns: the linked-worktree lines when the checkout is a linked worktree, the project-root Metaproject excerpt, the graph summary and the wiki index. The excerpt is orientation, not an enforced gate. The full `.metaproject/index.md` stays the routing source.
 
 ## Main flows
 
-### Hook intercept flow
+### Hook intercept
 
-When an agent runs `rg pattern src/`:
+When an agent runs `rg pattern src/` under Claude Code:
 
-1. The harness fires `keryx ctx hook claude` before the Bash tool executes.
-2. `hook.ts` reads the JSON payload from stdin.
-3. It calls `CLAUDE_RUNTIME.parseCommand()` to extract the shell command string.
-4. The command is passed to `classifyCommand()`, which splits it into segments and matches `rg` against the `ROUTES` table.
-5. The classifier returns:
-   ```typescript
-   {
-     block: true,
-     matched: "rg",
-     suggestion: 'keryx ctx rg "pattern" [path]'
-   }
-   ```
-6. `hook.ts` calls `CLAUDE_RUNTIME.block(command, classification)`, which returns `{ exitCode: 2, stderr: "..." }` built by `buildBlockMessage`.
-7. The process writes to stderr and exits with code 2.
-8. Claude Code aborts the tool call and surfaces the routing message to the agent.
+1. The harness runs `keryx ctx hook claude` (`CTX_HOOK_COMMAND`) before the Bash tool.
+2. `runCtxHook` resolves the runtime with `getRuntime`, defaulting to `claude`, and reads the payload from stdin.
+3. `runtime.parseCommand`, the payload codec of the Claude surface, extracts the command string. If the payload is not a shell call, `runCtxHook` checks it against the runtime's native search tools and otherwise returns without output.
+4. `classifyCommand` matches `rg` in `ROUTES` and returns `block: true`, `matched: "rg"` and `suggestion: 'keryx ctx rg "<pattern>" [path]'`.
+5. `runtime.block` builds the refusal with `buildBlockMessage` and the adapter's decision codec. `emit` writes the action to stdout or stderr and sets `process.exitCode`. The harness then refuses the tool call and shows the message.
 
-### Hook install flow
+### Hook install
 
-When running `keryx ctx install-hook --runtime claude`:
+`installRuntimeHook(projectRoot, runtime)` reads the existing settings file, for JSON runtimes only, and records any stale matcher through `describeExistingGuard`. It then calls `installIntegration` with the `ctx-guard` surface. The write touches only the managed group, so re-running install is safe. `uninstallRuntimeHook` removes the same group, throws when the settings owner refuses the change, and returns whether anything was removed.
 
-1. `installRuntimeHook()` in `hook-install.ts` reads the current `.claude/settings.json` (or starts from `{}`).
-2. It calls `CLAUDE_RUNTIME.merge(settings)`, which merges a `PreToolUse/Bash` group carrying the `_keryxManaged` sentinel into the hooks array.
-3. It writes the updated JSON back.
-4. It re-reads the file and calls `CLAUDE_RUNTIME.validate()` to confirm the guard is present.
+### Orientation at turn start
 
-Result: a single atomic read-merge-write-verify cycle that is safe to run repeatedly.
+`buildOrientation(cwd)` gathers four parts in parallel:
 
-### Orientation injection flow
+1. `metaprojectIndexContext` reads `.metaproject/index.md` from `cwd` only. It does not search parent directories. `boundedIndexExcerpt` keeps the sections Purpose, Intent Router, Enabled Modules and Agent Operating Model, up to 60 lines and 3,200 characters, and appends a note that points to the full file.
+2. `graphContext` reads the graph summary at `data/gdgraph/artifacts/summary.md` and keeps the Top Modules table, up to 12 rows. Its freshness line counts uncommitted code files from `gitStatusPorcelain` (`git status --porcelain=v1`). A failed git call is reported as unknown, never as a clean tree. `checkGraphStaleness` from `src/gdgraph` adds a note when the recorded build is stale or cannot be checked.
+3. `wikiContext` reads the wiki index, keeps the lines between the `keryx:wiki-index` markers, drops empty type sections, and stops after 40 lines.
+4. `worktreeAgentLines` adds the worktree root and the index to read first, when the checkout is a linked worktree.
 
-When a harness session-start event triggers orientation:
-
-1. `buildOrientation(cwd)` is called from `orient.ts`.
-2. It concurrently checks:
-   - `<cwd>/.metaproject/index.md`
-   - The gdgraph summary (`data/gdgraph/artifacts/summary.md`)
-   - The wiki index (`wiki/index.md`)
-3. All three portions are bounded in size.
-4. A freshness note derived from `git diff --name-only HEAD` is appended.
-5. A single Markdown block is returned.
-
-Behavior:
-- If the project-root index exists, the first portion directs the model to read it in full before other project work.
-- If it is absent, the previous graph/wiki-only format is preserved.
+The parts are joined into one Markdown block. The function returns an empty string unless `offersIndexTools` reports indexes for the project, so no index advice reaches a session that cannot use it.
 
 ---
 

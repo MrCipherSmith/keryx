@@ -22,89 +22,63 @@ Summary: "`src/tui/games/tic-tac-toe` groups 11 file(s). Depends on `src/tui/gam
 
 ## Overview
 
-This module owns the Tic-tac-toe game for the TUI games area: the board rules (placing marks, detecting wins and draws), the prompts and reply parsing used when the model plays O, the board geometry, and the OpenTUI rendering of the board. `ticTacToeGame` in `game.ts` wires these pieces into the shared game contract that `src/tui/games` drives, and `index.ts` is the public entry point.
+This module implements Tic-tac-toe as one `GameDefinition` for the `/game` modal in `src/tui/games`. The human plays X and the model plays O. The module owns the board rules, the prompts and reply parsing for the model's move, the board geometry, and the OpenTUI rendering. `game.ts` connects these pieces to the shared game contract, and `index.ts` is the public entry point.
 
 ## How It Works
 
-The code is split into layers. The rule layer knows nothing about rendering or prompts, and `game.ts` is the only place that connects the layers to the shared game contract.
+The rule layer knows nothing about rendering or prompts. `game.ts` is the only file that ties the layers to the shared contract.
 
 ### Rules and State (`core.ts`)
 
-`core.ts` is pure logic. `TicTacToeState` holds the board, the side to move, the winner and winning line, a `draw` flag and a cursor. `placeMark` returns a new state instead of mutating the board. It returns `undefined` for an out-of-range or occupied cell, and it switches `turn` only while play continues. `checkWinner` scans the eight `WIN_LINES`, and `isGameOver` treats a win or a draw as terminal. `bestLocalMove` is a fixed heuristic: take a winning cell, block the opponent's winning cell, then prefer the centre, then corners, then the first free cell.
+`core.ts` is pure logic. `TicTacToeState` holds the board, the side to move, the winner and winning line, a `draw` flag and a cursor. `placeMark` returns a new state and does not change the board. It returns `undefined` for an out-of-range or occupied cell, and it switches `turn` only while play continues. `checkWinner` scans the eight `WIN_LINES`, and `isGameOver` is true for a win or a draw. `bestLocalMove` is a fixed heuristic: take a winning cell, block the opponent's, then prefer the centre, then corners, then the first free cell.
 
-### Game Packaging and Export (`game.ts`, `index.ts`)
+### Game Packaging (`game.ts`, `index.ts`)
 
-`game.ts` exports `ticTacToeGame`, a `GameDefinition` with the id `tic-tac-toe`. Its `turn` returns `"human"` for X and `"model"` for O, and its `outcome` maps an X win to human, an O win to model, and a full draw to `"draw"`. `pass` only flips the turn without placing a mark. Key handling is delegated to `./input` (`onKey`, `markFor`), which lies outside the Key files list, and rendering is delegated to `render.ts`. `index.ts` re-exports the public pieces and is the module entry point.
+`game.ts` exports `ticTacToeGame`, a `GameDefinition` with the id `tic-tac-toe`. `turn` returns `"human"` for X and `"model"` for O. `outcome` maps an X win to `"human"`, an O win to `"model"`, and a full draw to `"draw"`. `pass` flips the turn without placing a mark. Key handling is in `input.ts` (`onKey`, `markFor`), and rendering is in `render.ts`. `index.ts` re-exports the public pieces.
 
 ### Presentation Geometry (`layout.ts`)
 
-`layout.ts` maps the board onto terminal cells. `GAME_CELL_SIZES` has four sizes, from large to tiny. The horizontal gap is one column and the vertical gap is zero rows, because a terminal cell is roughly twice as tall as it is wide. `gameBoardWidth` and `boardRegionRows` compute the footprint, and `resolveCellSize` picks the largest size that fits. `resolveGameBudget` splits a modal body's rows between the board region, the prompt card (bounded by `PROMPT_MIN_ROWS` and `PROMPT_MAX_ROWS`), and the agent panel's minimum.
+`layout.ts` maps the board to terminal cells. `GAME_CELL_SIZES` has four sizes, from large to tiny. The horizontal gap is one column and the vertical gap is zero rows, because a terminal cell is about twice as tall as it is wide. `gameBoardWidth` and `boardRegionRows` give the footprint. `resolveCellSize` picks the largest size that fits the width and height. `resolveGameBudget` splits the modal body's rows between the board region, the prompt card (bounded by `PROMPT_MIN_ROWS` and `PROMPT_MAX_ROWS`) and the agent panel's minimum.
 
 ### Rendering (`render.ts`)
 
-`render` rebuilds the OpenTUI box tree on every paint. It resolves the cell size from the context width and height, and draws three rows of three bordered cells. The cursor cell gets the focus border, a winning line takes the winner's colour, and a status line is added below the board. It reads state but never decides rules.
+`render` rebuilds the OpenTUI box tree on every paint. It picks the cell size from the context width and height, and draws three rows of three bordered cells. The cursor cell gets the focus border, a winning line takes the winner's colour, and a status line sits below the board. It reads state and never decides rules.
 
 ### Model-Assisted Play (`prompts.ts`)
 
-`gameSystemPrompt` tells the model that it plays O and must reply with one digit from 0 to 8. `gameUserPrompt` renders the board as a 3×3 grid with `X`, `O` and `.` for empty cells. `parseModelMove` takes the first standalone digit 0 to 8 from the reply and accepts it only if that cell is empty, so unusable replies fail closed. When no model move is usable, the fallback is `bestLocalMove` in `core.ts`.
+`gameSystemPrompt` tells the model that it plays O and must reply with one digit from 0 to 8. `gameUserPrompt` shows the board as a 3×3 grid, with `X`, `O` and `.` for empty cells. `parseModelMove` takes the first standalone digit from 0 to 8 and accepts it only if that cell is empty, so an unusable reply fails closed. When no model move is usable, the game's `localMove` calls `bestLocalMove`.
 
 ## Key Concepts
 
-### Board
-
-- A `readonly Cell[]` of nine entries in row-major order, indexed 0 to 8
-- `emptyBoard` and `freshGame` create it, and `placeMark` returns an updated copy rather than changing the original
-
-### Cell and Mark
-
-- A `Cell` is either a `Mark` (`"X"` for the human, `"O"` for the model) or `null` for an empty cell
-- `freeCells` lists the indices that are still `null`
-
-### Winner and Game-Over State
-
-- `checkWinner` returns the winning mark and its line, or `null`
-- `isGameOver` is true when there is a winner or the `draw` flag is set. `draw` is set only when the board is full and no line won
-
-### Local Move
-
-- A move chosen by `bestLocalMove` without model input
-- Exposed to the games contract as `localMove` in `game.ts`. It appears to serve as the fallback when no model move is usable
-
-### Model Move
-
-- A reply from the model, turned into a cell index by `parseModelMove`. A reply with no digit or an occupied cell yields `undefined`
-
-### Layout
-
-- The geometry that maps logical board cells to terminal size
-- Constants: `GAME_CELL_GAP`, `GAME_BOARD_CHROME_X`, `GAME_CELL_SIZES`
-- Helpers: `gameBoardWidth`, `resolveCellSize`, and the budget function `resolveGameBudget`
-
-### Game Entry
-
-- `ticTacToeGame` is the `GameDefinition` (id `tic-tac-toe`, label "Tic-tac-toe") that `src/tui/games` consumes
+- **Board**: a `readonly Cell[]` of nine entries in row-major order, indexed 0 to 8. `emptyBoard` and `freshGame` create it. `placeMark` returns an updated copy.
+- **Cell and Mark**: a `Cell` is `"X"` (the human), `"O"` (the model) or `null`. `freeCells` lists the indices that are still `null`.
+- **Winner and game over**: `checkWinner` returns the winning mark and its line, or `null`. `isGameOver` is true when there is a winner or `draw` is set. `draw` is set only when the board is full and no line has won.
+- **Local move**: a move from `bestLocalMove`, with no model input. `game.ts` exposes it as `localMove`.
+- **Model move**: a reply turned into a cell index by `parseModelMove`. A reply with no digit, or an occupied cell, gives `undefined`.
+- **Layout**: `GAME_CELL_GAP`, `GAME_BOARD_CHROME_X` and `GAME_CELL_SIZES` in `layout.ts`, with `gameBoardWidth`, `resolveCellSize` and `resolveGameBudget`.
+- **Game entry**: `ticTacToeGame`, the `GameDefinition` with id `tic-tac-toe` and label "Tic-tac-toe". `src/tui/games` registers it in `DEFAULT_GAMES`.
 
 ## Main Flows
 
 ### Start or Reset a Game
 
-1. The games area calls `ticTacToeGame.fresh`, which calls `freshGame`
-2. `freshGame` builds an empty board with `emptyBoard`, sets `turn` to `"X"`, and places the cursor on cell 4, the centre
-3. `render` draws the board, using `resolveCellSize` to choose the cell size from the available width and height
+1. The games modal calls `ticTacToeGame.fresh`, which calls `freshGame`.
+2. `freshGame` builds an empty board with `emptyBoard`, sets `turn` to `"X"`, and puts the cursor on cell 4, the centre.
+3. `render` draws the board. It uses `resolveCellSize` to pick the cell size from the available width and height.
 
 ### Apply a Move
 
-1. The games area calls `applyMove` with a cell index and the player, and `applyMove` converts the player to a mark with `markFor`
-2. `placeMark` returns `undefined` for an occupied or out-of-range cell. Otherwise it returns a new state with the mark placed and `winner`, `winLine` and `draw` computed
-3. `turn` switches only while play continues, and `isOver` reports the terminal state through `isGameOver`
-4. `outcome` maps a win to `"human"` or `"model"`, a draw to `"draw"`, and anything else to `null`
+1. The modal passes a cell index and the player to `applyMove`. In `game.ts` this calls `placeMark` with the mark from `markFor`: `X` for the human, `O` for the model.
+2. `placeMark` returns `undefined` for an occupied or out-of-range cell. Otherwise it returns a new state with the mark placed and `winner`, `winLine` and `draw` computed.
+3. `turn` switches only while play continues. `isOver` reports the end through `isGameOver`.
+4. `outcome` maps a win to `"human"` or `"model"`, a draw to `"draw"`, and anything else to `null`.
 
 ### Request a Model-Assisted Move
 
-1. `systemPrompt` and `stateForModel` supply the system prompt and a board-based user prompt through `gameSystemPrompt` and `gameUserPrompt`
-2. The model's reply goes to `parseMove`, which calls `parseModelMove` to get a usable index
-3. A valid index is applied through `placeMark`
-4. If the reply is unusable, `bestLocalMove` provides the fallback through `localMove`
+1. `systemPrompt` and `stateForModel` supply the system prompt and the board text, from `gameSystemPrompt` and `gameUserPrompt`.
+2. The reply goes to `parseMove`, which calls `parseModelMove` to get a cell index.
+3. A valid index is applied with `placeMark`.
+4. If the reply is unusable, the modal asks the game for `localMove`, which calls `bestLocalMove`.
 
 ---
 

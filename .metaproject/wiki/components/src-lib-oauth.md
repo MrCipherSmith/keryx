@@ -10,57 +10,34 @@ Summary: "OAuth support layer for device-code login (xAI Grok, GitHub Copilot, C
 
 ## Overview
 
-`src/lib/oauth` is the OAuth support layer inside `src/lib`. It owns sign-in and saved-grant state for providers that authenticate with a device-code flow: xAI Grok, GitHub Copilot, and ChatGPT/Codex. The CLI commands in `src/commands` and the terminal UI in `src/tui` call into it to start a login, store the resulting grant, decide whether a stored grant needs refreshing, and expose the access token to a process. The module does not draw the prompts or run the product flows; those stay with the callers.
-
-## Key concepts
-
-| Concept | Description |
-|---------|-------------|
-| **`OAuthGrant`** | The stored credential for one provider: `access`, an optional `refresh`, `expires` (epoch milliseconds, absent when the issuer gave no `expires_in`), `accountId`, `obtainedAt` and `lastRefreshedAt`. Persisted in the `oauthGrants` map of the user-global `auth.json` (mode 0600). |
-| **`OAuthGrantMethod`** | How a grant was obtained, `"device-code"` or `"oauth-pkce-loopback"`. The login paths in this module only write `"device-code"`. |
-| **`LoginChallenge`** | What the user needs to finish sign-in outside the process: `userCode`, `verificationUri`, optional `verificationUriComplete`, and human-readable `instructions`. Built by `present` in `login.ts`. |
-| **`DeviceLoginInput` / `DeviceLoginResult`** | Input to `loginDeviceCode`: provider, injected `fetch`, optional `sleep`, `now`, `signal` and `dir`, plus the `onChallenge` callback. The result is `{ ok: true, provider }` or `{ ok: false, error, refused? }`, where `refused` marks a login the catalog forbids. |
-| **`ProviderAuthCatalog` / `AuthMethodKind` / `DeviceCodeEndpoints`** | Declarations in `catalog.ts` of the auth methods a provider sanctions and its device endpoints, client ID, scope and headers. A method is listed only when the vendor allows third-party clients. |
-| **`DeviceCodeChallenge` / `DeviceTokenSet`** | Protocol-level values from `device-code.ts`. The `deviceCode` stays inside the process. |
-| **Provider alias** | `openai` is read and cleared as `openai-codex`. `loadOAuthGrant`, `listOAuthGrantProviders` and `logoutProvider` all apply this mapping. |
-| **Refresh** | Exchanging a saved `refresh` token for a new access token once `expires` is within a 120-second skew window (`grantNeedsRefresh`). |
-| **OAuth access environment** | A fixed mapping, `OAUTH_ENV_KEYS`, from provider to environment variable: `grok` to `XAI_API_KEY` and `github-copilot` to `GITHUB_COPILOT_TOKEN`. |
+`src/lib/oauth` is the sign-in layer for the three providers that log in with a device code: xAI Grok, GitHub Copilot and ChatGPT/Codex. It runs the device-code login, stores the resulting grant in `auth.json`, and refreshes grants before they expire. For Grok and GitHub Copilot it also copies the access token into the environment variable the provider runtime reads. The prompts and product flows stay with the callers in `src/commands` and `src/tui`.
 
 ## How it works
 
-The module is layered, and each layer depends only on the ones below it.
+`catalog.ts` is the bottom layer. Its `PROVIDER_AUTH_CATALOG` lists, per provider, the sanctioned auth methods and the device endpoints (`XAI_GROK_DEVICE`, `GITHUB_COPILOT_DEVICE`). `authCatalogEntry` returns one provider's entry. Anthropic, Gemini and DeepSeek have no grant here. Their entries carry a `refusal` message instead, which `catalogRefusal` returns.
 
-At the bottom, `catalog.ts` declares, per provider, which auth methods are sanctioned and the device-code endpoints, client IDs and request headers they use (`XAI_GROK_DEVICE`, `GITHUB_COPILOT_DEVICE`). `catalogRefusal` supplies the message for subscription logins the catalog forbids. Protocol code sits next to it. `device-code.ts` implements the generic RFC 8628 steps (request a code, poll the token endpoint, refresh an access token) and reports failures as `DeviceCodeError` with a `kind`. `openai-codex.ts` and `copilot.ts` add the provider-specific steps: the ChatGPT device endpoints, and the exchange of a GitHub token for a Copilot token. `openai-subscription.ts` refreshes ChatGPT grants.
+Protocol code sits beside the catalog. `device-code.ts` holds the generic RFC 8628 steps: `requestDeviceCode`, `pollDeviceCodeToken` and `refreshAccessToken`. `openai-codex.ts` holds the ChatGPT device endpoints (`requestCodexDeviceCode`, `pollCodexDeviceToken`). `copilot.ts` exchanges a GitHub token for a Copilot token with `exchangeGithubTokenForCopilot`. `openai-subscription.ts` refreshes ChatGPT grants through `refreshOpenAiCodexGrant`.
 
-In the middle, `grants.ts` is the storage and model layer. It reads and writes the `oauthGrants` map through `src/lib/shell-config`, keyed by provider. `grantFromTokens` turns a token set into an `OAuthGrant` with an absolute expiry time. `oauthGrantStatus` returns the redacted view that `keryx auth status` prints, so token values only leave the store through the access functions. `envWithOAuthAccess` and `applyOAuthAccessToEnv` copy tokens into the fixed environment variables in `OAUTH_ENV_KEYS`.
+`grants.ts` is the storage layer. It reads and writes the `oauthGrants` map in `auth.json` through `src/lib/shell-config`, keyed by provider. `grantFromTokens` turns a token set into a stored grant with an absolute expiry. `oauthGrantStatus` returns the view that status commands print, without token values. `envWithOAuthAccess` and `applyOAuthAccessToEnv` copy access tokens into the variables in `OAUTH_ENV_KEYS`.
 
-At the top, `login.ts` is the orchestrator. `loginDeviceCode` checks the catalog, chooses the Codex path (`loginCodex`) or the RFC 8628 path (`loginRfc8628`), passes the challenge to the caller's `onChallenge` callback, and then saves the grant. It also holds the refresh entry points, `refreshProviderGrant` and `refreshSavedGrants`, and `logoutProvider`.
+`login.ts` is the orchestrator. `loginDeviceCode` checks the catalog, runs `loginCodex` for ChatGPT or `loginRfc8628` for the others, passes the challenge to the caller's `onChallenge`, and saves the grant. `refreshProviderGrant`, `refreshSavedGrants` and `logoutProvider` cover the rest of the lifecycle. `open-url.ts` opens the verification page with `openVerificationUrl`. `codex-catalog-version.ts` resolves the Codex catalog version and caches it for 24 hours.
 
-`open-url.ts` sits outside this chain. `login.ts` does not import it. The callers (`src/commands/auth.ts`, `src/tui/tui-shell.ts`, `src/commands/select.ts`) call `openVerificationUrl` when they receive a challenge.
+## Key concepts
+
+- **`OAuthGrant`**: the stored credential for one provider. It holds `access`, an optional `refresh`, `expires` (epoch milliseconds, absent when the issuer sent no `expires_in`), `accountId`, `obtainedAt` and `lastRefreshedAt`. It is stored under `oauthGrants` in `auth.json`.
+- **`OAuthGrantMethod`**: `"device-code"` or `"oauth-pkce-loopback"`. The login paths here write `"device-code"`.
+- **`LoginChallenge`**: what the user needs to finish sign-in in a browser: `userCode`, `verificationUri`, an optional `verificationUriComplete`, and instructions.
+- **Provider alias**: `openai` is read and cleared as `openai-codex` in `loadOAuthGrant`, `listOAuthGrantProviders` and `logoutProvider`.
+- **Refresh window**: `grantNeedsRefresh` returns true when `expires` falls within `ACCESS_TOKEN_REFRESH_SKEW_MS`, 120,000 ms. A grant with no refresh token is never refreshed.
+- **OAuth environment mapping**: `OAUTH_ENV_KEYS` maps `grok` to `XAI_API_KEY` and `github-copilot` to `GITHUB_COPILOT_TOKEN`. An env var that is already set is not overwritten.
 
 ## Main flows
 
-### Start a device-code login and save the grant
+1. **Device login.** `loginDeviceCode` checks the catalog first and refuses a provider without the `device-code` method. For `openai-codex` it runs `loginCodex`, which needs an account identity in the result. For the other providers it runs `loginRfc8628`, which requests a code, reports the challenge through `onChallenge`, and polls. For `github-copilot` the GitHub token is then exchanged for a Copilot token. The result becomes a grant through `grantFromTokens`, which `saveOAuthGrant` writes. Errors are returned as `{ ok: false, error }`, not thrown.
 
-1. A command or TUI action (`src/commands/auth.ts`, `src/tui/tui-shell.ts`) calls `loginDeviceCode` with a `DeviceLoginInput`.
-2. `loginDeviceCode` looks up the provider with `authCatalogEntry`. If the provider does not list `device-code`, it returns a refusal or an unsupported error. For `openai-codex` it runs `loginCodex`. For other providers it runs `loginRfc8628`, which requests a device code, calls `onChallenge` with a `LoginChallenge`, and polls for the token. For `github-copilot` the GitHub token is then exchanged with `exchangeGithubTokenForCopilot`, and the returned API base URL is stored with `saveProviderBaseUrl`.
-3. The caller shows the challenge to the user and opens `verificationUriComplete` through `openVerificationUrl`, while the poll continues.
-4. On success, `grantFromTokens("device-code", …)` builds the grant and `saveOAuthGrant` writes it. For Codex, the module reads the grant back and fails with "Could not save ChatGPT login securely" if the stored access token does not match.
-5. Any error becomes `{ ok: false, error }`. A cancelled signal produces "Device authorization was cancelled."
+2. **Refresh saved grants.** `refreshSavedGrants` runs over `grok`, `github-copilot` and `openai-codex`, one after another, because each refresh rewrites `auth.json`. For each stored grant it calls `grantNeedsRefresh`. If a refresh is due, `refreshProviderGrant` calls `refreshOpenAiCodexGrant`, the GitHub exchange, or `refreshAccessToken` with the endpoints from the catalog, then saves the result. Failures come back as warning strings, and an expired grant with no refresh token gets a message that names the login command.
 
-### Refresh saved grants before a session uses them
-
-1. A surface such as `keryx shell` (`src/commands/shell.ts`) or ACP (`src/commands/acp.ts`) calls `refreshSavedGrants` with an HTTP object, a signal that bounds the total time, and the config directory.
-2. It walks the providers `grok`, `github-copilot` and `openai-codex` one at a time, because each refresh rewrites `auth.json` and parallel writes would lose a grant.
-3. For each grant, `grantNeedsRefresh` checks whether `expires` falls within 120 seconds. A grant that has expired and has no refresh token produces a warning that tells the user to run `keryx auth login`, rather than a silent failure.
-4. `refreshProviderGrant` dispatches by provider. ChatGPT grants go to `refreshOpenAiCodexGrant`, Copilot grants go through the GitHub exchange again, and the others go to `refreshAccessToken`. The new grant is stamped with `lastRefreshedAt` and saved with `saveOAuthGrant`.
-5. Failures are returned as warning strings for the caller to display. They are not thrown.
-
-### Hand an access token to a provider runtime
-
-1. `applyOAuthAccessToEnv` (called from `src/commands/auth.ts`, `src/tui/tui-shell.ts` and `src/commands/wiki.ts`) or `envWithOAuthAccess` (used by `src/commands/providers.ts`) reads each saved access token through `oauthAccessToken`.
-2. A token is written only to its mapped variable, and only when that variable is unset or empty. `applyOAuthAccessToEnv` returns the keys it applied and records them with `noteSavedCredentialEnv`.
-3. ChatGPT tokens are never copied onto `OPENAI_API_KEY`, because they are not platform API keys. Status and list surfaces (`oauthGrantStatus`, `listOAuthGrantProviders`) report metadata only and never return token values.
+3. **Hand an access token to the environment.** `applyOAuthAccessToEnv` calls `envWithOAuthAccess`, which reads each mapped provider's access token with `oauthAccessToken`. It writes a value only when the env var is unset or empty. The ChatGPT token is never copied to `OPENAI_API_KEY`.
 
 ## Public API
 

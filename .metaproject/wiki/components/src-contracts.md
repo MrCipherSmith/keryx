@@ -21,9 +21,7 @@ Summary: "`src/contracts` is a validation-contracts component that exposes five 
 
 ## Overview
 
-The module owns the contract layer that checks structured data against the frozen Keryx harness schemas. It defines what a validation outcome looks like and exposes two ways to validate: `validateAgainstSchema`, which loads a named schema file and resolves its cross-file `$ref`s, and `validateAgainstSchemaObject`, which takes an inline schema (for example a tool's `inputSchema`) directly.
-
-Validation is deterministic: the module reads schema files only, with no clock, network or randomness, so the same data gets the same verdict. The code graph lists the modules that import it, including `src/bundle`, `src/gdskills/manifest`, `src/bus`, `src/commands`, `src/flow` and `src/harness/hooks`; see the Reference section.
+`src/contracts` is the validation layer for keryx's frozen JSON Schema contracts. `validateAgainstSchema` checks data against a named schema file, and `validateAgainstSchemaObject` checks it against an inline schema such as a tool's `inputSchema`. Violations are collected as `SchemaError` entries with a `path` and a `message`, not thrown; a missing schema file or an unresolvable `$ref` does throw. The module reads only local files and makes no network requests.
 
 ## Public API
 
@@ -39,65 +37,37 @@ Validation is deterministic: the module reads schema files only, with no clock, 
 
 ### Core validator
 
-`validator.ts` holds the validation engine. `validateNode` walks a schema and a value together and appends `SchemaError` entries (a JSON-path-like `path` and a `message`) rather than throwing. It is the single engine behind both public entry points: `validateAgainstSchema` loads the root schema through `SchemaResolver`, while `validateAgainstSchemaObject` uses the schema it is given. When `type` does not match, the node stops there, because type-specific keywords mean nothing for a value of the wrong type. Combinators (`allOf`, `anyOf`, `oneOf`, `not`, `if`/`then`/`else`) run sub-validations and count the errors they produce.
-
-### Keyword set
-
-The validator implements only the keywords in `SUPPORTED_KEYWORDS` (`keyword-coverage.ts`). A keyword it does not implement would be silently ignored, so `usedKeywords` walks the frozen schemas and reports which keywords they rely on, and the coverage tests check that every one is supported. Several keywords, including `exclusiveMinimum`, `propertyNames`, `dependentRequired` and `not`, were added because a schema depended on them, as the comments in `validator.ts` record.
-
-### Reference resolution
-
-`resolver.ts` provides `SchemaResolver`. It loads a schema file by bare name from `schemaDir`, caches it, and resolves `$ref`s: local `#/...` pointers, cross-file references, and the `https://keryx.local/schemas/harness/` `$id` prefix. `resolvePointer` decodes RFC 6901 JSON Pointers. Nothing is fetched over the network.
-
-### Type hierarchy
-
-The module separates validation inputs, outputs, and errors through public types:
-
-- `ValidateOptions` — carries `schemaDir`, the directory the schema files are read from
-- `ValidationResult` — `valid` plus `errors`; `valid` is true only when `errors` is empty
-- `SchemaError` — a `path` (for example `$.field`) and a `message` describing the violation
-
-### Export audit
-
-`export-audit.ts` is the only file here that imports `src/security/detect`. `auditContentForExport` runs `detectSecrets` and `detectPii` on a file's content and also flags absolute home-directory paths (`/Users/...` or `/home/...`). `auditPathsForExport` refuses an empty file list, so an audit cannot pass without scanning anything. This is separate from schema validation: the validator never calls the security detectors.
-
-### Supporting files
-
-| File | Purpose |
-|------|---------|
-| `resolver.ts` | `SchemaResolver` and `resolvePointer`: loads schema files and resolves `$ref`s |
-| `export-audit.ts` | Export audit of the agent-first-core schemas and examples (secret, PII and private-path checks) |
-| `keyword-coverage.ts` | `SUPPORTED_KEYWORDS` and `usedKeywords`, which show schemas use only keywords the validator implements |
-| `fixtures.test.ts` | Positive, negative, keyword, mutation, migration and fixture-hash matrices over the frozen fixtures |
+- **Validator.** `validator.ts` has one engine, `validateNode`. It walks a schema and a value together and pushes `SchemaError` entries. When `type` does not match, the node stops there. `$ref` is checked alongside sibling keywords. `allOf`, `anyOf`, `oneOf`, `not` and `if`/`then`/`else` run their sub-validations. A failing `anyOf` or `oneOf` is reported as one error. Both public entry points use this engine.
+- **Keyword set.** `SUPPORTED_KEYWORDS` in `keyword-coverage.ts` lists the keywords the validator implements. `usedKeywords` walks every `*.schema.json` in a directory and reports the keywords they use, so a keyword the validator does not implement cannot go unnoticed. `fixtures.test.ts` imports both.
+- **Reference resolution.** `SchemaResolver` in `resolver.ts` loads a schema by bare file name from `schemaDir` and caches it. It resolves local `#/...` pointers through `resolvePointer` (RFC 6901), cross-file references, and references under the `https://keryx.local/schemas/harness/` `$id` prefix. It reads local files only.
+- **Export audit.** `export-audit.ts` runs `detectSecrets` and `detectPii` from `src/security/detect` on a file's content and flags absolute `/Users/` or `/home/` paths. It is the only file in this module that imports `src/security/detect`. The validator never calls the security detectors.
 
 ## Main flows
 
 ### Validate a schema file
 
-1. Caller passes a schema file name and data to `validateAgainstSchema`, with `ValidateOptions.schemaDir`
-2. `SchemaResolver` loads and caches the root schema; cross-file `$ref`s are resolved against the same directory
-3. `validateNode` checks the data and collects `SchemaError` entries
-4. The result is a `ValidationResult`, valid only when no errors were collected
+1. The caller passes a schema file name, the data and `ValidateOptions.schemaDir` to `validateAgainstSchema`.
+2. `SchemaResolver` loads the root schema. Cross-file `$ref`s load sibling files from the same directory.
+3. `validateNode` walks the data and pushes a `SchemaError` for each violation.
+4. The result is valid only when no errors were collected.
 
 ### Validate against an inline schema
 
-1. Caller passes a schema object (such as a tool's `inputSchema`) to `validateAgainstSchemaObject`
-2. The same `validateNode` core runs; `schemaDir` is read only if the schema contains a cross-file `$ref`
+1. The caller passes a schema object, such as a tool's `inputSchema`, to `validateAgainstSchemaObject`.
+2. The same `validateNode` engine runs. `schemaDir` is read only if the schema has a cross-file `$ref`.
 
 ### Audit an export
 
-1. `auditPathsForExport` receives the list from `listAgentFirstCoreExportFiles`, which enumerates every schema and example file
-2. Each file is passed to `auditContentForExport`, which runs the secret, PII and private-path checks
-3. The result reports `clean` and the findings per file; an empty input is rejected rather than reported as clean
+1. `listAgentFirstCoreExportFiles(schemaDir, examplesDir)` lists every `*.schema.json` and every `*.json` example file.
+2. `auditPathsForExport` reads each file and runs `auditContentForExport` on its content.
+3. The result gives `clean`, the findings per file, and `filesScanned`. An empty list is rejected rather than reported as clean.
 
 ## Key concepts
 
-- **Schema validation** — checking a schema or object against expected contract rules
-- **Validation result** — structured outcome representing success, failure, or validation metadata
-- **Schema error** — violation described by the contract layer when input does not match a schema
-- **Validation options** — caller-provided settings controlling validation behavior
-- **Export audit** — the check that exported artefacts contain no secrets, PII or absolute home-directory paths, using `src/security/detect`; the validator itself does not use it
-- **Keyword coverage** — the proof that every schema keyword in use is one the validator implements
+- **Frozen schema** — a JSON Schema file that the caller points to through `schemaDir`. Data is valid only if it matches the file.
+- **ValidationResult** — `valid` (true only when `errors` is empty) together with the `SchemaError` list. Each `SchemaError` has a `path` such as `$.field` and a `message`.
+- **Export audit** — a separate check, with the categories `secret`, `pii` and `private-path`, that exported schema and example files contain no secrets, PII or absolute home paths. The validator does not use it.
+- **Keyword coverage** — the check that every keyword the schemas use is one the validator implements.
 
 ## File inventory
 

@@ -14,80 +14,69 @@ Summary: "`src/session` owns per-project session storage: paths, discovery, pers
 
 ## Overview
 
-`src/session` is the project module responsible for managing session data and related helpers. Each conversation is scoped to one project root, so listing, `continue` and `resume` never reach across projects. It provides path resolution, session lookup, context and archive loading, session creation, forking, compaction, export, and a lease that stops two shells from writing the same session.
-
-This module is consumed by command, TUI, harness tool, and related flows that need to inspect or mutate session state. It sits above lower-level utilities and provider/security boundaries, giving higher layers a stable way to work with sessions without directly handling their storage details.
+`src/session` owns per-project session storage. It resolves where a project's sessions live, reads and writes their context, archive and summary files with secrets redacted, forks, compacts and exports them, and lets only one live shell hold a session through a lease. Each session belongs to one project root, so listing, `continue` and `resume` never return a session from another project. Callers such as `src/commands` and `src/tui` use its exports instead of handling the files directly.
 
 ## How it works
 
-A session is a directory at `<dataDir>/sessions/<project-key>/<session-id>/`. Inside it, `context.jsonl` holds the model window the agent resumes with, `archive.jsonl` holds the full history that compaction does not remove, and `summary.json` holds the metadata (title, counts, provider, model, remote-control intervals). `transcript.jsonl` is a legacy copy of the context. `paths.ts` maps a working directory to that location: `resolveProjectRoot` walks up to the nearest `.git`, and `projectKeyFromPath` URL-encodes the absolute path into a directory name, falling back to a hash for long paths.
+A session is a directory at `<dataDir>/sessions/<project-key>/<session-id>/`. `context.jsonl` is the model window the agent resumes with. `archive.jsonl` is the full history, which keeps what compaction removed from the context. `summary.json` holds the metadata: title, counts, provider, model, remote-control intervals and, for a restored session, `restoredFrom`. `transcript.jsonl` is also written as a copy of the context; `loadContext` reads it only when there is no `context.jsonl` (older single-file sessions).
 
-The module is organized around a small set of responsibilities:
+`paths.ts` maps a working directory to that location. `resolveProjectRoot` walks up to the nearest `.git` (directory or file) and falls back to the absolute cwd. `projectKeyFromPath` URL-encodes the absolute path, and switches to a name-length-hash form when the encoded path is longer than 200 characters.
 
-- **Persistence.** `store.ts` writes every file atomically (temp file, then rename). `persistHistory` redacts message content, tool-call arguments and reasoning text before serialising, then commits context, archive and summary together through `commitHistoryCheckpoint`. Reads are defensive: a malformed line is skipped, while an unreadable transcript throws `TranscriptUnreadableError` instead of reading back as empty.
-- **Session discovery and access.** `listSessions` returns the project's sessions, newest first. `findSession` matches an exact id, an id prefix, a short id or a title. `latestSession` skips records of external agent runs. `openSession` creates or resumes a session.
-- **Transcript and context loading.** `loadContext` reads the model window. `loadArchive` reads the full history and falls back to the context when the archive is missing or unreadable, reporting the degradation through a callback. `loadTranscript` is a deprecated alias of `loadContext`.
-- **Session mutation and maintenance.** `createSession`, `forkSession` (copies context and archive into a new session that records `parentSessionId`), `renameSession`, `persistCompacted` and `compactSession`. The compaction helpers `compactMessages` and `indexOfKeepFrom` reduce the context while keeping a boundary the session can continue from.
-- **Lease.** `lease.ts` holds `<sessionDir>/active.lease/` as a directory lock with an `owner.json` record. The holder refreshes it every 5 seconds. A holder silent for 15 seconds is stale and can be taken over with `takeOver`; a live holder is never taken over. When another instance takes the lease, `watchLeaseLoss` and `canPersist` stop this shell's saves.
-- **Slate lifecycle.** `slate.ts` is the lock-protected storage for `slate.json`, with archive-on-close into `slate-archive/`. `slate-lifecycle.ts` recomputes Anchors from live git state on every open and drives open and close through a `SlateSessionRef`. A detached ref writes nothing.
-- **Export.** `exportSessionMarkdown` renders the archive as Markdown and marks the export as incomplete when it had to fall back to the context.
+The module is split into layers:
 
-### Entry point
+- `store.ts`: session records. `listSessions` returns the project's sessions, newest first, and only those whose `projectPath` matches. `findSession` matches an exact id, an id prefix, a short id or a title; an ambiguous prefix returns `undefined`. `createSession`, `openSession`, `forkSession`, `renameSession`, `persistHistory`, `persistCompacted` and `exportSessionMarkdown` live here too.
+- `preservation.ts`: `commitHistoryCheckpoint` commits the history files of one checkpoint. `persistHistory` passes it the context, archive, transcript and summary bodies.
+- Redaction: `persistHistory` redacts message content, tool-call arguments and reasoning text before it writes anything.
+- Reads: `loadContext` returns the model window. `loadArchive` returns the archive and falls back to the context when the archive is missing, empty or unreadable, reporting an unreadable archive through `onDegraded`. `loadTranscript` is deprecated and calls `loadContext`. An unreadable file throws `TranscriptUnreadableError`; it is never read as an empty history.
+- `compact.ts`: `compactMessages`, `indexOfKeepFrom` and `compactSession`.
+- `lease.ts`: the single-holder lease, described below.
+- `slate.ts`: lock-protected storage for `slate.json`. Closing a slate moves it into `slate-archive/`.
+- `slate-lifecycle.ts`: recomputes Anchors on every open, from the project root and the branch that `git rev-parse --abbrev-ref HEAD` reports, and drives open and close through a `SlateSessionRef`.
+- `paths.ts`: the data root and project key, as above.
 
-`src/session/index.ts` re-exports the public surface used by dependent modules.
+The lease lives at `<sessionDir>/active.lease/`, a directory with an `owner.json` record. The holder refreshes its heartbeat every 5 seconds (`SESSION_LEASE_HEARTBEAT_MS`). A holder silent for 15 seconds (`SESSION_LEASE_STALE_MS`) is stale. `openLeasedSession` takes the lease before it reads the session. `takeOver` reclaims only a stale holder. When another instance takes the lease, `watchLeaseLoss` and `canPersist` stop this shell's saves.
 
-### Central implementation files
-
-- `src/session/store.ts` — persistence, redaction, discovery, fork, compaction hand-off and export
-- `src/session/slate.ts` — lock-protected storage for `slate.json`, including Trail, Notes and operator answers
-- `src/session/lease.ts` — session lease acquisition, heartbeat and loss detection
-
-### Supporting files
-
-- `src/session/paths.ts` — data-root and project-key resolution
-- `src/session/slate-lifecycle.ts` — Anchors computation and the Slate open and close wiring
-- `src/session/slate-course.ts` and `src/session/slate-terminal-state.ts` — appear to hold the Course projection and terminal-state handling; not read in depth for this page
+`index.ts` re-exports the public surface that dependent modules use.
 
 ## Key concepts
 
-- **Session** — A conversation record under project-scoped storage, identified by a UUID. `shortSessionId` gives the last eight hex characters for display.
+- **Session**: a directory under the project's sessions folder, named by a UUID. `shortSessionId` gives the short display form.
 
-- **Project root and project key** — `resolveProjectRoot` picks the git toplevel, or the absolute cwd when there is none. `projectKeyFromPath` turns that path into the directory name under `sessions/`.
+- **Project root and project key**: `resolveProjectRoot` gives the nearest `.git` ancestor, or the absolute cwd. `projectKeyFromPath` turns that path into the directory name under `sessions/`.
 
-- **Transcript** — The durable record. `context.jsonl` is what the agent resumes with. `archive.jsonl` is the full audit log, which keeps history that compaction removed from the context.
+- **Context**: the model window. `loadContext` returns it, and `context.jsonl` stores it.
 
-- **Context** — The derived model window that `loadContext` returns to consumers such as commands and providers.
+- **Archive**: the full history in `archive.jsonl`, including what compaction removed from the context. Loading falls back to the context when the archive cannot be read.
 
-- **Compaction** — An operation that shrinks the context while the archive keeps the removed history.
+- **Compaction**: shrinking the context with `compactMessages` or `compactSession`. `persistCompacted` writes the result and increments `compactCount`.
 
-- **Fork** — A new session that starts as a copy of an existing one. The copy is owned by the fork from its first turn, so writing to it never changes the source.
+- **Fork**: a new session created by `forkSession`, with `parentSessionId` set to the source and a copy of its context and archive.
 
-- **Archive** — The full history file. It is not an independent snapshot, and loading falls back to the context when it cannot be read.
+- **Lease**: the single-holder claim on a session, stored as `active.lease/` with an `owner.json` record. A process that already holds the lease gets its own handle back instead of being refused.
 
-- **Lease** — The single-holder claim on a session, stored as `active.lease`, with a heartbeat and a staleness rule. A process that already holds the lease gets its own handle back instead of being refused.
+- **Remote intervals**: the remote-control periods recorded in the session summary by `recordRemoteOn` and `recordRemoteOff`, capped at `MAX_REMOTE_INTERVALS`.
 
-- **Remote intervals** — `summary.remote` records when a session was driven through remote control, keeping at most `MAX_REMOTE_INTERVALS` entries.
+- **SlateSessionRef**: the per-process handle through which a shell opens, closes and writes the session's `slate.json`. A detached ref writes nothing.
 
 ## Main flows
 
 ### Create or resume a session
 
-1. A consumer calls `openLeasedSession` (or `openSession`) through `src/session/index.ts`.
-2. For a resume, the lease is taken before the transcript is read, so a refused session is never read. `findSession` resolves the id or prefix inside the current project.
-3. When nothing matches, `createSession` writes a new directory with an empty context, archive and summary.
-4. `loadContext` and `loadArchive` return the history to the caller, and any archive degradation is reported alongside it.
+1. A consumer calls `openLeasedSession` (`lease.ts`). With a `resumeId`, it looks the session up with `findSession` and takes the lease with `leaseSession` before anything is read; a live holder makes it throw `SessionLeasedError`, and a session that matches nothing reaches `openSession` (`store.ts`), which throws a plain `Error`. Without a `resumeId`, `continueLast` picks the newest session no other instance holds (`latestUnleasedSession`), and `openSession` otherwise calls `createSession`, which writes the new directory and its files.
+2. The opened history comes from `loadContext`, which reads `context.jsonl`, and from `loadArchive`, which reads `archive.jsonl` and falls back to the context. An archive that cannot be read is reported through `archiveDegraded`.
+3. When another instance takes the lease, `watchLeaseLoss` notifies the shell, and `canPersist` stops its saves.
 
 ### Load transcript or context
 
-1. A consumer identifies a session through list or find operations.
+1. A consumer identifies a session through `listSessions` or `findSession`.
 2. `loadContext` reads `context.jsonl`, and `loadArchive` reads `archive.jsonl`, falling back to the context.
-3. If the context cannot be read, `TranscriptUnreadableError` is thrown. `forkSession` throws `UnknownSessionError` when its source id matches nothing in the project.
+3. If the context cannot be read, `TranscriptUnreadableError` is thrown. `forkSession` throws `UnknownSessionError` when its source id matches nothing in the project, and otherwise copies the source context and archive into a new session.
 
 ### Compact or export a session
 
 1. A maintenance flow selects an existing session.
-2. `compactMessages` and `indexOfKeepFrom` compute the reduced context, and `persistCompacted` writes context, archive and `compactCount` in one checkpoint.
-3. If a human-readable artifact is needed, `exportSessionMarkdown` renders the archive as Markdown.
+2. `compactMessages` and `indexOfKeepFrom` compute the reduced context. `persistCompacted` persists the context and the archive, then increments `compactCount` in the session summary.
+3. If a human-readable artifact is needed, `exportSessionMarkdown` renders the archive as Markdown. It marks the export as incomplete when the archive could not be read.
 
 ## Reference (from code graph)
 

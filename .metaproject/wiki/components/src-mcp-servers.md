@@ -12,6 +12,10 @@ Summary: "Discovers, parses, validates, catalogs, and runs MCP server definition
 
 `src/mcp-servers` owns the path from MCP server definitions on disk to a running, catalogued set of servers for one shell session. It reads native `.keryx/mcp-servers.json` files at user and project scope, plus read-only courtesy reads of other tools' config files, merges them by server name, applies the personal enable/disable overlay, and holds back project-committed servers until the operator has trusted them. It does not implement the MCP protocol; it hands each approved definition to `src/mcp-client` and turns what comes back into a tool catalog that commands and the TUI can search and act on.
 
+## Overview
+
+`src/mcp-servers` takes MCP server definitions from disk to a running, catalogued set of servers for one shell session. It reads the native `mcp-servers.json` in the keryx config directory and `.keryx/mcp-servers.json` in the project, plus read-only copies of other tools' config files. It merges them by name, applies the personal enable/disable overlay, and holds project-committed servers until the operator trusts them. The protocol itself stays in `src/mcp-client`; this module decides which definitions are dialled and what their tools become.
+
 ## Key concepts
 
 | Concept | Description |
@@ -22,7 +26,7 @@ Summary: "Discovers, parses, validates, catalogs, and runs MCP server definition
 | `ResolvedMcpConfig` | The resolved servers, sorted by name, together with the problems found while loading them. |
 | `McpConfigProblem` | A file or entry that could not be read or validated. It is carried back rather than thrown, and marked `foreign` when it came from a compat file keryx does not own. |
 | `McpDisableOverlay` | The personal overrides map from `mcp-servers-disabled.json`. It holds `true` and `false` per name, so it can enable a server that a project file disabled as well as disable one. |
-| `McpRuntime` | The per-session handle: `catalog()`, `servers()`, `configured()`, `connectServer`, `disconnectServer`, `ready()` and `close()`. Created once by the surface that owns the session. |
+| `McpRuntime` | The per-session handle: `catalog()`, `servers()`, `configured()`, `problems()`, `toolTimeoutSec()`, `connectServer`, `disconnectServer`, `ready()` and `close()`. Created once by the surface that owns the session, through `createMcpRuntime`. |
 | `McpRuntimeOptions` | `cwd`, `gitRoot`, `configDir`, `env`, and an optional `connect` function that tests use to replace the real dial. |
 | `ServerActionResult` | `{ ok: true }` or `{ ok: false, message }`, returned by connect and disconnect. |
 
@@ -38,41 +42,41 @@ Summary: "Discovers, parses, validates, catalogs, and runs MCP server definition
 
 The module is organized into cooperating layers:
 
-- **Configuration layer** (`config.ts`) — `loadMcpServers` merges the config layers into one list. Compat files (listed by `compatFiles`, read by `compat.ts`) load first so native definitions overwrite them, then the user file, then the project files from `projectConfigFiles`, shallowest first so the deepest file wins. The merge replaces whole entries per name rather than merging fields, so a project server never inherits half of a user definition. `parseConfigFile` checks the schema version and each entry (`entryProblems`, `oauthProblems`), and records a bad entry as a problem instead of skipping it silently. `expandVars` resolves `${VAR}` and `${VAR:-default}` in the fields `expandEntry` names. `parseJsonTolerant` lives in `json-utils.ts`, moved out to break an import cycle with `compat.ts`.
+- **Configuration layer** (`config.ts`) — `loadMcpServers` builds one winner per server name in three passes. Compat files from `compatFiles` (`compat.ts`) load first, so native definitions overwrite them. Then the user file, then the project files from `projectConfigFiles`, shallowest first so the deepest file wins. A later source replaces the whole entry for its name and never merges fields. `parseConfigFile` parses through `parseJsonTolerant` (`json-utils.ts`), refuses a newer `schemaVersion`, and records each bad entry as an `McpConfigProblem` instead of dropping it. `expandVars` resolves `${VAR}` and `${VAR:-default}`, and the unexpanded `raw` entry is kept for display.
 
-- **Catalog layer** (`catalog.ts`) — pure functions with no I/O. `catalogForServer` qualifies each tool as `server__tool`. Characters outside `[A-Za-z0-9_-]` become `_` in the name the model sees, while `rawName` keeps the server's own name for `tools/call`. A name that still fails `FQN_PATTERN`, or a duplicate after sanitising (first in `tools/list` wins), is kept as a `SkippedTool` with its reason. `mergeCatalogs` combines the per-server results.
+- **Catalog layer** (`catalog.ts`) — pure functions with no I/O. `catalogForServer` qualifies each tool as `server__tool` using `FQN_DELIMITER`. Characters outside `[A-Za-z0-9_-]` become `_` in the name the model sees, while `rawName` keeps the server's own name for `tools/call`. A name that still fails `FQN_PATTERN` is kept as a `SkippedTool` with its reason. `mergeCatalogs` combines the per-server results.
 
-- **Manager layer** (`manager.ts`) — `startServers` dials enabled servers with `DEFAULT_CONNECT_CONCURRENCY` (4) at a time. Each dial and each `listTools` call is raced against the server's timeout, 15 s by default, and `startServers` never rejects: a failure becomes a `failed` state carrying its message. A connection that lands after its timeout is closed. `closeServers` closes what remains, so one failed close does not block the others.
+- **Manager layer** (`manager.ts`) — `startServers` dials enabled servers `DEFAULT_CONNECT_CONCURRENCY` (4) at a time. Each dial and each `listTools` call is raced against a timeout: `startup_timeout_sec` on the entry, or 15 s by default. `startServers` never rejects. A failure becomes a `failed` state carrying its message, and a connection that lands after its timeout is closed.
 
-- **Runtime layer** (`runtime.ts`) — `createMcpRuntime` returns without blocking. Project servers that `trust.ts` has not approved are reported as `needs-approval` and never dialled. The rest start in the background, and `catalog()` and `servers()` are functions, so a server that finishes late appears without a rebuild. `connectServer` and `disconnectServer` run one at a time per server name, persist the choice through `setServerEnabled` in `store.ts`, and record the name in a `mutated` set so the startup sweep does not overwrite an operator's action. `close()` is staged and idempotent: it aborts pending dials, waits `CLOSE_GRACE_MS`, closes connections, then waits up to `KILL_GRACE_MS` for aborted children to exit.
+- **Runtime layer** (`runtime.ts`) — `createMcpRuntime` loads the config and returns without waiting for any dial. Project servers that `requiresApproval` (`trust.ts`) rejects are reported as `needs-approval` and never dialled. The rest start in the background. `catalog()` and `servers()` are functions, so a server that finishes late appears without a rebuild. `connectServer` and `disconnectServer` run one at a time per server name, persist the choice through `setServerEnabled`, and add the name to a `mutated` set so the startup sweep does not overwrite an operator's action. `close()` is idempotent. It aborts pending dials, waits `CLOSE_GRACE_MS`, closes connections, then waits up to `KILL_GRACE_MS` for aborted children to exit.
 
-- **Remote and credential layer** (`runtime.ts` `connectRemote`, `credentials.ts`, `http-headers.ts`) — before a socket opens, `remoteTargetProblem` and `resolveHttpHeaders` refuse an invalid URL or a header whose credential variable resolves empty. OAuth is considered only when the server declares no `authorization` header and no `bearer_token_env_var`, and has not set `oauth: false` (`usesOAuth`). `sessionAuthProviderOptions` returns a provider only when a stored token exists; otherwise the session dials without one, and a 401 is reported as `needs_auth`. A session never starts an interactive login. Tokens are kept in `mcp-credentials.json`, keyed by `name:url`, written owner-only under a file lock.
+- **Remote and credential layer** (`http-headers.ts`, `credentials.ts`, `runtime.ts`) — before a socket opens, `remoteTargetProblem` and `resolveHttpHeaders` refuse an invalid URL or a header whose credential variable resolves empty. `usesOAuth` (`credentials.ts`) applies OAuth only to a remote server that sets no `bearer_token_env_var`, has no explicit credential header, and does not set `oauth: false`. `sessionAuthProviderOptions` (`runtime.ts`) returns an auth provider only when a stored token exists. Otherwise the session dials without one, and a 401 is reported as `needs_auth`. A session never starts an interactive login. Tokens are stored in `mcp-credentials.json`, keyed by `name:url`.
 
-- **Diagnostics layer** (`doctor.ts`) — `runDoctor` diagnoses servers one at a time, through the `connect` function it is given (the session's own dial procedure), and closes each connection after listing. Environment and header values appear only as `set` or `unset`. Failure text comes from HTTP status, system error codes and TLS codes where present, and from message text only as a fallback. The report is healthy only when nothing needs the operator.
+- **Diagnostics layer** (`doctor.ts`) — `runDoctor` diagnoses servers one at a time through the `connect` function it is given, which is the session's own dial procedure. It closes each connection after listing. `redactValues` reports environment and header values only as `set` or `unset`. The report is healthy only when no server is `failed`, `needs_auth` or `needs-approval`.
 
-Supporting modules that the layers above import: `trust.ts` (the approval store the runtime gate reads), `store.ts` (writes the enabled toggle), `spawn-env.ts` (the environment a stdio child receives), `tools.ts` (display sanitising), and `oauth-provider.ts` (the SDK auth provider).
+Supporting modules: `trust.ts` (the approval store in `mcp-servers-trust.json`, with `serverFingerprint` and `requiresApproval`), `store.ts` (`setServerEnabled` writes the overlay in `mcp-servers-disabled.json` and never touches the project file), `spawn-env.ts` (`buildMcpChildEnv`, the environment a stdio child receives), `tools.ts` (`classifyToolRisk` and `sanitiseForDisplay`), `oauth-provider.ts` (the SDK auth provider), and `oauth-callback.ts` (the loopback listener for the OAuth redirect).
 
 ## Main flows
 
 ### Loading and resolving configuration
 
-1. A caller invokes `loadMcpServers` with `LoadOptions`. When `configDir` is given without `home`, the compat files in the real home directory are skipped, so an isolated run does not depend on which tools the machine's user has configured.
-2. Compat files are read first, then the user file in the keryx config directory, then each file from `projectConfigFiles`. Each goes through `parseConfigFile`, which parses tolerantly, refuses a newer `schemaVersion`, and validates every entry.
+1. A caller invokes `loadMcpServers` with `LoadOptions`. When `configDir` is given without `home`, the compat files in the real home directory are skipped, so an isolated run does not depend on the developer's own tool configs.
+2. Compat files are read first (`options.compat !== false`), then the user file, then each file from `projectConfigFiles`. Each goes through `parseConfigFile`, which parses tolerantly, refuses a newer `schemaVersion`, and validates every entry.
 3. Invalid entries and unreadable files become `McpConfigProblem` values, tagged `foreign` when they come from a compat file. Nothing throws, and the valid servers still load.
-4. The winner for each name is kept. The overlay in `mcp-servers-disabled.json` sets `enabled` in both directions, and each winner is expanded with `expandVars` while its `raw` entry is kept for display. The result is a name-sorted `ResolvedMcpConfig`.
+4. The winner for each name is kept, and the overlay in `mcp-servers-disabled.json` then sets `enabled` in either direction. Each winner is expanded with `expandVars` while its `raw` entry is kept for display. The result is a name-sorted `ResolvedMcpConfig`.
 
 ### Starting a session
 
-1. `createMcpRuntime` loads the config and the trust store, and holds back every enabled project server that still needs approval. Those are reported as `needs-approval` and never dialled.
-2. `startServers` dials the rest in the background. A command server goes through `connectStdioMcpServer` with an environment from `buildMcpChildEnv`; a URL server goes through `connectRemote`.
+1. `createMcpRuntime` loads the config and the trust store, and holds back every enabled project server that `requiresApproval` rejects. Those are reported as `needs-approval` and never dialled.
+2. `startServers` (`manager.ts`) dials the rest in the background through the `connect` option. By default that is `connectStdioMcpServer` or `connectHttpMcpServer` from `src/mcp-client/client`, with the child environment from `buildMcpChildEnv` and remote servers going through `connectRemote`.
 3. Each successful dial's `listTools` result passes through `catalogForServer`. The merged catalog and per-server states update as each dial settles, and the shell reads them through `catalog()` and `servers()`.
 4. A server that fails becomes a `failed` state with its message. The shell opens either way.
 
 ### Connecting, disconnecting and shutting down
 
-1. `connectServer(name)` refuses an unapproved project server, treats an already connected one as success, and persists `enabled: true` through `store.ts`. It then closes any existing connection, dials once, and updates the state and catalog.
+1. `connectServer(name)` refuses an unapproved project server, treats an already connected one as success, and persists `enabled: true` through `setServerEnabled`. It then closes any existing connection, dials once, and updates the state and catalog.
 2. `disconnectServer(name)` persists `enabled: false`, closes the connection, and removes that server's catalog entries. It refuses while the server is still connecting.
-3. `close()` aborts pending dials, waits up to `CLOSE_GRACE_MS`, closes the connections, and waits up to `KILL_GRACE_MS` for aborted child processes to exit. A dial that lands after that is closed when it arrives.
+3. `close()` aborts pending dials, waits `CLOSE_GRACE_MS`, closes the connections, and waits up to `KILL_GRACE_MS` for aborted child processes to exit. A dial that lands after that is closed when it arrives.
 
 ## Dependencies
 

@@ -14,20 +14,20 @@ Summary: "`src/harness/extension` is the harness layer for extension-oriented ex
 
 ## Overview
 
-This module owns the extension-facing half of the harness: which extensions may run, what authority a dispatch carries, and how several extension tasks are scheduled. Every gate fails closed. An unregistered extension, an out-of-vocabulary capability, or an escalation missing policy, provenance or approval is denied before any authority is built. The module composes lower-level primitives rather than re-implementing them, and it never writes flow state; the parent owns completion. Its main consumer is `src/commands`.
+This module decides which extensions may run, what authority a dispatch carries, and how several extension tasks are planned into waves. An unregistered extension is refused before any dispatch is built. A capability outside the closed vocabulary, or an escalation without policy, provenance and a valid approval, is denied by `evaluateExtensionGrant`. The module composes the child, mutation and parallel primitives and never writes flow state, so the parent owns completion. Its consumer named in the code graph is `src/commands`.
 
 ## How it works
 
-The module is a set of small pure functions. Each takes an input object and a deps object and returns either `{ ok: true, ... }` or `{ ok: false, reason }`. A denial carries only the reason, so no partial authority leaks out. Non-determinism is confined to the injected `idSeq` and `clock` functions.
+The module is a set of small functions. Each takes an input object and a deps object, and returns `{ ok: true, ... }` or `{ ok: false, reason }`. A denial carries only the reason, so no partial authority leaks out. Non-determinism comes only from the injected `idSeq` and `clock`.
 
-The code falls into four layers, one per file group:
+The code falls into four groups, one per file:
 
-- **Registry** (`registry.ts`). `registerExtension` is the admission gate. It registers only an extension that has a pinned, non-empty manifest hash and a grant with at least one capability. It keeps no module-level registry and writes nothing.
-- **Provenance** (`provenance.ts`). `registerExtensionWithProvenance` wraps the registry and, on success, produces an `ExtensionProvenanceRecord`. The record holds the manifest hash, the grant id, and a fresh copy of the granted capabilities, with a derived-trust provenance linked to a parent. `evaluateRegisteredExtensionCapability` checks one requested capability against that stored record.
-- **Execution** (`execute.ts`). `dispatchExtension` builds a canonical `subagent-dispatch` object whose `allowed_actions` is copied from the grant. It also produces the dispatch and result variants of the child contract extension metadata. The returned `parseResult` normalizes a child reply through `parseChildResult`. `evaluateExtensionGrant` is the subset check: a request inside the grant passes, and a broader request (an escalation) needs an explicit `allow` policy, a provenance, and an approval that the injected `checkApproval` accepts. `retryWithContext` handles the NEEDS_CONTEXT case.
-- **Waves** (`bound-wave.ts`). `planExtensionWave` checks every task's registration, hands dependency and budget data to `planWaves` for scheduling, and then, for each scheduled task, calls `dispatchExtension` and builds one planned evidence record.
+- **Registry** (`registry.ts`). `registerExtension` is the admission gate. It accepts an input only if it has a non-empty `manifest.manifestHash` and a `capabilityGrant` with at least one capability. It keeps no module-level state.
+- **Provenance** (`provenance.ts`). `registerExtensionWithProvenance` calls `registerExtension` and, on success, returns an `ExtensionProvenanceRecord`: the manifest hash, the grant id, a fresh copy of the capabilities, and a `childProvenance` derived from the parent. `evaluateRegisteredExtensionCapability` checks one requested capability against that stored record by calling `evaluateExtensionGrant`.
+- **Execution** (`execute.ts`). `dispatchExtension` builds a `CanonicalDispatch` whose `allowed_actions` is copied from the grant, and the extension metadata for the dispatch and result variants. The returned `parseResult` normalizes a child reply through `parseChildResult`. `evaluateExtensionGrant` is the subset check. A request inside the grant passes. An escalation needs a `policyDecision` of `allow`, a `provenance`, and an `approval` that the injected `checkApproval` reports as valid. `retryWithContext` handles the `NEEDS_CONTEXT` case.
+- **Waves** (`bound-wave.ts`). `planExtensionWave` denies the whole plan if any task is unregistered, passes the tasks to `planWaves` from `src/harness/parallel/scheduler`, and for each scheduled task calls `dispatchExtension` and builds one planned `EvidenceRecord`.
 
-The grant check and the dispatch are separate calls. `dispatchExtension` gates only on registration. If a caller needs a broader capability, it must run `evaluateExtensionGrant` or `evaluateRegisteredExtensionCapability` itself.
+`dispatchExtension` gates only on registration. A caller that needs a broader capability must run `evaluateExtensionGrant` or `evaluateRegisteredExtensionCapability` first. The dispatch and metadata are typed to the contract shapes, but the module does not validate them against the JSON schemas.
 
 ## Key concepts
 
@@ -43,17 +43,17 @@ An extension is admitted by presenting a pinned manifest and a capability grant.
 
 ### Extension dispatch
 
-Dispatch turns an admitted extension and a task into a canonical child request. `dispatchExtension` copies the grant's capabilities into `allowed_actions`, sets the output contract's artifact path from the result artifact, and sets the runtime budget from the reserved budget. It returns the dispatch, the extension metadata, and a `parseResult` closure bound to the same `dispatch_id`.
+Dispatch turns an admitted extension and a task into a canonical child request. `dispatchExtension` bounds the dispatch to the extension's granted capabilities and returns it with the extension metadata and a `parseResult` closure bound to the same `dispatch_id`. The dispatch and metadata are shaped to the frozen contracts but not validated against them, because neither schema is loaded on this path.
 
 **Key public shapes:**
 
 - `DispatchExtensionInput`, `DispatchExtensionDeps`, `DispatchExtensionResult`
 - `CanonicalDispatch` — the normalized request, with `dispatch_id` and `allowed_actions` typed for direct access
-- `DispatchArtifactRef` — `artifactId`, `kind`, `path` and `hash` for a durable artifact
+- `DispatchArtifactRef` — the durable artifact a dispatch writes to
 
 ### Grant evaluation
 
-`evaluateExtensionGrant` decides whether a requested capability set may proceed. A subset request passes. An escalation is denied unless the policy is `allow`, a provenance is present, and `checkApproval` returns a valid result. A `deny` or `ask` policy never grants an escalation, and each missing piece produces its own denial reason.
+`evaluateExtensionGrant` decides whether a requested capability set may proceed. A subset request passes. An escalation is denied unless the policy is `allow`, a provenance is present, and `checkApproval` returns a valid result. A `deny` or `ask` policy never grants an escalation, and each missing piece produces its own denial reason. A capability outside the closed vocabulary is denied whatever the subset relation.
 
 **Key public shapes:**
 
@@ -61,7 +61,7 @@ Dispatch turns an admitted extension and a task into a canonical child request. 
 
 ### Extension waves
 
-A wave is a group of extension tasks that the scheduler runs concurrently under an aggregate budget. `ExtensionWaveTask` carries one task's dependencies, registration, grant, budget request and dispatch fields. `planExtensionWave` returns `BoundWave` values, each with index-aligned `taskIds`, `dispatches` and `attemptEvidence`. Planning schedules and binds the work; it does not run it.
+A wave is a group of extension tasks that `planWaves` assigns to run together within an aggregate budget. `ExtensionWaveTask` carries one task's dependencies, registration, grant, budget request and dispatch fields. `planExtensionWave` returns `BoundWave` values, each with index-aligned `taskIds`, `dispatches` and `attemptEvidence`. Planning binds the work; it does not run it.
 
 **Key public shapes:**
 
@@ -70,7 +70,7 @@ A wave is a group of extension tasks that the scheduler runs concurrently under 
 
 ### Artifact references
 
-`DispatchArtifactRef` names the durable artifacts a dispatch writes to, and it is embedded in both the dispatch and its extension metadata. `ArtifactRefLike` (`path`, `kind`, `exists`) is the lighter shape used for bounded context in retries.
+`DispatchArtifactRef` names the dispatch and result artifacts passed into `dispatchExtension`. `ArtifactRefLike` is the lighter `{ path, kind, exists }` shape used for bounded context in retries.
 
 ### Context-aware retries
 
@@ -90,7 +90,7 @@ registerExtension(input) | registerExtensionWithProvenance(input, deps)
     ▼
 dispatchExtension(input, deps)
     ├─► allowed_actions = grant.capabilities (copied)
-    ├─► output_contract, budget and provenance filled from the input
+    ├─► remaining fields filled from the input
     └─► { dispatch, extension, parseResult }
              │
              ▼
@@ -109,14 +109,14 @@ The grant check is not part of this path. A caller that needs a broader capabili
 
 1. The caller passes `PlanExtensionWaveInput`, with its tasks and a `PlanWavesConfig`. If any task is unregistered, the whole plan is denied before scheduling.
 2. `planWaves` from `src/harness/parallel/scheduler` assigns tasks to waves, folds their budgets, and rejects cycles, cancellations and degenerate concurrency. Its denial is passed through unchanged.
-3. For each scheduled task, `dispatchExtension` builds a grant-bounded dispatch, and a fresh planned `EvidenceRecord` is created for that attempt. The artifact kind is `extension-dispatch-planned` with derived trust, so a planned attempt is never recorded as a completed one.
+3. For each scheduled task, `dispatchExtension` builds a grant-bounded dispatch, and a fresh planned `EvidenceRecord` is created for that attempt. The artifact kind is `extension-dispatch-planned`, so a planned attempt is never recorded as a completed one.
 4. The result is one `BoundWave` per wave, in the order `planWaves` returns them.
 
 ### 3. Retrying extension work with context
 
 1. The caller passes a `RetryWithContextInput` with the prior attempt, the one missing artifact reference, and the dispatch id.
 2. The retry is refused unless the prior result is `NEEDS_CONTEXT` and the dispatch id matches the prior attempt.
-3. On success the caller receives a `retryDispatch` with the same dispatch id and a new context array, plus `addedContext` naming the one artifact path. The prior attempt is left unchanged.
+3. On success the caller receives a retry dispatch with the same dispatch id and a fresh context array made of the prior references plus the missing one. The prior attempt is left unchanged.
 
 ---
 

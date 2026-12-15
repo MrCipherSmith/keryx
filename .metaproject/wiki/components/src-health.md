@@ -7,214 +7,51 @@ VerifiedAt: 5886c474beb774901805417efb1cc4d1a03935df
 VerifiedScope: sha256:b89ab1952b66f31bc9e9ca68e8f50c799fd599a5a301cb71c248f3aab323fe69
 Summary: `src/health` groups 22 file(s). Depends on `src/lib`, `src/health/metrics`, `src/health/sources`. Exposes 5 public symbol(s).
 ---
-```markdown
----
-Title: Module src/health
-Version: 1.0.1
-Type: component
-Status: accepted
-VerifiedAt: 5886c474beb774901805417efb1cc4d1a03935df
-VerifiedScope: sha256:b89ab1952b66f31bc9e9ca68e8f50c799fd599a5a301cb71c248f3aab323fe69
-Summary: `src/health` groups 22 file(s). Depends on `src/lib`, `src/health/metrics`, `src/health/sources`. Exposes 5 public symbol(s).
----
-
-# Module src/health
 
 ## Overview
 
-`src/health` is the code-quality aggregation and gate engine for keryx. It collects lint, type, test, coverage, dependency-audit, complexity, and SonarQube findings from pluggable source adapters, computes weighted health scores across project, module, component, file, and skill scopes, and evaluates a configurable pass/warn/fail gate.
+`src/health` is the code-health engine. It runs finding sources (linters, the type checker, tests, dependency audit, SonarQube) plus built-in coverage and complexity measurement, scores the result per scope, and turns it into a pass, warn, incomplete or fail gate. It writes a `HealthReport` under `.metaproject/data/health/`. The point is a verdict that stays truthful: a source that did not run is recorded as such and never reads as a clean result. The engine is reached through `runHealth` and the `CodeHealthService` object from `createCodeHealthService`.
 
-The module writes structured `HealthReport` artifacts to `.metaproject/data/health/` and exposes its capabilities both as:
+## How it works
 
-- **CLI entry point** (`runHealth`) for direct invocation
-- **Long-lived service** (`CodeHealthService`) consumed by the MCP layer and commands
+The module is a pipeline of small files that `runHealth` in `run.ts` strings together.
 
-## How It Works
+- **Config.** `loadHealthConfig` in `config.ts` merges `.metaproject/health.config.json` over `DEFAULT_HEALTH_CONFIG`. A config file that exists but is not a JSON object makes every source required, forces the strictest gate and sets `configUnreadable`, so a damaged file cannot loosen the gate.
+- **Discovery and analysis.** `listSourceFilesWithReasons` in `util.ts` walks the tree for `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs` and `.cjs` files, skipping ignored and hidden directories and recording any directory it cannot read. `analyzeSourceFiles` in `source-analysis.ts` then reads each file once for its line count and per-function complexity from `computeComplexity`.
+- **Sources.** Each adapter in `FINDING_ADAPTERS` is driven by `runAdapter`, which turns it into a `SourceRunInfo` and a list of `Finding` objects. Coverage and complexity are handled inline in `runHealth`. `loadSkillOwnership` in `skills.ts` then tags each finding with the owning project skill.
+- **Scoring.** `computeMetrics` in `scopes.ts` builds a `ScopeMetrics` record for the project, each module, each component directory, each file with findings, and each skill. It uses the penalty functions in `scoring.ts` and compares against the stored baseline.
+- **Gate.** `computeGate` in `gate.ts` folds findings, project metrics and source statuses into a `GateResult`.
+- **Persistence and reading.** `writeOutputs` writes the report. `baseline.ts` stores accepted scores, `history.ts` reads past snapshots for trends, and `report.ts` renders the markdown. `service.ts` exposes read-only operations over the saved artifact.
 
-The module is organized into three cooperating layers.
+## Key concepts
 
-### Configuration and Utilities
+- **`SourceAdapter`:** a finding source with `detect`, `run`, `import`, `parse` and an optional `validate`. An adapter may declare `capability: "lint"`, which lets the gate treat linters as one family.
+- **Source mode:** `auto`, `run`, `import` or `disabled`, set per source. In `auto`, `runAdapter` tries `import` and falls back to `run` only on `NoImportError`. The `tests` adapter is never run in that fallback.
+- **`SourceRunInfo`:** the per-source record of status, mode, command, tool version, finding count, and whether execution and parsing completed. `didNotProduceResult` in `gate.ts` is the single test for a source that gave no result.
+- **`Finding`:** a normalized issue with severity, priority P0 to P3, file, line and a `scope` that can carry a skill.
+- **`ScopeMetrics`:** health score, risk score, coverage, churn, complexity, hotspot aggregate, trend and regression score for one scope.
+- **Health score:** 100 minus the combined risk, coverage, complexity and hotspot penalties, normalized by lines of code (`normalizePerLoc`), rounded and clamped to 0..100.
+- **Baseline:** a file of per-scope scores, plus the set of sources that were measured when it was taken. A source missing from that set is a "new source", and its findings are left out of the regression comparison.
+- **`GateStatus`:** `pass`, `warn`, `incomplete` or `fail`. The gate result also carries a coverage verdict of `complete`, `partial` or `incomplete`.
 
-`config.ts` and `util.ts` form the foundation.
+## Main flows
 
-**`config.ts`** defines:
-- `DEFAULT_HEALTH_CONFIG` — canonical schema-v2 baseline with ignore patterns, per-source modes (`auto`/`run`/`import`/`disabled`), scoring weights, and gate thresholds
-- Merges any project-local override from `.metaproject/health.config.json`
+### Full run
 
-**`util.ts`** provides cross-cutting infrastructure:
-- `listSourceFiles` — recursive walker respecting extension and ignore lists
-- `moduleOfFile` — derives module name from file path (e.g., `src/health/run.ts` → `src/health`)
-- Glob-pattern matching
-- Raw log writers
-- `runCommand` — wrapper around Bun's subprocess API
+1. `runHealth` loads the config, lists source files and analyzes them. It resolves changed files only for a `changed` scope selector.
+2. `runAdapter` runs every adapter in parallel. It writes raw output with `writeRaw`, calls `parse` and `validate`, and marks a source `configured-but-failed` when execution, parsing or validation fails. `getCoverage` and `getComplexityFindings` add the two built-in sources.
+3. Findings are tagged by skill. `getChurn` loads churn and `loadBaseline` loads the stored scores.
+4. `computeMetrics`, `computeGate` and `rankHotspots` produce the scores, the gate and the hotspot list. `readWikiFreshnessMetric` adds the last wiki freshness figure.
+5. `writeOutputs` writes `latest.md`, `latest.json` and a history snapshot. When the input carries a `runId`, it writes an immutable `runs/<runId>.json` record and makes `latest.json` a pointer to it. If no baseline existed, `writeBaseline` records the current scores.
 
-### Source Adapters
+### Gate check
 
-Source adapters in `src/health/sources` (referenced via `FINDING_ADAPTERS`) each implement a `SourceAdapter` interface with `detect`, `import`, `run`, and `parse` methods.
+`CodeHealthService.gate` reads the stored report through `readLatest`, which rejects a missing, malformed or stale-pointer artifact. With no usable report it returns `fail` and asks for `keryx health run`. Otherwise `gateExitCode` maps the stored status to an exit code: `fail`, `incomplete` and unknown values exit 1, `warn` exits 1 only with `strictWarn`, and `pass` exits 0.
 
-**`run.ts`** drives them in parallel through a `runAdapter` helper that respects the configured mode:
-- In `auto` mode: tries `import` first, falls back to `run` only when `NoImportError` is thrown
+### Baseline update
 
-Raw adapter output is persisted to timestamped `.log` files under `.metaproject/data/health/raw/<source>/`, then parsed into a uniform `Finding[]` list.
+`CodeHealthService.updateBaseline` takes the latest report, or runs health when there is none. It refuses a report from a `--sources` run. A module or file re-baseline is refused when the report measured sources the baseline has not recorded. Otherwise `writeBaseline` stores the scores and, for a project or changed scope, the measured source set.
 
-Two built-in sources are handled inline:
-- **`coverage`** — loaded via `getCoverage`
-- **`complexity`** — uses `analyzeSourceFiles` to compute per-function cyclomatic scores without invoking external tools
-
-### Metrics, Scopes, and Gate
-
-The analysis layer consists of `scopes.ts`, `source-analysis.ts`, and internal modules `gate.ts` and `scoring.ts`.
-
-| File | Purpose |
-|------|---------|
-| `source-analysis.ts` | Reads each source file once, counting LOC and computing per-function complexity via `computeComplexity` |
-| `scopes.ts` | `computeMetrics` iterates over project, module, component, file, and skill groupings, calling `healthScore` / `riskScore` with finding counts, coverage, complexity penalties, churn data, and hotspot aggregates |
-| `gate.ts` | Evaluates findings and scores against configured thresholds, emitting a `pass`/`warn`/`fail` result |
-
-### Service Facade
-
-`service.ts` wraps `runHealth` and artifact-reading helpers inside `createCodeHealthService`, a `CodeHealthService` object with operations:
-
-- `run`
-- `status`
-- `gate`
-- `sources`
-- `explain`
-- `updateBaseline`
-
-The service reads cached `latest.json` for read-only operations so they complete without re-running the full pipeline.
-
-## Key Concepts
-
-### HealthConfig
-
-The merged configuration object controlling:
-
-- Ignore paths
-- Per-source modes and required flags
-- Metric thresholds (coverage target, complexity threshold, churn window)
-- Scoring weights (priority weights P0–P3, coverage/complexity/hotspot weights)
-- Gate thresholds
-
-Loaded from `DEFAULT_HEALTH_CONFIG` plus any project override.
-
-### SourceAdapter
-
-Plugin interface for each finding source (eslint, typescript, tests, dependencyAudit, sonarqube).
-
-| Method | Purpose |
-|--------|---------|
-| `detect` | Is the tool present? |
-| `import` | Read existing output |
-| `run` | Execute the tool |
-| `parse` | Convert raw text to `Finding[]` |
-
-### Finding
-
-Normalized quality issue containing:
-
-- File, line, rule, message
-- Severity (`error`/`warning`/`info`)
-- Priority (`P0`–`P3`)
-- Source
-- `scope` object with optional `skill` tag
-
-### SourceRunInfo
-
-Per-adapter execution summary recorded in a `HealthReport`:
-
-- Mode
-- Status (`available`/`skipped`/`missing`/`configured-but-failed`/`imported`)
-- Command invoked
-- Tool version
-- Finding count
-
-### ScopeMetrics
-
-Computed health record for one scope (project, module, component, file, skill). Contains:
-
-- LOC, finding counts by severity/priority/source
-- Coverage, churn, complexity summary
-- Hotspot aggregate
-- `health_score`, `risk_score`, `trend`, `regression_score`
-
-### ScopeSelector
-
-Discriminated union (`project` | `module` | `file` | `changed`) that narrows which files and findings `runHealth` operates on.
-
-### HealthReport
-
-Top-level artifact written to `.metaproject/data/health/artifacts/latest.json` and `latest.md`. Contains:
-
-- Gate result
-- `sources` (all `SourceRunInfo`)
-- `metrics` (all `ScopeMetrics`)
-- `findings`
-- `hotspots`
-- Git ref at run time
-
-### CodeHealthService
-
-Stable API surface exposed to commands and MCP:
-
-| Operation | Behavior |
-|-----------|----------|
-| `run` | Executes full health pipeline |
-| `status` | Returns current health status |
-| `gate` | Fast read-only gate check |
-| `sources` | Lists configured sources |
-| `explain` | Per-scope drill-down |
-| `updateBaseline` | Updates regression baseline |
-
-Reads cached `latest.json` for read-only operations.
-
-### Baseline
-
-Persisted snapshot of `health_score` values per scope, written to `.metaproject/health/baselines/scores.json`. Used by `regressionScore` and `trendOf` to show whether quality is improving or degrading relative to a prior accepted state.
-
-### Hotspot
-
-File ranked by a churn × complexity composite score via `rankHotspots`. Surfaced:
-
-- Per scope in `ScopeMetrics.hotspot`
-- As a project-level list in `HealthReport.hotspots`
-
-## Main Flows
-
-### Flow 1: Full Pipeline (`keryx health run`)
-
-1. `runHealth` (`run.ts`) is called with a `HealthRunInput` (cwd, optional scope selector, optional source filter)
-2. `loadHealthConfig` (`config.ts`) reads `.metaproject/health.config.json` and merges it over `DEFAULT_HEALTH_CONFIG`
-3. `listSourceFiles` (`util.ts`) walks the project tree, filtering by extension and ignore patterns
-4. `analyzeSourceFiles` (`source-analysis.ts`) reads each file, counting LOC and computing per-function cyclomatic complexity
-5. For each entry in `FINDING_ADAPTERS`, `runAdapter`:
-   - Calls `adapter.detect`
-   - Based on configured mode, calls `adapter.import` or `adapter.run`
-   - Persists raw output via `writeRaw`
-   - Calls `adapter.parse` to get `Finding[]`
-6. Coverage is fetched via `getCoverage`; complexity findings are generated inline
-7. Skill ownership is loaded and used to tag each finding with its owning gdskill
-8. `computeMetrics` (`scopes.ts`) assembles `ScopeMetrics` for all scopes
-9. `computeGate` evaluates findings, scores, and source statuses against gate config
-10. `rankHotspots` produces the project-level hotspot list
-11. `HealthReport` is serialized to `artifacts/latest.json`, `artifacts/latest.md`, and timestamped history entry
-12. If no baseline existed, current scores are written as the new baseline
-
-### Flow 2: Fast Gate Check (`keryx health gate`)
-
-1. `CodeHealthService.gate` (`service.ts`) calls `readLatest` to read `artifacts/latest.json` from disk
-2. If no report exists, returns `fail` with instruction to run first
-3. Otherwise reads `latest.gate.status` and computes exit code:
-   - `fail` always exits 1
-   - `warn` exits 1 only when `strictWarn` is set
-4. Returns the reasons array from the stored gate result
-
-### Flow 3: Per-Scope Drill-Down (`keryx health explain <target>`)
-
-1. `CodeHealthService.explain` (`service.ts`) calls `readLatest` to obtain the stored `HealthReport`
-2. Searches `report.metrics` for a `ScopeMetrics` entry matching the target string (`key`, `name`, or variants like `module:<name>`, `file:<path>`)
-3. Filters `report.findings` to those matching the resolved scope
-4. Returns the matching `ScopeMetrics` and associated findings
 
 ---
 
@@ -294,4 +131,3 @@ File ranked by a churn × complexity composite score via `rankHotspots`. Surface
 
 - **1.0.1** — Reference refreshed from the code graph (5886c474)
 - **0.1.0** — Generated by `keryx wiki collect` at 2026-07-10T08:14:04.890Z. Prose sections are drafts for the gdwiki enrich workflow.
-```

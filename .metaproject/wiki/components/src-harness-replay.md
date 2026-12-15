@@ -13,33 +13,29 @@ Summary: "`src/harness/replay` is the effect-free, offline replay for recorded h
 
 ## Overview
 
-This module owns offline validation of recorded harness runs. A completed run is written to disk as a small `HarnessRunRecord`, and later a `ReplayFixture` is built from it and replayed against it to check that the recorded session still hashes the same way. The record deliberately keeps only the hashes and identifying metadata (`runId`, `status`, `recordedAt`), not the full `RunResult`, so raw model and tool output is not written out again.
-
-The code graph identifies three files: `replay.ts` holds the implementation, and `replay.test.ts` and `replay.hardening.test.ts` pin its behavior. `replay.ts` has no imports of its own. Production code under `src/commands` consumes it.
+`src/harness/replay` checks a recorded harness run without running anything. `buildReplayFixture` stores the run's five recomputable hashes in a `ReplayFixture`. `replayOffline` recomputes them from the run and reports the first difference as a typed `ReplayMismatch`. `replay.ts` has no imports, so it holds no provider, executor or network handle that a replay could use to act.
 
 ## How it works
 
-The core is a hash comparison. `recomputeHashes` is the single place that derives the replayable surface from a run (`sessionManifestHash`, `eventLogHash`, `toolRegistryHash`, `transcriptHash`, `expectedStateHash`). `buildReplayFixture` and `replayOffline` both go through it, so a fixture and a fresh recomputation of the same run agree by construction, and any edit to the fixture shows up as a divergence.
+`replay.ts` has no imports. `recomputeHashes` is the one function that reads the replayable surface from a run: `sessionManifestHash`, `eventLogHash`, `toolRegistryHash`, `transcriptHash` and `expectedStateHash`. `buildReplayFixture` and `replayOffline` both go through it, so a fixture and a fresh recomputation of the same run agree, and an edited fixture shows up as a mismatch.
 
-`replayOffline` walks the `HASH_CHECKS` table in a fixed order: session manifest, event log, tool registry, transcript, then terminal state. The first hash that differs wins, and the table maps that field to a `ReplayMismatch.kind` (`state`, `event-order`, `tool-result`, `provider-transcript`) and a human-readable `detail`. The function is synchronous and takes only the fixture, the recorded run and the deps, so there is no path to a provider or tool executor.
+`replayOffline` is synchronous. It walks `HASH_CHECKS` in order (session manifest, event log, tool registry, transcript, terminal state) and returns the first divergence. Each check maps to a `ReplayMismatch.kind` (`state`, `event-order`, `tool-result` or `provider-transcript`) and a fixed `detail` string.
 
-Non-determinism is pushed to the caller. `BuildReplayFixtureDeps` and `ReplayDeps` inject an `idSeq` (used for `fixtureId` and `mismatchId`) and a `clock` (used for `detectedAt`). The module itself does no filesystem, network, `Date.now` or random I/O. Parsing is shape-checked rather than schema-validated: `parseRunRecord` and `parseReplayFixture` check for the five hashes and a non-empty id, and the frozen JSON schemas are not loaded at runtime because an installed CLI may not ship them.
+Non-determinism is injected. `BuildReplayFixtureDeps` supplies `idSeq` for `fixtureId`. `ReplayDeps` supplies `clock` and `idSeq` for a mismatch's stamp and id. The module does no filesystem, network or real-time I/O. `parseRunRecord` and `parseReplayFixture` check shape only and do not validate against the JSON schemas, because an installed CLI may not ship them.
 
 ## Key concepts
 
-- **RecomputableRun**: the structural hash surface a fixture binds to. `RunResult` satisfies it, and so does a `HarnessRunRecord` read back from disk, so the same replay code serves in-process runs and recorded ones.
-- **ReplayFixture**: the snapshot a replay checks against. `buildReplayFixture` always sets `mode: "validate-log"` and `noSideEffects: true`; Release 0 never selects `isolated-re-execute`.
-- **HarnessRunRecord**: the durable on-disk form of a completed run, built by `toRunRecord`. It holds the five hashes plus `runId`, `status` and `recordedAt`.
-- **ReplayMismatch**: the typed report for a divergence, carrying `expectedHash`, `actualHash`, the mismatch `kind` and the `detail`. It is returned, not thrown, and replay never recovers from it by running live.
-- **ReplayOutcome**: the result of `replayOffline`, either `{ ok: true }` or `{ ok: false; mismatch }`.
+- **RecomputableRun**: the five-hash surface. `RunResult` satisfies it, and so does a `HarnessRunRecord` read back from disk.
+- **ReplayFixture**: the snapshot. `buildReplayFixture` always sets `mode: "validate-log"` and `noSideEffects: true`. The type allows other modes, but this module never builds them.
+- **HarnessRunRecord**: the on-disk form, built by `toRunRecord`. It keeps the five hashes plus `runId`, `status` and `recordedAt`, and not the full run, so raw model and tool output is not written again.
+- **ReplayMismatch**: the typed report with `expectedHash`, `actualHash`, `kind` and `detail`. It is returned, not thrown.
+- **ReplayOutcome**: `{ ok: true }` or `{ ok: false, mismatch }`.
 
 ## Main flows
 
-1. **Record and snapshot.** A run completes and `toRunRecord` turns it into a `HarnessRunRecord` for the caller to persist. `buildReplayFixture(run, { idSeq })` then produces a schema-shaped `ReplayFixture` with the same hashes, in `validate-log` mode.
-
-2. **Offline replay.** `replayOffline(fixture, run, { clock, idSeq })` recomputes the hashes from the recorded run and compares them in `HASH_CHECKS` order. A full match returns `{ ok: true }`. Any divergence returns a `ReplayMismatch` naming the first differing field, with its `mismatchId`, the fixture id and the timestamp from `clock`.
-
-3. **Verification in tests.** `replay.test.ts` pins the frozen acceptance scenarios for offline replay, mismatch reporting and rejection of live effects. It runs a real `runOffline` with `FakeProvider` and `FakeToolExecutor`, with `fetch` stubbed to throw and the fake provider and executor spied to throw if called. `replay.hardening.test.ts` repeats the replay twice to check that outcomes are identical, that the recorded `events` and `sessionEntries` are unchanged, and that a mismatching fixture still never triggers a live call.
+1. **Record and snapshot.** `toRunRecord` turns a completed run into a `HarnessRunRecord` for the caller to store. `buildReplayFixture(run, { idSeq })` then makes a fixture with the same hashes in `validate-log` mode.
+2. **Offline replay.** `replayOffline(fixture, run, { clock, idSeq })` recomputes the hashes and compares them in `HASH_CHECKS` order. A full match returns `{ ok: true }`. A divergence returns a `ReplayMismatch` naming the first differing field, with its `mismatchId`, the fixture id and the time from `clock`.
+3. **Read back.** `parseRunRecord` or `parseReplayFixture` takes parsed JSON and returns the typed value. It returns `undefined` when a required hash or id is missing, or when a fixture's `mode` is not one of the three known values.
 
 ## Reference (from code graph)
 

@@ -14,52 +14,33 @@ Summary: "`vscode-extension/src` groups 22 file(s). Exposes 8 public symbol(s)."
 
 ## Overview
 
-The module is the source of the Keryx VS Code extension. It owns the activation lifecycle and turns the output of the `keryx` CLI into editor behavior: an initialization prompt, a status-bar item, tree views, a hover provider, an output channel with audit lines, and an advisory version check. `activate` and `deactivate` are the only public boundary with VS Code. Decision logic lives in `*-logic.ts` files that do not import `vscode`, so they can be unit-tested with `bun test`.
+`vscode-extension/src` is the source of the Keryx VS Code extension. It owns activation and turns `keryx` CLI output into editor behaviour: an init prompt, a status bar item, tree views, a hover provider, an output channel with audit lines, and an advisory version check. The boundary with VS Code is `activate` and `deactivate` in `extension.ts`. Decision logic lives in `*-logic.ts` files that do not import `vscode`, so they can be unit-tested with `bun test`.
 
 ## How it works
 
-The module is split into three layers.
+The module has three layers.
 
-- **Thin `vscode` shell.** `extension.ts` is the composition point. It wires commands, tree views, the hover provider, the status bar and the output channel, and delegates every decision to the pure modules. Its header notes that it is not exercised by the test suite, so it is backed only by static and manual review.
-- **Pure logic.** `status-logic.ts` holds the status model: `interpretStatus` reads the first line of `keryx status` and maps it to `KeryxStatusState`, with unrecognised output falling back to `"incomplete"`. The same layer contains `status-bar-logic.ts`, `tree-view-logic.ts`, `hover-logic.ts`, `version-logic.ts`, `output-channel-logic.ts` and `audit-log.ts`. `audit-log.ts` owns the one-line audit format through `formatAuditLine`.
-- **CLI I/O seam.** `keryx-cli.ts` exposes `runKeryx`, which runs the `keryx` binary through `execFile`. A non-zero exit comes back as a result with `exitCode`, not as a thrown error, because callers read the exit code as a signal. A missing binary is raised as `KeryxBinaryNotFoundError`, and an aborted call as `KeryxAbortedError`.
+- **Thin `vscode` shell.** `extension.ts` wires the commands, tree views, hover provider, status bar and output channel together. It hands every decision to the pure modules. Its header notes that the test suite does not exercise it, so it is checked by review only.
+- **Pure logic.** `status-logic.ts` maps the first line of `keryx status` to a `KeryxStatusState` through `interpretStatus`. Unrecognised output reads as `"incomplete"`. The other pure modules are `status-bar-logic.ts` (`computeStatusBarSeverity`, `parseHealthGate`, `parseSecurityConfigState`), `tree-view-logic.ts` (`parseProjectsList`, `RECENT_TURNS_LIMIT`), `version-logic.ts` (`checkKeryxVersion`), `audit-log.ts` (`formatAuditLine`), `output-channel-logic.ts` (`parseSseBody`, `formatTurnEventLine`, `classifyMutatingOutcome`) and `hover-logic.ts`.
+- **CLI seam.** `keryx-cli.ts` has `runKeryx`, which runs the `keryx` binary through `execFile`. A non-zero exit returns as a result with `exitCode`, because callers read the exit code. A missing binary raises `KeryxBinaryNotFoundError`, and an aborted call raises `KeryxAbortedError`.
 
-The `vscode` adapters sit between these layers. `status-bar.ts` (`KeryxStatusBar`) polls every 60 seconds and skips a tick while a refresh is still running. Each refresh runs three CLI calls (`status`, `health status`, `security status`) and feeds their parsed output into `status-bar-logic.ts`. `tree-view.ts` provides the status, projects and recent-turns tree providers. `output-channel.ts` provides `KeryxOutputChannel`, whose `audit` method writes the audit lines. The registered commands are `keryx.init`, `keryx.refresh` and `keryx.runInTerminal` (`RUN_IN_TERMINAL_COMMAND`), which opens a fresh terminal for each tree-item click.
+The `vscode` adapters sit on top of these. `status-bar.ts` (`KeryxStatusBar`) refreshes every 60 seconds and skips a tick while a refresh is still running. Each refresh runs `keryx status`, `keryx health status` and `keryx security status`. `tree-view.ts` provides the status, projects and recent-turns tree providers. `RUN_IN_TERMINAL_COMMAND` (`keryx.runInTerminal`) opens a fresh terminal for a tree item's action. `output-channel.ts` provides `KeryxOutputChannel`, whose `audit` method writes the audit lines. `hover-provider.ts` registers the hover provider. `turn-events.ts` copies the `keryx serve` turn-event shape by hand, because `vscode-extension/` is a separate TypeScript project.
 
 ## Key concepts
 
-- **Activation and deactivation.** VS Code calls `activate` when the extension starts and `deactivate` on shutdown. `deactivate` clears module state, and disposables are released through `context.subscriptions`.
-- **`KeryxStatusState`.** The three-value readiness model (`"not-initialized"`, `"incomplete"`, `"ready"`) that every status-driven feature reads.
-- **Init prompt.** `shouldPromptInit` is true for `"not-initialized"` and `"incomplete"`, and false for `"ready"`. `initPromptMessage` supplies the text. The extension never runs `keryx init --yes` on its own; it runs only when the user clicks "Run keryx init".
-- **Post-initialization outcome.** `shouldRevealAfterInit` is true only when the init exit code is 0 and the status afterwards is `"ready"`. `initSucceededButNotReadyMessage` covers the case where init exits 0 but the workspace is still not ready, so the user is never left without feedback.
-- **Audit line.** Each mutating action is recorded as one line, `[timestamp] actor=... action=... outcome=...`, with an optional `detail`. The actor is `"user"` or `"extension"`.
-- **Turn-event rendering.** `output-channel-logic.ts` parses SSE bodies (`parseSseBody`) and renders events as single lines (`formatTurnEventLine`).
-- **Version advisory.** `MIN_KERYX_VERSION` is `0.2.0`. A binary below it produces a warning, but activation is never blocked.
+- **Activation.** VS Code calls `activate` on start and `deactivate` on shutdown. Disposables are released through `context.subscriptions`.
+- **`KeryxStatusState`**: the readiness value, one of `"not-initialized"`, `"incomplete"` or `"ready"`.
+- **Init prompt.** `shouldPromptInit` is true for `"not-initialized"` and `"incomplete"`. `initPromptMessage` gives the text. The extension runs `keryx init --yes` only when the user clicks "Run keryx init".
+- **Post-init outcome.** `shouldRevealAfterInit` is true only when init exits 0 and the status afterwards is `"ready"`. `initSucceededButNotReadyMessage` covers an exit of 0 with the workspace still not ready.
+- **Audit line.** One line per mutating action, in the form `[timestamp] actor=... action=... outcome=...`, with an optional `detail`. The actor is `"user"` or `"extension"`.
+- **Turn-event rendering.** `parseSseBody` parses an SSE body, and `formatTurnEventLine` renders each event as one line.
+- **Version advisory.** `MIN_KERYX_VERSION` is `"0.2.0"`. A binary below it shows a warning, and activation is never blocked.
 
 ## Main flows
 
-### Extension activation flow
-
-1. VS Code calls `activate`, which creates the output channel and registers the `keryx.init`, `keryx.refresh` and `keryx.runInTerminal` commands.
-2. If no workspace folder is open, `activate` returns after registering the commands.
-3. Otherwise it registers the hover provider, the tree views and the status bar. `createKeryxStatusBar` runs the first refresh before returning.
-4. `runInitFlow` runs `keryx status` and passes the output to `interpretStatus` to decide whether to prompt.
-5. After the init flow, `checkVersionAndWarn` runs `keryx --version` and warns if the version is below the minimum. A missing binary is reported once, by the init flow.
-
-### Initialization prompt flow
-
-1. `runInitFlow` calls `interpretStatus` on the output of `keryx status`.
-2. If `shouldPromptInit` is false, the flow ends silently.
-3. Otherwise `initPromptMessage` is shown with the buttons "Run keryx init" and "Not now".
-4. Only the "Run keryx init" choice proceeds. It calls `runKeryx(["init", "--yes"])` from `keryx-cli.ts` and records an audit line for `keryx.init`.
-5. The status is read again, and the new state decides the outcome in the next flow.
-
-### Post-initialization reveal flow
-
-1. `shouldRevealAfterInit` receives the init exit code and the post-init state.
-2. If it is true, the tree providers are refreshed, the status bar is refreshed, and the Keryx view container is revealed.
-3. Otherwise, a non-zero exit shows an error message with the first line of stderr, and the stderr is written to the output channel.
-4. Otherwise, an exit of 0 that still leaves the workspace not ready shows `initSucceededButNotReadyMessage` and writes the same message to the output channel.
+1. **Activation.** `activate` creates the output channel and registers `keryx.init`, `keryx.refresh` and `keryx.runInTerminal`. With no workspace folder open, it returns there. Otherwise it registers the hover provider and tree views, then creates the status bar, which runs its first refresh. `runInitFlow` runs next, and `checkVersionAndWarn` runs after it unless the init flow threw.
+2. **Init prompt.** `runInitFlow` runs `keryx status` and passes the output to `interpretStatus`. If `shouldPromptInit` is false, the flow ends silently. Otherwise `initPromptMessage` is shown with "Run keryx init" and "Not now". Only the first choice runs `keryx init --yes` through `runKeryx`, and it writes an audit line for `keryx.init`.
+3. **Post-init outcome.** `shouldRevealAfterInit` receives the init exit code and the status read afterwards. If it is true, the tree providers and the status bar refresh, and the Keryx view container is revealed. Otherwise a non-zero exit shows an error with the init stderr, and the stderr goes to the output channel. An exit of 0 that leaves the workspace not ready shows `initSucceededButNotReadyMessage` and writes it to the output channel.
 
 ## Public API
 

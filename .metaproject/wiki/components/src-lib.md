@@ -26,107 +26,44 @@ Summary: `src/lib` groups 11 file(s). Depends on `src/testing`. Exposes 10 publi
 
 ## Overview
 
-The module consists of eleven focused files:
-
-| File | Imports | Exports | Purpose |
-|------|---------|---------|---------|
-| `fs.ts` | 0 | filesystem utilities | Atomic writes, file locks, path safety |
-| `json.ts` | 0 | JSON I/O | Safe reading with fallback defaults |
-| `args.ts` | 0 | CLI parsing | Declarative boolean-flag API |
-| `config-dir.ts` | 0 | paths | Platform-aware config directory resolution |
-| `ui.ts` | 1 | terminal output | ANSI colors, style primitives, helpers |
-| `shell-config.ts` | 1 | shell detection | Shell type and config file paths |
-| `test-cwd.ts` | 0 | test utilities | Cwd mutex for concurrent tests |
-| `templates.ts` | 0 | code generation | Metaproject index and dashboard rendering |
-| `git.ts` | — | Git integration | Git repository detection and operations |
-| `gitignore.ts` | — | gitignore helpers | Pattern matching for .gitignore files |
-| `paths.ts` | — | path utilities | Path manipulation helpers |
-| `version.ts` | — | versioning | Version string handling |
+`src/lib` is the shared helper layer that other keryx modules import. `fs.ts` holds the safe-write, lock and lease primitives. `contained-write.ts` writes paths that must stay inside a root, and `maintenance-lock.ts` provides `withMaintenanceLock`. Smaller files cover the keryx config directory (`config-dir.ts`), terminal rendering (`ui.ts`), and JSON and argument parsing (`json.ts`, `args.ts`).
 
 ## How it works
 
-### Filesystem safety (`fs.ts`)
+### Filesystem writes (`fs.ts`, `contained-write.ts`)
 
-- **Atomic writes** — `writeFileAtomic` writes to a uniquely-named temp file then renames it to the target, guaranteeing readers never see a partial write.
-- **Directory locks** — `withFileLock` uses `mkdir` as an atomic lock acquisition (the OS ensures at most one success), with built-in stale-lock expiry and a polling retry loop.
-- **Path predicates** — `isPathInside` uses `path.resolve` and `path.relative` to check containment without string matching, preventing path-traversal bugs.
-- **Existence helpers** — `pathExists` and `isNotFound` provide clear boolean checks for file/directory presence.
+`writeFileAtomic` (`fs.ts:46`) creates the parent directory, writes a uniquely named temp file beside the target, and renames it over the target, so a reader never sees a partial file. It removes the temp file if the write fails. `writeContained` (`contained-write.ts:254`) takes a path relative to a root and writes it the same way. It refuses the write with a `ContainedWriteError` carrying a reason code such as `absolute-path`, `lexical-traversal`, `git-directory`, `escaping-symlink` or `not-contained`. `isPathInside` (`fs.ts:35`) is the plain containment check.
 
-### JSON I/O (`json.ts`)
+### Locks and leases (`fs.ts`, `file-lock.ts`, `maintenance-lock.ts`)
 
-- **Typed reading** — `readJsonFile` reads with clear error messages for malformed JSON.
-- **Fallback variant** — `readJsonFileOr` returns a default value if the file is missing or malformed, allowing callers to start with safe defaults.
+`withFileLock` (`fs.ts:115`) is async. It takes the lock by creating the lock directory with `mkdir`, then writes an `owner.json` with the pid and a token. When the directory already exists it calls `removeStaleLock`, which uses the staleness and liveness rule (`processIsAlive`, `fs.ts:306`), and retries until `timeoutMs` runs out. `acquireLeaseSync` (`fs.ts:495`) is the synchronous lease variant, which records an owner; `inspectLeaseSync` and `readLeaseOwnerSync` read that owner without taking the lease. `file-lock.ts:215` defines a different synchronous `withFileLock` that works on a lock file, so the two names do not refer to the same function. `withMaintenanceLock` (`maintenance-lock.ts:134`) runs a function under a project's maintenance lock. It is re-entrant within one async context and throws `MaintenanceLockBusyError` when another holder keeps the lock for `waitMs`.
 
-### CLI parsing (`args.ts`)
+### Paths and output (`config-dir.ts`, `ui.ts`)
 
-- Wraps Node's `parseArgs` with a declarative boolean-flag API.
-- Automatic short-flag aliases for `--help` and `--yes`.
-- Used by `src/commands` (the module's primary consumer) for consistent argument handling.
-
-### Terminal output (`ui.ts`)
-
-- ANSI color support that degrades gracefully when output is piped or redirected.
-- Respects `NO_COLOR` and `FORCE_COLOR` environment variables.
-- Exports low-level style primitives and high-level helpers: `banner`, `heading`, `statusLine`, `nextSteps`, `helpOptions`.
-- All style helpers call `colorEnabled()` on every invocation for correct output mode.
-
-### Shell configuration (`shell-config.ts`)
-
-- Detects the current shell (bash, zsh, fish, etc.) from `SHELL` and `PS1`.
-- Resolves shell config file paths (`~/.bashrc`, `~/.zshrc`, etc.) for the detected shell.
-- Supports override via `KERYX_SHELL` environment variable.
-
-### Cwd mutex (`test-cwd.ts`)
-
-- Solves a Bun concurrency issue by serializing `chdir` calls behind a promise chain.
-- Maintains a module-level promise chain that prevents races between concurrently running test files.
-
-### Template rendering (`templates.ts`)
-
-- `renderIndexMarkdown` — assembles agent-readable index with module rows, skill references, intent router tables, and data references.
-- `renderMetaprojectDashboardHtml` — generates the HTML metaproject dashboard, parameterized by module enablement flags.
-- Both are used by `keryx index refresh` to regenerate `.metaproject/index.md`.
+`keryxConfigDir` (`config-dir.ts:67`) resolves the keryx config directory. `renderMarkdown` (`ui.ts:153`) renders Markdown for the terminal.
 
 ## Key concepts
 
-- **Dependency leaf** — Most `src/lib` files have zero internal dependencies, meaning they can be imported without pulling in the full module graph.
-- **Atomic write** — `writeFileAtomic` creates parent directories, writes to a temp path (including PID, timestamp, UUID), then atomically renames it. If writing fails, the temp file is removed.
-- **Directory lock** — `withFileLock` uses `mkdir` for atomic lock acquisition with configurable stale-lock expiry (`DEFAULT_LOCK_STALE_MS`).
-- **Path containment** — `isPathInside` uses `path.resolve` and `path.relative` to check containment, not string matching.
-- **Color degradation** — `colorEnabled()` checks `NO_COLOR`, then `FORCE_COLOR`, then `stdout.isTTY`. All style helpers call it on every invocation.
-- **Cwd serialization** — `test-cwd.ts` maintains a module-level promise chain that serializes `chdir` sections.
-- **Shell auto-detection** — `shell-config.ts` infers the shell from environment variables and maps it to the correct config file.
+- **Dependency leaf** — `fs.ts`, `json.ts`, `args.ts` and `config-dir.ts` import nothing else from keryx, so other modules can use them without pulling in the rest of the graph.
+- **Atomic write** — a write whose content appears under the target name in one step, because the temp file is renamed onto it.
+- **Directory lock** — a lock held by a directory created with `mkdir`. `DEFAULT_LOCK_STALE_MS` (30000 ms) is the default age after which a lock may be reclaimed.
+- **Lease** — a lock that records its owner. `LeaseOptions`, `LeaseHandle`, `LeaseOwnership` and `LeaseLiveness` describe it, and `inspectLeaseSync` reads its state.
+- **Containment** — a check that a path stays inside a root. `isPathInside` is the plain check, and `writeContained` adds symlink and `.git` refusals.
 
 ## Main flows
 
 ### Safe file write
 
-1. A command calls `writeFileAtomic(path, content)`.
-2. `fs.ts` creates the parent directory (`mkdir({ recursive: true })`).
-3. A uniquely-named temp file is created (includes PID, timestamp, UUID).
-4. Content is written to the temp file.
-5. The temp file is atomically renamed to the target path.
-6. If writing fails, the temp file is removed.
+1. A caller invokes `writeFileAtomic(filePath, content)` (`fs.ts:46`).
+2. It creates the parent directory with `mkdir` (`fs.ts:52`).
+3. It writes the content to a temp file beside the target, applying `mode` when one is given.
+4. It renames the temp file over the target (`fs.ts:66`, or `renameSync` at `fs.ts:64` when a `signal` is passed), so readers see either the old file or the new one.
 
-### JSON config load with fallback
+### Lock acquisition
 
-1. A module calls `readJsonFileOr(configPath, defaultValue)`.
-2. `json.ts` attempts to read and parse the file.
-3. If the file is missing or contains invalid JSON, the provided default is returned.
-4. Callers start with safe defaults without needing try/catch blocks.
-
-### Shell config detection
-
-1. `shell-config.ts` checks `KERYX_SHELL` for an override.
-2. If not set, it reads `SHELL` environment variable and `PS1` to infer the shell.
-3. The appropriate config file path is returned based on the detected shell.
-
-### Metaproject index regeneration
-
-1. `keryx index refresh` calls `renderIndexMarkdown` from `templates.ts`.
-2. Enabled module flags and rule sources are passed as parameters.
-3. The function assembles module rows, skill references, intent router tables, agent workflow steps, and data references.
-4. The resulting Markdown string is written to `.metaproject/index.md` via `writeFileAtomic`.
+1. `withFileLock` (`fs.ts:115`) tries to create the lock directory with `mkdir` (`fs.ts:148`) and writes `owner.json` into it.
+2. If the directory already exists, `removeStaleLock` decides whether the holder is gone or stale. If the lock can be reclaimed it is removed, and the attempt is retried until `timeoutMs` (default 5000 ms) runs out, then it throws `Timed out waiting for lock`.
+3. The callback runs while the lock is held.
 
 ---
 

@@ -16,47 +16,36 @@ VerifiedScope: sha256:5d41f1069802d6b28344db6841337ea58162775233530b41dab99921d1
 
 The module contains `harness.ts` and its test file. It is used by `src/commands` and depends on `src/security`, `src/security/detect`, and `src/lib`.
 
+## Overview
+
+The eval harness measures how often Keryx's security detectors miss a labeled positive case. It runs labeled corpus fixtures through a detection function, computes a false-negative rate per detector, and gates the result against committed ceilings. A detector regression then fails the gate instead of drifting unnoticed. The module is `harness.ts`.
+
 ## How it works
 
-The harness separates evaluation into fixture loading, metric aggregation, and quality gating.
+The harness has three parts: fixture loading, metric aggregation, and gating.
 
-### Load fixtures
+- **Load fixtures.** `loadEvalCases` reads a corpus directory's `cases.json`. It accepts a bare array or a `{ cases }` object, and returns the cases sorted by `id`. `loadThresholds` reads the thresholds file and accepts either a flat record or a `{ thresholds }` wrapper.
+- **Run evaluations.** `runEval` passes each case's input to an injected `DetectFn`. `firedFor` counts a case as detected when a returned match has a `policyId` or `category` equal to the case's detector. `runEval` tallies true and false positives and negatives for each detector. The false-negative rate is `falseNeg / positives`. `pureDetect(cwd)` supplies a `DetectFn` that loads the workspace security config and calls `runDetectors`.
+- **Gate and format.** `gateEval` compares each detector's `fnRate` with its committed `maxFnRate`. A detector with no entry has a ceiling of 0. Each corpus that could not be evaluated also fails the gate. `formatEvalReport` prints a fixed-width table sorted by detector name, with no timestamps or absolute paths, so an unchanged run gives an identical report.
 
-- `loadEvalCases` reads a corpus directory's `cases.json` and returns validated `EvalCase` entries sorted by case ID.
-- `loadThresholds` reads the thresholds fixture and accepts either a flat record or a `{ thresholds: ... }` wrapper.
-
-Sorting cases by ID helps keep evaluation results stable across runs.
-
-### Run evaluations
-
-`runEval` processes cases from the selected corpora by passing each input to an injected `DetectFn`. The `firedFor` helper checks whether any returned match has a `policyId` or `category` equal to the case's labeled detector.
-
-The harness aggregates true positives, false negatives, false positives, and true negatives for each detector. It computes the false-negative rate (`fnRate`) as `falseNeg / positives` and returns the results in an `EvalReport`.
-
-`pureDetect` provides a `DetectFn` backed by the shipped deterministic detection pipeline. Because the detection function is injectable, callers can also supply another implementation, such as a stub for testing.
-
-### Check thresholds and format reports
-
-`gateEval` compares each detector's `fnRate` with its configured maximum. If a detector has no threshold entry, its ceiling defaults to `0`. The function returns a pass or fail result with human-readable reasons for violations.
-
-`formatEvalReport` produces a fixed-width plaintext table ordered by detector name. It omits timestamps and absolute paths, so unchanged inputs produce a stable, git-diffable report.
+A corpus that cannot be read is a failure, not an empty corpus. `loadEvalCases` throws `EvalCorpusError` when the file is missing, is not valid JSON, has no cases, or has a malformed entry. `runEval` records that corpus in `invalidCorpora` and carries on with the others.
 
 ## Key concepts
 
-- **EvalCase** — A labeled input containing an ID, input text, expected outcome (`"positive"` or `"negative"`), and detector name.
-- **DetectFn** — The detection function accepted by the harness, which takes input text and returns `DetectorMatch[]`. `pureDetect` supplies the standard implementation.
-- **DetectorEval** — Per-detector counts for true positives, false negatives, false positives, and true negatives, plus the derived `fnRate`.
-- **EvalReport** — The evaluation result, including the corpora processed, total case count, and detector metrics.
-- **ThresholdEntry / Thresholds** — The committed maximum false-negative rates, keyed by detector name.
-- **GateResult** — The pass/fail outcome from `gateEval`, including reasons when thresholds are exceeded.
-- **DEFAULT_CORPORA** — The canonical corpus families: `injection`, `exfil`, `structured-pii`, and `secret`.
+- **EvalCase**: a labeled case with an `id`, the `input` text, an `expected` value of `"positive"` or `"negative"`, and a `detector` name.
+- **DetectFn**: the injected detection function. It takes input text and returns `DetectorMatch[]`.
+- **DetectorEval**: per-detector counts (`truePos`, `falseNeg`, `falsePos`, `trueNeg`) and the derived `fnRate`.
+- **EvalReport**: the corpora evaluated, the total case count, the per-detector results and `invalidCorpora`.
+- **Thresholds**: `ThresholdEntry` values with `maxFnRate`, keyed by detector name.
+- **GateResult**: `status` (`pass` or `fail`) and the `reasons` for each failure.
+- **DEFAULT_CORPORA**: the default corpus families, `injection`, `exfil`, `structured-pii` and `secret`.
 
-## Typical workflow
+## Main flows
 
-1. Create a detection function with `pureDetect(cwd)` or provide another `DetectFn`.
-2. Call `runEval` with the fixture root, selected corpora, and detection function.
-3. Load thresholds with `loadThresholds` and pass them with the report to `gateEval`.
-4. Use `formatEvalReport` to produce a stable plaintext summary for review.
+1. Create a detection function with `pureDetect(cwd)`, or supply another `DetectFn` for a test.
+2. Call `runEval` with the fixtures root, the corpora to run and the detection function.
+3. Load the thresholds with `loadThresholds`, then pass them with the report to `gateEval`.
+4. Print the result with `formatEvalReport`.
 
 ---
 

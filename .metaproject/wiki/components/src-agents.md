@@ -13,86 +13,57 @@ VerifiedScope: sha256:d07444ce4a0c823b51d1dab52b8ceb9a2bfaabc20b1d30ac5c8ebb2762
 
 ## Overview
 
-`src/agents` owns the global agent-bootstrap lifecycle: it installs, checks, and removes a managed Metaproject routing block inside each supported AI coding agent's global instruction file (e.g., `~/.claude/CLAUDE.md`, `~/.config/opencode/AGENTS.md`).
-
-### Supported Agent Runtimes
-
-The module supports five runtimes:
-
-| Runtime | ID | File Name | Default Path |
-|---------|-----|-----------|--------------|
-| Claude Code | `claude` | `CLAUDE.md` | `~/.claude/` |
-| OpenCode | `opencode` | `AGENTS.md` | `~/.config/opencode/` |
-| ZCode | `zcode` | `AGENTS.md` | `~/.config/zcode/` |
-| Codex | `codex` | `AGENTS.md` | `~/.config/codex/` |
-| Antigravity | `antigravity` | `AGENTS.md` | `~/.config/antigravity/` |
-
-The module uses HTML comment sentinels to demarcate the block it controls, enabling safe upsert or removal without disturbing user-authored content. This is the only place in the codebase that writes to agent entrypoint files on disk.
+`src/agents` has two jobs. The first is the global bootstrap in `bootstrap.ts`, which installs, checks and removes a managed routing block in the global instruction file of each supported agent runtime. The block sits between `AGENT_BOOTSTRAP_START` and `AGENT_BOOTSTRAP_END` HTML comments, so the user's own content around it is not touched. The second is the agent-definition catalog: it loads persona definitions from `.md` files, compiles them into `spawn_subagent` dispatch input or host export files, and verifies them. `service.ts` re-exports the public surface of both jobs.
 
 ## Architecture
 
-### Two-Layer Design
+### Bootstrap
 
-**Lower Layer — Registry**
+**Bootstrap (`bootstrap.ts`).** `AGENT_BOOTSTRAP_RUNTIMES` is the registry of five runtimes (`claude`, `opencode`, `zcode`, `codex`, `antigravity`). Each entry has an `id`, `label`, `aliases`, a `fileName` and a `filePath(homeRoot)` resolver. `agentBootstrapStatus`, `installAgentBootstrap` and `uninstallAgentBootstrap` work on one runtime. Private helpers `extractManagedBlock`, `removeManagedBlock`, `upsertManagedBlock` and `insertBlockNearTop` find, strip and insert the managed block. The block text comes from `renderAgentBootstrapBlock`. Writes go through `writeContained` (`src/lib/contained-write.ts`), so they stay inside the home root.
 
-`AgentBootstrapRuntime` descriptors are immutable value objects that capture:
+### Catalog, compiler, and exporter
 
-- `id` — stable runtime identifier
-- `label` — human-readable name
-- `aliases` — CLI-acceptable synonyms
-- `fileName` — `AGENTS.md` or `CLAUDE.md`
-- `filePath(homeRoot)` — resolver function returning absolute path
+**Catalog (`catalog.ts`).** `loadAgentCatalog(projectRoot)` reads bundled definitions from the shipped `gdskills` tree and project definitions from `<projectRoot>/.metaproject/agents`. A project definition overrides a bundled one with the same name. Each file is parsed by `parseAgentFrontmatter` (`frontmatter.ts`) and validated by `validateAgentFrontmatter` and `buildAgentDefinition` (`schema.ts`). Failures are returned as errors rather than thrown.
 
-**Upper Layer — Async Operations**
+**Compiler (`compile.ts`).** `compileAgentDefinition(definition, target)` is the one function that turns an `AgentDefinition` into output. It runs `compileAgentHeader`, which validates the definition and refuses a body that repeats `PROMPT_DEFENSE_BASELINE` (`baseline.ts`). The baseline is then prefixed to the body. For `target: "keryx-shell"` it calls `compileKeryxShell`. For the host targets it calls `renderHostExport`, which dispatches to `renderClaudeExport`, `renderCodexExport`, `renderKiroExport` or `renderOpencodeExport`. Every host export embeds the sentinel from `agentManagedSentinelText`. `finalizeAgentContentHash` and `verifyAgentContentHash` manage its `content-sha256` field.
 
-- `agentBootstrapStatus` — read bootstrap block status
-- `installAgentBootstrap` — write bootstrap block to file
-- `uninstallAgentBootstrap` — remove bootstrap block from file
+**Sentinel (`sentinel.ts`).** Defines what "keryx-managed" means for each format (`md`, `toml`, `kiro-json`). The sentinel must sit at a fixed structural position for that format. A substring match elsewhere in the file does not count. `structuralSentinelOf` and `isStructurallyManaged` are the ownership test the exporter uses.
 
-### Block Manipulation
+**Exporter (`export.ts`).** `agentExportSupport` returns `native`, `adapter` or `instruction-only` for a runtime. `keryx-shell` is always `native`. `planAgentExport` returns an action of `create`, `update`, `unchanged`, `refuse-unmanaged`, `refuse-modified` or `compiled-only` by comparing a fresh compile with the file on disk. `writeAgentExport` writes the file through `writeContained` when the plan allows it. `removeManagedAgentExports` removes files that are still managed.
 
-Three private functions handle file content:
+**Verifier (`verify.ts`).** `verifyAgents(projectRoot, options)` loads the catalog and checks each definition: schema validity, tool and policy conflicts, `origin` provenance, and export support per runtime. A `generated` definition must have a stack pack that passes `checkStackPackGateCleared` and must match a fresh `generateStackAgentPair` output. The checks reuse `validateAgentDefinition` and `agentExportSupport` rather than repeating their logic.
 
-- `extractManagedBlock` — locates sentinel-delimited region in a string
-- `removeManagedBlock` — strips block and collapses excess blank lines
-- `upsertManagedBlock` — removes existing block, then inserts fresh one near top (after YAML front-matter and leading `#` heading) via `insertBlockNearTop`
+**Generator (`generate.ts`).** `generateStackAgentPair(pack)` is deterministic. The same stack pack input always produces the same `<id>-code-auditor` and `<id>-build-fixer` definitions, with no timestamp in the output. The read-only auditor and the workspace-write fixer are the two generated definitions. Because the output is stable, `verify.ts` can detect drift with a string comparison.
 
-The bootstrap block text is generated by `renderAgentBootstrapBlock`, which delegates to `renderGlobalMetaprojectBootstrapBlock` in `src/lib/agent-entrypoint-blocks.ts`.
-
-### I/O
-
-All async I/O uses Node's `fs/promises`. Directory creation uses `mkdir({ recursive: true })`, creating missing directories (e.g., `~/.claude`) on first install.
+**Shared leaves.** `tools.ts` maps `AGENT_TOOL_VOCABULARY` onto each host's tool names with `mapToolsForTarget`, and reports anything a target cannot represent. It also defines `ORCHESTRATOR_AGENT_NAMES` and `orchestratorToolProblems`. `policy.ts` maps `policy_profile` values to a keryx-shell policy by name through `resolveKeryxShellPolicy`, without importing the policy object itself.
 
 ## Key Concepts
 
-### Managed Block
+### Managed block (bootstrap)
 
-The region of an agent instruction file delimited by:
+The region of a global agent instruction file delimited by `AGENT_BOOTSTRAP_START` (`<!-- keryx:global-bootstrap -->`) and `AGENT_BOOTSTRAP_END`. Keryx rewrites only this region. Everything outside it is user content. `agentBootstrapStatus` reports whether the block exists, is installed, and matches the current rendering.
 
-```html
-<!-- keryx:global-bootstrap -->
-[block content]
-<!-- /keryx:global-bootstrap -->
-```
+### AgentDefinition
 
-Keryx owns only this region; everything outside it is user content.
+The parsed, schema-valid form of one agent definition file, typed in `types.ts`. Its core fields are `name`, `description`, `role`, `tools`, `model_tier`, `policy_profile`, `skills`, `stacks`, `output_contract`, `isolation` and the Markdown `body`. Schema version 2 adds `execution_kind`, `tool_scope` and `delegation`, which declares child limits that runtime admission may only narrow. `origin.kind` records where the definition came from.
 
-### AgentBootstrapStatus
+### Structural sentinel
 
-Read-only view of an agent file:
+The keryx-managed marker embedded in every compiled export. A file counts as managed only when the sentinel sits at its format's fixed position (see Architecture). Quoting the sentinel text inside prose does not make a file managed.
 
-| Field | Description |
-|-------|-------------|
-| `exists` | Whether the file exists on disk |
-| `installed` | Whether the sentinel is present |
-| `current` | Whether the installed block matches current keryx rendering |
+### Export honesty
 
-### Install/Uninstall Results
+`ExportSupportLevel` is `native`, `adapter` or `instruction-only`. It states how far a host's export is backed by the project's integration data, as reported by `agentExportSupport`.
 
-`AgentBootstrapInstallResult` and `AgentBootstrapUninstallResult` extend `AgentBootstrapStatus` with:
+### Policy profile and tool vocabulary
 
-- `wrote` / `removed` — whether the file was modified
-- `dryRun` — when `true`, status is computed from would-be content rather than disk
+`policy_profile` is `read-only` or `workspace-write`, and `resolveKeryxShellPolicy` maps it to a keryx-shell profile by name. `tools` entries come from `AGENT_TOOL_VOCABULARY`. `mapToolsForTarget` maps them to each host's tool names and reports any entry a host cannot represent.
+
+## Main flows
+
+1. **Export a definition to a host.** The CLI export command in `src/commands/agents-catalog.ts` resolves the name through `loadAgentCatalog` (`catalog.ts`). It then calls `planAgentExport` (`export.ts`), which compiles the definition with `compileAgentDefinition` (`compile.ts`) and checks the file on disk with `isStructurallyManaged` (`sentinel.ts`). The plan is `create`, `update`, `unchanged`, `refuse-unmanaged` or `refuse-modified`. `writeAgentExport` writes the file through `writeContained` only for `create` and `update`, or for `refuse-modified` when `force` is set.
+2. **Verify the catalog.** `verifyAgents` (`verify.ts`) loads the catalog, runs `validateAgentDefinition` on each entry, checks `tools` and `policy_profile` against `tools.ts` and `policy.ts`, and checks a `generated` definition against `checkStackPackGateCleared` and a fresh `generateStackAgentPair` output. It reports each runtime's export support through `agentExportSupport`.
+3. **Install the global routing block.** `resolveAgentBootstrapRuntimes` maps the requested runtime ids or aliases onto `AGENT_BOOTSTRAP_RUNTIMES`. `installAgentBootstrap` reads the runtime's global file, calls `upsertManagedBlock` to replace any existing managed block with the one from `renderAgentBootstrapBlock`, and writes the result with `writeContained`.
 
 ## Public API
 

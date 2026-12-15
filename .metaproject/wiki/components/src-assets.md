@@ -24,30 +24,38 @@ VerifiedScope: sha256:d1f3b373c3de99dd9dc1b0308cf9303d70184190984d6292aff2d6d494
 
 ## Overview
 
-`src/assets` owns the entire asset lifecycle for keryx: pinned provenance via a committed lockfile, local resolution with sha256 verification, on-demand network pull, and seeding of well-known grammar entries. It surfaces a single shared subcommand (`assets list | verify | pull`) that any opt-in module mounts on its own CLI surface. The module is designed around a hard separation between local-only reads and the single network path, so the default code path never opens a socket and all behavior is deterministic and fully testable.
+`src/assets` manages the asset lifecycle for keryx. A committed lockfile pins each asset's URL, version and sha256, local resolution checks bytes before use, and the one network path, `pullAsset`, verifies a download before writing it. The module exposes a single subcommand, `assets list | verify | pull`, that opt-in modules mount on their own CLI, and the default code path opens no socket. It also seeds the tree-sitter grammar entries that `gdgraph symbols enable` needs.
 
 ## How it works
 
-The module is organized in four distinct layers that enforce a strict no-network-by-default policy. The lockfile layer (`lock.ts`) is the foundation: it reads and normalizes `.metaproject/assets.lock.json`, which is a committed, pinned provenance record holding one entry per asset id with version, URL, sha256, and byte size. `normalizeLock` coerces any malformed input into a safe default (never throws), and `registryFromLock` projects the lock into a runtime `AssetRegistry` that the resolver reads, optionally applying per-id user path overrides (tier T1). Above that sits the resolver layer (`resolver.ts`), which walks three candidate tiers in order — a user-configured local path (T1), the well-known pulled cache (T2), and the user's `~/.cache/keryx/assets` directory (T3) — and verifies the sha256 of every candidate on every load, returning `null` on any mismatch so the caller falls back to its deterministic alternative. The pull layer (`pull.ts`) is the sole network path in the entire codebase: it fetches the pinned URL, verifies the downloaded bytes' sha256 before writing anything to disk, and throws hard on any mismatch — a tampered download is refused and never persisted. The seeding layer (`seed.ts`) handles a specialized bootstrap concern: it merges well-known tree-sitter grammar wasm entries into `assets.lock.json` when `keryx gdgraph symbols enable` is run, doing so in a merge-safe, additive-only way that preserves any existing user-pinned or model-asset entries. The command entry point (`command.ts`) ties these layers together as a pure function of `(cwd, module, args)` returning an exit code plus rendered output lines, making it fully testable without a network.
+`lock.ts` reads `.metaproject/assets.lock.json`. `normalizeLock` coerces malformed input to a safe shape without throwing, `loadAssetsLock` reads the file, and `registryFromLock` projects it into the runtime `AssetRegistry`, which carries an optional per-id `path` override.
+
+`resolver.ts` checks two candidate paths for an asset id: the registry's `path` override, then the cache file from `cacheAssetPath`. The cache lives under `assetCacheDir()`, which uses `KERYX_ASSET_CACHE` when it is set and `~/.cache/keryx/assets` otherwise. `resolveAsset` hashes each existing candidate, returns the first one whose sha256 matches as a `ResolvedAsset`, and skips a mismatched file. It returns `null` when no candidate verifies, so the caller takes its deterministic fallback.
+
+`pull.ts` holds `pullAsset`, the only network path in `src/assets`. It fetches the pinned URL through an injectable `AssetFetcher`, hashes the bytes, and throws without writing anything on a mismatch. A verified download is written to the cache and returned as a `ResolvedAsset`.
+
+`seed.ts` adds the five tree-sitter grammar entries in `GRAMMAR_ASSETS` to the lock. `mergeGrammarAssets` only adds missing ids, so existing entries are kept unchanged. `seedAssetsLock` writes the file when the merge changed something or when the file did not exist. A malformed lock is treated as empty.
+
+`command.ts` (`runAssetsSubcommand`) ties these together as a function of `(cwd, module, args)` that returns an exit code and output lines, so it can be tested without a network.
 
 ## Key concepts
 
-- **Asset id**: a `^[a-z0-9-]+$` string that uniquely identifies an asset across the lock, registry, cache, and CLI surface.
-- **`assets.lock.json`**: the committed provenance record stored at `.metaproject/assets.lock.json`; every resolvable asset must appear here with its pinned sha256, url, version, and byte size.
-- **`AssetLockEntry` / `AssetsLock`**: the on-disk lockfile types — what is committed and shared. `normalizeLock` coerces unknown JSON into this shape safely.
-- **`AssetRegistryEntry` / `AssetRegistry`**: the in-memory runtime projection of the lock used by the resolver; adds an optional `path` field for tier T1 user overrides.
-- **Resolution tiers (T1/T2/T3)**: the ordered lookup strategy — user config path first, then the pulled cache, then the global user cache — with sha256 verification at every tier. A `null` return means "use your deterministic fallback."
-- **`ResolvedAsset`**: the resolver's return type carrying the on-disk path, the verified sha256, and a `verified: true` flag.
-- **`AssetFetcher`**: the injectable fetch abstraction in `pull.ts` that decouples the network contract from the verify/write logic, enabling deterministic tests without a real socket.
-- **Grammar seed**: the set of pre-pinned tree-sitter wasm entries (`tree-sitter-typescript`, `tree-sitter-tsx`, `tree-sitter-javascript`) that `seedAssetsLock` merges into the lockfile during gdgraph symbol setup.
+- **Asset id**: a `^[a-z0-9-]+$` string that identifies an asset across the lock, registry, cache and CLI.
+- **`assets.lock.json`**: the committed provenance record at `.metaproject/assets.lock.json`. Each resolvable asset appears here with its pinned sha256, URL, version and byte size.
+- **`AssetLockEntry` / `AssetsLock`**: the on-disk lockfile types. `normalizeLock` maps unknown JSON onto them.
+- **`AssetRegistryEntry` / `AssetRegistry`**: the in-memory projection of the lock that the resolver reads. It adds the optional `path` override.
+- **Resolution candidates**: the per-id `path` override first, then the cache file. Each is verified by sha256, and a checksum mismatch causes the candidate to be skipped. A `null` result means the caller should use its fallback.
+- **`ResolvedAsset`**: the resolver's return value, carrying the on-disk path, the verified sha256 and `verified: true`.
+- **`AssetFetcher`**: the injectable fetch function in `pull.ts`. It separates the network from the hash-and-write logic, so tests run without a socket.
+- **Grammar seed**: the five pinned tree-sitter grammar entries in `GRAMMAR_ASSETS` that `seedAssetsLock` merges into the lock.
 
 ## Main flows
 
-**`assets list` — enumerate and spot-check all declared assets.** `runAssetsSubcommand` calls `loadAssetsLock` to read and normalize the lockfile, then `registryFromLock` to build the runtime registry. For each asset id in sorted order it calls `resolveAsset`, which walks the T1/T2/T3 candidate paths and verifies the sha256 of any file found; the result is printed as `[resolved]` or `[missing]` and the command returns exit code 0.
+**`assets list`: show each declared asset.** `runAssetsSubcommand` loads the lock with `loadAssetsLock`, builds the registry with `registryFromLock`, and calls `resolveAsset` for each id in sorted order. Each id is printed as `resolved` or `missing`. A checksum mismatch also resolves to nothing. **`assets verify`** runs the same check and prints `verified` or `unverified`, and it exits 1 when any asset fails.
 
-**`assets pull <id>` — download, verify, and cache a pinned asset.** `runAssetsSubcommand` delegates to `pullAsset` in `pull.ts` with the full `AssetsLock`. `pullAsset` looks up the entry, calls the (optionally injected) fetcher for the pinned URL, computes the sha256 of the downloaded bytes, and throws if it does not match — refusing to write. On a match it persists the bytes to the asset cache directory (overridable via `KERYX_ASSET_CACHE`) and returns a `ResolvedAsset`. This is the only place in keryx that opens a network socket.
+**`assets pull <id>`: download, verify and cache.** `runAssetsSubcommand` hands the id to `pullAsset`, which looks up the pinned entry, calls the fetcher for the pinned URL, and hashes the bytes. A mismatch throws and nothing is written. On a match the bytes are written to the cache directory and the output reports the path. This is the only network path in `src/assets`.
 
-**Grammar seeding during gdgraph setup.** When `keryx gdgraph symbols enable` runs, it calls `seedAssetsLock` with the `.metaproject/` root. `seedAssetsLock` reads and parses the existing lockfile (treating malformed input as empty), then calls `mergeGrammarAssets` to add any missing entries from `GRAMMAR_ASSETS` while preserving all existing entries unchanged. If the merge produces a change, the updated lock is written back atomically. After seeding, the user can run `keryx gdgraph assets pull` to fetch and verify each grammar wasm via the standard pull flow.
+**Grammar seeding.** `seed.ts` describes its seeding as the step that lets `keryx gdgraph symbols enable` and then `keryx gdgraph assets pull` fetch and verify real grammars. `seedAssetsLock` reads the existing lock, treats malformed input as empty, merges in the `GRAMMAR_ASSETS` entries, and writes the file only when the merge changed it or the file did not exist.
 
 ---
 

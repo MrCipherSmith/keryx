@@ -16,47 +16,38 @@ Summary: `src/health/sources` groups 8 file(s). Depends on `src/health`, `src/te
 
 ## Overview
 
-The module provides adapters for quality tools, including ESLint, TypeScript, dependency auditing, tests, and SonarQube. Adapters detect whether a tool can be used, run it or import an existing report when supported, and parse its output into normalized findings.
-
-The parent `src/health` module uses `FINDING_ADAPTERS` to gather findings during a health run. `NoImportError` signals that an adapter does not support importing an existing report.
+This module holds one adapter per external finding source: ESLint, oxlint, TypeScript (`tsc`), tests, dependency audit and SonarQube. `FINDING_ADAPTERS` in `index.ts` lists them in that order. Each adapter detects whether its tool applies, runs the tool or imports an existing report, and parses the output into normalized `Finding` objects. `runAdapter` in the parent `src/health/run.ts` drives them.
 
 ## How it works
 
-Adapters implement the `SourceAdapter` contract defined in `src/health/types`. The adapters are collected in `index.ts` and share helper functions from `helpers.ts`.
+Every adapter is a `SourceAdapter` object (defined in `src/health/types.ts`) with `id`, `detect`, `run`, `import`, `parse` and sometimes `validate`. `helpers.ts` supplies what they share: `resolveBin`, `makeFinding`, `slugify`, `normalizePath` and `NoImportError`.
 
-An adapter’s lifecycle has three stages:
-
-1. **Detect:** Determine whether the tool is available, should be skipped because it is unconfigured, or is missing or unreachable.
-2. **Run or import:** Run the tool or load an existing report. The `resolveBin` helper prefers a project-local binary over one found on the system path. Adapters without import support signal that by throwing `NoImportError`.
-3. **Parse:** Convert the result into `Finding` objects. Adapters use `makeFinding` to build findings with normalized file paths, scope, provenance, and a deterministic ID.
-
-The tests adapter can consult the testing module for a compatible cached report. This allows a health run to reuse test results instead of running tests again.
+- **Detect** returns a `SourceStatus`. The linters and TypeScript return `skipped` when the project has no config for them (an ESLint config file, an oxlint config or package entry, `tsconfig.json`). With a config present, they return `missing` when no binary resolves and `available` otherwise.
+- **Run or import.** `run` spawns the tool through `runCommand`. `import` reads an existing report, or throws `NoImportError` when the source has none: oxlint, TypeScript and dependency audit never import, and the ESLint adapter imports only `eslint-report.json`. SonarQube is the reverse. Its `run` always throws `NoImportError`, and `import` reads a Sonar issues export.
+- **Parse** maps raw output to findings. `validate`, where present, tells `runAdapter` whether the output had a recognized format, so garbage output is a failure rather than zero findings.
 
 ## Key concepts
 
-- **`SourceAdapter`:** The contract for adapters, including detection, execution or import, and parsing.
-- **`HealthContext`:** Context supplied by the health module, including the working directory, source files, and scope selector.
-- **`RawSourceResult`:** The raw result of a tool run or report import, including output and run metadata.
-- **`Finding`:** A normalized health result with severity, priority, category, location, source attribution, and provenance.
-- **`NoImportError`:** Indicates that an adapter does not support offline report import.
-- **`resolveBin`:** Resolves a tool binary, preferring the project’s local installation.
-- **`makeFinding`:** Creates findings consistently, including their normalized paths, IDs, scope, and provenance.
+- **`NoImportError`:** thrown when an adapter cannot import. In `auto` mode `runAdapter` falls back to `run` on it, except for `tests`.
+- **`resolveBin`:** looks for `node_modules/.bin/<name>` first, then the system path.
+- **`makeFinding`:** builds a `Finding` with a normalized path, a module derived by `moduleOfFile`, provenance, and an id built from source, rule key, file and line.
+- **`capability: "lint"`:** declared by the ESLint and oxlint adapters. The gate treats them as one family.
+- **Priority mapping:** ESLint and oxlint errors are P1 and warnings P2. TypeScript errors are P0 and warnings P2. Failing tests are P0. Dependency audit maps critical and high to P0, moderate to P1 and the rest to P2. SonarQube maps blocker and critical to P0, major to P1, minor to P2 and the rest to P3.
+- **`auditCommand`:** picks `bun audit`, `npm audit` or `pnpm audit` from the lockfile present, and falls back to Bun or npm by which binary exists.
 
 ## Main flows
 
 ### Live tool run
 
-The health orchestrator iterates over `FINDING_ADAPTERS`. An adapter detects whether its tool is usable, runs it when available, and parses the output into findings.
-
-For example, the ESLint adapter parses JSON output and maps each reported message to a finding.
+For ESLint, `run` executes `eslint . --format json`. `parse` reads the per-file message arrays, and each message becomes a finding with its rule id. `validate` rejects JSON that is not an array. The TypeScript adapter runs `tsc --noEmit --pretty false` and parses lines of the form `file(line,col): error TSxxxx: message`.
 
 ### Report import
 
-When an adapter supports importing reports, it can load one instead of running the tool. The imported result goes through the same parsing step as live output.
+The SonarQube adapter looks for `sonar-issues.json`, the same name under `.metaproject/data/health/`, or the path in `SONAR_ISSUES_FILE`. Its `detect` returns `available` only when one exists. `import` loads the file, `parse` maps each issue, and `validate` requires an `issues` array.
 
 ### Test report reuse
 
-The tests adapter checks for a compatible report through the testing module. If one is available, it can import and parse that report. Otherwise, it can run the tests and parse the resulting output.
+The tests adapter asks `loadCompatibleTestingReport` for a report matching the health scope. `detect` returns `available` when one exists. Otherwise it returns `skipped` when the tree has no test files, and `available` or `missing` by whether `bun` resolves. `import` throws `NoImportError` when no report exists. `parse` of an imported report turns each failure into a P0 finding and adds one when the testing context was incomplete. `parse` of a live `bun test` run reads the `(fail)` lines, or reports a non-zero exit with no parseable failure.
 
 ---
 

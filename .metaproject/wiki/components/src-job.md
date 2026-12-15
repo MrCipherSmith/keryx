@@ -14,47 +14,35 @@ Summary: "`src/job` owns the job package behind `keryx job`: the persisted `stat
 
 ## Overview
 
-The module owns the domain contract for job execution and its on-disk record. `types.ts` defines what a job is, `machine.ts` defines which moves are legal, `plans.ts` supplies the default plan for each intent, `store.ts` maps job names to paths and performs schema-checked persistence, and `service.ts` combines these into the six operations behind `keryx job`: init, status, step, document, complete and list.
-
-The job-orchestrator skill's resumption contract is served by the `nextStep` field of a status report, which is read from disk rather than recalled. The CLI is the only writer of job state, and the module's end-to-end tests drive it through the real `jobCommand` entry point rather than hand-built state.
+`src/job` owns the state of a job package under `.metaproject/jobs/<name>/`. It defines the phases, intents, steps, metrics and documents, the rules for moving between them, and the service that records each change in `state.json` and `journal.md`. Every change goes through one service that holds a per-job file lock and validates the state against the `job-orchestrator-state` schema before writing it. `keryx job status` reads the next open step from disk, so a resuming agent does not depend on memory.
 
 ## How it works
 
-The module has five layers, each with one responsibility:
+The module has five files, each with one job:
 
-- **Contract (`types.ts`)**: the type definitions. Field names are the schema's snake_case names, because the root of `state.json` is `additionalProperties: false`. Step status is stored with an underscore (`in_progress`) and accepted on the command line hyphenated (`in-progress`).
-- **Rules (`machine.ts`)**: pure functions with no I/O. They hold the phase and step transition tables, the definition of a terminal step, `firstOpenStep`, flag parsing, and the completion gate `evaluateJobGate`. A `failed` step is not terminal, and a `conditional` step is not exempt from the gate.
-- **Templates (`plans.ts`)**: `defaultPlan(intent)` returns fresh pending steps for `implement`, `analyze`, `review` or `custom`. Conditional steps stay in the plan, and a conditional step that did not run must be recorded as `skipped`.
-- **Persistence (`store.ts`)**: resolves `.metaproject/jobs/<name>` paths, enforces the job-name pattern before any path is built, reads `state.json`, and writes it only after it validates against the schema loaded through `loadSchema("job-orchestrator-state")`. It also appends lines to `journal.md` and maps document types to file names.
-- **Service (`service.ts`)**: `createJobService` takes an injected clock and implements the operations. Every mutation runs through `mutate`, which takes a per-job lock file, reads the state, applies the change, sets `updated_at`, writes the state, and appends a journal line.
+- **Contract (`types.ts`)**: the type definitions. Field names are snake_case because the root of `state.json` has `additionalProperties: false`. A step status is stored as `in_progress` and accepted on the command line as `in-progress`.
+- **Rules (`machine.ts`)**: pure functions. `PHASE_TRANSITIONS` allows PLAN to EXECUTION and EXECUTION to COMPLETION. `STEP_TRANSITIONS` lists the legal step moves. `isTerminalStep` treats `completed` and `skipped` as terminal, and `failed` is not terminal. `firstOpenStep` and `evaluateJobGate` are here too.
+- **Templates (`plans.ts`)**: `defaultPlan(intent)` returns fresh pending steps for `implement`, `analyze`, `review` or `custom`. A conditional step stays in the plan, and one that did not run must be recorded as `skipped`.
+- **Persistence (`store.ts`)**: checks the job name against `JOB_NAME_PATTERN` before any path is built. `writeJob` validates the state against the schema loaded through `loadSchema("job-orchestrator-state")` and then writes it atomically. `appendJournal` adds lines to `journal.md`.
+- **Service (`service.ts`)**: `createJobService` takes an injected `now`. Each mutation runs through `mutate`, which takes a per-job lock with `withFileLock`, loads the state, applies the change, sets `updated_at`, writes the state, and appends a journal line.
 
-Two behaviours are worth noting. The retry counter is persisted in `metrics.steps[].retries`, so a loop bound survives a session restart: the first attempt leaves it at 0, and each re-entry into `in_progress` adds one. The package moves from PLAN to EXECUTION on the first step change, so status never reports PLAN while work is underway.
+Two behaviours matter. The retry counter lives in `metrics.steps[].retries`, so a loop bound survives a restart: the first attempt leaves it at 0 and each re-entry into `in_progress` adds one. The package moves from PLAN to EXECUTION on the first step change, so status never reports PLAN while work is under way.
 
 ## Key concepts
 
-- **Job phase**: `JobPhase` is `CONTEXT`, `PLAN`, `EXECUTION` or `COMPLETION`. `PHASE_TRANSITIONS` in `machine.ts` allows PLAN to EXECUTION and EXECUTION to COMPLETION. `init` opens a package in PLAN.
-- **Job intent**: `JobIntent` is one of `implement`, `analyze`, `review` or `custom`, listed in `JOB_INTENTS`. It selects the default plan, and `parseIntent` treats an absent value as `implement`.
-- **Job step**: `JobStep` carries `id`, `type`, `agent` and `status`, with optional `depends` and `conditional`. `JobStepStatus` is the persisted spelling, and `JobStepStatusFlag` lists the `--status` values the CLI accepts.
-- **Job context**: `JobContext` holds `project_dir`, `base_branch` and an optional `JobIssueRef`.
-- **Job plan**: `JobPlan` is the ordered `steps` list plus `current_step`, which is kept at the first non-terminal step.
-- **Job documentation**: `JobDocumentation` lists `documents_created` as file names. `DOCUMENT_TYPES` fixes four types (`analysis`, `implementation-report`, `review`, `verification-report`). The type is carried in the file name because the schema types the array as strings.
-- **Job metrics**: `JobMetrics` holds one `JobStepMetric` row per step. The service writes `retries`, `status`, the start and completion timestamps, and `duration_ms`. The token and total fields are declared in the types but not written by this module.
-- **Job state and reporting**: `JobState` is the persisted record. `JobStatusReport` is what `status` returns, including `nextStep`, `open`, `failed`, `retries` and `documents`. `JobSummary` is one row of `list`.
-- **Service dependencies**: `JobServiceDeps` injects `now`, so timestamps can be controlled in tests.
+- **JobPhase**: `CONTEXT`, `PLAN`, `EXECUTION` or `COMPLETION`. `init` opens a package in `PLAN`.
+- **JobIntent**: `implement`, `analyze`, `review` or `custom`. It selects the default plan, and `parseIntent` treats an absent value as `implement`.
+- **JobStep**: `id`, `type`, `agent` and `status`, with optional `depends` and `conditional`. `JobStepStatusFlag` lists the `--status` values the CLI accepts.
+- **JobPlan**: the ordered `steps` plus `current_step`, which is the first non-terminal step. Completion removes it.
+- **Documents**: `DOCUMENT_TYPES` is `analysis`, `implementation-report`, `review` and `verification-report`. The type is carried in the file name, because the schema types `documents_created` as an array of strings.
+- **JobStepMetric**: one row per step with `retries`, `status`, timestamps and `duration_ms`. `total_tokens` is declared in the types, but this module does not write it.
+- **JobStatusReport**: what `status` returns, including `nextStep`, `open`, `failed`, `retries` and `documents`.
 
 ## Main flows
 
-### 1. Initialization
-
-`init` rejects an existing package directory and parses the intent. It creates `.metaproject/jobs/<name>/`, builds a `JobState` in PLAN from `defaultPlan(intent)`, and sets `plan.current_step` to the first open step. It writes `journal.md` from `renderJournal`, then writes `state.json` through `writeJob`, which refuses any state that does not validate against the job-orchestrator-state schema.
-
-### 2. Step changes
-
-`step` parses `--status` before opening the package, so a bad value fails without touching disk. Inside `mutate`, `assertStepTransition` checks the step's current status against `STEP_TRANSITIONS`. The step's metric row is then updated: re-entering `in_progress` after an earlier start increments `retries`, and reaching a terminal status or `failed` sets `completed_at` and `duration_ms`. The package phase moves to EXECUTION, `current_step` is recomputed, and the journal receives a `step:` line that includes the retry count.
-
-### 3. Completion, status and documents
-
-`complete` runs `evaluateJobGate` and refuses while any step is open or failed, naming them in the error. Otherwise it moves the package to COMPLETION and removes `current_step`. `status` builds its `JobStatusReport` from the same gate and the metrics, so a resuming agent reads the next step from disk. `document` copies the source file into the package as `<type><source extension>` and records the name once in `documents_created`. `list` returns one `JobSummary` per package whose `state.json` can be read, and skips the rest.
+1. **Initialization.** `init` rejects an existing package directory and parses the intent. It creates `.metaproject/jobs/<name>/`, builds a `JobState` in `PLAN` from `defaultPlan(intent)`, sets `plan.current_step` to the first open step, writes `journal.md`, and then writes `state.json` through `writeJob`.
+2. **Step changes.** `step` parses `--status` before it opens the package, so a bad value leaves the disk untouched. Inside `mutate`, `assertStepTransition` checks the move against `STEP_TRANSITIONS`. Re-entering `in_progress` after an earlier start adds a retry. A terminal status or `failed` sets `completed_at` and `duration_ms`. The phase moves to `EXECUTION`, `current_step` is recomputed, and the journal gets a `step:` line with the retry count.
+3. **Completion and documents.** `complete` runs `evaluateJobGate` and refuses while any step is open or failed, naming them in the error. Otherwise it moves the package to `COMPLETION` and removes `current_step`. `document` copies the file into the package as `<type><extension>` and records the name once in `documents_created`. `list` skips any package whose `state.json` cannot be read.
 
 ---
 

@@ -13,26 +13,26 @@ Summary: "`src/harness/evidence` defines the evidence record shapes the harness 
 
 ## Overview
 
-This module defines what a piece of harness evidence looks like and how sensitive content is kept out of it. `types.ts` holds type-only shapes (`EvidenceRecord` and its causal, artifact and provenance parts) that mirror the frozen `evidence-record.schema.json`, so a constructed record can be validated against that schema unchanged. `redaction.ts` holds the runtime, `redactForPersistence`, which decides what may be written to storage. Its file headers cite acceptance scenario SC_R11 and ADR-0001 item 6, which asks that every meaningful action be linked to a redacted evidence record.
+This module owns the shape of harness evidence and the rule that keeps protected content out of stored evidence. Evidence lets a harness action point at a hash-addressed artifact instead of an unverifiable free-text claim. `types.ts` holds the record types, which mirror the frozen `evidence-record.schema.json`. `redaction.ts` holds the only runtime code, `redactForPersistence`, which decides what may be written to storage.
 
 ## How it works
 
-The two files do not depend on each other at runtime. `types.ts` is declarations only; its header states it has no runtime, so it carries no determinism concerns. A record is assembled from four parts:
+The two files do not depend on each other at runtime. `types.ts` is declarations only. A record is assembled from four parts:
 
-- `EvidenceCausalIds` ties the record to a run, with required `runId`, `sessionId` and `correlationId`, and optional `parentEventId`, `attemptId` and `branchId`.
-- `EvidenceArtifactRef` points at the artifact through `artifactId`, `kind`, an optional `path`, and a lowercase sha-256 `hash`.
+- `EvidenceCausalIds` links the record to a run, with required `runId`, `sessionId` and `correlationId`, and optional `parentEventId`, `attemptId` and `branchId`.
+- `EvidenceArtifactRef` names the artifact by `artifactId`, `kind`, an optional `path` and a sha-256 `hash`.
 - `EvidenceProvenance` records a `trustLevel` (`trusted`, `untrusted`, `derived` or `unknown`) and a `sourceKind`, with optional `sourceHash` and `taintIds`.
 - `kind` classifies the record with the closed `EvidenceKind` union.
 
-`redactForPersistence(content, deps)` is a pure function of its inputs. The secret scanner is not bundled; it is injected as `deps.scan`, which returns a `ScanResult`. The function branches on that result in a fixed order. A `scanFailed` result is terminal: it returns `{ blocked: true, reason }` and nothing else, so unscanned content cannot leak. A flagged result replaces the preview with a placeholder of the form `[redacted:<category>] N chars withheld` and sets provenance `redaction: "full"`. A clean result keeps the preview verbatim, with category `"none"` and `redaction: "none"`. Every non-blocked result also carries a sha-256 hash of the raw content, which callers can use as an artifact `hash`.
+`redactForPersistence(content, deps)` is a pure function of its inputs. It calls the injected `deps.scan` exactly once, which returns a `ScanResult`, and branches in a fixed order. A `scanFailed` result is terminal: it returns `{ blocked: true, reason }` and nothing else. A flagged result replaces the preview with `[redacted:<category>] N chars withheld` and sets provenance `redaction: "full"`. A clean result keeps the preview verbatim, with category `"none"` and `redaction: "none"`. Every non-blocked result also carries the sha-256 `hash` of the raw content.
 
 ## Key concepts
 
 ### Evidence identity
 
 - **`EvidenceRecord`** — The immutable unit of evidence: `schemaVersion` (always 1), `evidenceId`, `causal`, `kind`, `artifact`, `provenance`, and an RFC3339 `recordedAt`.
-- **`EvidenceKind`** — A closed union: `context`, `tool-result`, `receipt`, `test`, `health`, `security`, `review`, `completion-gate` and `custom`. The tests check that an invented kind fails schema validation.
-- **`EvidenceCausalIds`** — The linkage back to a run. The tests check that a record without it fails schema validation.
+- **`EvidenceKind`** — A closed union: `context`, `tool-result`, `receipt`, `test`, `health`, `security`, `review`, `completion-gate` and `custom`.
+- **`EvidenceCausalIds`** — The linkage back to a run, with `runId`, `sessionId` and `correlationId` required.
 
 ### Provenance and artifacts
 
@@ -52,12 +52,12 @@ The two files do not depend on each other at runtime. `types.ts` is declarations
 
 1. The caller supplies a `scan` function in `RedactionDeps`. The module does not choose a scanner.
 2. `redactForPersistence(content, deps)` calls `deps.scan(content)` once.
-3. If the scan reports `scanFailed`, the result is `{ blocked: true, reason }`, and the reason text states that persistence is blocked.
+3. If the scan reports `scanFailed`, the result is `{ blocked: true, reason }`, and the reason says persistence is blocked.
 4. Otherwise the preview is masked when `hasSecret` is true and kept verbatim when it is not. The hash and provenance are attached in both cases.
 
 ### Building a validated evidence record
 
-The tests show the intended use. A caller takes the `hash` from a non-blocked redaction result as `artifact.hash`, fills in `causal`, `kind` and `provenance`, and checks the record with `validateAgainstSchema("evidence-record.schema.json", ...)` from `src/contracts/validator`. Nothing in this module constructs records or runs that validator; the step is exercised only by `src/harness/evidence/redaction.test.ts`.
+This module does not construct `EvidenceRecord` values or run a schema validator. A caller that builds a record takes the `hash` from a non-blocked redaction result and fills in `causal`, `kind` and `provenance` itself.
 
 ## Public API
 

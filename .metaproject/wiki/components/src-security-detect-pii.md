@@ -12,42 +12,39 @@ Summary: `src/security/detect/pii` groups 2 file(s). Depends on `src/capability`
 
 ## Overview
 
-`src/security/detect/pii` provides an optional named-entity recognition (NER) adapter for the deterministic PII detectors in `src/security/detect`. It exposes a `CapabilitySpec` registered under the ID `security.piiNer`. The capability seam loads the adapter lazily, keeping the optional NER runtime out of the static import graph.
-
-When the runtime and model asset are available, the adapter adds recognized person, location, and organization spans to the shared `DetectorMatch` stream. If either dependency is unavailable, detection falls back to the deterministic baseline.
+`src/security/detect/pii` is an optional named-entity recognition (NER) adapter for the deterministic PII detector `detectPii` in `src/security/detect`. It builds a `CapabilitySpec` with id `PII_NER_ID` (`"security.piiNer"`). The capability seam loads it lazily, so the NER runtime never enters the static import graph. When it is available, it adds person, location and organization spans as `pii` matches. When it is not, the deterministic detectors stand alone.
 
 ## How it works
 
-The adapter is implemented in `ner-adapter.ts` and has three main parts:
+`ner-adapter.ts` has three parts.
 
-- **Factory:** `makeNerSpec` creates a `CapabilitySpec<string, DetectorMatch[]>`. Its optional configuration includes a dependency name, a model-asset ID, and an injectable `NerRecognizer`. `piiNerSpec` is a convenience wrapper for a specific runtime package and asset.
-- **Capability adapter:** The factory’s `load()` callback returns an adapter with `isAvailable()` and `run(content)` methods. Availability depends on resolving the configured optional dependency and asset. `run` uses the injected recognizer when provided, or the runtime bridge otherwise.
-- **Runtime bridge and conversion:** `runRuntimeRecognizer` uses structural duck typing to call the runtime’s `pipeline("token-classification", model)` without a static package import. Its output is converted to `NerEntity` values, then `nerMatchesFrom` maps entities to `DetectorMatch` values. Location and geo-political labels map to the `"address"` mask; person and organization labels map to `"name"`.
-
-The adapter assigns opaque replacement masks rather than preserving matched text. Errors or unavailable optional dependencies are handled through the capability seam, which falls back to deterministic detection and uses `warn-once` to avoid repeated warnings.
+- **Spec factory.** `makeNerSpec` returns a spec with the optional dependency and asset named in `MakeNerSpecOptions`. The adapter from its `load({ dep, asset })` reports `isAvailable()` as true only when every declared dependency and asset resolved. Its `run(content)` uses an injected `NerRecognizer` if present and `runRuntimeRecognizer` otherwise. `piiNerSpec(runtime, modelAssetId)` is the shipped wrapper that `runDetectorsAsync` calls.
+- **Runtime bridge.** `runRuntimeRecognizer` treats the dependency as an object with a `pipeline` function. It builds a `"token-classification"` pipeline on the asset path and maps each row with numeric `start` and `end` to a `NerEntity`. It reads the label from `entity_group` or `entity`. It throws if the runtime shape is wrong, and the seam handles the error.
+- **Conversion.** `nerMatchesFrom` skips empty or inverted spans and emits `DetectorMatch` values with category `pii`, policy id `pii.ner`, severity `low`, and the entity score as confidence (0.6 when absent).
 
 ## Key concepts
 
-- **`NerEntity`** — An entity span with character offsets (`start` and `end`), a matched `value`, a `label` such as `PERSON`, `LOCATION`, or `ORG`, and an optional confidence `score`.
-- **`NerRecognizer`** — A function accepting text and returning `NerEntity[]`, either directly or asynchronously. It supports deterministic testing without downloading a model.
-- **`CapabilitySpec` and `CapabilityAdapter`** — Abstractions from `src/capability/seam`. A spec declares optional dependencies and assets; the seam resolves them and loads an adapter with availability and run methods.
-- **Deterministic baseline and NER additions** — NER adds findings to the deterministic detector results; it does not replace them. When NER is unavailable, detection uses the deterministic baseline.
-- **Opaque masks** — `nerMatchesFrom` uses `"name"` or `"address"` as replacement values instead of retaining the original matched text.
-- **`warn-once`** — A warning deduplication helper that prevents repeated warnings for an unavailable capability.
+- **`NerEntity`**: `start`, `end`, `value`, `label` (for example PERSON, LOCATION, ORG) and an optional `score`.
+- **`NerRecognizer`**: a function from text to `NerEntity[]`, sync or async, so tests need no model.
+- **Mask by label**: a label containing `LOC` or `GPE` gets mask `"address"`. Any other label gets `"name"`.
+- **Additive findings**: NER matches are merged with the deterministic PII matches and do not replace them.
 
 ## Main flows
 
 ### NER backend available
 
-A caller supplies a `piiNer` spec to `runDetectorsAsync`. The capability seam resolves the optional runtime dependency and model asset, loads the adapter, and checks availability. The adapter then invokes the injected recognizer or the runtime bridge. The resulting entities are converted to PII matches and merged with the synchronous deterministic results.
+1. `runDetectorsAsync` checks `policies.pii` and `backends.piiModel` (enabled, with an `assetId`) and builds the spec with `piiNerSpec`, or uses `specs.piiNer`.
+2. `mergeAdapter` resolves the capability and calls `run`.
+3. `run` gets entities from the recognizer or the runtime bridge, and `nerMatchesFrom` converts them.
+4. The matches are merged with the deterministic results and deduplicated.
 
 ### NER backend unavailable
 
-If the optional dependency or asset cannot be resolved, `isAvailable()` returns `false`. The seam skips the NER run and emits a deduplicated warning. Detection continues with the deterministic PII matches.
+If the dependency or asset does not resolve, the seam returns no adapter and nothing is added. An error thrown by `run` is caught in `mergeAdapter`. Deterministic PII matches remain in both cases.
 
-### Testing with an injected recognizer
+### Test use
 
-Tests can pass a deterministic function through `makeNerSpec({ recognizer })`. This avoids requiring a runtime package or model download while exercising entity conversion and the detector merge path.
+A test passes `recognizer` to `makeNerSpec`. The runtime call is skipped and entity conversion and merging can be tested without a model download.
 
 <!-- keryx:reference:begin v=1 hash=c35de29e40832092c6ddbf2f8c0444953b1153f6dd0945030293763fdffe20dd -->
 ## Reference (from code graph)
