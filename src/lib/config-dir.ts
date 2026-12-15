@@ -477,6 +477,36 @@ export function writeOwnerOnlyFileAtomic(file: string, body: string): void {
 }
 
 /**
+ * Atomically replace a user-global file with contents that carry NO write bit
+ * (mode 0444), for a file whose reader refuses it while any write bit is set
+ * (the assistant's `rights.json`).
+ *
+ * The mode is set on the temporary file BEFORE the rename, so the destination
+ * is never visible with a write bit, not even between the rename and a later
+ * chmod. Replacing a destination that itself has no write bit works because
+ * `rename` needs write permission on the directory, not on the file it
+ * replaces. Same error contract as {@link writeOwnerOnlyFileAtomic}: an
+ * unrenamed temporary file is removed and the failure rethrown.
+ */
+export function writeReadOnlyFileAtomic(file: string, body: string): void {
+  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, body, { encoding: "utf8", mode: 0o600 });
+    if (process.platform !== "win32") {
+      chmodSync(temporary, 0o444);
+    }
+    renameSync(temporary, file);
+  } catch (cause) {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // The rename may already have consumed the temporary path.
+    }
+    throw cause;
+  }
+}
+
+/**
  * Resolve the config directory, create it if absent, and force it owner-only.
  *
  * Every writer of a file in this directory must call this instead of

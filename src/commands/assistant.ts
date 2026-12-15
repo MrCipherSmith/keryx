@@ -5,18 +5,31 @@
 //
 //   start | stop | status [--json] | pending [--json] | revoke <id> --reason <why>
 //   telegram set-token | telegram set-chat <chatId> <userId,...>
+//   telegram set-users <userId,...> | telegram set-topic <name>
+//   config set <key> <value>
+//   rights show [--json] | rights set (JSON on stdin)
 //   run (hidden, foreground loop the detached child executes)
 //
 // `status --json` and `pending --json` print the view shapes of src/assistant/display.ts exactly, the
 // same shapes the Shell `/assistant` command and the Desktop panel render. Nothing here prints a bot
 // token: `set-token` reads it from stdin or a prompt without echo and hands it to the owner-only
-// token file, and every message it prints is built from fixed words.
+// token file, and every message it prints is built from fixed words. `set-token` takes no argument
+// at all, so a token typed on the command line is refused without being echoed.
+//
+// The write verbs (flow 541, task T9, AC7, AC8) go through the same validators the loaders use:
+// config.json through config-write.ts, rights.json through rights-write.ts (the operator-side writer;
+// the assistant process never imports it).
 //
 // There is no `reset-breaker` verb: the breaker is phase A2.
 
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
+import { setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
 import { revokeDecision } from "../assistant/journal";
+import { assistantRightsPath } from "../assistant/paths";
+import { loadRights, type Rights } from "../assistant/rights";
+import { replaceRightsFile } from "../assistant/rights-write";
+import { FLOOR_CLASSES } from "../assistant/types";
 import { runAssistant, startAssistant, stopAssistant, type RunAssistantOptions, type RunAssistantResult } from "../assistant/process";
 import { saveAssistantBotToken, saveAssistantTelegramConfig } from "../assistant/telegram-config";
 
@@ -33,6 +46,8 @@ export interface SignalTarget {
 export interface AssistantCommandDeps {
   /** Reads the bot token from stdin or a prompt without echo. */
   readSecret?: () => Promise<string>;
+  /** Reads a whole piped document from stdin (`rights set`). */
+  readInput?: () => Promise<string>;
   run?: (options: RunAssistantOptions) => Promise<RunAssistantResult>;
   /** The process that receives SIGTERM and SIGINT for `run`. Default: the real process. */
   signalTarget?: SignalTarget;
@@ -174,7 +189,14 @@ async function runTelegram(args: string[], deps: AssistantCommandDeps): Promise<
   const sub = args[0];
   const rest = args.slice(1);
   if (sub === "set-token") {
-    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant telegram set-token", { valueFlags: [HIDDEN_DIR_FLAG] });
+    // Checked before the flag refusal, which would echo an unknown `--token=<value>` back.
+    if (positionals(rest, [HIDDEN_DIR_FLAG]).length > 0 || rest.some((word) => word.startsWith("--") && word !== HIDDEN_DIR_FLAG)) {
+      fail(
+        "telegram set-token takes no arguments: the token is read from standard input only, so it never lands in shell history or a process list. " +
+          "Pipe it (printf '%s' \"$TOKEN\" | keryx assistant telegram set-token) or run it on a terminal to be asked without echo. Nothing was saved.",
+      );
+      return;
+    }
     let token: string;
     try {
       token = await (deps.readSecret ?? readSecretFromStdin)();
@@ -213,7 +235,165 @@ async function runTelegram(args: string[], deps: AssistantCommandDeps): Promise<
     else fail(saved.reason);
     return;
   }
-  fail(`Unknown assistant telegram subcommand: ${sub ?? "(none)"}. Use set-token or set-chat.`);
+  if (sub === "set-users") {
+    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant telegram set-users", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const words = positionals(rest, [HIDDEN_DIR_FLAG]);
+    if (words.length !== 1) {
+      fail("Usage: keryx assistant telegram set-users <allowedUserId,allowedUserId,...>");
+      return;
+    }
+    const ids = (words[0] as string).split(",");
+    const saved = setAssistantTelegramUsers(ids, dirOf(rest));
+    if (!saved.ok) {
+      fail(`Not saved: ${saved.reason}. config.json is unchanged.`);
+      return;
+    }
+    const count = saved.config.telegram.allowedUserIds?.length ?? 0;
+    console.log(`Telegram allowed users set: ${count} user${count === 1 ? "" : "s"}.`);
+    console.log("This applies immediately: a running assistant uses the new allowlist from its next press or poll; no restart is needed.");
+    return;
+  }
+  if (sub === "set-topic") {
+    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant telegram set-topic", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const words = positionals(rest, [HIDDEN_DIR_FLAG]);
+    if (words.length !== 1) {
+      fail('Usage: keryx assistant telegram set-topic "<topic name>" (quote a name with spaces)');
+      return;
+    }
+    reportConfigSet("telegram.topicName", setAssistantConfigValue("telegram.topicName", words[0] as string, dirOf(rest)));
+    return;
+  }
+  fail(`Unknown assistant telegram subcommand: ${sub ?? "(none)"}. Use set-token, set-chat, set-users or set-topic.`);
+}
+
+function reportConfigSet(key: string, saved: ReturnType<typeof setAssistantConfigValue>): void {
+  if (!saved.ok) {
+    fail(`Not saved: ${saved.reason}. config.json is unchanged.`);
+    return;
+  }
+  console.log(`Saved ${key} in config.json.`);
+  console.log("A running assistant reads some settings only when it starts: restart it (keryx assistant stop, then start) to be sure it uses the new value.");
+}
+
+const CONFIG_SET_USAGE = `Usage: keryx assistant config set <key> <value>   (keys: ${SETTABLE_CONFIG_KEYS.join(", ")})`;
+
+function runConfig(args: string[]): void {
+  const sub = args[0];
+  const rest = args.slice(1);
+  if (sub !== "set") {
+    fail(`Unknown assistant config subcommand: ${sub ?? "(none)"}. ${CONFIG_SET_USAGE}`);
+    return;
+  }
+  rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant config set", { valueFlags: [HIDDEN_DIR_FLAG] });
+  const words = positionals(rest, [HIDDEN_DIR_FLAG]);
+  if (words.length !== 2) {
+    fail(CONFIG_SET_USAGE);
+    return;
+  }
+  const [key, value] = words as [string, string];
+  reportConfigSet(key, setAssistantConfigValue(key, value, dirOf(rest)));
+}
+
+/** Read a whole piped stdin. A terminal is refused: the document is piped, never typed at a prompt. */
+export async function readPipedStdin(): Promise<string> {
+  const input = process.stdin;
+  if (input.isTTY === true) throw new Error("standard input is a terminal");
+  const chunks: Buffer[] = [];
+  for await (const chunk of input) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** `rights show --json` shape, schemaVersion 1. */
+export type RightsShowView =
+  | {
+      schemaVersion: 1;
+      outcome: "ok";
+      path: string;
+      source: "defaults" | "file";
+      revision: number | null;
+      rightsVersion: number;
+      floorClasses: string[];
+      rights: Rights;
+    }
+  | { schemaVersion: 1; outcome: "writable" | "invalid" | "unreadable"; path: string; detail: string };
+
+function classLines(entries: Record<string, string>, indent: string): string[] {
+  const keys = Object.keys(entries).sort();
+  return keys.length === 0 ? [`${indent}(none)`] : keys.map((key) => `${indent}${key}: ${entries[key]}`);
+}
+
+function renderRightsText(view: Extract<RightsShowView, { outcome: "ok" }>): string {
+  const lines = [
+    view.source === "file" ? `Rights file: ${view.path} (revision ${view.revision ?? "none"})` : `Rights file: none at ${view.path}; every class is suggest-only.`,
+    `default: ${view.rights.default}`,
+    "classes:",
+    ...classLines(view.rights.classes, "  "),
+    "projects:",
+  ];
+  const projects = Object.keys(view.rights.projects).sort();
+  if (projects.length === 0) lines.push("  (none)");
+  for (const project of projects) lines.push(`  ${project}:`, ...classLines(view.rights.projects[project] ?? {}, "    "));
+  lines.push(`Floor classes (never "answer"): ${view.floorClasses.join(", ")}`);
+  return lines.join("\n");
+}
+
+function runRightsShow(args: string[]): void {
+  rejectUnknownFlags(args, JSON_FLAGS, "assistant rights show", { valueFlags: [HIDDEN_DIR_FLAG] });
+  const dir = dirOf(args);
+  const path = assistantRightsPath(dir);
+  const loaded = loadRights(dir);
+  const json = args.includes("--json");
+  if (!loaded.ok) {
+    const view: RightsShowView = { schemaVersion: 1, outcome: loaded.reason, path, detail: loaded.detail };
+    if (json) console.log(JSON.stringify(view, null, 2));
+    else console.error(`The rights file cannot be used (${loaded.reason}): ${loaded.detail}`);
+    // A file that is there and refused is a finding (1); one that cannot be read at all is "cannot tell" (2).
+    process.exitCode = loaded.reason === "unreadable" ? 2 : 1;
+    return;
+  }
+  const view: RightsShowView = {
+    schemaVersion: 1,
+    outcome: "ok",
+    path,
+    source: loaded.source,
+    revision: loaded.rights.revision ?? null,
+    rightsVersion: loaded.rightsVersion,
+    floorClasses: [...FLOOR_CLASSES],
+    rights: loaded.rights,
+  };
+  console.log(json ? JSON.stringify(view, null, 2) : renderRightsText(view));
+}
+
+async function runRightsSet(args: string[], deps: AssistantCommandDeps): Promise<void> {
+  rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant rights set", { valueFlags: [HIDDEN_DIR_FLAG] });
+  if (positionals(args, [HIDDEN_DIR_FLAG]).length > 0) {
+    fail("rights set takes no arguments: pipe the rights JSON on standard input (keryx assistant rights set < rights.json).");
+    return;
+  }
+  let text: string;
+  try {
+    text = await (deps.readInput ?? readPipedStdin)();
+  } catch {
+    fail("Pipe the rights JSON on standard input: keryx assistant rights set < rights.json. Nothing was written.");
+    process.exitCode = 2;
+    return;
+  }
+  const result = replaceRightsFile(text, dirOf(args));
+  if (result.ok) {
+    console.log(`Rights saved to ${result.path} at revision ${result.revision} (read-only, mode 0444). The assistant uses them from its next request.`);
+    return;
+  }
+  fail(`Rights not saved: ${result.detail}. Nothing was written.`);
+  // Input that cannot be parsed or a file that cannot be read is "cannot tell" (2); a refusal is 1.
+  if (result.reason === "invalid-json" || result.reason === "unreadable") process.exitCode = 2;
+}
+
+async function runRights(args: string[], deps: AssistantCommandDeps): Promise<void> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  if (sub === "show") return runRightsShow(rest);
+  if (sub === "set") return runRightsSet(rest, deps);
+  fail(`Unknown assistant rights subcommand: ${sub ?? "(none)"}. Use show or set.`);
 }
 
 /** The hidden foreground loop. SIGTERM and SIGINT abort it, which is what `keryx assistant stop` sends. */
@@ -250,6 +430,8 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "pending") return runPending(rest);
   if (command === "revoke") return runRevoke(rest);
   if (command === "telegram") return runTelegram(rest, deps);
+  if (command === "config") return runConfig(rest);
+  if (command === "rights") return runRights(rest, deps);
   if (command === "run") return runForeground(rest, deps);
   console.error(`Unknown assistant subcommand: ${command}`);
   printHelp();
@@ -272,6 +454,11 @@ Usage:
   keryx assistant revoke <request-id> --reason "<why>"
   keryx assistant telegram set-token
   keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...>
+  keryx assistant telegram set-users <allowedUserId,allowedUserId,...>
+  keryx assistant telegram set-topic "<topic name>"
+  keryx assistant config set <key> <value>
+  keryx assistant rights show [--json]
+  keryx assistant rights set < rights.json
 
 The assistant watches the requests that opted-in sessions hand it (set KERYX_ASSISTANT=1 for
 the session). It never answers on its own in this release: every request goes to you in its
@@ -290,5 +477,15 @@ not undo what the session already did with that answer.
 telegram set-token reads the bot token from standard input (pipe it) or asks for it without
 echo, and stores it in an owner-only file. The token is never printed. telegram set-chat saves
 the supergroup id and the Telegram user ids whose button presses count; nobody else can answer.
+telegram set-users replaces only the user ids; telegram set-topic names the assistant's topic.
+
+config set changes one setting of config.json: ${SETTABLE_CONFIG_KEYS.join(", ")}. The value is
+checked exactly as the assistant checks the file; an unknown key or a bad value is refused by name
+and the file is left as it was.
+
+rights show prints the rights file (--json: the same, for a program). rights set reads a whole rights
+document on standard input, refuses one that sets a floor class or the default to "answer" (naming
+it), and writes the file read-only with its revision one above the previous file. The running
+assistant reads it on its next request.
 `);
 }

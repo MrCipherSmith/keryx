@@ -1,0 +1,255 @@
+// AC8 (flow 541, task T9, R25): `keryx assistant rights set` takes a rights document on stdin, refuses one
+// that opens a floor class or the default to `answer` (naming it) and then writes nothing, and writes an
+// accepted one with no write bit and a revision one above the previous file. The running decider loads
+// the new file on its next request. Only the operator's command imports the writer.
+
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { assistantCommand, type RightsShowView } from "../commands/assistant";
+import { createAssistantProvider } from "./answer-provider";
+import type { ProposeInput, ProposeResult } from "./model-tier";
+import { assistantRightsPath, ensureAssistantDir } from "./paths";
+import { loadRights } from "./rights";
+import { replaceRightsFile } from "./rights-write";
+import { FLOOR_CLASSES, type AssistantRequest } from "./types";
+
+let dir: string;
+let out: string[];
+let err: string[];
+const realLog = console.log;
+const realError = console.error;
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), "keryx-assistant-rights-write-"));
+  out = [];
+  err = [];
+  console.log = (...parts: unknown[]): void => {
+    out.push(parts.map(String).join(" "));
+  };
+  console.error = (...parts: unknown[]): void => {
+    err.push(parts.map(String).join(" "));
+  };
+});
+
+afterEach(() => {
+  console.log = realLog;
+  console.error = realError;
+  rmSync(dir, { recursive: true, force: true });
+  process.exitCode = 0;
+});
+
+async function rightsSet(doc: unknown): Promise<void> {
+  const text = typeof doc === "string" ? doc : JSON.stringify(doc);
+  await assistantCommand(["rights", "set", "--dir", dir], { readInput: async () => text });
+}
+
+/** A read-only rights file put in place the way an operator would, before any `rights set`. */
+function putReadOnlyRights(doc: unknown): string {
+  ensureAssistantDir(dir);
+  const file = assistantRightsPath(dir);
+  writeFileSync(file, JSON.stringify(doc), { mode: 0o600 });
+  chmodSync(file, 0o444);
+  return file;
+}
+
+const posix = process.platform !== "win32";
+
+describe("a floor class or the default set to answer is refused and nothing is written", () => {
+  test("every floor class, at the class level: refused naming the class, no file created", async () => {
+    for (const cls of FLOOR_CLASSES) {
+      err.length = 0;
+      process.exitCode = 0;
+      await rightsSet({ version: 1, classes: { [cls]: "answer" } });
+      expect({ cls, exit: process.exitCode }).toEqual({ cls, exit: 1 });
+      expect(err.join("\n")).toContain(`classes.${cls} is a floor class`);
+      expect(existsSync(assistantRightsPath(dir))).toBe(false);
+    }
+  });
+
+  test("a floor class opened in one project only is refused too", async () => {
+    await rightsSet({ version: 1, projects: { "/work/a": { publish: "answer" } } });
+    expect(process.exitCode).toBe(1);
+    expect(err.join("\n")).toContain('projects["/work/a"].publish is a floor class');
+    expect(existsSync(assistantRightsPath(dir))).toBe(false);
+  });
+
+  test('"default": "answer" is refused naming the default', async () => {
+    await rightsSet({ version: 1, default: "answer" });
+    expect(process.exitCode).toBe(1);
+    expect(err.join("\n")).toContain('"default" cannot be "answer"');
+    expect(existsSync(assistantRightsPath(dir))).toBe(false);
+  });
+
+  test("an existing file stays byte for byte and mode for mode after a refusal", async () => {
+    const file = putReadOnlyRights({ version: 1, revision: 4, classes: { "read-only-tool": "answer" } });
+    const before = { text: readFileSync(file, "utf8"), mode: statSync(file).mode, mtime: statSync(file).mtimeMs };
+    await rightsSet({ version: 1, classes: { "read-only-tool": "answer", destructive: "answer" } });
+    expect(process.exitCode).toBe(1);
+    expect(err.join("\n")).toContain("destructive");
+    expect({ text: readFileSync(file, "utf8"), mode: statSync(file).mode, mtime: statSync(file).mtimeMs }).toEqual(before);
+  });
+
+  test("the writer itself refuses a floor answer, whoever calls it", () => {
+    const result = replaceRightsFile(JSON.stringify({ version: 1, classes: { "self-request": "answer" } }), dir);
+    expect(result).toMatchObject({ ok: false, reason: "refused" });
+    expect(result.ok ? "" : result.detail).toContain("self-request");
+    expect(existsSync(assistantRightsPath(dir))).toBe(false);
+  });
+
+  test("input that is not JSON exits 2 and writes nothing", async () => {
+    await rightsSet("{ not json");
+    expect(process.exitCode).toBe(2);
+    expect(err.join("\n")).toContain("not valid JSON");
+    expect(existsSync(assistantRightsPath(dir))).toBe(false);
+  });
+
+  test("a positional argument is refused; the document comes on stdin only", async () => {
+    let read = false;
+    await assistantCommand(["rights", "set", "rights.json", "--dir", dir], {
+      readInput: async () => {
+        read = true;
+        return "{}";
+      },
+    });
+    expect(process.exitCode).toBe(1);
+    expect(read).toBe(false);
+  });
+});
+
+describe("an accepted file", () => {
+  test("is written with no write bit and revision 1, and the loader accepts it", async () => {
+    await rightsSet({ version: 1, classes: { "read-only-tool": "answer", "project-shell": "never" } });
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(out.join("\n")).toContain("revision 1");
+    const file = assistantRightsPath(dir);
+    if (posix) {
+      expect(statSync(file).mode & 0o222).toBe(0);
+      expect(statSync(file).mode & 0o777).toBe(0o444);
+    }
+    const loaded = loadRights(dir);
+    expect(loaded).toMatchObject({ ok: true, source: "file" });
+    if (!loaded.ok) return;
+    expect(loaded.rights.revision).toBe(1);
+    expect(loaded.rights.classes).toEqual({ "read-only-tool": "answer", "project-shell": "never" });
+  });
+
+  test("replaces a read-only file in one step with a revision one higher; an input revision is replaced", async () => {
+    putReadOnlyRights({ version: 1, revision: 7 });
+    const first = loadRights(dir);
+    await rightsSet({ version: 1, revision: 2, classes: { "project-write": "never" } });
+    expect(process.exitCode ?? 0).toBe(0);
+    const second = loadRights(dir);
+    expect(second.ok && second.rights.revision).toBe(8);
+    expect(second.ok && second.rightsVersion).not.toBe(first.ok && first.rightsVersion);
+    if (posix) expect(statSync(assistantRightsPath(dir)).mode & 0o222).toBe(0);
+
+    await rightsSet({ version: 1, classes: { "project-write": "suggest-only" } });
+    const third = loadRights(dir);
+    expect(third.ok && third.rights.revision).toBe(9);
+  });
+
+  test("a previous file the loader refuses (a write bit) still has its revision climbed above, and is made read-only", async () => {
+    const file = putReadOnlyRights({ version: 1, revision: 3 });
+    if (posix) chmodSync(file, 0o644);
+    expect(loadRights(dir)).toMatchObject({ ok: false, reason: "writable" });
+    await rightsSet({ version: 1 });
+    const loaded = loadRights(dir);
+    expect(loaded.ok && loaded.rights.revision).toBe(4);
+  });
+
+  test("no temporary file is left beside it", async () => {
+    await rightsSet({ version: 1 });
+    await rightsSet({ version: 1, default: "never" });
+    expect(readdirSync(path.dirname(assistantRightsPath(dir))).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+});
+
+describe("the decider loads the new file on its next request", () => {
+  function request(): AssistantRequest {
+    return {
+      id: "r1",
+      sessionId: "s1",
+      project: "/work/demo",
+      class: "read-only-tool",
+      kind: "permission",
+      tool: "read_file",
+      args: { path: "src/a.ts" },
+      reason: "read a source file",
+      raisedAt: "2026-12-14T10:00:00.000Z",
+      sessionStateRef: "t1",
+    };
+  }
+
+  test("one provider, two requests: suggest-only before, rights-never after rights set, with no restart", async () => {
+    let proposals = 0;
+    const propose = async (_input: ProposeInput): Promise<ProposeResult> => {
+      proposals += 1;
+      return { ok: true, text: '{"answer":"allow","reason":"reads one file"}', model: { providerId: "fake", modelId: "m" }, tier: "light" };
+    };
+    const provider = createAssistantProvider({ dir, propose, tier: "light" });
+
+    const before = await provider.consider(request());
+    expect(before).toMatchObject({ kind: "escalate", reason: "suggest-only" });
+    expect(proposals).toBe(1);
+
+    await rightsSet({ version: 1, classes: { "read-only-tool": "never" } });
+    expect(process.exitCode ?? 0).toBe(0);
+
+    const after = await provider.consider(request());
+    expect(after).toMatchObject({ kind: "escalate", reason: "rights-never" });
+    expect(proposals).toBe(1);
+  });
+});
+
+describe("rights show", () => {
+  test("--json prints the versioned view of the file just written", async () => {
+    await rightsSet({ version: 1, classes: { "read-only-tool": "answer" } });
+    out.length = 0;
+    await assistantCommand(["rights", "show", "--json", "--dir", dir]);
+    const view = JSON.parse(out.join("\n")) as RightsShowView;
+    expect(Object.keys(view).sort()).toEqual(["floorClasses", "outcome", "path", "revision", "rights", "rightsVersion", "schemaVersion", "source"]);
+    expect(view).toMatchObject({ schemaVersion: 1, outcome: "ok", source: "file", revision: 1, path: assistantRightsPath(dir) });
+    if (view.outcome !== "ok") return;
+    expect(view.floorClasses).toEqual([...FLOOR_CLASSES]);
+    expect(view.rights.classes).toEqual({ "read-only-tool": "answer" });
+  });
+
+  test("with no file it shows the defaults; a writable file is reported with exit 1", async () => {
+    await assistantCommand(["rights", "show", "--dir", dir]);
+    expect(out.join("\n")).toContain("every class is suggest-only");
+    out.length = 0;
+    if (!posix) return;
+    chmodSync(putReadOnlyRights({ version: 1 }), 0o644);
+    await assistantCommand(["rights", "show", "--json", "--dir", dir]);
+    expect(JSON.parse(out.join("\n"))).toMatchObject({ schemaVersion: 1, outcome: "writable" });
+    expect(process.exitCode).toBe(1);
+  });
+});
+
+describe("only the operator's command imports the writer", () => {
+  // A plain walk, not lib/config-dir.scan: that scanner's own guard pins the exact list of its importers.
+  // Every loading position: `from "…"`, `import "…"`, `import("…")`, `require("…")`, with or without an extension.
+  const LOADS_WRITER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'`][^"'`]*\brights-write(?:\.[cm]?[jt]s)?["'`]/;
+
+  test("the pattern sees every loading spelling", () => {
+    for (const line of ['import { a } from "./rights-write";', "export * from '../assistant/rights-write.ts';", 'await import("./rights-write.js")', 'require("./rights-write")']) {
+      expect({ line, loads: LOADS_WRITER.test(line) }).toEqual({ line, loads: true });
+    }
+    expect(LOADS_WRITER.test('import { loadRights } from "./rights";')).toBe(false);
+  });
+
+  test("no production module but src/commands/assistant.ts loads rights-write", () => {
+    const root = path.join(import.meta.dir, "..");
+    const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter(
+      (file) => /\.[cm]?[jt]sx?$/.test(file) && !file.includes(".test.") && !file.includes("node_modules"),
+    );
+    expect(files.length).toBeGreaterThan(200);
+    const importers = files
+      .filter((file) => !file.endsWith(`rights-write.ts`))
+      .filter((file) => LOADS_WRITER.test(readFileSync(path.join(root, file), "utf8")))
+      .map((file) => file.split(path.sep).join("/"));
+    expect(importers).toEqual(["commands/assistant.ts"]);
+  });
+});

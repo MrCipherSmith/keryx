@@ -3354,6 +3354,11 @@ keryx assistant pending [--json]
 keryx assistant revoke <request-id> --reason "<why>"
 keryx assistant telegram set-token
 keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...>
+keryx assistant telegram set-users <allowedUserId,allowedUserId,...>
+keryx assistant telegram set-topic "<topic name>"
+keryx assistant config set <key> <value>
+keryx assistant rights show [--json]
+keryx assistant rights set < rights.json
 ```
 
 | Subcommand | Description |
@@ -3365,8 +3370,13 @@ keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...>
 | `revoke <request-id> --reason "<why>"` | Mark a recorded operator answer as revoked in the assistant's own decision journal. The reason is required. The session already acted on the answer; nothing is undone there. A request that was only escalated or dropped has no answer to revoke. |
 | `telegram set-token` | Store the assistant's bot token in an owner-only file. The token is read from standard input (`printf '%s' "$TOKEN" \| keryx assistant telegram set-token`) or, on a terminal, from a prompt that does not echo it. It is never printed. |
 | `telegram set-chat <chatId> <allowedUserId,...>` | Save the supergroup (forum) the assistant's topic lives in and the Telegram user ids whose presses and replies count. Nobody else can answer; with no list, nobody can. |
+| `telegram set-users <allowedUserId,...>` | Replace only the allowed Telegram user ids, keeping the chat. Every id must be a positive whole number. A running assistant uses the new list from its next press or poll. |
+| `telegram set-topic "<topic name>"` | Name the assistant's forum topic (at most 128 characters). Without it the topic is `<hostname> assistant`. |
+| `config set <key> <value>` | Change one setting in the assistant's `config.json`: `deadlineSeconds` (1–3600), `tiers.triage` or `tiers.judgement` (`light` or `standard`), `telegram.topicName`. The value is checked by the same rules the assistant applies when it loads the file. An unknown key or a bad value is refused by name, exits 1, and leaves the file as it was. Some settings are read only at start, so restart a running assistant to be sure. |
+| `rights show [--json]` | Print the rights file: its path, `revision`, the default, the per-class and per-project rights, and the floor classes. With no file, every class is `suggest-only`. A file the assistant would refuse (a write bit, invalid content) is reported with exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, revision, rightsVersion, floorClasses, rights }`, or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
+| `rights set` | Replace the rights file with the JSON document read from standard input (`keryx assistant rights set < rights.json`). The document is checked by the assistant's own loader rules: one that sets a floor class or `"default"` to `"answer"` is refused, naming the class, and nothing is written. An accepted file is written read-only (mode `0444`, replacing the old read-only file in one step) with `revision` one above the previous file's; any `revision` in the input is replaced. The running assistant reads it on its next request; the assistant itself never writes this file. Unparseable input exits 2, a refusal 1. |
 | `run` | The foreground loop `start` spawns. Not meant to be typed: it stops on `SIGTERM` or `SIGINT`, and removes its lock and pid files on the way out. |
-| `--json` | With `status` or `pending`: print the same JSON the Shell `/assistant` command and the Desktop panel render. |
+| `--json` | With `status` or `pending`: print the same JSON the Shell `/assistant` command and the Desktop panel render. With `rights show`: the rights view described above. |
 
 `status --json` prints one object: `running`, `pid`, `telegram` (`"not-configured"`,
 `"configured"`, or `{ "lastError": { "kind", "host" } }`), `sourcesCovered`,
@@ -3376,8 +3386,8 @@ keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...>
 token, a Telegram user id or the arguments of a request.
 
 In `keryx shell`, `/assistant` prints the same status and `/assistant pending`
-the same list. Starting, stopping, revoking and the Telegram setup stay in the
-CLI.
+the same list. Starting, stopping, revoking, the Telegram setup, `config set`
+and the rights file stay in the CLI.
 
 ---
 
