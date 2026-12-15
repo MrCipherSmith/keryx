@@ -15,11 +15,12 @@
 // Every read goes through `readConfigFile` and every write through the guarded helpers of
 // src/lib/config-dir.ts. This module never names a config-dir resolver; paths come from ./paths.
 // `readdirSync` appears once, to list file NAMES in the inbox (no content is read that way, and the
-// file reads stay bounded). `linkSync`/`unlinkSync` appear once, in `writeResolution`, to publish a
-// body that the guarded exclusive-create helper already wrote owner-only.
+// file reads stay bounded). `linkSync` appears once, in `writeResolution`, to publish a body that the
+// guarded exclusive-create helper already wrote owner-only; `unlinkSync` removes that temp file, and a
+// stale one (`statSync` reads its age only) when `listRequestIds` scans the inbox.
 
 import { randomBytes } from "node:crypto";
-import { existsSync, linkSync, readdirSync, unlinkSync } from "node:fs";
+import { existsSync, linkSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
@@ -150,29 +151,74 @@ export function writeRequest(request: AssistantRequest, dir?: string): boolean {
 export function writeResolution(id: string, resolution: AssistantResolution, dir?: string): boolean {
   ensureAssistantDir(dir, INBOX_DIRNAME);
   const target = resolutionFile(id, dir);
+  const body = `${JSON.stringify(resolution, null, 2)}\n`;
   // Not a `.json` name, so `listRequestIds` never mistakes it for a request.
-  const temp = `${target}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
-  if (!createOwnerOnlyFileExclusive(temp, `${JSON.stringify(resolution, null, 2)}\n`)) throw new Error("resolution temp file already exists");
+  const temp = `${target}${TEMP_MARK}${process.pid}-${randomBytes(6).toString("hex")}`;
+  let created: boolean;
+  try {
+    created = createOwnerOnlyFileExclusive(temp, body);
+  } catch (error) {
+    // A write that failed after the create (ENOSPC, EIO) leaves a partial temp file: remove it.
+    removeQuietly(temp);
+    throw error;
+  }
+  if (!created) throw new Error("resolution temp file already exists");
   try {
     linkSync(temp, target);
     return true;
   } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST") return false;
+    const code = errorCode(error);
+    if (code === "EEXIST") return false;
+    // A filesystem without hard links (FAT/exFAT, some network or FUSE mounts): fall back to the exclusive create.
+    // The first writer still wins (`O_EXCL`); a reader may briefly see the file before its body is written there.
+    if (code !== undefined && NO_HARD_LINKS.has(code)) return createOwnerOnlyFileExclusive(target, body);
     throw error;
   } finally {
+    removeQuietly(temp);
+  }
+}
+
+const TEMP_MARK = ".tmp-";
+/** `link` errors that mean the filesystem cannot hard-link, not that the publish lost or failed. */
+const NO_HARD_LINKS: ReadonlySet<string> = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS"]);
+/** A temp file older than this is a leftover of a crashed or failed writer (a live publish takes milliseconds). */
+export const STALE_TEMP_MS = 60 * 60 * 1000;
+
+function errorCode(error: unknown): string | undefined {
+  return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : undefined;
+}
+
+function removeQuietly(file: string): void {
+  try {
+    unlinkSync(file);
+  } catch {
+    // Already gone; the published name is the one that counts.
+  }
+}
+
+/** Remove resolution temp files left by a writer that crashed or failed, once they are older than `STALE_TEMP_MS`. */
+function sweepStaleTemps(inbox: string, names: readonly string[], now = Date.now()): void {
+  for (const name of names) {
+    if (!name.includes(`.resolution.json${TEMP_MARK}`)) continue;
+    const file = path.join(inbox, name);
     try {
-      unlinkSync(temp);
+      if (now - statSync(file).mtimeMs > STALE_TEMP_MS) unlinkSync(file);
     } catch {
-      // Already gone; the published name is the one that counts.
+      // Gone already, or not ours to remove: the listing goes on.
     }
   }
 }
 
-/** Request ids present in the inbox, by file name only. Names that are not request ids are ignored. */
+/**
+ * Request ids present in the inbox, by file name only. Names that are not request ids are ignored. The scan
+ * also removes resolution temp files older than `STALE_TEMP_MS` (see `writeResolution`).
+ */
 export function listRequestIds(dir?: string): string[] {
   const inbox = assistantInboxDir(dir);
   if (!existsSync(inbox)) return [];
-  return readdirSync(inbox)
+  const names = readdirSync(inbox);
+  sweepStaleTemps(inbox, names);
+  return names
     .filter((name) => name.endsWith(".json") && !name.endsWith(".resolution.json"))
     .map((name) => name.slice(0, -".json".length))
     .filter(isRequestId)

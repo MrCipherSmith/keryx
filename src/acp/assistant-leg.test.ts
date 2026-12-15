@@ -227,6 +227,25 @@ describe("the question leg", () => {
     await raced;
   });
 
+  test("a cut is marked in the text and recorded on the row, so Allow picks nothing (logic F-001)", async () => {
+    const desktop = pendingDesktop();
+    const long = { ...ask, options: [{ id: "a", label: "Concise", description: "d".repeat(600), recommended: true }, { id: "b", label: "Detailed", description: "long" }] };
+    const raced = raceWithAssistant({
+      desktop: desktop.promise,
+      assistant: seamOf().askLeg({ sessionId: "s", project: "/work/app", request: long, stateRef: "r" }),
+      cancelDesktop: () => undefined,
+    });
+    const row = await waitFor(() => listPending(dir)[0]);
+    const args = row.args as { truncated?: boolean; options: Array<{ description: string }> };
+    expect(args.truncated).toBe(true);
+    expect(args.options[0]?.description).toHaveLength(500);
+    expect(args.options[0]?.description.endsWith("…")).toBe(true);
+    resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "operator" }, dir);
+    await Bun.sleep(40);
+    desktop.resolve({ kind: "result", result: "desktop" } as unknown as AcpClientRequestOutcome);
+    expect((await raced).from).toBe("desktop");
+  });
+
   const cases: Array<[string, AskUserRequest, { decision: "allow" | "deny" } | { decision: "other"; text: string }, unknown]> = [
     ["allow picks the single recommended option", ask, { decision: "allow" }, "a"],
     ["deny is the question's cancel", ask, { decision: "deny" }, ASK_USER_CANCEL],
@@ -389,9 +408,24 @@ describe("each verb on each kind, pressed in Telegram", () => {
       expect((await raced).from).toBe("desktop");
     });
 
+    test("allow on a question whose recommended option is long but not cut: offered (logic F-001)", async () => {
+      const api = new FakeBotApi();
+      const long = { ...ask, options: [{ id: "a", label: "Concise", description: "d".repeat(500), recommended: true }, { id: "b", label: "Detailed", description: "long" }] };
+      const raced = start(long, pendingDesktop());
+      const pressed = await pressThrough(api, "allow");
+      expect(pressed.offered).toEqual(["allow", "deny", "other"]);
+      expect(await raced).toEqual({ from: "assistant", answer: "a" });
+    });
+
+    // The leg cuts a description at 500 characters; the operator would allow text they never saw (logic F-001, SEC-R2-001).
+    const cutOptions: AskUserRequest["options"] = [
+      { id: "a", label: "Concise", description: `${"d".repeat(550)} and then deletes the branch`, recommended: true },
+      { id: "b", label: "Detailed", description: "long" },
+    ];
     for (const [name, request] of [
       ["no recommended option", { ...ask, options: ask.options.map((o) => ({ ...o, recommended: false })) }],
       ["a floor-class (irreversible) question", { ...ask, irreversible: true }],
+      ["a question whose recommended option's 600-character description was cut", { ...ask, options: cutOptions }],
     ] as const) {
       test(`allow on ${name}: not offered, refused when pressed, nothing recorded`, async () => {
         const api = new FakeBotApi();

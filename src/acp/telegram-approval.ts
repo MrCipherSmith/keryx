@@ -52,7 +52,9 @@ export async function raceProjectedApproval(options: {
       if (outcome.kind !== "answered" || outcome.source !== "telegram") {
         // "shell" is what the topic is told for an answer given at the desktop, and it says so in the topic.
         // An answer the operator gave through the assistant (flow 540) was also given elsewhere, not cancelled:
-        // its reason is "assistant", which the topic (remote/client.ts closeByFor) closes as answered elsewhere.
+        // its reason is "assistant". remote/client.ts closeByFor knows only "cancelled" and "shell" and turns any
+        // other reason into "shell", so the session topic closes it with "Answered in the shell at <time>." (the
+        // close text in src/remote/http-surface.ts), not with a text of its own for the assistant.
         // An answer given in the Hub was not given there: its close is the plain one, which claims no origin.
         // The Hub and the session topic never project the same tool (server.ts, the call of this race), but the
         // assistant leg can run beside the session topic for the same ask.

@@ -13,7 +13,10 @@
 //
 // The operator can never allow what they cannot see. The full request is shown up to `DETAIL_MAX`
 // characters; when anything is still cut, no Allow button is offered and the message says to answer at
-// the session. A permission offers Allow and Deny (an own text means nothing to a permission). A
+// the session. The same holds for a question the session leg had to cut before it wrote the row (the row
+// carries `truncated: true`), and for a request holding bidi, zero-width, format or control characters:
+// those are shown as `⟦U+XXXX⟧` everywhere in the message, and a line break inside an option is shown as
+// `⏎`, so option text cannot fake an option line. A permission offers Allow and Deny (an own text means nothing to a permission). A
 // question offers Deny (the session's cancel), Other (an option id or label, or an own answer when the
 // question allows one), and Allow only when exactly one option is recommended and the question is not
 // a floor class, so Allow always selects an option the message names. The offered verbs are kept with
@@ -46,7 +49,7 @@ import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { escapeHtml } from "../remote/format-html";
 import { isBotApiError, type BotApi, type InlineKeyboard } from "../remote/types";
 import { redactSensitiveText } from "../security/service";
-import { effectiveClass, type AnswerOutcome, type AnswerProvider } from "./answer-provider";
+import { decidedBeforeModel, effectiveClass, type AnswerOutcome, type AnswerProvider } from "./answer-provider";
 import { listPending, requestStatus, resolveRequest } from "./broker";
 import { journalDropped, journalEscalation, journalUndelivered, type DecisionBase } from "./journal";
 import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
@@ -89,6 +92,11 @@ export interface AskRowArgs {
   question: string;
   options: AskRowOption[];
   allowFreeform: boolean;
+  /**
+   * The session leg cut the question, a label or a description before the row was written. The row then
+   * cannot show what the operator would allow, so Allow is never offered for it (logic F-001, SEC-R2-001).
+   */
+  truncated: boolean;
 }
 
 export const ASK_TOOL = "_keryx/ask_user";
@@ -112,19 +120,52 @@ export function askArgsOf(request: Pick<AssistantRequest, "kind" | "tool" | "arg
       recommended: option.recommended === true,
     });
   }
-  return { question, options: parsed, allowFreeform: allowFreeform === true };
+  return { question, options: parsed, allowFreeform: allowFreeform === true, truncated: request.args.truncated === true };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Characters that change what the operator reads without being seen (SEC-R2-002): bidi embeddings,
+// overrides and isolates (Trojan Source), zero-width and other format characters, line and paragraph
+// separators, and control characters. Tab, line feed and carriage return are ordinary whitespace.
+// Everything shown makes them visible as `⟦U+XXXX⟧`, and a request that holds one is never allowed with
+// one press: what the operator reads may differ in order or structure from what Allow approves.
+
+const HIDDEN_CHAR = /(?![\t\n\r])[\p{Cc}\p{Cf}  ]/u;
+const HIDDEN_CHARS = /(?![\t\n\r])[\p{Cc}\p{Cf}  ]/gu;
+
+/** True when `text` holds a character `markHidden` would make visible. */
+export function hasHiddenChars(text: string): boolean {
+  return HIDDEN_CHAR.test(text);
+}
+
+/** `text` with every bidi, format and control character (but tab, LF, CR) replaced by `⟦U+XXXX⟧`. */
+export function markHidden(text: string): string {
+  return text.replace(HIDDEN_CHARS, (char) => `⟦U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}⟧`);
+}
+
+/** A label or description on one line: an embedded line break is shown as a visible `⏎`, never as a new line. */
+function flattenLines(text: string): string {
+  return text.replace(/\r\n|[\r\n  ]/g, " ⏎ ");
+}
+
+/** The request holds a character that changes what the operator reads (see `markHidden`). */
+export function requestHasHiddenChars(request: AssistantRequest): boolean {
+  return hasHiddenChars(fullRequestText(request));
 }
 
 export type AllowTarget = { ok: true; option: AskRowOption } | { ok: false; reason: string };
 
 /**
  * The option Allow selects on a question: the single recommended one, shown in the message. Refused for a
- * floor class (an irreversible question is `destructive`) and when not exactly one option is recommended.
+ * floor class (an irreversible question is `destructive`), for a question the session leg had to cut, for
+ * one holding hidden characters, and when not exactly one option is recommended.
  */
 export function askAllowTarget(request: AssistantRequest): AllowTarget {
   const args = askArgsOf(request);
   if (args === undefined) return { ok: false, reason: "the question cannot be read" };
   if (isFloorClass(effectiveClass(request))) return { ok: false, reason: "this kind of question is never answered with one press" };
+  if (args.truncated) return { ok: false, reason: "the question was cut before it reached the assistant, so it is not shown in full" };
+  if (requestHasHiddenChars(request)) return { ok: false, reason: "the question holds hidden or direction-changing characters" };
   const recommended = args.options.filter((option) => option.recommended);
   if (recommended.length !== 1 || recommended[0] === undefined) return { ok: false, reason: "no single option is recommended" };
   return { ok: true, option: recommended[0] };
@@ -132,7 +173,7 @@ export function askAllowTarget(request: AssistantRequest): AllowTarget {
 
 /** The verbs a request kind can use at all, before anything about the message is known. */
 export function kindVerbs(request: AssistantRequest): CallbackVerb[] {
-  if (!isAskRow(request)) return ["allow", "deny"];
+  if (!isAskRow(request)) return requestHasHiddenChars(request) ? ["deny"] : ["allow", "deny"];
   return askAllowTarget(request).ok ? ["allow", "deny", "other"] : ["deny", "other"];
 }
 
@@ -225,7 +266,8 @@ const REASON_MAX = 300;
 export const DETAIL_MAX = 1_500;
 
 function oneLine(text: string, max: number): string {
-  const flat = redactSensitiveText(text).replace(/\s+/g, " ").trim();
+  // Hidden characters are made visible before whitespace is folded (`\s` also matches U+FEFF and U+2028).
+  const flat = markHidden(redactSensitiveText(text)).replace(/\s+/g, " ").trim();
   return flat.length > max ? `${clipSafe(flat, max - 1)}…` : flat;
 }
 
@@ -281,13 +323,17 @@ function clipSafe(text: string, max: number): string {
   return text.slice(0, end);
 }
 
-/** The full request as the operator reads it before allowing: every argument, redacted, whitespace kept. */
+/**
+ * The full request as the operator reads it before allowing: every argument, whitespace kept. Each option
+ * stays on its own line: a line break inside an id, label or description is shown as `⏎`, so option text
+ * cannot draw an extra option line or a false "(recommended)" mark (SEC-R2-002). Not yet redacted or marked.
+ */
 function fullRequestText(request: AssistantRequest): string {
   const ask = askArgsOf(request);
   if (ask !== undefined) {
     const options = ask.options.map((option) => {
-      const description = option.description.trim().length === 0 ? "" : ` - ${option.description}`;
-      return `${option.id}: ${option.label}${option.recommended ? " (recommended)" : ""}${description}`;
+      const description = option.description.trim().length === 0 ? "" : ` - ${flattenLines(option.description)}`;
+      return `${flattenLines(option.id)}: ${flattenLines(option.label)}${option.recommended ? " (recommended)" : ""}${description}`;
     });
     return [ask.question, "", "Options:", ...options, "", `Own answer allowed: ${ask.allowFreeform ? "yes" : "no"}`].join("\n");
   }
@@ -306,8 +352,10 @@ export interface RenderedEscalation {
   inlineKeyboard: InlineKeyboard;
   /** The verbs the buttons offer; kept with the record so a press of any other verb is refused. */
   verbs: CallbackVerb[];
-  /** False when the full request was cut: then no Allow button is offered. */
+  /** False when the full request was cut, here or by the session leg before the row was written: then no Allow button is offered. */
   fullyShown: boolean;
+  /** True when the request held hidden characters (shown as `⟦U+XXXX⟧`): then no Allow button is offered. */
+  hiddenChars: boolean;
 }
 
 const BUTTON_TEXT: Record<CallbackVerb, string> = { allow: "Allow", deny: "Deny", other: "Other answer" };
@@ -319,11 +367,17 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
     view.suggestion === undefined
       ? "none."
       : `${oneLine(view.suggestion.verdict, 20)}. ${oneLine(view.suggestion.reason, REASON_MAX)}`;
-  const full = redactSensitiveText(fullRequestText(request));
-  const fullyShown = full.length <= DETAIL_MAX;
-  const shown = fullyShown ? full : `${clipSafe(full, DETAIL_MAX)}…`;
+  const raw = fullRequestText(request);
+  const hiddenChars = hasHiddenChars(raw);
+  const full = markHidden(redactSensitiveText(raw));
+  // A row the session leg cut is not shown in full however short it is now (logic F-001, SEC-R2-001).
+  const cutBySession = askArgsOf(request)?.truncated === true;
+  const fitsHere = full.length <= DETAIL_MAX;
+  const fullyShown = fitsHere && !cutBySession;
+  const shown = fitsHere ? full : `${clipSafe(full, DETAIL_MAX)}…`;
   const ask = isAskRow(request);
-  const verbs = kindVerbs(request).filter((verb) => verb !== "allow" || fullyShown);
+  // kindVerbs already drops Allow for a cut question and for hidden characters; the length is checked here.
+  const verbs = kindVerbs(request).filter((verb) => verb !== "allow" || (fullyShown && !hiddenChars));
   const lines = [
     `<b>Request</b>: ${escapeHtml(requestLine(request))}`,
     `<b>Class</b>: ${escapeHtml(effectiveClass(request))}`,
@@ -333,8 +387,13 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
     `<b>Full request</b>:`,
     `<pre>${escapeHtml(shown.length === 0 ? request.tool : shown)}</pre>`,
   ];
-  if (!fullyShown) {
+  if (!fitsHere) {
     lines.push(`<b>Not shown in full</b>: ${escapeHtml("the request is longer than this message can show, so Allow is not offered here; answer at the session to allow it.")}`);
+  } else if (cutBySession) {
+    lines.push(`<b>Not shown in full</b>: ${escapeHtml("the session cut the request before it reached the assistant, so Allow is not offered here; answer at the session to allow it.")}`);
+  }
+  if (hiddenChars) {
+    lines.push(`<b>Hidden characters</b>: ${escapeHtml("the request holds invisible or direction-changing characters, shown as ⟦U+…⟧, so Allow is not offered here.")}`);
   }
   if (ask) {
     const target = askAllowTarget(request);
@@ -351,7 +410,7 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
     ...(firstRow.length === 0 ? [] : [firstRow]),
     ...(verbs.includes("other") ? [row(["other"])] : []),
   ];
-  return { text: lines.join("\n"), inlineKeyboard, verbs, fullyShown };
+  return { text: lines.join("\n"), inlineKeyboard, verbs, fullyShown, hiddenChars };
 }
 
 /** The posted text with one closing line and no buttons. `closing` is plain text; it is escaped here. */
@@ -397,9 +456,21 @@ function currentRightsVersion(dir: string | undefined): number | null {
 /** Time kept back from the model for the send itself, so a post still lands before the deadline. */
 export const SEND_MARGIN_MS = 2_000;
 
-/** The provider's outcome, or a plain escalation when it cannot answer inside `budgetMs`. */
-async function considerWithin(provider: AnswerProvider, row: AssistantRequest, budgetMs: number): Promise<AnswerOutcome> {
-  if (budgetMs <= 0) return { kind: "escalate", reason: "deadline-near" };
+/**
+ * The provider's outcome, or a plain escalation when it cannot answer inside `budgetMs`. A floor-class or
+ * rights-never row never asks the model, so with no time left it keeps its own reason, not `deadline-near`
+ * (logic F-003).
+ */
+async function considerWithin(provider: AnswerProvider, row: AssistantRequest, budgetMs: number, dir: string | undefined): Promise<AnswerOutcome> {
+  if (budgetMs <= 0) {
+    let early: string | undefined;
+    try {
+      early = decidedBeforeModel(row, loadRights(dir));
+    } catch {
+      early = undefined;
+    }
+    return { kind: "escalate", reason: early ?? "deadline-near" };
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<AnswerOutcome>((resolve) => {
     timer = setTimeout(() => resolve({ kind: "escalate", reason: "deadline-near" }), budgetMs);
@@ -454,7 +525,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
     }
 
     // The model gets only the time the session still waits, less the send margin.
-    const outcome = await considerWithin(deps.provider, row, endsAt - now() - SEND_MARGIN_MS);
+    const outcome = await considerWithin(deps.provider, row, endsAt - now() - SEND_MARGIN_MS, deps.dir);
     if (deps.isStopped?.() === true) break;
     // The session may have settled the request elsewhere while the model was thinking.
     const status = requestStatus(row.id, deps.dir);

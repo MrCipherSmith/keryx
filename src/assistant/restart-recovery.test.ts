@@ -3,12 +3,12 @@
 // same directory.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { awaitResolution, listPending, recoverPending, resolveRequest, submitRequest } from "./broker";
 import { assistantInboxDir } from "./paths";
-import { readResolution, writeResolution } from "./store";
+import { readResolution, STALE_TEMP_MS, writeResolution } from "./store";
 import type { AssistantRequest } from "./types";
 
 let dir: string;
@@ -126,6 +126,21 @@ describe("restart recovery", () => {
     expect(readResolution("r1", dir)).toMatchObject({ state: "resolved", resolution: { status: "answered", reason: "first" } });
     // The temp files of both calls are gone; only the request and its resolution remain.
     expect(inboxFiles().sort()).toEqual(["r1.json", "r1.resolution.json"]);
+  });
+
+  test("a scan of the inbox removes resolution temp files older than an hour and keeps a fresh one (SEC-R2-003)", () => {
+    submitRequest(request("r1"), dir);
+    const inbox = assistantInboxDir(dir);
+    const stale = path.join(inbox, "r1.resolution.json.tmp-1-aaaaaaaaaaaa");
+    const fresh = path.join(inbox, "r1.resolution.json.tmp-2-bbbbbbbbbbbb");
+    writeOwnerOnlyFileAtomic(stale, "{}\n");
+    writeOwnerOnlyFileAtomic(fresh, "{}\n");
+    const old = new Date(Date.now() - STALE_TEMP_MS - 60_000);
+    utimesSync(stale, old, old);
+
+    expect(listPending(dir).map((row) => row.id)).toEqual(["r1"]);
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(fresh)).toBe(true);
   });
 
   test("resolving an unknown id reports not-found and creates no file", () => {

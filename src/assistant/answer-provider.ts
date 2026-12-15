@@ -87,6 +87,18 @@ export function effectiveClass(request: AssistantRequest): RequestClass {
   return request.class;
 }
 
+/**
+ * `floor-class` or `rights-never` when the request is settled before any model call: a floor class always
+ * (even when the rights file cannot be read), `rights-never` when the rights file says so. Undefined otherwise.
+ */
+export function decidedBeforeModel(request: AssistantRequest, loaded: LoadRightsResult): "floor-class" | "rights-never" | undefined {
+  const judged: AssistantRequest = { ...request, class: effectiveClass(request) };
+  if (isFloorClass(judged.class)) return "floor-class";
+  if (!loaded.ok) return undefined;
+  const early = decide(judged, loaded.rights, undefined);
+  return early.reason === "floor-class" || early.reason === "rights-never" ? early.reason : undefined;
+}
+
 const escalate = (reason: string, extra: Omit<Extract<AnswerOutcome, { kind: "escalate" }>, "kind" | "reason"> = {}): AnswerOutcome => ({ kind: "escalate", reason, ...extra });
 
 async function proposeWithTimeout(

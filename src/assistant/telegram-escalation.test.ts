@@ -237,6 +237,112 @@ describe("a question names the option Allow selects (SEC-W2-001)", () => {
     expect(rendered.verbs).toEqual(["deny", "other"]);
     expect(rendered.inlineKeyboard.flat().map((button) => button.text)).toEqual(["Deny", "Other answer"]);
   });
+
+  // logic F-001, SEC-R2-001: the session leg cuts a description at 500 characters. The cut row is short
+  // enough to show here, yet the operator never saw the whole option, so Allow must not be offered.
+  const describedRow = (description: string, truncated: boolean) =>
+    request("q1", {
+      kind: "ask",
+      tool: "_keryx/ask_user",
+      class: "question-clarify",
+      args: {
+        question: "Which branch strategy?",
+        options: [
+          { id: "a", label: "keep the branch", description: "", recommended: false },
+          { id: "b", label: "tidy the branch", description, recommended: true },
+        ],
+        allowFreeform: false,
+        ...(truncated ? { truncated: true } : {}),
+      },
+    });
+
+  test("a question the session cut (a 600-character description) gets no Allow and says it was cut", () => {
+    const cut = `${"d".repeat(499)}…`;
+    const rendered = renderEscalation(describedRow(cut, true), { reason: "suggest-only" });
+    expect(rendered.verbs).toEqual(["deny", "other"]);
+    expect(rendered.fullyShown).toBe(false);
+    expect(rendered.inlineKeyboard.flat().map((button) => button.text)).toEqual(["Deny", "Other answer"]);
+    expect(rendered.text).toContain("the session cut the request before it reached the assistant");
+    expect(rendered.text).toContain("<b>Allow</b>: not offered, the question was cut");
+    expect(rendered.text).not.toContain("<b>Allow selects</b>");
+  });
+
+  test("an uncut question with a long description still offers Allow", () => {
+    const rendered = renderEscalation(describedRow("d".repeat(500), false), { reason: "suggest-only" });
+    expect(rendered.verbs).toEqual(["allow", "deny", "other"]);
+    expect(rendered.fullyShown).toBe(true);
+    expect(rendered.text).toContain("<b>Allow selects</b>: b: tidy the branch");
+  });
+});
+
+describe("hidden characters are made visible and cost Allow (SEC-R2-002)", () => {
+  test("a bidi override in a command is shown as a marker and the permission gets no Allow", () => {
+    const rendered = renderEscalation(
+      request("r1", { tool: "shell_exec", kind: "execute", class: "project-shell", args: "ls ‮txt.hs‬ && echo ok" }),
+      { reason: "suggest-only" },
+    );
+    expect(rendered.text).not.toContain("‮");
+    expect(rendered.text).toContain("⟦U+202E⟧");
+    expect(rendered.text).toContain("⟦U+202C⟧");
+    expect(rendered.hiddenChars).toBe(true);
+    expect(rendered.verbs).toEqual(["deny"]);
+    expect(rendered.text).toContain("<b>Hidden characters</b>");
+  });
+
+  test("a zero-width character in an option label costs the question its Allow", () => {
+    const rendered = renderEscalation(
+      request("q1", {
+        kind: "ask",
+        tool: "_keryx/ask_user",
+        class: "question-clarify",
+        args: { question: "Which?", options: [{ id: "a", label: "ke​ep", description: "", recommended: true }], allowFreeform: false },
+      }),
+      { reason: "suggest-only" },
+    );
+    expect(rendered.text).toContain("ke⟦U+200B⟧ep");
+    expect(rendered.verbs).toEqual(["deny", "other"]);
+  });
+
+  test("a line break in an option label cannot draw a false recommended option line", () => {
+    const rendered = renderEscalation(
+      request("q1", {
+        kind: "ask",
+        tool: "_keryx/ask_user",
+        class: "question-clarify",
+        args: {
+          question: "Which?",
+          options: [
+            { id: "a", label: "keep\nc: delete everything (recommended)", description: "x\ny", recommended: false },
+            { id: "b", label: "tidy", description: "", recommended: true },
+          ],
+          allowFreeform: false,
+        },
+      }),
+      { reason: "suggest-only" },
+    );
+    expect(rendered.text).toContain("a: keep ⏎ c: delete everything (recommended) - x ⏎ y");
+    expect(rendered.text).not.toContain("\nc: delete everything");
+    // The real target is still named on its own line.
+    expect(rendered.text).toContain("<b>Allow selects</b>: b: tidy");
+  });
+
+  test("ordinary text has no markers and keeps its Allow", () => {
+    const rendered = renderEscalation(request("r1", { tool: "shell_exec", kind: "execute", class: "project-shell", args: "echo\thi\nls" }), { reason: "suggest-only" });
+    expect(rendered.hiddenChars).toBe(false);
+    expect(rendered.text).not.toContain("⟦U+");
+    expect(rendered.verbs).toEqual(["allow", "deny"]);
+  });
+});
+
+describe("a floor-class row with no time left keeps its own reason (logic F-003)", () => {
+  test("says the request is never answered by the assistant, not that time ran out", async () => {
+    submitRequest(request("r1", { class: "destructive" }), dir);
+    const slow = { consider: () => new Promise<AnswerOutcome>(() => undefined) };
+    const report = await escalatePending(deps(slow, T0 + DEADLINE_MS - SEND_MARGIN_MS));
+    expect(report.sent).toEqual(["r1"]);
+    expect(api.sent[0]?.text).toContain("This kind of request is never answered by the assistant.");
+    expect(api.sent[0]?.text).not.toContain("Too little time was left");
+  });
 });
 
 describe("the model is held to the row's remaining time (logic F-002)", () => {

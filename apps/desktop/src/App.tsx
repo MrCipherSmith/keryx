@@ -17,7 +17,7 @@ import { basename, errMessage } from "./lib/format";
 import { Dialog, overlayOpen } from "./components/ui";
 import { AppShell, PROJECT_VIEWS, projectViewForKey, isGlobalView, type View } from "./shell/AppShell";
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
-import { navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
+import { globalViewExit, navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
 import { SettingsView, type SettingsTab } from "./shell/SettingsView";
 import { AssistantView } from "./assistant/AssistantView";
 import { ProjectsSettings } from "./shell/ProjectsSettings";
@@ -295,9 +295,9 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   useEffect(() => {
     if (!githubConnected && board) setBoard(null);
   }, [githubConnected, board]);
-  // Settings replaces the work area and has no rail: the board modal is kept but not drawn there, and Back shows it again
-  // (the Issues board links to Integrations).
-  const shownBoard = githubConnected && view !== "settings" ? board : null;
+  // A global view (Settings, the Assistant) replaces the work area and has no rail: the board modal is kept but not drawn
+  // there. Settings' Back shows it again (the Issues board links to Integrations); leaving the Assistant for a module closes it.
+  const shownBoard = githubConnected && !isGlobalView(view) ? board : null;
   const [reviewsNotice, setReviewsNotice] = useState<{ binding?: string; indicator: ReviewsTabIndicator }>();
   const updateReviewsNotice = useCallback((indicator: ReviewsTabIndicator) => {
     setReviewsNotice({ binding: reviewViewer, indicator });
@@ -611,17 +611,23 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     return { tone: "ok", label: "Ready", detail: state.agentVersion ? `keryx ${state.agentVersion} · ${state.profile} profile` : undefined };
   }, [state.phase, state.busy, state.agentVersion, state.profile, s.fatal, host]);
 
-  // The palette's side-panel and board commands. Settings has no rail or panel and hides the board modal, so they leave
-  // Settings first for the module it was opened from, without the board or Project Settings that Back would bring back
-  // over the group or the board asked for; anywhere else they only open the group or the board.
+  // The palette's side-panel and board commands. A global view (Settings, the Assistant) has no rail or panel and hides
+  // the board modal, so they leave it first (`globalViewExit`): Settings for the module it was opened from, without the
+  // board or Project Settings that Back would bring back over the group or the board asked for; the Assistant (or a
+  // Settings opened from it) for the session view. Anywhere else they only open the group or the board.
+  const leaveGlobalView = useCallback(() => {
+    const exit = globalViewExit(view, settingsReturn.current);
+    if (exit.leaveSettings) leaveSettings();
+    if (exit.goSession) go("session");
+  }, [view, leaveSettings, go]);
   const paletteSideGroup = useCallback<NavigationPaletteInput["openSideGroup"]>((group, sub) => {
-    if (view === "settings") leaveSettings();
+    leaveGlobalView();
     openSideGroup(group, sub);
-  }, [view, leaveSettings]);
+  }, [leaveGlobalView]);
   const paletteBoard = useCallback((kind: BoardKind) => {
-    if (view === "settings") leaveSettings();
+    leaveGlobalView();
     openBoard(kind);
-  }, [view, leaveSettings, openBoard]);
+  }, [leaveGlobalView, openBoard]);
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [

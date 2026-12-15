@@ -164,6 +164,16 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
     askLeg(context) {
       return async (signal) => {
         const { request: ask } = context;
+        // A cut is marked (`…`) and recorded on the row: a row whose text was cut never offers Allow, because
+        // the operator would allow an option whose full text they never saw (logic F-001, SEC-R2-001).
+        let truncated = false;
+        const cut = (text: string, max: number): string => {
+          if (text.length <= max) return text;
+          truncated = true;
+          return `${text.slice(0, max - 1)}…`;
+        };
+        const question = cut(ask.question, 2_000);
+        const options = ask.options.map((o) => ({ id: o.id, label: cut(o.label, 200), description: cut(o.description, 500), recommended: o.recommended === true }));
         const request: AssistantRequest = {
           id: newRequestId(),
           sessionId: context.sessionId,
@@ -183,9 +193,10 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           tool: "_keryx/ask_user",
           // `recommended` and `allowFreeform` travel with the row: the message shows them, and Allow selects the shown option.
           args: {
-            question: clip(ask.question, 2_000),
-            options: ask.options.map((o) => ({ id: o.id, label: clip(o.label, 200), description: clip(o.description, 500), recommended: o.recommended === true })),
+            question,
+            options,
             allowFreeform: ask.allowFreeform === true,
+            ...(truncated ? { truncated: true } : {}),
           },
           reason: clip(ask.question, 1_000),
           raisedAt: new Date().toISOString(),
