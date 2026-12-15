@@ -24,6 +24,7 @@ import {
   keryxArgs,
   keryxReviewInvocations,
   MAX_REVIEW_GATE_CONTINUES,
+  reviewGateRefusalKey,
   type OpenManagedReview,
   VALUELESS_FLAGS,
   reviewRunSeenInHistory,
@@ -160,32 +161,85 @@ test("an unchanged package soft-stops after three continues with no new artifact
       last = d.signature;
     } else if (d.action === "stop") {
       expect(d.report).toContain("missing artifacts: report.md");
+      expect(d.report).toContain("same completion refusals");
+      expect(d.report).toContain("keryx review release");
     }
   }
   expect(actions).toEqual(["continue", "continue", "continue", "stop"]);
 });
 
-
-test("progress (a changed signature) resets the stall count", () => {
+test("changed completion refusals reset the stall count (tree hash alone does not)", () => {
+  const first = decideReviewGate({
+    open: open({ blockers: ["a"], signature: "sig-a" }),
+    runSeen: true,
+    continues: 0,
+    stalls: 0,
+    lastSignature: undefined,
+  });
+  expect(first.action).toBe("continue");
+  if (first.action !== "continue") return;
+  // Same refusals, different package-tree signature: still a stall (token-burn: log appends must not reset).
+  const sameBlockers = decideReviewGate({
+    open: open({ blockers: ["a"], signature: "sig-tree-changed" }),
+    runSeen: true,
+    continues: 1,
+    stalls: first.stalls,
+    lastSignature: first.signature,
+    progress: true,
+  });
+  expect(sameBlockers).toMatchObject({ action: "continue", stalls: 1 });
+  // Different refusals: progress.
   const decision = decideReviewGate({
-    open: open({ signature: "sig-b" }),
+    open: open({ blockers: ["b"], signature: "sig-b" }),
     runSeen: true,
     continues: 3,
     stalls: 1,
-    lastSignature: "sig-a",
+    lastSignature: first.signature,
   });
   expect(decision).toMatchObject({ action: "continue", stalls: 0 });
 });
 
 test("the continue cap stops even while the package keeps changing", () => {
   const decision = decideReviewGate({
-    open: open({ signature: "new" }),
+    open: open({ signature: "new", blockers: ["new-blocker"] }),
     runSeen: true,
     continues: MAX_REVIEW_GATE_CONTINUES,
     stalls: 0,
     lastSignature: "old",
   });
   expect(decision.action).toBe("stop");
+});
+
+test("busywork progress flag does not reset stalls when refusals are unchanged", () => {
+  const openPkg = open({ blockers: ["research scope census is incomplete"] });
+  let stalls = 0;
+  let last: string | undefined;
+  const actions: string[] = [];
+  for (let continues = 0; continues < 4; continues += 1) {
+    const d = decideReviewGate({
+      open: openPkg,
+      runSeen: true,
+      continues,
+      stalls,
+      lastSignature: last,
+      progress: true,
+    });
+    actions.push(d.action);
+    if (d.action === "continue") {
+      stalls = d.stalls;
+      last = d.signature;
+    }
+  }
+  expect(actions).toEqual(["continue", "continue", "continue", "stop"]);
+});
+
+
+test("a releasedIds stamp stops the gate for that package even while it stays draft", async () => {
+  await writePackage("still-open", { mode: "review-flow", status: "draft" });
+  const held = await findReviewGateState(root, 0, { reviewIds: ["still-open"] });
+  expect(held?.reviewId).toBe("still-open");
+  const released = await findReviewGateState(root, 0, { reviewIds: ["still-open"], releasedIds: ["still-open"] });
+  expect(released).toBeNull();
 });
 
 test("findReviewGateState returns the draft review-flow package with its blockers", async () => {
@@ -1180,29 +1234,24 @@ describe("the signature walk is bounded and cancellable (flow 482)", () => {
   });
 });
 
-describe("a stall stop on a truncated signature says what the gate could see", () => {
-  const stalled = (signature: string) =>
-    decideReviewGate({
-      open: open({ signature }),
+describe("a stall stop names the same completion refusals (UX-003)", () => {
+  const stalled = () => {
+    const pkg = open();
+    return decideReviewGate({
+      open: pkg,
       runSeen: true,
       continues: 1,
       stalls: MAX_REVIEW_GATE_STALLS - 1,
-      lastSignature: signature,
+      lastSignature: reviewGateRefusalKey(pkg),
     });
+  };
 
-  test("the reason names the entries the gate reads instead of claiming no new artifact (UX-003)", () => {
-    const decision = stalled(`a:1,${TRUNCATION_MARKER}#`);
+  test("the reason names the same completion refusals instead of claiming no new artifact", () => {
+    const decision = stalled();
     expect(decision.action).toBe("stop");
     if (decision.action !== "stop") return;
-    expect(decision.report).toContain(`no change in the first ${MAX_SIGNATURE_FILES} entries of each tree the gate reads in the last ${MAX_REVIEW_GATE_STALLS} continues`);
+    expect(decision.report).toContain(`same completion refusals in the last ${MAX_REVIEW_GATE_STALLS} continues`);
     expect(decision.report).not.toContain("no new artifact");
-  });
-
-  test("an untruncated signature keeps the plain reason", () => {
-    const decision = stalled("a:1#");
-    expect(decision.action).toBe("stop");
-    if (decision.action !== "stop") return;
-    expect(decision.report).toContain(`no new artifact in the last ${MAX_REVIEW_GATE_STALLS} continues`);
-    expect(decision.report).not.toContain("entries of each tree");
+    expect(decision.report).toContain("keryx review release");
   });
 });
