@@ -122,7 +122,7 @@ describe("runAssistant", () => {
       onTick: (tick) => ticks.push(tick),
     });
     await until(() => ticks.length >= 1);
-    expect(assistantStatus({ dir, isAlive: (pid) => pid === 333, feed: emptyFeed })).resolves.toMatchObject({ running: true, pid: 333 });
+    await expect(assistantStatus({ dir, isAlive: (pid) => pid === 333, feed: emptyFeed })).resolves.toMatchObject({ running: true, pid: 333 });
     controller.abort();
     expect(await running).toMatchObject({ ok: true });
   });

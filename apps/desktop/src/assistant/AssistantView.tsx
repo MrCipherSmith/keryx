@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../components/Button";
 import { Badge, Banner } from "../components/Status";
 import { Spinner } from "../components/ui";
-import { absoluteTime, relativeTime } from "../lib/format";
+import { absoluteTime, errMessage, relativeTime } from "../lib/format";
 import { assistantStatus, type AssistantStatusView, type AssistantTelegramView } from "../platform/assistant";
 
 const POLL_MS = 5000;
@@ -10,7 +10,9 @@ const POLL_MS = 5000;
 function telegramLine(telegram: AssistantTelegramView): { label: string; error?: { kind: string; host: string } } {
   if (telegram === "not-configured") return { label: "Not configured" };
   if (telegram === "configured") return { label: "Configured" };
-  return telegram.lastError ? { label: "Last delivery failed", error: telegram.lastError } : { label: "Configured" };
+  if (!telegram.lastError) return { label: "Configured" };
+  // `config-invalid` is the CLI's kind for a configuration that cannot be used; every other kind is a failed delivery.
+  return { label: telegram.lastError.kind === "config-invalid" ? "Configuration invalid" : "Last delivery failed", error: telegram.lastError };
 }
 
 interface Props {
@@ -29,9 +31,11 @@ export function AssistantView({ load = assistantStatus, pollMs = POLL_MS }: Prop
   const [busy, setBusy] = useState(true);
   const alive = useRef(true);
   const version = useRef(0);
+  const inFlight = useRef(false);
 
   const refresh = useCallback(async () => {
     const mine = ++version.current;
+    inFlight.current = true;
     setBusy(true);
     try {
       const next = await load();
@@ -40,8 +44,9 @@ export function AssistantView({ load = assistantStatus, pollMs = POLL_MS }: Prop
       setFailed(null);
     } catch (error) {
       if (!alive.current || mine !== version.current) return;
-      setFailed(error instanceof Error && error.message ? error.message : "The assistant status could not be read.");
+      setFailed(errMessage(error) || "The assistant status could not be read.");
     } finally {
+      if (mine === version.current) inFlight.current = false;
       if (alive.current && mine === version.current) setBusy(false);
     }
   }, [load]);
@@ -49,14 +54,24 @@ export function AssistantView({ load = assistantStatus, pollMs = POLL_MS }: Prop
   useEffect(() => {
     alive.current = true;
     void refresh();
-    const timer = window.setInterval(() => void refresh(), pollMs);
+    // A tick is skipped while a read is still in flight or the window is hidden; becoming visible refreshes once.
+    const timer = window.setInterval(() => {
+      if (inFlight.current || document.visibilityState !== "visible") return;
+      void refresh();
+    }, pollMs);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       alive.current = false;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [refresh, pollMs]);
 
   const telegram = status ? telegramLine(status.telegram) : null;
+  const sessionLabel = (sessionId: string) => status?.sessions.find((s) => s.sessionId === sessionId)?.name || sessionId;
   return (
     <div className="settings-view assistant-view">
       <div className="settings-head">
@@ -126,7 +141,7 @@ export function AssistantView({ load = assistantStatus, pollMs = POLL_MS }: Prop
                         <div className="settings-row-text">
                           <div className="settings-row-title">{p.class} · {p.kind} · {p.tool}</div>
                           <div className="settings-row-help">
-                            {p.project} · <time dateTime={p.raisedAt} title={absoluteTime(p.raisedAt)}>{relativeTime(p.raisedAt)}</time>
+                            {p.id} · {sessionLabel(p.sessionId)} · {p.project} · <time dateTime={p.raisedAt} title={absoluteTime(p.raisedAt)}>{relativeTime(p.raisedAt)}</time>
                           </div>
                         </div>
                         <Badge tone="info">{p.status}</Badge>

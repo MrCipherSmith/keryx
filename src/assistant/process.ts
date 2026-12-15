@@ -27,13 +27,13 @@ import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeO
 import type { BotApi } from "../remote/types";
 import { createAssistantProvider, type AnswerProvider } from "./answer-provider";
 import { listPending, recoverPending } from "./broker";
-import { startTelegramPoller } from "./callbacks";
+import { readLiveTelegram, startTelegramPoller } from "./callbacks";
 import { loadAssistantConfig } from "./config";
 import { escalatePending, type EscalationReport } from "./escalation";
 import { resolveAssistantModel, type AssistantModelDeps, type AssistantModelResolution } from "./model-tier";
 import { assistantLockPath, assistantPidPath, ensureAssistantDir } from "./paths";
 import { listLiveSessions, type FeedRow, type FeedSource, type FeedSourceReport, type SessionFeedDeps } from "./session-feed";
-import { loadAssistantBot, telegramStatus, type AssistantTelegramConfig, type TelegramStatus } from "./telegram-config";
+import { loadAssistantBot, telegramStatus, type TelegramStatus } from "./telegram-config";
 import type { AssistantRequest } from "./types";
 
 export const DEFAULT_POLL_MS = 1_000;
@@ -210,10 +210,14 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
       ...(options.bot === undefined ? {} : { api: options.bot }),
       ...(options.hostname === undefined ? {} : { hostname: options.hostname }),
     });
+    // The chat and the allowlist are re-read from config.json on every press and every tick, never held
+    // from start: `keryx assistant telegram set-chat` takes effect in a running assistant at once, and a
+    // config that cannot be read allows no press and posts nothing (fail closed).
+    const liveTelegram = () => readLiveTelegram(options.dir, options.hostname);
     if (bot.ok) {
       const started = startTelegramPoller({
         bot: bot.bot,
-        telegram: bot.telegram,
+        telegram: liveTelegram,
         deadlineMs: config.config.deadlineSeconds * 1000,
         pid,
         isAlive,
@@ -222,7 +226,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
         ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
       });
       if (started.ok) {
-        telegram = { bot: bot.bot, config: bot.telegram, started };
+        telegram = { bot: bot.bot, started };
         telegramBase = { state: "active" };
       } else {
         telegramBase = { state: "lock-held", detail: started.reason };
@@ -243,23 +247,30 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
       }
       if (telegram !== undefined && tick.error === undefined) {
         try {
-          const escalation = await escalatePending({
-            bot: telegram.bot,
-            telegram: telegram.config,
-            provider,
-            deadlineMs: config.config.deadlineSeconds * 1000,
-            isStopped: aborted,
-            ...(options.dir === undefined ? {} : { dir: options.dir }),
-            ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
-          });
+          const current = liveTelegram();
+          const escalation =
+            current === undefined
+              ? undefined
+              : await escalatePending({
+                  bot: telegram.bot,
+                  telegram: current,
+                  provider,
+                  deadlineMs: config.config.deadlineSeconds * 1000,
+                  isStopped: aborted,
+                  ...(options.dir === undefined ? {} : { dir: options.dir }),
+                  ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
+                });
           const swept = await telegram.started.handler.sweep();
           const poller = telegram.started.poller.status();
-          tick.telegram = {
-            state: poller.state === "conflict" ? "conflict" : "active",
-            ...(poller.reason === undefined ? {} : { detail: poller.reason }),
-            escalation,
-            expired: swept.expired,
-          };
+          tick.telegram =
+            current === undefined
+              ? { state: "not-configured", detail: "telegram.chatId and telegram.allowedUserIds cannot be read now; nothing is posted and no press counts", expired: swept.expired }
+              : {
+                  state: poller.state === "conflict" ? "conflict" : "active",
+                  ...(poller.reason === undefined ? {} : { detail: poller.reason }),
+                  ...(escalation === undefined ? {} : { escalation }),
+                  expired: swept.expired,
+                };
         } catch (error) {
           tick.error = error instanceof Error ? error.message : String(error);
         }
@@ -279,7 +290,6 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
 
 interface TelegramRuntime {
   bot: BotApi;
-  config: AssistantTelegramConfig;
   started: Extract<ReturnType<typeof startTelegramPoller>, { ok: true }>;
 }
 

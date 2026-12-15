@@ -4590,6 +4590,8 @@ export async function launchTuiAgentShell(opts: {
    */
   takeInitialPrompt?: () => string | undefined;
   admitInitialPrompt?: (prompt: string) => boolean;
+  /** The keryx config directory override, as the readline shell's `configDir`. Absent: the default directory. */
+  configDir?: string;
 }): Promise<boolean> {
   if (!process.stdout.isTTY) {
     return false;
@@ -10752,7 +10754,7 @@ export async function launchTuiAgentShell(opts: {
         if (isAssistantCommand(command.name)) {
           // flow 540: the operator assistant's status and pending requests, as text.
           const arg = line.trim().split(/\s+/).slice(1).join(" ");
-          trackCommandWork(() => runAssistantCommand(arg).then((text) => io.onSystem?.(text)));
+          trackCommandWork(() => runAssistantCommand(arg, opts.configDir).then((text) => io.onSystem?.(text)));
           return;
         }
         if (isDiagCommand(command.name)) {

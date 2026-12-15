@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { requestStatus, resolveRequest, submitRequest } from "./broker";
+import { listDecisions } from "./journal";
 import { dropIfStale, isStale } from "./stale";
 import type { AssistantRequest } from "./types";
 
@@ -59,6 +60,8 @@ describe("dropIfStale", () => {
     const status = requestStatus("old1", dir);
     expect(status).toMatchObject({ ok: true, status: "dropped" });
     if (status.ok) expect(status.resolution?.answer).toBeUndefined();
+    // The drop is journaled like every other way the assistant gives up on a request.
+    expect(listDecisions(dir)).toMatchObject([{ requestId: "old1", outcome: "dropped", decidedBy: "assistant", answer: null }]);
   });
 
   test("an answer that arrives after the drop cannot be applied", () => {
@@ -76,6 +79,7 @@ describe("dropIfStale", () => {
     const result = dropIfStale(request, "state-2", { dir, reask: (r) => asked.push(r.id) });
     expect(result).toEqual({ stale: true, dropped: false, reasked: false });
     expect(asked).toEqual([]);
+    expect(listDecisions(dir)).toEqual([]);
   });
 
   test("a throwing reask does not undo the drop", () => {

@@ -8,7 +8,6 @@
 import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
 
 export const ASSISTANT_COMMAND = "/assistant";
-export const ASSISTANT_SUMMARY = `The operator assistant: whether it runs, the sessions it sees, and the requests waiting for you: ${ASSISTANT_COMMAND} [pending]`;
 
 function firstToken(line: string): string {
   return line.trim().split(/\s+/)[0] ?? "";

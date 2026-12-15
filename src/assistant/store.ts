@@ -3,8 +3,9 @@
 // Modelled on src/lib/serve-approvals-store.ts. Two files per request, in `inbox/`:
 //
 //   <id>.json              the request. Written once, atomically, by the session.
-//   <id>.resolution.json   the resolution. Created O_EXCL, so exactly one writer wins across
-//                          processes and across restarts.
+//   <id>.resolution.json   the resolution. Written whole to a temp file and hard-linked into place,
+//                          so exactly one writer wins across processes and across restarts, and no
+//                          reader ever sees it half-written.
 //
 // The state of a row is DERIVED: the resolution file's status, or `pending` when there is none. No
 // mutable status field exists that could disagree with the files. A resolution file that exists but
@@ -14,9 +15,11 @@
 // Every read goes through `readConfigFile` and every write through the guarded helpers of
 // src/lib/config-dir.ts. This module never names a config-dir resolver; paths come from ./paths.
 // `readdirSync` appears once, to list file NAMES in the inbox (no content is read that way, and the
-// file reads stay bounded).
+// file reads stay bounded). `linkSync`/`unlinkSync` appear once, in `writeResolution`, to publish a
+// body that the guarded exclusive-create helper already wrote owner-only.
 
-import { existsSync, readdirSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, linkSync, readdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
@@ -135,9 +138,34 @@ export function writeRequest(request: AssistantRequest, dir?: string): boolean {
   return true;
 }
 
-/** Create the resolution file once. True only for the call whose exclusive create won. */
+/**
+ * Publish the resolution file once, atomically and exclusively. True only for the call whose publish won.
+ *
+ * An `O_EXCL` create alone is not an atomic publish: it makes an empty file and writes the body in a
+ * second step, and a reader in between would read the row as closed (`resolution-unreadable`). So the
+ * body is written whole to a private temp file beside the target and then hard-linked into place.
+ * `link` fails with `EEXIST` when a resolution already exists, so the first writer still wins, and a
+ * reader sees either no file or the complete one. The temp file is removed either way.
+ */
 export function writeResolution(id: string, resolution: AssistantResolution, dir?: string): boolean {
-  return createOwnerOnlyFileExclusive(resolutionFile(id, dir), `${JSON.stringify(resolution, null, 2)}\n`);
+  ensureAssistantDir(dir, INBOX_DIRNAME);
+  const target = resolutionFile(id, dir);
+  // Not a `.json` name, so `listRequestIds` never mistakes it for a request.
+  const temp = `${target}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
+  if (!createOwnerOnlyFileExclusive(temp, `${JSON.stringify(resolution, null, 2)}\n`)) throw new Error("resolution temp file already exists");
+  try {
+    linkSync(temp, target);
+    return true;
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST") return false;
+    throw error;
+  } finally {
+    try {
+      unlinkSync(temp);
+    } catch {
+      // Already gone; the published name is the one that counts.
+    }
+  }
 }
 
 /** Request ids present in the inbox, by file name only. Names that are not request ids are ignored. */

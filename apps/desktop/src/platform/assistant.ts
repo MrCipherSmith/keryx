@@ -29,4 +29,3 @@ export interface AssistantStatusView {
 }
 
 export const assistantStatus = () => invoke<AssistantStatusView>("assistant_status");
-export const assistantPending = () => invoke<PendingView[]>("assistant_pending");

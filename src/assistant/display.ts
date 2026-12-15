@@ -9,6 +9,7 @@
 import { redactSensitiveText } from "../security/service";
 import { listPending } from "./broker";
 import { assistantStatus, type AssistantStatusOptions } from "./process";
+import type { TelegramStatus } from "./telegram-config";
 import type { AssistantRequest } from "./types";
 
 /** Longest free text a view carries per field. */
@@ -70,9 +71,13 @@ export function buildPendingView(dir?: string): PendingView[] {
   return listPending(dir).map(pendingViewOf);
 }
 
-function telegramViewOf(state: "not-configured" | "configured" | "invalid"): TelegramView {
-  if (state === "invalid") return { lastError: { kind: "config-invalid", host: TELEGRAM_HOST } };
-  return state;
+/** A configured connection that last failed keeps its classified failure (proxy-blocked, tls-untrusted, ...); no remedy text or secret travels. */
+export function telegramViewOf(telegram: TelegramStatus): TelegramView {
+  if (telegram.state === "invalid") return { lastError: { kind: "config-invalid", host: TELEGRAM_HOST } };
+  if (telegram.state === "configured" && telegram.lastError !== undefined) {
+    return { lastError: { kind: clean(telegram.lastError.kind), host: clean(telegram.lastError.host) } };
+  }
+  return telegram.state;
 }
 
 /** Read-only snapshot for the Shell and the Desktop: running, Telegram, sources, sessions, pending. */
@@ -81,7 +86,7 @@ export async function buildStatusView(dir?: string, options: Omit<AssistantStatu
   return {
     running: status.running,
     pid: status.pid,
-    telegram: telegramViewOf(status.telegram.state),
+    telegram: telegramViewOf(status.telegram),
     sourcesCovered: [...status.sourcesCovered],
     sessions: status.sessions.map((row) => ({
       sessionId: clean(row.sessionId),
@@ -101,7 +106,8 @@ export function renderStatusText(view: AssistantStatusView): string {
   if (typeof view.telegram === "string") {
     lines.push(`Telegram: ${view.telegram}`);
   } else {
-    lines.push(`Telegram: ${view.telegram.lastError === undefined ? "configured" : `error ${view.telegram.lastError.kind} (${view.telegram.lastError.host})`}`);
+    const error = view.telegram.lastError;
+    lines.push(`Telegram: ${error === undefined ? "configured" : error.kind === "config-invalid" ? `configuration invalid (${error.host})` : `last delivery failed: ${error.kind} (${error.host})`}`);
   }
   lines.push(`Sources covered: ${view.sourcesCovered.length === 0 ? "none" : view.sourcesCovered.join(", ")}`);
   lines.push(`Sessions: ${view.sessions.length}`);

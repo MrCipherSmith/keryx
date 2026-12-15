@@ -1,19 +1,38 @@
 // AC9: a duplicate press, a press on an answered request and a press by a user who is not allowed
-// change nothing, and a send failure or a timeout records `undelivered` / `dropped` and leaves the
-// request with the operator. Also the single allow-check and the assistant's own poller lock.
+// change nothing, and a send failure or a timeout leaves the request with the operator. A failed send
+// records `undelivered` (row and journal); an expired deadline records `dropped` (nobody waits any more,
+// see escalation.ts for the status choice). Also the single allow-check, re-read on every press, and the
+// assistant's own poller lock.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { FAKE_CHAT_ID, OWNER_ID, STRANGER_ID } from "../remote/remote.test-helpers";
 import { BotApiError } from "../remote/types";
 import { awaitResolution, requestStatus, resolveRequest, submitRequest } from "./broker";
-import { createCallbackHandler } from "./callbacks";
+import { createCallbackHandler, readLiveTelegram } from "./callbacks";
 import { escalatePending } from "./escalation";
 import { listDecisions } from "./journal";
+import { assistantConfigPath } from "./paths";
 import { acquireTelegramLock } from "./telegram-lock";
-import { isAllowedPress } from "./telegram-config";
+import { isAllowedPress, saveAssistantTelegramConfig } from "./telegram-config";
 import { DEADLINE_MS, makeDir, post, press, request, stubProvider, T0, TELEGRAM } from "./telegram.test-helpers";
+import type { AssistantRequest } from "./types";
+
+/** An `_keryx/ask_user` row as the session leg writes it, taking an own answer. */
+const ASK_ROW: Partial<AssistantRequest> = {
+  kind: "ask",
+  tool: "_keryx/ask_user",
+  class: "question-clarify",
+  args: {
+    question: "Which format?",
+    options: [
+      { id: "a", label: "Concise", description: "short", recommended: true },
+      { id: "b", label: "Detailed", description: "long", recommended: false },
+    ],
+    allowFreeform: true,
+  },
+};
 
 let dir: string;
 let api: FakeBotApi;
@@ -190,7 +209,8 @@ describe("a send failure or a timeout", () => {
     }
     // The session side sees a closed row with no answer and falls back to its own legs.
     expect(await awaitResolution("r1", { deadlineMs: 100, pollMs: 5, dir })).toMatchObject({ kind: "resolved", resolution: { status: "undelivered" } });
-    expect(listDecisions(dir)).toMatchObject([{ outcome: "dropped", decidedBy: "assistant" }]);
+    // The journal agrees with the row: an undelivered request is journaled `undelivered`, not `dropped`.
+    expect(listDecisions(dir)).toMatchObject([{ outcome: "undelivered", decidedBy: "assistant" }]);
     expect(operatorAnswers()).toHaveLength(0);
   });
 
@@ -240,7 +260,7 @@ describe("a send failure or a timeout", () => {
 
 describe("the `other` answer", () => {
   test("asks for a reply in the topic, and the next text from the allowed user is the answer", async () => {
-    const { messageId, threadId } = await post(api, dir);
+    const { messageId, threadId } = await post(api, dir, "r1", ASK_ROW);
     const h = handler();
     await h.handle([press(api, "other", "r1", { messageId })]);
 
@@ -269,7 +289,7 @@ describe("the `other` answer", () => {
   });
 
   test("/cancel stops the wait and the request stays pending", async () => {
-    const { messageId, threadId } = await post(api, dir);
+    const { messageId, threadId } = await post(api, dir, "r1", ASK_ROW);
     const h = handler();
     await h.handle([press(api, "other", "r1", { messageId })]);
     await h.handle([api.pushMessage({ fromId: OWNER_ID, text: "/cancel", threadId })]);
@@ -278,10 +298,74 @@ describe("the `other` answer", () => {
     expect(operatorAnswers()).toHaveLength(0);
   });
 
+  test("a reply that names no option, on a question that takes no own answer, is refused and records nothing", async () => {
+    const strict = { ...ASK_ROW, args: { ...(ASK_ROW.args as object), allowFreeform: false } };
+    const { messageId, threadId } = await post(api, dir, "r1", strict);
+    const h = handler();
+    await h.handle([press(api, "other", "r1", { messageId })]);
+    await h.handle([api.pushMessage({ fromId: OWNER_ID, text: "something else", threadId })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+    expect(api.sent.at(-1)?.text).toContain("not one of the options");
+    expect(operatorAnswers()).toHaveLength(0);
+
+    // An option label is accepted.
+    await h.handle([press(api, "other", "r1", { messageId })]);
+    await h.handle([api.pushMessage({ fromId: OWNER_ID, text: "Detailed", threadId })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "answered", resolution: { answer: { decision: "other", text: "Detailed" } } });
+  });
+
+  test("a permission offers no Other button, and a forged Other press is refused", async () => {
+    const { messageId } = await post(api, dir);
+    const offered = (api.message(messageId)?.inlineKeyboard ?? []).flat().map((button) => button.text);
+    expect(offered).toEqual(["Allow", "Deny"]);
+    await handler().handle([press(api, "other", "r1", { messageId })]);
+    expect(noticeTexts()).toEqual(["That answer is not offered for this request."]);
+    expect(api.sent).toHaveLength(1);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+    expect(operatorAnswers()).toHaveLength(0);
+  });
+
   test("a stranger cannot open the prompt", async () => {
     const { messageId } = await post(api, dir);
     await handler().handle([press(api, "other", "r1", { messageId, fromId: STRANGER_ID })]);
     expect(api.sent).toHaveLength(1);
+    expect(noticeTexts()).toEqual(["Not allowed."]);
+  });
+});
+
+describe("the allowlist is read on every press (SEC-W4-001)", () => {
+  test("a user removed from the list while the poller runs is refused on the next press", async () => {
+    expect(saveAssistantTelegramConfig({ chatId: FAKE_CHAT_ID, allowedUserIds: [OWNER_ID, STRANGER_ID] }, dir)).toEqual({ ok: true });
+    const first = await post(api, dir, "r1");
+    const second = await post(api, dir, "r2", { sessionId: "s2" });
+    // The production reader: config.json as it is at the press, not as it was at start.
+    const h = createCallbackHandler({ bot: api, telegram: () => readLiveTelegram(dir), dir, deadlineMs: DEADLINE_MS, now: () => clock });
+
+    await h.handle([press(api, "allow", "r1", { messageId: first.messageId, fromId: STRANGER_ID })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "answered" });
+
+    expect(saveAssistantTelegramConfig({ chatId: FAKE_CHAT_ID, allowedUserIds: [OWNER_ID] }, dir)).toEqual({ ok: true });
+    await h.handle([press(api, "allow", "r2", { messageId: second.messageId, fromId: STRANGER_ID })]);
+    expect(requestStatus("r2", dir)).toMatchObject({ status: "pending" });
+    expect(noticeTexts()).toEqual(["Allowed.", "Not allowed."]);
+    expect(operatorAnswers().map((entry) => entry.requestId)).toEqual(["r1"]);
+  });
+
+  test("a config that cannot be read allows nobody, not even the owner", async () => {
+    expect(saveAssistantTelegramConfig({ chatId: FAKE_CHAT_ID, allowedUserIds: [OWNER_ID] }, dir)).toEqual({ ok: true });
+    const { messageId } = await post(api, dir);
+    const h = createCallbackHandler({ bot: api, telegram: () => readLiveTelegram(dir), dir, deadlineMs: DEADLINE_MS, now: () => clock });
+    writeFileSync(assistantConfigPath(dir), "{ not json", { mode: 0o600 });
+    await h.handle([press(api, "allow", "r1", { messageId })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+    expect(noticeTexts()).toEqual(["Not allowed."]);
+  });
+
+  test("a reader that throws allows nobody", async () => {
+    const { messageId } = await post(api, dir);
+    const h = createCallbackHandler({ bot: api, telegram: () => { throw new Error("boom"); }, dir, deadlineMs: DEADLINE_MS, now: () => clock });
+    await h.handle([press(api, "allow", "r1", { messageId })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
     expect(noticeTexts()).toEqual(["Not allowed."]);
   });
 });

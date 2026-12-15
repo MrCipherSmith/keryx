@@ -4775,6 +4775,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         ...(flags.initialPrompt !== undefined ? { takeInitialPrompt } : {}),
         ...(runtime.issuePreparation ? { admitInitialPrompt } : {}),
         versionCheck,
+        // The same assistant directory the readline `/assistant` reads.
+        configDir: keryxConfigDir(runtime.cacheDir),
       })
     ) {
       return;

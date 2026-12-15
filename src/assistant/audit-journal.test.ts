@@ -140,7 +140,7 @@ describe("who may write `decidedBy: operator`", () => {
 
   test("the journal module offers no generic writer", () => {
     expect(Object.keys(journalModule).sort()).toEqual(
-      ["journalDropped", "journalEscalation", "journalOperatorAnswer", "listDecisions", "readJournal", "revokeDecision"],
+      ["journalDropped", "journalEscalation", "journalOperatorAnswer", "journalUndelivered", "listDecisions", "readJournal", "revokeDecision"],
     );
   });
 

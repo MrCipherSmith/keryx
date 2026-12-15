@@ -16,7 +16,7 @@ export interface NavigationPaletteInput {
   /** GitHub is connected (§7.2): the GitHub items are offered only then. */
   connected: boolean;
   /** Shows a module, or Settings. */
-  go(view: ProjectViewId | "settings"): void;
+  go(view: ProjectViewId | "settings" | "assistant"): void;
   /**
    * Opens the side panel on a group, and on one of its sub-tabs when given (`openSideGroup`). Settings has no rail or
    * panel: the window's opener leaves Settings first.
@@ -37,6 +37,7 @@ export function navigationPaletteItems({ project, connected, go, openSideGroup, 
   }));
   // Settings right after the modules, where it stood before the side-panel and GitHub groups were added.
   items.push({ id: "v-settings", group: "Go to", label: "Settings", icon: "settings", hint: `${MOD},`, run: () => go("settings") });
+  items.push({ id: "v-assistant", group: "Go to", label: "Assistant", detail: "Sessions and pending requests across projects", icon: "bell", run: () => go("assistant") });
   items.push(
     { id: "side-session", group: "Side panel", label: "Show session panel", icon: "activity", run: () => openSideGroup("session") },
     { id: "side-changes", group: "Side panel", label: "Show changed files", icon: "fileDiff", run: () => openSideGroup("code", "changes") },

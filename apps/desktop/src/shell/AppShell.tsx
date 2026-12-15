@@ -19,6 +19,10 @@ import type { ReviewsTabIndicator } from "../reviews/ReviewsView";
 
 /** `assistant` is global like `settings`: the operator assistant belongs to no project, so the project menu is not drawn there. */
 export type View = "session" | "flows" | "reviews" | "metaproject" | "assistant" | "settings";
+/** Views that belong to no project: no rail, no project menu and no project side panel. */
+export function isGlobalView(view: View): boolean {
+  return view === "assistant" || view === "settings";
+}
 
 /**
  * The project menu in order (spec §3.2, D5): never hidden; `MOD`+digit follows the order. Pull requests and Issues are
@@ -148,7 +152,7 @@ export function AppShell(p: ShellProps) {
   const prefs = usePrefs();
   const windowWidth = useWindowWidth();
   useSidePanelShortcuts(p.onPalette);
-  const showRail = p.view !== "settings";
+  const showRail = !isGlobalView(p.view);
   // A remembered GitHub group is drawn only while the window gives it; the work area keeps the room otherwise.
   const side = prefs.sidePanel !== null && (prefs.sidePanel !== "github" || !!p.github) && showRail;
   const sidebar = prefs.sessionSidebar && windowWidth >= SIDEBAR_WINDOW_MIN ? prefs.sessionSidebarWidth : 0;
@@ -163,7 +167,7 @@ export function AppShell(p: ShellProps) {
       <TitleBar {...p} />
       <ProjectRail {...p} cwd={p.identity ?? p.cwd} />
       <main className="app-main" id="main">
-        {p.view !== "settings" && p.view !== "assistant" && (
+        {!isGlobalView(p.view) && (
           <nav className="project-views" aria-label={`Project views for ${basename(p.cwd)}`}>
             {PROJECT_VIEWS.map(({ id, label, icon, shortcut }) => {
               const notice = id === "reviews" ? reviewsNotice : "";
@@ -340,7 +344,7 @@ export function ProjectRail(p: RailProps) {
               path={path}
               configuredName={p.projectNames?.get(path)}
               current={path === cwd}
-              active={path === cwd && view !== "settings"}
+              active={path === cwd && !isGlobalView(view)}
               activity={path === cwd ? activity : (live.find((l) => l.cwd === path)?.activity ?? "idle")}
               running={path !== cwd && live.some((l) => l.cwd === path)}
               onOpen={() => (path === cwd ? onView?.("session") : onSwitchProject(path))}

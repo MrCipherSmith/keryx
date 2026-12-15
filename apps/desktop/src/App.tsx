@@ -15,7 +15,7 @@ import {
 import { watchAppearance, setPrefs, MOD } from "./lib/prefs";
 import { basename, errMessage } from "./lib/format";
 import { Dialog, overlayOpen } from "./components/ui";
-import { AppShell, PROJECT_VIEWS, projectViewForKey, type View } from "./shell/AppShell";
+import { AppShell, PROJECT_VIEWS, projectViewForKey, isGlobalView, type View } from "./shell/AppShell";
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
 import { navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
 import { SettingsView, type SettingsTab } from "./shell/SettingsView";
@@ -627,7 +627,6 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     const items: PaletteItem[] = [
       // Spec §6.2: the modules and Settings, the side-panel groups and, while GitHub is connected, its lists and boards.
       ...navigationPaletteItems({ project: basename(cwd), connected: githubConnected, go, openSideGroup: paletteSideGroup, openBoard: paletteBoard }),
-      { id: "v-assistant", group: "Go to", label: "Assistant", detail: "Sessions and pending requests across projects", icon: "bell", run: () => go("assistant") },
       {
         id: "a-new",
         group: "Session",
@@ -688,7 +687,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const topAsk = firstAsk?.req._meta?.keryx?.irreversible === true ? firstAsk : undefined;
   const workView = view === "settings" ? settingsReturn.current : view;
   const offerGitHub = !localBrowsing && githubAccount?.eligible && !githubAccount.configured && !onboardingDismissed
-    && view !== "settings" && !s.fatal && !topAsk && !topPermission && !providers.request && !enrich && palette === null;
+    && !isGlobalView(view) && !s.fatal && !topAsk && !topPermission && !providers.request && !enrich && palette === null;
   const reviewDisconnected = host ? !reviewViewer : githubAccount?.configured && !githubAccount.login;
   const reviewAccount = useRef({ viewer: reviewViewer, disconnected: reviewDisconnected });
   reviewAccount.current = { viewer: reviewViewer, disconnected: reviewDisconnected };
@@ -993,7 +992,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     >
       {/* The session view stays mounted so the transcript and draft survive view switches. */}
       <div className="view" hidden={view !== "session"}>
-        <SessionView ref={composer} onDraftsChange={setHasDrafts} s={s} cwd={cwd} host={host} projectName={projectName} sidePanelVisible={view !== "settings"} visible={view === "session"} onGoFlows={() => go("flows")} onGoSettings={() => go("settings")} onTelegramSettings={() => openSettings("integrations")} narrow={narrow} onProviders={providers.openProviders} onRouting={() => openSettings("routing")}
+        <SessionView ref={composer} onDraftsChange={setHasDrafts} s={s} cwd={cwd} host={host} projectName={projectName} sidePanelVisible={!isGlobalView(view)} visible={view === "session"} onGoFlows={() => go("flows")} onGoSettings={() => go("settings")} onTelegramSettings={() => openSettings("integrations")} narrow={narrow} onProviders={providers.openProviders} onRouting={() => openSettings("routing")}
           reviewLinks={reviewLinks}
           reviewCards={reviewSlots.cards} pinnedReviews={reviewSlots.pinned} pinnedReviewKeys={reviewSlots.pinnedKeys}
           githubAccount={githubAccount?.eligible ? githubAccount : undefined} onProjectSettings={openProjectSettings} />

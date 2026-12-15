@@ -1,7 +1,7 @@
 # Keryx Operator Assistant
-Version: 0.1.1
+Version: 0.2.0
 
-**Status: draft.** Nothing in this package is implemented. Every capability below is `future` until code proves otherwise.
+**Status: A0-A1 implemented (flow 540, PR 1529); A2-A4 future.** Suggest-only operation through Telegram, the read-only Shell and Desktop surfaces and the assistant's own journal are in the code. Automatic answers (A2), the Desktop chat and settings (A3) and several machines (A4) are `future`. Limits of what shipped are listed in the specification, section "Known gaps after A0-A1".
 
 ## Purpose
 

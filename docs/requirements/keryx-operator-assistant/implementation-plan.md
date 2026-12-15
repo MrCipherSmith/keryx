@@ -1,7 +1,7 @@
 # Keryx Operator Assistant: Implementation Plan
-Version: 0.1.3
+Version: 0.2.0
 
-Status: draft. Nothing here is built. Each phase ends with a state the operator can use and stop at.
+Status: A0-A1 implemented (flow 540, PR 1529); A2-A4 future. Each phase ends with a state the operator can use and stop at.
 
 ## Phases
 

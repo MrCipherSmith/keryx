@@ -76,7 +76,8 @@ describe("a live run against the fake Bot API", () => {
     const topic = api.topics()[0];
     expect(topic?.name).toBe("live assistant");
     expect(message?.messageThreadId).toBe(topic?.messageThreadId);
-    expect(message?.inlineKeyboard).toHaveLength(2);
+    // A permission offers Allow and Deny only: an own text means nothing to a permission.
+    expect((message?.inlineKeyboard ?? []).flat().map((button) => button.text)).toEqual(["Allow", "Deny"]);
     const id = listPending(dir)[0]?.id ?? "";
     expect(id.length).toBeGreaterThan(0);
     expect(claims).toEqual([]);
@@ -117,6 +118,26 @@ describe("a live run against the fake Bot API", () => {
     await until(() => api.answeredCallbacks.length === 1, "the press handled");
     expect(api.answeredCallbacks[0]?.text).toBe("Not allowed.");
     expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+
+    controller.abort();
+    await running;
+  });
+
+  test("a user removed from the allowlist while the poller runs is refused, without a restart", async () => {
+    const removed = 999_002;
+    saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID, removed] }, dir);
+    const ticks: AssistantTick[] = [];
+    const running = start(ticks);
+    submitRequest(request("r1"), dir);
+    await until(() => api.sent.length === 1, "the escalation message");
+
+    // `keryx assistant telegram set-chat` while the assistant runs: the next press reads the new list.
+    expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID] }, dir)).toEqual({ ok: true });
+    api.pushCallback({ fromId: removed, data: callbackData("allow", "r1"), messageId: api.sent[0]?.messageId ?? 0 });
+    await until(() => api.answeredCallbacks.length === 1, "the press handled");
+    expect(api.answeredCallbacks[0]?.text).toBe("Not allowed.");
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+    expect(listDecisions(dir).filter((entry) => entry.decidedBy === "operator")).toEqual([]);
 
     controller.abort();
     await running;

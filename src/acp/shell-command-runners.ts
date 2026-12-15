@@ -394,7 +394,7 @@ const RUNNERS: Readonly<Record<string, Runner>> = {
   },
   trail: async (host, args) => text(await runTrailCommand(args, host.sessionDir())),
   notes: async (host, args) => text(await runNotesCommand(args, host.sessionDir())),
-  assistant: async (_host, args) => text(await runAssistantCommand(args)),
+  assistant: async (host, args) => text(await runAssistantCommand(args, host.configDir)),
   diag: async () => text(runDiagCommand()),
   compact: async (host, args) => compact(host, args),
   rewind: async (host, args) => {

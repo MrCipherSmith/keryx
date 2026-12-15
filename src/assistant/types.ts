@@ -83,7 +83,8 @@ export interface AssistantResolution {
 /** The audit record of specification section 6. Written by the journal (A1.6), declared here. */
 export interface AssistantDecision {
   requestId: string;
-  outcome: "answered" | "escalated" | "dropped";
+  /** `undelivered`: the request never reached the operator (a send or record failure); a deadline is `dropped`. */
+  outcome: "answered" | "escalated" | "dropped" | "undelivered";
   answer: AssistantAnswer | null;
   ruleMatched: string | null;
   rightsVersion: number | null;

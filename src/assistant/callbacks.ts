@@ -4,9 +4,16 @@
 // that writes `decidedBy: "operator"`. A press or a reply is acted on when ALL of these hold:
 //
 //   1 the callback data is one of the assistant's (`ast:<allow|deny|other>:<requestId>`);
-//   2 `isAllowedPress` passes: the sender is on the allowlist AND the chat is the configured one;
+//   2 `isAllowedPress` passes: the sender is on the allowlist AND the chat is the configured one. The
+//     allowlist and the chat are read from config.json on EVERY press and reply (`readLiveTelegram`),
+//     so `keryx assistant telegram set-chat` takes effect at once in a running assistant; a config that
+//     cannot be read allows nobody (fail closed);
 //   3 the row is `pending`, and an escalation was posted for it;
-//   4 the row is not past its deadline (a session that stopped waiting is not answered late).
+//   4 the row is not past its deadline (a session that stopped waiting is not answered late);
+//   5 the verb is one the posted message offered and the request kind can use (`offeredVerbs`): no
+//     Other on a permission, no Allow on a question without a single shown recommended option, and no
+//     Allow on a request that was not shown in full. A question's Other text must name an option or be
+//     an own answer the question accepts; anything else is refused before an answer is written.
 //
 // Otherwise the press gets a short notice and NOTHING changes: no resolution, no journal line. That
 // makes every press idempotent. Telegram delivers a callback at least once, so a duplicate finds the
@@ -28,10 +35,23 @@
 import type { BotApi, BotCallbackQuery, BotMessage, BotUpdate } from "../remote/types";
 import { UpdatePoller, type PollerStatus } from "../remote/poller";
 import { listPending, requestStatus, resolveRequest } from "./broker";
-import { finalText, parseCallbackData, readEscalation, requestLine, type EscalationRecord, type TelegramEventSink } from "./escalation";
+import { loadAssistantConfig } from "./config";
+import {
+  askAllowTarget,
+  askArgsOf,
+  finalText,
+  isAskRow,
+  matchAskText,
+  offeredVerbs,
+  parseCallbackData,
+  readEscalation,
+  requestLine,
+  type EscalationRecord,
+  type TelegramEventSink,
+} from "./escalation";
 import { journalDropped, journalOperatorAnswer, type DecisionBase } from "./journal";
 import { acquireTelegramLock } from "./telegram-lock";
-import { isAllowedPress, type AssistantTelegramConfig } from "./telegram-config";
+import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from "./telegram-config";
 import { sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
 import type { AssistantAnswer, AssistantRequest } from "./types";
@@ -39,9 +59,26 @@ import type { AssistantAnswer, AssistantRequest } from "./types";
 export const DEFAULT_OTHER_WAIT_MS = 10 * 60_000;
 const ANSWER_TEXT_MAX = 2_000;
 
+/**
+ * The Telegram settings as config.json holds them NOW, or undefined when they are missing or the file
+ * cannot be read. Read on every press, so a user removed from the allowlist is refused at once.
+ */
+export function readLiveTelegram(dir?: string, hostname?: () => string): AssistantTelegramConfig | undefined {
+  try {
+    const config = loadAssistantConfig(dir);
+    if (!config.ok) return undefined;
+    return hostname === undefined ? telegramFromConfig(config.config) : telegramFromConfig(config.config, hostname());
+  } catch {
+    return undefined;
+  }
+}
+
+/** A fixed config, or a reader called on every press (production: `readLiveTelegram`). A reader that throws allows nobody. */
+export type TelegramConfigSource = AssistantTelegramConfig | (() => AssistantTelegramConfig | undefined);
+
 export interface CallbackDeps {
   bot: BotApi;
-  telegram: AssistantTelegramConfig;
+  telegram: TelegramConfigSource;
   dir?: string;
   /** How long a session waits for the assistant; a press after `raisedAt + deadlineMs` is not an answer. */
   deadlineMs: number;
@@ -80,6 +117,16 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
   const dirOption = deps.dir === undefined ? {} : { dir: deps.dir };
   /** One outstanding `other` prompt per allowed user. */
   const awaiting = new Map<number, AwaitingOther>();
+  /** The allowlist and chat as they are now. Undefined (nobody allowed) when they cannot be read. */
+  const currentTelegram = (): AssistantTelegramConfig | undefined => {
+    if (typeof deps.telegram !== "function") return deps.telegram;
+    try {
+      return deps.telegram();
+    } catch {
+      event("config-unreadable", "");
+      return undefined;
+    }
+  };
 
   const notice = async (callbackQueryId: string, text: string): Promise<void> => {
     try {
@@ -147,8 +194,13 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     } catch {
       event("journal-failed", request.id);
     }
+    const target = answer.decision === "allow" && isAskRow(request) ? askAllowTarget(request) : undefined;
     const closing =
-      answer.decision === "other" ? `answered by you: ${clip(answer.text, 300)}` : answer.decision === "allow" ? "allowed by you" : "denied by you";
+      answer.decision === "other"
+        ? `answered by you: ${clip(answer.text, 300)}`
+        : answer.decision === "allow"
+          ? target?.ok === true ? `allowed by you: ${target.option.id}: ${target.option.label}` : "allowed by you"
+          : isAskRow(request) ? "dismissed by you" : "denied by you";
     await editClosed(record, "Answered", closing);
     return "recorded";
   };
@@ -157,7 +209,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     const parsed = parseCallbackData(query.data);
     if (parsed === undefined) return;
     const chatId = query.message?.chat.id;
-    if (!isAllowedPress(deps.telegram, query.from.id, chatId)) {
+    const telegram = currentTelegram();
+    if (telegram === undefined || !isAllowedPress(telegram, query.from.id, chatId)) {
       event("press-refused", parsed.requestId);
       await notice(query.id, "Not allowed.");
       return;
@@ -186,11 +239,17 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       await notice(query.id, "This request has expired.");
       return;
     }
+    // A verb the message did not offer, or the kind cannot use, is refused before anything is written.
+    if (!offeredVerbs(read.request, record).includes(parsed.verb)) {
+      event("verb-refused", `${parsed.requestId}: ${parsed.verb}`);
+      await notice(query.id, "That answer is not offered for this request.");
+      return;
+    }
 
     if (parsed.verb === "other") {
       try {
         await sendToAssistantTopic(
-          { bot: deps.bot, ...dirOption, telegram: deps.telegram },
+          { bot: deps.bot, ...dirOption, telegram },
           {
             text: `Reply here with your answer to: ${requestLine(read.request)}\nSend /cancel to stop.`,
             forceReply: { placeholder: "Your answer" },
@@ -207,7 +266,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     }
 
     const outcome = await commitAnswer(read.request, record, { decision: parsed.verb }, { fromId: query.from.id, chatId: chatId as number });
-    await notice(query.id, outcome === "recorded" ? (parsed.verb === "allow" ? "Allowed." : "Denied.") : outcome === "already" ? "Already answered." : "Could not record the answer.");
+    const done = parsed.verb === "allow" ? "Allowed." : isAskRow(read.request) ? "Dismissed." : "Denied.";
+    await notice(query.id, outcome === "recorded" ? done : outcome === "already" ? "Already answered." : "Could not record the answer.");
   };
 
   const handleMessage = async (message: BotMessage): Promise<void> => {
@@ -216,7 +276,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     if (fromId === undefined || text === undefined || text.length === 0) return;
     const waiting = awaiting.get(fromId);
     if (waiting === undefined) return;
-    if (!isAllowedPress(deps.telegram, fromId, message.chat.id)) return;
+    const telegram = currentTelegram();
+    if (telegram === undefined || !isAllowedPress(telegram, fromId, message.chat.id)) return;
     if (waiting.expiresAt <= now()) {
       awaiting.delete(fromId);
       return;
@@ -234,7 +295,26 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       await closeExpired(read.request, record);
       return;
     }
-    await commitAnswer(read.request, record, { decision: "other", text: clip(text, ANSWER_TEXT_MAX) }, { fromId, chatId: message.chat.id });
+    if (!offeredVerbs(read.request, record).includes("other")) return;
+    const answerText = clip(text, ANSWER_TEXT_MAX);
+    if (isAskRow(read.request)) {
+      // The session can use only an option or, when the question takes one, an own answer. Anything else
+      // is refused here, so nothing is recorded as answered that the session would ignore.
+      const args = askArgsOf(read.request);
+      if (args === undefined || matchAskText(args, answerText).kind === "refused") {
+        event("other-refused", waiting.requestId);
+        try {
+          await sendToAssistantTopic(
+            { bot: deps.bot, ...dirOption, telegram },
+            { text: "That is not one of the options, and this question takes no own answer. Press Other answer again and reply with an option id or label." },
+          );
+        } catch {
+          event("prompt-failed", waiting.requestId);
+        }
+        return;
+      }
+    }
+    await commitAnswer(read.request, record, { decision: "other", text: answerText }, { fromId, chatId: message.chat.id });
   };
 
   return {

@@ -1,7 +1,7 @@
 # Keryx Operator Assistant: Specification
-Version: 0.1.4
+Version: 0.2.0
 
-Status: draft. No part of this specification is implemented. File names named below are planned; where an existing seam is named, it was found in the code on main at bde606294 and is the integration point, not a promise that it already fits.
+Status: A0-A1 implemented (flow 540, PR 1529); A2-A4 future. Parts of this specification that belong to A2-A4 (automatic answers, circuit breaker, spend cap, Desktop chat and settings, several machines) are planned, not built. Where an existing seam is named, it was found in the code on main at bde606294.
 
 ## 1. Identity
 
@@ -85,7 +85,7 @@ Kind, tool name, arguments, project name, session name, and the stated reason. I
 - Escalation message, in this order: the request in one line; project and session; the reason for escalation; the suggested answer with its reason; buttons.
 - Callback data: `ast:<verb>:<requestId>`, at most 64 bytes in total, so `requestId` is at most 40 bytes. Verbs: `allow`, `deny`, and `other`, which opens a reply in the topic whose text becomes the operator's own answer.
 - A button press is handled only when the request row is `pending`, the chat matches, and the user passes the single allow-check. That check tests both the sender id and the chat id and denies when its config is missing.
-- A send failure or a timeout sets the row `undelivered`. The request is not answered; it stays with the other channels.
+- A send failure sets the row `undelivered`; a deadline (`deadlineSeconds`) sets the row `dropped`. In both cases the request is not answered; it stays with the other channels.
 - Rate: one budget per chat with a priority lane for escalations and a background lane for status.
 - Corporate networks: the bot connection uses long polling only and needs no inbound endpoint. It honours `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, and trusts extra root certificates from `NODE_EXTRA_CA_CERTS` or the system store, because a TLS-inspecting proxy re-signs `api.telegram.org`. Errors are classified as `proxy-blocked` (the proxy refused or returned a block page), `tls-untrusted` (certificate chain not trusted, with the issuer named), `token-invalid` (Telegram answered 401) or `network-down`; each names the host that failed. No code path tunnels around or disables the proxy; if the proxy blocks the host, the fix is an allow rule or a trusted certificate, and the assistant says so.
 - Voice replies: not in scope for A0-A2.
@@ -99,8 +99,20 @@ Added in 0.1.4 to record what flow 540 task T7 built; no requirement above chang
 - `<assistant dir>/telegram-poller.lock`: the assistant's own `getUpdates` lock. The hub's `remote/poller.lock` is never read or written.
 - `<assistant dir>/inbox/<id>.escalation.json`: the posted message id, topic id and the text as sent, kept beside the row. It is a separate file so the request and resolution formats do not change.
 - `<assistant dir>/journal/decisions.jsonl`: the assistant's own append-only decision journal (records of `AssistantDecision` plus session, project and class, and revocation records). Mirroring into `src/decisions` is deferred.
-- The topic id is stored in `<keryx-global-dir>/remote/service-topics.json` through `ServiceTopics`, under the topic's name, and is read again on every send. The probe is `sendChatAction` with `messageThreadId`; a refusal that names the topic makes the assistant forget the id, create the topic again and retry once.
+- The assistant topic record lives in the shared service-topics file, `<keryx-global-dir>/remote/service-topics.json`, written through `ServiceTopics` under the topic's name (the hub's file, not a file of the assistant's own), and is read again on every send. The probe is `sendChatAction` with `messageThreadId`; a refusal that names the topic makes the assistant forget the id, create the topic again and retry once.
 - Source: `src/assistant/telegram-config.ts`, `telegram-topic.ts`, `telegram-lock.ts`, `escalation.ts`, `callbacks.ts`, `journal.ts`; wired into `process.ts`.
+
+### 5.2 Known gaps after A0-A1
+
+Stated so the package does not claim more than the code does.
+
+- Automatic answers are not enabled. `answer` in the rights file is loaded and validated but treated as `suggest-only`; nothing is answered without a button press (A2).
+- The stale-state reference (`sessionStateRef`) is minted by the session but compared only through the race abort: the answer is dropped when the session's own race has already ended, not by comparing the reference to the live session state.
+- The assistant topic record is stored in the hub's shared service-topics file (`remote/service-topics.json`), not in a file of the assistant's own.
+- Mirroring the assistant journal into `src/decisions` is deferred; R16 is met by the assistant's own `journal/decisions.jsonl`.
+- `keryx assistant telegram` config is read per press, not cached, so a config change applies to the next press and a missing or unreadable config denies it.
+- The Desktop panel is read-only: session list and pending requests. Chat, settings and the rights editor are A3.
+- Tests were not run locally for this revision; they run in CI.
 
 ## 6. Data contracts
 

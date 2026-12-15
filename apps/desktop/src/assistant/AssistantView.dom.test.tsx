@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { AssistantStatusView } from "../platform/assistant";
@@ -11,7 +11,7 @@ let AssistantView: typeof import("./AssistantView").AssistantView;
 const status: AssistantStatusView = {
   running: true,
   pid: 4242,
-  telegram: { lastError: { kind: "timeout", host: "api.telegram.org" } },
+  telegram: { lastError: { kind: "proxy-blocked", host: "api.telegram.org" } },
   sourcesCovered: ["claude", "codex"],
   sessions: [
     { sessionId: "s1", name: "Fix login", project: "/dev/alpha", source: "claude", pendingCount: 2 },
@@ -42,6 +42,20 @@ beforeEach(async () => {
 
 const LONG = 3_600_000; // no poll fires inside a test unless one asks for it
 const button = (label: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === label);
+/** Polls `done` until it holds, one real 5 ms step at a time, and fails after `timeoutMs` instead of hanging. */
+async function waitFor(done: () => boolean, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error("waitFor timed out");
+    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+  }
+}
+/** A short real pause for a negative check (nothing may happen); the positive cases use `waitFor`. */
+const pause = (ms: number) => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+function setVisibility(state: "visible" | "hidden") {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+}
+afterEach(() => { setVisibility("visible"); });
 async function mount(load: () => Promise<AssistantStatusView>, pollMs = LONG) {
   await React.act(async () => { root.render(<AssistantView load={load} pollMs={pollMs} />); });
   await React.act(async () => { await Promise.resolve(); });
@@ -51,7 +65,7 @@ test("renders the process, Telegram error, sessions with sources and the pending
   await mount(async () => status);
   const text = host.textContent ?? "";
   expect(text).toContain("Running, pid 4242");
-  expect(text).toContain("Last delivery failed: timeout at api.telegram.org");
+  expect(text).toContain("Last delivery failed: proxy-blocked at api.telegram.org");
   expect(text).toContain("Sources covered: claude, codex");
   const sessions = Array.from(host.querySelectorAll('ul[aria-label="Live sessions"] li'));
   expect(sessions).toHaveLength(2);
@@ -61,7 +75,8 @@ test("renders the process, Telegram error, sessions with sources and the pending
   expect(sessions[0]!.textContent).toContain("2 pending");
   const pending = Array.from(host.querySelectorAll('ul[aria-label="Pending requests"] li'));
   expect(pending).toHaveLength(1);
-  for (const part of ["permission", "tool", "Bash", "/dev/alpha", "waiting"]) expect(pending[0]!.textContent).toContain(part);
+  // The row names the request id and the session (by its name), like the Shell's pending line.
+  for (const part of ["p1", "Fix login", "permission", "tool", "Bash", "/dev/alpha", "waiting"]) expect(pending[0]!.textContent).toContain(part);
   expect(pending[0]!.querySelector("time")).not.toBeNull();
 });
 
@@ -98,11 +113,61 @@ test("Refresh reads again and the view polls on its interval", async () => {
   await mount(async () => { calls += 1; return status; }, 20);
   const first = calls;
   expect(first).toBeGreaterThan(0);
-  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 120)); });
-  expect(calls).toBeGreaterThan(first);
+  await waitFor(() => calls > first);
   const before = calls;
   await React.act(async () => { button("Refresh")!.click(); });
   expect(calls).toBeGreaterThan(before);
+});
+
+test("a poll tick is skipped while the previous read is still in flight", async () => {
+  let calls = 0;
+  let release: (view: AssistantStatusView) => void = () => {};
+  await mount(() => { calls += 1; return new Promise<AssistantStatusView>((resolve) => { release = resolve; }); }, 10);
+  await pause(80); // several ticks fire while the first read is pending
+  expect(calls).toBe(1);
+  await React.act(async () => { release(status); });
+  await waitFor(() => calls > 1);
+});
+
+test("polling pauses while the window is hidden and refreshes once when it becomes visible", async () => {
+  let calls = 0;
+  setVisibility("hidden");
+  await mount(async () => { calls += 1; return status; }, 10);
+  const afterMount = calls;
+  await pause(80);
+  expect(calls).toBe(afterMount);
+  setVisibility("visible");
+  await React.act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  await waitFor(() => calls > afterMount);
+});
+
+test("a rejection that is a plain string (as Tauri rejects) shows that text", async () => {
+  await mount(async () => { throw "The assistant status reader timed out; retry."; });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("The assistant status reader timed out; retry.");
+});
+
+test("a configured Telegram without a failure reads Configured, with or without a lastError key", async () => {
+  for (const telegram of ["configured", {}] as const) {
+    await mount(async () => ({ ...status, telegram }));
+    const text = host.textContent ?? "";
+    expect(text).toContain("Configured");
+    expect(text).not.toContain("Last delivery failed");
+    await React.act(() => root.render(null));
+  }
+});
+
+test("an invalid configuration reads Configuration invalid, not a delivery failure", async () => {
+  await mount(async () => ({ ...status, telegram: { lastError: { kind: "config-invalid", host: "api.telegram.org" } } }));
+  const text = host.textContent ?? "";
+  expect(text).toContain("Configuration invalid: config-invalid at api.telegram.org");
+  expect(text).not.toContain("Last delivery failed");
+});
+
+test("a running assistant whose pid is unknown shows Running without a pid", async () => {
+  await mount(async () => ({ ...status, pid: null }));
+  const text = host.textContent ?? "";
+  expect(text).toContain("Running");
+  expect(text).not.toContain("pid");
 });
 
 test("the view is read-only: no form fields and no action beyond Refresh and Retry", async () => {

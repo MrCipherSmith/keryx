@@ -35,8 +35,3 @@ fn run(subcommand: &'static str) -> Result<Value, String> {
 pub async fn assistant_status() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(|| run("status")).await.map_err(|_| "The assistant status reader failed.".to_string())?
 }
-
-#[tauri::command]
-pub async fn assistant_pending() -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(|| run("pending")).await.map_err(|_| "The assistant status reader failed.".to_string())?
-}

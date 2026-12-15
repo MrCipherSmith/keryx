@@ -13,16 +13,26 @@
 // assistant and touches no file of it. The race is then the code that was there before.
 //
 // What a leg may claim: for a permission, `allow_once` or `reject_once` only (the race enforces it, a
-// remote answer can never reach `allow_always`). For a question, an option the operator named, or the
-// recommended one when the operator pressed allow. Anything else is not claimed.
+// remote answer can never reach `allow_always`). For a question: Allow selects the single recommended
+// option the Telegram message named (never for a floor class, never when not exactly one is recommended);
+// Deny is the question's cancel (`ASK_USER_CANCEL`); Other text names an option by id or label, or is an
+// own answer when the question allows one. These are the same rules the buttons and the press check use
+// (src/assistant/escalation.ts `askAllowTarget`, `matchAskText`), so an answer recorded as given is an
+// answer the session acts on. Anything else is not claimed.
+//
+// A row the session settled elsewhere is closed `dropped` here and journaled (`journalDropped`), like
+// every other way a row leaves the assistant's hands; the assistant takes the buttons away on the next
+// press. The session is the only writer that knows the race settled, so the drop is written here.
 
 import { randomBytes } from "node:crypto";
 import type { ApprovalMeta } from "../commands/agent";
 import { askViaAssistant } from "../assistant/answer-provider";
 import { resolveRequest } from "../assistant/broker";
 import { classifyRequest } from "../assistant/classifier";
+import { askAllowTarget, askArgsOf, matchAskText } from "../assistant/escalation";
+import { journalDropped } from "../assistant/journal";
 import type { AssistantRequest } from "../assistant/types";
-import type { AskUserAnswer, AskUserRequest } from "../lib/ask-user-contract";
+import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../lib/ask-user-contract";
 import { toolKindFor } from "./agent-io";
 
 export const ASSISTANT_ENV_FLAG = "KERYX_ASSISTANT";
@@ -103,12 +113,16 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
   };
 
   /** A request nobody is waiting for any more must not stay pending for the operator. */
-  const closeWhenSettledElsewhere = (id: string, signal: AbortSignal): void => {
+  const closeWhenSettledElsewhere = (request: AssistantRequest, signal: AbortSignal): void => {
     const close = (): void => {
       try {
-        resolveRequest(id, { status: "dropped", reason: "settled-by-session" }, options.dir);
+        const closed = resolveRequest(request.id, { status: "dropped", reason: "settled-by-session" }, options.dir);
+        // Only the call that closed the row journals it; an answered or already-closed row has its own record.
+        if (closed.ok) {
+          journalDropped({ request, ruleMatched: null, rightsVersion: null, model: null, note: "settled by the session elsewhere" }, options.dir);
+        }
       } catch {
-        // The row stays pending; the operator's press then finds nobody waiting. Never worse than that.
+        // The row stays pending (or closed without its line); the operator's press then finds nobody waiting.
       }
     };
     if (signal.aborted) close();
@@ -143,7 +157,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           const decision = result.answer.decision;
           if (decision === "allow" || decision === "deny") claim({ decision });
         }).catch(() => undefined);
-        closeWhenSettledElsewhere(request.id, signal);
+        closeWhenSettledElsewhere(request, signal);
       };
     },
 
@@ -167,25 +181,33 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           }),
           kind: "ask",
           tool: "_keryx/ask_user",
-          args: { question: clip(ask.question, 2_000), options: ask.options.map((o) => ({ id: o.id, label: clip(o.label, 200), description: clip(o.description, 500) })) },
+          // `recommended` and `allowFreeform` travel with the row: the message shows them, and Allow selects the shown option.
+          args: {
+            question: clip(ask.question, 2_000),
+            options: ask.options.map((o) => ({ id: o.id, label: clip(o.label, 200), description: clip(o.description, 500), recommended: o.recommended === true })),
+            allowFreeform: ask.allowFreeform === true,
+          },
           reason: clip(ask.question, 1_000),
           raisedAt: new Date().toISOString(),
           sessionStateRef: context.stateRef,
           ...(context.sessionName === undefined ? {} : { sessionName: context.sessionName }),
         };
         const pending = askViaAssistant(request, { ...base, signal });
-        closeWhenSettledElsewhere(request.id, signal);
+        closeWhenSettledElsewhere(request, signal);
         const result = await pending;
         if (result.kind !== "answered" || signal.aborted) return undefined;
         const answer = result.answer;
-        if (answer.decision === "other") {
-          const text = answer.text.trim();
-          return ask.options.find((o) => o.id === text)?.id ?? ask.options.find((o) => o.label === text)?.id;
-        }
+        if (answer.decision === "deny") return ASK_USER_CANCEL;
         if (answer.decision === "allow") {
-          const recommended = ask.options.filter((o) => o.recommended === true);
-          return recommended.length === 1 ? recommended[0]?.id : undefined;
+          const target = askAllowTarget(request);
+          return target.ok ? target.option.id : undefined;
         }
+        const args = askArgsOf(request);
+        if (args === undefined) return undefined;
+        const match = matchAskText(args, answer.text);
+        // Ids in the row are the session's own option ids, so a matched id is one the question offers.
+        if (match.kind === "option") return match.id;
+        if (match.kind === "own") return { kind: "own", text: match.text };
         return undefined;
       };
     },

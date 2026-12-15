@@ -7,8 +7,10 @@
 // Mirroring into src/decisions is deferred and recorded as a gap.
 //
 // Who may write what:
-//   - `journalEscalation` and `journalDropped` write `decidedBy: "assistant"`: the assistant sent the
-//     request to the operator, or gave up on it. Neither is an answer.
+//   - `journalEscalation`, `journalDropped` and `journalUndelivered` write `decidedBy: "assistant"`: the
+//     assistant sent the request to the operator, gave up on it (or saw its session settle it), or could
+//     not deliver it. None is an answer. A row closed `undelivered` is journaled `undelivered`, so the
+//     journal and the row store agree on the status of the same request.
 //   - `journalOperatorAnswer` is the ONLY writer of `decidedBy: "operator"`. It demands a verified
 //     press (the callback path in callbacks.ts is its sole caller; a test scans the sources for any
 //     other writer) and refuses a press whose ids are not real numbers.
@@ -29,7 +31,7 @@ import { isRequestId } from "./store";
 import { isRequestClass, type AssistantAnswer, type AssistantDecision, type AssistantRequest, type RequestClass } from "./types";
 
 export type JournalOutcome = AssistantDecision["outcome"];
-const OUTCOMES: readonly JournalOutcome[] = ["answered", "escalated", "dropped"];
+const OUTCOMES: readonly JournalOutcome[] = ["answered", "escalated", "dropped", "undelivered"];
 
 /** One decision line. `AssistantDecision` plus the identity of the request it is about. */
 export interface JournalDecision extends AssistantDecision {
@@ -111,6 +113,13 @@ export function journalEscalation(base: DecisionBase, dir?: string): JournalDeci
 /** The assistant gave up on a request: its deadline passed, or the send failed. The human legs carry on. */
 export function journalDropped(base: DecisionBase & { note: string }, dir?: string): JournalDecision {
   const entry: JournalDecision = { ...decisionOf(base, "dropped", null, "assistant"), note: clean(base.note, NOTE_MAX) };
+  append(entry, dir);
+  return entry;
+}
+
+/** The request never reached the operator: the send, or the record of the post, failed. The human legs carry on. */
+export function journalUndelivered(base: DecisionBase & { note: string }, dir?: string): JournalDecision {
+  const entry: JournalDecision = { ...decisionOf(base, "undelivered", null, "assistant"), note: clean(base.note, NOTE_MAX) };
   append(entry, dir);
   return entry;
 }

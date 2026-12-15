@@ -1,7 +1,7 @@
 # Keryx Operator Assistant: PRD
-Version: 0.1.3
+Version: 0.2.0
 
-Status: draft. All requirements are `future`.
+Status: A0-A1 implemented (flow 540, PR 1529); A2-A4 future. R3, R12 and R18 are `future`; the other requirements are implemented for A0-A1 only, with the limits named in each Status line and in the specification section "Known gaps after A0-A1".
 
 ## Problem
 
@@ -22,72 +22,91 @@ A persistent per-machine assistant that answers the requests the operator has gr
 ### Process and model
 
 **R1.** One assistant process per machine, with its own data directory, independent of any session or project, started and stopped from Desktop and from the CLI.
+Status: implemented for A0-A1 (flow 540, PR 1529).
 Verification: exec `bun test src/assistant/process.test.ts`
 
 **R2.** The assistant resolves its model through the global routing tiers (`light` for triage, `standard` for judgement) and never stores a model id. A change to the routing config takes effect without a restart.
+Status: implemented for A0-A1 (flow 540, PR 1529).
 Verification: exec `bun test src/assistant/model-tier.test.ts`
 
 **R3.** The assistant has a spend cap enforced by governance. When the cap is reached it stops answering and escalates everything.
+Status: future.
 Verification: exec `bun test src/assistant/spend-cap.test.ts`
 
 ### Seeing sessions
 
 **R4.** The assistant has one read-only list of every live session on the machine, across projects, built from the remote-session registry, Hub sessions and bus presence. It shows project, session name and pending request count.
+Status: implemented for A0-A1 (flow 540, PR 1529).
 Verification: exec `bun test src/assistant/session-feed.test.ts`
 
 ### Interception and answering
 
 **R5.** A request (tool approval, `ask_user` question, review confirmation) from a session that opted in goes to the assistant before it goes to a human. The interception sits behind one `AnswerProvider` interface returning `answer` or `escalate`. A request from a session that did not opt in is untouched.
+Status: implemented for A0-A1 (flow 540, PR 1529); automatic answers and the child-agent path are A2.
 Verification: exec `bun test src/assistant/answer-provider.test.ts`
 
 **R6.** If the assistant is stopped, unreachable, over its cap, or fails to answer within its deadline, the request goes to the operator as if the assistant did not exist. It never denies by default and never allows by default.
+Status: implemented for A0-A1 (flow 540, PR 1529).
 Verification: exec `bun test src/assistant/fail-open-to-human.test.ts`
 
 **R7.** The deciding layer is deterministic code over a rights file. The model proposes an answer and a reason. Code decides whether that proposal may be sent. The model cannot widen its own rights.
+Status: implemented for A0-A1 (flow 540, PR 1529).
 Verification: exec `bun test src/assistant/rights-policy.test.ts`
 
 **R8.** A hard floor of request classes is never answered automatically, in any mode and by any rights file: agent launch outside Keryx limits, publish or push, destructive shell, any request the permission layer marks as escalated, any request whose asker is the assistant itself, and any request in a class the assistant cannot classify.
+Status: implemented for A0-A1 (flow 540, PR 1529).
 Verification: invariant `bun test src/assistant/never-auto-floor.test.ts`
 
 **R9.** The assistant sees only the request fields (kind, tool, arguments, project, session name, stated reason). It never receives the asking agent's reasoning, and it treats tool output and question text as untrusted data.
+Status: implemented for A0-A1 (flow 540, PR 1529).
 Verification: exec `bun test src/assistant/input-minimisation.test.ts`
 
 **R10.** An answer is never sent against stale state. If the session state differs from the state recorded when the request was raised, the answer is dropped and the request is asked again.
+Status: implemented for A0-A1 (flow 540, PR 1529).
 Verification: exec `bun test src/assistant/stale-answer.test.ts`
 
 ### Rights and modes
 
 **R11.** The rights file belongs to the operator. The assistant has no tool that writes it, the file carries no write bit, and the process refuses to answer if it finds one; a deliberate `chmod` by code running as the same user is out of reach of this check and is a stated limit. A default or floor class set to `answer` is rejected at load. In phases A0-A1 the value `answer` is treated as `suggest-only`. It lists, per request class and per project, `answer`, `suggest-only` or `never`. The default for every class is `suggest-only`.
+Status: implemented for A0-A1 (flow 540, PR 1529); `answer` is treated as `suggest-only`.
 Verification: exec `bun test src/assistant/rights-file.test.ts`
 
 **R12.** A circuit breaker stops automatic answering after a configured number of consecutive escalations, denials or errors, or on a flood of requests, and tells the operator. It stays stopped until the operator resets it.
+Status: future.
 Verification: exec `bun test src/assistant/circuit-breaker.test.ts`
 
 ### Telegram
 
 **R13.** Each machine's assistant is a bot of its own and posts into one topic of a shared Telegram supergroup, named for the machine. An escalation is one message: what is asked, project and session, why it was escalated, the suggested answer with its reason, and buttons. The topic is verified to exist before each send.
+Status: implemented for A0-A1 (flow 540, PR 1529).
 Verification: exec `bun test src/assistant/telegram-escalation.test.ts src/assistant/telegram-topic.test.ts`
 
 **R14.** Buttons are idempotent: a second press, a press on an answered request, or a press by a user who is not allowed is ignored, and the message shows the answered state. A send failure or an unanswered timeout leaves the request with the operator's other channels and records `undelivered`.
+Status: implemented for A0-A1 (flow 540, PR 1529).
 Verification: exec `bun test src/assistant/telegram-callbacks.test.ts`
 
 **R15.** Pending requests survive a restart of the assistant or of Keryx: each request has a durable row with a status, and the assistant resumes the pending ones.
+Status: implemented for A0-A1 (flow 540, PR 1529).
 Verification: exec `bun test src/assistant/restart-recovery.test.ts`
 
 **R19.** The assistant's Telegram connection works from a machine behind a TLS-inspecting corporate proxy. It uses long polling (outbound HTTPS only, no inbound endpoint), honours `HTTPS_PROXY` and the usual proxy variables, and trusts extra root certificates named by `NODE_EXTRA_CA_CERTS` or the system store. A failure caused by a blocked or intercepted connection is reported distinctly from an invalid token and from a network outage, with the host that failed. It does not tunnel around, disguise or disable the proxy.
+Status: implemented for A0-A1 (flow 540, PR 1529).
 Verification: exec `bun test src/assistant/telegram-proxy.test.ts`
 
 ### Audit and control
 
 **R16.** Every answer, whether by the assistant or by the operator through it, is written to the decision journal with request id, session, project, class, matched rule, rights file version, model, and who decided. The operator can revoke one answer, and can stop the assistant at once.
+Status: implemented for A0-A1 (flow 540, PR 1529); the assistant's own journal, mirroring into `src/decisions` deferred.
 Verification: exec `bun test src/assistant/audit-journal.test.ts`
 
 ### Interfaces
 
 **R17.** Keryx Desktop has a global assistant panel, outside any project window, with a chat, the session list, a pending-requests view, and settings for tier, rights, spend cap and Telegram. Keryx Shell has an `/assistant` command with the same status and the pending list.
+Status: implemented for A0-A1 (flow 540, PR 1529); read-only surface only (Shell `/assistant`, read-only Desktop panel), chat, settings and rights editor are A3.
 Verification: exec `bun test apps/desktop/src/assistant/ src/commands/assistant.test.ts`
 
 **R18.** Each capability reachable through the assistant has a Desktop surface and a Shell surface, or states in this package why it has only one.
+Status: future.
 Verification: judged
 
 ## Success criteria

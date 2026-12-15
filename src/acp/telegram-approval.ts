@@ -51,9 +51,13 @@ export async function raceProjectedApproval(options: {
       assistantProjection.abort();
       if (outcome.kind !== "answered" || outcome.source !== "telegram") {
         // "shell" is what the topic is told for an answer given at the desktop, and it says so in the topic.
+        // An answer the operator gave through the assistant (flow 540) was also given elsewhere, not cancelled:
+        // its reason is "assistant", which the topic (remote/client.ts closeByFor) closes as answered elsewhere.
         // An answer given in the Hub was not given there: its close is the plain one, which claims no origin.
-        // No tool is projected to both today (server.ts, the call of this race), so only the desktop's is sent.
-        projection.abort(outcome.kind === "answered" && outcome.source === "desktop" ? "shell" : "cancelled");
+        // The Hub and the session topic never project the same tool (server.ts, the call of this race), but the
+        // assistant leg can run beside the session topic for the same ask.
+        const source = outcome.kind === "answered" ? outcome.source : undefined;
+        projection.abort(source === "desktop" ? "shell" : source === "assistant" ? "assistant" : "cancelled");
       }
       if (outcome.kind !== "answered" || outcome.source !== "desktop") options.cancelDesktop();
     },

@@ -952,7 +952,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const raced = assistantAsk === undefined ? undefined : await raceWithAssistant({
       desktop: desktopAsk,
       assistant: assistantAsk,
-      cancelDesktop: () => { if (requestId !== undefined) clientRequests.cancel(requestId, "the question was answered through the assistant"); },
+      // Like the sibling sites: the Desktop drops its dialog only on the `closed` decision update.
+      cancelDesktop: () => {
+        if (requestId !== undefined && clientRequests.cancel(requestId, "the question was answered through the assistant")) {
+          sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
+        }
+      },
     });
     const outcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
     if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
@@ -1487,9 +1492,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             ...(generation !== undefined && telegramPrompt !== undefined
               ? { project: (signal, claim) => telegramBindings.projectApproval(sessionId, generation, telegramPrompt, 300_000, signal, claim), timeoutMs: 300_000 }
               : {}),
-            // One ask goes to at most one remote surface today: a Telegram prompt exists for the routine root
-            // listing only (`routineRootListing`, agent-io.ts), and the Hub may answer a patch or a shell command
-            // only (`exactSummary`, hub-share.ts). The race itself holds for both at once.
+            // A Telegram prompt exists for the routine root listing only (`routineRootListing`, agent-io.ts), and
+            // the Hub may answer a patch or a shell command only (`exactSummary`, hub-share.ts). The assistant leg
+            // (flow 540) joins every ask of an opted-in session, so one ask can reach the session topic and the
+            // assistant topic at once; the race holds for any mix of legs, and only the first valid claim settles.
             ...(hub?.answerable === true ? { projectHub: hub.project } : {}),
             ...(assistantLeg === undefined ? {} : { assistant: assistantLeg }),
             current: (source) => !turn.cancelled && activeTurns.get(sessionId) === turn && registry.canPersist(sessionId) &&

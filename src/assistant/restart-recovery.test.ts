@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { awaitResolution, listPending, recoverPending, resolveRequest, submitRequest } from "./broker";
 import { assistantInboxDir } from "./paths";
+import { readResolution, writeResolution } from "./store";
 import type { AssistantRequest } from "./types";
 
 let dir: string;
@@ -104,7 +105,10 @@ describe("restart recovery", () => {
     }
   });
 
-  test("concurrent resolvers produce exactly one applied resolution", async () => {
+  // resolveRequest is synchronous, so these calls run one after another: this checks that a second
+  // resolve is refused, not that two processes racing on the file are. The race itself rests on the
+  // hard-link publish in writeResolution, tested directly below.
+  test("repeated resolves of one row apply exactly one resolution", async () => {
     submitRequest(request("r1"), dir);
     const results = await Promise.all(
       Array.from({ length: 12 }, (_, index) =>
@@ -113,6 +117,15 @@ describe("restart recovery", () => {
     );
     expect(results.filter((result) => result.ok).length).toBe(1);
     expect(results.filter((result) => !result.ok).every((result) => !result.ok && result.reason === "already-resolved")).toBe(true);
+  });
+
+  test("writeResolution publishes once: true for the first call, false for the second, and the first body stays", () => {
+    submitRequest(request("r1"), dir);
+    expect(writeResolution("r1", { status: "answered", answer: { decision: "allow" }, decidedBy: "operator", reason: "first" }, dir)).toBe(true);
+    expect(writeResolution("r1", { status: "dropped", reason: "second" }, dir)).toBe(false);
+    expect(readResolution("r1", dir)).toMatchObject({ state: "resolved", resolution: { status: "answered", reason: "first" } });
+    // The temp files of both calls are gone; only the request and its resolution remain.
+    expect(inboxFiles().sort()).toEqual(["r1.json", "r1.resolution.json"]);
   });
 
   test("resolving an unknown id reports not-found and creates no file", () => {

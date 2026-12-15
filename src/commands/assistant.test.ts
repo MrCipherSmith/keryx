@@ -240,6 +240,7 @@ describe("telegram", () => {
   test("set-chat writes the chat and the allowed users into config.json", async () => {
     await assistantCommand(["telegram", "set-chat", "-1003908750902", "4242, 4343", "--dir", dir]);
     expect(printed()).toContain("2 allowed users");
+    expect(printed()).toContain("applies immediately");
     const config = JSON.parse(readFileSync(assistantConfigPath(dir), "utf8")) as { telegram: { chatId: number; allowedUserIds: number[] } };
     expect(config.telegram.chatId).toBe(-1003908750902);
     expect(config.telegram.allowedUserIds).toEqual([4242, 4343]);

@@ -707,8 +707,6 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
     }
     case "assistant_status":
       return assistantRead("status");
-    case "assistant_pending":
-      return assistantRead("pending");
     case "settings_get":
       return loadSettings();
     case "settings_set": {

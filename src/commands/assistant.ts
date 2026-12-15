@@ -205,7 +205,11 @@ async function runTelegram(args: string[], deps: AssistantCommandDeps): Promise<
     }
     const dir = dirOf(rest);
     const saved = saveAssistantTelegramConfig({ chatId, allowedUserIds: parsed }, dir);
-    if (saved.ok) console.log(`Telegram chat set to ${chatId} with ${parsed.length} allowed user${parsed.length === 1 ? "" : "s"}.`);
+    if (saved.ok) {
+      console.log(`Telegram chat set to ${chatId} with ${parsed.length} allowed user${parsed.length === 1 ? "" : "s"}.`);
+      // The running assistant re-reads the chat and the allowlist on every press and poll (callbacks.ts readLiveTelegram).
+      console.log("This applies immediately: a running assistant uses the new chat and allowlist from its next press or poll; no restart is needed.");
+    }
     else fail(saved.reason);
     return;
   }
