@@ -100,9 +100,10 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
   const broken = useMemo(() => visible.filter((c) => c.error), [visible]);
   const openCard = openDir ? flows.cards.find((c) => c.dir === openDir) ?? null : null;
   const activeCount = visible.filter((c) => laneOf(c) !== "done").length;
+  const boardReady = !flows.loading && !flows.error && flows.refreshedAt !== null;
 
   useEffect(() => {
-    if (!navigation || flows.loading || flows.error || flows.refreshedAt === null) return;
+    if (!navigation || !boardReady) return;
     if (flows.cards.some(card => card.dir === navigation.dir)) {
       navigationRefresh.current = null;
       setOpenDir(navigation.dir);
@@ -120,15 +121,15 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
       setNotice(`Flow ${navigation.dir} was not found.`);
     }
     onNavigationHandled?.(navigation.token);
-  }, [navigation, onNavigationHandled, flows.cards, flows.loading, flows.error, flows.refreshedAt, flows.version, flows.refresh]);
+  }, [navigation, onNavigationHandled, flows.cards, boardReady, flows.version, flows.refresh]);
 
   useEffect(() => {
-    if (!openDir || navigation || flows.loading || flows.error || flows.refreshedAt === null) return;
+    if (!openDir || navigation || !boardReady) return;
     if (!flows.cards.some(card => card.dir === openDir)) {
       setOpenDir(null);
       setNotice(`Flow ${openDir} was removed.`);
     }
-  }, [openDir, navigation, flows.cards, flows.loading, flows.error, flows.refreshedAt]);
+  }, [openDir, navigation, flows.cards, boardReady]);
 
   return (
     <WorkspaceLayout module="flows" selectionKey={openCard ? JSON.stringify([cwd, openCard.dir]) : null} detailLabel="Flow details" onClose={() => setOpenDir(null)}
@@ -356,7 +357,7 @@ const FlowCardView = memo(function FlowCardView({
   const allAc = card.acTotal > 0 && card.acConfirmed >= card.acTotal;
   return (
     <article className={`flow-card${card.blocked ? " is-blocked" : ""}${card.error ? " is-broken" : ""}${selected ? " is-selected" : ""}`}>
-    <button type="button" className="flow-card-main" onClick={() => onOpen(card.dir)} aria-current={selected ? "true" : undefined} title={card.title}>
+    <button type="button" className="flow-card-main" onClick={event => { event.currentTarget.focus(); onOpen(card.dir); }} aria-current={selected ? "true" : undefined} title={card.title}>
       <div className="flow-card-top">
         <span className="flow-id">#{card.id}</span>
         {card.blocked ? <Badge tone="danger">Blocked</Badge> : null}
@@ -434,7 +435,7 @@ function ListView({ cards, onOpen, openDir, onOpenSession }: { cards: FlowCard[]
             <tr
               key={c.dir}
               className={c.dir === openDir ? "is-selected" : undefined}
-              onClick={() => onOpen(c.dir)}
+              onClick={event => { event.currentTarget.focus(); onOpen(c.dir); }}
               onKeyDown={(e) => {
                 if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                   e.preventDefault();

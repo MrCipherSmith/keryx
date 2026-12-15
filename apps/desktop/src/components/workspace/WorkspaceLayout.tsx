@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useOverlayOpen } from "../ui";
+import { Button } from "../Button";
 import { ResizeHandle } from "./ResizeHandle";
 import { MIN_DETAIL_WIDTH, MIN_MAIN_WIDTH, usePanelWidth, type WorkspaceModule } from "./usePanelWidth";
 import "./workspace.css";
@@ -51,13 +52,14 @@ export function WorkspaceLayout({ module, selectionKey, main, detail, onClose, d
   }, []);
   useLayoutEffect(() => {
     if (open && !wasOpen.current) {
-      initiator.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const active = document.activeElement;
+      initiator.current = active instanceof HTMLElement && mainRef.current?.contains(active) ? active : null;
       (detailRef.current?.querySelector<HTMLElement>("[data-workspace-heading]") ?? detailRef.current)?.focus();
     } else if (!open && wasOpen.current) {
       setMaximized(false);
       const target = initiator.current;
-      if (target?.isConnected && !target.closest("[hidden]")) target.focus();
-      else mainRef.current?.querySelector<HTMLElement>('[data-workspace-focus-fallback], input[type="search"], h1[tabindex], h2[tabindex]')?.focus();
+      if (target?.isConnected && !target.closest("[hidden], [inert]")) target.focus();
+      if (!target || document.activeElement !== target) mainRef.current?.querySelector<HTMLElement>('[data-workspace-focus-fallback], input[type="search"], h1[tabindex], h2[tabindex]')?.focus();
       initiator.current = null;
     }
     wasOpen.current = open;
@@ -100,9 +102,9 @@ export function WorkspaceLayout({ module, selectionKey, main, detail, onClose, d
         onFocusCapture={event => { if (event.target instanceof HTMLElement) lastDetailFocus.current = event.target; }}
         onBlurCapture={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) lastDetailFocus.current = null; }}>
         <div className="workspace-controls">
-          {narrow && <button type="button" onClick={onClose}>Back</button>}
-          {!narrow && <button type="button" aria-label={maximized ? "Restore details" : "Maximize details"} onClick={() => setMaximized(value => !value)}>{maximized ? "Restore" : "Maximize"}</button>}
-          <button type="button" aria-label="Close details" onClick={onClose}>Close</button>
+          {narrow && <Button type="button" size="sm" onClick={onClose}>Back</Button>}
+          {!narrow && <Button type="button" size="sm" aria-label={maximized ? "Restore details" : "Maximize details"} onClick={() => setMaximized(value => !value)}>{maximized ? "Restore" : "Maximize"}</Button>}
+          <Button type="button" size="sm" aria-label="Close details" onClick={onClose}>Close</Button>
         </div>
         {detail}
       </section>

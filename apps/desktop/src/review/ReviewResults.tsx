@@ -98,7 +98,7 @@ function PrSavedOutcome({ card, work }: { card: ReviewCard; work: PrWork }) {
 
 function ReviewTile({ card, viewer, onOpen, onReview, work, selectedNumber, ...actions }: ReviewActions & { card: ReviewCard; viewer: string }) {
   return <article className="flow-card">
-    <button className="review-card" data-pr-number={card.number} aria-current={selectedNumber === card.number ? "true" : undefined} onClick={() => onOpen(card.number)}>
+    <button className="review-card" data-pr-number={card.number} aria-current={selectedNumber === card.number ? "true" : undefined} onClick={event => { event.currentTarget.focus(); onOpen(card.number); }}>
       <span className="flow-card-top">
         <span className="flow-id">#{card.number}</span>
         <span className="grow" />
@@ -165,7 +165,7 @@ export const ReviewResults = memo(function ReviewResults({ cards, view, grouping
     </tr></thead><tbody>{ordered.slice(0, limit).map((c) => {
       const reason = laneReason(c);
       return <tr key={c.number} aria-current={selectedNumber === c.number ? "true" : undefined}>
-        <td><button className="review-list-link" data-pr-number={c.number} aria-current={selectedNumber === c.number ? "true" : undefined} onClick={() => onOpen(c.number)}><span className="flow-id">#{c.number}</span> {c.title}</button><time className="flow-time" dateTime={c.updatedAt} title={absoluteTime(c.updatedAt)}>{relativeTime(c.updatedAt)}</time></td>
+        <td><button className="review-list-link" data-pr-number={c.number} aria-current={selectedNumber === c.number ? "true" : undefined} onClick={event => { event.currentTarget.focus(); onOpen(c.number); }}><span className="flow-id">#{c.number}</span> {c.title}</button><time className="flow-time" dateTime={c.updatedAt} title={absoluteTime(c.updatedAt)}>{relativeTime(c.updatedAt)}</time></td>
         <td>{c.author || "Unknown author"}</td><td><ReviewTags card={c} viewer={viewer} /></td><td title={reason}><span>{reason}</span></td>
         <td><span className={'review-ci ci-' + c.ci}>{CI_LABEL[c.ci]}</span></td>
         <td><PrWorkRow card={c} work={work} onReview={onReview} /><PrSavedOutcome card={c} work={work} /></td>

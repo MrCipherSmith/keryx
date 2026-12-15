@@ -106,7 +106,9 @@ test("PR selection uses one workspace, preserves the board and restores focus af
   await render(async () => snapshot([pr, second]), "/project", ++renderKey, undefined, loadDetail, runCommand);
   const board = document.querySelector(".review-board");
   const cards = Array.from(document.querySelectorAll<HTMLButtonElement>(".review-card"));
-  await act(async () => { cards[0]?.focus(); cards[0]?.click(); });
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Search pull requests"]');
+  search?.focus();
+  await act(async () => { cards[0]?.click(); });
   const workspace = document.querySelector(".workspace-layout");
   const detail = document.querySelector('[role="region"][aria-label="Pull request details"]');
   expect(workspace).not.toBeNull();
