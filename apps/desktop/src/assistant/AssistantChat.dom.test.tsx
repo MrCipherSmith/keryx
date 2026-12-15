@@ -1,0 +1,522 @@
+// The assistant chat panel (flow 541, T11): AC9 (one session and one process across views, cards, side section) and
+// AC16 (the version gate and the restart), over a fake of the host channel T10 built. The fake plays both the host
+// (one process, the last view to start it owns it, the others hear `detached`) and keryx (initialize, session/new,
+// session/load with its replay, session/prompt, agent → client requests).
+
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import type { Root } from "react-dom/client";
+import { registerDom, unregisterDom } from "../test/dom";
+import type { AssistantStatusView, AssistantChatListeners, AssistantStartInfo, SendToProjectAnswer } from "../platform/assistant";
+import type { AssistantChatHost } from "./useAssistantChat";
+
+let React: typeof import("react");
+let createRoot: typeof import("react-dom/client").createRoot;
+let AssistantView: typeof import("./AssistantView").AssistantView;
+
+beforeAll(async () => {
+  registerDom();
+  React = await import("react");
+  createRoot = (await import("react-dom/client")).createRoot;
+  AssistantView = (await import("./AssistantView")).AssistantView;
+});
+
+afterAll(async () => {
+  for (const m of mounted.splice(0)) await m.unmount();
+  await unregisterDom();
+});
+
+const STATUS: AssistantStatusView = {
+  running: true,
+  pid: 7,
+  telegram: "configured",
+  sourcesCovered: ["claude"],
+  sessions: [{ sessionId: "p-1", name: "Fix login", project: "/dev/alpha", source: "claude", pendingCount: 1 }],
+  pending: [{ id: "r1", sessionId: "p-1", project: "/dev/alpha", class: "permission", kind: "tool", tool: "Bash", raisedAt: new Date().toISOString(), status: "waiting" }],
+};
+
+type Json = Record<string, unknown>;
+type Update = Json;
+
+/** The app's one assistant process and the keryx in it. */
+class FakeAssistant {
+  processes = 0;
+  starts = 0;
+  stops = 0;
+  running = false;
+  owner: string | null = null;
+  views = new Map<string, AssistantChatListeners>();
+  /** keryx's stored sessions: their history, replayed by session/load. */
+  sessions = new Map<string, Update[]>();
+  storedId: string | null = null;
+  loads: string[] = [];
+  news = 0;
+  /** Unanswered agent → client requests, handed to a new owner. */
+  pending = new Map<string, string>();
+  answers: Json[] = [];
+  forwarded: Array<{ project: string; text: string; newSession: boolean }> = [];
+  /** The next start fails as an old keryx does: `--profile assistant` is a usage error. */
+  usageError = false;
+  /** session/load is refused while a turn runs. */
+  turnRunning = false;
+  /** Prompts wait for `finishTurn` instead of answering at once. */
+  holdPrompts = false;
+  /** Every prompt text keryx received, in order. */
+  prompts: string[] = [];
+  cancels = 0;
+  private held: Array<(stopReason: string) => void> = [];
+  private nextRequest = 100;
+
+  host(label: string): AssistantChatHost {
+    return {
+      start: () => this.start(label),
+      stop: async () => {
+        this.stops += 1;
+        this.running = false;
+      },
+      transport: { send: async (line) => this.receive(label, line) },
+      listen: async (l) => {
+        this.views.set(label, l);
+        return () => {
+          if (this.views.get(label) === l) this.views.delete(label);
+        };
+      },
+      sendToProject: async (project, text, newSession): Promise<SendToProjectAnswer> => {
+        this.forwarded.push({ project, text, newSession });
+        return { opened: true, sessionId: "p-9" };
+      },
+      sessions: { read: () => this.storedId, write: (id) => { this.storedId = id; } },
+    };
+  }
+
+  private emit(line: Json) {
+    if (!this.owner) return;
+    const l = this.views.get(this.owner);
+    const text = JSON.stringify(line);
+    queueMicrotask(() => l?.onMessage(text));
+  }
+
+  private update(sessionId: string, update: Update) {
+    this.emit({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
+  }
+
+  private async start(label: string): Promise<AssistantStartInfo> {
+    this.starts += 1;
+    const previous = this.owner;
+    this.owner = label;
+    if (previous && previous !== label) this.views.get(previous)?.onDetached(label);
+    const info = { keryxPath: "/app/keryx", source: "bundled" as const, note: null, logPath: "/l", minKeryxVersion: "0.5.0", canFallBack: false };
+    if (this.usageError) {
+      this.processes += 1;
+      const l = this.views.get(label);
+      queueMicrotask(() => l?.onExit({ code: 2, stderrTail: "error: unknown value 'assistant' for option '--profile'" }));
+      return { ...info, attached: false, pendingRequests: [] };
+    }
+    if (this.running) return { ...info, attached: true, pendingRequests: [...this.pending.values()] };
+    this.running = true;
+    this.processes += 1;
+    this.pending.clear();
+    return { ...info, attached: false, pendingRequests: [] };
+  }
+
+  /** The agent process exits under the current owner. */
+  exit(code: number, stderrTail = "") {
+    this.running = false;
+    const l = this.owner ? this.views.get(this.owner) : undefined;
+    l?.onExit({ code, stderrTail });
+  }
+
+  /** keryx asks the client something (an approval, a send to a project). */
+  request(method: string, params: Json): string {
+    const id = String(this.nextRequest++);
+    const line = JSON.stringify({ jsonrpc: "2.0", id, method, params });
+    this.pending.set(id, line);
+    const l = this.owner ? this.views.get(this.owner) : undefined;
+    queueMicrotask(() => l?.onMessage(line));
+    return id;
+  }
+
+  finishTurn(stopReason = "end_turn") {
+    for (const f of this.held.splice(0)) f(stopReason);
+  }
+
+  private reply(id: unknown, result: unknown) {
+    this.emit({ jsonrpc: "2.0", id, result });
+  }
+
+  private receive(label: string, line: string) {
+    if (label !== this.owner) throw new Error("The assistant chat is open in another view; open it here again to continue.");
+    const msg = JSON.parse(line) as { id?: string | number; method?: string; params?: Json; result?: unknown; error?: unknown };
+    if (!msg.method) {
+      this.pending.delete(String(msg.id));
+      this.answers.push(msg as Json);
+      return;
+    }
+    const p = msg.params ?? {};
+    switch (msg.method) {
+      case "initialize":
+        return this.reply(msg.id, { protocolVersion: 1, agentInfo: { version: "0.6.0" }, _meta: { keryx: { profile: "assistant" } } });
+      case "session/new": {
+        this.news += 1;
+        const sessionId = `chat-${this.news}`;
+        this.sessions.set(sessionId, []);
+        return this.reply(msg.id, { sessionId });
+      }
+      case "session/load": {
+        const sessionId = String(p.sessionId);
+        this.loads.push(sessionId);
+        if (this.turnRunning) return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32600, message: "a turn is already running", data: { condition: "session-busy" } } });
+        const history = this.sessions.get(sessionId);
+        if (!history) return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32002, message: `Unknown ACP session: ${sessionId}` } });
+        for (const u of history) this.update(sessionId, u);
+        return this.reply(msg.id, {});
+      }
+      case "session/prompt": {
+        const sessionId = String(p.sessionId);
+        const prompt = p.prompt as Array<{ text?: string }>;
+        const text = prompt.map((b) => b.text ?? "").join("");
+        this.prompts.push(text);
+        const history = this.sessions.get(sessionId) ?? [];
+        const answer = `You said: ${text}`;
+        history.push({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
+        history.push({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: answer } });
+        this.sessions.set(sessionId, history);
+        const done = (stopReason: string) => {
+          this.turnRunning = false;
+          this.update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: answer } });
+          this.reply(msg.id, { stopReason });
+        };
+        this.turnRunning = true;
+        if (this.holdPrompts) this.held.push(done);
+        else done("end_turn");
+        return;
+      }
+      case "session/cancel":
+        this.cancels += 1;
+        return this.finishTurn("cancelled");
+      default:
+        return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } });
+    }
+  }
+}
+
+interface Mounted {
+  root: Root;
+  el: HTMLElement;
+  render(visible?: boolean): Promise<void>;
+  unmount(): Promise<void>;
+}
+
+const mounted: Mounted[] = [];
+
+async function mount(fake: FakeAssistant, label: string, opts: { load?: () => Promise<AssistantStatusView>; visible?: boolean } = {}): Promise<Mounted> {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const root = createRoot(el);
+  const host = fake.host(label);
+  const load = opts.load ?? (async () => STATUS);
+  const render = async (visible = true) => {
+    await React.act(async () => {
+      root.render(<AssistantView chatHost={host} chatOptions={{ busyRetryMs: 5 }} load={load} pollMs={3_600_000} visible={visible} />);
+    });
+  };
+  const m: Mounted = {
+    root, el, render,
+    unmount: async () => {
+      await React.act(async () => root.unmount());
+      el.remove();
+    },
+  };
+  mounted.push(m);
+  await render(opts.visible ?? true);
+  return m;
+}
+
+beforeEach(async () => {
+  for (const m of mounted.splice(0)) await m.unmount();
+  localStorage.clear();
+});
+
+/** Polls `done` until it holds, one real 5 ms step at a time, and fails after `timeoutMs` instead of hanging. */
+async function waitFor(done: () => boolean, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error("waitFor timed out");
+    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+  }
+}
+
+const text = (el: Element) => el.textContent ?? "";
+const button = (el: Element, label: string) => Array.from(el.querySelectorAll("button")).find((b) => b.textContent?.trim() === label);
+const composer = (el: Element) => el.querySelector<HTMLTextAreaElement>(".assistant-chat textarea")!;
+
+async function type(el: Element, value: string) {
+  const area = composer(el);
+  await React.act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    setter.call(area, value);
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await React.act(async () => {
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+}
+
+const ready = (m: Mounted) => () => !composer(m.el).disabled && !text(m.el).includes("Starting the assistant chat");
+
+test("AC9: the view shows the chat (transcript and composer) beside the side section with process, sessions and pending", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  const side = a.el.querySelector('aside[aria-label="Assistant status"]')!;
+  expect(text(side)).toContain("Running, pid 7");
+  expect(text(side)).toContain("Fix login");
+  expect(text(side)).toContain("Sources covered: claude");
+  expect(side.querySelectorAll('ul[aria-label="Pending requests"] li')).toHaveLength(1);
+  expect(a.el.querySelector(".assistant-chat .transcript")).not.toBeNull();
+  // The read-only line of the first phase is gone.
+  expect(text(a.el)).not.toContain("Read-only");
+  await type(a.el, "hello");
+  await waitFor(() => text(a.el).includes("You said: hello"));
+  expect(fake.storedId).toBe("chat-1");
+});
+
+test("AC9: switching projects and back keeps the same session id and transcript, and starts no second process", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await type(a.el, "remember this");
+  await waitFor(() => text(a.el).includes("You said: remember this"));
+
+  // Another project's window opens the assistant: it attaches to the same process and loads the same session.
+  const b = await mount(fake, "project-2");
+  await waitFor(() => text(b.el).includes("You said: remember this"));
+  expect(fake.processes).toBe(1);
+  expect(fake.loads).toEqual(["chat-1"]);
+  expect(fake.news).toBe(1);
+  // The first window keeps its transcript and says the chat is elsewhere.
+  await waitFor(() => text(a.el).includes("open in another window"));
+  expect(text(a.el)).toContain("You said: remember this");
+  expect(composer(a.el).disabled).toBe(true);
+
+  // Back to the first window: Use here takes the chat back, on the same session, with no new process.
+  await React.act(async () => button(a.el, "Use here")!.click());
+  await waitFor(ready(a));
+  expect(text(a.el)).toContain("You said: remember this");
+  expect(fake.processes).toBe(1);
+  expect(fake.loads).toEqual(["chat-1", "chat-1"]);
+  expect(fake.storedId).toBe("chat-1");
+  await waitFor(() => text(b.el).includes("open in another window"));
+});
+
+test("AC9: opening the view again (from the rail) takes the chat back; a hidden view raises no card", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  const b = await mount(fake, "project-2");
+  await waitFor(ready(b));
+  await waitFor(() => text(a.el).includes("open in another window"));
+  await a.render(false);
+  await a.render(true);
+  await waitFor(ready(a));
+  expect(fake.owner).toBe("project-1");
+  expect(fake.processes).toBe(1);
+  // A hidden view holds a card without drawing it.
+  await a.render(false);
+  fake.request("session/request_permission", { sessionId: "chat-1", toolCall: { toolCallId: "t1", title: "Send to alpha", kind: "other" },
+    options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] });
+  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(document.body.querySelector(".permission-overlay")).toBeNull();
+  await a.render(true);
+  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+});
+
+test("AC9: an approval card shows in the chat and its answer goes to keryx; a card left pending is handed to the next view", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  fake.request("session/request_permission", { sessionId: "chat-1", toolCall: { toolCallId: "t1", title: "Send to alpha", kind: "other" },
+    options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] });
+  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+
+  // Another view takes the chat before the operator answers: this view answers nothing (no "cancelled" goes out).
+  const b = await mount(fake, "project-2");
+  await waitFor(ready(b));
+  expect(fake.answers).toHaveLength(0);
+  // The new owner raises the same card from the start answer, and its answer resolves the request once.
+  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  const allow = Array.from(document.body.querySelectorAll(".permission-overlay button")).find((el) => el.textContent?.startsWith("Allow once")) as HTMLButtonElement;
+  await React.act(async () => allow.click());
+  await waitFor(() => fake.answers.length === 1);
+  expect(fake.answers[0]).toMatchObject({ id: "100", result: { outcome: { outcome: "selected", optionId: "allow" } } });
+  expect(fake.pending.size).toBe(0);
+});
+
+test("send_to_project is answered through Desktop's forward", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  fake.request("_keryx/assistant/send_to_project", { sessionId: "chat-1", project: "/dev/alpha", text: "run the tests", newSession: true });
+  await waitFor(() => fake.answers.length === 1);
+  expect(fake.forwarded).toEqual([{ project: "/dev/alpha", text: "run the tests", newSession: true }]);
+  expect(fake.answers[0]).toMatchObject({ result: { opened: true, sessionId: "p-9" } });
+});
+
+test("a turn another view started keeps running: the new view shows it as running and loads the whole chat when it ends", async () => {
+  const fake = new FakeAssistant();
+  fake.holdPrompts = true;
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await type(a.el, "long job");
+  await waitFor(() => fake.turnRunning);
+  const b = await mount(fake, "project-2");
+  await waitFor(() => text(b.el).includes("still answering a message sent from another window"));
+  expect(composer(b.el).disabled).toBe(false);
+  expect(fake.processes).toBe(1);
+  fake.finishTurn();
+  await waitFor(() => text(b.el).includes("You said: long job") && fake.loads.filter((id) => id === "chat-1").length >= 2);
+  expect(text(b.el)).toContain("long job");
+});
+
+test("AC16: a --profile usage error shows the update keryx message, never the project noShell fatal", async () => {
+  const fake = new FakeAssistant();
+  fake.usageError = true;
+  const a = await mount(fake, "project-1");
+  await waitFor(() => text(a.el).includes("Update keryx"));
+  const alert = a.el.querySelector('.assistant-chat [role="alert"]')!;
+  expect(text(alert)).toContain("--profile assistant");
+  expect(text(a.el)).not.toContain("has no shell profile");
+  expect(composer(a.el).disabled).toBe(true);
+  // After the update, Check again starts the newer keryx: one stop, one new start.
+  fake.usageError = false;
+  await React.act(async () => button(a.el, "Check again")!.click());
+  await waitFor(ready(a));
+  expect(fake.stops).toBe(1);
+  expect(fake.processes).toBe(2);
+});
+
+test("AC16: when the agent process exits the view offers Restart, which starts exactly one new process", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await type(a.el, "before the crash");
+  await waitFor(() => text(a.el).includes("You said: before the crash"));
+  await React.act(async () => fake.exit(1, "panic: out of memory"));
+  await waitFor(() => text(a.el).includes("The assistant chat stopped"));
+  expect(text(a.el)).toContain("exit code 1");
+  expect(text(a.el)).toContain("panic: out of memory");
+  expect(composer(a.el).disabled).toBe(true);
+  // Two quick presses: one restart, one new process.
+  const restart = button(a.el, "Restart")!;
+  await React.act(async () => {
+    restart.click();
+    restart.click();
+  });
+  await waitFor(ready(a));
+  expect(fake.stops).toBe(1);
+  expect(fake.processes).toBe(2);
+  // The restarted chat reopens the same session.
+  expect(fake.loads).toEqual(["chat-1"]);
+  await waitFor(() => text(a.el).includes("You said: before the crash"));
+});
+
+test("a stored session keryx no longer knows opens a new chat quietly", async () => {
+  const fake = new FakeAssistant();
+  fake.storedId = "chat-gone";
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  expect(fake.loads).toEqual(["chat-gone"]);
+  expect(fake.storedId).toBe("chat-1");
+  expect(a.el.querySelector('.session-banners [class*="tone-warn"]')).toBeNull();
+});
+
+// The composer queue (operator decision on T11): the project sessions' queue, drained by the same reducer arbiter.
+
+const queueRows = (el: Element) => Array.from(el.querySelectorAll(".queue-panel .queue-row-text")).map((r) => r.textContent);
+const settle = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+async function runningTurn(fake: FakeAssistant, first = "first") {
+  fake.holdPrompts = true;
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await type(a.el, first);
+  await waitFor(() => fake.turnRunning);
+  return a;
+}
+
+test("queue: Enter while the assistant answers queues the message, which is sent once after the turn ends", async () => {
+  const fake = new FakeAssistant();
+  const a = await runningTurn(fake);
+  await type(a.el, "second");
+  await waitFor(() => queueRows(a.el).length === 1);
+  expect(queueRows(a.el)).toEqual(["second"]);
+  expect(composer(a.el).value).toBe("");
+  expect(fake.prompts).toEqual(["first"]);
+  fake.finishTurn();
+  await waitFor(() => fake.prompts.length === 2);
+  await waitFor(() => queueRows(a.el).length === 0);
+  fake.finishTurn();
+  await waitFor(() => text(a.el).includes("You said: second"));
+  await settle();
+  expect(fake.prompts).toEqual(["first", "second"]);
+});
+
+test("queue: a queued message can be edited or removed before it goes", async () => {
+  const fake = new FakeAssistant();
+  const a = await runningTurn(fake);
+  await type(a.el, "drop me");
+  await type(a.el, "fix me");
+  await waitFor(() => queueRows(a.el).length === 2);
+  await React.act(async () => a.el.querySelector<HTMLButtonElement>('button[aria-label="Delete queued message 1"]')!.click());
+  await waitFor(() => queueRows(a.el).length === 1);
+  await React.act(async () => a.el.querySelector<HTMLButtonElement>('button[aria-label="Edit queued message 1"]')!.click());
+  const editor = a.el.querySelector<HTMLTextAreaElement>(".queue-row-editor textarea")!;
+  await React.act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "fixed");
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await React.act(async () => button(a.el, "Save")!.click());
+  await waitFor(() => queueRows(a.el)[0] === "fixed");
+  fake.finishTurn();
+  await waitFor(() => fake.prompts.length === 2);
+  expect(fake.prompts).toEqual(["first", "fixed"]);
+});
+
+test("queue: Stop pauses the queue; nothing goes until Resume queue", async () => {
+  const fake = new FakeAssistant();
+  const a = await runningTurn(fake);
+  await type(a.el, "after stop");
+  await waitFor(() => queueRows(a.el).length === 1);
+  await React.act(async () => a.el.querySelector<HTMLButtonElement>('.assistant-chat button[aria-label="Stop"]')!.click());
+  await waitFor(() => fake.cancels === 1 && button(a.el, "Resume queue") !== undefined);
+  await waitFor(() => a.el.querySelector('.assistant-chat button[aria-label="Stop"]') === null);
+  await settle();
+  expect(fake.prompts).toEqual(["first"]);
+  expect(queueRows(a.el)).toEqual(["after stop"]);
+  await React.act(async () => button(a.el, "Resume queue")!.click());
+  await waitFor(() => fake.prompts.length === 2);
+  expect(fake.prompts).toEqual(["first", "after stop"]);
+});
+
+test("queue: a view that loses the chat keeps its queue unsent; Use here brings it back paused", async () => {
+  const fake = new FakeAssistant();
+  const a = await runningTurn(fake);
+  await type(a.el, "waiting");
+  await waitFor(() => queueRows(a.el).length === 1);
+  // Another window takes the chat while the turn runs: this view keeps the message and sends nothing.
+  const b = await mount(fake, "project-2");
+  await waitFor(() => text(a.el).includes("open in another window"));
+  fake.finishTurn();
+  await waitFor(() => text(b.el).includes("You said: first"));
+  await settle();
+  expect(queueRows(a.el)).toEqual(["waiting"]);
+  expect(fake.prompts).toEqual(["first"]);
+  // Use here: the same message comes back paused, and goes only when the operator resumes the queue.
+  await React.act(async () => button(a.el, "Use here")!.click());
+  await waitFor(() => ready(a)() && button(a.el, "Resume queue") !== undefined);
+  await settle();
+  expect(queueRows(a.el)).toEqual(["waiting"]);
+  expect(fake.prompts).toEqual(["first"]);
+  await React.act(async () => button(a.el, "Resume queue")!.click());
+  await waitFor(() => fake.prompts.length === 2);
+  expect(fake.prompts).toEqual(["first", "waiting"]);
+});

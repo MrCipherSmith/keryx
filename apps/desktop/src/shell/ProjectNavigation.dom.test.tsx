@@ -158,6 +158,9 @@ test("Assistant is a global rail destination: it opens outside the project menu 
   const global = host.querySelector('nav[aria-label="Projects and settings"]')!;
   const assistant = Array.from(global.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Assistant")!;
   expect(assistant).not.toBeUndefined();
+  // AC9: the item shows the Keryx mark (BrandMark), not an icon of the set.
+  expect(assistant.querySelector("img.rail-mark")).not.toBeNull();
+  expect(assistant.querySelector("svg")).toBeNull();
   await React.act(() => assistant.click());
   expect(host.querySelector("main nav")).toBeNull();
   expect(assistant.getAttribute("aria-current")).toBe("page");

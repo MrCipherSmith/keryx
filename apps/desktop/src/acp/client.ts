@@ -41,15 +41,21 @@ export class AcpClient {
   /** A reply to one of keryx's requests could not be sent even after retrying. */
   onReplyFailed: (method: string, error: string) => void = () => {};
 
-  /** Pauses between attempts to send a reply keryx is waiting for (about 6 s in all). */
+  /**
+   * `replyBackoffMs`: pauses between attempts to send a reply keryx is waiting for (about 6 s in all).
+   * `idPrefix`: request ids become `<prefix><n>` strings, for a client that takes over a connection another client
+   * used (the assistant chat), so a late reply to the other client's request never resolves one of this client's.
+   */
   constructor(
     private transport: Transport,
     private readonly replyBackoffMs: readonly number[] = [50, 100, 200, 400, 800, 1600, 3000],
+    private readonly idPrefix?: string,
   ) {}
 
   request<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
     if (this.closed) return Promise.reject(new Error("keryx is not running"));
-    const id = this.nextId++;
+    const n = this.nextId++;
+    const id: Id = this.idPrefix === undefined ? n : `${this.idPrefix}${n}`;
     return new Promise<T>((resolve, reject) => {
       const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
         this.pending.delete(id);

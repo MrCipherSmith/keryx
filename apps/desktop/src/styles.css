@@ -733,6 +733,7 @@ button { font: inherit; }
 .recents-empty { margin: 0; padding: var(--sp-4); color: var(--fg-muted); text-align: center; background: var(--bg-surface); border: 1px dashed var(--border-strong); border-radius: var(--r-lg); }
 .recents-empty[role="alert"] { margin-bottom: var(--sp-2); }
 .welcome-foot { display: flex; align-items: center; justify-content: space-between; }
+.welcome-foot-actions { display: flex; align-items: center; gap: var(--sp-1); }
 
 .settings-view {
   height: 100%; min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr);

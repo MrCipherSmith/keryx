@@ -11,6 +11,7 @@ import { slotRef } from "../panels/sideSlots";
 import { ConsentDialog } from "../panels/ConsentDialog";
 import { overlayOpen } from "../components/ui";
 import { Icon, type IconName } from "../components/Icon";
+import { BrandMark } from "../components/BrandMark";
 import { Menu, type MenuItem } from "../components/Menu";
 import { Kbd } from "../components/ui";
 import { projectHue, projectInitials, type ProjectActivity } from "./projectRail";
@@ -360,7 +361,7 @@ export function ProjectRail(p: RailProps) {
       <div className="grow" />
       {onView && <button className={`rail-btn${view === "assistant" ? " is-active" : ""}`} onClick={() => onView("assistant")}
         aria-current={view === "assistant" ? "page" : undefined} title="Assistant">
-        <Icon name="bell" size={18} />
+        <BrandMark className="rail-mark" />
         <span className="rail-label">Assistant</span>
       </button>}
       {onView && <button className={`rail-btn${view === "settings" ? " is-active" : ""}`} onClick={() => onView("settings")}
