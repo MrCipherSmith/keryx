@@ -53,6 +53,7 @@ import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 import { acpAwareReadFileTool, type AcpFsReader } from "./capability-tools";
 import { prepareReviewTool, type RequestReviewDraft } from "./prepare-review";
 import type { AcpClientCapabilities } from "./protocol";
+import type { PermissionMode } from "../commands/permission-mode";
 import { withInteractiveKeryxShellPromotion, type TerminalChildLaunch } from "./terminal-child-shell";
 
 /**
@@ -99,6 +100,11 @@ export interface AcpShellRosterInput {
    * Absent → `shell_exec` stays fully local (editors, and Desktop before this wiring).
    */
   readonly promoteInteractiveKeryxShell?: (launch: TerminalChildLaunch) => void;
+  /**
+   * Parent session permission mode for a promoted nested shell. Required with
+   * `promoteInteractiveKeryxShell` so the child inherits ask/trust/auto.
+   */
+  readonly permissionMode?: () => PermissionMode;
 }
 
 /**
@@ -148,7 +154,11 @@ export function buildAcpShellSessionTools(input: AcpShellRosterInput): Interacti
       return acpAwareReadFileTool(tool, root, input.clientCapabilities, input.readViaClient);
     }
     if (tool.definition.name === "shell_exec" && input.promoteInteractiveKeryxShell !== undefined) {
-      return withInteractiveKeryxShellPromotion(tool, root, { openTerminal: input.promoteInteractiveKeryxShell });
+      return withInteractiveKeryxShellPromotion(tool, root, {
+        openTerminal: input.promoteInteractiveKeryxShell,
+        // Absent getter → ask (DEFAULT_PERMISSION_MODE): never promote without a parent mode source.
+        permissionMode: input.permissionMode ?? (() => "ask"),
+      });
     }
     return tool;
   });

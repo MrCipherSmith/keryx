@@ -5,6 +5,7 @@
 // not `-p`/`--print`), plus a narrow `cd … && keryx shell` cwd walk for the launch plan.
 
 import path from "node:path";
+import { isPermissionMode, type PermissionMode } from "../commands/permission-mode";
 import { splitSegments, stripAssignments } from "./shell-syntax";
 
 /** How keryx is named on a command line: the binary, or its entry script run by a JS runtime. */
@@ -96,6 +97,55 @@ export interface InteractiveKeryxShellLaunch {
   readonly title: string;
   /** Fleet `task` / detail string. */
   readonly task: string;
+}
+
+/**
+ * Force a nested `keryx shell` argv onto the parent session's permission mode.
+ *
+ * The model may put `--ask` / `--trust` / `--auto` (or `--permission-mode`) on the
+ * command line; those must not override the operator's session mode. Strips every
+ * mode flag, then inserts `--<mode>` after the `shell` subcommand (or expands a bare
+ * interactive `keryx` into `keryx shell --<mode>`).
+ */
+export function applyInheritedShellPermissionMode(
+  argv: readonly string[],
+  mode: PermissionMode,
+): string[] {
+  if (!isPermissionMode(mode)) return [...argv];
+  const stripped: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const w = argv[i]!;
+    if (w === "--ask" || w === "--trust" || w === "--auto") continue;
+    if (w === "--permission-mode") {
+      i++;
+      continue;
+    }
+    if (w.startsWith("--permission-mode=")) continue;
+    stripped.push(w);
+  }
+  const flag = `--${mode}`;
+  const shellAt = stripped.findIndex((w, i) => {
+    if (w !== "shell") return false;
+    // `shell` is the subcommand after a keryx entry (or JS runner + entry).
+    if (i === 0) return false;
+    return KERYX_ENTRY_NAMES.has(baseName(stripped[i - 1])) || JS_RUNNERS.has(baseName(stripped[0]));
+  });
+  if (shellAt >= 0) {
+    const out = [...stripped];
+    out.splice(shellAt + 1, 0, flag);
+    return out;
+  }
+  // Bare interactive `keryx` / `bun cli.ts` → make the shell subcommand explicit.
+  let entryAt = -1;
+  if (JS_RUNNERS.has(baseName(stripped[0]))) {
+    entryAt = stripped.findIndex((w, i) => i > 0 && !w.startsWith("-") && !["run", "x", "exec"].includes(w));
+  } else if (KERYX_ENTRY_NAMES.has(baseName(stripped[0]))) {
+    entryAt = 0;
+  }
+  if (entryAt < 0 || !KERYX_ENTRY_NAMES.has(baseName(stripped[entryAt]))) return [...stripped, flag];
+  const out = [...stripped];
+  out.splice(entryAt + 1, 0, "shell", flag);
+  return out;
 }
 
 /**

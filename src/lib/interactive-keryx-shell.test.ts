@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
-import { launchesInteractiveKeryx, parseInteractiveKeryxShellCommand } from "./interactive-keryx-shell";
+import {
+  applyInheritedShellPermissionMode,
+  launchesInteractiveKeryx,
+  parseInteractiveKeryxShellCommand,
+} from "./interactive-keryx-shell";
 
 const ROOT = path.resolve("/proj");
 
@@ -54,5 +58,55 @@ describe("parseInteractiveKeryxShellCommand", () => {
     expect(parseInteractiveKeryxShellCommand("bash -c 'keryx shell'", ROOT)).toBeNull();
     expect(parseInteractiveKeryxShellCommand("cd ../outside && keryx shell", ROOT)).toBeNull();
     expect(parseInteractiveKeryxShellCommand("cd $HOME && keryx shell", ROOT)).toBeNull();
+  });
+});
+
+describe("applyInheritedShellPermissionMode", () => {
+  test("injects the parent mode when the model passed none", () => {
+    expect(applyInheritedShellPermissionMode(["keryx", "shell"], "trust")).toEqual([
+      "keryx",
+      "shell",
+      "--trust",
+    ]);
+    expect(applyInheritedShellPermissionMode(["keryx", "shell", "--name", "flow"], "auto")).toEqual([
+      "keryx",
+      "shell",
+      "--auto",
+      "--name",
+      "flow",
+    ]);
+  });
+
+  test("parent mode wins over a model-supplied --ask (session 25b193e8 shape)", () => {
+    expect(
+      applyInheritedShellPermissionMode(
+        ["keryx", "shell", "--ask", "--name", "flow-025", "--provider", "openai-codex", "continue the flow"],
+        "trust",
+      ),
+    ).toEqual([
+      "keryx",
+      "shell",
+      "--trust",
+      "--name",
+      "flow-025",
+      "--provider",
+      "openai-codex",
+      "continue the flow",
+    ]);
+  });
+
+  test("strips --permission-mode and expands a bare interactive keryx", () => {
+    expect(applyInheritedShellPermissionMode(["keryx", "shell", "--permission-mode", "ask"], "auto")).toEqual([
+      "keryx",
+      "shell",
+      "--auto",
+    ]);
+    expect(applyInheritedShellPermissionMode(["keryx"], "trust")).toEqual(["keryx", "shell", "--trust"]);
+    expect(applyInheritedShellPermissionMode(["bun", "src/cli.ts", "shell", "--ask"], "ask")).toEqual([
+      "bun",
+      "src/cli.ts",
+      "shell",
+      "--ask",
+    ]);
   });
 });
