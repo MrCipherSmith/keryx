@@ -604,6 +604,19 @@ differences:
   not hold, the tool returns an error and nothing is asked or sent. The
   request is listed in `_meta.keryx.extensions` of this profile only.
 
+  Desktop answers `{opened: true, sessionId, queued?: true}` or `{opened: false,
+  reason}`. When the project's session is running a turn, the text goes into
+  that session's composer queue and the answer carries `queued: true`. At most
+  16 texts wait for one project view (more answer `queue-full`), and Desktop
+  answers `timeout` after 45 s. A refusal reason starts with one of `invalid`,
+  `path-missing`, `open-failed`, `queue-full`, `not-ready`, `closed`, `timeout`.
+- **Approvals:** an approval the session raises is also written to the
+  assistant's inbox with asker `assistant-chat` and posted to the assistant's
+  Telegram topic without a model call; the assistant never answers it. The
+  relay waits for `deadlineSeconds` of the assistant's `config.json` (default
+  120); after that the chat card is the only place to answer, and the row is
+  closed `dropped` (`deadline-passed`).
+
 Any other value of `--profile` is a usage error: keryx exits with status 2
 before reading stdin.
 
