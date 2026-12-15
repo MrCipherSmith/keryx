@@ -166,6 +166,7 @@ fn announce_exit(app: &AppHandle, window: &str) -> ExitHook {
 /// Open a tab whose process is `argv` itself (`/delegate`'s vendor CLI, D-14), in `root`, with the
 /// login-shell environment. The window gets `panel://pty-exit` when it ends, whether or not the tab is
 /// on screen. A program that cannot start is an error and no tab exists.
+#[allow(clippy::too_many_arguments)]
 pub fn open_run_tab(app: &AppHandle, window: &str, root: &Path, argv: &[String], title: &str, cols: u16, rows: u16, session_id: Option<&str>) -> Result<TabInfo, String> {
     let Some((program, rest)) = argv.split_first() else { return Err("Nothing to run".into()) };
     let env = tab_env(app, root)?;
@@ -188,6 +189,7 @@ pub fn open_run_tab(app: &AppHandle, window: &str, root: &Path, argv: &[String],
 /// <command>`, the Run button), in `root`, with a shell tab's login environment. Like a run tab, the
 /// window gets `panel://pty-exit` when it ends; an empty command or a shell that cannot start is an
 /// error and no tab exists.
+#[allow(clippy::too_many_arguments)]
 pub fn open_command_tab(app: &AppHandle, window: &str, root: &Path, command: &str, title: &str, cols: u16, rows: u16, session_id: Option<&str>) -> Result<TabInfo, String> {
     let env = tab_env(app, root)?;
     let pty = app.state::<PtyManager>().open_command(
@@ -208,6 +210,7 @@ pub fn open_command_tab(app: &AppHandle, window: &str, root: &Path, command: &st
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn pty_open_run(
     app: AppHandle,
     view: Webview,
@@ -231,6 +234,7 @@ pub async fn pty_open_run(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn pty_open_command(
     app: AppHandle,
     view: Webview,
