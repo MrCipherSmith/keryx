@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { AssistantStatusView } from "../platform/assistant";
@@ -55,7 +55,7 @@ const pause = (ms: number) => React.act(async () => { await new Promise((resolve
 function setVisibility(state: "visible" | "hidden") {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
 }
-afterEach(() => { setVisibility("visible"); });
+beforeEach(() => { setVisibility("visible"); });
 async function mount(load: () => Promise<AssistantStatusView>, pollMs = LONG) {
   await React.act(async () => { root.render(<AssistantView load={load} pollMs={pollMs} />); });
   await React.act(async () => { await Promise.resolve(); });

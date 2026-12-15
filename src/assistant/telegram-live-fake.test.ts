@@ -111,7 +111,7 @@ describe("a live run against the fake Bot API", () => {
     saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID] }, dir);
     const ticks: AssistantTick[] = [];
     const running = start(ticks);
-    submitRequest(request("r1"), dir);
+    submitRequest(request("r1", { raisedAt: new Date().toISOString() }), dir);
     await until(() => api.sent.length === 1, "the escalation message");
 
     api.pushCallback({ fromId: 999_001, data: callbackData("allow", "r1"), messageId: api.sent[0]?.messageId ?? 0 });
@@ -128,7 +128,7 @@ describe("a live run against the fake Bot API", () => {
     saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID, removed] }, dir);
     const ticks: AssistantTick[] = [];
     const running = start(ticks);
-    submitRequest(request("r1"), dir);
+    submitRequest(request("r1", { raisedAt: new Date().toISOString() }), dir);
     await until(() => api.sent.length === 1, "the escalation message");
 
     // `keryx assistant telegram set-chat` while the assistant runs: the next press reads the new list.

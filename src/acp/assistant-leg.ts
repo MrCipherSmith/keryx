@@ -202,6 +202,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           const target = askAllowTarget(request);
           return target.ok ? target.option.id : undefined;
         }
+        if (answer.decision !== "other") return undefined;
         const args = askArgsOf(request);
         if (args === undefined) return undefined;
         const match = matchAskText(args, answer.text);
