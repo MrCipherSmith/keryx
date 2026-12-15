@@ -101,6 +101,14 @@ spawns keryx as:
 $KERYX_DEV_CMD acp --profile shell     # default: bun --no-env-file --config=/dev/null <repo>/src/cli.ts
 ```
 
+The assistant chat (`assistant_acp_*`, `assistant://*` events) is one
+`$KERYX_DEV_CMD acp --profile assistant` for the whole bridge, in
+`~/.keryx/assistant`, driven by the tab that last opened it; the native app
+runs the bundled keryx instead. `assistant_settings` runs the same fixed
+`keryx assistant` verbs as the Rust core (token and rights on stdin).
+`assistant_send_to_project` reaches only a project already open in another
+tab: the bridge cannot open windows.
+
 Settings are kept in `~/.keryx-desktop-dev/settings.json`. The bridge listens
 on loopback and checks the Vite browser origin (not authentication against
 other local processes). The web view picks its host at

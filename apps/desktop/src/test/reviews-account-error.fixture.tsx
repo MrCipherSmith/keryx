@@ -50,6 +50,8 @@ mockIPC(async (cmd, args) => {
       await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", id, result }));
       return;
     }
+    // No text from the assistant chat waits for this project view (flow 541).
+    case "assistant_take_delivery": return null;
     default: return null;
   }
 }, { shouldMockEvents: true });

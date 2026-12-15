@@ -1,4 +1,6 @@
-import { invoke } from "./backend";
+import type { Transport } from "../acp/client";
+import { invoke, listen, type Unlisten } from "./backend";
+import type { ExitInfo, StartInfo } from "./commands";
 
 /** The shapes `keryx assistant status --json` and `keryx assistant pending --json` print. Field names match the CLI. */
 export interface PendingView {
@@ -29,3 +31,173 @@ export interface AssistantStatusView {
 }
 
 export const assistantStatus = () => invoke<AssistantStatusView>("assistant_status");
+
+// ---- the assistant chat's own keryx (flow 541, T10) ------------------------------------------------------------
+//
+// One `keryx acp --profile assistant` process for the whole app, on a host channel apart from project sessions (see
+// src-tauri/src/assistant_chat.rs). The view that last called `assistantChatStart` drives it: it alone receives the
+// `assistant://` events and may send. When another view takes the chat, this one hears `onDetached`.
+
+export interface AssistantStartInfo extends StartInfo {
+  /**
+   * The process was already running (another view, or this one before a reload, drove it). Send `initialize` again,
+   * then `session/load` the chat's session: keryx replays its transcript.
+   */
+  attached: boolean;
+  /** Agent → client requests nobody answered yet, as keryx sent them: hand each line to the client after the load. */
+  pendingRequests: string[];
+}
+
+/** Start the assistant chat's keryx, or attach this view to the running one. */
+export const assistantChatStart = () => invoke<AssistantStartInfo>("assistant_acp_start");
+/** Stop it (Stop, or the first half of a restart: stop, then `assistantChatStart` starts exactly one new process). */
+export const assistantChatStop = () => invoke<void>("assistant_acp_stop");
+
+export const assistantChatTransport: Transport = {
+  send: (message) => invoke<void>("assistant_acp_send", { message }),
+};
+
+export interface AssistantChatListeners {
+  onMessage(line: string): void;
+  onExit(info: ExitInfo): void;
+  onError(message: string): void;
+  /** Another view took the chat; this one no longer receives or sends. */
+  onDetached(owner: string): void;
+}
+
+/** Subscribe this view to the assistant chat's keryx. Returns an unsubscribe function. */
+export async function listenAssistantChat(l: AssistantChatListeners): Promise<Unlisten> {
+  const offs = await Promise.all([
+    listen<string>("assistant://message", l.onMessage),
+    listen<ExitInfo>("assistant://exit", l.onExit),
+    listen<string>("assistant://error", l.onError),
+    listen<{ owner: string }>("assistant://detached", (p) => l.onDetached(p.owner)),
+  ]);
+  return () => offs.forEach((off) => off());
+}
+
+/**
+ * keryx's answer to `_keryx/assistant/send_to_project`. `queued`: the session was running a turn and the text waits in
+ * its queue, sent once that turn ends. `reason` starts with a stable word: `invalid`, `path-missing`, `open-failed`,
+ * `queue-full`, `not-ready`, `closed` or `timeout`.
+ */
+export type SendToProjectAnswer = { opened: true; sessionId?: string; queued?: true } | { opened: false; reason: string };
+
+/** Open or bring forward `project` and have its session take `text` (only the view that drives the chat may ask). */
+export const assistantSendToProject = (project: string, text: string, newSession: boolean) =>
+  invoke<SendToProjectAnswer>("assistant_send_to_project", { project, text, newSession });
+
+// ---- the project side of a send ------------------------------------------------------------------------------
+
+/** A text the assistant sent to this project view's session. */
+export interface AssistantDelivery {
+  id: number;
+  text: string;
+  newSession: boolean;
+}
+
+/** The session took the text (`queued`: into its queue, behind the running turn), or why nothing was sent. */
+export type AssistantDeliveryReport = { sessionId: string; queued?: true } | { error: string };
+
+/** The oldest delivery waiting for this view, if any. It stays until `assistantDeliveryResult` reports on it. */
+export const assistantTakeDelivery = () => invoke<AssistantDelivery | null>("assistant_take_delivery");
+export const assistantDeliveryResult = (id: number, report: AssistantDeliveryReport) =>
+  invoke<boolean>("assistant_delivery_result", "sessionId" in report
+    ? { id, sessionId: report.sessionId, ...(report.queued ? { queued: true } : {}) }
+    : { id, error: report.error });
+/** A delivery is waiting for this view. */
+export const onAssistantDelivery = (handler: () => void) => listen<unknown>("assistant://delivery", () => handler());
+
+// ---- Settings → Assistant (the bundled `keryx assistant` verbs) ------------------------------------------------
+
+export type AssistantSettingsAction =
+  | { type: "start" }
+  | { type: "stop" }
+  | { type: "configSet"; key: string; value: string }
+  | { type: "telegramSetToken"; token: string }
+  | { type: "telegramSetChat"; chatId: number; userIds: number[] }
+  | { type: "telegramSetUsers"; userIds: number[] }
+  | { type: "telegramSetTopic"; name: string }
+  | { type: "rightsShow" }
+  | { type: "rightsSet"; rights: string };
+
+/** What the CLI did. `stdout` and `stderr` never carry the bot token. */
+export interface AssistantCliOutput {
+  ok: boolean;
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/**
+ * A verb that failed. `exitCode` is the CLI's (1: refused, 2: cannot tell), or null when it did not run (an input
+ * Desktop refused, no bundled keryx, a timeout). `message` is the CLI's own stderr, for an inline error.
+ */
+export class AssistantCliError extends Error {
+  constructor(message: string, readonly exitCode: number | null, readonly stdout = "") {
+    super(message);
+    this.name = "AssistantCliError";
+  }
+}
+
+function hostMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  return "The assistant settings command failed.";
+}
+
+/** Run one verb; resolves with its output when it exits 0, else rejects with an `AssistantCliError`. */
+export async function assistantSettings(action: AssistantSettingsAction): Promise<AssistantCliOutput> {
+  let output: AssistantCliOutput;
+  try {
+    output = await invoke<AssistantCliOutput>("assistant_settings", { action });
+  } catch (error) {
+    throw new AssistantCliError(hostMessage(error), null);
+  }
+  if (!output.ok) {
+    const message = output.stderr.trim() || output.stdout.trim() || `keryx assistant exited with code ${output.exitCode ?? "unknown"}.`;
+    throw new AssistantCliError(message, output.exitCode, output.stdout);
+  }
+  return output;
+}
+
+/** `keryx assistant rights show --json` (schemaVersion 1); an unusable file still has a view (`outcome` says why). */
+export type AssistantRightsView =
+  | {
+      schemaVersion: 1;
+      outcome: "ok";
+      path: string;
+      source: "defaults" | "file";
+      revision: number | null;
+      rightsVersion: number;
+      floorClasses: string[];
+      rights: { default: string; classes: Record<string, string>; projects: Record<string, Record<string, string>>; revision?: number };
+    }
+  | { schemaVersion: 1; outcome: "writable" | "invalid" | "unreadable"; path: string; detail: string };
+
+export const assistantStart = () => assistantSettings({ type: "start" });
+export const assistantStop = () => assistantSettings({ type: "stop" });
+export const assistantConfigSet = (key: string, value: string) => assistantSettings({ type: "configSet", key, value });
+/** The token reaches the CLI on stdin only. */
+export const assistantTelegramSetToken = (token: string) => assistantSettings({ type: "telegramSetToken", token });
+export const assistantTelegramSetChat = (chatId: number, userIds: number[]) => assistantSettings({ type: "telegramSetChat", chatId, userIds });
+export const assistantTelegramSetUsers = (userIds: number[]) => assistantSettings({ type: "telegramSetUsers", userIds });
+export const assistantTelegramSetTopic = (name: string) => assistantSettings({ type: "telegramSetTopic", name });
+/** The rights document is piped to the CLI. A refusal (a floor class set to `answer`) names the class in its message. */
+export const assistantRightsSet = (rights: string) => assistantSettings({ type: "rightsSet", rights });
+
+/** The rights view; an unusable rights file resolves too (exit 1 or 2 with its view on stdout), with `outcome` saying why. */
+export async function assistantRightsShow(): Promise<AssistantRightsView> {
+  let stdout: string;
+  try {
+    stdout = (await assistantSettings({ type: "rightsShow" })).stdout;
+  } catch (error) {
+    if (!(error instanceof AssistantCliError) || !error.stdout.trim()) throw error;
+    stdout = error.stdout;
+  }
+  try {
+    return JSON.parse(stdout) as AssistantRightsView;
+  } catch {
+    throw new AssistantCliError("keryx assistant rights show returned an invalid response.", null, stdout);
+  }
+}

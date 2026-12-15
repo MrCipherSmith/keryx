@@ -25,6 +25,7 @@ pub mod settings;
 pub mod telegram_serve;
 pub mod telegram_channel;
 pub mod assistant;
+pub mod assistant_chat;
 pub mod shellenv;
 #[cfg(target_os = "macos")]
 mod session_menu;
@@ -59,6 +60,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(bridge::AppState::default())
+        .manage(assistant_chat::AssistantChat::default())
         .manage(std::sync::Arc::new(telegram_serve::TelegramServe::default()))
         .manage(issues::IssueTransfers::default())
         .manage(flows::watch::FlowWatchers::default())
@@ -148,6 +150,13 @@ pub fn run() {
             telegram_channel::telegram_channel_status,
             telegram_channel::telegram_channel_action,
             assistant::assistant_status,
+            assistant::assistant_settings,
+            assistant_chat::assistant_acp_start,
+            assistant_chat::assistant_acp_send,
+            assistant_chat::assistant_acp_stop,
+            assistant_chat::assistant_send_to_project,
+            assistant_chat::assistant_take_delivery,
+            assistant_chat::assistant_delivery_result,
                 telegram_serve::telegram_serve_status,
             telegram_serve::telegram_serve_start,
             telegram_serve::telegram_serve_stop,

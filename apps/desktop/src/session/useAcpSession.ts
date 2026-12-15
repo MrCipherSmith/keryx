@@ -1573,6 +1573,16 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     fatalHidden,
     hideFatal: () => setFatalHidden(true),
     sendPrompt,
+    /**
+     * Put `text` in `sessionId`'s queue, the one the composer fills while a turn runs: it is sent when the session's
+     * turn slot is free again, once, and shows in the queue where it can be edited or removed. False when the window
+     * does not hold the session.
+     */
+    queuePrompt: (text: string, sessionId: string): boolean => {
+      if (!text.trim() || !live.current.reg.held.has(sessionId) || !winRef.current.convs[sessionId]) return false;
+      dispatch({ t: "queueAdd", sessionId, text });
+      return true;
+    },
     // `options`: the launch settings, sent beside the review they belong to. keryx routes reviewers by this copy and by
     // no other, so the model pools the operator chose do not depend on what the agent does with the turn's text.
     sendManagedReviewPrompt: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number, options?: DeskReviewOptions) => {

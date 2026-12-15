@@ -1,0 +1,90 @@
+// The assistant chat and Settings → Assistant host calls (flow 541, T10) over a faked Tauri invoke.
+import assert from "node:assert/strict";
+import { registerDom, unregisterDom } from "./dom";
+
+registerDom();
+const { mockIPC, clearMocks } = await import("@tauri-apps/api/mocks");
+const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+let next: unknown = null;
+let refuse: string | null = null;
+mockIPC((command, args) => {
+  calls.push({ command, args: (args ?? {}) as Record<string, unknown> });
+  if (refuse !== null) {
+    const message = refuse;
+    refuse = null;
+    throw message;
+  }
+  switch (command) {
+    case "assistant_settings":
+    case "assistant_acp_start":
+    case "assistant_send_to_project":
+    case "assistant_take_delivery":
+      return next;
+    case "assistant_acp_send":
+    case "assistant_acp_stop":
+      return null;
+    case "assistant_delivery_result":
+      return true;
+    default:
+      throw new Error(`Unexpected command ${command}`);
+  }
+});
+
+const platform = await import("../platform/assistant");
+const { AssistantCliError } = platform;
+
+async function rejection(promise: Promise<unknown>): Promise<InstanceType<typeof AssistantCliError>> {
+  try {
+    await promise;
+  } catch (error) {
+    assert.ok(error instanceof AssistantCliError, `expected an AssistantCliError, got ${String(error)}`);
+    return error;
+  }
+  throw new Error("expected a rejection");
+}
+
+// A verb the CLI ran and refused: its exit code and its own stderr, for the inline error.
+next = { ok: false, exitCode: 1, stdout: "", stderr: "Not saved: deadlineSeconds must be a positive whole number. config.json is unchanged.\n" };
+const refused = await rejection(platform.assistantConfigSet("deadlineSeconds", "-3"));
+assert.equal(refused.exitCode, 1);
+assert.equal(refused.message, "Not saved: deadlineSeconds must be a positive whole number. config.json is unchanged.");
+assert.deepEqual(calls.at(-1), { command: "assistant_settings", args: { action: { type: "configSet", key: "deadlineSeconds", value: "-3" } } });
+
+// A verb that did not run (Desktop refused the input, no bundled keryx, a timeout): no exit code.
+refuse = "The chat id must be a non-zero whole number.";
+const notRun = await rejection(platform.assistantTelegramSetChat(0, [1]));
+assert.equal(notRun.exitCode, null);
+assert.equal(notRun.message, "The chat id must be a non-zero whole number.");
+
+// Success resolves with the output; the token is only an action field, never anything else.
+next = { ok: true, exitCode: 0, stdout: "Bot token saved (owner-only file). It is not shown again.\n", stderr: "" };
+assert.equal((await platform.assistantTelegramSetToken("123:abc")).ok, true);
+assert.deepEqual(calls.at(-1)?.args, { action: { type: "telegramSetToken", token: "123:abc" } });
+
+// rights show: an unusable file still has a view (exit 1, JSON on stdout).
+const invalid = { schemaVersion: 1, outcome: "invalid", path: "/x/rights.json", detail: "default is not a level" };
+next = { ok: false, exitCode: 1, stdout: JSON.stringify(invalid), stderr: "" };
+assert.deepEqual(await platform.assistantRightsShow(), invalid);
+// A floor refusal names the class.
+next = { ok: false, exitCode: 1, stdout: "", stderr: "Rights not saved: class \"assistant-chat\" is a floor class and cannot be \"answer\". Nothing was written." };
+const floor = await rejection(platform.assistantRightsSet("{}"));
+assert.match(floor.message, /assistant-chat/);
+assert.deepEqual(calls.at(-1)?.args, { action: { type: "rightsSet", rights: "{}" } });
+
+// The chat channel and the send to a project.
+next = { keryxPath: "/app/keryx", source: "bundled", note: null, logPath: "/l", minKeryxVersion: "0.5.0", canFallBack: false, attached: true, pendingRequests: ["{}"] };
+assert.deepEqual((await platform.assistantChatStart()).pendingRequests, ["{}"]);
+await platform.assistantChatTransport.send("{\"jsonrpc\":\"2.0\"}");
+assert.deepEqual(calls.at(-1), { command: "assistant_acp_send", args: { message: "{\"jsonrpc\":\"2.0\"}" } });
+next = { opened: false, reason: "timeout: the project's session did not take the text within 45 s; nothing was sent" };
+assert.equal((await platform.assistantSendToProject("/work/app", "hi", true)).opened, false);
+assert.deepEqual(calls.at(-1)?.args, { project: "/work/app", text: "hi", newSession: true });
+await platform.assistantDeliveryResult(4, { sessionId: "s-1" });
+assert.deepEqual(calls.at(-1)?.args, { id: 4, sessionId: "s-1" });
+await platform.assistantDeliveryResult(5, { error: "not-ready: no session" });
+assert.deepEqual(calls.at(-1)?.args, { id: 5, error: "not-ready: no session" });
+await platform.assistantDeliveryResult(6, { sessionId: "s-2", queued: true });
+assert.deepEqual(calls.at(-1)?.args, { id: 6, sessionId: "s-2", queued: true });
+
+clearMocks();
+unregisterDom();

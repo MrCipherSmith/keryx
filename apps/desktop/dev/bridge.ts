@@ -8,10 +8,16 @@
 //   settings_get / settings_set / settings_add_recent / version_check(found)
 //   app_update_check (always null: dev mode runs no Keryx.app) / app_update_run (refused)
 //   flows_list(cwd) / flows_get(cwd, dir) / flows_action(cwd, dir, action) / flows_watch(cwd)
+//   assistant_status / assistant_settings(action)
+//   assistant_acp_start / assistant_acp_send(message) / assistant_acp_stop
+//   assistant_send_to_project(project, text, newSession) / assistant_take_delivery / assistant_delivery_result(id, ...)
 //
 // and receives the same events: acp://message, acp://exit, acp://error,
-// flows://changed. One WebSocket connection is one "window" with its own
-// keryx process. Development only: it listens on loopback and is never bundled.
+// flows://changed, assistant://message|exit|error|detached|delivery. One
+// WebSocket connection is one "window" with its own keryx process; the
+// assistant chat is one process for the whole bridge, driven by the
+// connection that last started it (src-tauri/src/assistant_chat.rs).
+// Development only: it listens on loopback and is never bundled.
 
 import { readGitInfo } from "./gitInfo";
 import { reviewBoardArgs } from "./reviewBoard";
@@ -558,6 +564,266 @@ function acpStart(ws: ServerWebSocket<Conn>, cwd: string, noProfile: boolean) {
   };
 }
 
+// ---- the assistant chat (flow 541, T10): one `keryx acp --profile assistant` for the bridge ------------------
+//
+// Mirrors src-tauri/src/assistant_chat.rs: the connection that last called assistant_acp_start drives the process
+// (receives its lines, may send); unanswered agent → client requests are handed to a new driver. The native app runs
+// the bundled keryx; the bridge runs KERYX_DEV_CMD like every other dev session.
+
+const connections = new Set<ServerWebSocket<Conn>>();
+
+const assistantChat = {
+  proc: null as Subprocess<"pipe", "pipe", "pipe"> | null,
+  gen: 0,
+  owner: null as ServerWebSocket<Conn> | null,
+  pending: new Map<string, string>(),
+  info: null as Json | null,
+};
+
+const NOT_ASSISTANT_OWNER = "The assistant chat is open in another view; open it here again to continue.";
+
+function assistantWorkspace(): string {
+  const home = process.env.KERYX_HOME || homedir();
+  return join(home, ".keryx", "assistant");
+}
+
+/** The JSON-RPC id of `msg` as a map key, when it has one. */
+function rpcKey(msg: Json): string | null {
+  return msg.id === undefined || msg.id === null ? null : JSON.stringify(msg.id);
+}
+
+function trackAgentLine(msg: Json | null, line: string): void {
+  if (!msg || typeof msg.method !== "string") return;
+  const key = rpcKey(msg);
+  if (key !== null) {
+    assistantChat.pending.delete(key);
+    if (assistantChat.pending.size >= 256) assistantChat.pending.delete(assistantChat.pending.keys().next().value as string);
+    assistantChat.pending.set(key, line);
+  } else if (msg.method === "$/cancel_request") {
+    const id = (msg.params as Json | undefined)?.requestId;
+    if (id !== undefined) assistantChat.pending.delete(JSON.stringify(id));
+  }
+}
+
+function assistantChatStart(ws: ServerWebSocket<Conn>): Json {
+  const previous = assistantChat.owner;
+  assistantChat.owner = ws;
+  if (previous && previous !== ws) emit(previous, "assistant://detached", { owner: "another browser tab" });
+  if (assistantChat.proc && assistantChat.info) {
+    return { ...assistantChat.info, attached: true, pendingRequests: [...assistantChat.pending.values()] };
+  }
+  const workspace = assistantWorkspace();
+  mkdirSync(workspace, { recursive: true, mode: 0o700 });
+  const proc = Bun.spawn([...KERYX_CMD, "acp", "--profile", "assistant"], { cwd: workspace, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const gen = ++assistantChat.gen;
+  assistantChat.proc = proc;
+  assistantChat.pending.clear();
+  let stderrTail = "";
+  void pumpLines(proc.stdout, (line) => {
+    if (assistantChat.gen !== gen) return;
+    let msg: Json | null = null;
+    try {
+      msg = JSON.parse(line) as Json;
+    } catch {
+      /* not JSON: forwarded as is */
+    }
+    if (msg && msg.method === "fs/read_text_file" && msg.id !== undefined) {
+      let reply: Json;
+      try {
+        reply = { jsonrpc: "2.0", id: msg.id, result: readTextFile(realpathSync(workspace), (msg.params ?? {}) as Json) };
+      } catch (e) {
+        const err = e as Error & { code?: number };
+        reply = { jsonrpc: "2.0", id: msg.id, error: { code: err.code ?? -32603, message: err.message } };
+      }
+      proc.stdin.write(`${JSON.stringify(reply)}\n`);
+      proc.stdin.flush();
+      return;
+    }
+    trackAgentLine(msg, line);
+    if (assistantChat.owner) emit(assistantChat.owner, "assistant://message", line);
+  });
+  void pumpLines(proc.stderr, (line) => {
+    process.stderr.write(`[keryx assistant] ${line}\n`);
+    stderrTail = `${stderrTail}${line}\n`.slice(-4000);
+  });
+  void proc.exited.then((code) => {
+    if (assistantChat.gen !== gen) return;
+    assistantChat.proc = null;
+    assistantChat.pending.clear();
+    if (assistantChat.owner) emit(assistantChat.owner, "assistant://exit", { code, stderrTail });
+  });
+  assistantChat.info = {
+    keryxPath: KERYX_CMD.join(" "),
+    source: "bundled",
+    note: "Browser dev mode: the assistant chat runs KERYX_DEV_CMD, not the bundled keryx.",
+    logPath: "(bridge stderr)",
+    minKeryxVersion: MIN_KERYX_VERSION,
+    canFallBack: false,
+  };
+  return { ...assistantChat.info, attached: false, pendingRequests: [] };
+}
+
+function assistantChatSend(ws: ServerWebSocket<Conn>, message: string): null {
+  if (assistantChat.owner !== ws) throw new Error(NOT_ASSISTANT_OWNER);
+  const proc = assistantChat.proc;
+  if (!proc) throw new Error("The assistant chat is not running.");
+  proc.stdin.write(`${message}\n`);
+  proc.stdin.flush();
+  try {
+    const msg = JSON.parse(message) as Json;
+    const key = rpcKey(msg);
+    if (typeof msg.method !== "string" && key !== null) assistantChat.pending.delete(key);
+  } catch {
+    /* not JSON: nothing to track */
+  }
+  return null;
+}
+
+function assistantChatStop(ws: ServerWebSocket<Conn>): null {
+  if (assistantChat.owner && assistantChat.owner !== ws) throw new Error(NOT_ASSISTANT_OWNER);
+  assistantChat.gen++;
+  assistantChat.proc?.kill();
+  assistantChat.proc = null;
+  assistantChat.pending.clear();
+  return null;
+}
+
+// ---- assistant send_to_project: deliveries to the connection showing the project -------------------------------
+
+const DELIVERY_TIMEOUT_MS = 45_000;
+const MAX_DELIVERIES_PER_VIEW = 16;
+let nextDelivery = 0;
+type Delivery = { id: number; text: string; newSession: boolean; finish: (answer: Json) => void };
+/** By target connection: the texts waiting for it, oldest first (src-tauri/src/assistant_chat.rs ChatInner). */
+const deliveries = new Map<ServerWebSocket<Conn>, Delivery[]>();
+
+function leaveLine(target: ServerWebSocket<Conn>, id: number): void {
+  const waiting = (deliveries.get(target) ?? []).filter((d) => d.id !== id);
+  if (waiting.length) deliveries.set(target, waiting);
+  else deliveries.delete(target);
+}
+
+async function assistantSendToProject(ws: ServerWebSocket<Conn>, args: Json): Promise<Json> {
+  if (assistantChat.owner !== ws) throw new Error(NOT_ASSISTANT_OWNER);
+  const project = typeof args.project === "string" ? args.project : "";
+  const text = typeof args.text === "string" ? args.text : "";
+  if (!isAbsolute(project)) return { opened: false, reason: "invalid: the project must be an absolute path" };
+  if (!text.trim()) return { opened: false, reason: "invalid: the text is empty" };
+  let real: string;
+  try {
+    real = realpathSync(project);
+    if (!statSync(real).isDirectory()) throw new Error("not a folder");
+  } catch {
+    return { opened: false, reason: `path-missing: ${project} is not a folder on this machine` };
+  }
+  const target = [...connections].find((c) => c.data.root === real);
+  if (!target) {
+    return { opened: false, reason: `open-failed: browser dev mode cannot open project windows; open ${project} in another tab and ask again` };
+  }
+  const waiting = deliveries.get(target) ?? [];
+  if (waiting.length >= MAX_DELIVERIES_PER_VIEW) {
+    return { opened: false, reason: `queue-full: ${MAX_DELIVERIES_PER_VIEW} texts already wait for this project; nothing was sent` };
+  }
+  const id = ++nextDelivery;
+  const answer = new Promise<Json>((resolve) => {
+    const timer = setTimeout(() => {
+      leaveLine(target, id);
+      resolve({ opened: false, reason: `timeout: the project's session did not take the text within ${DELIVERY_TIMEOUT_MS / 1000} s; nothing was sent` });
+    }, DELIVERY_TIMEOUT_MS);
+    deliveries.set(target, [...waiting, {
+      id, text, newSession: args.newSession === true,
+      finish: (result) => {
+        clearTimeout(timer);
+        leaveLine(target, id);
+        resolve(result);
+      },
+    }]);
+  });
+  emit(target, "assistant://delivery", null);
+  return answer;
+}
+
+function assistantDeliveryResult(ws: ServerWebSocket<Conn>, args: Json): boolean {
+  const delivery = deliveries.get(ws)?.[0];
+  if (!delivery || delivery.id !== args.id) return false;
+  const sessionId = typeof args.sessionId === "string" && args.sessionId ? args.sessionId : null;
+  const error = typeof args.error === "string" && args.error ? args.error : null;
+  // `queued`: the session was running a turn and the text waits in its queue. The answer is final.
+  delivery.finish(sessionId && !error ? { opened: true, sessionId, ...(args.queued === true ? { queued: true } : {}) }
+    : { opened: false, reason: error ?? "not-ready: the project's session gave no answer; nothing was sent" });
+  return true;
+}
+
+// ---- Settings → Assistant: the same fixed argv table as src-tauri/src/assistant.rs (settings_call) ------------
+
+function settingsWord(what: string, value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) throw new Error(`${what} is empty.`);
+  if (value.startsWith("--")) throw new Error(`${what} cannot start with "--".`);
+  // eslint-disable-next-line no-control-regex
+  if (value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`${what} is too long or contains control characters.`);
+  return value;
+}
+
+function settingsUsers(ids: unknown): string {
+  if (!Array.isArray(ids) || ids.length === 0) throw new Error("List at least one Telegram user id.");
+  if (ids.some((id) => !Number.isSafeInteger(id) || id <= 0)) throw new Error("Every Telegram user id must be a positive whole number.");
+  return ids.join(",");
+}
+
+function assistantSettingsCall(action: Json): { argv: string[]; stdin?: string; secret?: string } {
+  switch (action.type) {
+    case "start": return { argv: ["assistant", "start"] };
+    case "stop": return { argv: ["assistant", "stop"] };
+    case "configSet": return { argv: ["assistant", "config", "set", settingsWord("The setting name", action.key), settingsWord("The value", action.value)] };
+    case "telegramSetToken": {
+      const token = typeof action.token === "string" ? action.token.trim() : "";
+      if (!token) throw new Error("The bot token is empty.");
+      // eslint-disable-next-line no-control-regex
+      if (token.length > 512 || /[\u0000-\u001f\u007f]/.test(token)) throw new Error("The bot token is too long or contains control characters.");
+      return { argv: ["assistant", "telegram", "set-token"], stdin: token, secret: token };
+    }
+    case "telegramSetChat": {
+      if (!Number.isSafeInteger(action.chatId) || action.chatId === 0) throw new Error("The chat id must be a non-zero whole number.");
+      return { argv: ["assistant", "telegram", "set-chat", String(action.chatId), settingsUsers(action.userIds)] };
+    }
+    case "telegramSetUsers": return { argv: ["assistant", "telegram", "set-users", settingsUsers(action.userIds)] };
+    case "telegramSetTopic": return { argv: ["assistant", "telegram", "set-topic", settingsWord("The topic name", action.name)] };
+    case "rightsShow": return { argv: ["assistant", "rights", "show", "--json"] };
+    case "rightsSet": {
+      const rights = typeof action.rights === "string" ? action.rights : "";
+      if (!rights.trim()) throw new Error("The rights document is empty.");
+      if (rights.length > 256 * 1024) throw new Error("The rights document is larger than 256 KiB.");
+      return { argv: ["assistant", "rights", "set"], stdin: rights };
+    }
+    default:
+      throw new Error(`Assistant action not allowed: ${String(action.type)}`);
+  }
+}
+
+/** The secret, and anything shaped like a Telegram bot token, never leave the bridge. */
+function redactAssistantOutput(text: string, secret?: string): string {
+  const withoutSecret = secret && secret.length >= 4 ? text.split(secret).join("[redacted]") : text;
+  return withoutSecret.replace(/(?<![A-Za-z0-9_-])\d{5,}:[A-Za-z0-9_-]{30,}/g, "[redacted]");
+}
+
+async function assistantSettings(action: Json): Promise<Json> {
+  const call = assistantSettingsCall(action);
+  const signal = AbortSignal.timeout(30_000);
+  const proc = Bun.spawn([...KERYX_CMD, ...call.argv], {
+    cwd: REPO_ROOT,
+    stdin: call.stdin === undefined ? "ignore" : new TextEncoder().encode(call.stdin),
+    stdout: "pipe", stderr: "pipe", signal,
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (signal.aborted) throw new Error(`\`keryx ${call.argv.slice(0, 3).join(" ")}\` did not finish within 30 s and was stopped.`);
+  return {
+    ok: exitCode === 0,
+    exitCode,
+    stdout: redactAssistantOutput(stdout.slice(0, 65_536), call.secret),
+    stderr: redactAssistantOutput(stderr.slice(0, 65_536), call.secret),
+  };
+}
+
 // ---- temporary chat images ---------------------------------------------------
 
 const chatStore = createChatAttachmentStore({
@@ -707,6 +973,22 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
     }
     case "assistant_status":
       return assistantRead("status");
+    case "assistant_settings":
+      return assistantSettings((args.action ?? {}) as Json);
+    case "assistant_acp_start":
+      return assistantChatStart(ws);
+    case "assistant_acp_send":
+      return assistantChatSend(ws, String(args.message));
+    case "assistant_acp_stop":
+      return assistantChatStop(ws);
+    case "assistant_send_to_project":
+      return assistantSendToProject(ws, args);
+    case "assistant_take_delivery": {
+      const delivery = deliveries.get(ws)?.[0];
+      return delivery ? { id: delivery.id, text: delivery.text, newSession: delivery.newSession } : null;
+    }
+    case "assistant_delivery_result":
+      return assistantDeliveryResult(ws, args);
     case "settings_get":
       return loadSettings();
     case "settings_set": {
@@ -919,6 +1201,9 @@ Bun.serve<Conn>({
   websocket: {
     // 5 MiB attachment as base64 (~6.7 MiB) plus JSON overhead fits comfortably.
     maxPayloadLength: 12 * 1024 * 1024,
+    open(ws) {
+      connections.add(ws);
+    },
     async message(ws, raw) {
       let msg: { id?: number; cmd?: string; args?: Json };
       try {
@@ -940,6 +1225,12 @@ Bun.serve<Conn>({
       });
       stopProc(ws.data);
       for (const w of watched.values()) w.sockets.delete(ws);
+      connections.delete(ws);
+      // The assistant chat keeps running; this tab only stops driving it, and a text waiting for it fails.
+      if (assistantChat.owner === ws) assistantChat.owner = null;
+      for (const delivery of deliveries.get(ws) ?? []) {
+        delivery.finish({ opened: false, reason: "closed: the project was closed before its session took the text; nothing was sent" });
+      }
     },
   },
 });

@@ -646,6 +646,8 @@ fn move_view(app: &AppHandle, view: &Webview, window: &Window) -> Result<(), Str
 fn release(app: &AppHandle, label: &str, close_tabs: bool) {
     // Never wait out the stop grace period here.
     app.state::<bridge::AppState>().view_closed(label);
+    // The assistant chat's process is app-wide and keeps running; this view only stops driving it.
+    app.state::<crate::assistant_chat::AssistantChat>().view_closed(label);
     // Unsent chat attachments of a closed view go with it; sent ones stay until the app exits.
     crate::images::release_view(app, label);
     app.state::<flows::watch::FlowWatchers>().stop_window(label);
@@ -996,18 +998,61 @@ async fn switch_project(app: AppHandle, webview: Webview, cwd: Option<String>, o
             app.state::<ProjectWindows>().inner.lock().unwrap().last_local(window.label())
         });
         let Some(target) = target else { return Ok(None) };
-        let changed = switch_project_view(app, &webview, &target, open_settings)?;
+        let (changed, _) = switch_project_view(app, &webview, &target, open_settings)?;
         Ok(changed.then_some(target))
     }).await?;
     if let Some(cwd) = switched {
-        if crate::settings::load_settings(&app).removed_projects.contains(&cwd) {
-            crate::settings::change_project_catalog(app, cwd, false).await?;
-        }
+        restore_to_catalog(app, cwd).await?;
     }
     Ok(())
 }
 
-fn switch_project_view(app: &AppHandle, webview: &Webview, cwd: &str, open_settings: bool) -> Result<bool, String> {
+async fn restore_to_catalog(app: AppHandle, cwd: String) -> Result<(), String> {
+    if crate::settings::load_settings(&app).removed_projects.contains(&cwd) {
+        crate::settings::change_project_catalog(app, cwd, false).await?;
+    }
+    Ok(())
+}
+
+/// The assistant chat's `send_to_project` (see `assistant_chat`): show `project` from the view that
+/// drives the chat, exactly as a rail switch from that view would (a project in front of another
+/// window is brought forward there; otherwise it takes the owner's window, opened when closed), and
+/// return the label of the project view now showing it.
+pub(crate) async fn show_project_for_assistant(app: AppHandle, owner: Webview, project: String) -> Result<String, String> {
+    let identity = open_identity(&app, &project);
+    let (changed, label, cwd) = project_transition(app.clone(), move |app| {
+        let (changed, label) = switch_project_view(app, &owner, &identity, false)?;
+        Ok((changed, label, identity))
+    }).await?;
+    if changed {
+        restore_to_catalog(app, cwd).await?;
+    }
+    Ok(label)
+}
+
+/// The identity a project path is open under, when a local view shows the same folder under another
+/// spelling (a symlink, a trailing slash); else the folder's canonical path.
+fn open_identity(app: &AppHandle, project: &str) -> String {
+    let open: Vec<String> = app.state::<ProjectWindows>().inner.lock().unwrap().by_label.values()
+        .filter_map(|entry| entry.cwd.clone())
+        .filter(|cwd| !cwd.starts_with("ssh:"))
+        .collect();
+    same_folder(project, &open, |path| std::fs::canonicalize(path).ok())
+}
+
+fn same_folder(project: &str, open: &[String], canonical: impl Fn(&str) -> Option<std::path::PathBuf>) -> String {
+    if open.iter().any(|cwd| cwd == project) {
+        return project.to_owned();
+    }
+    let Some(wanted) = canonical(project) else { return project.to_owned() };
+    open.iter()
+        .find(|cwd| canonical(cwd).as_ref() == Some(&wanted))
+        .cloned()
+        .unwrap_or_else(|| wanted.display().to_string())
+}
+
+/// Returns whether the window changed, and the label of the view showing `cwd`.
+fn switch_project_view(app: &AppHandle, webview: &Webview, cwd: &str, open_settings: bool) -> Result<(bool, String), String> {
     let state = app.state::<ProjectWindows>();
     let window = webview.window();
     let existing = {
@@ -1029,7 +1074,7 @@ fn switch_project_view(app: &AppHandle, webview: &Webview, cwd: &str, open_setti
             let _ = view.set_focus();
             state.inner.lock().unwrap().touch(view.label());
             if open_settings { request_settings(app, view.label()); }
-            return Ok(false);
+            return Ok((false, view.label().to_owned()));
         }
         Some((view, false, win)) if win == window.label() => view,
         // In the background of another window: it moves here.
@@ -1041,7 +1086,7 @@ fn switch_project_view(app: &AppHandle, webview: &Webview, cwd: &str, open_setti
     };
     activate_project(app, &window, &target)?;
     if open_settings { request_settings(app, target.label()); }
-    Ok(true)
+    Ok((true, target.label().to_owned()))
 }
 
 fn request_settings(app: &AppHandle, label: &str) {
@@ -1372,6 +1417,22 @@ mod tests {
                 ProjectState { cwd: "/q".into(), activity: "action".into(), visible: false },
             ]
         );
+    }
+
+    #[test]
+    fn assistant_send_reuses_the_view_open_under_another_spelling_of_the_folder() {
+        let canonical = |path: &str| -> Option<std::path::PathBuf> {
+            match path.trim_end_matches('/') {
+                "/link/app" | "/real/app" => Some("/real/app".into()),
+                "/real/other" => Some("/real/other".into()),
+                _ => None,
+            }
+        };
+        let open = strings(&["/link/app", "/real/other"]);
+        assert_eq!(same_folder("/real/other", &open, canonical), "/real/other", "an exact match wins");
+        assert_eq!(same_folder("/real/app/", &open, canonical), "/link/app", "the open view's identity is reused");
+        assert_eq!(same_folder("/real/app", &strings(&[]), canonical), "/real/app", "a closed project opens under its canonical path");
+        assert_eq!(same_folder("/missing", &open, canonical), "/missing");
     }
 
     #[test]

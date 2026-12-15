@@ -20,6 +20,7 @@ import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
 import { globalViewExit, navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
 import { SettingsView, type SettingsTab } from "./shell/SettingsView";
 import { AssistantView } from "./assistant/AssistantView";
+import { useAssistantDeliveries } from "./assistant/useAssistantDeliveries";
 import { ProjectsSettings } from "./shell/ProjectsSettings";
 import { prepareProjectSettings, restoreProject, useProjectCatalog, watchProjectSettings } from "./shell/projectCatalog";
 import { Welcome } from "./shell/Welcome";
@@ -262,6 +263,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const projectName = config?.name ?? basename(cwd);
   const host = config?.host;
   const s = useAcpSession(cwd, host, config?.references, identity);
+  // Texts the assistant chat sends to this project (`_keryx/assistant/send_to_project`) go to its session.
+  useAssistantDeliveries(s);
   const [confirmClose, setConfirmClose] = useState(false);
   const [hasDrafts, setHasDrafts] = useState(false);
   const flows = useFlows(cwd);
