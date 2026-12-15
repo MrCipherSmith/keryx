@@ -315,6 +315,11 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
       "                                               List / branch / export sessions for the current project\n",
       "                                               List / branch / export sessions for the current project; sync, pull, share and forget use the Team Hub\n",
     ],
+    // Review-gate stop/unbind: `keryx review release` joins the existing review summary line.
+    [
+      "  keryx review attach|start|ingest|status|complete\n",
+      "  keryx review attach|start|ingest|status|complete|release\n",
+    ],
   ];
 
   test("the flat --help block is the pre-flow fixture plus exactly those lines, nothing else", async () => {

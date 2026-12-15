@@ -2,7 +2,15 @@
 // that makes no progress escalates once and then stops instead of repeating itself.
 
 import { expect, test } from "bun:test";
-import { decideReviewGate, MAX_REVIEW_GATE_STALLS, nextStepCommand, reviewGateBackoffMs, summarizeBlockers, type OpenManagedReview } from "./completion-gate";
+import {
+  decideReviewGate,
+  MAX_REVIEW_GATE_STALLS,
+  nextStepCommand,
+  reviewGateBackoffMs,
+  reviewGateRefusalKey,
+  summarizeBlockers,
+  type OpenManagedReview,
+} from "./completion-gate";
 
 const reconcileRefusals = (): string[] => [
   "research scope census is incomplete",
@@ -84,7 +92,8 @@ test("no progress: the nudges back off, the last one is the escalation, then the
 });
 
 test("the escalated nudge names one step and says what ends the reminders", () => {
-  const d = decideReviewGate({ ...idle, open: open(), stalls: 1, lastSignature: "s1" });
+  const pkg = open();
+  const d = decideReviewGate({ ...idle, open: pkg, stalls: 1, lastSignature: reviewGateRefusalKey(pkg) });
   expect(d.action).toBe("continue");
   if (d.action === "continue") {
     expect(d.escalated).toBe(true);
@@ -93,9 +102,18 @@ test("the escalated nudge names one step and says what ends the reminders", () =
   }
 });
 
-test("a tool call since the last nudge is progress even when the package did not change", () => {
-  const d = decideReviewGate({ ...idle, open: open(), stalls: 2, lastSignature: "s1", progress: true });
-  expect(d).toMatchObject({ action: "continue", stalls: 0, escalated: false });
+test("a tool call alone is not progress when completion refusals are unchanged", () => {
+  const pkg = open();
+  const d = decideReviewGate({
+    ...idle,
+    open: pkg,
+    stalls: 2,
+    lastSignature: reviewGateRefusalKey(pkg),
+    progress: true,
+  });
+  // stalls was 2 and refusals match → soft-stop (MAX_REVIEW_GATE_STALLS), not a reset.
+  expect(d.action).toBe("stop");
+  if (d.action === "stop") expect(d.report).toContain("keryx review release");
 });
 
 test("the backoff doubles from five seconds to a one-minute ceiling", () => {

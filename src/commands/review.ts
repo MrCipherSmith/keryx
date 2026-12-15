@@ -6068,6 +6068,9 @@ ${COMMENTS_USAGE}
                         [--finding <id> --disposition <state> --evidence <text>]...
                         [--waive-coverage "<operator quote>"] [--head <sha>]
                         [--waive <item> "<operator quote>"]...
+  keryx review release <review-id-or-path>
+                        Unbinds this session from an unfinished managed review so the
+                        shell completion gate stops holding the turn (package stays draft).
   keryx review lightweight
 
 An unrecognised option is REFUSED, not ignored. A flag that is silently dropped

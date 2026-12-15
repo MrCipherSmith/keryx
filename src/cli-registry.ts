@@ -394,7 +394,7 @@ export const USAGE_BODY = `Usage:
   keryx job step <name> <step-id> --status pending|in-progress|completed|skipped|failed [--reason "<text>"]
   keryx job document <name> --type analysis|implementation-report|review|verification-report --file <path>
   keryx job complete <name>
-  keryx review attach|start|ingest|status|complete
+  keryx review attach|start|ingest|status|complete|release
   keryx standard validate
   keryx standard doctor
   keryx standard capabilities

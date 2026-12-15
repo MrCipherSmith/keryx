@@ -419,7 +419,7 @@ test("read-only introspection tools are exempt from the repeated-call guard", ()
   }
 });
 
-test("hardening: nested same-size rewrite counts as progress", async () => {
+test("hardening: nested same-size rewrite alone does not reset stalls", async () => {
   await writePackage("live", { mode: "review-flow", status: "draft" });
   const named = { reviewIds: ["live"] };
   const data = path.join(root, ".metaproject", "data", "review", "run", "raw");
@@ -430,7 +430,17 @@ test("hardening: nested same-size rewrite counts as progress", async () => {
   await writeFile(file, "bbbb");
   const after = await findReviewGateState(root, 0, named);
   expect(after?.signature).not.toBe(before?.signature);
-  expect(decideReviewGate({ ...idle, open: after, stalls: 2, lastSignature: before?.signature })).toMatchObject({ action: "continue", stalls: 0 });
+  expect(after).not.toBeNull();
+  if (after === null) return;
+  // Tree hash moved, completion refusals did not — soft-stop on unchanged refusals.
+  expect(
+    decideReviewGate({
+      ...idle,
+      open: after,
+      stalls: 2,
+      lastSignature: reviewGateRefusalKey(after),
+    }),
+  ).toMatchObject({ action: "stop" });
 });
 
 async function writeSubPackage(name: string, manifest: Record<string, unknown>): Promise<string> {
