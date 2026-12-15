@@ -1,8 +1,8 @@
 //! Browser tabs of the side panel (D-13): each tab is a child WKWebView of the
 //! host window, owned by one project view (see `projects`) and laid over the
 //! panel's body by that view's page (`browser_layout`). Tabs are keyed by the
-//! project view's label; they show only while their project view is the one in
-//! front of its window, and sit above it (added after it).
+//! project view and session; they show only while both are selected, and sit
+//! above their project view (added after it).
 //!
 //! Pages are untrusted. They load only over `http`/`https`, open no windows,
 //! download nothing here (the Chromium engine saves only the downloads the
@@ -120,21 +120,69 @@ pub struct BrowserTab {
     pub id: u64,
     pub window: String,
     pub label: String,
+    session_id: Option<String>,
     load: Mutex<Load>,
     changed: Condvar,
+}
+
+/// `None` is the legacy bucket: a window-wide MCP call never borrows the visible session.
+#[derive(Default)]
+pub(crate) struct SessionSelection(HashMap<Option<String>, u64>);
+
+impl SessionSelection {
+    pub(crate) fn active(&self, session_id: &Option<String>) -> Option<u64> {
+        self.0.get(session_id).copied()
+    }
+
+    pub(crate) fn set(&mut self, session_id: &Option<String>, id: Option<u64>) {
+        if let Some(id) = id {
+            self.0.insert(session_id.clone(), id);
+        } else {
+            self.0.remove(session_id);
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct PanelLayout {
+    pub(crate) session_id: Option<String>,
+    pub(crate) bounds: Option<Bounds>,
+    pub(crate) scale: f64,
+    seq: u64,
+    last_size: Option<(f64, f64)>,
+}
+
+impl PanelLayout {
+    fn update(&mut self, seq: u64, session_id: Option<String>, bounds: Option<Bounds>, scale: Option<f64>) -> bool {
+        if seq < self.seq {
+            return false;
+        }
+        self.seq = seq;
+        self.session_id = session_id;
+        self.bounds = bounds.filter(|b| b.width.is_finite() && b.height.is_finite() && b.width >= 1.0 && b.height >= 1.0);
+        if let Some(b) = self.bounds {
+            self.last_size = Some((b.width, b.height));
+        }
+        if let Some(s) = scale { self.scale = s; }
+        true
+    }
+
+    fn tab_bounds(&self, session_id: &Option<String>, id: u64, active: Option<u64>) -> Option<Bounds> {
+        self.bounds.filter(|_| self.session_id == *session_id && active == Some(id))
+    }
+
+    // Use a desktop-sized viewport before the panel has ever been measured.
+    fn webkit_size(&self) -> (f64, f64) {
+        self.last_size.unwrap_or((800.0, 600.0))
+    }
 }
 
 #[derive(Default)]
 struct WindowTabs {
     tabs: Vec<Arc<BrowserTab>>,
     forwards: Vec<remote::Forward>,
-    active: Option<u64>,
-    bounds: Option<Bounds>,
-    visible: bool,
-    /// The panel page's device pixel ratio (the Chromium engine renders at it).
-    scale: f64,
-    /// Newest `browser_layout` call applied (calls may arrive out of order).
-    layout_seq: u64,
+    selection: SessionSelection,
+    layout: PanelLayout,
 }
 
 #[derive(Default)]
@@ -238,28 +286,45 @@ pub fn store_id(project: &Path) -> [u8; 16] {
     h.to_be_bytes()
 }
 
+impl WindowTabs {
+    fn find_tab(&self, session_id: &Option<String>, id: Option<u64>) -> Option<Arc<BrowserTab>> {
+        let id = id.or_else(|| self.selection.active(session_id))?;
+        self.tabs.iter().find(|t| t.id == id && t.session_id == *session_id).cloned()
+    }
+}
+
+/// MCP navigation creates a tab only on request or when no active tab was named or found.
+pub(crate) fn navigation_target<T>(id: Option<u64>, new_tab: bool, lookup: impl FnOnce() -> Option<T>) -> Result<Option<T>, String> {
+    if new_tab { return Ok(None); }
+    match (id, lookup()) {
+        (Some(id), None) => Err(format!("No browser tab {id} in this session")),
+        (_, target) => Ok(target),
+    }
+}
+
 impl Browsers {
     fn with_window<T>(&self, window: &str, f: impl FnOnce(&mut WindowTabs) -> T) -> T {
         f(self.windows.lock().unwrap().entry(window.to_string()).or_default())
     }
 
-    pub fn tab(&self, window: &str, id: Option<u64>) -> Result<Arc<BrowserTab>, String> {
-        self.with_window(window, |w| {
-            let id = id.or(w.active);
-            w.tabs.iter().find(|t| Some(t.id) == id).cloned()
-        })
+    pub(crate) fn tab_for(&self, window: &str, session_id: &Option<String>, id: Option<u64>) -> Result<Arc<BrowserTab>, String> {
+        self.with_window(window, |w| w.find_tab(session_id, id))
         .ok_or_else(|| match id {
-            Some(id) => format!("No browser tab {id} in this window"),
+            Some(id) => format!("No browser tab {id} in this session"),
             None => "No browser tab is open; call browser_navigate first".into(),
         })
     }
 
-    pub fn list(&self, window: &str) -> Vec<BrowserTabInfo> {
-        self.with_window(window, |w| w.tabs.iter().map(|t| info(t, w.active)).collect())
+    pub(crate) fn navigation_tab(&self, window: &str, session_id: &Option<String>, id: Option<u64>, new_tab: bool) -> Result<Option<Arc<BrowserTab>>, String> {
+        navigation_target(id, new_tab, || self.with_window(window, |w| w.find_tab(session_id, id)))
     }
 
-    pub fn info(&self, window: &str, id: u64) -> Option<BrowserTabInfo> {
-        self.with_window(window, |w| w.tabs.iter().find(|t| t.id == id).map(|t| info(t, w.active)))
+    pub(crate) fn list_for(&self, window: &str, session_id: &Option<String>) -> Vec<BrowserTabInfo> {
+        self.with_window(window, |w| w.tabs.iter().filter(|t| t.session_id == *session_id).map(|t| info(t, w.selection.active(session_id))).collect())
+    }
+
+    pub(crate) fn info_for(&self, window: &str, session_id: &Option<String>, id: u64) -> Option<BrowserTabInfo> {
+        self.with_window(window, |w| w.tabs.iter().find(|t| t.id == id && t.session_id == *session_id).map(|t| info(t, w.selection.active(session_id))))
     }
 
     pub fn forget_window(&self, window: &str) {
@@ -272,7 +337,7 @@ fn info(t: &BrowserTab, active: Option<u64>) -> BrowserTabInfo {
     BrowserTabInfo { id: t.id, url: load.url.clone(), title: load.title.clone(), loading: load.loading, active: active == Some(t.id) }
 }
 
-fn emit(app: &AppHandle, window: &str, event: BrowserEvent) {
+pub(crate) fn emit_event(app: &AppHandle, window: &str, session_id: &Option<String>, event: BrowserEvent) {
     let event = match event {
         BrowserEvent::Tab { mut tab } => {
             tab.url = remote::display(app, window, &tab.url);
@@ -280,12 +345,14 @@ fn emit(app: &AppHandle, window: &str, event: BrowserEvent) {
         }
         other => other,
     };
-    let _ = app.emit_to(window, "panel://browser", event);
-}
-
-/// Send a browser event to project view `window` (the Chromium engine's tabs use it too).
-pub fn emit_event(app: &AppHandle, window: &str, event: BrowserEvent) {
-    emit(app, window, event);
+    #[derive(Serialize, Clone)]
+    struct ScopedEvent<'a> {
+        #[serde(rename = "sessionId")]
+        session_id: &'a Option<String>,
+        #[serde(flatten)]
+        event: BrowserEvent,
+    }
+    let _ = app.emit_to(window, "panel://browser", ScopedEvent { session_id, event });
 }
 
 /// A new tab id, unique across both engines.
@@ -293,9 +360,9 @@ pub fn next_tab_id(app: &AppHandle) -> u64 {
     app.state::<Browsers>().next.fetch_add(1, Ordering::SeqCst) + 1
 }
 
-fn emit_tab(app: &AppHandle, window: &str, id: u64) {
-    if let Some(tab) = app.state::<Browsers>().info(window, id) {
-        emit(app, window, BrowserEvent::Tab { tab });
+fn emit_tab(app: &AppHandle, window: &str, session_id: &Option<String>, id: u64) {
+    if let Some(tab) = app.state::<Browsers>().info_for(window, session_id, id) {
+        emit_event(app, window, session_id, BrowserEvent::Tab { tab });
     }
 }
 
@@ -303,38 +370,41 @@ fn webview(app: &AppHandle, tab: &BrowserTab) -> Result<Webview, String> {
     app.get_webview(&tab.label).ok_or_else(|| format!("Browser tab {} is gone", tab.id))
 }
 
-/// The newest panel layout of project view `window` for the Chromium engine: body bounds, whether the
-/// browser shows (panel visible and the view in front), and the page's device pixel ratio.
-pub fn chromium_layout(app: &AppHandle, window: &str) -> (Option<Bounds>, bool, f64) {
-    let (bounds, visible, scale) = app.state::<Browsers>().with_window(window, |w| (w.bounds, w.visible, w.scale));
-    (bounds, visible && app.state::<ProjectWindows>().is_front(window), if scale > 0.0 { scale } else { 2.0 })
+/// Latest panel layout of project view `window`, hidden while the project is not in front.
+pub(crate) fn panel_layout(app: &AppHandle, window: &str) -> PanelLayout {
+    let mut layout = app.state::<Browsers>().with_window(window, |w| w.layout.clone());
+    if !app.state::<ProjectWindows>().is_front(window) { layout.bounds = None; }
+    if layout.scale <= 0.0 { layout.scale = 2.0; }
+    layout
 }
 
-/// Show the active tab over the panel body, hide every other one; hide them all while the owning
-/// project view (`window`) is not the one in front of its window.
+/// Show only the active tab in the currently displayed session of the front project view.
 pub fn apply_layout(app: &AppHandle, window: &str) {
-    if engine::is_chromium(app, window) {
-        // The page is drawn by the panel itself (a screencast); only its size and visibility matter.
-        // The engine reads the newest layout when it runs, so the order these threads run in does not.
-        let (app, window) = (app.clone(), window.to_string());
+    let (app, window) = (app.clone(), window.to_string());
+    if engine::is_chromium(&app, &window) {
         std::thread::spawn(move || engine::layout(&app, &window));
         return;
     }
-    let (tabs, active, bounds, visible) = app
-        .state::<Browsers>()
-        .with_window(window, |w| (w.tabs.clone(), w.active, w.bounds, w.visible));
-    let visible = visible && app.state::<ProjectWindows>().is_front(window);
-    for t in tabs {
-        let Some(wv) = app.get_webview(&t.label) else { continue };
-        match (visible && active == Some(t.id), bounds) {
-            (true, Some(b)) if b.width >= 1.0 && b.height >= 1.0 => {
-                let _ = webkit::show_in_content(&wv, b);
-            }
-            _ => {
-                let _ = wv.hide();
-            }
+    // Read the layout on the main thread, not before queuing: a stale native show must not run
+    // after a newer hide or session switch.
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let app = handle;
+        let front = app.state::<ProjectWindows>().is_front(&window);
+        let (size, tabs) = app.state::<Browsers>().with_window(&window, |w| {
+            let (width, height) = w.layout.webkit_size();
+            let tabs = w.tabs.iter().map(|t| {
+                let bounds = if front { w.layout.tab_bounds(&t.session_id, t.id, w.selection.active(&t.session_id)) } else { None };
+                (t.label.clone(), bounds)
+            }).collect::<Vec<_>>();
+            (LogicalSize::new(width, height), tabs)
+        });
+        for (label, bounds) in tabs {
+            let Some(wv) = app.get_webview(&label) else { continue };
+            if let Some(bounds) = bounds { let _ = webkit::show_in_content(&wv, bounds); }
+            else { let _ = wv.hide().and_then(|_| wv.set_size(size)); }
         }
-    }
+    });
 }
 
 /// Move every tab of project view `owner` into `window` (the view moved there), in tab order so
@@ -381,7 +451,7 @@ const CONSOLE_SHIM: &str = r#"(() => {
 })();"#;
 
 /// Open a tab on `url` for project view `owner` and make it the active one.
-pub fn open_tab(app: &AppHandle, owner: &Webview, url: Url) -> Result<BrowserTabInfo, String> {
+pub(crate) fn open_tab_for(app: &AppHandle, owner: &Webview, url: Url, session_id: Option<String>) -> Result<BrowserTabInfo, String> {
     let label = owner.label().to_string();
     let remote = RemoteProject::for_view(app, owner)?.is_some();
     let root = browser_storage_key(app, &label);
@@ -392,6 +462,7 @@ pub fn open_tab(app: &AppHandle, owner: &Webview, url: Url) -> Result<BrowserTab
         id,
         window: label.clone(),
         label: wv_label.clone(),
+        session_id: session_id.clone(),
         load: Mutex::new(Load { url: url.to_string(), ..Default::default() }),
         changed: Condvar::new(),
     });
@@ -436,11 +507,11 @@ pub fn open_tab(app: &AppHandle, owner: &Webview, url: Url) -> Result<BrowserTab
                 }
             }
             load_tab.changed.notify_all();
-            emit_tab(&load_app, &load_tab.window, load_tab.id);
+            emit_tab(&load_app, &load_tab.window, &load_tab.session_id, load_tab.id);
         })
         .on_document_title_changed(move |_, title| {
             title_tab.load.lock().unwrap().title = title;
-            emit_tab(&title_app, &title_tab.window, title_tab.id);
+            emit_tab(&title_app, &title_tab.window, &title_tab.session_id, title_tab.id);
         })
         .initialization_script(CONSOLE_SHIM)
         .focused(false)
@@ -451,27 +522,37 @@ pub fn open_tab(app: &AppHandle, owner: &Webview, url: Url) -> Result<BrowserTab
     };
 
     // Registered first: the page's first load and title events may arrive before `add_child` returns.
-    let previous = app.state::<Browsers>().with_window(&label, |w| {
+    let (previous, (width, height)) = app.state::<Browsers>().with_window(&label, |w| {
         w.tabs.push(tab.clone());
-        w.active.replace(id)
+        let previous = w.selection.active(&session_id);
+        w.selection.set(&session_id, Some(id));
+        (previous, w.layout.webkit_size())
     });
-    // Keep the child small until layout can place it in the current window's content area.
-    if let Err(e) = owner.window().add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)) {
+    // Start offscreen, with a usable viewport before the layout decides whether to show it.
+    if let Err(e) = owner.window().add_child(builder, LogicalPosition::new(-10000.0, -10000.0), LogicalSize::new(width, height)) {
         app.state::<Browsers>().with_window(&label, |w| {
             w.tabs.retain(|t| t.id != id);
-            w.active = previous;
+            if w.selection.active(&session_id) == Some(id) {
+                let next = previous.filter(|id| w.tabs.iter().any(|t| t.id == *id));
+                w.selection.set(&session_id, next);
+            }
         });
         return Err(format!("Could not open a browser tab: {e}"));
     }
     apply_layout(app, &label);
-    let info = app.state::<Browsers>().info(&label, id).expect("tab just added");
-    emit(app, &label, BrowserEvent::Tab { tab: info.clone() });
+    let info = app.state::<Browsers>().info_for(&label, &session_id, id).ok_or("Browser tab closed while opening")?;
+    emit_event(app, &label, &session_id, BrowserEvent::Tab { tab: info.clone() });
     Ok(info)
 }
 
-pub fn select(app: &AppHandle, window: &str, id: u64) -> Result<(), String> {
-    app.state::<Browsers>().tab(window, Some(id))?;
-    app.state::<Browsers>().with_window(window, |w| w.active = Some(id));
+fn select(app: &AppHandle, window: &str, session_id: &Option<String>, id: u64) -> Result<(), String> {
+    app.state::<Browsers>().with_window(window, |w| {
+        if !w.tabs.iter().any(|t| t.id == id && t.session_id == *session_id) {
+            return Err(format!("No browser tab {id} in this session"));
+        }
+        w.selection.set(session_id, Some(id));
+        Ok(())
+    })?;
     apply_layout(app, window);
     Ok(())
 }
@@ -483,28 +564,44 @@ pub fn navigate(app: &AppHandle, tab: &BrowserTab, url: Url) -> Result<(), Strin
     webview(app, tab)?.navigate(url).map_err(|e| e.to_string())
 }
 
-pub fn close_tab(app: &AppHandle, window: &str, id: u64) -> Result<(), String> {
-    let tab = app.state::<Browsers>().with_window(window, |w| {
-        let pos = w.tabs.iter().position(|t| t.id == id)?;
+fn close_tab(app: &AppHandle, window: &str, session_id: &Option<String>, id: u64) -> Result<(), String> {
+    let removed = app.state::<Browsers>().with_window(window, |w| {
+        let pos = w.tabs.iter().position(|t| t.id == id && t.session_id == *session_id)?;
         let tab = w.tabs.remove(pos);
-        if w.active == Some(id) {
-            w.active = w.tabs.last().map(|t| t.id);
+        let mut next = None;
+        if w.selection.active(session_id) == Some(id) {
+            next = w.tabs.iter().rfind(|t| t.session_id == *session_id).map(|t| t.id);
+            w.selection.set(session_id, next);
         }
-        Some(tab)
+        Some((tab, next))
     });
-    let tab = tab.ok_or_else(|| format!("No browser tab {id} in this window"))?;
+    let (tab, next) = removed.ok_or_else(|| format!("No browser tab {id} in this session"))?;
     if let Some(wv) = app.get_webview(&tab.label) {
         let _ = wv.close();
     }
-    emit(app, window, BrowserEvent::Closed { id });
+    emit_event(app, window, session_id, BrowserEvent::Closed { id });
+    if let Some(next) = next { emit_tab(app, window, session_id, next); }
     apply_layout(app, window);
     Ok(())
 }
 
+/// Close every browser tab session `session_id` owns, on both engines (the session ended). Blocking:
+/// Chromium tabs close over CDP. A tab that is gone meanwhile is skipped.
+pub(crate) fn close_session_tabs(app: &AppHandle, window: &str, session_id: &str) {
+    let scope = Some(session_id.to_string());
+    for tab in engine::list_for(app, window, &scope) {
+        let _ = engine::close_tab(app, window, &scope, tab.id);
+    }
+    for tab in app.state::<Browsers>().list_for(window, &scope) {
+        let _ = close_tab(app, window, &scope, tab.id);
+    }
+}
+
 /// Ask the window to show the panel on `id` (the agent acted on it).
-pub fn reveal(app: &AppHandle, window: &str, id: u64) {
-    let _ = select(app, window, id);
-    emit(app, window, BrowserEvent::Show { id });
+pub(crate) fn reveal(app: &AppHandle, window: &str, session_id: &Option<String>, id: u64) {
+    if select(app, window, session_id, id).is_ok() {
+        emit_event(app, window, session_id, BrowserEvent::Show { id });
+    }
 }
 
 // ---- agent helpers (client content world: shares the DOM, not the page's globals) ----
@@ -717,7 +814,7 @@ pub fn pick(app: &AppHandle, tab: &BrowserTab) -> Result<serde_json::Value, Stri
 // ---- commands (async: `add_child` and WebKit calls wait on the main thread) ----
 
 #[tauri::command]
-pub async fn browser_open(app: AppHandle, view: Webview, cwd: String, url: String) -> Result<BrowserTabInfo, String> {
+pub async fn browser_open(app: AppHandle, view: Webview, cwd: String, url: String, session_id: Option<String>) -> Result<BrowserTabInfo, String> {
     if let Some(target) = RemoteProject::for_view(&app, &view)? { target.require_cwd(&cwd)?; }
     else { app.state::<PanelRoots>().require_project(view.label(), &cwd)?; }
     let url = remote::route(&app, &view, normalize_url(&url)?)?;
@@ -727,13 +824,14 @@ pub async fn browser_open(app: AppHandle, view: Webview, cwd: String, url: Strin
     if engine::is_chromium(&app, view.label()) {
         let label = view.label().to_string();
         let (app2, u) = (app.clone(), url.clone());
-        match blocking(move || engine::open_tab(&app2, &label, u.as_str())).await {
+        let scope = session_id.clone();
+        match blocking(move || engine::open_tab_for(&app2, &label, u.as_str(), scope)).await {
             // Chrome could not start: the view is WebKit now, so the tab opens there.
             Err(_) if !engine::is_chromium(&app, view.label()) => {}
             other => return other.map(|mut tab| { tab.url = remote::display(&app, view.label(), &tab.url); tab }),
         }
     }
-    let mut tab = open_tab(&app, &view, url)?;
+    let mut tab = open_tab_for(&app, &view, url, session_id)?;
     tab.url = remote::display(&app, view.label(), &tab.url);
     Ok(tab)
 }
@@ -744,26 +842,30 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 }
 
 #[tauri::command]
-pub async fn browser_navigate(app: AppHandle, view: Webview, id: u64, url: String) -> Result<(), String> {
+pub async fn browser_navigate(app: AppHandle, view: Webview, id: u64, url: String, session_id: Option<String>) -> Result<(), String> {
     let url = remote::route(&app, &view, normalize_url(&url)?)?;
     if engine::is_chromium(&app, view.label()) {
         if !page_allowed(&url, crate::navigation::dev_url(&app).as_ref()) {
             return Err(format!("The browser panel does not open {url}"));
         }
         let label = view.label().to_string();
-        return blocking(move || engine::page(&app, &label, Some(id))?.1.navigate(url.as_str())).await;
+        return blocking(move || {
+            let (_, page) = engine::page_for(&app, &label, &session_id, Some(id))?;
+            engine::prepare_page(&app, &label, id);
+            page.navigate(url.as_str())
+        }).await;
     }
-    let tab = app.state::<Browsers>().tab(view.label(), Some(id))?;
+    let tab = app.state::<Browsers>().tab_for(view.label(), &session_id, Some(id))?;
     navigate(&app, &tab, url)
 }
 
 #[tauri::command]
-pub async fn browser_go(app: AppHandle, view: Webview, id: u64, action: String) -> Result<(), String> {
+pub async fn browser_go(app: AppHandle, view: Webview, id: u64, action: String, session_id: Option<String>) -> Result<(), String> {
     if engine::is_chromium(&app, view.label()) {
         let label = view.label().to_string();
-        return blocking(move || engine::go(&app, &label, id, &action)).await;
+        return blocking(move || engine::go(&app, &label, &session_id, id, &action)).await;
     }
-    let tab = app.state::<Browsers>().tab(view.label(), Some(id))?;
+    let tab = app.state::<Browsers>().tab_for(view.label(), &session_id, Some(id))?;
     match action.as_str() {
         "back" => go(&app, &tab, false),
         "forward" => go(&app, &tab, true),
@@ -773,21 +875,21 @@ pub async fn browser_go(app: AppHandle, view: Webview, id: u64, action: String) 
 }
 
 #[tauri::command]
-pub async fn browser_close(app: AppHandle, view: Webview, id: u64) -> Result<(), String> {
+pub async fn browser_close(app: AppHandle, view: Webview, id: u64, session_id: Option<String>) -> Result<(), String> {
     if engine::is_chromium(&app, view.label()) {
         let label = view.label().to_string();
-        return blocking(move || engine::close_tab(&app, &label, id)).await;
+        return blocking(move || engine::close_tab(&app, &label, &session_id, id)).await;
     }
-    close_tab(&app, view.label(), id)
+    close_tab(&app, view.label(), &session_id, id)
 }
 
 #[tauri::command]
-pub async fn browser_select(app: AppHandle, view: Webview, id: u64) -> Result<(), String> {
+pub async fn browser_select(app: AppHandle, view: Webview, id: u64, session_id: Option<String>) -> Result<(), String> {
     if engine::is_chromium(&app, view.label()) {
         let label = view.label().to_string();
-        return blocking(move || engine::select(&app, &label, id)).await;
+        return blocking(move || engine::select(&app, &label, &session_id, id)).await;
     }
-    select(&app, view.label(), id)
+    select(&app, view.label(), &session_id, id)
 }
 
 /// Where the panel body is and whether the browser is showing; `None` bounds hide every tab.
@@ -799,20 +901,10 @@ pub async fn browser_layout(
     visible: bool,
     seq: u64,
     scale: Option<f64>,
+    session_id: Option<String>,
 ) -> Result<(), String> {
     let fresh = app.state::<Browsers>().with_window(view.label(), |w| {
-        if seq < w.layout_seq {
-            return false;
-        }
-        w.layout_seq = seq;
-        if let Some(s) = scale {
-            w.scale = s;
-        }
-        if bounds.is_some() {
-            w.bounds = bounds;
-        }
-        w.visible = visible && bounds.is_some();
-        true
+        w.layout.update(seq, session_id, bounds.filter(|_| visible), scale)
     });
     if fresh {
         apply_layout(&app, view.label());
@@ -822,32 +914,32 @@ pub async fn browser_layout(
 
 /// Pick an element on tab `id` (blocks until the user clicks it or cancels).
 #[tauri::command]
-pub async fn browser_pick(app: AppHandle, view: Webview, id: u64) -> Result<serde_json::Value, String> {
+pub async fn browser_pick(app: AppHandle, view: Webview, id: u64, session_id: Option<String>) -> Result<serde_json::Value, String> {
     if engine::is_chromium(&app, view.label()) {
         let label = view.label().to_string();
-        return blocking(move || engine::pick(&app, &label, id, PICK_JS, PICK_TIMEOUT)).await;
+        return blocking(move || engine::pick(&app, &label, &session_id, id, PICK_JS, PICK_TIMEOUT)).await;
     }
-    let tab = app.state::<Browsers>().tab(view.label(), Some(id))?;
+    let tab = app.state::<Browsers>().tab_for(view.label(), &session_id, Some(id))?;
     tauri::async_runtime::spawn_blocking(move || pick(&app, &tab)).await.map_err(|e| e.to_string())?
 }
 
 /// Stop a running picker on tab `id`; its `browser_pick` answers `{cancelled: true}`.
 #[tauri::command]
-pub async fn browser_pick_cancel(app: AppHandle, view: Webview, id: u64) -> Result<(), String> {
+pub async fn browser_pick_cancel(app: AppHandle, view: Webview, id: u64, session_id: Option<String>) -> Result<(), String> {
     if engine::is_chromium(&app, view.label()) {
         let label = view.label().to_string();
-        return blocking(move || engine::pick_cancel(&app, &label, id, PICK_CANCEL_JS)).await;
+        return blocking(move || engine::pick_cancel(&app, &label, &session_id, id, PICK_CANCEL_JS)).await;
     }
-    let tab = app.state::<Browsers>().tab(view.label(), Some(id))?;
+    let tab = app.state::<Browsers>().tab_for(view.label(), &session_id, Some(id))?;
     tauri::async_runtime::spawn_blocking(move || run_js(&app, &tab, PICK_CANCEL_JS.to_string(), World::Client).map(|_| ()))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn browser_list(app: AppHandle, view: Webview) -> Vec<BrowserTabInfo> {
-    let mut tabs = if engine::is_chromium(&app, view.label()) { engine::list(&app, view.label()) }
-        else { app.state::<Browsers>().list(view.label()) };
+pub fn browser_list(app: AppHandle, view: Webview, session_id: Option<String>) -> Vec<BrowserTabInfo> {
+    let mut tabs = if engine::is_chromium(&app, view.label()) { engine::list_for(&app, view.label(), &session_id) }
+        else { app.state::<Browsers>().list_for(view.label(), &session_id) };
     for tab in &mut tabs { tab.url = remote::display(&app, view.label(), &tab.url); }
     tabs
 }
@@ -859,12 +951,19 @@ pub fn browser_engine(app: AppHandle, view: Webview) -> engine::Kind {
 }
 
 /// Try Chrome again after it could not start: the view's engine is decided anew (from the setting)
-/// and returned. Its WebKit tabs must be closed first, since a view runs one engine at a time.
+/// and returned. Its WebKit tabs must be closed first, in every session, since a view runs one engine
+/// at a time; `session_id` is the asking panel's, which lists only its own tabs.
 #[tauri::command]
-pub fn browser_engine_retry(app: AppHandle, view: Webview) -> Result<engine::Kind, String> {
+pub fn browser_engine_retry(app: AppHandle, view: Webview, session_id: Option<String>) -> Result<engine::Kind, String> {
     let label = view.label();
-    if !app.state::<Browsers>().list(label).is_empty() {
-        return Err("Close this project's browser tabs first, then try Chrome again".into());
+    if app.state::<Browsers>().with_window(label, |w| !w.tabs.is_empty()) || engine::has_tabs(&app, label) {
+        let own = !app.state::<Browsers>().list_for(label, &session_id).is_empty() || !engine::list_for(&app, label, &session_id).is_empty();
+        let refusal = if own {
+            "Close this project's browser tabs first, then try Chrome again"
+        } else {
+            "Close the browser tabs open in other sessions of this project first, then try Chrome again"
+        };
+        return Err(refusal.to_string());
     }
     engine::forget_kind(&app, label);
     Ok(engine::kind(&app, label))
@@ -873,45 +972,45 @@ pub fn browser_engine_retry(app: AppHandle, view: Webview) -> Result<engine::Kin
 /// The user's answer to the dialog on tab `id` (Chromium engine): OK (`accept`, with the typed
 /// `text` for a prompt) or Cancel.
 #[tauri::command]
-pub async fn browser_dialog_answer(app: AppHandle, view: Webview, id: u64, accept: bool, text: Option<String>) -> Result<(), String> {
+pub async fn browser_dialog_answer(app: AppHandle, view: Webview, id: u64, accept: bool, text: Option<String>, session_id: Option<String>) -> Result<(), String> {
     let label = view.label().to_string();
-    blocking(move || engine::answer_dialog(&app, &label, id, accept, text)).await
+    blocking(move || engine::answer_dialog(&app, &label, &session_id, id, accept, text)).await
 }
 
 /// The option the user chose in the select menu of tab `id` (Chromium engine); `None` closes the
 /// menu without a change.
 #[tauri::command]
-pub async fn browser_select_pick(app: AppHandle, view: Webview, id: u64, index: Option<u32>) -> Result<(), String> {
+pub async fn browser_select_pick(app: AppHandle, view: Webview, id: u64, index: Option<u32>, session_id: Option<String>) -> Result<(), String> {
     let label = view.label().to_string();
-    blocking(move || engine::pick_option(&app, &label, id, index)).await
+    blocking(move || engine::pick_option(&app, &label, &session_id, id, index)).await
 }
 
 /// The value the user chose in tab `id`'s picker (Chromium engine); `None` closes it unchanged.
 #[tauri::command]
-pub async fn browser_picker_set(app: AppHandle, view: Webview, id: u64, value: Option<String>) -> Result<(), String> {
+pub async fn browser_picker_set(app: AppHandle, view: Webview, id: u64, value: Option<String>, session_id: Option<String>) -> Result<(), String> {
     let label = view.label().to_string();
-    blocking(move || engine::set_picked(&app, &label, id, value)).await
+    blocking(move || engine::set_picked(&app, &label, &session_id, id, value)).await
 }
 
 /// Show a file the panel's browser downloaded in the Finder (no other file).
 #[tauri::command]
-pub async fn browser_show_download(app: AppHandle, view: Webview, path: String) -> Result<(), String> {
+pub async fn browser_show_download(app: AppHandle, view: Webview, path: String, session_id: Option<String>) -> Result<(), String> {
     let label = view.label().to_string();
-    blocking(move || engine::show_download(&app, &label, &path)).await
+    blocking(move || engine::show_download(&app, &label, &session_id, &path)).await
 }
 
 /// The Chromium engine's screencast of the active tab, for the panel's canvas.
 #[tauri::command]
-pub async fn browser_frames(app: AppHandle, view: Webview, on_frame: tauri::ipc::Channel<engine::Frame>) -> Result<(), String> {
+pub async fn browser_frames(app: AppHandle, view: Webview, on_frame: tauri::ipc::Channel<engine::Frame>, session_id: Option<String>, seq: u64) -> Result<(), String> {
     let label = view.label().to_string();
-    blocking(move || engine::attach_frames(&app, &label, on_frame)).await
+    blocking(move || engine::attach_frames(&app, &label, session_id, seq, on_frame)).await
 }
 
 /// The JPEG of the newest screencast frame of tab `tab`, as raw bytes (empty when there is none).
 #[tauri::command]
 #[allow(clippy::needless_pass_by_value)]
-pub fn browser_frame(app: AppHandle, view: Webview, tab: u64) -> tauri::ipc::Response {
-    tauri::ipc::Response::new(engine::frame(&app, view.label(), tab).as_ref().clone())
+pub fn browser_frame(app: AppHandle, view: Webview, tab: u64, session_id: Option<String>) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(engine::frame(&app, view.label(), &session_id, tab).as_ref().clone())
 }
 
 /// The user's mouse, wheel and keys on the panel's canvas (Chromium engine).
@@ -919,13 +1018,56 @@ pub fn browser_frame(app: AppHandle, view: Webview, tab: u64) -> tauri::ipc::Res
 /// Synchronous on purpose: commands run in arrival order, and the engine queues the event for one
 /// worker, so the page sees input in the order the user gave it.
 #[allow(clippy::needless_pass_by_value)]
-pub fn browser_input(app: AppHandle, view: Webview, id: u64, event: engine::InputEvent) -> Result<(), String> {
-    engine::input(&app, view.label(), id, event)
+pub fn browser_input(app: AppHandle, view: Webview, id: u64, event: engine::InputEvent, session_id: Option<String>) -> Result<(), String> {
+    engine::input(&app, view.label(), &session_id, id, event)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webkit_navigation_rejects_an_explicit_tab_outside_the_scope() {
+        let browsers = Browsers::default();
+        let a = Some("a".into());
+        let b = Some("b".into());
+        browsers.with_window("project", |w| {
+            for (id, session_id) in [(1, a.clone()), (2, b)] {
+                w.selection.set(&session_id, Some(id));
+                w.tabs.push(Arc::new(BrowserTab {
+                    id, session_id, window: "project".into(), label: format!("tab-{id}"),
+                    load: Mutex::default(), changed: Condvar::new(),
+                }));
+            }
+        });
+        for missing in [2, 99] {
+            assert_eq!(browsers.navigation_tab("project", &a, Some(missing), false).err(), Some(format!("No browser tab {missing} in this session")));
+        }
+        assert_eq!(browsers.navigation_tab("project", &a, None, false).unwrap().unwrap().id, 1);
+        assert!(browsers.navigation_tab("project", &a, Some(2), true).unwrap().is_none());
+        assert!(browsers.navigation_tab("project", &None, None, false).unwrap().is_none());
+        let tabs = browsers.list_for("project", &a);
+        assert_eq!(tabs.len(), 1);
+        assert!(tabs[0].active);
+    }
+
+    #[test]
+    fn webkit_hidden_tabs_have_a_viewport_without_visible_bounds() {
+        let mut layout = PanelLayout::default();
+        let a = Some("a".into());
+        let b = Some("b".into());
+        assert_eq!(layout.webkit_size(), (800.0, 600.0));
+        let bounds = Bounds { x: 30.0, y: 40.0, width: 750.0, height: 500.0 };
+        assert!(layout.update(2, a.clone(), Some(bounds), None));
+        assert_eq!(layout.tab_bounds(&a, 1, Some(1)), Some(bounds));
+        assert_eq!(layout.tab_bounds(&b, 2, Some(2)), None);
+        assert_eq!(layout.webkit_size(), (750.0, 500.0));
+        assert!(layout.update(3, b.clone(), None, None));
+        assert_eq!(layout.tab_bounds(&b, 2, Some(2)), None);
+        assert!(!layout.update(1, a, Some(Bounds { width: 100.0, ..bounds }), None));
+        assert!(layout.update(4, b, Some(Bounds { height: 0.0, ..bounds }), None));
+        assert_eq!(layout.webkit_size(), (750.0, 500.0));
+    }
 
     #[test]
     fn addresses_get_a_scheme_and_only_http_loads() {

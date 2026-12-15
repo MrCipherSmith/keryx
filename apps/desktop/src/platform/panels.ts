@@ -3,6 +3,7 @@
 import { invoke, isTauri, listen, type Unlisten } from "./backend";
 
 export interface PtyTab {
+  sessionId?: string | null;
   id: number;
   title: string;
   owner: "user" | "agent";
@@ -13,17 +14,17 @@ export interface PtyTab {
 
 export type PtyEvent = { kind: "data"; data: string } | { kind: "exit"; code: number | null };
 
-export const ptyOpen = (cwd: string, cols: number, rows: number) => invoke<PtyTab>("pty_open", { cwd, cols, rows });
+export const ptyOpen = (cwd: string, cols: number, rows: number, sessionId: string | null = null) => invoke<PtyTab>("pty_open", { cwd, cols, rows, sessionId });
 /** A tab whose process is `argv` itself (`/delegate`'s vendor CLI, D-14), in `cwd`. Rejects when the program cannot start. */
-export const ptyOpenRun = (cwd: string, argv: readonly string[], title: string, cols: number, rows: number) =>
-  invoke<PtyTab>("pty_open_run", { cwd, argv, title, cols, rows });
+export const ptyOpenRun = (cwd: string, argv: readonly string[], title: string, cols: number, rows: number, sessionId: string | null = null) =>
+  invoke<PtyTab>("pty_open_run", { cwd, argv, title, cols, rows, sessionId });
 /**
  * A tab whose process is the user's login shell running exactly `command` (`<shell> -l -i -c <command>`,
  * the Run button), in `cwd`, with a shell tab's environment; its end arrives through `onPtyExit`.
  * Rejects an empty command and a shell that cannot start.
  */
-export const ptyOpenCommand = (cwd: string, command: string, title: string, cols: number, rows: number) =>
-  invoke<PtyTab>("pty_open_command", { cwd, command, title, cols, rows });
+export const ptyOpenCommand = (cwd: string, command: string, title: string, cols: number, rows: number, sessionId: string | null = null) =>
+  invoke<PtyTab>("pty_open_command", { cwd, command, title, cols, rows, sessionId });
 /** A tab's output tail (`pty_tail`). */
 export interface PtyTail {
   /** The last lines as plain text, escape sequences removed, whole lines only. */
@@ -72,11 +73,14 @@ export interface Bounds {
 }
 
 export type BrowserEvent =
+  | ({ sessionId: string | null } & BrowserTabEvent)
+  /** The engine is shared by the project view, not owned by a session. */
+  | { kind: "engine"; engine: "webkit" | "chromium"; reason?: string };
+
+type BrowserTabEvent =
   | { kind: "tab"; tab: BrowserTab }
   | { kind: "closed"; id: number }
   | { kind: "show"; id: number }
-  /** The project's browser engine changed: Chromium could not start (`reason`), so WebKit runs until the user tries Chrome again. */
-  | { kind: "engine"; engine: "webkit" | "chromium"; reason?: string }
   /** The user's action opened a JavaScript dialog on tab `id`; answer it with `browserDialogAnswer`. */
   | { kind: "dialog"; id: number; dialog: "alert" | "confirm" | "prompt"; message: string; defaultPrompt: string }
   /** Tab `id`'s dialog is gone (answered, timed out, or its page left). */
@@ -103,23 +107,27 @@ export interface SelectOption {
   group: string;
 }
 
-export const browserList = () => invoke<BrowserTab[]>("browser_list");
-export const browserOpen = (cwd: string, url: string) => invoke<BrowserTab>("browser_open", { cwd, url });
-export const browserNavigate = (id: number, url: string) => invoke<void>("browser_navigate", { id, url });
-export const browserGo = (id: number, action: "back" | "forward" | "reload") => invoke<void>("browser_go", { id, action });
-export const browserClose = (id: number) => invoke<void>("browser_close", { id });
-export const browserSelect = (id: number) => invoke<void>("browser_select", { id });
+export const browserList = (sessionId: string | null = null) => invoke<BrowserTab[]>("browser_list", { sessionId });
+export const browserOpen = (cwd: string, url: string, sessionId: string | null = null) => invoke<BrowserTab>("browser_open", { cwd, url, sessionId });
+export const browserNavigate = (id: number, url: string, sessionId: string | null = null) => invoke<void>("browser_navigate", { id, url, sessionId });
+export const browserGo = (id: number, action: "back" | "forward" | "reload", sessionId: string | null = null) => invoke<void>("browser_go", { id, action, sessionId });
+export const browserClose = (id: number, sessionId: string | null = null) => invoke<void>("browser_close", { id, sessionId });
+export const browserSelect = (id: number, sessionId: string | null = null) => invoke<void>("browser_select", { id, sessionId });
 // Layout calls carry a sequence number: the host runs commands concurrently and drops a call older
 // than one it already applied, so a hide issued before a show cannot land after it.
 let layoutSeq = 0;
-export const browserLayout = (bounds: Bounds | null, visible: boolean) =>
-  invoke<void>("browser_layout", { bounds, visible, seq: ++layoutSeq, scale: typeof window === "undefined" ? 2 : window.devicePixelRatio || 1 });
+export const browserLayout = (bounds: Bounds | null, visible: boolean, sessionId: string | null = null) =>
+  invoke<void>("browser_layout", { bounds, visible, sessionId, seq: ++layoutSeq, scale: typeof window === "undefined" ? 2 : window.devicePixelRatio || 1 });
 
 /** Which engine this project's browser runs on (decided by the host on first use). */
 export type BrowserEngine = "webkit" | "chromium";
 export const browserEngine = () => invoke<BrowserEngine>("browser_engine");
-/** Try Chrome again after it could not start (the project's browser tabs must be closed); resolves to the engine decided now. */
-export const browserEngineRetry = () => invoke<BrowserEngine>("browser_engine_retry");
+/**
+ * Try Chrome again after it could not start (the project's browser tabs must be closed, in every
+ * session; `sessionId` is the asking panel's, so the refusal can say where they are); resolves to the
+ * engine decided now.
+ */
+export const browserEngineRetry = (sessionId: string | null = null) => invoke<BrowserEngine>("browser_engine_retry", { sessionId });
 
 /**
  * A notice of a new Chromium screencast frame of `tab`, showing `width`×`height` CSS pixels of the
@@ -135,15 +143,17 @@ export interface BrowserFrame {
 }
 
 /** The JPEG of the newest frame of `tab` (empty when there is none). */
-export const browserFrame = (tab: number) => invoke<ArrayBuffer>("browser_frame", { tab });
+export const browserFrame = (tab: number, sessionId: string | null = null) => invoke<ArrayBuffer>("browser_frame", { tab, sessionId });
 
 /** Stream notices of the active Chromium tab's frames to `onFrame` (replaces an earlier stream). */
-export async function browserFrames(onFrame: (f: BrowserFrame) => void): Promise<void> {
+let framesSeq = 0;
+export async function browserFrames(onFrame: (f: BrowserFrame) => void, sessionId: string | null = null): Promise<void> {
   if (!isTauri()) throw new Error("The browser needs the Keryx app.");
+  const seq = ++framesSeq;
   const { Channel } = await import("@tauri-apps/api/core");
   const channel = new Channel<BrowserFrame>();
   channel.onmessage = onFrame;
-  return invoke<void>("browser_frames", { onFrame: channel });
+  return invoke<void>("browser_frames", { onFrame: channel, sessionId, seq });
 }
 
 /** The user's input on the Chromium canvas, in the page's CSS pixels. */
@@ -154,17 +164,17 @@ export type BrowserInput =
   | { kind: "text"; text: string }
   /** Cmd+C (Cmd+X with `cut`): the host puts the page's selection on the Mac's clipboard, then hands the page the chord. */
   | { kind: "copy"; cut: boolean };
-export const browserInput = (id: number, event: BrowserInput) => invoke<void>("browser_input", { id, event });
+export const browserInput = (id: number, event: BrowserInput, sessionId: string | null = null) => invoke<void>("browser_input", { id, event, sessionId });
 
 /** The user's answer to tab `id`'s dialog: OK (`accept`, with `text` for a prompt) or Cancel. */
-export const browserDialogAnswer = (id: number, accept: boolean, text?: string) =>
-  invoke<void>("browser_dialog_answer", { id, accept, text: text ?? null });
+export const browserDialogAnswer = (id: number, accept: boolean, text?: string, sessionId: string | null = null) =>
+  invoke<void>("browser_dialog_answer", { id, accept, text: text ?? null, sessionId });
 /** The value the user chose in tab `id`'s date, time or color picker; `null` closes it unchanged. */
-export const browserPickerSet = (id: number, value: string | null) => invoke<void>("browser_picker_set", { id, value });
+export const browserPickerSet = (id: number, value: string | null, sessionId: string | null = null) => invoke<void>("browser_picker_set", { id, value, sessionId });
 /** Show a file the panel's browser downloaded in the Finder (the host refuses any other path). */
-export const browserShowDownload = (path: string) => invoke<void>("browser_show_download", { path });
+export const browserShowDownload = (path: string, sessionId: string | null = null) => invoke<void>("browser_show_download", { path, sessionId });
 /** The option the user chose in tab `id`'s select menu (its index); `null` closes the menu unchanged. */
-export const browserSelectPick = (id: number, index: number | null) => invoke<void>("browser_select_pick", { id, index });
+export const browserSelectPick = (id: number, index: number | null, sessionId: string | null = null) => invoke<void>("browser_select_pick", { id, index, sessionId });
 
 /** A profile of the installed Google Chrome. */
 export interface ChromeProfile {
@@ -253,8 +263,8 @@ export type PickResult = PickedElement | { cancelled: true };
 export const isPicked = (r: PickResult): r is PickedElement => !("cancelled" in r);
 
 /** Let the user pick an element on tab `id`; resolves when they click one or cancel. */
-export const browserPick = (id: number) => invoke<PickResult>("browser_pick", { id });
-export const browserPickCancel = (id: number) => invoke<void>("browser_pick_cancel", { id });
+export const browserPick = (id: number, sessionId: string | null = null) => invoke<PickResult>("browser_pick", { id, sessionId });
+export const browserPickCancel = (id: number, sessionId: string | null = null) => invoke<void>("browser_pick_cancel", { id, sessionId });
 export const onBrowserEvent =(handler: (e: BrowserEvent) => void): Promise<Unlisten> => listen<BrowserEvent>("panel://browser", handler);
 
 // ---- the panel's MCP server, for keryx sessions -----------------------------
@@ -268,19 +278,37 @@ export interface McpServerEntry {
 
 const entries = new Map<string, Promise<McpServerEntry[]>>();
 
+export async function discardPanelMcpScope(cwd: string, scope: string): Promise<void> {
+  const key = JSON.stringify([cwd, scope]);
+  const pending = entries.get(key);
+  entries.delete(key);
+  if ((await pending)?.length) await invoke<void>("panel_mcp_discard", { sessionId: scope });
+}
+
+/**
+ * Session scope `scope` ended (its session moved to the Trash): the host forgets its tool registration
+ * and closes the terminal and browser tabs it owns, which no view lists any more.
+ */
+export async function closePanelSession(cwd: string, scope: string): Promise<void> {
+  entries.delete(JSON.stringify([cwd, scope]));
+  if (!isTauri()) return;
+  await invoke<void>("panel_session_close", { sessionId: scope });
+}
+
 /** `mcpServers` for session/new and session/load: the side panel's tools inside the app, none elsewhere. */
-export function panelMcpServers(cwd: string): Promise<McpServerEntry[]> {
+export function panelMcpServers(cwd: string, scope: string): Promise<McpServerEntry[]> {
   if (!isTauri()) return Promise.resolve([]);
-  let p = entries.get(cwd);
+  const key = JSON.stringify([cwd, scope]);
+  let p = entries.get(key);
   if (!p) {
-    p = invoke<McpServerEntry>("panel_mcp_entry", { cwd })
+    p = invoke<McpServerEntry>("panel_mcp_entry", { cwd, sessionId: scope })
       .then((e) => [e])
       .catch((err: unknown) => {
-        entries.delete(cwd);
+        entries.delete(key);
         console.warn("side panel tools unavailable:", err);
         return [];
       });
-    entries.set(cwd, p);
+    entries.set(key, p);
   }
   return p;
 }

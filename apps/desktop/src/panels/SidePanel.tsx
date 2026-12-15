@@ -1,6 +1,8 @@
+import { panelSessionScope } from "./panelSessionScope";
 import { IconButton, Button } from "../components/Button";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { onAgentTerminal, onBrowserEvent } from "../platform/panels";
+import { onAgentTerminal } from "../platform/panels";
+import { useBrowserActivity } from "./browserActivity";
 import { Icon } from "../components/Icon";
 import { setPrefs, usePrefs, type SideGroup, type SideSub } from "../lib/prefs";
 import { WidthResizer } from "../components/WidthResizer";
@@ -42,16 +44,17 @@ const SESSION_SUB_LABEL: Record<SideSub["session"], string> = {
   schedules: "Schedules",
 };
 
-/** The agent used a panel tool: show that group, even when the panel is closed. */
-function useAgentReveal(): void {
+const revealBrowser = () => openSideGroup("browser");
+
+/** The agent used a terminal tool: show that group, even when the panel is closed. */
+function useAgentTerminalReveal(sessionId: string | null): void {
+  const shownSession = useRef(sessionId);
+  shownSession.current = sessionId;
   useEffect(() => {
     let live = true;
     const offs: Array<() => void> = [];
     const keep = (u: () => void) => (live ? offs.push(u) : u());
-    void onAgentTerminal(() => openSideGroup("terminal")).then(keep);
-    void onBrowserEvent((e) => {
-      if (e.kind === "show") openSideGroup("browser");
-    }).then(keep);
+    void onAgentTerminal((tab) => { if (live && (tab.sessionId ?? null) === shownSession.current) openSideGroup("terminal"); }).then(keep);
     return () => {
       live = false;
       offs.forEach((u) => u());
@@ -86,7 +89,9 @@ export function SidePanel({
   // The same resolved sub-tabs the session view portals into: a Session sub-tab the shown session lacks shows as
   // Overview without touching the remembered one.
   const view = useShownSide();
-  useAgentReveal();
+  const browserScope = panelSessionScope(sessionMeta.sessionId);
+  useAgentTerminalReveal(browserScope);
+  const browserActivity = useBrowserActivity(cwd, browserScope, revealBrowser);
   const group = view.group;
   const panelId = useId();
   const panel = useRef<HTMLElement>(null);
@@ -168,12 +173,19 @@ export function SidePanel({
         <Suspense fallback={<Spinner size={14} />}>
           {(shown.has("terminal") || pane === "terminal") && (
             <div className="side-pane" hidden={pane !== "terminal"}>
-              <TerminalPanel cwd={cwd} />
+              <TerminalPanel cwd={cwd} sessionId={browserScope} visible={visible && pane === "terminal"} />
             </div>
           )}
           {(shown.has("browser") || pane === "browser") && (
             <div className="side-pane" hidden={pane !== "browser"}>
-              <BrowserPanel cwd={cwd} remoteHost={remoteHost} visible={visible && pane === "browser"} />
+              <BrowserPanel
+                cwd={cwd}
+                sessionId={browserScope}
+                pickSessionId={sessionMeta.sessionId}
+                activity={browserActivity}
+                remoteHost={remoteHost}
+                visible={visible && pane === "browser"}
+              />
             </div>
           )}
           {(shown.has("files") || pane === "files") && (

@@ -1,3 +1,4 @@
+import { bindPanelSessionScope, panelSessionScope } from "../panels/panelSessionScope";
 import { parseDeskReviewOptions, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import type { ManagedReviewTarget } from "../../../../src/review/review-state-id";
 import { MAX_SIDE_QUESTION_LENGTH, SIDE_QUESTION_METHOD } from "../../../../src/acp/side-question-contract";
@@ -20,7 +21,8 @@ import {
 import { acpStart, acpTransport, acpStop, listenBridge, versionCheck } from "../platform/commands";
 import { isTauri } from "../platform/backend";
 import { buildUserPrompt, type UserPromptContext } from "./userPrompt";
-import { onPtyExit, panelMcpServers, ptyOpenRun, ptyTail } from "../platform/panels";
+import { closePanelSession, discardPanelMcpScope, onPtyExit, panelMcpServers, ptyOpenRun, ptyTail } from "../platform/panels";
+import { clearPicks } from "../panels/elementPicks";
 import { notifyWorktreeChanged } from "../panels/useWorktreeRefresh";
 import { closeTerminalTab, onTabClosed, setRunTracker, showTerminalTab } from "../panels/panelBus";
 import { notifyDelegateChange, setDelegateApi } from "./delegateBus";
@@ -253,7 +255,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   const delegates = useMemo(
     () =>
       createDelegateTerminals({
-        openRun: (launch) => ptyOpenRun(launch.cwd, launch.argv, launch.title, 80, 24),
+        openRun: (launch, sessionId) => ptyOpenRun(launch.cwd, launch.argv, launch.title, 80, 24, panelSessionScope(sessionId)),
         showTab: showTerminalTab,
         closeTab: closeTerminalTab,
         onChange: notifyDelegateChange,
@@ -719,7 +721,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       dispatch({ t: "loadStart", sessionId });
       try {
         const [r, archive] = await Promise.all([
-          client.request<LoadSessionResult>("session/load", { sessionId, cwd, mcpServers: remote ? [] : await panelMcpServers(cwd) }),
+          client.request<LoadSessionResult>("session/load", { sessionId, cwd, mcpServers: remote ? [] : await panelMcpServers(cwd, panelSessionScope(sessionId) ?? sessionId) }),
           readSubagentHistory(identity, sessionId),
         ]);
         if (l.gen !== gen) return false;
@@ -757,10 +759,14 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const l = live.current;
       const intent = l.reg.beginCreate();
       dispatch({ t: "creating", delta: 1 });
+      const scope = !remote && isTauri() ? `new:${crypto.randomUUID()}` : null;
+      let accepted = false;
       try {
-        const r = await client.request<NewSessionResult>("session/new", { cwd, mcpServers: remote ? [] : await panelMcpServers(cwd) });
+        const r = await client.request<NewSessionResult>("session/new", { cwd, mcpServers: scope ? await panelMcpServers(cwd, scope) : [] });
         if (l.gen !== gen) return null;
         if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id");
+        if (scope) bindPanelSessionScope(r.sessionId, scope);
+        accepted = true;
         const show = l.reg.created(r.sessionId, intent);
         dispatch({ t: "created", sessionId: r.sessionId, modes: r.modes, configOptions: r.configOptions, show });
         // Updates keryx may have sent for it before the reply was read.
@@ -772,6 +778,9 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         dispatch({ t: "banner", level: "error", text: `${why}: ${errMessage(e)}` });
         return null;
       } finally {
+        if (scope && !accepted) void discardPanelMcpScope(cwd, scope).catch((error: unknown) => {
+          console.warn("Could not discard unused panel registration:", errMessage(error));
+        });
         if (l.gen === gen) {
           l.reg.endCreate();
           dispatch({ t: "creating", delta: -1 });
@@ -1373,7 +1382,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     const answer = await rpc<unknown>(CHILD_RESUME_COMMAND, { sessionId, runId });
     const launch = readResumeCommand(answer);
     if (!launch) throw new Error(resumeRefusal(answer) ?? "keryx did not give a command to resume this child.");
-    showTerminalTab(await ptyOpenRun(launch.cwd, launch.argv, title, 80, 24));
+    showTerminalTab(await ptyOpenRun(launch.cwd, launch.argv, title, 80, 24, panelSessionScope(sessionId)));
   }, [remote, rpc]);
   const onLoginChallenge = useCallback((f: (c: LoginChallenge) => void) => {
     challengeListeners.current.add(f);
@@ -1449,6 +1458,13 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         if (l.client === client) dispatch({ t: "banner", level: "error", text: `Could not move the session to the Trash: ${errMessage(e)}` });
         return false;
       }
+      // What the session's panel scope owns (its terminal and browser tabs, its tool registration) can
+      // no longer be listed from any view: the host closes it. Best effort; the trash already happened.
+      const scope = panelSessionScope(sessionId);
+      if (scope) void closePanelSession(cwd, scope).catch((error: unknown) => {
+        console.warn("Could not close the trashed session's panel tabs:", errMessage(error));
+      });
+      clearPicks(cwd, undefined, sessionId);
       if (l.client !== client) return true;
       l.reg.release(sessionId);
       hubShareCommands.drop(sessionId);

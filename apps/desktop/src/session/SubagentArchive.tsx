@@ -15,6 +15,7 @@ interface Props {
   loading: boolean;
   unavailable: boolean;
   onRetry: () => void;
+  onOpenTerminal?: (runId: string) => void;
   onClose: () => void;
 }
 
@@ -23,7 +24,7 @@ function StartedAt({ timestamp }: { timestamp?: number }) {
   return iso ? <time dateTime={iso}>{absoluteTime(iso)}</time> : null;
 }
 
-export function SubagentArchive({ title, subagents, loading, unavailable, onRetry, onClose }: Props) {
+export function SubagentArchive({ title, subagents, loading, unavailable, onRetry, onOpenTerminal, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string>();
   const [limit, setLimit] = useState(100);
@@ -63,7 +64,7 @@ export function SubagentArchive({ title, subagents, loading, unavailable, onRetr
         </div>
         <section className="archive-transcript" aria-label="Subagent session" tabIndex={0} key={current?.id ?? "empty"}>
           {current && <>
-            <SubagentDetail agent={current} />
+            <SubagentDetail agent={current} onOpenTerminal={onOpenTerminal} />
             {!current.entries.some(entry => entry.kind !== "task") && <p className="archive-empty">No log entries recorded.</p>}
           </>}
         </section>

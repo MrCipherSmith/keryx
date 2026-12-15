@@ -77,6 +77,8 @@ mock.module("../platform/panels", () => ({
   cookieScan: async () => [],
   cookieImport: async () => ({ imported: 0, skipped: 0 }),
   panelMcpServers: async () => [],
+  discardPanelMcpScope: async () => {},
+  closePanelSession: async () => {},
 }));
 
 const CWD = "/proj";

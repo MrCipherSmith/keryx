@@ -27,7 +27,7 @@ export interface DelegateLaunch {
 
 export interface DelegateDeps {
   /** Start `launch.argv` as a terminal tab. Rejects when the program cannot start. */
-  openRun(launch: DelegateLaunch): Promise<PtyTab>;
+  openRun(launch: DelegateLaunch, sessionId: string): Promise<PtyTab>;
   /** Open the side panel on Terminal and focus `tab`. */
   showTab(tab: PtyTab): void;
   dispatch(a: Action): void;
@@ -128,7 +128,7 @@ export function createDelegateTerminals(deps: DelegateDeps): DelegateTerminals {
       upsert(run, "running", "in the terminal");
       let tab: PtyTab;
       try {
-        tab = await deps.openRun(launch);
+        tab = await deps.openRun(launch, sessionId);
       } catch (e) {
         run.open = false;
         upsert(run, "failed", `could not start: ${e instanceof Error ? e.message : String(e)}`);

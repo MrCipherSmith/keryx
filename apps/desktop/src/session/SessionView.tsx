@@ -1,3 +1,4 @@
+import { panelSessionScope } from "../panels/panelSessionScope";
 import { Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -318,13 +319,14 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     repository: repo?.cwd === cwd ? repo.name ?? undefined : undefined,
     openExternal: (url) => void openPullRequest(url).catch((e) =>
       toast({ level: "error", title: "Could not open pull request", body: errMessage(e) })),
-    openInternal: isTauri() ? (url) => void browserOpen(cwd, url).then(
-      () => openSideGroup("browser"),
-      (e) => toast({ level: "error", title: "Could not open Keryx Browser", body: errMessage(e) }),
-    ) : undefined,
-  }), [cwd, repo, toast]);
+    openInternal: isTauri() ? (url) => {
+      openSideGroup("browser");
+      void browserOpen(cwd, url, panelSessionScope(state.sessionId)).catch((e) =>
+        toast({ level: "error", title: "Could not open Keryx Browser", body: errMessage(e) }));
+    } : undefined,
+  }), [cwd, repo, toast, state.sessionId]);
   // Page elements picked in the browser panel go out with the next message (not with a command line).
-  const picks = useSyncExternalStore(onPicksChange, () => picksOf(cwd));
+  const picks = useSyncExternalStore(onPicksChange, () => picksOf(cwd, state.sessionId));
   const attachments = useMemo(() => picks.map((p) => ({ key: p.key, label: pickLabel(p), title: `${p.selector}\n${p.url}` })), [picks]);
   const send = async (text: string, imagePaths: readonly string[], local: readonly LocalAttachment[], lineComments: readonly LineComment[] = []) => {
     const hasLocal = imagePaths.length > 0 || local.length > 0 || lineComments.length > 0;
@@ -343,7 +345,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     // Line comments are plain text of the message itself: no resource block, nothing marked untrusted.
     const context = userPromptContext(imagePaths, local, sent.length ? { count: sent.length, block: picksBlock(sent) } : undefined);
     const ok = s.sendPrompt(textWithLineComments(text, lineComments), undefined, context, true);
-    if (ok && sent.length) clearPicks(cwd, sent);
+    if (ok && sent.length) clearPicks(cwd, sent, state.sessionId);
     else if (!ok && state.busy) toast({ level: "info", title: "Attachments wait for this turn", body: "Send again when keryx finishes; your draft is kept." });
     return ok;
   };
@@ -398,8 +400,20 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   );
 
   const showSessions = useRef<HTMLButtonElement>(null);
-  const [archive, setArchive] = useState<{ cwd: string; id: string; title: string } | null>(null);
+  const [archive, setArchive] = useState<{ cwd: string; id: string; title: string; terminalRunId?: string } | null>(null);
   useEffect(() => setArchive(null), [cwd]);
+  useEffect(() => {
+    // Wait for the owning session to be committed and published to the side panel. A held
+    // session can finish loadSession before React has committed its selection.
+    if (archive?.cwd !== cwd || archive.id !== state.sessionId || !archive.terminalRunId) return;
+    const focused = focusDelegateRun(archive.terminalRunId);
+    setArchive((current) => current === archive ? (focused ? null : { ...archive, terminalRunId: undefined }) : current);
+  }, [archive, cwd, state.sessionId]);
+  async function openArchivedTerminal(runId: string) {
+    const target = archive;
+    if (!target || (target.id !== state.sessionId && !(await s.loadSession(target.id)))) return;
+    setArchive((current) => current === target ? { ...target, terminalRunId: runId } : current);
+  }
   function openArchive(id: string, title: string) {
     // Its row disappears with the floating sidebar. Give the dialog a mounted focus return target.
     if (!sidebarOpen) showSessions.current?.focus();
@@ -449,7 +463,8 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
       style={{ "--sidebar-w": `${prefs.sessionSidebarWidth}px` } as React.CSSProperties}>
       {archive?.cwd === cwd && <SubagentArchive key={archive.id} title={archive.title}
         subagents={s.marks[archive.id]?.subagents ?? []} loading={state.loadingIds.includes(archive.id)}
-        unavailable={!s.marks[archive.id]?.held} onRetry={() => void s.loadSession(archive.id)} onClose={() => setArchive(null)} />}
+        unavailable={!s.marks[archive.id]?.held} onRetry={() => void s.loadSession(archive.id)}
+        onOpenTerminal={(runId) => void openArchivedTerminal(runId)} onClose={() => setArchive(null)} />}
       {sidebarOpen ? sidebar : null}
       {!sidebarOpen && floating === null ? (
         <div className="sidebar-hover-zone" aria-hidden="true" onMouseEnter={() => setFloating("hover")} />
@@ -625,7 +640,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             pickAttachmentFolder={() => chooseFolder("Add folder to message")}
             searchFiles={(q) => projectFiles(cwd, q).then((r) => r.files.slice(0, 200))}
             attachments={attachments}
-            onRemoveAttachment={(key) => removePick(cwd, key)}
+            onRemoveAttachment={(key) => removePick(cwd, key, state.sessionId)}
             onStop={s.cancel}
             onMode={(id) => void s.setMode(id)}
             onModel={(c, v) => void s.setModel(c, v)}

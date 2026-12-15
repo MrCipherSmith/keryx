@@ -1,6 +1,5 @@
 // Page elements the user picked in the browser panel, waiting to go out with the next message
-// (Phase 0 of docs/requirements/desktop-browser/analysis.md). Picks belong to a project (`cwd`):
-// the browser tabs are the project's, and so is the composer they attach to.
+// (Phase 0 of docs/requirements/desktop-browser/analysis.md). Picks belong to the receiving session.
 
 import type { PickedElement } from "../platform/panels";
 
@@ -21,32 +20,37 @@ export const MAX_PICKS = 8;
 
 const notify = () => listeners.forEach((l) => l());
 
-export function picksOf(cwd: string): ElementPick[] {
-  return picks.get(cwd) ?? EMPTY;
+const pickScope = (project: string, sessionId: string | null) => JSON.stringify([project, sessionId]);
+
+export function picksOf(project: string, sessionId: string | null = null): ElementPick[] {
+  return picks.get(pickScope(project, sessionId)) ?? EMPTY;
 }
 
-export function addPick(cwd: string, el: PickedElement): ElementPick {
+export function addPick(project: string, el: PickedElement, sessionId: string | null = null): ElementPick {
+  const scope = pickScope(project, sessionId);
   const pick: ElementPick = { ...el, key: ++nextKey };
-  picks.set(cwd, [...picksOf(cwd), pick].slice(-MAX_PICKS));
+  picks.set(scope, [...picksOf(project, sessionId), pick].slice(-MAX_PICKS));
   notify();
   return pick;
 }
 
-export function removePick(cwd: string, key: number): void {
-  const rest = picksOf(cwd).filter((p) => p.key !== key);
-  if (rest.length) picks.set(cwd, rest);
-  else picks.delete(cwd);
+export function removePick(project: string, key: number, sessionId: string | null = null): void {
+  const scope = pickScope(project, sessionId);
+  const rest = picksOf(project, sessionId).filter((p) => p.key !== key);
+  if (rest.length) picks.set(scope, rest);
+  else picks.delete(scope);
   notify();
 }
 
 /** Drop the picks that went out with a message: only those, not ones picked while it was sending. */
-export function clearPicks(cwd: string, sent?: readonly ElementPick[]): void {
-  if (!sent) picks.delete(cwd);
+export function clearPicks(project: string, sent?: readonly ElementPick[], sessionId: string | null = null): void {
+  const scope = pickScope(project, sessionId);
+  if (!sent) picks.delete(scope);
   else {
     const gone = new Set(sent.map((p) => p.key));
-    const rest = picksOf(cwd).filter((p) => !gone.has(p.key));
-    if (rest.length) picks.set(cwd, rest);
-    else picks.delete(cwd);
+    const rest = picksOf(project, sessionId).filter((p) => !gone.has(p.key));
+    if (rest.length) picks.set(scope, rest);
+    else picks.delete(scope);
   }
   notify();
 }

@@ -67,7 +67,9 @@ export function TermView({
       .then(() => {
         if (!disposed) void ptyResize(id, term.cols, term.rows).catch(() => {});
       })
-      .catch((err: unknown) => cb.current.onError(String(err instanceof Error ? err.message : err)));
+      .catch((err: unknown) => {
+        if (!disposed) cb.current.onError(err instanceof Error ? err.message : String(err));
+      });
     const input = term.onData((data) => void ptyWrite(id, data).catch(() => {}));
     const resize = term.onResize(({ cols, rows }) => void ptyResize(id, cols, rows).catch(() => {}));
     const ro = new ResizeObserver(() => {
