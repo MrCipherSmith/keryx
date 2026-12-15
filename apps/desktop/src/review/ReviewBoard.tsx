@@ -483,7 +483,8 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
       const rect = row.getBoundingClientRect();
       const board = row.closest(".review-lanes")?.getBoundingClientRect();
       const intersects = (viewport: DOMRect) => rect.bottom > viewport.top && rect.top < viewport.bottom && rect.right > viewport.left && rect.left < viewport.right;
-      return bounds && intersects(bounds) && (!board || intersects(board));
+      // The list's first column can be scrolled out of sight while the row remains visible.
+      return bounds && (board ? intersects(bounds) && intersects(board) : rect.bottom > bounds.top && rect.top < bounds.bottom);
     })?.dataset.prNumber;
     setViewAnchor(anchor ? Number(anchor) : undefined);
     setView(mode);

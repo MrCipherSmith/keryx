@@ -1916,6 +1916,8 @@ async function withAnchorGeometry(visible: number, offscreen: number | null, run
   const scrolled: number[] = [];
   HTMLElement.prototype.getBoundingClientRect = function () {
     const number = Number(this.dataset.prNumber);
+    if (number === visible && this.classList.contains("review-list-link") && offscreen === visible)
+      return box(-80, -10, 10, 30);
     if (number) return number === visible ? box(10, 50, 10, 30) : number === offscreen ? box(210, 250, 10, 30) : box(10, 50, 200, 220);
     if (this.classList.contains("lane-body")) return this.querySelector(`[data-pr-number="${offscreen}"]`) ? box(200, 300) : box(0, 100);
     if (this.classList.contains("review-lanes") || this.classList.contains("flow-list-wrap")) return box(0, 100);
@@ -1937,7 +1939,7 @@ test("switching from horizontally scrolled board ignores cards in offscreen lane
 test("switching list to board reveals and anchors a PR beyond its lane page", async () => {
   const cards = Array.from({ length: 45 }, (_, i) => ({ ...pr, number: i + 1 }));
   await render(async () => snapshot(cards), "/project", ++renderKey, undefined, undefined, undefined, undefined, undefined, {}, true);
-  await withAnchorGeometry(35, null, async scrolled => {
+  await withAnchorGeometry(35, 35, async scrolled => {
     await click(button("Board"));
     expect(scrolled).toEqual([35]);
     expect(document.querySelector('[data-pr-number="35"]')).not.toBeNull();
