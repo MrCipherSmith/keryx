@@ -112,6 +112,11 @@ const EXCLUSIONS: ReadonlyArray<{ verb: string; reason: string }> = [
       "installs or replaces a macOS application bundle from a network download, or runs a local build; an operator action on the machine, not a project operation an agent should be offered",
   },
   {
+    verb: "assistant",
+    reason:
+      "starts and stops the operator's per-machine assistant, lists its pending requests and revokes its answers (flow 540); a consent surface for the operator that must never be a callable operation for the agents whose requests it answers",
+  },
+  {
     verb: "__sandbox-net-forward",
     reason:
       "internal helper keryx starts inside an unattended sandbox to bridge a local port to the allowlist proxy's socket; it runs until the sandboxed command ends and is never an operation for an agent to call",

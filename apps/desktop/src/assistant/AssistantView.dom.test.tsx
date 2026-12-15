@@ -85,7 +85,7 @@ test("a failed read shows an error with Retry, and Retry loads the status", asyn
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("The assistant status reader failed.");
   expect(host.textContent).not.toContain("Sessions");
   const retry = button("Retry");
-  expect(retry).toBeDefined();
+  expect(retry).not.toBeUndefined();
   await React.act(async () => { retry!.click(); });
   await React.act(async () => { await Promise.resolve(); });
   expect(calls).toBe(2);
@@ -97,7 +97,7 @@ test("Refresh reads again and the view polls on its interval", async () => {
   let calls = 0;
   await mount(async () => { calls += 1; return status; }, 20);
   const first = calls;
-  expect(first).toBeGreaterThanOrEqual(1);
+  expect(first).toBeGreaterThan(0);
   await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 120)); });
   expect(calls).toBeGreaterThan(first);
   const before = calls;
