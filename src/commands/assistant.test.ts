@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -64,7 +64,7 @@ function printed(): string {
   return out.join("\n");
 }
 
-const STATUS_KEYS = ["pending", "pid", "running", "sessions", "sourcesCovered", "telegram"];
+const STATUS_KEYS = ["pending", "pid", "running", "sessions", "sourcesCovered", "telegram", "tokenSet"];
 const PENDING_KEYS = ["class", "id", "kind", "project", "raisedAt", "sessionId", "status", "tool"];
 
 describe("help and usage errors", () => {
@@ -82,6 +82,7 @@ describe("help and usage errors", () => {
       "telegram set-users",
       "telegram set-topic",
       "config set",
+      "config show",
       "rights show",
       "rights set",
     ]) {
@@ -117,6 +118,7 @@ describe("status", () => {
     expect(view.running).toBe(false);
     expect(view.pid).toBeNull();
     expect(view.telegram).toBe("not-configured");
+    expect(view.tokenSet).toBe(false);
     expect(Array.isArray(view.sourcesCovered)).toBe(true);
     expect(Array.isArray(view.sessions)).toBe(true);
     expect(view.pending.map((row) => row.id)).toEqual(["r1"]);
@@ -247,8 +249,25 @@ describe("telegram", () => {
     await assistantCommand(["status", "--json", "--dir", dir]);
     const view = JSON.parse(printed()) as AssistantStatusView;
     expect(view.telegram).toBe("configured");
+    expect(view.tokenSet).toBe(true);
     expect(printed()).not.toContain(FAKE_TOKEN);
     expect(printed()).not.toContain("4242");
+  });
+
+  test("status says the token is set before the chat is, and not set for a file others can read", async () => {
+    await assistantCommand(["telegram", "set-token", "--dir", dir], { readSecret: async () => FAKE_TOKEN });
+    out.length = 0;
+    await assistantCommand(["status", "--json", "--dir", dir]);
+    const view = JSON.parse(printed()) as AssistantStatusView;
+    expect(view.telegram).toBe("not-configured");
+    expect(view.tokenSet).toBe(true);
+    expect(printed()).not.toContain(FAKE_TOKEN);
+    if (process.platform !== "win32") {
+      chmodSync(assistantBotTokenPath(dir), 0o644);
+      out.length = 0;
+      await assistantCommand(["status", "--json", "--dir", dir]);
+      expect((JSON.parse(printed()) as AssistantStatusView).tokenSet).toBe(false);
+    }
   });
 
   test("set-chat writes the chat and the allowed users into config.json", async () => {
@@ -456,6 +475,105 @@ describe("config set and telegram set-users|set-topic (AC7)", () => {
     await assistantCommand(["config", "set", "deadlineSeconds", "30", "--dir", dir]);
     expect(`${printed()}${err.join("")}`).not.toContain(FAKE_TOKEN);
     expect(readFileSync(assistantConfigPath(dir), "utf8")).not.toContain(FAKE_TOKEN);
+  });
+});
+
+// Flow 541, task T12: `config show` reads config.json back through the loader, for the Desktop
+// Settings → Assistant tab. It prints settings only: config.json never holds the token.
+describe("config show", () => {
+  interface ConfigShowOk {
+    schemaVersion: 1;
+    outcome: "ok";
+    path: string;
+    source: "defaults" | "file";
+    config: {
+      deadlineSeconds: number;
+      tiers: { triage: string; judgement: string };
+      breaker: { consecutive: number; flood: number };
+      telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
+    };
+  }
+
+  test("--json with no file prints the defaults, source defaults, exit 0", async () => {
+    await assistantCommand(["config", "show", "--json", "--dir", dir]);
+    const view = JSON.parse(printed()) as ConfigShowOk;
+    expect(view).toEqual({
+      schemaVersion: 1,
+      outcome: "ok",
+      path: assistantConfigPath(dir),
+      source: "defaults",
+      config: {
+        deadlineSeconds: 120,
+        tiers: { triage: "light", judgement: "standard" },
+        breaker: { consecutive: 3, flood: 20 },
+        telegram: { chatId: null, allowedUserIds: [], topicName: null },
+      },
+    });
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+
+  test("--json shows what the write verbs saved, and never the token", async () => {
+    await assistantCommand(["telegram", "set-token", "--dir", dir], { readSecret: async () => FAKE_TOKEN });
+    await assistantCommand(["telegram", "set-chat", "-100123", "4242,4343", "--dir", dir]);
+    await assistantCommand(["telegram", "set-topic", "Studio assistant", "--dir", dir]);
+    await assistantCommand(["config", "set", "deadlineSeconds", "300", "--dir", dir]);
+    await assistantCommand(["config", "set", "tiers.triage", "standard", "--dir", dir]);
+    out.length = 0;
+    await assistantCommand(["config", "show", "--json", "--dir", dir]);
+    const view = JSON.parse(printed()) as ConfigShowOk;
+    expect(view.source).toBe("file");
+    expect(view.config).toEqual({
+      deadlineSeconds: 300,
+      tiers: { triage: "standard", judgement: "standard" },
+      breaker: { consecutive: 3, flood: 20 },
+      telegram: { chatId: -100123, allowedUserIds: [4242, 4343], topicName: "Studio assistant" },
+    });
+    expect(printed()).not.toContain(FAKE_TOKEN);
+    expect(printed()).not.toContain("FAKE_TEST_VALUE");
+  });
+
+  test("plain text names every setting, says what is not set, and never prints the token", async () => {
+    await assistantCommand(["telegram", "set-token", "--dir", dir], { readSecret: async () => FAKE_TOKEN });
+    out.length = 0;
+    await assistantCommand(["config", "show", "--dir", dir]);
+    const text = printed();
+    expect(text).toContain(`Config file: none at ${assistantConfigPath(dir)}; the defaults apply.`);
+    expect(text).toContain("deadlineSeconds: 120");
+    expect(text).toContain("tiers.triage: light");
+    expect(text).toContain("tiers.judgement: standard");
+    expect(text).toContain("telegram.chatId: (not set)");
+    expect(text).toContain("telegram.allowedUserIds: (not set)");
+    expect(text).toContain("telegram.topicName: (default)");
+    expect(text).not.toContain(FAKE_TOKEN);
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+
+  test("an invalid config.json is reported with its reason: exit 1, and --json prints the failure view", async () => {
+    ensureAssistantDir(dir);
+    writeFileSync(assistantConfigPath(dir), '{ "model": "x" }\n', { mode: 0o600 });
+    await assistantCommand(["config", "show", "--dir", dir]);
+    expect(err.join("\n")).toContain('unknown key "model"');
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+    await assistantCommand(["config", "show", "--json", "--dir", dir]);
+    expect(JSON.parse(printed())).toEqual({ schemaVersion: 1, outcome: "invalid", path: assistantConfigPath(dir), detail: 'config.json: unknown key "model"' });
+    expect(process.exitCode).toBe(1);
+  });
+
+  test("a config.json that cannot be read is exit 2 (cannot tell)", async () => {
+    ensureAssistantDir(dir);
+    // A directory where the file should be: present, and not readable as a file.
+    mkdirSync(assistantConfigPath(dir));
+    await assistantCommand(["config", "show", "--json", "--dir", dir]);
+    expect((JSON.parse(printed()) as { outcome: string }).outcome).toBe("unreadable");
+    expect(process.exitCode).toBe(2);
+  });
+
+  test("config show takes no other words and refuses unknown flags", async () => {
+    await assistantCommand(["config", "show", "deadlineSeconds", "--dir", dir]);
+    expect(err.join("\n")).toContain("Usage: keryx assistant config show [--json]");
+    expect(process.exitCode).toBe(1);
+    await expect(assistantCommand(["config", "show", "--bogus"])).rejects.toThrow("--bogus");
   });
 });
 

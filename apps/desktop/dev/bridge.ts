@@ -775,6 +775,7 @@ function assistantSettingsCall(action: Json): { argv: string[]; stdin?: string; 
     case "start": return { argv: ["assistant", "start"] };
     case "stop": return { argv: ["assistant", "stop"] };
     case "configSet": return { argv: ["assistant", "config", "set", settingsWord("The setting name", action.key), settingsWord("The value", action.value)] };
+    case "configShow": return { argv: ["assistant", "config", "show", "--json"] };
     case "telegramSetToken": {
       const token = typeof action.token === "string" ? action.token.trim() : "";
       if (!token) throw new Error("The bot token is empty.");

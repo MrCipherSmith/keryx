@@ -4,7 +4,7 @@
 //! - `assistant_status`: the read-only `status --json` reader the Assistant view polls. No input, no
 //!   credentials, and its errors carry no process output.
 //! - `assistant_settings` (flow 541, T10, AC12): the Settings → Assistant tab's verbs: `start`, `stop`,
-//!   `config set`, `telegram set-token|set-chat|set-users|set-topic` and `rights show|set`. Desktop builds
+//!   `config set|show`, `telegram set-token|set-chat|set-users|set-topic` and `rights show|set`. Desktop builds
 //!   the argv from a fixed table ([`settings_call`]); free text never becomes a flag. The bot token and
 //!   the rights document travel on stdin only, never in argv. The answer carries the CLI's exit code,
 //!   stdout and stderr, with the token (and anything shaped like a bot token) redacted, so the tab can
@@ -64,6 +64,8 @@ pub enum SettingsAction {
     Stop,
     #[serde(rename_all = "camelCase")]
     ConfigSet { key: String, value: String },
+    /// `config show --json`: the settings as the assistant loads them (never the token, which is not in config.json).
+    ConfigShow,
     /// The token goes to the CLI on stdin; it is never in argv, a log or an error.
     #[serde(rename_all = "camelCase")]
     TelegramSetToken { token: String },
@@ -136,6 +138,7 @@ pub(crate) fn settings_call(action: &SettingsAction) -> Result<CliCall, String> 
             c.args.push(word("The value", value)?);
             c
         }
+        SettingsAction::ConfigShow => call(&["assistant", "config", "show", "--json"]),
         SettingsAction::TelegramSetToken { token } => {
             let token = token.trim();
             if token.is_empty() {
@@ -328,6 +331,8 @@ mod tests {
         assert_eq!(argv(serde_json::json!({"type": "telegramSetUsers", "userIds": [5]})), ["assistant", "telegram", "set-users", "5"]);
         assert_eq!(argv(serde_json::json!({"type": "telegramSetTopic", "name": "Keryx desk"})), ["assistant", "telegram", "set-topic", "Keryx desk"]);
         assert_eq!(argv(serde_json::json!({"type": "rightsShow"})), ["assistant", "rights", "show", "--json"]);
+        assert_eq!(argv(serde_json::json!({"type": "configShow"})), ["assistant", "config", "show", "--json"]);
+        assert!(settings_call(&action(serde_json::json!({"type": "configShow"}))).unwrap().stdin.is_none());
     }
 
     #[test]

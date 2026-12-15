@@ -3378,6 +3378,7 @@ keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...>
 keryx assistant telegram set-users <allowedUserId,allowedUserId,...>
 keryx assistant telegram set-topic "<topic name>"
 keryx assistant config set <key> <value>
+keryx assistant config show [--json]
 keryx assistant rights show [--json]
 keryx assistant rights set < rights.json
 ```
@@ -3394,17 +3395,20 @@ keryx assistant rights set < rights.json
 | `telegram set-users <allowedUserId,...>` | Replace only the allowed Telegram user ids, keeping the chat. Every id must be a positive whole number. A running assistant uses the new list from its next press or poll. |
 | `telegram set-topic "<topic name>"` | Name the assistant's forum topic (at most 128 characters). Without it the topic is `<hostname> assistant`. |
 | `config set <key> <value>` | Change one setting in the assistant's `config.json`: `deadlineSeconds` (1–3600), `tiers.triage` or `tiers.judgement` (`light` or `standard`), `telegram.topicName`. The value is checked by the same rules the assistant applies when it loads the file. An unknown key or a bad value is refused by name, exits 1, and leaves the file as it was. Some settings are read only at start, so restart a running assistant to be sure. |
+| `config show [--json]` | Print the assistant's settings as it loads `config.json`: the file's path (or that the defaults apply), `deadlineSeconds`, `tiers.triage`, `tiers.judgement`, the breaker, and the Telegram chat id, allowed user ids and topic name (`(not set)` / `(default)` when absent). It never prints the bot token, which is not in `config.json`. A file the assistant would refuse is reported with its reason and exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, config: { deadlineSeconds, tiers, breaker, telegram: { chatId, allowedUserIds, topicName } } }` (`chatId` and `topicName` `null`, `allowedUserIds` `[]` when not set), or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
 | `rights show [--json]` | Print the rights file: its path, `revision`, the default, the per-class and per-project rights, and the floor classes. With no file, every class is `suggest-only`. A file the assistant would refuse (a write bit, invalid content) is reported with exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, revision, rightsVersion, floorClasses, rights }`, or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
 | `rights set` | Replace the rights file with the JSON document read from standard input (`keryx assistant rights set < rights.json`). The document is checked by the assistant's own loader rules: one that sets a floor class or `"default"` to `"answer"` is refused, naming the class, and nothing is written. An accepted file is written read-only (mode `0444`, replacing the old read-only file in one step) with `revision` one above the previous file's; any `revision` in the input is replaced. The running assistant reads it on its next request; the assistant itself never writes this file. Unparseable input exits 2, a refusal 1. |
 | `run` | The foreground loop `start` spawns. Not meant to be typed: it stops on `SIGTERM` or `SIGINT`, and removes its lock and pid files on the way out. |
-| `--json` | With `status` or `pending`: print the same JSON the Shell `/assistant` command and the Desktop panel render. With `rights show`: the rights view described above. |
+| `--json` | With `status` or `pending`: print the same JSON the Shell `/assistant` command and the Desktop panel render. With `config show` and `rights show`: the views described above. |
 
 `status --json` prints one object: `running`, `pid`, `telegram` (`"not-configured"`,
-`"configured"`, or `{ "lastError": { "kind", "host" } }`), `sourcesCovered`,
+`"configured"`, or `{ "lastError": { "kind", "host" } }`), `tokenSet` (whether the
+bot token file holds a usable token: `true` or `false`, never the token), `sourcesCovered`,
 `sessions` (`sessionId`, `name`, `project`, `source`, `pendingCount`) and
 `pending`. `pending --json` prints the `pending` array: `id`, `sessionId`,
 `project`, `class`, `kind`, `tool`, `raisedAt`, `status`. Neither carries a
-token, a Telegram user id or the arguments of a request.
+token, a Telegram user id or the arguments of a request. `config show` does print
+the allowed Telegram user ids: it is the operator's own view of `config.json`.
 
 In `keryx shell`, `/assistant` prints the same status and `/assistant pending`
 the same list. Starting, stopping, revoking, the Telegram setup, `config set`

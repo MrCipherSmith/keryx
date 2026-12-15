@@ -3,13 +3,13 @@
 // `keryx assistant status --json` prints an `AssistantStatusView` and `keryx assistant pending --json`
 // prints a `PendingView[]`, exactly. The Shell `/assistant` command builds its text from the same
 // builders, and the Desktop panel parses the same JSON, so the same state reads the same on every
-// surface. The shapes carry no secret: no token, no Telegram user id, no request arguments. The free
+// surface. The shapes carry no secret: no token (only whether one is set), no Telegram user id, no request arguments. The free
 // text fields that do come from a session (name, project, tool, kind) are redacted and clipped.
 
 import { redactSensitiveText } from "../security/service";
 import { listPending } from "./broker";
 import { assistantStatus, type AssistantStatusOptions } from "./process";
-import type { TelegramStatus } from "./telegram-config";
+import { loadAssistantBotToken, type TelegramStatus } from "./telegram-config";
 import type { AssistantRequest } from "./types";
 
 /** Longest free text a view carries per field. */
@@ -42,6 +42,11 @@ export interface AssistantStatusView {
   running: boolean;
   pid: number | null;
   telegram: TelegramView;
+  /**
+   * Whether the bot token file holds a usable token (owner-only, token-shaped). Yes or no only: the token
+   * itself never travels. True before the chat is set too, which `telegram` cannot say (flow 541, T12).
+   */
+  tokenSet: boolean;
   sourcesCovered: string[];
   sessions: SessionView[];
   pending: PendingView[];
@@ -87,6 +92,7 @@ export async function buildStatusView(dir?: string, options: Omit<AssistantStatu
     running: status.running,
     pid: status.pid,
     telegram: telegramViewOf(status.telegram),
+    tokenSet: loadAssistantBotToken(dir).ok,
     sourcesCovered: [...status.sourcesCovered],
     sessions: status.sessions.map((row) => ({
       sessionId: clean(row.sessionId),

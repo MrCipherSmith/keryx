@@ -6,7 +6,7 @@
 //   start | stop | status [--json] | pending [--json] | revoke <id> --reason <why>
 //   telegram set-token | telegram set-chat <chatId> <userId,...>
 //   telegram set-users <userId,...> | telegram set-topic <name>
-//   config set <key> <value>
+//   config set <key> <value> | config show [--json]
 //   rights show [--json] | rights set (JSON on stdin)
 //   run (hidden, foreground loop the detached child executes)
 //
@@ -26,10 +26,11 @@ import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
 import { setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
 import { revokeDecision } from "../assistant/journal";
-import { assistantRightsPath } from "../assistant/paths";
+import { loadAssistantConfig } from "../assistant/config";
+import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
 import { loadRights, type Rights } from "../assistant/rights";
 import { replaceRightsFile } from "../assistant/rights-write";
-import { FLOOR_CLASSES } from "../assistant/types";
+import { FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
 import { runAssistant, startAssistant, stopAssistant, type RunAssistantOptions, type RunAssistantResult } from "../assistant/process";
 import { saveAssistantBotToken, saveAssistantTelegramConfig } from "../assistant/telegram-config";
 
@@ -276,12 +277,95 @@ function reportConfigSet(key: string, saved: ReturnType<typeof setAssistantConfi
 }
 
 const CONFIG_SET_USAGE = `Usage: keryx assistant config set <key> <value>   (keys: ${SETTABLE_CONFIG_KEYS.join(", ")})`;
+const CONFIG_SHOW_USAGE = "Usage: keryx assistant config show [--json]";
+
+/** `config show --json` shape, schemaVersion 1. Settings only: config.json never holds the bot token. */
+export type ConfigShowView =
+  | {
+      schemaVersion: 1;
+      outcome: "ok";
+      path: string;
+      source: "defaults" | "file";
+      config: {
+        deadlineSeconds: number;
+        tiers: AssistantConfig["tiers"];
+        breaker: AssistantConfig["breaker"];
+        /** `null` / `[]`: not set. A `null` topic means the default `<hostname> assistant`. */
+        telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
+      };
+    }
+  | { schemaVersion: 1; outcome: "invalid" | "unreadable"; path: string; detail: string };
+
+function configShowView(dir: string | undefined): ConfigShowView {
+  const path = assistantConfigPath(dir);
+  const loaded = loadAssistantConfig(dir);
+  if (!loaded.ok) {
+    // loadAssistantConfig (config.ts) words a file it could not read as "config.json cannot be read (...)";
+    // every other reason is content it refused.
+    const outcome = loaded.reason.startsWith("config.json cannot be read") ? "unreadable" : "invalid";
+    return { schemaVersion: 1, outcome, path, detail: loaded.reason };
+  }
+  const { config } = loaded;
+  return {
+    schemaVersion: 1,
+    outcome: "ok",
+    path,
+    source: loaded.source,
+    config: {
+      deadlineSeconds: config.deadlineSeconds,
+      tiers: { ...config.tiers },
+      breaker: { ...config.breaker },
+      telegram: {
+        chatId: config.telegram.chatId ?? null,
+        allowedUserIds: [...(config.telegram.allowedUserIds ?? [])],
+        topicName: config.telegram.topicName ?? null,
+      },
+    },
+  };
+}
+
+function renderConfigText(view: Extract<ConfigShowView, { outcome: "ok" }>): string {
+  const { config } = view;
+  const ids = config.telegram.allowedUserIds;
+  return [
+    view.source === "file" ? `Config file: ${view.path}` : `Config file: none at ${view.path}; the defaults apply.`,
+    `deadlineSeconds: ${config.deadlineSeconds}`,
+    `tiers.triage: ${config.tiers.triage}`,
+    `tiers.judgement: ${config.tiers.judgement}`,
+    `breaker: consecutive ${config.breaker.consecutive}, flood ${config.breaker.flood}`,
+    `telegram.chatId: ${config.telegram.chatId ?? "(not set)"}`,
+    `telegram.allowedUserIds: ${ids.length === 0 ? "(not set)" : ids.join(", ")}`,
+    `telegram.topicName: ${config.telegram.topicName ?? "(default)"}`,
+  ].join("\n");
+}
+
+function runConfigShow(args: string[]): void {
+  rejectUnknownFlags(args, JSON_FLAGS, "assistant config show", { valueFlags: [HIDDEN_DIR_FLAG] });
+  if (positionals(args, [HIDDEN_DIR_FLAG]).length > 0) {
+    fail(CONFIG_SHOW_USAGE);
+    return;
+  }
+  const view = configShowView(dirOf(args));
+  const json = args.includes("--json");
+  if (json) console.log(JSON.stringify(view, null, 2));
+  if (view.outcome !== "ok") {
+    if (!json) console.error(`The assistant config cannot be used (${view.outcome}): ${view.detail}`);
+    // A file that is there and refused is a finding (1); one that cannot be read at all is "cannot tell" (2).
+    process.exitCode = view.outcome === "unreadable" ? 2 : 1;
+    return;
+  }
+  if (!json) console.log(renderConfigText(view));
+}
 
 function runConfig(args: string[]): void {
   const sub = args[0];
   const rest = args.slice(1);
+  if (sub === "show") {
+    runConfigShow(rest);
+    return;
+  }
   if (sub !== "set") {
-    fail(`Unknown assistant config subcommand: ${sub ?? "(none)"}. ${CONFIG_SET_USAGE}`);
+    fail(`Unknown assistant config subcommand: ${sub ?? "(none)"}. ${CONFIG_SET_USAGE}, or ${CONFIG_SHOW_USAGE}`);
     return;
   }
   rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant config set", { valueFlags: [HIDDEN_DIR_FLAG] });
@@ -457,6 +541,7 @@ Usage:
   keryx assistant telegram set-users <allowedUserId,allowedUserId,...>
   keryx assistant telegram set-topic "<topic name>"
   keryx assistant config set <key> <value>
+  keryx assistant config show [--json]
   keryx assistant rights show [--json]
   keryx assistant rights set < rights.json
 
@@ -481,7 +566,8 @@ telegram set-users replaces only the user ids; telegram set-topic names the assi
 
 config set changes one setting of config.json: ${SETTABLE_CONFIG_KEYS.join(", ")}. The value is
 checked exactly as the assistant checks the file; an unknown key or a bad value is refused by name
-and the file is left as it was.
+and the file is left as it was. config show prints the settings as the assistant loads them
+(--json: the same, for a program); config.json never holds the bot token.
 
 rights show prints the rights file (--json: the same, for a program). rights set reads a whole rights
 document on standard input, refuses one that sets a floor class or the default to "answer" (naming

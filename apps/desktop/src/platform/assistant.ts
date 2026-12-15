@@ -114,6 +114,7 @@ export type AssistantSettingsAction =
   | { type: "start" }
   | { type: "stop" }
   | { type: "configSet"; key: string; value: string }
+  | { type: "configShow" }
   | { type: "telegramSetToken"; token: string }
   | { type: "telegramSetChat"; chatId: number; userIds: number[] }
   | { type: "telegramSetUsers"; userIds: number[] }
@@ -199,5 +200,41 @@ export async function assistantRightsShow(): Promise<AssistantRightsView> {
     return JSON.parse(stdout) as AssistantRightsView;
   } catch {
     throw new AssistantCliError("keryx assistant rights show returned an invalid response.", null, stdout);
+  }
+}
+
+/**
+ * `keryx assistant config show --json` (schemaVersion 1): the settings as the assistant loads `config.json`.
+ * Never the bot token (it is not in that file). `chatId`/`topicName` are null and `allowedUserIds` empty when
+ * not set; a null topic means the default `<hostname> assistant`.
+ */
+export type AssistantConfigView =
+  | {
+      schemaVersion: 1;
+      outcome: "ok";
+      path: string;
+      source: "defaults" | "file";
+      config: {
+        deadlineSeconds: number;
+        tiers: { triage: string; judgement: string };
+        breaker: { consecutive: number; flood: number };
+        telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
+      };
+    }
+  | { schemaVersion: 1; outcome: "invalid" | "unreadable"; path: string; detail: string };
+
+/** The config view; a file the loader refuses resolves too (exit 1 or 2 with its view on stdout), `outcome` saying why. */
+export async function assistantConfigShow(): Promise<AssistantConfigView> {
+  let stdout: string;
+  try {
+    stdout = (await assistantSettings({ type: "configShow" })).stdout;
+  } catch (error) {
+    if (!(error instanceof AssistantCliError) || !error.stdout.trim()) throw error;
+    stdout = error.stdout;
+  }
+  try {
+    return JSON.parse(stdout) as AssistantConfigView;
+  } catch {
+    throw new AssistantCliError("keryx assistant config show returned an invalid response.", null, stdout);
   }
 }
