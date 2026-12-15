@@ -291,6 +291,7 @@
             "enum": [
               "tui-card",
               "remote-card",
+              "desktop-card",
               "host-question"
             ]
           },
