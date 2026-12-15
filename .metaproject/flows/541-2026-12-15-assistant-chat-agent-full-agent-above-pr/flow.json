@@ -11,7 +11,7 @@
   "title": "Assistant chat agent: full agent above projects in Desktop, assistant settings tab",
   "status": "in-progress",
   "createdAt": "2026-12-15T19:37:54.172Z",
-  "updatedAt": "2026-12-15T20:06:08.339Z",
+  "updatedAt": "2026-12-15T23:26:06.337Z",
   "source": {
     "type": "description",
     "ref": null
@@ -96,130 +96,186 @@
       "id": "T5",
       "title": "Requirements package v0.3.0: R20-R26, R17/R18, A3 reshaped, cli-reference",
       "kind": "docs",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-15T20:07:14.633Z",
+            "outcome": "started",
+            "detail": "541-T5"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T6",
       "title": "ACP profile assistant: pinned workspace root, shell behaviour alias",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-15T20:07:14.983Z",
+            "outcome": "started",
+            "detail": "541-T6"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T7",
       "title": "Assistant tools: projects_list, sessions_list, project_session_send",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T6"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-15T20:21:41.824Z",
+            "outcome": "started",
+            "detail": "541-T7"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T8",
       "title": "Chat-agent approval relay through assistant inbox and bot",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T6"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-15T20:21:42.594Z",
+            "outcome": "started",
+            "detail": "541-T8"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T9",
       "title": "CLI write verbs: config set, telegram set-users/set-topic, rights show/set",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-15T20:07:15.382Z",
+            "outcome": "started",
+            "detail": "541-T9"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T10",
       "title": "Desktop Rust: assistant ACP channel, send_to_project forwarding, settings commands, bridge mirror",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T7",
         "T9"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-15T20:37:49.213Z",
+            "outcome": "started",
+            "detail": "541-T10"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T11",
       "title": "Desktop UI: assistant chat panel, sidebar mark, welcome entry, version gate",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T10"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-15T21:10:26.985Z",
+            "outcome": "started",
+            "detail": "541-T11"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T12",
       "title": "Desktop UI: Settings Assistant tab with Telegram, config and rights editor",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T10"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-15T21:10:27.606Z",
+            "outcome": "started",
+            "detail": "541-T12"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T13",
       "title": "Verify: check:static, docs:check and Desktop build",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T5",
         "T8",
@@ -232,13 +288,14 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T14",
       "title": "Verify: live Desktop run of chat, project send and settings (AC15)",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T13"
       ],
@@ -248,7 +305,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -334,6 +392,96 @@
     {
       "at": "2026-12-15T20:06:08.339Z",
       "event": "started"
+    },
+    {
+      "at": "2026-12-15T20:07:14.633Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 541-T5"
+    },
+    {
+      "at": "2026-12-15T20:07:14.983Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 541-T6"
+    },
+    {
+      "at": "2026-12-15T20:07:15.382Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 541-T9"
+    },
+    {
+      "at": "2026-12-15T20:11:34.334Z",
+      "event": "task-done",
+      "detail": "T5: Requirements package v0.3.0: R20-R26, R17/R18, A3 reshaped, cli-reference"
+    },
+    {
+      "at": "2026-12-15T20:20:12.091Z",
+      "event": "task-done",
+      "detail": "T9: CLI write verbs: config set, telegram set-users/set-topic, rights show/set"
+    },
+    {
+      "at": "2026-12-15T20:21:21.334Z",
+      "event": "task-done",
+      "detail": "T6: ACP profile assistant: pinned workspace root, shell behaviour alias"
+    },
+    {
+      "at": "2026-12-15T20:21:41.824Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 541-T7"
+    },
+    {
+      "at": "2026-12-15T20:21:42.594Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 541-T8"
+    },
+    {
+      "at": "2026-12-15T20:37:23.284Z",
+      "event": "task-done",
+      "detail": "T7: Assistant tools: projects_list, sessions_list, project_session_send"
+    },
+    {
+      "at": "2026-12-15T20:37:49.213Z",
+      "event": "task-attempt",
+      "detail": "T10: started (attempt 1) — 541-T10"
+    },
+    {
+      "at": "2026-12-15T20:38:39.475Z",
+      "event": "task-done",
+      "detail": "T8: Chat-agent approval relay through assistant inbox and bot"
+    },
+    {
+      "at": "2026-12-15T21:09:55.042Z",
+      "event": "task-done",
+      "detail": "T10: Desktop Rust: assistant ACP channel, send_to_project forwarding, settings commands, bridge mirror"
+    },
+    {
+      "at": "2026-12-15T21:10:26.985Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — 541-T11"
+    },
+    {
+      "at": "2026-12-15T21:10:27.606Z",
+      "event": "task-attempt",
+      "detail": "T12: started (attempt 1) — 541-T12"
+    },
+    {
+      "at": "2026-12-15T21:37:20.292Z",
+      "event": "task-done",
+      "detail": "T12: Desktop UI: Settings Assistant tab with Telegram, config and rights editor"
+    },
+    {
+      "at": "2026-12-15T23:16:55.337Z",
+      "event": "task-done",
+      "detail": "T11: Desktop UI: assistant chat panel, sidebar mark, welcome entry, version gate"
+    },
+    {
+      "at": "2026-12-15T23:26:05.970Z",
+      "event": "task-done",
+      "detail": "T13: Verify: check:static, docs:check and Desktop build"
+    },
+    {
+      "at": "2026-12-15T23:26:06.337Z",
+      "event": "task-done",
+      "detail": "T14: Verify: live Desktop run of chat, project send and settings (AC15)"
     }
   ],
   "acKinds": {

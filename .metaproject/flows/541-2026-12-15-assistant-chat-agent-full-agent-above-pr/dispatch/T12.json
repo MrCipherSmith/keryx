@@ -1,0 +1,80 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "541",
+  "dispatch_id": "541-T12",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Desktop UI: Settings Assistant tab with Telegram, config and rights editor",
+    "description": "Read first: the flow's plan.md (state \u00d7 event matrices), and the T10 plumbing (commit af9f72e01): apps/desktop/src/platform/assistant.ts (chat start/stop/send/listen, settings verbs throwing AssistantCliError {exitCode, message}), apps/desktop/src-tauri/src/assistant_chat.rs module doc, apps/desktop/src/assistant/sendToProject.ts (ASSISTANT_CLIENT_META, answerSendToProject), apps/desktop/README.md assistant section. Follow the Desktop design-system and styling rules the resolved context names (apps/desktop STYLING/THEMING docs if present).\n\nAdd an 'Assistant' tab to the global Settings (apps/desktop/src/shell/SettingsView.tsx: SETTINGS_TABS 42-49, a prop, a panel('assistant')) and pass it from BOTH call sites in App.tsx (~156 welcome screen, ~1055 project window). It must load without a project connection (no project rpc; use only the T10 platform settings verbs and assistant status). Put the tab's components in a new folder apps/desktop/src/assistant/settings/. Sections:\n- Process: status from `assistant status --json`, Start/Stop.\n- Telegram (the assistant's own bot \u2014 label it so, distinct from the keryx serve bot settings): bot token as a password field whose saved value is never shown (only 'set'/'not set'; it is sent through the stdin path), chat id, allowed user ids, topic name, and the connection error class from status (token-invalid, proxy-blocked, tls-untrusted, network-down) when present.\n- Model and timing: tiers.triage, tiers.judgement, deadlineSeconds.\n- Rights editor: load `rights show --json`, edit per request class and per project answer / suggest-only / never (floor classes shown but locked to never/suggest-only as the loader allows; read src/assistant/rights.ts and rights-write.ts for the schema and floor list), save via `rights set` (stdin JSON). Show the file revision.\nState per the Settings-tab matrix in plan.md: skeleton while loading; save disables while running, re-reads after success and shows saved values; a refused save (AssistantCliError) shows an inline error naming the field or class from the CLI message and keeps previously saved values on screen; a retry after correction saves once (AC11).\nTests: extend apps/desktop/src/shell/SettingsView.dom.test.tsx (tab present in both call-site shapes, loads with no project) and add dom tests under apps/desktop/src/assistant/settings/ for the AC11 failure cases (invalid config value, floor class set to answer, invalid token, start failure) and the retry. Update settings-view fixtures if they fake invoke.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC10: Settings has an Assistant tab in both the project window and the welcome screen that loads without a project connection and shows process status with start/stop, Telegram (token set or not set, chat id, allowed users, topic, connection error class), tiers, deadline and the rights editor. [verify: exec `cd apps/desktop && bun test src/shell/SettingsView.dom.test.tsx src/assistant`]",
+    "AC11: Failure scenario: in the Assistant tab a save the CLI refuses (invalid config value, floor class set to `answer`, invalid token, start failure) shows an inline error naming the field or class, keeps the previously saved values on screen, and a retry after correction saves once. [verify: exec `cd apps/desktop && bun test src/assistant`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T12.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "apps/desktop/src/shell/SettingsView.tsx",
+    "apps/desktop/src/shell/SettingsView.dom.test.tsx",
+    "apps/desktop/src/test/settings-view.fixture.tsx",
+    "apps/desktop/src/App.tsx",
+    "apps/desktop/src/platform/assistant.ts",
+    "apps/desktop/src/project/TelegramBotSettings.tsx",
+    "src/assistant/rights.ts",
+    "src/assistant/rights-write.ts",
+    "src/assistant/config.ts",
+    "src/commands/assistant.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T12.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
+    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`.",
+    "Another worker (T11) builds the assistant chat panel at the same time: it owns apps/desktop/src/assistant/AssistantView*, AppShell.tsx, paletteNav*, and the assistant view mount and welcome entry in App.tsx. Keep your App.tsx edits to the two <SettingsView> call sites.",
+    "Desktop checks: `cd apps/desktop && bun test src` and `bun run build`, via `keryx ctx run --`."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-15T21:10:26Z",
+    "created_by": "flow-orchestrator"
+  }
+}
