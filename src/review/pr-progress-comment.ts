@@ -763,8 +763,9 @@ export type ProgressThrottleDecision = {
  * Decide whether a progress PATCH should fire. Terminal statuses always update.
  * Otherwise: status/stage change or the interval elapsed.
  *
- * TODO(KER-18 slice 2): call from desk/autonomous progress ticks with
- * `status: "in_progress"` and on complete/cancel/fail with the terminal status.
+ * Call from desk/autonomous progress ticks via {@link tickPrProgressComment}
+ * (`status: "in_progress"`) and from complete/cancel/fail via
+ * {@link finalizePrProgressComment}.
  */
 export class ProgressCommentThrottle {
   private lastAt = 0;
@@ -802,6 +803,114 @@ export class ProgressCommentThrottle {
     }
     return { update: false, reason: "throttled" };
   }
+}
+
+/** Public-safe finding lines from severity counts (no paths / raw dumps). */
+export function findingsFromCounts(
+  counts?: Partial<Record<"blocker" | "major" | "minor" | "info", number>> | null,
+): ProgressFinding[] {
+  if (!counts) return [];
+  const out: ProgressFinding[] = [];
+  for (const severity of ["blocker", "major", "minor", "info"] as const) {
+    const n = counts[severity];
+    if (typeof n === "number" && n > 0) {
+      out.push({ severity, summary: `${n} ${severity} finding${n === 1 ? "" : "s"}` });
+    }
+  }
+  return out;
+}
+
+/** Map a Desktop finish state onto a progress-comment terminal status. */
+export function progressStatusFromDeskFinish(
+  state: string,
+): "completed" | "failed" | "cancelled" {
+  if (state === "completed") return "completed";
+  if (state === "cancelled") return "cancelled";
+  return "failed";
+}
+
+export type TickProgressCommentInput = {
+  cwd: string;
+  repo: string;
+  number: number;
+  reviewId: string;
+  stageLabel: string;
+  findings?: ProgressFinding[];
+  headSha?: string;
+  packageDir?: string;
+  port: ProgressGitHubPort;
+  throttle: ProgressCommentThrottle;
+  now?: () => string;
+};
+
+export type TickProgressCommentResult =
+  | ProgressCommentResult
+  | { ok: false; reason: "throttled"; decision: ProgressThrottleDecision };
+
+/**
+ * Stage/findings tick → `in_progress`, gated by {@link ProgressCommentThrottle}.
+ * Soft-fails like ensure; callers should fire-and-forget from hot progress loops.
+ */
+export async function tickPrProgressComment(input: TickProgressCommentInput): Promise<TickProgressCommentResult> {
+  const decision = input.throttle.shouldUpdate("in_progress", input.stageLabel);
+  if (!decision.update) return { ok: false, reason: "throttled", decision };
+  return ensurePrProgressComment({
+    cwd: input.cwd,
+    repo: input.repo,
+    number: input.number,
+    port: input.port,
+    ...(input.packageDir === undefined ? {} : { packageDir: input.packageDir }),
+    ...(input.now === undefined ? {} : { now: input.now }),
+    snapshot: {
+      status: "in_progress",
+      stageLabel: input.stageLabel,
+      findings: input.findings ?? [],
+      reviewId: input.reviewId,
+      ...(input.headSha === undefined ? {} : { headSha: input.headSha }),
+    },
+  });
+}
+
+export type FinalizeProgressCommentInput = {
+  cwd: string;
+  repo: string;
+  number: number;
+  reviewId: string;
+  status: "completed" | "failed" | "cancelled";
+  stageLabel?: string;
+  findings?: ProgressFinding[];
+  headSha?: string;
+  packageDir?: string;
+  port: ProgressGitHubPort;
+  /** When provided, records the terminal decision on the same clock as ticks. */
+  throttle?: ProgressCommentThrottle;
+  now?: () => string;
+};
+
+/**
+ * Terminal update: always PATCHes (or creates) with completed / failed / cancelled.
+ * Soft-fails so complete/cancel paths never abort on GitHub gaps.
+ */
+export async function finalizePrProgressComment(
+  input: FinalizeProgressCommentInput,
+): Promise<ProgressCommentResult> {
+  const stageLabel = input.stageLabel?.trim() || PROGRESS_STATUS_LABELS[input.status];
+  input.throttle?.shouldUpdate(input.status, stageLabel);
+  return ensurePrProgressComment({
+    cwd: input.cwd,
+    repo: input.repo,
+    number: input.number,
+    port: input.port,
+    ...(input.packageDir === undefined ? {} : { packageDir: input.packageDir }),
+    ...(input.now === undefined ? {} : { now: input.now }),
+    snapshot: {
+      status: input.status,
+      stageLabel,
+      findings: input.findings ?? [],
+      reviewId: input.reviewId,
+      ...(input.headSha === undefined ? {} : { headSha: input.headSha }),
+    },
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -886,6 +995,114 @@ export async function ensureStartedProgressCommentForReview(
         ...(input.headSha === undefined ? {} : { headSha: input.headSha }),
       },
     });
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export type TerminalProgressHookInput = {
+  cwd: string;
+  targetRef: string;
+  reviewId: string;
+  status: "completed" | "failed" | "cancelled";
+  stageLabel?: string;
+  findings?: ProgressFinding[];
+  headSha?: string;
+  packageDir?: string;
+  port?: ProgressGitHubPort;
+  resolveRepo?: (ref: string) => Promise<{ repo: string; number: number } | { reason: string }>;
+  githubLogin?: (cwd: string) => Promise<string | null>;
+  throttle?: ProgressCommentThrottle;
+  now?: () => string;
+};
+
+/**
+ * After `review complete` (or an explicit fail/cancel) for a PR target: set the
+ * progress comment to completed / failed / cancelled. Soft-skips like start.
+ */
+export async function finalizeProgressCommentForReview(
+  input: TerminalProgressHookInput,
+): Promise<ProgressCommentResult> {
+  try {
+    if (Bun.which("gh") === null && input.port === undefined) {
+      return { ok: false, reason: "gh is not installed" };
+    }
+    if (input.githubLogin !== undefined && !(await input.githubLogin(input.cwd))) {
+      return { ok: false, reason: "GitHub not connected" };
+    }
+    const resolved = await (input.resolveRepo ?? ((ref) => defaultResolveRepo(input.cwd, ref)))(input.targetRef);
+    if ("reason" in resolved) return { ok: false, reason: resolved.reason };
+    const port = input.port ?? (await createProjectProgressGhPort(input.cwd));
+    return finalizePrProgressComment({
+      cwd: input.cwd,
+      repo: resolved.repo,
+      number: resolved.number,
+      reviewId: input.reviewId,
+      status: input.status,
+      port,
+      ...(input.stageLabel === undefined ? {} : { stageLabel: input.stageLabel }),
+      ...(input.findings === undefined ? {} : { findings: input.findings }),
+      ...(input.headSha === undefined ? {} : { headSha: input.headSha }),
+      ...(input.packageDir === undefined ? {} : { packageDir: input.packageDir }),
+      ...(input.throttle === undefined ? {} : { throttle: input.throttle }),
+      ...(input.now === undefined ? {} : { now: input.now }),
+    });
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * Soft desk/autonomous tick helper: builds a project-bound port when omitted and
+ * never throws. Returns throttled results without hitting GitHub.
+ */
+export async function tickProgressCommentForPr(input: {
+  cwd: string;
+  repo: string;
+  number: number;
+  reviewId: string;
+  stageLabel: string;
+  findings?: ProgressFinding[];
+  headSha?: string;
+  packageDir?: string;
+  port?: ProgressGitHubPort;
+  throttle: ProgressCommentThrottle;
+  now?: () => string;
+}): Promise<TickProgressCommentResult> {
+  try {
+    if (Bun.which("gh") === null && input.port === undefined) {
+      return { ok: false, reason: "gh is not installed" };
+    }
+    const port = input.port ?? (await createProjectProgressGhPort(input.cwd));
+    return tickPrProgressComment({ ...input, port });
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * Soft desk terminal helper: never throws into the desk finish path.
+ */
+export async function finalizeProgressCommentForPr(input: {
+  cwd: string;
+  repo: string;
+  number: number;
+  reviewId: string;
+  status: "completed" | "failed" | "cancelled";
+  stageLabel?: string;
+  findings?: ProgressFinding[];
+  headSha?: string;
+  packageDir?: string;
+  port?: ProgressGitHubPort;
+  throttle?: ProgressCommentThrottle;
+  now?: () => string;
+}): Promise<ProgressCommentResult> {
+  try {
+    if (Bun.which("gh") === null && input.port === undefined) {
+      return { ok: false, reason: "gh is not installed" };
+    }
+    const port = input.port ?? (await createProjectProgressGhPort(input.cwd));
+    return finalizePrProgressComment({ ...input, port });
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }

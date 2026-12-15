@@ -25,6 +25,13 @@ import { previousRunInputs } from "./update-round";
 import type { DeskFinish, DeskRevision, DeskRunKey, DeskRunSnapshot, DeskSchedule, DeskRun } from "./desk-run-types";
 import { executeDeskReview, recoverDeskExecution, type DeskModelSelector, type DeskExecutionResult } from "./desk-run-executor";
 import { applyDeskLifecycle, type DeskLifecycleAction } from "./desk-run-lifecycle";
+import {
+  ProgressCommentThrottle,
+  findingsFromCounts,
+  finalizeProgressCommentForPr,
+  progressStatusFromDeskFinish,
+  tickProgressCommentForPr,
+} from "./pr-progress-comment";
 
 const query = (scope: boolean) => `query($owner:String!, $name:String!, $number:Int!) {
   viewer { login } repository(owner:$owner,name:$name) { id pullRequest(number:$number) { title state baseRefOid headRefOid
@@ -353,6 +360,8 @@ export async function runDeskWorker(
     const { cwd, key, run } = attempt;
     const schedule = run.source === "scheduled" ? run.schedule : undefined;
     const runDir = store.directory(id);
+    const progressThrottle = new ProgressCommentThrottle();
+    let progressReviewId = run.reviewId?.trim() || `desk-${key.repo.replace(/\//g, "_")}-${key.number}`;
     const progress = (phase: string, usage?: DeskRun["usage"], reviewers?: DeskRun["reviewerProgress"]) =>
       store.atomic(() => {
         const a = store.byId(id);
@@ -368,6 +377,24 @@ export async function runDeskWorker(
           store.save(a);
         }
       });
+    const mirrorProgressTick = (phase: string, packageId?: string, reviewers?: DeskRun["reviewerProgress"]) => {
+      if (packageId && packageId.trim() !== "") progressReviewId = packageId.trim();
+      const waveBit =
+        reviewers?.wave != null
+          ? reviewers.planned != null
+            ? ` (wave ${reviewers.wave}; ${reviewers.finished}/${reviewers.planned} reviewers)`
+            : ` (wave ${reviewers.wave})`
+          : "";
+      void tickProgressCommentForPr({
+        cwd,
+        repo: key.repo,
+        number: key.number,
+        reviewId: progressReviewId,
+        stageLabel: `${phase}${waveBit}`,
+        headSha: run.headSha,
+        throttle: progressThrottle,
+      }).catch(() => undefined);
+    };
     let finish: DeskFinish;
     let subjectVerified = false;
     process.on("SIGTERM", abort);
@@ -435,8 +462,11 @@ export async function runDeskWorker(
         onProgress: (p) => {
           // Board refreshes use the worker's compact checkpoint in SQLite,
           // including when Desktop is closed. Tool activity stays in the attempt.
-          progress(p.phase, p.usage, workerRoster.checkpoint(p));
+          const reviewers = workerRoster.checkpoint(p);
+          progress(p.phase, p.usage, reviewers);
           workerRoster.persisted();
+          // KER-18: throttled PR progress comment (status=in_progress). Soft-skips; never blocks the worker.
+          mirrorProgressTick(p.phase, p.packageId, reviewers);
         },
       }, { selectModel });
       finish = finishExecution(out);
@@ -465,6 +495,18 @@ export async function runDeskWorker(
       dispatchNext(store, key);
       return true;
     });
+    // KER-18: terminal progress comment (completed / failed / cancelled). Soft-skips; await so the PATCH lands before exit.
+    await finalizeProgressCommentForPr({
+      cwd,
+      repo: key.repo,
+      number: key.number,
+      reviewId: progressReviewId,
+      status: progressStatusFromDeskFinish(finish.state),
+      stageLabel: finish.phase || finish.state,
+      findings: findingsFromCounts(finish.result?.findings),
+      headSha: run.headSha,
+      throttle: progressThrottle,
+    }).catch(() => undefined);
     if (finished && run.options?.autoPublish && finish.state === "completed" && finish.result?.coverage === "complete" && !controller.signal.aborted) {
       const { publishCompletedDeskReview } = await import("./desk-publication");
       // On refusal or a network error the completed review stays available for a publication decision.
