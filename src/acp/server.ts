@@ -2410,6 +2410,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
                 writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.delegateTerminal, { sessionId, ...launch }));
               }
             },
+            permissionMode: () => modeOf(sessionId),
           }
         : {}),
       // Read through the registry, not captured: `persistHistory` replaces the handle.
