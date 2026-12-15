@@ -311,6 +311,7 @@ try {
   assert.match(host.querySelector(".side-panel .github-panel-account")?.textContent ?? "", /^@mac-secondthis computer$/);
   await React.act(() => views[1]!.click());
   await click('.flow-card-main[title="SSH workspace flow"]');
+  await clickNamed("Actions");
   await clickNamed("Open source issue");
   // Stage 2: issue-origin opens in the item modal with the host account (not the local browsing login).
   const endOrigin = Date.now() + 1500;

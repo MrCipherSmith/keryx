@@ -1,0 +1,12 @@
+.workspace-layout { display: flex; min-width: 0; min-height: 0; height: 100%; overflow: hidden; }
+.workspace-main { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; }
+.workspace-main[hidden] { display: none; }
+.workspace-detail { flex: 0 0 auto; min-width: 0; min-height: 0; height: 100%; overflow: auto; }
+.workspace-main[hidden] ~ .workspace-detail { flex: 1 1 auto; width: 100%; }
+.workspace-resize { flex: 0 0 0; position: relative; cursor: col-resize; z-index: 1; touch-action: none; }
+.workspace-resize::after { content: ""; position: absolute; inset: 0 -4px; }
+.workspace-resize:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.workspace-controls { display: flex; justify-content: flex-end; gap: 8px; }
+.workspace-panel { min-height: 100%; display: flex; flex-direction: column; }
+.workspace-panel-header { flex: 0 0 auto; }
+.workspace-panel-body { flex: 1 1 auto; min-height: 0; }

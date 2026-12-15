@@ -4,9 +4,10 @@ import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "re
 import { flowsCreate, type FlowCard } from "../platform/commands";
 import { prLabel, relativeTime, absoluteTime, errMessage } from "../lib/format";
 import { Icon } from "../components/Icon";
+import { WorkspaceLayout } from "../components/workspace/WorkspaceLayout";
 import { EmptyState, Kbd, overlayOpen, Spinner } from "../components/ui";
 import { useToast } from "../components/Toasts";
-import { FlowDetailSheet, TextFormDialog, type LinkedSession } from "./FlowDetail";
+import { FlowDetailPanel, TextFormDialog, type LinkedSession } from "./FlowDetail";
 import { LANES, STATUS_LABEL, byUpdatedDesc, laneOf, matches, type LaneId } from "./model";
 import type { useFlows } from "./useFlows";
 
@@ -16,7 +17,8 @@ export interface FlowFilters { query: string; owner: string }
 
 interface Props {
   cwd: string;
-  initialOpenDir?: string | null;
+  navigation?: { dir: string; token: number } | null;
+  onNavigationHandled?: (token: number) => void;
   filters: FlowFilters;
   onFiltersChange: (filters: FlowFilters) => void;
   onOpenIssue?: (dir: string) => void;
@@ -32,7 +34,7 @@ const LANE_CAP = 30;
 const DONE_CAP = 20;
 const LIST_CAP = 150;
 
-export function FlowsBoard({ cwd, initialOpenDir = null, filters, onFiltersChange, flows, onOpenIssue, linkedSessions, onWorkOn, onOpenSession }: Props) {
+export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFiltersChange, flows, onOpenIssue, linkedSessions, onWorkOn, onOpenSession }: Props) {
   const toast = useToast();
   const [creating, setCreating] = useState(false);
   const { query, owner } = filters;
@@ -43,8 +45,12 @@ export function FlowsBoard({ cwd, initialOpenDir = null, filters, onFiltersChang
       return "board";
     }
   });
-  const [openDir, setOpenDir] = useState<string | null>(initialOpenDir);
+  const [openDir, setOpenDir] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const search = useRef<HTMLInputElement>(null);
+  const mounted = useRef(false);
+  const navigationRefresh = useRef<{ token: number; version: number } | null>(null);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const q = useDeferredValue(query);
 
   useEffect(() => {
@@ -58,10 +64,11 @@ export function FlowsBoard({ cwd, initialOpenDir = null, filters, onFiltersChang
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The board stays mounted under the GitHub board modal and its own sheets: while an overlay is open, ⌘F is not ours.
-      if (!overlayOpen() && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      const input = search.current;
+      if (input && !input.closest("[hidden]") && !e.defaultPrevented && !overlayOpen() && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        search.current?.focus();
-        search.current?.select();
+        input.focus();
+        input.select();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -93,9 +100,41 @@ export function FlowsBoard({ cwd, initialOpenDir = null, filters, onFiltersChang
   const broken = useMemo(() => visible.filter((c) => c.error), [visible]);
   const openCard = openDir ? flows.cards.find((c) => c.dir === openDir) ?? null : null;
   const activeCount = visible.filter((c) => laneOf(c) !== "done").length;
+  const boardReady = !flows.loading && !flows.error && flows.refreshedAt !== null;
+
+  useEffect(() => {
+    if (!navigation || !boardReady) return;
+    if (flows.cards.some(card => card.dir === navigation.dir)) {
+      navigationRefresh.current = null;
+      setOpenDir(navigation.dir);
+      setNotice(null);
+    } else {
+      const pending = navigationRefresh.current;
+      if (!pending || pending.token !== navigation.token) {
+        navigationRefresh.current = { token: navigation.token, version: flows.version };
+        void flows.refresh();
+        return;
+      }
+      if (pending.version === flows.version) return;
+      navigationRefresh.current = null;
+      setOpenDir(null);
+      setNotice(`Flow ${navigation.dir} was not found.`);
+    }
+    onNavigationHandled?.(navigation.token);
+  }, [navigation, onNavigationHandled, flows.cards, boardReady, flows.version, flows.refresh]);
+
+  useEffect(() => {
+    if (!openDir || navigation || !boardReady) return;
+    if (!flows.cards.some(card => card.dir === openDir)) {
+      setOpenDir(null);
+      setNotice(`Flow ${openDir} was removed.`);
+    }
+  }, [openDir, navigation, flows.cards, boardReady]);
 
   return (
-    <div className="flows">
+    <WorkspaceLayout module="flows" selectionKey={openCard ? JSON.stringify([cwd, openCard.dir]) : null} detailLabel="Flow details" onClose={() => setOpenDir(null)}
+      detail={openCard ? <FlowDetailPanel key={JSON.stringify([cwd, openCard.dir])} cwd={cwd} card={openCard} onOpenIssue={onOpenIssue} version={flows.version} linked={linkedSessions(openCard.dir)} onWorkOn={target => onWorkOn(openCard, target)} onChanged={() => { if (mounted.current) void flows.refresh(); }} /> : null}
+      main={<div className="flows">
       <div className="flows-toolbar">
         <div className="flows-heading">
           <h1 className="sr-only">Flows</h1>
@@ -146,6 +185,8 @@ export function FlowsBoard({ cwd, initialOpenDir = null, filters, onFiltersChang
         </IconButton>
       </div>
 
+      {notice ? <div className="inline-banner tone-info" role="status">{notice}</div> : null}
+      {openCard && !visible.some(card => card.dir === openCard.dir) ? <div className="inline-banner tone-info">Selected flow is outside the filter.</div> : null}
       {flows.error ? (
         <Banner tone="danger">
           <Icon name="alert" size={14} />
@@ -205,20 +246,7 @@ export function FlowsBoard({ cwd, initialOpenDir = null, filters, onFiltersChang
           }}
         />
       ) : null}
-      {openCard ? (
-        <FlowDetailSheet
-          key={openCard.dir}
-          cwd={cwd}
-          card={openCard}
-          onOpenIssue={onOpenIssue}
-          version={flows.version}
-          onClose={() => setOpenDir(null)}
-          linked={linkedSessions(openCard.dir)}
-          onWorkOn={(target) => onWorkOn(openCard, target)}
-          onChanged={() => void flows.refresh()}
-        />
-      ) : null}
-    </div>
+    </div>} />
   );
 }
 
@@ -329,7 +357,7 @@ const FlowCardView = memo(function FlowCardView({
   const allAc = card.acTotal > 0 && card.acConfirmed >= card.acTotal;
   return (
     <article className={`flow-card${card.blocked ? " is-blocked" : ""}${card.error ? " is-broken" : ""}${selected ? " is-selected" : ""}`}>
-    <button type="button" className="flow-card-main" onClick={() => onOpen(card.dir)} title={card.title}>
+    <button type="button" className="flow-card-main" onClick={event => { event.currentTarget.focus(); onOpen(card.dir); }} aria-current={selected ? "true" : undefined} title={card.title}>
       <div className="flow-card-top">
         <span className="flow-id">#{card.id}</span>
         {card.blocked ? <Badge tone="danger">Blocked</Badge> : null}
@@ -407,13 +435,14 @@ function ListView({ cards, onOpen, openDir, onOpenSession }: { cards: FlowCard[]
             <tr
               key={c.dir}
               className={c.dir === openDir ? "is-selected" : undefined}
-              onClick={() => onOpen(c.dir)}
+              onClick={event => { event.currentTarget.focus(); onOpen(c.dir); }}
               onKeyDown={(e) => {
                 if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                   e.preventDefault();
                   onOpen(c.dir);
                 }
               }}
+              aria-current={c.dir === openDir ? "true" : undefined}
               tabIndex={0}
             >
               <td className="col-id mono">{c.id}</td>

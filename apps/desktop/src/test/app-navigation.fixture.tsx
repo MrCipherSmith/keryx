@@ -292,7 +292,7 @@ async function openPullRequests() {
   const tab = [...host.querySelectorAll<HTMLButtonElement>('.side-panel [role="tab"]')].find(b => b.textContent === "Pull requests");
   assert.ok(tab, "The GitHub group offers Pull requests");
   if (tab.getAttribute("aria-selected") !== "true") await React.act(() => tab.click());
-  const expand = [...host.querySelectorAll<HTMLButtonElement>(".side-panel button")].find(b => b.textContent?.trim() === "Expand");
+  const expand = [...host.querySelectorAll<HTMLButtonElement>(".side-panel button")].find(b => b.textContent?.trim() === "Open PR board");
   assert.ok(expand, "The GitHub group offers Expand");
   await React.act(() => expand.click());
   await waitFor("the Pull requests board modal", () => boardModal()?.querySelector("h2")?.textContent === "Pull requests");

@@ -163,6 +163,7 @@ test("an idle held review is interrupted in both PR surfaces, and worker-only re
       onOpenInReviews: (target, intent) => routed.push([target, intent]),
     }));
   });
+  await click(button("Board"));
   await click(document.querySelector("button.review-card")!);
   expect(document.querySelector(".review-detail-panel")?.textContent).not.toContain("Start review");
   expect(document.querySelector(".review-detail-panel")?.textContent).toContain("Resume review");
@@ -246,6 +247,7 @@ test("AC4 Keryx review state shows only in the work row: the card body and the l
   const earlier: ReviewCard = { ...pr, number: 103, url: pr.url.replace("101", "103"), localReview: { active: true, ready: false, runState: "other-revision" } };
   const failed: ReviewCard = { ...pr, number: 104, url: pr.url.replace("101", "104"), localReview: { active: false, ready: false, runState: "failed" } };
   await render([running, done, earlier, failed]);
+  await click(document.body.querySelector('button[aria-label="Board"]')!);
   const keryx = /Wave|\d+%|assignments|Review completed|earlier revision|Transcript|Progress unavailable|Failed/;
   const bodies = [...document.body.querySelectorAll(".review-card")];
   expect(bodies).toHaveLength(4);
@@ -295,6 +297,7 @@ test("review.css: the work row's focus ring is drawn inside its buttons, the war
 
 test("the PR panel names the same Flow as the work row, a Flow linked to a bound session included", async () => {
   await render([pr], { flows: [flow("520")], sessions: [session("s1", "Work", { subject, flow: "520-work" }, "2026-11-20T00:00:00Z")] });
+  await click(document.body.querySelector('button[aria-label="Board"]')!);
   expect(rows()[0]!.querySelector('[data-slot="flow"] .pr-work-link')?.textContent).toBe("Flow #520 · In progress");
   await click(document.body.querySelector<HTMLElement>(".review-card")!);
   expect(document.body.querySelector(".review-detail-panel .review-associated-flow")?.textContent).toContain("Flow #520");

@@ -144,7 +144,7 @@ async function waitFor(what: string, ok: () => boolean) {
 }
 const modal = () => document.querySelector<HTMLElement>('.overlay.github-board-modal[data-size="full"]');
 const dialogs = () => document.querySelectorAll('[role="dialog"]');
-const expandButton = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".probe-head button")).find(b => b.textContent?.trim() === "Expand")!;
+const expandButton = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".probe-head button")).find(b => b.textContent?.trim() === (prefs.getPrefs().sidePanelSub.github === "pulls" ? "Open PR board" : "Open Issues board"))!;
 function button(label: string, scope: ParentNode = document) {
   const found = Array.from(scope.querySelectorAll<HTMLButtonElement>("button")).find(b => b.textContent?.trim() === label || b.getAttribute("aria-label") === label);
   if (!found) throw new Error("Missing button " + label);
@@ -173,7 +173,7 @@ describe("AC6: Expand opens the board modal of the shown sub-tab", () => {
     await mount(pullsBoard);
     await expand();
     expect(modal()!.querySelector('[role="dialog"] h2')?.textContent).toBe("Pull requests");
-    await waitFor("the board's card", () => !!modal()!.querySelector(".review-card"));
+    await waitFor("the board's row", () => !!modal()!.querySelector('.review-list-link[data-pr-number="101"]'));
     expect(modal()!.querySelector('section[aria-label="Pull requests"]')).not.toBeNull();
     await click(button("Close", modal()!.querySelector(".dialog-head")!));
     expect(modal()).toBeNull();
@@ -224,7 +224,7 @@ describe("AC6: the Pull requests board inside the modal", () => {
   test("⌘F focuses the board's search; a dialog opened over the board turns ⌘F off", async () => {
     await mount(pullsBoard);
     await expand();
-    await waitFor("the board's card and its filters", () => !!modal()!.querySelector(".review-card")
+    await waitFor("the board's row and its filters", () => !!modal()!.querySelector('.review-list-link[data-pr-number="101"]')
       && !button("Filters", modal()!).disabled);
     const search = modal()!.querySelector<HTMLInputElement>('input[aria-label="Search pull requests"]')!;
     let selected = 0;
@@ -242,14 +242,14 @@ describe("AC6: the Pull requests board inside the modal", () => {
   test("Esc in the board's PR detail closes the detail first; the next Esc closes the modal", async () => {
     await mount(pullsBoard);
     await expand();
-    await waitFor("the board's card", () => !!modal()!.querySelector(".review-card"));
-    await click(modal()!.querySelector<HTMLElement>(".review-card")!);
-    const detail = () => modal()?.querySelector('[aria-label="Pull request #101"]');
+    await waitFor("the board's row", () => !!modal()!.querySelector('.review-list-link[data-pr-number="101"]'));
+    await click(modal()!.querySelector<HTMLElement>('.review-list-link[data-pr-number="101"]')!);
+    const detail = () => modal()?.querySelector('[aria-label="Pull request #101"]') ?? null;
     await waitFor("the detail", () => !!detail());
     // The detail opens inside the board, in the modal: no second dialog.
     expect(dialogs().length).toBe(1);
 
-    const close = button("Close details", detail()!);
+    const close = button("Close details", modal()!);
     close.focus();
     expect(await keydown(close, { key: "Escape" })).toBe(true);
     expect(detail()).toBeNull();

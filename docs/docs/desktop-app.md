@@ -125,7 +125,7 @@ Select a project in the left sidebar. Its navigation is **Sessions**, **Flows**,
 project's GitHub account is connected, the **GitHub** button on the side-panel
 rail (the last group) opens compact pull request and issue lists in the panel:
 waiting on you, yours, others for pull requests, and assigned to you / others
-for issues, with the shown session's item pinned on top. **Expand** opens the
+for issues, with the shown session's item pinned on top. **Open PR board** or **Open Issues board** opens the
 full board over the window. The command palette offers Open pull requests, Open
 issues, Open pull request board and Open issue board while GitHub is connected.
 The board starts with all open pull requests, including drafts and contributions
@@ -640,7 +640,7 @@ subagents and tasks; the Pull requests indicator sits on the **GitHub** button.
   in Chrome 144+). Local projects share browser storage by default; **Settings →
   Browser panel → Sign-ins** restores per-project storage. An SSH project always
   keeps its own.
-- **GitHub** shows compact pull request and issue lists; **Expand** opens the
+- **GitHub** shows compact pull request and issue lists; **Open PR board** or **Open Issues board** opens the
   full board over the window.
 
 The panel remembers the open group and each group's tab. The title bar no
@@ -671,12 +671,10 @@ follows macOS appearance and applies the palette saved for the current mode.
 - ⌘F searches by title or id; there is a board and a list view;
 - a card opens the detail panel: Overview, Criteria, Tasks, Journal, Gates.
 
-Actions in the detail panel run `keryx flow …` in the project. The state
-buttons sit together under the title in lifecycle order — Freeze criteria
-(asks for confirmation), Start, Block/Unblock, Next task — and a button keryx
-would refuse in the flow's current state is greyed out with a tooltip saying
-why (Start stays off until the criteria are frozen); a line under them names
-the next step. Adding a task, recording an attempt and marking a task done
+Actions in the detail panel run `keryx flow …` in the project. Open **Actions**
+for Freeze criteria (asks for confirmation), Start, Block/Unblock, or Next task.
+Unavailable actions show why they are disabled (Start stays off until the
+criteria are frozen). Adding a task, recording an attempt and marking a task done
 are in the Tasks tab. Commands with their own gates (`complete`, `confirm`,
 `recover`, `implemented`, `ac update`, `ac reseal`) are offered as "copy
 command" for a terminal.

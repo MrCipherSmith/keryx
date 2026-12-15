@@ -20,6 +20,7 @@ let ReviewBoard: typeof import("./ReviewBoard").ReviewBoard;
 let badgesEqual: typeof import("./ReviewBoard").badgesEqual;
 let Dialog: typeof import("../components/ui").Dialog;
 let renderKey = 0;
+let lastRenderKey = 0;
 
 beforeAll(async () => {
   registerDom();
@@ -55,8 +56,11 @@ const watcherOff: ReviewWatcherSnapshot = { version: 1, state: "disabled", insta
   lastAttemptAt: null, lastSuccessAt: null, lastError: null, events: [] };
 const watcherDisabled = async () => watcherOff;
 
-function render(load: typeof fetchReviewBoard, cwd = "/project", key = ++renderKey, listRepositories: typeof fetchReviewRepositories = async () => [], loadDetail?: typeof fetchReviewDetail, runCommand?: typeof reviewRun, watcherCommand: typeof reviewWatcher = watcherDisabled, rulesCommand?: typeof reviewRules, extra: Partial<Parameters<typeof ReviewBoard>[0]> = {}) {
-  return act(async () => { root.render(createElement(ReviewBoard, { key, cwd, flows: [], onOpenFlow: () => {}, load, listRepositories, loadDetail, runCommand, watcherCommand, rulesCommand, ...extra })); });
+async function render(load: typeof fetchReviewBoard, cwd = "/project", key = ++renderKey, listRepositories: typeof fetchReviewRepositories = async () => [], loadDetail?: typeof fetchReviewDetail, runCommand?: typeof reviewRun, watcherCommand: typeof reviewWatcher = watcherDisabled, rulesCommand?: typeof reviewRules, extra: Partial<Parameters<typeof ReviewBoard>[0]> = {}, defaultList = false) {
+  const firstRender = key !== lastRenderKey;
+  lastRenderKey = key;
+  await act(async () => { root.render(createElement(ReviewBoard, { key, cwd, flows: [], onOpenFlow: () => {}, load, listRepositories, loadDetail, runCommand, watcherCommand, rulesCommand, ...extra })); });
+  if (firstRender && !defaultList) await click(button("Board"));
 }
 
 const click = (el: HTMLElement) => act(async () => { el.click(); });
@@ -71,6 +75,59 @@ function option(group: string, name: string) {
   if (!label) throw new Error("Missing filter " + group + "/" + name);
   return label.querySelector("input")!;
 }
+
+test("default list shows personal attention and intersecting loaded-sample counts", async () => {
+  const cards = [
+    { ...pr, number: 1, reviewers: ["ANN"], ci: "failed" as const },
+    { ...pr, number: 2, reviewers: ["other"] },
+    { ...pr, number: 3, reviewers: [], addressedReplyIds: ["r1", "r2"] },
+  ];
+  await render(async () => snapshot(cards), "/project", ++renderKey, undefined, undefined, undefined, undefined, undefined, {}, true);
+  expect(button("List").getAttribute("aria-pressed")).toBe("true");
+  expect(document.body.textContent).toContain("Requested from you");
+  expect(document.body.textContent).toContain("Review requested");
+  expect(document.body.textContent).toContain("2 unread replies");
+  expect(button("Needs attention").textContent).toContain("2");
+  await click(button("Needs attention"));
+  expect(document.querySelectorAll(".review-table tbody tr")).toHaveLength(2);
+  await click(button("CI failed"));
+  expect(document.querySelectorAll(".review-table tbody tr")).toHaveLength(1);
+  expect(button("Requested from me").textContent).toContain("1");
+  await click(button("Clear filters"));
+  await click(button("Board"));
+  expect(document.querySelectorAll(".review-card")).toHaveLength(3);
+});
+
+test("PR selection uses one workspace, preserves the board and restores focus after switching", async () => {
+  const second = { ...pr, number: 102, title: "Second PR" };
+  const loadDetail: typeof fetchReviewDetail = async (_cwd, _repo, number) => ({ version: 1, repositoryId: "repo1", viewer: "ann",
+    number, headSha: pr.headSha, fetchedAt: pr.updatedAt, threads: [], reviews: [], comments: [], checks: [], warnings: [] });
+  const runCommand: typeof reviewRun = async () => ({ version: 1, runs: [] });
+  await render(async () => snapshot([pr, second]), "/project", ++renderKey, undefined, loadDetail, runCommand);
+  const board = document.querySelector(".review-board");
+  const cards = Array.from(document.querySelectorAll<HTMLButtonElement>(".review-card"));
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Search pull requests"]');
+  search?.focus();
+  await act(async () => { cards[0]?.click(); });
+  const workspace = document.querySelector(".workspace-layout");
+  const detail = document.querySelector('[role="region"][aria-label="Pull request details"]');
+  expect(workspace).not.toBeNull();
+  expect(detail?.contains(document.activeElement)).toBe(true);
+  expect(cards[0]?.getAttribute("aria-current")).toBe("true");
+  await click(cards[1]!);
+  expect(document.querySelector(".workspace-layout")).toBe(workspace);
+  expect(document.querySelector(".review-board")).toBe(board);
+  expect(cards[1]?.getAttribute("aria-current")).toBe("true");
+  expect(detail?.textContent).toContain("Second PR");
+  await click(button("Filters"));
+  await click(option("Author", "lee"));
+  await click(button("Apply filters"));
+  expect(document.querySelector('[role="region"][aria-label="Pull request details"]')).toBe(detail);
+  expect(detail?.textContent).toContain("Second PR");
+  expect(cards[1]?.getAttribute("aria-current")).toBe("true");
+  await click(button("Close details"));
+  expect(document.activeElement).toBe(cards[0]);
+});
 
 test("shows unassigned colleagues and drafts; board and list share author, team, decision and CI filters", async () => {
   const cards: ReviewCard[] = [
@@ -718,6 +775,11 @@ test("an offline return from merged history restores only the earlier open query
 
 test("details can be resized and stay closed if a removed PR later returns", async () => {
   let cards = [pr];
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    return this.classList.contains("workspace-layout") ? { width: 1200 } as DOMRect : originalRect.call(this);
+  };
+  try {
   await render(async () => snapshot(cards), "/project", ++renderKey, undefined, async () => ({
     version: 1, viewer:"ann", repositoryId:"repo1", number: pr.number, headSha:pr.headSha, fetchedAt:pr.updatedAt,
     comments:[],reviews:[],threads:[],checks:[],warnings:[],
@@ -725,15 +787,17 @@ test("details can be resized and stay closed if a removed PR later returns", asy
   await click(document.body.querySelector<HTMLElement>(".review-card")!);
   const panel = document.body.querySelector<HTMLElement>(".review-detail-panel")!;
   expect(panel.tagName).toBe("ASIDE");
-  const divider = document.body.querySelector<HTMLElement>('[aria-label="Resize pull request details"]')!;
+  const divider = document.body.querySelector<HTMLElement>('[aria-label="Resize details"]')!;
   await act(async () => { divider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
-  expect(panel.style.width).toBe("528px");
+  expect(divider.getAttribute("aria-valuenow")).toBe("544");
+  expect(localStorage.getItem("desktop.workspace.v1.pull-requests.width")).toBe("544");
   cards = [];
   await click(button("Refresh pull requests"));
   expect(document.body.querySelector(".review-detail-panel")).toBeNull();
   cards = [pr];
   await click(button("Refresh pull requests"));
   expect(document.body.querySelector(".review-detail-panel")).toBeNull();
+  } finally { HTMLElement.prototype.getBoundingClientRect = originalRect; }
 });
 
 test("clearing filters preserves the independently entered search", async () => {
@@ -777,6 +841,7 @@ test("one board tick updates every active PR from scoped badges and access denia
         ]};
       },
     })); });
+    await click(button("Board"));
     expect(typeof tick).toBe("function");
     await act(async () => { await tick!(); });
     expect(polls).toBe(1);
@@ -1098,6 +1163,7 @@ test("Review tab signal follows unfiltered open requests to the viewer and backg
   // A completed background poll is shared with the Reviews tab, which keeps its indicator current while hidden.
   expect(polls).toBe(1);
   await show(true);
+  await click(button("Board"));
   await click(button("Filters"));
   await click(option("Author", "bob"));
   await click(button("Apply filters"));
@@ -1242,6 +1308,7 @@ test("a pull request waiting on the viewer that the filters hide is announced in
     key: ++renderKey, cwd: "/hidden-test", flows: [], onOpenFlow() {}, load: async () => snapshot([mineLee, otherBob]), watcherCommand: watcherDisabled,
     onIndicatorChange: indicator => indicators.push(indicator),
   })));
+  await click(button("Board"));
   expect(indicators.at(-1)).toBe("attention");
   expect(Array.from(document.body.querySelectorAll(".review-card .flow-id"), id => id.textContent)).toEqual(["#602"]);
   expect(hint()?.textContent?.trim()).toContain("1");
@@ -1283,6 +1350,7 @@ test("a request hidden only by the search is counted; the hint clears the search
   await act(async () => root.render(createElement(ReviewBoard, {
     key: ++renderKey, cwd: "/hint-search-test", flows: [], onOpenFlow() {}, load: async () => snapshot([mineLee, otherBob]), watcherCommand: watcherDisabled,
   })));
+  await click(button("Board"));
   expect(hint()).toBeNull();
   await typeSearch("602");
   expect(shownNumbers()).toEqual(["#602"]);
@@ -1308,6 +1376,7 @@ test("a carried request outside a fresh historical view is counted and the hint'
       return snapshot(scope === "merged" ? [] : [mineLee]);
     },
   })));
+  await click(button("Board"));
   expect(shownNumbers()).toEqual([]);
   expect(hint()?.getAttribute("aria-label")).toBe(HIDDEN_HINT);
   // While offline the reset would most likely load nothing: only cards of the shown snapshot are counted.
@@ -1335,6 +1404,7 @@ test("no hint on a stale Open fallback for a carried request that no filter hide
     key: ++renderKey, cwd: "/hint-stale-test", flows: [], onOpenFlow() {}, load, watcherCommand: watcherDisabled,
     onIndicatorChange: indicator => indicators.push(indicator),
   })));
+  await click(button("Board"));
   // The period view carries #601; the cached Open snapshot from the first load predates it.
   expect(shownNumbers()).toEqual(["#601"]);
   offline = true;
@@ -1714,6 +1784,7 @@ for (const grouping of ["Status", "My role"] as const) {
         key: ++renderKey, cwd: "/project", flows: [], onOpenFlow() {}, load: async () => snapshot(cards), watcherCommand: watcherDisabled,
         loadBadges: async (_cwd, key, subjects) => ({ version: 1, ...key, cards: subjects.map(card => ({ ...card, localReview: badges[polls++]! })) }),
       })); });
+      await click(button("Board"));
       if (grouping === "My role") await chooseGrouping("My role");
       const layout = () => ({ lanes: allLanes(), shown: document.body.querySelectorAll(".review-card").length });
       const before = layout();
@@ -1826,4 +1897,65 @@ test("a PR whose current range's Keryx review is published shows a Reviewed tag 
   expect(tag(202)?.classList.contains("pr-approved")).toBe(true);
   expect(tag(203)?.textContent).toBe("Reviewed");
   expect(tag(204) ?? null).toBeNull();
+});
+
+
+test("quick filter names stay stable while descriptions expose the current sample count", async () => {
+  await render(async () => snapshot([{ ...pr, reviewers: ["ann"] }, { ...pr, number: 102, reviewers: [] }]));
+  const requested = button("Requested from me");
+  expect(requested.getAttribute("aria-label")).toBe("Requested from me");
+  expect(requested.getAttribute("aria-description")).toBe("1 match in the loaded sample");
+  await click(requested);
+  expect(requested.getAttribute("aria-description")).toBe("1 match in the loaded sample");
+  expect(button("Mine").getAttribute("aria-description")).toBe("0 matches in the loaded sample");
+});
+
+// Happy DOM has no layout: model independently scrolling lanes and record the browser scroll request.
+async function withAnchorGeometry(visible: number, offscreen: number | null, run: (scrolled: number[]) => Promise<void>) {
+  const rect = HTMLElement.prototype.getBoundingClientRect;
+  const scroll = HTMLElement.prototype.scrollIntoView;
+  const box = (left: number, right: number, top = 0, bottom = 100) => ({ left, right, top, bottom, width: right - left, height: bottom - top, x: left, y: top, toJSON() {} }) as DOMRect;
+  const scrolled: number[] = [];
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    const number = Number(this.dataset.prNumber);
+    if (this.tagName === "TR") return this.querySelector(`[data-pr-number="${visible}"]`) ? box(0, 100, -30, 30) : box(0, 100, 200, 220);
+    if (number === visible && this.classList.contains("review-list-link") && offscreen === visible)
+      return box(-80, -10, -30, -10);
+    if (number) return number === visible ? box(10, 50, 10, 30) : number === offscreen ? box(210, 250, 10, 30) : box(10, 50, 200, 220);
+    if (this.classList.contains("lane-body")) return this.querySelector(`[data-pr-number="${offscreen}"]`) ? box(200, 300) : box(0, 100);
+    if (this.classList.contains("review-lanes") || this.classList.contains("flow-list-wrap")) return box(0, 100);
+    return rect.call(this);
+  };
+  HTMLElement.prototype.scrollIntoView = function () { scrolled.push(Number(this.dataset.prNumber)); };
+  try { await run(scrolled); } finally { HTMLElement.prototype.getBoundingClientRect = rect; HTMLElement.prototype.scrollIntoView = scroll; }
+}
+
+test("switching from horizontally scrolled board ignores cards in offscreen lanes", async () => {
+  const cards: ReviewCard[] = [{ ...pr, number: 1, draft: true }, { ...pr, number: 2 }];
+  await render(async () => snapshot(cards));
+  await withAnchorGeometry(2, 1, async scrolled => {
+    await click(button("List"));
+    expect(scrolled).toEqual([2]);
+  });
+});
+
+test("switching list to board reveals and anchors a PR beyond its lane page", async () => {
+  const cards = Array.from({ length: 45 }, (_, i) => ({ ...pr, number: i + 1 }));
+  await render(async () => snapshot(cards), "/project", ++renderKey, undefined, undefined, undefined, undefined, undefined, {}, true);
+  await withAnchorGeometry(35, 35, async scrolled => {
+    await click(button("Board"));
+    expect(scrolled).toEqual([35]);
+    expect(document.querySelector('[data-pr-number="35"]')).not.toBeNull();
+    expect(document.querySelectorAll(".review-card").length).toBeLessThanOrEqual(45);
+  });
+});
+
+test("switching board to list reveals and anchors a PR beyond the list page", async () => {
+  const cards: ReviewCard[] = Array.from({ length: 160 }, (_, i) => ({ ...pr, number: i + 1, decision: i === 159 ? "APPROVED" : "REVIEW_REQUIRED" }));
+  await render(async () => snapshot(cards));
+  await withAnchorGeometry(160, null, async scrolled => {
+    await click(button("List"));
+    expect(scrolled).toEqual([160]);
+    expect(document.querySelector('[data-pr-number="160"]')).not.toBeNull();
+  });
 });

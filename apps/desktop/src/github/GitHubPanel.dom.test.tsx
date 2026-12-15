@@ -323,13 +323,37 @@ describe("AC5: Pull requests sections", () => {
       );
     });
     await waitFor("the account", () => text().includes("@ann"));
-    const expand = button("Expand");
+    const expand = button("Open PR board");
     expect(expand.getAttribute("aria-haspopup")).toBe("dialog");
     await click(expand);
     await act(async () => { prefs.setPrefs({ sidePanelSub: { ...prefs.getPrefs().sidePanelSub, github: "issues" } }); });
-    await click(button("Expand"));
+    await click(button("Open Issues board"));
     await click(Array.from(document.querySelectorAll("button")).find(b => b.textContent?.includes("@ann"))!);
     expect(calls).toEqual(["pulls", "issues", "account"]);
+  });
+
+  test("attention uses receipts, preserves other reasons, and filters can be cleared", async () => {
+    prefs.setPrefs({ githubCollapsedSections: [] });
+    const github = backend([pr(1, { addressedReplyIds: ["read"] }), pr(2, { addressedReplyIds: ["unread"] }),
+      pr(3, { reviewers: ["ANN"] }), pr(4, { author: "ann", decision: "CHANGES_REQUESTED" }), pr(5)]);
+    reads.markRepliesRead("ann", "repo1", 1, ["read"]);
+    await mount(github.deps);
+    await waitFor("the rows", () => inSection("pulls:others").length === 3);
+    expect(text()).toContain("5 of 5 pull requests");
+    expect(panel().querySelector('.github-row[aria-label^="#3,"] [data-mark="requested"]')?.textContent).toBe("Review requested from you");
+    expect(panel().querySelector('.github-row[aria-label^="#5,"] [data-mark="requested"]')).toBeNull();
+    await click(button("Needs attention"));
+    expect(text()).toContain("3 of 5 pull requests");
+    expect(inSection("pulls:others")).toEqual([rowName(github.state.cards[1]!)]);
+    await act(async () => { reads.markRepliesRead("ann", "repo1", 2, ["unread"]); });
+    await waitFor("receipt filtering", () => text().includes("2 of 5 pull requests"));
+    await type("Search pull requests", "missing");
+    expect(text()).toContain("0 of 5 pull requests");
+    await click(button("Clear filters"));
+    expect(text()).toContain("5 of 5 pull requests");
+    expect(button("Needs attention").getAttribute("aria-pressed")).toBe("false");
+    expect((document.querySelector('input[aria-label="Search pull requests"]') as HTMLInputElement).value).toBe("");
+    expect(buttons("Clear filters")).toHaveLength(0);
   });
 
   test("the head names the repository the lists read: the snapshot's, else the one read through this computer", async () => {
@@ -520,6 +544,7 @@ describe("AC5: Issues list", () => {
     const issues = issueBackend([[issue(1, ["ann"]), issue(2, ["lee"]), issue(4)]]);
     await mount(backend([]).deps, { issueRequest: issues.request });
     await waitFor("the issues", () => sectionNames().length > 0);
+    expect(text()).toContain("3 of 3 loaded issues");
     const before = issues.calls.length;
     await type("Search issues", "#2");
     expect(inSection("issues:others")).toEqual(["org/repo#2, Issue 2, Open"]);
@@ -527,6 +552,12 @@ describe("AC5: Issues list", () => {
     await type("Search issues", "");
     await click(button("My issues"));
     expect(sectionNames()).toEqual(["Assigned to you"]);
+    expect(text()).toContain("1 of 3 loaded issues");
+    await type("Search issues", "missing");
+    expect(text()).toContain("0 of 3 loaded issues");
+    await click(button("Clear filters"));
+    expect(text()).toContain("3 of 3 loaded issues");
+    expect(button("My issues").getAttribute("aria-pressed")).toBe("false");
     await settle();
     expect(issues.calls.length).toBe(before);
   });
