@@ -21,6 +21,7 @@ export function WorkspaceLayout({ module, selectionKey, main, detail, onClose, d
   const wasOpen = useRef(false);
   const lastDetailFocus = useRef<HTMLElement | null>(null);
   const lastWorkspaceFocus = useRef<HTMLElement | null>(null);
+  const focusBeforeResize = useRef<HTMLElement | null>(null);
   const overlayAbove = useOverlayOpen();
   const [available, setAvailable] = useState(0);
   const [maximized, setMaximized] = useState(false);
@@ -37,7 +38,14 @@ export function WorkspaceLayout({ module, selectionKey, main, detail, onClose, d
     const measure = () => setAvailable(element.getBoundingClientRect().width);
     measure();
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(entries => { const entry = entries[0]; if (entry) setAvailable(entry.contentRect.width); });
+    const observer = new ResizeObserver(entries => {
+      const entry = entries[0];
+      if (!entry) return;
+      const active = document.activeElement;
+      // Removing the focused control can fire blur during the DOM commit.
+      focusBeforeResize.current = active instanceof HTMLElement && element.contains(active) ? active : null;
+      setAvailable(entry.contentRect.width);
+    });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -65,11 +73,12 @@ export function WorkspaceLayout({ module, selectionKey, main, detail, onClose, d
     }
   }, [hideMain]);
   useLayoutEffect(() => {
-    const target = lastWorkspaceFocus.current;
+    const target = lastWorkspaceFocus.current ?? focusBeforeResize.current;
+    focusBeforeResize.current = null;
     if (open && target && !target.isConnected && document.activeElement === document.body) {
       (detailRef.current?.querySelector<HTMLElement>("[data-workspace-heading]") ?? detailRef.current)?.focus();
     }
-  }, [open, narrow, hideMain, max]);
+  }, [open, available, hideMain]);
   function keyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || overlayAbove()) return;
     const target = event.target;
