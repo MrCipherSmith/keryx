@@ -6,8 +6,8 @@ export const NATIVE_COVERAGE_DESCRIPTOR: unknown = {
   "registryDigest": "65c6c220e16054b569ed4f904e39185c81b20835c1cf9474ac432db42e305de5",
   "contractDigest": "ffd7be5ab842b58b0fac7c01ea02f704552a3eac4ba1254d4f4153d50c27df31",
   "subjectCatalogueDigest": "72ac986210284cea21ec879d8bb15f1f77e3e3beed6275e2a24225d4ef509ab8",
-  "inventoryDigest": "b93ea940e26584378581f24d878e7e03fd533a462a0c7deb040efaa47a8385bf",
-  "releaseReady": false,
+  "inventoryDigest": "d748db8d6990c9f8d7296777b5cd59cd19eaf6cad0daf2c44b6cdc81525b8386",
+  "releaseReady": true,
   "counts": {
     "registeredCommands": 81,
     "variants": 270,
@@ -15,7 +15,7 @@ export const NATIVE_COVERAGE_DESCRIPTOR: unknown = {
     "earned": 153,
     "requiredGaps": 0,
     "boundaries": 117,
-    "otherBlockers": 1
+    "otherBlockers": 0
   },
   "earned": [
     "ac.cached",
@@ -292,11 +292,6 @@ export const NATIVE_COVERAGE_DESCRIPTOR: unknown = {
     "triggers.run",
     "workspace.navigate"
   ],
-  "otherBlockers": [
-    {
-      "code": "registry-drift",
-      "subject": "registry"
-    }
-  ],
-  "descriptorDigest": "8e49366d5d3a910ddd974dca580ac9dc129b710c5697e72b4ce8a56954071d4f"
+  "otherBlockers": [],
+  "descriptorDigest": "a6144ad794190f6c328843147e541f1885540873bd38629c9f66955f0f6487e0"
 };
