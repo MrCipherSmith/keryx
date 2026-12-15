@@ -7,13 +7,18 @@ import {
   createProgressFixturePort,
   ensurePrProgressComment,
   ensureStartedProgressCommentForReview,
+  finalizePrProgressComment,
+  finalizeProgressCommentForReview,
+  findingsFromCounts,
   guardProgressGitHubRequest,
   parseProgressMarkers,
   prProgressStatePath,
+  progressStatusFromDeskFinish,
   readProgressCommentState,
   renderProgressCommentBody,
   renderProgressMarker,
   scrubProgressSnapshot,
+  tickPrProgressComment,
   type ProgressSnapshot,
 } from "./pr-progress-comment";
 
@@ -277,5 +282,204 @@ describe("review start hook + throttle", () => {
     now += 1_000;
     expect(throttle.shouldUpdate("started", "b")).toEqual({ update: true, reason: "interval" });
     expect(throttle.shouldUpdate("completed", "b")).toEqual({ update: true, reason: "terminal" });
+  });
+
+  test("tick PATCHes in_progress when throttle allows and soft-skips when throttled", async () => {
+    const cwd = await tempCwd();
+    const port = createProgressFixturePort();
+    let now = 1_000;
+    const throttle = new ProgressCommentThrottle(5_000, () => now);
+
+    const first = await tickPrProgressComment({
+      cwd,
+      repo: "acme/app",
+      number: 21,
+      reviewId: "2026-12-15-review-flow-demo",
+      stageLabel: "wave 1",
+      findings: [{ severity: "major", summary: "null check missing" }],
+      port,
+      throttle,
+      now: () => "2026-12-15T09:00:00.000Z",
+    });
+    expect(first).toMatchObject({ ok: true, created: true });
+    expect(port.comments.get(1)?.body).toContain("## Keryx review — in progress");
+    expect(port.comments.get(1)?.body).toContain("**Stage:** wave 1");
+    expect(port.comments.get(1)?.body).toContain("- major: null check missing");
+
+    const throttled = await tickPrProgressComment({
+      cwd,
+      repo: "acme/app",
+      number: 21,
+      reviewId: "2026-12-15-review-flow-demo",
+      stageLabel: "wave 1",
+      port,
+      throttle,
+    });
+    expect(throttled).toMatchObject({ ok: false, reason: "throttled" });
+    expect(port.writes).toHaveLength(1);
+
+    now += 5_000;
+    const again = await tickPrProgressComment({
+      cwd,
+      repo: "acme/app",
+      number: 21,
+      reviewId: "2026-12-15-review-flow-demo",
+      stageLabel: "wave 1",
+      port,
+      throttle,
+      now: () => "2026-12-15T09:01:00.000Z",
+    });
+    expect(again).toMatchObject({ ok: true, created: false, commentId: 1 });
+    expect(port.writes.map((write) => write.method)).toEqual(["POST", "PATCH"]);
+  });
+
+  test("tick stage change bypasses interval; 404 recreate still works", async () => {
+    const cwd = await tempCwd();
+    const port = createProgressFixturePort();
+    const throttle = new ProgressCommentThrottle(60_000, () => 1_000);
+
+    const created = await tickPrProgressComment({
+      cwd,
+      repo: "acme/app",
+      number: 22,
+      reviewId: "2026-12-15-review-flow-demo",
+      stageLabel: "preparing",
+      port,
+      throttle,
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    port.comments.delete(created.commentId);
+
+    const afterDelete = await tickPrProgressComment({
+      cwd,
+      repo: "acme/app",
+      number: 22,
+      reviewId: "2026-12-15-review-flow-demo",
+      stageLabel: "reviewing logic",
+      port,
+      throttle,
+    });
+    expect(afterDelete.ok).toBe(true);
+    if (!afterDelete.ok) return;
+    expect(afterDelete.created).toBe(true);
+    expect(afterDelete.commentId).not.toBe(created.commentId);
+    expect(port.writes.map((write) => write.method)).toEqual(["POST", "PATCH", "POST"]);
+  });
+
+  test("finalize always writes terminal status even while throttle would block ticks", async () => {
+    const cwd = await tempCwd();
+    const port = createProgressFixturePort();
+    const throttle = new ProgressCommentThrottle(60_000, () => 1_000);
+
+    await tickPrProgressComment({
+      cwd,
+      repo: "acme/app",
+      number: 30,
+      reviewId: "2026-12-15-review-flow-demo",
+      stageLabel: "running",
+      port,
+      throttle,
+    });
+    expect(
+      await tickPrProgressComment({
+        cwd,
+        repo: "acme/app",
+        number: 30,
+        reviewId: "2026-12-15-review-flow-demo",
+        stageLabel: "running",
+        port,
+        throttle,
+      }),
+    ).toMatchObject({ ok: false, reason: "throttled" });
+
+    for (const status of ["completed", "failed", "cancelled"] as const) {
+      const portN = createProgressFixturePort();
+      const throttleN = new ProgressCommentThrottle(60_000, () => 1_000);
+      await ensurePrProgressComment({
+        cwd,
+        repo: "acme/app",
+        number: 40 + ["completed", "failed", "cancelled"].indexOf(status),
+        port: portN,
+        snapshot: snapshot({ status: "in_progress", stageLabel: "mid" }),
+      });
+      // Force throttle into a "would block" state.
+      throttleN.shouldUpdate("in_progress", "mid");
+      expect(throttleN.shouldUpdate("in_progress", "mid").update).toBe(false);
+
+      const result = await finalizePrProgressComment({
+        cwd,
+        repo: "acme/app",
+        number: 40 + ["completed", "failed", "cancelled"].indexOf(status),
+        reviewId: "2026-12-15-review-flow-demo",
+        status,
+        stageLabel: `ended ${status}`,
+        findings: findingsFromCounts({ major: 2, minor: 1 }),
+        port: portN,
+        throttle: throttleN,
+        now: () => "2026-12-15T10:00:00.000Z",
+      });
+      expect(result).toMatchObject({ ok: true, created: false });
+      const body = portN.comments.get(1)?.body ?? "";
+      expect(body).toContain(`## Keryx review — ${status}`);
+      expect(body).toContain(`**Stage:** ended ${status}`);
+      expect(body).toContain("- major: 2 major findings");
+    }
+
+    const hook = await finalizeProgressCommentForReview({
+      cwd,
+      targetRef: "acme/app#31",
+      reviewId: "2026-12-15-review-flow-demo",
+      status: "completed",
+      stageLabel: "review complete",
+      port,
+      throttle,
+      resolveRepo: async () => ({ repo: "acme/app", number: 30 }),
+    });
+    expect(hook).toMatchObject({ ok: true, commentId: 1 });
+    expect(port.comments.get(1)?.body).toContain("## Keryx review — completed");
+  });
+
+  test("findingsFromCounts and desk finish mapping stay public-safe", () => {
+    expect(findingsFromCounts({ blocker: 1, major: 0, minor: 3, info: 2 })).toEqual([
+      { severity: "blocker", summary: "1 blocker finding" },
+      { severity: "minor", summary: "3 minor findings" },
+      { severity: "info", summary: "2 info findings" },
+    ]);
+    expect(progressStatusFromDeskFinish("completed")).toBe("completed");
+    expect(progressStatusFromDeskFinish("cancelled")).toBe("cancelled");
+    expect(progressStatusFromDeskFinish("failed")).toBe("failed");
+    expect(progressStatusFromDeskFinish("partial")).toBe("failed");
+    expect(progressStatusFromDeskFinish("budget")).toBe("failed");
+  });
+
+  test("tick soft-skips durable 403 without hammering", async () => {
+    const cwd = await tempCwd();
+    const port = createProgressFixturePort([], { fail: { POST: 403 } });
+    const throttle = new ProgressCommentThrottle(1, () => Date.now());
+    const first = await tickPrProgressComment({
+      cwd,
+      repo: "acme/app",
+      number: 50,
+      reviewId: "r1",
+      stageLabel: "go",
+      port,
+      throttle,
+    });
+    expect(first.ok).toBe(false);
+    if (first.ok) return;
+    expect(first.reason).toContain("403");
+    const calls = port.calls.length;
+    const again = await tickPrProgressComment({
+      cwd,
+      repo: "acme/app",
+      number: 50,
+      reviewId: "r1",
+      stageLabel: "go again",
+      port,
+      throttle,
+    });
+    expect(again.ok).toBe(false);
+    expect(port.calls).toHaveLength(calls);
   });
 });

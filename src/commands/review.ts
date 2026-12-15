@@ -244,7 +244,10 @@ import {
   type GitHubPort,
   type PrCommentState,
 } from "../review/pr-comments";
-import { ensureStartedProgressCommentForReview } from "../review/pr-progress-comment";
+import {
+  ensureStartedProgressCommentForReview,
+  finalizeProgressCommentForReview,
+} from "../review/pr-progress-comment";
 import {
   DEFAULT_MAX_FINDINGS_PER_REVIEWER,
   MAX_REVIEWERS_PER_WAVE_FULL,
@@ -1323,7 +1326,7 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   console.log(`flow: ${result.manifest.flow?.id ?? "none"}`);
   if (result.premisesCarriedForward === true) console.log("premise claims: carried forward, the holds from this package's previous findings.json (no --premises given; the held findings are unchanged)");
   // KER-18: one PR progress comment at start (status=started). Soft-skips when gh/token/permission is missing.
-  // TODO(KER-18 slice 2): throttle stage → in_progress from desk/autonomous ticks; set completed|failed|cancelled on terminal transitions.
+  // Stage ticks (in_progress) and terminal statuses land from desk-run-service / review complete.
   if (mode === "review-flow" && targetKind === "pr") {
     const progress = await ensureStartedProgressCommentForReview({
       cwd,
@@ -5324,6 +5327,22 @@ async function runComplete(args: string[], seams?: ReviewCommandSeams): Promise<
   }
   console.log(`# managed review complete: ${manifest.reviewId}`);
   console.log(`status: ${manifest.status}`);
+  // KER-18: terminal progress comment → completed (PR targets only). Soft-skips; never blocks complete.
+  if (manifest.target.kind === "pr") {
+    const progress = await finalizeProgressCommentForReview({
+      cwd: process.cwd(),
+      targetRef: manifest.target.ref,
+      reviewId: manifest.reviewId,
+      status: "completed",
+      stageLabel: "review complete",
+      ...(manifest.target.head === undefined ? {} : { headSha: manifest.target.head }),
+    });
+    if (progress.ok) {
+      console.log(`progress comment: ${progress.url ?? `#${progress.commentId}`}`);
+    } else {
+      console.error(`progress comment skipped: ${progress.reason}`);
+    }
+  }
   if (readiness !== undefined) console.log(readinessLine(readiness));
   if (estimateLine !== undefined) console.log(estimateLine);
   const rolesLine = optionalRolesLine(rolesNotRun ?? []);
