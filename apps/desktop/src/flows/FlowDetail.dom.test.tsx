@@ -8,6 +8,8 @@ let deferredAction: Promise<unknown> | null = null;
 let detailCard = card;
 let deferredRead: Promise<unknown> | null = null;
 const calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
+// bun keeps a mocked module for the whole process: keep the real one to put back when this file ends.
+const realBackend = { ...(await import("../platform/backend")) };
 mock.module("../platform/backend", () => ({
   invoke: async (command: string, args?: Record<string, unknown>) => {
     calls.push({ command, args });
@@ -31,7 +33,7 @@ beforeAll(async () => {
   host = document.createElement("div"); document.body.append(host);
   root = (await import("react-dom/client")).createRoot(host);
 });
-afterAll(async () => { await React.act(() => root.unmount()); host.remove(); await unregisterDom(); });
+afterAll(async () => { await React.act(() => root.unmount()); host.remove(); await unregisterDom(); mock.module("../platform/backend", () => realBackend); });
 
 function button(text: string): HTMLButtonElement | undefined {
   return Array.from(host.querySelectorAll("button")).find((el) => el.querySelector(".menu-label")?.textContent?.trim() === text || el.textContent?.trim() === text);
