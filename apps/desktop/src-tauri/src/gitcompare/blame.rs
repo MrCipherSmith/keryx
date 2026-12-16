@@ -14,7 +14,7 @@ use std::path::Path;
 use tauri::{Manager, State, Webview};
 
 /// Blame output and a working file larger than this are cut; the lines read so far are returned.
-const BLAME_CAP: usize = 8 * 1024 * 1024;
+pub(crate) const BLAME_CAP: usize = 8 * 1024 * 1024;
 /// The abbreviated commit hash shown in the gutter.
 const SHORT_HASH: usize = 7;
 
@@ -56,18 +56,24 @@ pub async fn git_blame(state: State<'_, AppState>, roots: State<'_, PanelRoots>,
 /// Blame of `path` (relative to the repository's top level, as the changes listing reports it)
 /// at `rev` in the repository holding `root`. A git timeout is `timed_out`, not an error.
 fn blame_in(root: &Path, path_env: Option<&str>, rev: &str, path: &str) -> Result<BlameLines, String> {
+    check_args(rev, path)?;
+    finish(rev, blame_lines(root, path_env, rev, path))
+}
+
+/// The revision and path a blame may be asked for: refused before git or a host sees them.
+pub(crate) fn check_args(rev: &str, path: &str) -> Result<(), String> {
     if rev != WORKTREE && !valid_rev(rev) {
         return Err("invalid revision".into());
     }
     if !lexically_safe(path) {
         return Err("invalid path".into());
     }
-    finish(rev, blame_lines(root, path_env, rev, path))
+    Ok(())
 }
 
 /// Maps the outcome of a blame run to the answer: the bounded runner's `git timed out` becomes
 /// `timedOut: true` with no lines; any other error stays an error.
-fn finish(rev: &str, result: Result<BTreeMap<u32, BlameLine>, String>) -> Result<BlameLines, String> {
+pub(crate) fn finish(rev: &str, result: Result<BTreeMap<u32, BlameLine>, String>) -> Result<BlameLines, String> {
     match result {
         Ok(lines) => Ok(BlameLines { rev: rev.to_string(), lines, timed_out: false }),
         Err(e) if e == "git timed out" => Ok(BlameLines { rev: rev.to_string(), lines: BTreeMap::new(), timed_out: true }),
@@ -122,7 +128,7 @@ fn uncommitted_file(top: &Path, path: &str) -> Result<BTreeMap<u32, BlameLine>, 
     Ok((1u32..).zip(text.lines()).map(|(n, _)| (n, uncommitted())).collect())
 }
 
-fn uncommitted() -> BlameLine {
+pub(crate) fn uncommitted() -> BlameLine {
     BlameLine { committed: false, ..BlameLine::default() }
 }
 
@@ -136,7 +142,7 @@ struct CommitMeta {
 
 /// Parses `git blame --porcelain`: a header `<sha> <orig> <final> [<count>]` precedes each line,
 /// the commit's details follow only its first header, and the line text starts with a tab.
-fn parse_porcelain(text: &str) -> BTreeMap<u32, BlameLine> {
+pub(crate) fn parse_porcelain(text: &str) -> BTreeMap<u32, BlameLine> {
     let mut metas: HashMap<&str, CommitMeta> = HashMap::new();
     let mut current: Option<(&str, u32)> = None;
     let mut lines = BTreeMap::new();

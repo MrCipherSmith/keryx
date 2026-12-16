@@ -22,11 +22,11 @@ pub struct FetchPrHead {
 }
 
 impl FetchPrHead {
-    fn fetched() -> Self {
+    pub(crate) fn fetched() -> Self {
         Self { ok: true, message: None }
     }
 
-    fn failed(message: impl Into<String>) -> Self {
+    pub(crate) fn failed(message: impl Into<String>) -> Self {
         Self { ok: false, message: Some(message.into()) }
     }
 }
@@ -34,21 +34,33 @@ impl FetchPrHead {
 /// Fetch `refs/pull/<pr_number>/head` from `origin` into the clone at `dir`, and nothing else.
 /// Git's stderr is the message of a failure; a PR number of 0 is refused without running git.
 pub(crate) fn fetch_pr_head_in(dir: &Path, path_env: Option<&str>, pr_number: u64) -> FetchPrHead {
-    if pr_number == 0 {
-        return FetchPrHead::failed("A pull request number must be a positive integer.");
-    }
-    let refspec = format!("refs/pull/{pr_number}/head");
-    match run_git(&["fetch", "--no-tags", "origin", &refspec], dir, path_env, MESSAGE_CAP) {
+    let Some(argv) = fetch_argv(pr_number) else { return not_positive() };
+    let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+    match run_git(&args, dir, path_env, MESSAGE_CAP) {
         Err(message) => FetchPrHead::failed(message),
-        Ok(out) if out.status.success() => FetchPrHead::fetched(),
-        Ok(out) => {
-            let stderr = out.stderr.trim();
-            if stderr.is_empty() {
-                FetchPrHead::failed(format!("git fetch failed ({})", out.status))
-            } else {
-                FetchPrHead::failed(stderr)
-            }
-        }
+        Ok(out) => fetch_outcome(out.status.success(), &out.stderr, &out.status.to_string()),
+    }
+}
+
+/// The git arguments that fetch only `refs/pull/<N>/head` from `origin`; `None` for 0.
+pub(crate) fn fetch_argv(pr_number: u64) -> Option<Vec<String>> {
+    (pr_number != 0).then(|| ["fetch", "--no-tags", "origin"].map(String::from).into_iter().chain([format!("refs/pull/{pr_number}/head")]).collect())
+}
+
+pub(crate) fn not_positive() -> FetchPrHead {
+    FetchPrHead::failed("A pull request number must be a positive integer.")
+}
+
+/// The answer for one finished fetch: git's stderr is the message of a failure.
+pub(crate) fn fetch_outcome(success: bool, stderr: &str, status: &str) -> FetchPrHead {
+    if success {
+        return FetchPrHead::fetched();
+    }
+    let stderr = stderr.trim();
+    if stderr.is_empty() {
+        FetchPrHead::failed(format!("git fetch failed ({status})"))
+    } else {
+        FetchPrHead::failed(stderr)
     }
 }
 

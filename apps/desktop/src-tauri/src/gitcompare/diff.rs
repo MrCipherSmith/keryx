@@ -60,7 +60,7 @@ fn valid_rev(rev: &str, new_side: bool) -> bool {
     rev == "HEAD" || (new_side && rev == WORKTREE) || ((4..=64).contains(&rev.len()) && rev.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-fn check_base(base: &BaseRef) -> Result<(), String> {
+pub(crate) fn check_base(base: &BaseRef) -> Result<(), String> {
     if valid_rev(&base.from_rev, false) && valid_rev(&base.to_rev, true) {
         Ok(())
     } else {
@@ -69,7 +69,7 @@ fn check_base(base: &BaseRef) -> Result<(), String> {
 }
 
 /// `git diff` arguments for one listing flavour (`--name-status` or `--numstat`) of `base`.
-fn diff_args<'a>(flag: &'a str, base: &'a BaseRef) -> Vec<&'a str> {
+pub(crate) fn diff_args<'a>(flag: &'a str, base: &'a BaseRef) -> Vec<&'a str> {
     let mut args = vec!["diff", "-z", "-M", "--no-color", "--no-ext-diff", flag, base.from_rev.as_str()];
     if base.to_rev != WORKTREE {
         args.push(&base.to_rev);
@@ -89,7 +89,7 @@ fn status_letter(code: &str) -> &'static str {
 
 /// Parses `git diff --name-status -z -M`: `M\0path\0`, `R100\0old\0new\0`. Stops at `limit` files
 /// and reports whether more followed.
-fn parse_name_status(text: &str, limit: usize) -> (Vec<CompareFile>, bool) {
+pub(crate) fn parse_name_status(text: &str, limit: usize) -> (Vec<CompareFile>, bool) {
     let mut files = Vec::new();
     let mut fields = text.split('\0');
     while let Some(code) = fields.next() {
@@ -116,7 +116,7 @@ fn parse_name_status(text: &str, limit: usize) -> (Vec<CompareFile>, bool) {
 
 /// Parses `git diff --numstat -z -M` into `path -> (added, removed, binary)`: `1\t2\tpath\0`, or
 /// `1\t2\t\0old\0new\0` for a rename; `-\t-` marks a binary file.
-fn parse_numstat(text: &str) -> HashMap<String, (u32, u32, bool)> {
+pub(crate) fn parse_numstat(text: &str) -> HashMap<String, (u32, u32, bool)> {
     let mut stats = HashMap::new();
     let mut fields = text.split('\0');
     while let Some(rec) = fields.next() {
@@ -209,8 +209,7 @@ fn list(root: &Path, base: &BaseRef, path_env: Option<&str>) -> Result<(PathBuf,
 }
 
 fn file_diff(top: &Path, base: &BaseRef, file: &CompareFile, path_env: Option<&str>) -> Result<FileDiff, String> {
-    let mut diff = FileDiff { path: file.path.clone(), status: file.status.clone(), ..Default::default() };
-    let literal = |p: &str| format!(":(top,literal){p}");
+    let diff = FileDiff { path: file.path.clone(), status: file.status.clone(), ..Default::default() };
     let out = if file.status == "?" {
         // Not known to git yet: diff against nothing. Exit 1 means "differs", not failure.
         let o = run_git(&["diff", "--no-index", "--no-color", "--no-ext-diff", "--", "/dev/null", &file.path], top, path_env, DIFF_CAP + 1)?;
@@ -219,28 +218,41 @@ fn file_diff(top: &Path, base: &BaseRef, file: &CompareFile, path_env: Option<&s
         }
         o
     } else {
-        let mut specs = vec![literal(&file.path)];
-        specs.extend(file.orig_path.iter().map(|p| literal(p)));
-        let mut args = vec!["diff", "-M", "--no-color", "--no-ext-diff", base.from_rev.as_str()];
-        if base.to_rev != WORKTREE {
-            args.push(&base.to_rev);
-        }
-        args.push("--");
-        args.extend(specs.iter().map(String::as_str));
+        let args = tracked_diff_args(base, file);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let o = run_git(&args, top, path_env, DIFF_CAP + 1)?;
         if !o.status.success() {
             return Err("git diff failed".into());
         }
         o
     };
-    if out.stdout.len() > DIFF_CAP {
+    Ok(fill_diff(diff, out.stdout))
+}
+
+/// `git diff` arguments (after the program) for one listed, tracked file of `base`: the file and,
+/// for a rename, its old path, as literal top-level pathspecs.
+pub(crate) fn tracked_diff_args(base: &BaseRef, file: &CompareFile) -> Vec<String> {
+    let literal = |p: &str| format!(":(top,literal){p}");
+    let mut args: Vec<String> = ["diff", "-M", "--no-color", "--no-ext-diff", base.from_rev.as_str()].map(String::from).into();
+    if base.to_rev != WORKTREE {
+        args.push(base.to_rev.clone());
+    }
+    args.push("--".into());
+    args.push(literal(&file.path));
+    args.extend(file.orig_path.iter().map(|p| literal(p)));
+    args
+}
+
+/// Puts a diff's text into `diff`, or marks it too large or binary, as the Changes tab does.
+pub(crate) fn fill_diff(mut diff: FileDiff, stdout: String) -> FileDiff {
+    if stdout.len() > DIFF_CAP {
         diff.too_large = true;
-    } else if is_binary(&out.stdout) {
+    } else if is_binary(&stdout) {
         diff.binary = true;
     } else {
-        diff.text = Some(out.stdout);
+        diff.text = Some(stdout);
     }
-    Ok(diff)
+    diff
 }
 
 /// Lists `base` and remembers the listing for `diff_listed`.
