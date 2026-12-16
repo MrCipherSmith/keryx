@@ -5,10 +5,13 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-17
+
+**Keryx Desktop 0.4.1** bundles Keryx CLI 0.6.1. The headline is the assistant chat follow-ups: text sent to a project is marked as the assistant's, late answers reach the chat as a system note, chat-model and rights edits are safer, and every non-read-only tool asks the operator after `sessions_list`. Guide: `docs/docs/guides/assistant-chat.md`.
+
 ### Added
 
 - `bench/rules-ab` suite `ux`: a small back-office app with 28 planted usability, accessibility, deceptive-pattern and AI-UX defects across a sign-up form, an orders table and an AI assistant panel, each tagged with the `ux-guidelines` IDs it breaks, plus a clean control. Measures recall, valid extras, noise and decoys for `review-ui-ux`; the answer key lives on the research branch.
-
 - Assistant chat: text the assistant sends to a project session is marked "From the assistant" on that session's row and in its composer queue, live and after a reload, and never names or retitles the session. (#1586)
 - `keryx assistant status --json` carries `projects`: every registered project and live session's project, raw and sorted — the keys a per-project rights override matches — or `null` when the project registry could not be read. (#1586)
 - Assistant chat: a `send_to_project` answer that reaches keryx after it stopped waiting (its wait ran out, or the turn was stopped) is written into the assistant chat as a system note — the session the text reached, why nothing was sent, or that the outcome is unknown. The note is for the operator; the model does not see it. (#1586)
@@ -42,6 +45,25 @@ All notable changes to `keryx` are documented here. The format follows
 ### Known gaps
 
 - Assistant: Hub session sync keeps only the "telegram" source mark and drops "assistant"; the model does not see the late-delivery note; the chat-model save waits (bounded) on the config lock inside the ACP handler; when the window showing the assistant chat is also showing a project, text sent to that project still goes to the project session behind it. None of this was run against real Telegram — only the in-process fake Bot API.
+
+## [Desktop 0.4.1] - 2026-12-17
+
+**Keryx Desktop 0.4.1** bundles Keryx CLI 0.6.1.
+
+### Changed
+
+- Assistant chat: text the assistant sends to a project session is marked "From the assistant" on that session's row and in its composer queue, live and after a reload. (#1586)
+- Assistant chat: **New chat** asks for confirmation when the chat has messages; queued messages move to the new chat, paused. (#1586)
+- Sending text to a project from the assistant asks "send a message to a project?" instead of "run a command?". (#1586)
+- Settings → Assistant: a per-project rights override is picked from the known projects, an override for an unknown path is marked and can be removed, and the status section is "Background assistant". (#1586)
+- Project windows send the Desktop package version as `initialize` `clientInfo` instead of a fixed "0.2.5". (#1586)
+
+### Fixed
+
+- Assistant chat host: ownership follows the newest start, a reloaded page's delivery is settled, answers are keyed to the process generation, and the bot token is redacted in `Debug`. (#1586)
+- An `ask_user` decline no longer settles the assistant's approval relay leg. (#1586)
+- The rights editor reads the project catalog only when the app hands no list down, and says when a list failed to load. (#1586)
+- Settings → Assistant status badges no longer wrap at 320 px. (#1586)
 
 ## [0.6.0] - 2026-12-16
 
