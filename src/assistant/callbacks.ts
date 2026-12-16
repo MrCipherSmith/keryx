@@ -213,6 +213,15 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
 
   /** Rows already judged by `closeSettledInChat`: not a chat row, or their closing edit settled. In memory only. */
   const settledChecked = new Set<string>();
+  /** Rows known to be the assistant chat's own and still open, so their request file is read once, not every tick. */
+  const chatRows = new Set<string>();
+  /**
+   * Failed closing edits counted so far by this process. The record carries the count across a restart, but a
+   * record write that fails must not reset it: the larger of the two counts (review r2 F-030).
+   */
+  const closeAttempts = new Map<string, number>();
+  /** The `deadlineMs` each pending row's record carries, read once: the record never changes it (review r2 F-034). */
+  const recordedDeadlines = new Map<string, number | undefined>();
   /** When a row whose closing edit failed transiently may be tried again. In memory: a restart retries at once. */
   const retryAt = new Map<string, number>();
 
@@ -225,14 +234,24 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     for (const id of listEscalatedIds(deps.dir)) {
       if (settledChecked.has(id)) continue;
       if ((retryAt.get(id) ?? 0) > now()) continue;
-      const read = readRequest(id, deps.dir);
-      if (!read.ok || !isAssistantChatRequest(read.request)) {
-        settledChecked.add(id);
-        continue;
+      if (!chatRows.has(id)) {
+        // First sight of this id in this process. A record already marked closed needs nothing, whatever the
+        // request is, so the request is not read for the rows of every escalation ever posted (review r1 F-080).
+        if (readEscalation(id, deps.dir)?.closedAt !== undefined) {
+          settledChecked.add(id);
+          continue;
+        }
+        const read = readRequest(id, deps.dir);
+        if (!read.ok || !isAssistantChatRequest(read.request)) {
+          settledChecked.add(id);
+          continue;
+        }
+        chatRows.add(id);
       }
       const status = requestStatus(id, deps.dir);
       if (!status.ok) {
         settledChecked.add(id);
+        chatRows.delete(id);
         continue;
       }
       if (status.status === "pending") continue;
@@ -240,29 +259,35 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       // An operator answer, an expiry and a failed record each edited the message when they closed the row.
       if (record === undefined || record.closedAt !== undefined || status.status !== "dropped" || !closedBySession(status.resolution?.reason)) {
         settledChecked.add(id);
+        chatRows.delete(id);
         continue;
       }
       const closure = sessionClosure(status.status, status.resolution);
       const outcome = await editClosed(record, closure.label, closure.closing);
       if (outcome === "failed") {
-        const attempts = (record.closeAttempts ?? 0) + 1;
+        const attempts = Math.max(closeAttempts.get(id) ?? 0, record.closeAttempts ?? 0) + 1;
+        closeAttempts.set(id, attempts);
         if (attempts < MAX_CLOSE_ATTEMPTS) {
           retryAt.set(id, now() + CLOSE_RETRY_BASE_MS * 2 ** (attempts - 1));
           try {
             writeEscalation({ ...record, closeAttempts: attempts }, deps.dir);
           } catch {
-            // The count stays in memory through the backoff; a restart may then try once more than the cap.
+            // The count stays in `closeAttempts` through the backoff; a restart may then try once more than the cap.
             event("record-failed", id);
           }
           continue;
         }
         event("edit-gave-up", id);
         settledChecked.add(id);
+        chatRows.delete(id);
+        closeAttempts.delete(id);
         retryAt.delete(id);
         markClosed({ ...record, closeAttempts: attempts }, "gave-up");
         continue;
       }
       settledChecked.add(id);
+      chatRows.delete(id);
+      closeAttempts.delete(id);
       retryAt.delete(id);
       markClosed(record, outcome);
       if (outcome !== "refused") closed.push(id);
@@ -458,12 +483,25 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
           if (wait.expiresAt <= now()) awaiting.delete(userId);
         }
         const deadlineNow = liveDeadlineMs();
-        for (const request of listPending(deps.dir)) {
+        const pending = listPending(deps.dir);
+        for (const request of pending) {
+          // The record is read once per row for the deadline it carries; it is read again, whole, only to close it.
+          if (!recordedDeadlines.has(request.id)) {
+            const first = readEscalation(request.id, deps.dir);
+            // A row that was never posted is the escalation step's to close, not this one's.
+            if (first === undefined) continue;
+            recordedDeadlines.set(request.id, first.deadlineMs);
+          }
+          const recorded = recordedDeadlines.get(request.id);
+          if (!isExpired(request, recorded === undefined ? {} : { deadlineMs: recorded }, deadlineNow)) continue;
           const record = readEscalation(request.id, deps.dir);
-          // A row that was never posted is the escalation step's to close, not this one's.
           if (record === undefined) continue;
-          if (!isExpired(request, record, deadlineNow)) continue;
           if (await closeExpired(request, record)) report.expired.push(request.id);
+        }
+        // A row that is no longer pending needs no entry.
+        const stillPending = new Set(pending.map((request) => request.id));
+        for (const id of recordedDeadlines.keys()) {
+          if (!stillPending.has(id)) recordedDeadlines.delete(id);
         }
         report.settledInChat = await closeSettledInChat();
       } catch {

@@ -6,8 +6,8 @@
 //
 // Everything runs in-process against the FakeBotApi: no network, no model.
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createAssistantSeam, assistantSeamOptionsFor, raceWithAssistant } from "../acp/assistant-leg";
 import type { AcpClientRequestOutcome } from "../acp/client-requests";
 import { raceProjectedApproval } from "../acp/telegram-approval";
@@ -19,12 +19,15 @@ import { createAssistantProvider, decidedBeforeModel } from "./answer-provider";
 import { listPending, requestStatus, resolveRequest, submitRequest } from "./broker";
 import { CLOSE_RETRY_BASE_MS, createCallbackHandler, MAX_CLOSE_ATTEMPTS } from "./callbacks";
 import { classifyRequest } from "./classifier";
+import * as escalationModule from "./escalation";
 import { escalatePending, readEscalation } from "./escalation";
 import { listDecisions } from "./journal";
-import { assistantInboxDir, assistantPidPath, assistantRightsPath, ensureAssistantDir } from "./paths";
+import { assistantInboxDir, assistantPidPath, assistantRightsPath, assistantTelegramStatePath, ensureAssistantDir } from "./paths";
 import { assistantRelayAvailable, runAssistant, type AssistantTick } from "./process";
 import { defaultRights, loadRights, type Rights } from "./rights";
-import { saveAssistantBotToken, saveAssistantTelegramConfig } from "./telegram-config";
+import * as storeModule from "./store";
+import { saveAssistantTelegramConfig } from "./config-write";
+import { saveAssistantBotToken } from "./telegram-config";
 import { acquireTelegramLock } from "./telegram-lock";
 import { makeDir, press, request, stubProvider, TELEGRAM } from "./telegram.test-helpers";
 import { FLOOR_CLASSES, REQUEST_CLASSES, type AssistantRequest } from "./types";
@@ -541,6 +544,215 @@ describe("F-016: the relay probe and a running assistant agree", () => {
       expect(ticks.at(-1)?.telegram?.state).toBe("lock-held");
       expect(assistantRelayAvailable(dir, () => true)).toBe(false);
     } finally {
+      controller.abort();
+      await running;
+    }
+  });
+});
+
+// Flow 542 T7 (review r1 F-042, F-053, F-080, F-092, F-093; r2 F-022, F-030, F-034, F-039).
+describe("flow 542: the sweep reads little and says what it did", () => {
+  async function postedChatRow(api: FakeBotApi) {
+    const desktop = pendingDesktop();
+    const result = raceApproval(relaySeam(), desktop);
+    const row = await waitFor(() => listPending(dir)[0]);
+    await escalatePending({ bot: api, telegram: TELEGRAM, provider: createAssistantProvider({ dir, propose: proposeSpy().propose }), dir, deadlineMs: DEADLINE_MS });
+    const record = readEscalation(row.id, dir);
+    if (record === undefined) throw new Error("expected a posted escalation");
+    return { row, record, desktop, result };
+  }
+  const editCalls = (api: FakeBotApi): number => api.calls.filter((call) => call.method === "editMessageText").length;
+  const handlerFor = (api: FakeBotApi, now?: () => number) => createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS, ...(now === undefined ? {} : { now }) });
+
+  test("F-092/F-093: an operator-answered chat row is edited once; a sweep and a second press add no edit", async () => {
+    const api = new FakeBotApi();
+    const { row, record, result } = await postedChatRow(api);
+    const handler = handlerFor(api);
+    await handler.handle([press(api, "allow", row.id, { messageId: record.messageId })]);
+    await result;
+    expect(requestStatus(row.id, dir)).toMatchObject({ status: "answered", resolution: { decidedBy: "operator" } });
+    expect(editCalls(api)).toBe(1);
+    for (let sweep = 0; sweep < 3; sweep += 1) expect((await handler.sweep()).settledInChat).toEqual([]);
+    await handler.handle([press(api, "allow", row.id, { messageId: record.messageId })]);
+    expect(api.answeredCallbacks.at(-1)?.text).toBe("Already answered.");
+    expect(editCalls(api)).toBe(1);
+    expect(api.message(record.messageId)?.text).toContain("allowed by you");
+  });
+
+  test("F-092/F-093: a chat row that expired is edited once by the expiry; later sweeps add no edit", async () => {
+    const api = new FakeBotApi();
+    const { row, record, desktop, result } = await postedChatRow(api);
+    const handler = handlerFor(api, () => Date.now() + DEADLINE_MS + 60_000);
+    expect((await handler.sweep()).expired).toEqual([row.id]);
+    expect(editCalls(api)).toBe(1);
+    for (let sweep = 0; sweep < 3; sweep += 1) expect((await handler.sweep()).settledInChat).toEqual([]);
+    expect(editCalls(api)).toBe(1);
+    expect(api.message(record.messageId)?.text).toContain("<b>Expired</b>");
+    desktop.resolve({ kind: "result", result: allowOnce });
+    await result;
+  });
+
+  test("F-092: a press on a row the chat closed edits it once and marks it; the second press and the sweep add none", async () => {
+    const api = new FakeBotApi();
+    const { row, record, desktop, result } = await postedChatRow(api);
+    // The sweep meets the row while it is still pending, so the press that follows is what closes the message.
+    const handler = handlerFor(api);
+    expect((await handler.sweep()).settledInChat).toEqual([]);
+    desktop.resolve({ kind: "result", result: allowOnce });
+    await result;
+    await waitFor(() => (requestStatus(row.id, dir) as { status?: string }).status === "dropped" ? true : undefined);
+    await handler.handle([press(api, "deny", row.id, { messageId: record.messageId })]);
+    expect(editCalls(api)).toBe(1);
+    expect(readEscalation(row.id, dir)?.closedAt).toBeDefined();
+    await handler.handle([press(api, "deny", row.id, { messageId: record.messageId })]);
+    expect((await handler.sweep()).settledInChat).toEqual([]);
+    expect(editCalls(api)).toBe(1);
+  });
+
+  test("F-080: after a restart a closed row's request is never read again, and a pending chat row's request is read once", async () => {
+    const api = new FakeBotApi();
+    const closed = await postedChatRow(api);
+    closed.desktop.resolve({ kind: "result", result: allowOnce });
+    await closed.result;
+    await waitFor(() => (requestStatus(closed.row.id, dir) as { status?: string }).status === "dropped" ? true : undefined);
+    expect((await handlerFor(api).sweep()).settledInChat).toEqual([closed.row.id]);
+    const pending = await postedChatRow(api);
+
+    const reads = spyOn(storeModule, "readRequest");
+    try {
+      // What a tick must read anyway (the listing and the row's status); the settled-row pass may add one read, once.
+      listPending(dir);
+      requestStatus(pending.row.id, dir);
+      const perListing = reads.mock.calls.filter((call) => call[0] === pending.row.id).length;
+      reads.mockClear();
+      const restarted = handlerFor(api);
+      for (let sweep = 0; sweep < 4; sweep += 1) await restarted.sweep();
+      const readIds = reads.mock.calls.map((call) => call[0]);
+      expect(readIds.filter((id) => id === closed.row.id)).toEqual([]);
+      expect(readIds.filter((id) => id === pending.row.id).length).toBeLessThanOrEqual(4 * perListing + 1);
+    } finally {
+      reads.mockRestore();
+    }
+    pending.desktop.resolve({ kind: "result", result: allowOnce });
+    await pending.result;
+  });
+
+  test("F-034: a pending row's escalation record is read once for its deadline, not on every sweep", async () => {
+    const api = new FakeBotApi();
+    const { row, desktop, result } = await postedChatRow(api);
+    const reads = spyOn(escalationModule, "readEscalation");
+    try {
+      const handler = handlerFor(api);
+      for (let sweep = 0; sweep < 6; sweep += 1) await handler.sweep();
+      // One read for the deadline and one when the settled-row pass first meets the id.
+      expect(reads.mock.calls.filter((call) => call[0] === row.id).length).toBeLessThanOrEqual(2);
+    } finally {
+      reads.mockRestore();
+    }
+    desktop.resolve({ kind: "result", result: allowOnce });
+    await result;
+  });
+
+  test("F-030: a failed record write does not reset the retry count; the edit is still given up after the cap", async () => {
+    const api = new FakeBotApi();
+    const { row } = await (async () => {
+      const posted = await postedChatRow(api);
+      posted.desktop.resolve({ kind: "result", result: allowOnce });
+      await posted.result;
+      await waitFor(() => (requestStatus(posted.row.id, dir) as { status?: string }).status === "dropped" ? true : undefined);
+      return posted;
+    })();
+    api.failNext("editMessageText", new BotApiError("network", "editMessageText: network unreachable"), 1_000);
+    let clock = Date.now();
+    const handler = handlerFor(api, () => clock);
+    const before = editCalls(api);
+    const writes = spyOn(escalationModule, "writeEscalation").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    try {
+      for (let sweep = 0; sweep < 20; sweep += 1) {
+        clock += 60 * 60_000;
+        await handler.sweep();
+      }
+    } finally {
+      writes.mockRestore();
+    }
+    expect(editCalls(api) - before).toBe(MAX_CLOSE_ATTEMPTS);
+    expect(readEscalation(row.id, dir)?.closedAt).toBeUndefined();
+  });
+});
+
+describe("flow 542: the relay probe", () => {
+  test("F-039: a state file from another process does not make the relay available", () => {
+    ensureAssistantDir(dir);
+    writeFileSync(assistantPidPath(dir), "222\n", { mode: 0o600 });
+    writeFileSync(assistantTelegramStatePath(dir), `${JSON.stringify({ pid: 111, state: "active" })}\n`, { mode: 0o600 });
+    expect(assistantRelayAvailable(dir, () => true)).toBe(false);
+    // The control: the same files with the matching pid are available, so the pid comparison is what decided.
+    writeFileSync(assistantTelegramStatePath(dir), `${JSON.stringify({ pid: 222, state: "active" })}\n`, { mode: 0o600 });
+    expect(assistantRelayAvailable(dir, () => true)).toBe(true);
+  });
+
+  test("F-053: the probe lives in telegram-runtime and the session leg does not import the daemon runner", async () => {
+    const runtime = await import("./telegram-runtime");
+    expect(runtime.assistantRelayAvailable).toBe(assistantRelayAvailable);
+    const leg = readFileSync(new URL("../acp/assistant-leg.ts", import.meta.url), "utf8");
+    expect(leg).not.toMatch(/from "\.\.\/assistant\/process"/);
+    expect(leg).toMatch(/from "\.\.\/assistant\/telegram-runtime"/);
+  });
+});
+
+describe("flow 542: a running assistant", () => {
+  function startDaemon(api: FakeBotApi, ticks: AssistantTick[], controller: AbortController, provider = stubProvider()) {
+    return runAssistant({ dir, bot: api, provider, pid: 4242, isAlive: () => true, pollMs: 10, telegramTimeoutSec: 1, signal: controller.signal, onTick: (tick) => ticks.push(tick) });
+  }
+  function configureTelegram(api: FakeBotApi): void {
+    expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID] }, dir)).toEqual({ ok: true });
+    expect(saveAssistantBotToken("123456789:fake_test_token_value_only_here", dir)).toEqual({ ok: true });
+  }
+
+  test("F-042: a tick reports the chat rows whose message the sweep closed", async () => {
+    const api = new FakeBotApi();
+    configureTelegram(api);
+    const controller = new AbortController();
+    const ticks: AssistantTick[] = [];
+    const running = startDaemon(api, ticks, controller);
+    try {
+      expect(submitRequest(request("relay2", { asker: "assistant-chat", class: "self-request", kind: "execute", tool: "shell_exec", args: "bun test", raisedAt: new Date().toISOString() }), dir)).toEqual({ ok: true });
+      await until(() => api.sent.length === 1, "the relayed row posted");
+      expect(resolveRequest("relay2", { status: "dropped", reason: "answered-in-chat" }, dir)).toMatchObject({ ok: true });
+      await until(() => ticks.some((tick) => tick.telegram?.settledInChat?.includes("relay2") === true), "a tick that reports the closed chat row");
+    } finally {
+      controller.abort();
+      await running;
+    }
+  });
+
+  test("F-022: a conflict is published when it happens, not at the end of a tick spent in the model", async () => {
+    const api = new FakeBotApi();
+    configureTelegram(api);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const slow = { consider: async () => { await gate; return { kind: "escalate" as const, reason: "suggest-only" as const }; } };
+    expect(submitRequest(request("slow1", { raisedAt: new Date().toISOString() }), dir)).toEqual({ ok: true });
+    api.failNext("getUpdates", new BotApiError("conflict", "getUpdates: 409 Conflict", { status: 409 }));
+    const controller = new AbortController();
+    const ticks: AssistantTick[] = [];
+    const running = startDaemon(api, ticks, controller, slow);
+    try {
+      const published = (): string | undefined => {
+        try {
+          return (JSON.parse(readFileSync(assistantTelegramStatePath(dir), "utf8")) as { state?: string }).state;
+        } catch {
+          return undefined;
+        }
+      };
+      // The first tick is still inside the provider call: only the poller's own status can have written this.
+      await until(() => published() === "conflict", "the conflict to be published while the first tick is still running");
+      expect(ticks).toEqual([]);
+      expect(assistantRelayAvailable(dir, () => true)).toBe(false);
+    } finally {
+      release();
       controller.abort();
       await running;
     }

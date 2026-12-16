@@ -15,7 +15,8 @@ import { escalatePending } from "./escalation";
 import { listDecisions } from "./journal";
 import { assistantConfigPath } from "./paths";
 import { acquireTelegramLock } from "./telegram-lock";
-import { isAllowedPress, saveAssistantTelegramConfig } from "./telegram-config";
+import { saveAssistantTelegramConfig } from "./config-write";
+import { isAllowedPress } from "./telegram-config";
 import { DEADLINE_MS, makeDir, post, press, request, stubProvider, T0, TELEGRAM } from "./telegram.test-helpers";
 import type { AssistantRequest } from "./types";
 
@@ -135,6 +136,16 @@ describe("a press that must change nothing", () => {
     expect(api.message(messageId)?.inlineKeyboard).toBeUndefined();
     expect(api.message(messageId)?.text).toContain("settled-by-session");
     expect(operatorAnswers()).toHaveLength(0);
+  });
+
+  test("F-093: a sweep never edits the message of an ordinary session row the session settled", async () => {
+    const { messageId } = await post(api, dir);
+    resolveRequest("r1", { status: "dropped", reason: "answered-in-chat" }, dir);
+    const h = handler();
+    for (let sweep = 0; sweep < 3; sweep += 1) expect((await h.sweep()).settledInChat).toEqual([]);
+    // Only a press takes the buttons away from such a row; the sweep owns the assistant chat's own rows alone.
+    expect(api.edits).toHaveLength(0);
+    expect(api.message(messageId)?.inlineKeyboard).toBeDefined();
   });
 
   test("a user who is not on the allowlist changes nothing", async () => {
