@@ -153,7 +153,10 @@ keryx app install --relaunch
 `keryx app update` installs newer app releases. See
 [Keryx for macOS](docs/docs/desktop-app.md) for requirements, updates and
 removal. Use the [Desktop Metaproject guide](docs/docs/guides/desktop-metaproject.md)
-to set up the code graph, search wiki pages, and follow relationships.
+to set up the code graph, search wiki pages, and follow relationships. The
+[assistant chat](docs/docs/guides/assistant-chat.md) sits above your projects:
+it sees every project and live session and, after you allow it, sends a message
+to a project's session.
 
 ### Where to go next
 

@@ -295,8 +295,7 @@ export function listEscalatedIds(dir?: string): string[] {
   return readdirSync(inbox)
     .filter((name) => name.endsWith(ESCALATION_SUFFIX))
     .map((name) => name.slice(0, -ESCALATION_SUFFIX.length))
-    .filter(isRequestId)
-    .sort();
+    .filter(isRequestId);
 }
 
 /** How a posted message reads once the session closed its row, and what a later press is told. */

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import i18n from "../src/i18n";
 import en from "../src/i18n/push.en";
@@ -60,7 +60,6 @@ beforeEach(async () => {
 });
 afterEach(() => {
   vi.useRealTimers();
-  cleanup();
   unstubBrowser();
 });
 

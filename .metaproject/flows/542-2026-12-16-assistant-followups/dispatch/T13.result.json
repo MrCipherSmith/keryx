@@ -1,0 +1,122 @@
+{
+  "task_id": "task-13",
+  "task_name": "Chat hook, New chat behaviour and status view (Desktop)",
+  "task_type": "fix",
+  "status": "success",
+  "description": "r1 F-012: connect() sets l.sessionId to the stored id before initialize, so a request for the stored session landing while the chat initializes is admitted. r1 F-067: per-connection seen-request-id set; a request id seen live and again in the start snapshot is answered once. r1 F-072: connect(banner) dispatches the stop-failure warning after its clearBanners, so it survives. r2 F-048: New chat copies a non-empty queue into the new session and pauses it. r2 F-044: AssistantView asks confirmation (Dialog, Cancel / Start new chat) when the chat has transcript items; an empty chat starts without asking. r1 F-039: status section headed 'Background assistant', row 'Daemon (Telegram, inbox)', hint line with an 'Open Assistant settings' button when onOpenSettings is given (App.tsx passes openSettings('assistant')), else text pointing to Settings -> Assistant. r1 F-040: .assistant-side .settings-row nowrap with a zero-basis text column.",
+  "files_modified": [
+    "apps/desktop/src/assistant/useAssistantChat.ts",
+    "apps/desktop/src/assistant/AssistantView.tsx",
+    "apps/desktop/src/assistant/AssistantStatus.tsx",
+    "apps/desktop/src/styles/assistant.css",
+    "apps/desktop/src/assistant/AssistantChat.dom.test.tsx",
+    "apps/desktop/src/assistant/AssistantStatus.dom.test.tsx",
+    "apps/desktop/src/App.tsx"
+  ],
+  "files_created": [
+    ".metaproject/flows/542-2026-12-16-assistant-followups/dispatch/T13.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "not run separately; tsc --noEmit inside bun run build passes",
+  "type_check_result": "pass (apps/desktop bun run build exit 0)",
+  "test_result": "apps/desktop: bun test src/assistant/AssistantChat.dom.test.tsx src/assistant/AssistantStatus.dom.test.tsx 0 fail (25 chat tests incl. 7 new, status tests incl. 3 new). Full bun test src: 2212 pass, 50 fail; all 50 are in apps/desktop/src/assistant/settings (AssistantSettings / RightsEditor dom tests), a file set another lane is editing; not touched or fixed here. RED before the fix (run against the unmodified sources with the new tests): F-012 timed out waiting for the card, F-067 left a second card after Allow, F-072 banner missing, F-048 queue empty after New chat, F-044 no dialog; the empty-chat F-044 test passed before (control, it pins the no-ask path). F-039/F-040 status tests assert strings and a css rule that did not exist at 765bf4236; their red was reasoned from the old source, not run separately. Three existing New chat tests now confirm through the dialog.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all items of T13 (AC1, AC2 F-048 and F-044 parts); cargo, root checks and docs not in this task's scope",
+  "skill_drift": "none",
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
+      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/cli-interface-design.mdc",
+      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+      "how": "n/a"
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "50 failing Desktop tests in apps/desktop/src/assistant/settings/* while another worker edits the settings files",
+      "where": "apps/desktop/src/assistant/settings"
+    },
+    {
+      "what": "The welcome-screen AssistantView (App.tsx) is not given onOpenSettings; it shows the text pointer only",
+      "where": "apps/desktop/src/App.tsx"
+    }
+  ],
+  "assumptions": [
+    "'The chat has messages' means the shown transcript has items; a queue alone does not trigger the confirmation.",
+    "F-040 CSS cannot be rendered in the DOM test runner, so its test reads assistant.css and asserts the rule."
+  ],
+  "behavior_changes": [
+    {
+      "description": "New chat carries the queue into the new chat, paused, and asks for confirmation when the chat has messages.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "Assistant status section renamed Background assistant with a Settings pointer.",
+      "user_visible": true,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [
+    {
+      "path": "apps/desktop/src/assistant/AssistantChat.tsx",
+      "reason": "no change needed"
+    }
+  ],
+  "notes": "docs_needed: docs/requirements/keryx-operator-assistant (desktop section, if it describes New chat): add 'New chat asks for confirmation when the chat has messages and starts without asking when it is empty; messages still queued move to the new chat, paused (Resume queue sends them, or delete them).' Also App.tsx got a one-line change (onOpenSettings prop). Not run: cargo, root checks (no src/ or Rust change). No commit, no stash."
+}

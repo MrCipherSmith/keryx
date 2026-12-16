@@ -41,6 +41,13 @@ test("an empty queue shows no panel", async () => {
   expect(host.querySelector(".queue-panel")).toBeNull();
 });
 
+test("a message the assistant queued is marked, one the operator typed is not", async () => {
+  await mount([{ id: 1, text: "from chat", source: "assistant" }, { id: 2, text: "typed" }]);
+  const rows = [...host.querySelectorAll(".queue-row")];
+  expect(rows[0]!.querySelector(".queue-row-source")?.textContent).toBe("From the assistant");
+  expect(rows[1]!.querySelector(".queue-row-source")).toBeNull();
+});
+
 test("each queued message is a row, in order, with Send now, Edit and Delete", async () => {
   calls.length = 0;
   await mount(queue);

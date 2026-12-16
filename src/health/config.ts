@@ -51,8 +51,9 @@ export const DEFAULT_HEALTH_CONFIG: HealthConfig = {
     // optional source that produced no result -- so a run without an audit can
     // no longer claim a complete picture, whatever its status.
     //
-    // The regression guard the zero-advisory state was missing is a CI job
-    // (`.github/workflows/ci.yml`, `dependency-audit`), which runs the real
+    // The regression guard the zero-advisory state was missing is a CI step
+    // (`.github/workflows/ci.yml`, the `Lint and typecheck` job's "Audit
+    // dependencies through the production health source"), which runs the real
     // audit on a networked runner and fails on an advisory. That is where a
     // scheduled, blocking dependency check belongs: one place, with network,
     // that a human can act on -- not on every local invocation.

@@ -125,6 +125,10 @@ assert.deepEqual(calls.at(-1)?.args, { id: 7, sessionId: "s-2", queued: true, pa
 next = false;
 assert.equal(await platform.assistantDeliveryWanted(8), false);
 assert.deepEqual(calls.at(-1), { command: "assistant_delivery_wanted", args: { id: 8 } });
+// Review r2 F-016: a take names the page that takes, so the host can settle what an earlier (reloaded) page took.
+next = null;
+assert.equal(await platform.assistantTakeDelivery("page-1"), null);
+assert.deepEqual(calls.at(-1), { command: "assistant_take_delivery", args: { mount: "page-1" } });
 
 clearMocks();
 unregisterDom();

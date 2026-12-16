@@ -1,0 +1,515 @@
+{
+ "items": [
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-003",
+   "status": "needs-owner-decision",
+   "evidence": "RightsEditor.tsx:158-164 addProject keys the override by the trimmed text only; no check against known projects, no normalization.",
+   "fix_sketch": "Decide: accept any absolute path with light normalization (strip trailing slash, reject relative or ~), or offer a picker of known projects. keryx matches keys exactly, so Desktop cannot resolve symlinks itself.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/assistant/settings/RightsEditor.tsx"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-012",
+   "status": "still-valid",
+   "evidence": "useAssistantChat.ts:224-228 admit() needs sid === l.sessionId, which is first assigned at :282/:305 after the awaits at :265/:267; a request landing in that window is answered cancelled.",
+   "fix_sketch": "Set l.sessionId to the stored id before host.start(), or hold agent requests that arrive before the session is known and answer them after the load (pendingRequests replay).",
+   "size": "M",
+   "files": [
+    "apps/desktop/src/assistant/useAssistantChat.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-023",
+   "status": "still-valid",
+   "evidence": "assistant_chat.rs:143-146 and :632-637: agent_line runs note_agent_line (a serde Envelope parse of every line containing \"method\", including every session/update) under the chat mutex.",
+   "fix_sketch": "Parse outside the lock (or precheck for a top-level \"id\" / cancel method before parsing) and take the lock only to apply the result.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src-tauri/src/assistant_chat.rs"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-024",
+   "status": "needs-owner-decision",
+   "evidence": "App.tsx:275 hands the text to the project session's ordinary sendPrompt/queuePrompt; nothing marks it as sent by the assistant and the title is taken from it.",
+   "fix_sketch": "Decide whether the transcript should show provenance (a 'Sent by the assistant' label) and whether the session title may come from it; needs a reducer/transcript field if yes.",
+   "size": "M",
+   "files": [
+    "apps/desktop/src/App.tsx",
+    "apps/desktop/src/session/useAcpSession.ts",
+    "apps/desktop/src/session/reducer.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-025",
+   "status": "fixed",
+   "evidence": "assistant_chat.rs:485-491 take_delivery marks the front delivery taken; :517-523 expire_delivery keeps a taken one and :591-605 waits TAKEN_REPORT_TIMEOUT for the real report.",
+   "fix_sketch": null,
+   "size": null,
+   "files": []
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-026",
+   "status": "still-valid",
+   "evidence": "assistant_chat.rs:689-693 attach() runs before start_or_attach, so ownership follows the last worker to reach attach while the launch epoch follows invocation order; the older start can own the chat and then get START_SUPERSEDED.",
+   "fix_sketch": "Attach only after start_or_attach succeeds (or carry the begin_start epoch into attach and ignore an older epoch), so ownership and launch order agree.",
+   "size": "M",
+   "files": [
+    "apps/desktop/src-tauri/src/assistant_chat.rs"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-028",
+   "status": "still-valid",
+   "evidence": "RightsEditor.tsx:190 the add-project input has only aria-label and a placeholder, no visible label.",
+   "fix_sketch": "Wrap it in SettingsField with a visible label 'Project path' and a hint.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/assistant/settings/RightsEditor.tsx"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-029",
+   "status": "still-valid",
+   "evidence": "RightsEditor.tsx:182-184 visible title 'Projects' is a plain div while the select's accessible name is 'Rights scope'.",
+   "fix_sketch": "Make the visible text the label (label element or aria-labelledby on the title) and use matching wording.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/assistant/settings/RightsEditor.tsx"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-036",
+   "status": "still-valid",
+   "evidence": "assistant.rs:61 derives Debug on SettingsAction (TelegramSetToken { token } at :82) and :103 on CliCall (secret at :108), so {:?} prints the token.",
+   "fix_sketch": "Replace the derived Debug with a manual impl that prints [redacted] for token and secret (or wrap the token in a redacting newtype); add a test.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src-tauri/src/assistant.rs"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-037",
+   "status": "still-valid",
+   "evidence": "SettingsView.tsx:48 the assistant tab uses icon 'sparkle'; the rail and palette use the Keryx BrandMark (CommandPalette.tsx:110 icon === 'keryx').",
+   "fix_sketch": "Render BrandMark for the assistant tab as the palette does (give the tab the 'keryx' icon case).",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/shell/SettingsView.tsx"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-038",
+   "status": "still-valid",
+   "evidence": "TelegramSection.tsx:224-226 shows the loading row whenever status is null; AssistantSettings.tsx:85-88 keeps status null on failure and does not pass statusError down.",
+   "fix_sketch": "Pass statusError to TelegramSection and show its error with Retry instead of the spinner when status failed.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+    "apps/desktop/src/assistant/settings/AssistantSettings.tsx"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-039",
+   "status": "still-valid",
+   "evidence": "AssistantStatus.tsx:101-108 still headed 'Assistant' with row 'Process' and a 'stopped' badge; no hint that it is the background daemon and no link to Settings -> Assistant.",
+   "fix_sketch": "Rename to 'Background assistant' / 'Daemon (Telegram, inbox)' and add a short line with a link/button that opens Settings -> Assistant.",
+   "size": "M",
+   "files": [
+    "apps/desktop/src/assistant/AssistantStatus.tsx",
+    "apps/desktop/src/assistant/AssistantView.tsx"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-040",
+   "status": "still-valid",
+   "evidence": "assistant.css has no override for the 320px column; styles.css:777-778 .settings-row wraps with a 220px basis so every badge drops to its own line (AssistantStatus.tsx:103-132,148-156).",
+   "fix_sketch": "Add an .assistant-side .settings-row rule (flex-wrap: nowrap, smaller padding/gap, text basis 0) so the badge stays beside the text.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/styles/assistant.css"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-046",
+   "status": "still-valid",
+   "evidence": "SettingsField.tsx:25-31 puts hint and error after the label inside a classless div; components.css:76-80 .field grid spacing does not apply and the spans are inline.",
+   "fix_sketch": "Move hint and error inside the .field label (as ProvidersDialog does) or give the wrapper a grid class with gap and display:block spans.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/assistant/settings/SettingsField.tsx",
+    "apps/desktop/src/styles/components.css"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-049",
+   "status": "still-valid",
+   "evidence": "bridge.rs:495-533 holds the assistant launch spec and :607-622 route to crate::assistant_chat, while assistant_chat.rs:58 imports bridge back (cycle).",
+   "fix_sketch": "Move ASSISTANT_ACP_ARGS/assistant_launch/launch_assistant into assistant_chat.rs (expose a pub(crate) spawn helper from bridge) and route via a small callback trait so bridge no longer names the feature.",
+   "size": "L",
+   "files": [
+    "apps/desktop/src-tauri/src/bridge.rs",
+    "apps/desktop/src-tauri/src/assistant_chat.rs"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-050",
+   "status": "still-valid",
+   "evidence": "dev/bridge.ts:830-835 sendClaimed has no 256 KiB text cap; :899 and :945 use UTF-16 .length and [\\u0000-\\u001f\\u007f], looser than Rust is_control and byte length.",
+   "fix_sketch": "Add the 256 KiB byte check, count Buffer.byteLength, and use /\\p{Cc}/u in the dev bridge; ideally share the limits with a fixture test run against both.",
+   "size": "S",
+   "files": [
+    "apps/desktop/dev/bridge.ts",
+    "apps/desktop/dev/assistantSettingsLimits.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-051",
+   "status": "still-valid",
+   "evidence": "rightsDraft.ts:22,37 (REQUEST_CLASSES, FLOOR_CLASSES), sendToProject.ts:24,27, assistantChatModel.ts:40 and settings/api.ts remain hand-copied; no test compares a copy with its source.",
+   "fix_sketch": "Import the constants from src/assistant/types.ts, src/acp/profile.ts and assistant-tools.ts (as useAcpSession does for side-question), or add a test that asserts each mirror equals its source.",
+   "size": "M",
+   "files": [
+    "apps/desktop/src/assistant/settings/rightsDraft.ts",
+    "apps/desktop/src/assistant/sendToProject.ts",
+    "apps/desktop/src/assistant/assistantChatModel.ts",
+    "apps/desktop/src/assistant/settings/api.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-058",
+   "status": "duplicate",
+   "evidence": "Same missing 256 KiB cap in dev/bridge.ts:830-835 as F-050.",
+   "fix_sketch": null,
+   "size": null,
+   "files": [],
+   "dup_of": "F-050"
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-059",
+   "status": "still-valid",
+   "evidence": "dev/bridge.ts:627-630 assistantWorkspace() re-derives KERYX_HOME/.keryx/assistant; the bridge already imports from ../../../src.",
+   "fix_sketch": "Import assistantWorkspaceDir from src/lib/keryx-home.ts.",
+   "size": "S",
+   "files": [
+    "apps/desktop/dev/bridge.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-060",
+   "status": "still-valid",
+   "evidence": "isBusyRefusal (useAssistantChat.ts:83 = useAcpSession.ts:104), stopReason notices (:433-436 = :494-497), usage regex (assistantChatModel.ts:53 = useAcpSession.ts:953) and clientInfo version '0.2.5' (assistantChatModel.ts:32 = useAcpSession.ts:984) are still duplicated.",
+   "fix_sketch": "Extract them into one session module (e.g. session/clientRules.ts) used by both hooks and take the clientInfo version from package.json.",
+   "size": "M",
+   "files": [
+    "apps/desktop/src/assistant/useAssistantChat.ts",
+    "apps/desktop/src/assistant/assistantChatModel.ts",
+    "apps/desktop/src/session/useAcpSession.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-061",
+   "status": "duplicate",
+   "evidence": "Same hand-copied REQUEST_CLASSES/FLOOR_CLASSES/profile set as F-051.",
+   "fix_sketch": null,
+   "size": null,
+   "files": [],
+   "dup_of": "F-051"
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-067",
+   "status": "still-valid",
+   "evidence": "assistant_chat.rs:689 attach() before the snapshot at :703 means a request emitted live in that window is also in pendingRequests; useAssistantChat.ts:312 replays it and AcpClient.handleLine (acp/client.ts:90) does not dedupe ids.",
+   "fix_sketch": "Dedupe agent request ids in useAssistantChat (a seen-id set per connection) or snapshot-and-attach under one chat lock so a line is either live or in the snapshot.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/assistant/useAssistantChat.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-068",
+   "status": "still-valid",
+   "evidence": "projects.rs:298-309 over_cap evicts any idle hidden view and :631-636 activate_project runs it; nothing protects the assistant chat owner view.",
+   "fix_sketch": "Pass the chat owner label (and treat a running turn/pending request as work) into take_over_cap so the owner view is never evicted.",
+   "size": "M",
+   "files": [
+    "apps/desktop/src-tauri/src/projects.rs",
+    "apps/desktop/src-tauri/src/assistant_chat.rs"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-069",
+   "status": "duplicate",
+   "evidence": "Same attach-before-start_or_attach ordering as F-026 (assistant_chat.rs:689-693).",
+   "fix_sketch": null,
+   "size": null,
+   "files": [],
+   "dup_of": "F-026"
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-070",
+   "status": "fixed",
+   "evidence": "sendToProject.ts:83-84,137 queuePaused() feeds {queued:true, paused:true}; assistant_chat.rs:187-192,233-235 DeliveryReport/SendOutcome carry paused, so keryx is told the text waits for Resume.",
+   "fix_sketch": null,
+   "size": null,
+   "files": []
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-071",
+   "status": "still-valid",
+   "evidence": "sendToProject.ts:101-102 deliveryReadiness fails every delivery for any fatal, including kind 'leased' (useAcpSession.ts:748) and newSession deliveries.",
+   "fix_sketch": "Pass the fatal kind and fail only for fatals that stop the keryx (noShell, start errors); let 'leased' through for newSession and fail it only for shown-session sends.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/assistant/sendToProject.ts",
+    "apps/desktop/src/assistant/useAssistantDeliveries.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-072",
+   "status": "still-valid",
+   "evidence": "useAssistantChat.ts:366 dispatches the stop-failure warning, then connect() dispatches clearBanners at :204 in the same tick.",
+   "fix_sketch": "Dispatch the banner after connect()'s clearBanners (return it from connect, or dispatch once connect reaches ready/starts).",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/assistant/useAssistantChat.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-073",
+   "status": "still-valid",
+   "evidence": "RightsEditor.tsx:102 dirty = JSON.stringify(draft) !== JSON.stringify(saved); key order and an empty projects[path]={} (addProject :161) count as changes.",
+   "fix_sketch": "Compare normalized drafts (sorted keys, empty projects dropped, same as rightsDocument) in a draftsEqual helper.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+    "apps/desktop/src/assistant/settings/rightsDraft.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-074",
+   "status": "still-valid",
+   "evidence": "RightsEditor.tsx:54-59 with an unusable file saved and draft are both draftOf(null), so dirty is false and the banner's 'Saving here replaces it' cannot be acted on.",
+   "fix_sketch": "When the view outcome is not ok, enable Save regardless of dirty (or mark the draft dirty) so the defaults document can be written.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/assistant/settings/RightsEditor.tsx"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-075",
+   "status": "still-valid",
+   "evidence": "AssistantChat.dom.test.tsx:477-478 waits for 'You said: long job' (also streamed live by done()) and loads>=2 (busy retries count); neither proves the reload happened.",
+   "fix_sketch": "Assert a successful load after finishTurn (fake records load outcome) and that the replayed user message exists in the transcript.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/assistant/AssistantChat.dom.test.tsx"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-076",
+   "status": "still-valid",
+   "evidence": "AssistantChat.dom.test.tsx:193 the fake receive throws for a non-owner before recording, so :395 expect(fake.answers).toHaveLength(0) cannot catch a stale 'cancelled' from the old view.",
+   "fix_sketch": "Record attempted sends per label (including rejected ones) in the fake and assert the old view attempted none.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/assistant/AssistantChat.dom.test.tsx"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-077",
+   "status": "still-valid",
+   "evidence": "assistantChatModel.ts:40 accepts 'shell'; assistantChatModel.test.ts:19 pins it. keryx reports the profile it was given, so 'shell' means an old or plain shell keryx without the assistant tools.",
+   "fix_sketch": "Accept only 'assistant' (map anything else to tooOld) and flip the test.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/assistant/assistantChatModel.ts",
+    "apps/desktop/src/assistant/assistantChatModel.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-078",
+   "status": "duplicate",
+   "evidence": "Same per-line parse under the chat lock as F-023 (assistant_chat.rs:143-146).",
+   "fix_sketch": null,
+   "size": null,
+   "files": [],
+   "dup_of": "F-023"
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-083",
+   "status": "still-valid",
+   "evidence": "The production queuePrompt is now exercised by terminal-run-delivery.fixture.tsx:861-876, but useAssistantDeliveries.ts:72-100 (failed-readiness report, running/missed re-take, catch) has no test.",
+   "fix_sketch": "Add a hook test with a fake platform: failed readiness reports the error, two deliveries go one at a time, a rejecting result report does not wedge the loop.",
+   "size": "M",
+   "files": [
+    "apps/desktop/src/assistant/useAssistantDeliveries.dom.test.tsx"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-084",
+   "status": "still-valid",
+   "evidence": "Fixed real delays remain: AssistantChat.dom.test.tsx:378,428,554 (20 ms) and AssistantStatus.dom.test.tsx:54,126,137,187 (80 ms).",
+   "fix_sketch": "Replace each with a deterministic wait (await the awaited promise, a fake clock, or assert an event counter after a flush).",
+   "size": "M",
+   "files": [
+    "apps/desktop/src/assistant/AssistantChat.dom.test.tsx",
+    "apps/desktop/src/assistant/AssistantStatus.dom.test.tsx"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-002",
+   "status": "still-valid",
+   "evidence": "useAcpSession.ts:562, :645 and :1584-1587 hold three hand-written copies of the turn-slot-free rule; sendPrompt enforces only part of it.",
+   "fix_sketch": "Add one slotFree(reg, sessionId) helper used by sendTerminalResults, arbitrate and canStartTurn, and have sendPrompt enforce it.",
+   "size": "M",
+   "files": [
+    "apps/desktop/src/session/useAcpSession.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-008",
+   "status": "still-valid",
+   "evidence": "projects.rs:1032-1035 returns the owner label after touch only; when the owner view is hidden behind another project (or the owner shows the chat) nothing activates it, so the text lands in an unseen view.",
+   "fix_sketch": "If the owner's view is not front of its window, bring it to front via activate_project; what to do when the owner is on the chat view is a UX call (see decision note).",
+   "size": "M",
+   "files": [
+    "apps/desktop/src-tauri/src/projects.rs"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-016",
+   "status": "still-valid",
+   "evidence": "assistant_chat.rs:485-492 take_delivery returns None while the front is taken; useAssistantDeliveries.ts:88-89 swallows a failed report, so later sends wait up to DELIVERY_TIMEOUT+TAKEN_REPORT_TIMEOUT.",
+   "fix_sketch": "Retry assistantDeliveryResult in the hook, and let the host re-hand a taken-but-unreported delivery after a short lease (or on a webview reload).",
+   "size": "M",
+   "files": [
+    "apps/desktop/src-tauri/src/assistant_chat.rs",
+    "apps/desktop/src/assistant/useAssistantDeliveries.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-017",
+   "status": "still-valid",
+   "evidence": "assistant_chat.rs:693 start_or_attach registers the new process before :697 inner.launched() bumps the generation; answer_keryx :810-815 can pass finish_send then write to the new process.",
+   "fix_sketch": "Record the process identity in InFlight and compare it in answer_keryx, or bump the generation while registering the process.",
+   "size": "M",
+   "files": [
+    "apps/desktop/src-tauri/src/assistant_chat.rs"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-033",
+   "status": "still-valid",
+   "evidence": "dev/bridge.ts:606-623 assistantAttentionNow JSON.parses every pending line after every agent line and client send.",
+   "fix_sketch": "Store the method when a line is inserted in pending (as the Rust host does) and count without parsing.",
+   "size": "S",
+   "files": [
+    "apps/desktop/dev/bridge.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-040",
+   "status": "still-valid",
+   "evidence": "useAssistantAttention.ts is covered only through railAttention (ProjectNavigation.dom.test.tsx:172-197); no test drives the hook with the host events for a hidden chat view.",
+   "fix_sketch": "Add a hook test: fake assistant://attention events and the initial query, assert the rail state while the chat view is hidden.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/assistant/useAssistantAttention.dom.test.tsx"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-041",
+   "status": "not-a-defect",
+   "evidence": "AssistantChat.dom.test.tsx:99-110 is a documented fake of claim_send; the finding itself says it is not a defect in the fix, and the Rust test assistant_send_to_project_is_claimed_so_a_takeover_never_delivers_twice covers the real host.",
+   "fix_sketch": null,
+   "size": null,
+   "files": []
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-043",
+   "status": "fixed",
+   "evidence": "TelegramSection.tsx:193-203 keeps the draft after a stale refusal; RightsEditor.tsx:110-124 rebases the edits on the re-read file (rightsDraft.ts:112 rebaseDraft).",
+   "fix_sketch": null,
+   "size": null,
+   "files": []
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-044",
+   "status": "needs-owner-decision",
+   "evidence": "AssistantView.tsx:38-41 and useAssistantChat.ts:389-406 replace the conversation in one click and overwrite the only stored session id; the tooltip says the old chat is kept but there is no way to reopen it.",
+   "fix_sketch": "Decide between a confirm dialog, an Undo/previous chats list, or leaving it as is.",
+   "size": "M",
+   "files": [
+    "apps/desktop/src/assistant/AssistantView.tsx",
+    "apps/desktop/src/assistant/useAssistantChat.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-045",
+   "status": "fixed",
+   "evidence": "TelegramSection.tsx:268 and SettingsField.tsx:40-42 SectionError show the stale/re-read conditions under Save without aria-invalid on Chat id.",
+   "fix_sketch": null,
+   "size": null,
+   "files": []
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-048",
+   "status": "needs-owner-decision",
+   "evidence": "useAssistantChat.ts:393-406 newChat removes the previous conversation with its queue ('removed') even when Stop left queued messages; nothing is said.",
+   "fix_sketch": "Decide: refuse New chat while the queue is non-empty, move the queue into the new session (paused), or warn and confirm.",
+   "size": "S",
+   "files": [
+    "apps/desktop/src/assistant/useAssistantChat.ts"
+   ]
+  }
+ ]
+}

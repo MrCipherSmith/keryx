@@ -39,8 +39,8 @@ function refusedField(message: string): ChatConfigKey | null {
 
 /**
  * Provider and Model for the assistant's own chat. The choices are the ones the app's model picker offers (`models`,
- * the session's model list); with no list (the welcome screen has no session) both are typed. A blank field means
- * "not chosen" and is a real change: the CLI accepts an empty value for these two keys.
+ * the session's model list); with no list (the welcome screen has no session) both are typed. Both blank
+ * means "not chosen" and is a real change; one blank beside a filled one is a half pair, which is never saved.
  */
 export function ChatModelSection({ api, config, loaded, readConfig, models }: {
   api: AssistantSettingsApi;
@@ -103,6 +103,12 @@ export function ChatModelSection({ api, config, loaded, readConfig, models }: {
       setErrors({ "chat.model": "Chat model: choose a provider for the model first." });
       return;
     }
+    // The two are one choice and never saved half (owner decision 2026-12-16, review r2 F-014/F-032): a provider with
+    // no model would make the chat fall back to the shell's saved selection while this tab says "default model".
+    if (provider !== "" && model === "") {
+      setErrors({ "chat.model": "Chat model: choose a model for the provider, or clear the provider too." });
+      return;
+    }
     setSaving(true);
     setErrors({});
     setSectionError("");
@@ -142,7 +148,7 @@ export function ChatModelSection({ api, config, loaded, readConfig, models }: {
       ) : (
         <>
           <SettingsField label="Chat provider" error={errors["chat.provider"]}
-            hint={hint("chat.provider", picking ? "Not chosen: the chat starts on keryx's default model." : "Not chosen: the chat starts on keryx's default model. Start a project session to pick from the model list; here the name is typed.")}>
+            hint={hint("chat.provider", picking ? "Not chosen: the chat starts on keryx's default model. A provider is saved together with a model." : "Not chosen: the chat starts on keryx's default model. A provider is saved together with a model. Start a project session to pick from the model list; here the name is typed.")}>
             {(control) => picking ? (
               <select {...control} className="select-compact" value={draft["chat.provider"]} disabled={saving}
                 onChange={(event) => { edit("chat.provider", event.currentTarget.value); edit("chat.model", ""); }}>

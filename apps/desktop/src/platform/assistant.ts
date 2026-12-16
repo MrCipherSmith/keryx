@@ -28,7 +28,14 @@ export interface AssistantStatusView {
   /** The Telegram chat id the assistant uses; null when none is set. Absent from a keryx older than review r1. */
   chatId?: number | null;
   sourcesCovered: string[];
+  /** The live sessions, for display: `project` is redacted and clipped, so it is never a rights key. */
   sessions: AssistantSessionView[];
+  /**
+   * The projects keryx knows, raw: the exact keys a rights override matches (every registered project and every live
+   * session's project). Null when keryx could not read its project registry; absent from a keryx older than review
+   * 2026-12-16 (security-code-w3 F-001).
+   */
+  projects?: string[] | null;
   pending: PendingView[];
 }
 
@@ -48,6 +55,11 @@ export interface AssistantStartInfo extends StartInfo {
   attached: boolean;
   /** Agent → client requests nobody answered yet, as keryx sent them: hand each line to the client after the load. */
   pendingRequests: string[];
+  /**
+   * The longest the host takes to answer a send to a project whose text no session took, in ms: stated to keryx at
+   * `initialize`, which derives its wait from it (review r1 F-034). Absent from a host that does not bound it.
+   */
+  sendToProjectAnswerMs?: number;
 }
 
 /** Start the assistant chat's keryx, or attach this view to the running one. */
@@ -123,8 +135,12 @@ export interface AssistantDelivery {
  */
 export type AssistantDeliveryReport = { sessionId: string; queued?: true; paused?: true } | { error: string };
 
-/** The oldest delivery waiting for this view, if any. It stays until `assistantDeliveryResult` reports on it. */
-export const assistantTakeDelivery = () => invoke<AssistantDelivery | null>("assistant_take_delivery");
+/**
+ * The oldest delivery waiting for this view, if any, taken by page `mount`. It stays until `assistantDeliveryResult`
+ * reports on it; a take from another page of the view (it reloaded) settles it as unknown and takes the next.
+ */
+export const assistantTakeDelivery = (mount?: string) =>
+  invoke<AssistantDelivery | null>("assistant_take_delivery", mount === undefined ? undefined : { mount });
 /**
  * Whether delivery `id`, which this view took, is still wanted: false once the assistant chat that sent it ended (its
  * process exited, was stopped or restarted). Asked just before the text is submitted.

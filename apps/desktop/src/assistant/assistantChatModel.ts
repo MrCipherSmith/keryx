@@ -4,7 +4,8 @@
 
 import type { InitializeResult } from "../acp/types";
 import type { ExitInfo } from "../platform/commands";
-import { ASSISTANT_CLIENT_META } from "./sendToProject";
+import { CLIENT_INFO, isProfileUsageExit } from "../session/clientRules";
+import { assistantClientMeta } from "./sendToProject";
 
 /**
  * The `cwd` the chat sends with `session/new` and `session/load`. keryx's assistant profile binds every session to its
@@ -18,31 +19,32 @@ export const ASSISTANT_DRAFT_IDENTITY = "keryx-assistant";
 /**
  * `initialize` for the chat. The interaction capabilities a project session sends (`askUser`, `operatorCards`) so
  * approval cards and `ask_user` reach the panel, plus `assistantSendToProject` so keryx may ask Desktop to submit a
- * text to a project's session. The project-only ones (terminal runs, review drafts, managed children, Telegram
- * session binding, reference folders) are left out: the chat has no side panel, terminal or review surface.
+ * text to a project's session, with `sendToProjectAnswerMs`, the host's answer bound for such a send from its start
+ * answer, from which keryx derives its wait (review r1 F-034). The project-only ones (terminal runs, review drafts,
+ * managed children, Telegram session binding, reference folders) are left out: the chat has no side panel, terminal or
+ * review surface.
  */
-export function assistantInitializeParams() {
+export function assistantInitializeParams(sendToProjectAnswerMs?: number) {
   return {
     protocolVersion: 1,
     clientCapabilities: {
       fs: { readTextFile: true, writeTextFile: false },
       terminal: false,
-      _meta: { keryx: { askUser: true, operatorCards: true, ...ASSISTANT_CLIENT_META } },
+      _meta: { keryx: { askUser: true, operatorCards: true, ...assistantClientMeta(sendToProjectAnswerMs) } },
     },
-    clientInfo: { name: "keryx-desktop", title: "Keryx", version: "0.2.5" },
+    clientInfo: CLIENT_INFO,
   };
 }
 
-/**
- * The profiles that behave as the shell (`acp/profile.ts isShellBehaviourProfile`): the chat runs on `assistant`; a
- * keryx answering `shell` there still serves a chat. Anything else (an editor-only keryx) cannot.
- */
-const SHELL_BEHAVIOUR_PROFILES: ReadonlySet<string> = new Set(["assistant", "shell"]);
+/** The profile the chat asks for (`--profile assistant`). */
+const ASSISTANT_PROFILE = "assistant";
 
-/** This keryx serves the assistant chat. */
+/**
+ * This keryx serves the assistant chat: it reports the `assistant` profile. keryx reports the profile it was given, so
+ * `shell` there is an old or plain shell keryx without the assistant tools (review r1 F-077): too old for the chat.
+ */
 export function servesAssistantChat(init: InitializeResult | null | undefined): boolean {
-  const profile = init?._meta?.keryx?.profile;
-  return typeof profile === "string" && SHELL_BEHAVIOUR_PROFILES.has(profile);
+  return init?._meta?.keryx?.profile === ASSISTANT_PROFILE;
 }
 
 /**
@@ -50,7 +52,7 @@ export function servesAssistantChat(init: InitializeResult | null | undefined): 
  * window reads as "no shell profile" (`useAcpSession` onExit): exit code 2, or a usage message naming the flag.
  */
 export function isProfileUsageError(exit: ExitInfo): boolean {
-  return exit.code === 2 || /usage|unknown (value|option|profile)|unrecognized|invalid (value|profile)|--profile/i.test(exit.stderrTail);
+  return isProfileUsageExit(exit);
 }
 
 /** The state of the chat panel. `ready` covers idle, a running turn and a pending approval: those live in the session. */
