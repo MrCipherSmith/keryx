@@ -329,7 +329,7 @@ state and needs no action, for example a released session that still writes thro
 binding, and settles a `cancelling` session attempt to `partial`. It never deletes a package, never edits `review.json`
 and never calls GitHub. The command exits 1 while a warning or an error remains; `--exit-zero` always exits 0 (Desktop
 uses it, so a finding is not shown as a failed run). The full list of flags is in the
-[CLI reference](../cli-reference.md#review-desktop-state).
+[CLI reference](../cli-reference.md#desktop-review-state-release-and-doctor).
 
 ## How deep a round goes
 
