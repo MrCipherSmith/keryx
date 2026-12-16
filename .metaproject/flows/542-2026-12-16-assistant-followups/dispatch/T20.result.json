@@ -1,0 +1,66 @@
+{
+ "task_id": "task-20",
+ "task_name": "Rights editor tests fail after src/flows tests in the full Desktop run",
+ "task_type": "fix",
+ "status": "success",
+ "description": "Root cause: apps/desktop/src/flows/FlowDetail.dom.test.tsx replaces platform/backend with mock.module and never restores it; bun keeps a mocked module for the whole process, so every later file saw invoke() answer {ok,exitCode,stdout} to settings_get. useProjectCatalog then read settings.recentProjects as undefined and RightsEditor (T9's new useProjectCatalog call, RightsEditor.tsx:23) failed on [...catalog.recent]. Fixed at the leak: FlowDetail.dom.test.tsx captures the real module before mocking and re-registers it in afterAll. RightsEditor was left unchanged: settings_get returning a Settings is the contract, and masking a missing recentProjects would hide the next leak.",
+ "files_modified": [
+  "apps/desktop/src/flows/FlowDetail.dom.test.tsx"
+ ],
+ "files_created": [
+  "apps/desktop/src/flows/FlowDetailMockRelease.dom.test.tsx",
+  ".metaproject/flows/542-2026-12-16-assistant-followups/dispatch/T20.result.json"
+ ],
+ "files_deleted": [],
+ "commits": [],
+ "lint_result": "not run separately; tsc clean (bun run build)",
+ "type_check_result": "pass (cd apps/desktop && bun run build exit 0; the first run failed on toHaveProperty typing in the new test, fixed)",
+ "test_result": "cd apps/desktop && bun test src: 2278 pass, 0 fail across 175 files. RED before fix: bun test src/flows (with the new test) failed 1, and `bun test src/flows src/assistant/settings/RightsEditor.dom.test.tsx` failed 6 with the Spread-syntax error. GREEN after: 37 pass 0 fail for that command.",
+ "story_result": "not applicable",
+ "acceptance_criteria_met": "all",
+ "skill_drift": "none",
+ "project_context_applied": [
+  {
+   "path": ".metaproject/rules/activity/implement.mdc",
+   "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+   "how": "read"
+  },
+  {
+   "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+   "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+   "how": "n/a"
+  },
+  {
+   "path": ".metaproject/rules/core/tdd-workflow.mdc",
+   "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+   "how": "read"
+  },
+  {
+   "path": ".metaproject/rules/core/error-handling.mdc",
+   "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+   "how": "n/a"
+  },
+  {
+   "path": ".metaproject/rules/core/solid-principles.mdc",
+   "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+   "how": "n/a"
+  },
+  {
+   "path": ".metaproject/rules/core/async-patterns.mdc",
+   "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+   "how": "n/a"
+  }
+ ],
+ "noticed_not_touched": [],
+ "assumptions": [
+  "The order dependence is a bun process-wide mock.module leak; FlowDetail.dom.test.tsx is the only test mocking platform/backend."
+ ],
+ "behavior_changes": [
+  {
+   "description": "Test-only change; no product behaviour changes.",
+   "user_visible": false,
+   "needs_operator": false
+  }
+ ],
+ "notes": "Reproduction test src/flows/FlowDetailMockRelease.dom.test.tsx relies on FlowDetail.dom sorting before it in a run of src/flows (it saw the leak in the full run and the targeted run). Not run: cargo, root checks (no src/ or Rust change). No docs_needed."
+}

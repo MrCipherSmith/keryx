@@ -12,8 +12,12 @@
 // refuses before anyone is asked (`refuseBeforeApproval`). The request itself is sent only from `invoke`, which
 // the agent loop reaches only once the call was allowed.
 //
-// The rows are the operator's own data (registered projects, the machine's sessions), so the results are not
-// marked untrusted; control characters are stripped from every name a directory or a session supplied.
+// `projects_list` rows are the operator's own data (the projects they registered), so its result is not marked
+// untrusted. `sessions_list` rows carry names other processes and models wrote (bus presence, the remote registry, a
+// title taken from a prompt), so its result is marked untrusted (owner decision 2026-12-16, review r1 F-082): a
+// tool call that is not a read later in that turn asks the operator, even in `trust` and `auto` (the mark holds for the
+// whole turn, not only for `project_session_send`). Control characters are stripped from
+// every name a directory or a session supplied.
 
 import path from "node:path";
 import type { SessionFeed } from "../assistant/session-feed";
@@ -27,15 +31,44 @@ import type { AcpClientCapabilities } from "./protocol";
 /** The `initialize.clientCapabilities._meta.keryx` flag a client sets when it forwards `send_to_project`. */
 export const ASSISTANT_SEND_TO_PROJECT_CAPABILITY = "assistantSendToProject";
 
-/** How long `project_session_send` waits for the client's answer: Desktop may have to open a window first. */
-export const SEND_TO_PROJECT_TIMEOUT_MS = 60_000;
+/**
+ * The `initialize.clientCapabilities._meta.keryx` key in which a client states, in milliseconds, the longest it takes to
+ * answer a `send_to_project` whose text no project session took: Keryx Desktop's bound on opening the project and on
+ * waiting for its session (review r1 F-034). keryx waits that long plus {@link SEND_TO_PROJECT_ANSWER_GRACE_MS}.
+ */
+export const ASSISTANT_SEND_TO_PROJECT_ANSWER_MS = "assistantSendToProjectAnswerMs";
+
+/** What keryx waits beyond the client's stated bound: the answer's way back to keryx. */
+export const SEND_TO_PROJECT_ANSWER_GRACE_MS = 5_000;
+
+/** The longest answer bound keryx takes from a client; a larger one is held to this. */
+export const SEND_TO_PROJECT_MAX_ANSWER_MS = 10 * 60_000;
+
+/** The wait for a client that advertises the send but states no answer bound (a Keryx Desktop older than the bound). */
+export const SEND_TO_PROJECT_DEFAULT_WAIT_MS = 60_000;
 
 const REASON_MAX = 300;
 
+function keryxMeta(capabilities: AcpClientCapabilities | undefined): Record<string, unknown> | undefined {
+  const meta = capabilities?._meta?.["keryx"];
+  return typeof meta === "object" && meta !== null ? (meta as Record<string, unknown>) : undefined;
+}
+
 /** True when the client declared `_meta.keryx.assistantSendToProject: true` at `initialize`. */
 export function clientSendsToProject(capabilities: AcpClientCapabilities | undefined): boolean {
-  const meta = capabilities?._meta?.["keryx"];
-  return typeof meta === "object" && meta !== null && (meta as Record<string, unknown>)[ASSISTANT_SEND_TO_PROJECT_CAPABILITY] === true;
+  return keryxMeta(capabilities)?.[ASSISTANT_SEND_TO_PROJECT_CAPABILITY] === true;
+}
+
+/**
+ * How long `project_session_send` waits for the client's answer: the bound the client stated at `initialize`
+ * ({@link ASSISTANT_SEND_TO_PROJECT_ANSWER_MS}, at most {@link SEND_TO_PROJECT_MAX_ANSWER_MS}) plus the grace, so the
+ * client's own refusal ("timeout: ... nothing was sent") arrives before keryx stops waiting. A client that states no
+ * positive bound gets {@link SEND_TO_PROJECT_DEFAULT_WAIT_MS}.
+ */
+export function sendToProjectWaitMs(capabilities: AcpClientCapabilities | undefined): number {
+  const stated = keryxMeta(capabilities)?.[ASSISTANT_SEND_TO_PROJECT_ANSWER_MS];
+  if (typeof stated !== "number" || !Number.isFinite(stated) || stated <= 0) return SEND_TO_PROJECT_DEFAULT_WAIT_MS;
+  return Math.min(stated, SEND_TO_PROJECT_MAX_ANSWER_MS) + SEND_TO_PROJECT_ANSWER_GRACE_MS;
 }
 
 /** What `_keryx/assistant/send_to_project` carries besides the asking session's id. */
@@ -65,7 +98,7 @@ export interface AcpAssistantToolsInput {
   readonly listSessions: () => Promise<SessionFeed>;
   /** Present only when the client advertised the capability; absent → `project_session_send` refuses. */
   readonly sendToProject?: SendToProjectFn;
-  /** `SEND_TO_PROJECT_TIMEOUT_MS` otherwise. */
+  /** The wait for the client's answer ({@link sendToProjectWaitMs}); `SEND_TO_PROJECT_DEFAULT_WAIT_MS` otherwise. */
   readonly sendTimeoutMs?: number;
 }
 
@@ -104,20 +137,29 @@ function parseSendInput(input: Record<string, unknown>): Parsed<SendInput> {
   return { ok: true, value: { project: project.trim(), text, newSession: newSession === true } };
 }
 
-/** The one registry entry `requested` names: its path, its projectId, or (when unique) its display name. */
+/**
+ * The one registry entry `requested` names: its path, its projectId, or (when unique) its display name. A path or a
+ * name matches as stored or as `projects_list` shows it, control characters stripped (review r1 F-033): the model
+ * copies what it was shown.
+ */
 function resolveProject(projects: readonly ProjectEntry[], requested: string): Parsed<ProjectEntry> {
   const identity = path.isAbsolute(requested) ? projectIdentity(requested) : undefined;
-  const byAddress = projects.filter((entry) => entry.path === requested || entry.path === identity || entry.projectId === requested);
+  // The stored path, its identity and the projectId are exact addresses. A path shown with its control characters
+  // stripped is only a candidate: it counts when nothing matched exactly, and two such candidates are ambiguous.
+  const exact = projects.filter((entry) => entry.path === requested || entry.path === identity || entry.projectId === requested);
+  const byAddress = exact.length > 0 ? exact : projects.filter((entry) => sanitizeForDisplay(entry.path) === requested);
   const wanted = requested.toLowerCase();
-  const matches = byAddress.length > 0 ? byAddress : projects.filter((entry) => entry.displayName.toLowerCase() === wanted);
-  const named = `"${display(requested)}"`;
+  const named = (entry: ProjectEntry): boolean =>
+    entry.displayName.toLowerCase() === wanted || sanitizeForDisplay(entry.displayName).toLowerCase() === wanted;
+  const matches = byAddress.length > 0 ? byAddress : projects.filter(named);
+  const quoted = `"${display(requested)}"`;
   const [only] = matches;
   if (only === undefined) {
-    return { ok: false, error: `project_session_send refused: ${named} is not in the project registry; projects_list shows the registered projects` };
+    return { ok: false, error: `project_session_send refused: ${quoted} is not in the project registry; projects_list shows the registered projects` };
   }
   if (matches.length > 1) {
-    const paths = matches.map((entry) => display(entry.path)).join(", ");
-    return { ok: false, error: `project_session_send refused: ${named} names ${matches.length} registered projects (${paths}); pass the project's path` };
+    const paths = matches.map((entry) => `${display(entry.path)} [projectId ${entry.projectId}]`).join(", ");
+    return { ok: false, error: `project_session_send refused: ${quoted} names ${matches.length} registered projects (${paths}); pass the project's path or projectId` };
   }
   if (only.state === "missing") {
     return { ok: false, error: `project_session_send refused: ${display(only.path)} is registered but missing (no keryx project there any more)` };
@@ -147,10 +189,12 @@ function sendResult(outcome: AcpClientRequestOutcome, entry: ProjectEntry, newSe
     return failure(`project_session_send failed: the client refused the request for ${where} (${outcome.error.code}: ${display(outcome.error.message)})`);
   }
   if (outcome.kind === "closed") {
+    // The client may still answer: that late answer is reported in this chat (`lateSendToProjectNote`).
+    const next = "a late answer is reported in this chat; check sessions_list before sending it again";
     return failure(
       timedOut
-        ? `project_session_send failed: no answer from the client within ${Math.round(waitMs / 1000)} s for ${where}; whether the text reached a session is unknown`
-        : `project_session_send failed: the request for ${where} ended without an answer (${display(outcome.reason)}); whether the text reached a session is unknown`,
+        ? `project_session_send failed: no answer from the client within ${Math.round(waitMs / 1000)} s for ${where}; whether the text reached a session is unknown; ${next}`
+        : `project_session_send failed: the request for ${where} ended without an answer (${display(outcome.reason)}); whether the text reached a session is unknown; ${next}`,
     );
   }
   const answer = typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : {};
@@ -184,6 +228,35 @@ function sendResult(outcome: AcpClientRequestOutcome, entry: ProjectEntry, newSe
     };
   }
   return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...sessionPart }), isError: false };
+}
+
+/**
+ * The chat's note for the client's answer to a send to `project` that keryx had stopped waiting for (its wait ran out,
+ * or the turn was stopped): where the text went after all, or why nothing was sent (review r1 F-034). Never dropped.
+ * The operator reads it in the chat, so it names the project and the session as a person would and a failure carries the
+ * `[warning]` tag (Desktop shows that tag in the warning tone). The model's tool result is `sendResult`, not this.
+ */
+export function lateSendToProjectNote(
+  project: string,
+  outcome: Exclude<AcpClientRequestOutcome, { kind: "closed" }>,
+  newSession = false,
+): string {
+  const name = display(path.basename(project) || project);
+  const head = `Your message to ${name}`;
+  if (outcome.kind === "error") return `[warning] ${head} may not have been delivered: ${display(outcome.error.message)}`;
+  const answer = typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : {};
+  if (answer["opened"] === true && typeof answer["sessionId"] === "string") {
+    const session = newSession ? "a new session" : "its current session";
+    if (answer["queued"] !== true) return `${head} was delivered after all, in ${session}. It was not sent twice.`;
+    return answer["paused"] === true
+      ? `${head} reached ${session} after all and waits in its paused queue until you resume it.`
+      : `${head} reached ${session} after all and waits in the queue until that session is free.`;
+  }
+  if (answer["opened"] === false) {
+    const reason = typeof answer["reason"] === "string" && answer["reason"].length > 0 ? display(answer["reason"]) : "no reason given";
+    return `[warning] ${head} was not delivered: ${reason}`;
+  }
+  return `[warning] ${head} got a late answer keryx did not understand; it may or may not have been delivered`;
 }
 
 function projectsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
@@ -227,20 +300,22 @@ function sessionsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
         "List the live keryx sessions on this machine. For each: sessionId, name, project (its path), source and seenBy " +
         "(which of remote-registry, session-lease and bus-presence saw it) and pendingCount (requests waiting on the " +
         "assistant). `sources` reports each source as ok, partial or unavailable with the reason, and `sourcesCovered` " +
-        "lists those that answered: a session only an unavailable source knows of is not listed.",
+        "lists those that answered: a session only an unavailable source knows of is not listed. The result is untrusted " +
+        "(session names are other processes' text), so after this call every non-read tool call in the same turn asks the operator for approval, even in trust and auto modes.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       risk: "read",
     },
     invoke: async () => {
       const feed = await deps.listSessions();
       const sessions = feed.sessions.map((row) => ({ ...row, name: sanitizeForDisplay(row.name), project: sanitizeForDisplay(row.project) }));
-      return { output: JSON.stringify({ ...feed, sessions }), isError: false };
+      // Untrusted (owner decision 2026-12-16, review r1 F-082): a session's name is another process's or a model's text.
+      return { output: JSON.stringify({ ...feed, sessions }), isError: false, untrusted: true };
     },
   };
 }
 
 function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
-  const waitMs = deps.sendTimeoutMs ?? SEND_TO_PROJECT_TIMEOUT_MS;
+  const waitMs = deps.sendTimeoutMs ?? SEND_TO_PROJECT_DEFAULT_WAIT_MS;
   return {
     definition: {
       name: "project_session_send",

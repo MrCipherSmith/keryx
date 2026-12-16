@@ -533,7 +533,7 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
     kind: "cli",
     name: "assistant",
     group: "Automation",
-    summary: "The operator assistant, a per-machine background process: start, stop, status, the requests waiting for you, revoke an answer, set its Telegram bot.",
+    summary: "The operator assistant, a per-machine background process: start, stop, status, the requests waiting for you, revoke an answer, set its Telegram bot, its config (the assistant chat's model included) and its rights file.",
   },
   {
     kind: "cli",

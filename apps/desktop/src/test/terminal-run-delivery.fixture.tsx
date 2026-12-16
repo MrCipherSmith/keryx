@@ -20,7 +20,8 @@
 //   ssh-review-resume a held session outlives SSH: reconnect and send one managed continuation after the check.
 //   local-review-resume the local ACP exits: restart and resume the saved round before pending terminal results.
 //   assistant-delivery a text the assistant chat sends (useAssistantDeliveries' surface) while /compact holds the
-//                   session's turn slot: queued and said so, no session/prompt during the command, sent once after it.
+//                   session's turn slot: queued and said so, no session/prompt during the command, sent once after it;
+//                   queued or sent at once, it is marked as from the assistant (flow 542, review r1 F-024).
 // Nothing waits on the wall clock: `settle` yields to the event loop with no delay and every wait is for a
 // state; the store's busy retry runs on the test's own clock (`useTestClock`).
 import assert from "node:assert/strict";
@@ -861,6 +862,25 @@ async function reviewResume(remote: boolean): Promise<void> {
 async function assistantDelivery(): Promise<void> {
   const { deliverToSession } = await import("../assistant/sendToProject");
   const { deliverySurface } = await import("../assistant/useAssistantDeliveries");
+  const { assistantDeliveryHost, turnSlotFree } = await import("../session/useAcpSession");
+  const { SessionRegistry } = await import("../session/sessionRegistry");
+  const host = () => assistantDeliveryHost(session);
+  // Review r2 F-002: the one rule for a free turn slot (held, no turn, no command in flight, no hold for a load's caller).
+  const reg = new SessionRegistry();
+  assert.equal(turnSlotFree(reg, "x"), false, "a session the window does not hold");
+  reg.held.add("x");
+  assert.equal(turnSlotFree(reg, "x"), true);
+  reg.wakeTurns.add("x");
+  assert.equal(turnSlotFree(reg, "x"), false, "a turn keryx started");
+  reg.wakeTurns.delete("x");
+  const endCommand = reg.beginCommand("x");
+  assert.equal(turnSlotFree(reg, "x"), false, "a command in flight");
+  endCommand();
+  reg.heldForCaller.add("x");
+  assert.equal(turnSlotFree(reg, "x"), false, "a load holding the slot for its caller");
+  reg.heldForCaller.delete("x");
+  assert.equal(turnSlotFree(reg, "x"), true);
+  const userRows = () => session.state.items.filter((item) => item.kind === "user").map((item) => [item.text, item.kind === "user" ? item.source : undefined]);
   const ui = { focusSessions() {}, mode() {}, model() {}, openProviders() {} };
   await inbound({ method: "session/update", params: { sessionId: "s1", update: {
     sessionUpdate: "available_commands_update",
@@ -871,11 +891,18 @@ async function assistantDelivery(): Promise<void> {
   await React.act(async () => { compacting = session.runCommand("/compact", ui); });
   await waitFor(() => commandsHeld.length === 1, "the /compact request");
   assert.equal(session.canStartTurn("s1"), false, "a command in flight holds the slot");
+  // Review r2 F-002: the assistant's own send applies the same slot rule, so no caller can forget to ask first.
+  let refusedDirect = true;
+  await React.act(async () => { refusedDirect = !host().sendPrompt("sent past the check", "s1"); });
+  assert.equal(refusedDirect, true, "the assistant's send refuses a slot a command holds");
+  await settle();
+  none();
 
   let report: unknown = null;
-  await React.act(async () => { report = await deliverToSession({ id: 1, text: "run the tests", newSession: false }, deliverySurface(() => session)); });
+  await React.act(async () => { report = await deliverToSession({ id: 1, text: "run the tests", newSession: false }, deliverySurface(host)); });
   assert.deepEqual(report, { sessionId: "s1", queued: true });
   await waitFor(() => session.state.queue.length === 1, "the delivered text in the queue");
+  assert.equal(session.state.queue[0]?.source, "assistant", "the queued text keeps the assistant's mark");
   await settle();
   none();
 
@@ -886,12 +913,29 @@ async function assistantDelivery(): Promise<void> {
   });
   const sent = await next("the delivered text once /compact ended");
   assert.equal(textOf(sent), "run the tests");
+  assert.deepEqual(sent.params._meta, { keryx: { source: "assistant" } }, "keryx is told the queued text is the assistant's");
   assert.equal(session.state.queue.length, 0);
   await reply(sent.id, { stopReason: "end_turn" });
   await idle("idle after the delivered turn");
   await settle();
   none();
   assert.equal(session.canStartTurn("s1"), true);
+
+  // A free slot takes the next text at once, marked the same way; the operator's own message is not marked.
+  await React.act(async () => { report = await deliverToSession({ id: 2, text: "and report back", newSession: false }, deliverySurface(host)); });
+  assert.deepEqual(report, { sessionId: "s1" });
+  const direct = await next("the delivered text sent at once");
+  assert.deepEqual(direct.params._meta, { keryx: { source: "assistant" } });
+  await reply(direct.id, { stopReason: "end_turn" });
+  await idle("idle after the second delivered turn");
+  await React.act(async () => { session.sendPrompt("typed by the operator"); });
+  const typed = await next("the operator's own prompt");
+  assert.equal(typed.params._meta, undefined);
+  await reply(typed.id, { stopReason: "end_turn" });
+  await idle("idle after the operator's turn");
+  assert.deepEqual(userRows(), [["run the tests", "assistant"], ["and report back", "assistant"], ["typed by the operator", undefined]]);
+  await settle();
+  none();
 }
 
 try {

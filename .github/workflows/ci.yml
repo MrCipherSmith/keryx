@@ -9,18 +9,93 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-jobs:
-  # --- Execution Observability CI Protocol (ci-protocol.md) -----------------
-  # Four jobs replace the former single `check`. The point is the baseline gate:
-  # a PR's `standard validate` result is only trustworthy once the SAME check has
-  # been run independently on `main` and the two statuses classified, so a
-  # pre-existing main defect is not misread as a PR regression.
+# One Bun for every job. The full suite on main proves the repository under this
+# version; a job on `latest` was testing a different runtime from the one the
+# gate measured, and changed under the repository without a commit.
+env:
+  BUN_VERSION: '1.4.5'
 
-  # PRs partition the complete Bun suite into offline core shards and the
-  # remaining tests. On main, the serial suite also catches cross-file state
-  # leaks and checks the partition inventory against Bun's own discovery.
+# --- How a pull request is kept fast ----------------------------------------
+# The free tier runs 20 jobs at once, five of them on macOS, shared by every
+# open pull request. Measured over ten green PR runs (2026-12-16): 73 runner-
+# minutes and 27 jobs per run, and a median 95 job-minutes spent QUEUED — the
+# macOS jobs waited 16 minutes for a runner to do 3-7 minutes of work. So:
+#
+#   * the whole Bun suite runs once per PR, in five partitions balanced by
+#     measured duration (scripts/ci-test-plan.ts), instead of once in shards
+#     and again in the client matrix;
+#   * jobs that prove one area run on a PR only when the PR touches that area
+#     (`changes` below). On main, on manual runs, and on any PR that edits
+#     this file or scripts/ci-*, every job runs;
+#   * the client matrix and the platform legs that duplicate the partitions
+#     run on main, where a regression is still caught before a release.
+
+jobs:
+  changes:
+    name: changed areas
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      hub_web: ${{ steps.areas.outputs.hub_web }}
+      desktop: ${{ steps.areas.outputs.desktop }}
+      vscode: ${{ steps.areas.outputs.vscode }}
+      hub_dist: ${{ steps.areas.outputs.hub_dist }}
+      real_host: ${{ steps.areas.outputs.real_host }}
+      opentui: ${{ steps.areas.outputs.opentui }}
+    steps:
+      # Fails OPEN: when the file list cannot be read, or reaches the API's
+      # 3000-file cap, every area is reported changed and every job runs.
+      # Renames count under both names. The patterns are deliberately wider
+      # than each job's direct imports; a missed area costs a red main, a
+      # spare match only costs a runner.
+      - name: Classify the pull request's files
+        id: areas
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          declare -A pattern=(
+            [hub_web]='^(apps/hub-web/|src/|scripts/build-hub-web|package\.json$|bun\.lock$)'
+            [desktop]='^(apps/desktop/|src/integrations/|src/openspec/|src/commands/openspec|\.metaproject/flows/511-|package\.json$|bun\.lock$)'
+            [vscode]='^vscode-extension/'
+            [hub_dist]='^(deploy/team-hub/|src/|scripts/|package\.json$|bun\.lock$|bunfig\.toml$|tsconfig)'
+            [real_host]='^(src/harness/|src/lib/hub-machine/|src/lib/safe-exec|src/hub/remote-v2/|src/remote-control/|src/session/|src/commands/(harness-exec|shell|serve)|src/tui/|scripts/(verify-native-coverage|opentui-tests-no-skips)|package\.json$|bun\.lock$)'
+            [opentui]='^(src/tui/|src/commands/shell|scripts/(verify-opentui-native|opentui-tests-no-skips)|package\.json$|bun\.lock$)'
+          )
+          every() {
+            for area in "${!pattern[@]}"; do echo "$area=true" >> "$GITHUB_OUTPUT"; done
+            echo "Every job runs: $1" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          [ "$EVENT" = pull_request ] || every "event is $EVENT"
+          gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)' > changed.txt || every "the PR's file list could not be read"
+          count=$(wc -l < changed.txt)
+          { [ "$count" -gt 0 ] && [ "$count" -lt 3000 ]; } || every "the file list is empty or at the API cap ($count)"
+          ! grep -Eq '^(\.github/workflows/ci\.yml|scripts/ci-)' changed.txt || every "the CI definition changed"
+          for area in "${!pattern[@]}"; do
+            if grep -Eq "${pattern[$area]}" changed.txt; then hit=true; else hit=false; fi
+            echo "$area=$hit" >> "$GITHUB_OUTPUT"
+            echo "- $area: $hit" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  # --- Execution Observability CI Protocol (ci-protocol.md) -----------------
+  # The baseline gate: a PR's `standard validate` result is only trustworthy
+  # once the SAME check has been run independently on `main` and the two
+  # statuses classified, so a pre-existing main defect is not misread as a PR
+  # regression (`standard-pr` below).
+
+  # PRs run the complete Bun suite once, in partitions balanced by measured
+  # duration. On main, the serial suite also catches cross-file state leaks and
+  # checks the partition inventory against Bun's own discovery.
   ac8-full-suite:
-    name: ${{ matrix.part == 'all' && 'AC8 serial (main)' || matrix.part == 'remaining' && 'AC8 remaining tests' || format('Core tests ({0}/4, offline)', matrix.part) }}
+    name: ${{ matrix.part == 'all' && 'AC8 serial (main)' || format('Tests ({0}/5)', matrix.part) }}
     # Keep apt's ripgrep source stable across ubuntu-latest image rollouts.
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -29,22 +104,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(github.event_name == 'pull_request' && '["1","2","3","4","remaining"]' || '["all"]') }}
+        part: ${{ fromJSON(github.event_name == 'pull_request' && '["1","2","3","4","5"]' || '["all"]') }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: '1.4.5'
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # Try the runner image's package index first; refresh it only when the
+      # install cannot be satisfied from it. The install is the gate either way.
       - name: Install ripgrep
+        timeout-minutes: 12
         run: |
-          sudo apt-get update || echo "apt-get update reported errors; the install below is the gate"
-          sudo apt-get install -y ripgrep
+          apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=60)
+          sudo timeout --kill-after=30s 300s apt-get "${apt_options[@]}" install -y --no-install-recommends ripgrep && exit 0
+          sudo timeout --kill-after=30s 240s apt-get "${apt_options[@]}" update || echo "apt-get update failed or timed out; the install below is the gate"
+          sudo timeout --kill-after=30s 300s apt-get "${apt_options[@]}" install -y --no-install-recommends ripgrep
 
       - name: Run AC8 partition with configured preload
         shell: bash
@@ -84,35 +164,14 @@ jobs:
           AC8_RESULT: ${{ needs.ac8-full-suite.result }}
         run: test "$AC8_RESULT" = success
 
-  desktop-metaproject-acceptance:
-    name: Desktop Metaproject graph and wiki acceptance
+  # The Desktop Metaproject explorer and the Issues board share one install and
+  # one Desktop build; they used to be two jobs that each did both.
+  desktop-acceptance:
+    name: Desktop acceptance — Metaproject explorer, Issues board
+    needs: changes
+    if: ${{ needs.changes.outputs.desktop == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.4.5'
-      - name: Install dependencies
-        run: |
-          bun install --frozen-lockfile
-          (cd apps/desktop && bun install --frozen-lockfile)
-      - name: Verify the Core catalog and Wiki reader
-        run: bun test src/openspec/ src/commands/openspec.test.ts src/integrations/metaproject-explorer.test.ts
-      - name: Build Desktop and verify shared Graph and Wiki navigation
-        working-directory: apps/desktop
-        run: |
-          bun run build
-          bun test src/metaproject/
-
-  issues-acceptance:
-    name: Issues board, Projects and session-to-Flow acceptance
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
@@ -122,12 +181,23 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: '1.4.5'
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install core and Desktop dependencies
         run: |
           bun install --frozen-lockfile
           (cd apps/desktop && bun install --frozen-lockfile)
+
+      - name: Verify the Core catalog and Wiki reader
+        run: bun test src/openspec/ src/commands/openspec.test.ts src/integrations/metaproject-explorer.test.ts
+
+      - name: Build Desktop
+        working-directory: apps/desktop
+        run: bun run build
+
+      - name: Verify shared Graph and Wiki navigation
+        working-directory: apps/desktop
+        run: bun test src/metaproject/
 
       - name: Verify frozen Flow 511 criteria
         shell: bash
@@ -145,11 +215,9 @@ jobs:
           done
           exit "$status"
 
-      - name: Build Desktop and exercise the Issues view
+      - name: Exercise the Issues view
         working-directory: apps/desktop
-        run: |
-          bun run build
-          bun test ./src/issues/IssuesBoard.dom.test.tsx
+        run: bun test ./src/issues/IssuesBoard.dom.test.tsx
 
   # The Hub's browser application has its own package, lockfile and Vitest suite (jsdom, every request to the
   # Hub stubbed in the test), so nothing here reaches the network after the install. Before this job no
@@ -158,6 +226,8 @@ jobs:
   # src/hub/web-assets.generated.ts was rebuilt from the sources it now holds.
   hub-web-tests:
     name: Hub web application tests
+    needs: changes
+    if: ${{ needs.changes.outputs.hub_web == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -169,7 +239,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: '1.4.5'
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install core and Hub web dependencies
         run: |
@@ -192,7 +262,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install dependencies
         run: bun install
@@ -207,17 +277,17 @@ jobs:
       # including third-party ones this project never uses. The runner image
       # ships Google's Chrome repository; on 2026-09-09 it served a bad index
       # and every job here failed at this step without reaching the code. The
-      # condition worth gating on is whether ripgrep installs, so let `update`
-      # report and let `install` decide — it exits non-zero on its own if the
-      # package cannot be fetched.
+      # condition worth gating on is whether ripgrep installs, so the image's
+      # own index is tried first, `update` only reports, and `install` decides
+      # — it exits non-zero on its own if the package cannot be fetched.
       - name: Install ripgrep
         timeout-minutes: 12
         run: |
-          # A failed/timed-out update may use cached indexes; install remains mandatory.
           # Bound both transport waits and total duration (including lock/hook waits).
           apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=60)
+          sudo timeout --kill-after=30s 300s apt-get "${apt_options[@]}" install -y --no-install-recommends ripgrep && exit 0
           sudo timeout --kill-after=30s 240s apt-get "${apt_options[@]}" update || echo "apt-get update failed or timed out; the install below is the gate"
-          sudo timeout --kill-after=30s 300s apt-get "${apt_options[@]}" install -y ripgrep
+          sudo timeout --kill-after=30s 300s apt-get "${apt_options[@]}" install -y --no-install-recommends ripgrep
 
       - name: Confirm ripgrep is present
         run: rg --version
@@ -238,253 +308,33 @@ jobs:
       - name: Harness capability matrix drift gate (W5)
         run: bun ./src/cli.ts integrations matrix --check
 
-  typecheck-and-tests:
-    name: typecheck-and-tests
-    needs: [static-checks, ac8-full-suite, hub-web-tests]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Require static checks, the test matrix and the Hub web tests to pass
-        env:
-          STATIC_RESULT: ${{ needs.static-checks.result }}
-          AC8_RESULT: ${{ needs.ac8-full-suite.result }}
-          HUB_WEB_RESULT: ${{ needs.hub-web-tests.result }}
-        run: test "$STATIC_RESULT" = success && test "$AC8_RESULT" = success && test "$HUB_WEB_RESULT" = success
-
-  client-matrix:
-    # AFC-19's "отдельная матрица": the client surfaces the criterion names —
-    # terminal interface and line editing, streaming, cancellation, resumption —
-    # gated SEPARATELY from core, one leg each, so each behaviour reports its own
-    # status instead of disappearing into a single green tick. Before this job
-    # they were tested (every one of them, offline, with no credentials) but only
-    # ever reported as part of one `bun run check`.
-    #
-    # Every leg is offline and key-free, like the core gate: no test in these
-    # paths is gated on an API key, and the only skips are the repository's
-    # opt-in real-subprocess and PTY flags, which are not set here. Those live
-    # legs have their own jobs below (`macOS real-host legs`, `linux-sandbox`).
-    #
-    # `runtime` is deliberately a SUPERSET of the three behaviour legs' harness
-    # paths. The behaviour legs exist to report those behaviours; `runtime`
-    # exists so the client zone as a whole cannot develop a gap when a new
-    # `src/harness/` subdirectory appears. The overlap costs parallel CI time,
-    # not honesty, and `src/core-package.test.ts` asserts the union of the core
-    # gate and these legs covers every test file in `src/`.
-    name: client matrix (${{ matrix.leg }})
-    runs-on: ubuntu-latest
-    strategy:
-      # One behaviour's failure must not hide the others' status.
-      fail-fast: false
-      matrix:
-        leg: [terminal, streaming, cancel-resume, runtime]
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install
-
-      # `src/harness/search/` shells out to the real ripgrep binary, for the same
-      # reason `typecheck-and-tests` installs it: an assertion about an external
-      # tool's output shape is not worth having if the tool can be absent and the
-      # job still go green.
-      # Non-fatal `update` for the reason given at the `typecheck-and-tests`
-      # copy of this step: a broken third-party repository must not be able to
-      # fail a job that only needs ripgrep.
-      - name: Install ripgrep
-        timeout-minutes: 12
-        run: |
-          # A failed/timed-out update may use cached indexes; install remains mandatory.
-          # Bound both transport waits and total duration (including lock/hook waits).
-          apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=60)
-          sudo timeout --kill-after=30s 240s apt-get "${apt_options[@]}" update || echo "apt-get update failed or timed out; the install below is the gate"
-          sudo timeout --kill-after=30s 300s apt-get "${apt_options[@]}" install -y ripgrep
-
-      - name: Confirm ripgrep is present
-        run: rg --version
-
-      # `bun test` exits non-zero when a filter matches no test file, so a leg
-      # whose paths were renamed away fails here rather than passing vacuously.
-      - name: Client gate — ${{ matrix.leg }}
-        run: bun run test:client:${{ matrix.leg }}
-
-  standard-baseline:
-    # Independently measure `main` so `standard-pr` can classify against it.
-    name: standard-baseline
-    runs-on: ubuntu-latest
-    outputs:
-      status: ${{ steps.baseline.outputs.status }}
-    steps:
-      - name: Check out main (independent baseline)
-        uses: actions/checkout@v4
-        with:
-          ref: main
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install
-
-      # A red baseline is DATA (baseline-red), not a job failure: it tells
-      # `standard-pr` that a PR failure is diagnostic, not an isolated regression.
-      # So capture the status into a job output and never let a non-zero
-      # `standard validate` exit fail this job.
+      # F-240-03 (flow 240 T7). This phase reached zero dependency advisories and
+      # NOTHING guarded that state: `dependencyAudit` is an OPTIONAL health source
+      # (deliberately — see the reasoning on `DEFAULT_HEALTH_CONFIG.sources` in
+      # src/health/config.ts: it needs the network, and a gate that fails on a
+      # plane teaches people to bypass gates), and no workflow ran an audit on any
+      # schedule. So a new advisory could land and every check stay green.
       #
-      # THREE outcomes, not two (F-240-04, flow 240 T7). `standard validate`
-      # exits 1 when the workspace fails validation — and `bun` also exits 1 when
-      # it cannot load `./src/cli.ts` at all, when an install left the tree
-      # broken, or when the process dies before reaching a verdict. The exit code
-      # alone cannot separate those, and this step used to fold every non-zero
-      # exit into `status=fail`: a run in which NO validation happened, published
-      # as a validation result. `standard baseline` then read it as
-      # `baseline-red`, and a red baseline excuses every PR failure — so a main
-      # branch that merely stopped booting silently disabled the PR gate. It was
-      # reproduced by running this block in a directory without `./src/cli.ts`:
-      # `error: Module not found "./src/cli.ts"`, and `status=fail` recorded.
+      # This is where the blocking dependency check belongs: one step, on a
+      # networked runner, that a human can act on — not on every local `keryx
+      # health` invocation.
       #
-      # `handleValidate` (src/commands/standard.ts) prints one of exactly two
-      # verdict lines when, and only when, it reached a verdict. Those two
-      # strings are pinned by `src/commands/standard-verdict-markers.test.ts`, so
-      # this contract cannot drift out from under CI silently. No verdict line
-      # (or a verdict line disagreeing with the exit code) means the command did
-      # not run: `unknown`, which is neither a pass nor a red baseline.
+      # It drives the PRODUCTION adapter (`src/health/sources/dependency-audit.ts`)
+      # rather than calling `bun audit` by hand, so a defect in command selection,
+      # JSON decoding or severity mapping fails HERE instead of hiding behind a
+      # hand-rolled duplicate of the thing under test. (`keryx health run --source
+      # dependencyAudit` is deliberately not used: a source filter marks the
+      # omitted REQUIRED sources broken and the run exits incomplete by design —
+      # `health-truthful-gate.test.ts`, "a source filter ... cannot report a clean
+      # gate" — so the gate's verdict there is about the filter, not the audit.)
       #
-      # Both greps below are FIXED STRINGS (`-F`), matching the pass side's
-      # discipline exactly (flow 240 T9). The fail side used to be
-      # `grep -Eq 'FAIL .*[0-9]+ error\(s\)'` — a regex loose enough that ANY
-      # line anywhere in the log containing the word FAIL and, somewhere later,
-      # a number followed by `error(s)` would classify as `fail`, whether or not
-      # it was the verdict line at all (e.g. a foreign line like
-      # `FAIL src/x.test.ts had 3 error(s) reported` at exit 1). `FAIL — ` (with
-      # the em dash `handleValidate` actually emits) is the fixed prefix of the
-      # real verdict line and nothing else in this command's output can produce
-      # it, the same way the pass side's full sentence can't be produced by
-      # accident.
-      - name: Validate main and publish provenance
-        id: baseline
-        run: |
-          set +e
-          bun ./src/cli.ts standard validate > validate.log 2>&1
-          code=$?
-          set -e
-          cat validate.log
-          if [ "$code" -eq 0 ] && grep -Fq 'workspace is Metaproject Standard compliant' validate.log; then
-            verdict=pass
-          elif [ "$code" -ne 0 ] && grep -Fq 'FAIL — ' validate.log; then
-            verdict=fail
-          else
-            verdict=unknown
-            echo "::error::standard validate produced no verdict on main (exit ${code}). This is NOT a red baseline: no validation ran, so nothing here excuses a PR failure."
-          fi
-          echo "baseline verdict: ${verdict}"
-          echo "status=${verdict}" >> "$GITHUB_OUTPUT"
-
-  standard-pr:
-    name: standard-pr
-    runs-on: ubuntu-latest
-    needs: standard-baseline
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install
-
-      # Measure the PR status independently; the classification step below owns
-      # this job's verdict, so do not hard-fail here.
-      #
-      # Same three-outcome classification as `standard-baseline` above, and for
-      # the same reason (F-240-04): a `bun` that cannot load the entry point
-      # exits 1 exactly like a workspace that fails validation, and folding both
-      # into `fail` publishes a non-run as a validation result. Kept verbatim in
-      # both jobs on purpose — the two statuses must be measured the same way for
-      # the comparison between them to mean anything.
-      - name: Validate the PR
-        id: pr
-        run: |
-          set +e
-          bun ./src/cli.ts standard validate > validate.log 2>&1
-          code=$?
-          set -e
-          cat validate.log
-          if [ "$code" -eq 0 ] && grep -Fq 'workspace is Metaproject Standard compliant' validate.log; then
-            verdict=pass
-          elif [ "$code" -ne 0 ] && grep -Fq 'FAIL — ' validate.log; then
-            verdict=fail
-          else
-            verdict=unknown
-            echo "::error::standard validate produced no verdict on this PR (exit ${code}). A check that did not run has not passed."
-          fi
-          echo "pr verdict: ${verdict}"
-          echo "status=${verdict}" >> "$GITHUB_OUTPUT"
-
-      # Classification-only. CI owns both independently measured statuses and
-      # passes them in. `standard baseline` exits non-zero whenever the PR result
-      # is not a measured pass, EXCEPT when main was measured and found failing
-      # (`baseline-red`) — the one case where a PR failure is genuinely
-      # diagnostic. `--pr unknown` and `--baseline unknown --pr fail` both exit 1
-      # now (F-240-04); both used to exit 0, which is how a non-running check
-      # disabled this gate. The rule lives in `src/standard/baseline.ts`
-      # (`BaselineComparison.blocking`) and is covered by
-      # `src/standard/baseline.test.ts`, not restated in YAML.
-      - name: Classify the PR against the main baseline
-        run: |
-          bun ./src/cli.ts standard baseline \
-            --baseline "${{ needs.standard-baseline.outputs.status }}" \
-            --pr "${{ steps.pr.outputs.status }}"
-
-  dependency-audit:
-    # F-240-03 (flow 240 T7). This phase reached zero dependency advisories and
-    # NOTHING guarded that state: `dependencyAudit` is an OPTIONAL health source
-    # (deliberately — see the reasoning on `DEFAULT_HEALTH_CONFIG.sources` in
-    # src/health/config.ts: it needs the network, and a gate that fails on a
-    # plane teaches people to bypass gates), and no workflow ran an audit on any
-    # schedule. So a new advisory could land and every check stay green.
-    #
-    # This is where the blocking dependency check belongs: one job, on a
-    # networked runner, that a human can act on — not on every local `keryx
-    # health` invocation.
-    #
-    # It drives the PRODUCTION adapter (`src/health/sources/dependency-audit.ts`)
-    # rather than calling `bun audit` by hand, so a defect in command selection,
-    # JSON decoding or severity mapping fails HERE instead of hiding behind a
-    # hand-rolled duplicate of the thing under test. (`keryx health run --source
-    # dependencyAudit` is deliberately not used: a source filter marks the
-    # omitted REQUIRED sources broken and the run exits incomplete by design —
-    # `health-truthful-gate.test.ts`, "a source filter ... cannot report a clean
-    # gate" — so the gate's verdict there is about the filter, not the audit.)
-    #
-    # NON-VACUITY IS THE POINT, and it is asserted in the only place that can
-    # carry it: `validate()` returns `valid: true` only for a payload that
-    # actually IS vulnerability data. `npm audit` with no lockfile exits 1 with
-    # ~240 bytes of `{"error":{"code":"ENOLOCK"}}` — an object whose severity
-    # totals are all zero, indistinguishable from a clean project unless someone
-    # checks. That is F-240-02's defect exactly, and this job refuses to report
-    # "0 advisories" until the payload has been recognised.
-    name: dependency-audit
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install
-
+      # NON-VACUITY IS THE POINT, and it is asserted in the only place that can
+      # carry it: `validate()` returns `valid: true` only for a payload that
+      # actually IS vulnerability data. `npm audit` with no lockfile exits 1 with
+      # ~240 bytes of `{"error":{"code":"ENOLOCK"}}` — an object whose severity
+      # totals are all zero, indistinguishable from a clean project unless someone
+      # checks. That is F-240-02's defect exactly, and this step refuses to report
+      # "0 advisories" until the payload has been recognised.
       - name: Audit dependencies through the production health source
         run: |
           cat > audit-check.ts <<'TS'
@@ -539,6 +389,219 @@ jobs:
           TS
           bun audit-check.ts
 
+  typecheck-and-tests:
+    name: typecheck-and-tests
+    needs: [changes, static-checks, ac8-full-suite, hub-web-tests]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      # The Hub web tests may be skipped, but only because `changes` RAN and
+      # found no Hub web file in the pull request. A failed `changes` skips them
+      # too, and that must not read as a pass.
+      - name: Require static checks, the test matrix and the Hub web tests to pass
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          HUB_WEB_CHANGED: ${{ needs.changes.outputs.hub_web }}
+          STATIC_RESULT: ${{ needs.static-checks.result }}
+          AC8_RESULT: ${{ needs.ac8-full-suite.result }}
+          HUB_WEB_RESULT: ${{ needs.hub-web-tests.result }}
+        run: |
+          test "$CHANGES_RESULT" = success
+          test "$STATIC_RESULT" = success
+          test "$AC8_RESULT" = success
+          test "$HUB_WEB_RESULT" = success || { test "$HUB_WEB_RESULT" = skipped && test "$HUB_WEB_CHANGED" = false; }
+
+  client-matrix:
+    # AFC-19's "отдельная матрица": the client surfaces the criterion names —
+    # terminal interface and line editing, streaming, cancellation, resumption —
+    # gated SEPARATELY from core, one leg each, so each behaviour reports its own
+    # status instead of disappearing into a single green tick. Before this job
+    # they were tested (every one of them, offline, with no credentials) but only
+    # ever reported as part of one `bun run check`.
+    #
+    # Every leg is offline and key-free, like the core gate: no test in these
+    # paths is gated on an API key, and the only skips are the repository's
+    # opt-in real-subprocess and PTY flags, which are not set here. Those live
+    # legs have their own jobs below (`macOS real-host legs`, `linux-sandbox`).
+    #
+    # `runtime` is deliberately a SUPERSET of the three behaviour legs' harness
+    # paths. The behaviour legs exist to report those behaviours; `runtime`
+    # exists so the client zone as a whole cannot develop a gap when a new
+    # `src/harness/` subdirectory appears. The overlap costs parallel CI time,
+    # not honesty, and `src/core-package.test.ts` asserts the union of the core
+    # gate and these legs covers every test file in `src/`.
+    #
+    # MAIN ONLY since 2026-12-16. On a pull request every file these legs select
+    # already runs in the `Tests (n/5)` partitions, which cover the whole suite;
+    # measured, all 927 files the four legs run were run a second time, for
+    # about ten runner-minutes per PR. A client regression still fails the PR
+    # there. What a PR no longer gets is the per-behaviour status line; main
+    # keeps it, one leg per behaviour, as AFC-19 asks.
+    name: client matrix (${{ matrix.leg }})
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    strategy:
+      # One behaviour's failure must not hide the others' status.
+      fail-fast: false
+      matrix:
+        leg: [terminal, streaming, cancel-resume, runtime]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install dependencies
+        run: bun install
+
+      # `src/harness/search/` shells out to the real ripgrep binary, for the same
+      # reason `Lint and typecheck` installs it: an assertion about an external
+      # tool's output shape is not worth having if the tool can be absent and the
+      # job still go green. Same install as there: the image's index first, a
+      # non-fatal `update` only when that is not enough.
+      - name: Install ripgrep
+        timeout-minutes: 12
+        run: |
+          apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=60)
+          sudo timeout --kill-after=30s 300s apt-get "${apt_options[@]}" install -y --no-install-recommends ripgrep && exit 0
+          sudo timeout --kill-after=30s 240s apt-get "${apt_options[@]}" update || echo "apt-get update failed or timed out; the install below is the gate"
+          sudo timeout --kill-after=30s 300s apt-get "${apt_options[@]}" install -y --no-install-recommends ripgrep
+
+      - name: Confirm ripgrep is present
+        run: rg --version
+
+      # `bun test` exits non-zero when a filter matches no test file, so a leg
+      # whose paths were renamed away fails here rather than passing vacuously.
+      - name: Client gate — ${{ matrix.leg }}
+        run: bun run test:client:${{ matrix.leg }}
+
+  # One job measures `main` and then the PR, from two separate checkouts of
+  # the same workspace, and classifies the pair. They were two jobs, each
+  # waiting minutes in the queue for under half a minute of work. The second
+  # checkout cleans the tree (`git clean -ffdx`, the action's default), so the
+  # PR is measured with nothing left over from main, its install included.
+  standard-pr:
+    name: standard-pr
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main (independent baseline)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install main's dependencies
+        run: bun install
+
+      # A red baseline is DATA (baseline-red), not a failure: it tells the
+      # classification below that a PR failure is diagnostic, not an isolated
+      # regression. So capture the status into a step output and never let a
+      # non-zero `standard validate` exit fail this step.
+      #
+      # THREE outcomes, not two (F-240-04, flow 240 T7). `standard validate`
+      # exits 1 when the workspace fails validation — and `bun` also exits 1 when
+      # it cannot load `./src/cli.ts` at all, when an install left the tree
+      # broken, or when the process dies before reaching a verdict. The exit code
+      # alone cannot separate those, and this step used to fold every non-zero
+      # exit into `status=fail`: a run in which NO validation happened, published
+      # as a validation result. `standard baseline` then read it as
+      # `baseline-red`, and a red baseline excuses every PR failure — so a main
+      # branch that merely stopped booting silently disabled the PR gate. It was
+      # reproduced by running this block in a directory without `./src/cli.ts`:
+      # `error: Module not found "./src/cli.ts"`, and `status=fail` recorded.
+      #
+      # `handleValidate` (src/commands/standard.ts) prints one of exactly two
+      # verdict lines when, and only when, it reached a verdict. Those two
+      # strings are pinned by `src/commands/standard-verdict-markers.test.ts`, so
+      # this contract cannot drift out from under CI silently. No verdict line
+      # (or a verdict line disagreeing with the exit code) means the command did
+      # not run: `unknown`, which is neither a pass nor a red baseline.
+      #
+      # Both greps below are FIXED STRINGS (`-F`), matching the pass side's
+      # discipline exactly (flow 240 T9). The fail side used to be
+      # `grep -Eq 'FAIL .*[0-9]+ error\(s\)'` — a regex loose enough that ANY
+      # line anywhere in the log containing the word FAIL and, somewhere later,
+      # a number followed by `error(s)` would classify as `fail`, whether or not
+      # it was the verdict line at all (e.g. a foreign line like
+      # `FAIL src/x.test.ts had 3 error(s) reported` at exit 1). `FAIL — ` (with
+      # the em dash `handleValidate` actually emits) is the fixed prefix of the
+      # real verdict line and nothing else in this command's output can produce
+      # it, the same way the pass side's full sentence can't be produced by
+      # accident.
+      - name: Validate main and publish provenance
+        id: baseline
+        run: |
+          set +e
+          bun ./src/cli.ts standard validate > validate.log 2>&1
+          code=$?
+          set -e
+          cat validate.log
+          if [ "$code" -eq 0 ] && grep -Fq 'workspace is Metaproject Standard compliant' validate.log; then
+            verdict=pass
+          elif [ "$code" -ne 0 ] && grep -Fq 'FAIL — ' validate.log; then
+            verdict=fail
+          else
+            verdict=unknown
+            echo "::error::standard validate produced no verdict on main (exit ${code}). This is NOT a red baseline: no validation ran, so nothing here excuses a PR failure."
+          fi
+          echo "baseline verdict: ${verdict}"
+          echo "status=${verdict}" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the PR
+        uses: actions/checkout@v4
+
+      - name: Install the PR's dependencies
+        run: bun install
+
+      # Measure the PR status independently; the classification step below owns
+      # this job's verdict, so do not hard-fail here.
+      #
+      # Same three-outcome classification as the baseline step above, and for
+      # the same reason (F-240-04): a `bun` that cannot load the entry point
+      # exits 1 exactly like a workspace that fails validation, and folding both
+      # into `fail` publishes a non-run as a validation result. Kept verbatim in
+      # both steps on purpose — the two statuses must be measured the same way for
+      # the comparison between them to mean anything.
+      - name: Validate the PR
+        id: pr
+        run: |
+          set +e
+          bun ./src/cli.ts standard validate > validate.log 2>&1
+          code=$?
+          set -e
+          cat validate.log
+          if [ "$code" -eq 0 ] && grep -Fq 'workspace is Metaproject Standard compliant' validate.log; then
+            verdict=pass
+          elif [ "$code" -ne 0 ] && grep -Fq 'FAIL — ' validate.log; then
+            verdict=fail
+          else
+            verdict=unknown
+            echo "::error::standard validate produced no verdict on this PR (exit ${code}). A check that did not run has not passed."
+          fi
+          echo "pr verdict: ${verdict}"
+          echo "status=${verdict}" >> "$GITHUB_OUTPUT"
+
+      # Classification-only. CI owns both independently measured statuses and
+      # passes them in. `standard baseline` exits non-zero whenever the PR result
+      # is not a measured pass, EXCEPT when main was measured and found failing
+      # (`baseline-red`) — the one case where a PR failure is genuinely
+      # diagnostic. `--pr unknown` and `--baseline unknown --pr fail` both exit 1
+      # now (F-240-04); both used to exit 0, which is how a non-running check
+      # disabled this gate. The rule lives in `src/standard/baseline.ts`
+      # (`BaselineComparison.blocking`) and is covered by
+      # `src/standard/baseline.test.ts`, not restated in YAML.
+      - name: Classify the PR against the main baseline
+        run: |
+          bun ./src/cli.ts standard baseline \
+            --baseline "${{ steps.baseline.outputs.status }}" \
+            --pr "${{ steps.pr.outputs.status }}"
+
   metrics-contract:
     # Schema, provenance, latest-pointer, worktree-safe hook, and lightweight-mode
     # tests for the execution-observability runtime.
@@ -550,7 +613,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install dependencies
         run: bun install
@@ -584,7 +647,13 @@ jobs:
     # than queueing two. The sandbox step runs FIRST, deliberately: the pty leg
     # is gated on `/usr/bin/script`, and if the runner image ever drops it, that
     # failure must not take the sandbox evidence down with it.
+    #
+    # On a pull request it runs only when the PR touches what these legs
+    # exercise (`changes.real_host`); on main it always runs. It was the job
+    # that most often finished last: the macOS queue, not its 7 minutes of work.
     name: macOS real-host legs — OS sandbox + TUI pty launch
+    needs: changes
+    if: ${{ needs.changes.outputs.real_host == 'true' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -592,7 +661,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install dependencies
         run: bun install
@@ -660,7 +729,11 @@ jobs:
     # skips every sandbox smoke because they are gated behind
     # KERYX_ALLOW_REAL_SUBPROCESS=1 — without this job the bwrap path is covered
     # only by unit tests of argv construction, never by a real contained spawn.
+    # Same trigger as the macOS real-host legs: on a PR, only when it touches
+    # what these smokes exercise; always on main.
     name: linux sandbox (bubblewrap) live smoke
+    needs: changes
+    if: ${{ needs.changes.outputs.real_host == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -668,7 +741,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install dependencies
         run: bun install
@@ -677,8 +750,9 @@ jobs:
       # step: `bwrap --version` below is what proves the launcher is there.
       - name: Install bubblewrap
         run: |
+          sudo apt-get install -y --no-install-recommends bubblewrap && exit 0
           sudo apt-get update || echo "apt-get update reported errors; the install below is the gate"
-          sudo apt-get install -y bubblewrap
+          sudo apt-get install -y --no-install-recommends bubblewrap
 
       - name: Confirm the launcher is present
         run: bwrap --version
@@ -745,7 +819,16 @@ jobs:
     # "typecheck, tests, standard" is — so a red leg informs without blocking.
     # Whoever next edits CI is trading the above for continuous proof of N1's
     # platform claim; drop a leg only by also reopening O-3 in the specification.
+    #
+    # Since 2026-12-16 the proof is continuous on MAIN, and on a pull request
+    # only when the PR can change the answer: the TUI, the shell command, the
+    # verifier scripts, or the dependency set that pulls the binaries
+    # (`changes.opentui`). Every leg still runs; none was dropped. The queue
+    # cost in (b) above turned out to dominate: two macOS legs on every PR
+    # waited a median 7-16 minutes for a runner.
     name: opentui native (${{ matrix.target }})
+    needs: changes
+    if: ${{ needs.changes.outputs.opentui == 'true' }}
     runs-on: ${{ matrix.runner }}
     strategy:
       # One platform's missing binary must not cancel the others' evidence.
@@ -772,7 +855,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       # No Zig toolchain is installed anywhere in this job — that absence is part
       # of the N1 claim, and the verifier below asserts `zig` is not on PATH.
@@ -802,6 +885,8 @@ jobs:
     # green on every push/PR; it does not (and, without a real VS Code/Cursor
     # GUI on a runner, cannot) prove activation inside a real editor host.
     name: vscode-extension
+    needs: changes
+    if: ${{ needs.changes.outputs.vscode == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -809,7 +894,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install dependencies
         working-directory: vscode-extension
@@ -838,7 +923,13 @@ jobs:
     # pinned images they will run on, and the real install, backup, restore,
     # upgrade and rollback scripts against a real Docker daemon. `release.yml`
     # runs the same scripts before it publishes anything.
+    #
+    # On a pull request it runs when the PR touches anything the image can be
+    # built from (`changes.hub_dist`: src/, scripts/, deploy/team-hub/, the
+    # manifest); a PR that only changes docs, apps or .metaproject skips it.
     name: team-hub-distribution
+    needs: changes
+    if: ${{ needs.changes.outputs.hub_dist == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -849,7 +940,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       # Network preparation is explicit and isolated from the following offline proof.
       - name: Prepare private pinned runtime cache and matching Bun image

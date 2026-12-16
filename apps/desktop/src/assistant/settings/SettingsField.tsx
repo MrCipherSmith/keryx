@@ -3,6 +3,7 @@ import { errMessage } from "../../lib/format";
 
 /** What a control needs to be tied to its hint and its inline error. */
 export interface FieldControlProps {
+  "aria-labelledby": string;
   "aria-describedby"?: string;
   "aria-invalid"?: true;
 }
@@ -21,15 +22,15 @@ export function SettingsField({ label, hint, error, children }: {
   const hintId = hint ? `${id}-hint` : undefined;
   const errorId = error ? `${id}-error` : undefined;
   const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;
+  // The hint and the error sit inside the `.field` label, so its grid spaces them as every other field (review r1 F-046, as
+  // ProvidersDialog does). The control is named by the label's own text, not by the hint and the error inside the label.
   return (
-    <div>
-      <label className="field">
-        <span className="field-label">{label}</span>
-        {children({ "aria-describedby": describedBy, ...(error ? { "aria-invalid": true as const } : {}) })}
-      </label>
+    <label className="field">
+      <span className="field-label" id={`${id}-label`}>{label}</span>
+      {children({ "aria-labelledby": `${id}-label`, "aria-describedby": describedBy, ...(error ? { "aria-invalid": true as const } : {}) })}
       {hint ? <span className="field-hint" id={hintId}>{hint}</span> : null}
       {error ? <span className="field-error" role="alert" id={errorId}>{error}</span> : null}
-    </div>
+    </label>
   );
 }
 

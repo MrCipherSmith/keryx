@@ -96,6 +96,7 @@ nav:
       - Use local SearXNG for web search: guides/use-local-searxng.md
       - Drive keryx from a bot: guides/drive-keryx-remotely.md
       - Use Keryx Desktop from Telegram: guides/desktop-telegram.md
+      - Use the assistant chat in Desktop: guides/assistant-chat.md
       - Answer a remote approval from a bot: guides/answer-remote-approvals.md
       - "Run Keryx sessions on your machines from Team Hub (beta)": guides/team-hub-remote-sessions.md
       - Session sync to the Team Hub: guides/team-hub-session-sync.md

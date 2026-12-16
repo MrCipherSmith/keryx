@@ -116,15 +116,20 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
   // `keryx acp --profile assistant` (flow 541): the assistant's own tools.
   projects_list: "read",
   sessions_list: "read",
-  project_session_send: "execute",
+  // Sends text to another project's session: no ACP kind says that, and `execute` would show it as a shell command.
+  project_session_send: "other",
 };
 
 /**
- * Tools that are allowed to render as `other` on purpose. Empty: every tool an
- * ACP session is offered has a kind above. A name added here is a decision
- * someone made, which is the point of keeping the list.
+ * Tools that are allowed to render as `other` on purpose. A name added here is
+ * a decision someone made, which is the point of keeping the list:
+ *
+ *   `project_session_send`  relays text to another project's session (flow 542,
+ *                           ledger follow-up review-ui-ux-w1:fu1). It runs no
+ *                           command, so `execute` (a terminal, "run a command")
+ *                           misnamed the approval; Keryx Desktop words it by name.
  */
-export const ACP_TOOL_KIND_OTHER_EXCEPTIONS: ReadonlySet<string> = new Set<string>();
+export const ACP_TOOL_KIND_OTHER_EXCEPTIONS: ReadonlySet<string> = new Set<string>(["project_session_send"]);
 
 /**
  * The ACP `kind` for a tool by name, for a `tool_call`/`tool_call_update`.

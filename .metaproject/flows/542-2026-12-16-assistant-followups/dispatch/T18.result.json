@@ -1,0 +1,120 @@
+{
+  "task_id": "task-18",
+  "task_name": "Delivery readiness and the late send_to_project answer (r1 F-071, r2 F-002, r1 F-034, r1 F-083)",
+  "task_type": "fix",
+  "status": "success",
+  "description": "r1 F-034 (owner decision): the Rust host now bounds the open of a send (OPEN_TIMEOUT 30 s; show_project_for_assistant runs as a spawned task and the send waits for it through opened_within, answering `open-failed: <project> did not open within 30 s; nothing was sent` and queueing nothing when it is late). The bound for an answer about a text no session took, SEND_ANSWER_BOUND = OPEN_TIMEOUT + DELIVERY_TIMEOUT (75 s), lives only in assistant_chat.rs. Every start answer carries it (AssistantStartInfo.send_to_project_answer_ms through the new start_answer helper). useAssistantChat passes start.sendToProjectAnswerMs to assistantInitializeParams, which states it to keryx as initialize clientCapabilities._meta.keryx.assistantSendToProjectAnswerMs (sendToProject.ts assistantClientMeta; absent or non-positive values are not stated). keryx derives its wait from that value in assistant-tools.ts sendToProjectWaitMs: the stated bound (held to at most 10 min) plus a 5 s grace. A client that states none keeps 60 s (SEND_TO_PROJECT_DEFAULT_WAIT_MS, renamed from SEND_TO_PROJECT_TIMEOUT_MS). server.ts passes it as sendTimeoutMs. A late answer is no longer dropped. AcpClientRequests.withdraw takes an optional LateAnswerListener, and resolve hands the late result or error to it. server.ts sendToProjectFor uses it to write a system note (agent_message_chunk with SYSTEM_NOTE_META) into the asking assistant session and to log the same line to stderr. The note text comes from lateSendToProjectNote: where the text landed after all (queued or paused included), why nothing was sent, or the late error. The 'unknown' tool results now add 'a late answer is reported in this chat; check sessions_list before sending it again'. r1 F-071: deliveryReadiness fails at once only for fatals that leave the window without a working keryx (incompatible, noShell). For a lease refusal it applies the usual phase, opening, replaying and held checks. A shown session this window does not hold yields the new kind newSessionOnly: a newSession delivery opens a new session, and a shown-session delivery is refused with 'not-ready: the project's session is open in another window or Keryx process; nothing was sent' (refusalFor, used by useAssistantDeliveries). r2 F-002: one exported turnSlotFree(reg, sessionId) predicate in useAcpSession.ts is now used by sendTerminalResults, the arbitrate filter and canStartTurn. sendAssistantPrompt enforces it itself, so the assistant's send cannot be refused by keryx after reporting 'sent'. sendPrompt keeps its narrower check on purpose, because the operator's send during a command relies on keryx's busy refusal and a holdForCaller caller sends its own turn while the hold stands. r1 F-083: hook tests for failed readiness, one-at-a-time with a nudge during a running delivery, a rejecting take, and a report that never reaches the host. Each one was shown failing under a mutation of the hook. Docs: docs/docs/cli-reference.md and docs/requirements/keryx-operator-assistant/specification.md now describe the open bound, the derived wait, the new initialize key and the late-answer note in place of the 45 s / 60 s text.",
+  "files_modified": [
+    "src/acp/client-requests.ts",
+    "src/acp/client-requests.test.ts",
+    "src/acp/assistant-tools.ts",
+    "src/acp/assistant-tools.test.ts",
+    "src/acp/server.ts",
+    "apps/desktop/src-tauri/src/assistant_chat.rs",
+    "apps/desktop/src/assistant/sendToProject.ts",
+    "apps/desktop/src/assistant/sendToProject.test.ts",
+    "apps/desktop/src/assistant/useAssistantDeliveries.ts",
+    "apps/desktop/src/assistant/useAssistantDeliveries.dom.test.tsx",
+    "apps/desktop/src/session/useAcpSession.ts",
+    "apps/desktop/src/test/terminal-run-delivery.fixture.tsx",
+    "apps/desktop/src/assistant/assistantChatModel.ts",
+    "apps/desktop/src/assistant/useAssistantChat.ts",
+    "apps/desktop/src/platform/assistant.ts",
+    "docs/docs/cli-reference.md",
+    "docs/requirements/keryx-operator-assistant/specification.md"
+  ],
+  "files_created": [
+    ".metaproject/flows/542-2026-12-16-assistant-followups/dispatch/T18.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass: root `bun run check:static` (eslint, tsc, tsc scripts) exit 0; `cargo clippy --all-targets -- -D warnings` in apps/desktop/src-tauri exit 0",
+  "type_check_result": "pass: root tsc (check:static); apps/desktop `bun run build` (tsc --noEmit && vite build) exit 0, only the existing dynamic-import and chunk-size warnings",
+  "test_result": "Root `bun test src/acp src/assistant`: 1259 passed, 67 failed, 2 errors. All 67 failures and both errors are in child-channel*.test.ts (child-channel 44, child-channel-review 15, child-channel-gate 6 plus 2 errors, child-channel-gate-codex 2), every one from the local git author hook refusing the test commit email: environmental, not fixed. Root `bun test src/commands/assistant.test.ts src/commands/acp.test.ts`: 93 passed, 0 failed. `bun run docs:check`: 0 broken links, 67 tests passed. apps/desktop `bun test src`: 2298 passed, 0 failed. apps/desktop/src-tauri `cargo test` run alone: 434 passed, 0 failed, 1 ignored (lib), and the other targets 0 failed. An earlier run concurrent with the Desktop and root suites had 8 load-timing failures in unrelated shellenv/ssh/browser/appupdate/review tests, which passed when rerun alone and in the clean full run. RED before GREEN, all seen on this branch's sources before each fix, with nothing checked out: client-requests.test 'F-034: a late answer to a withdrawn request reaches the withdrawer' failed at runtime (heard [] instead of the two outcomes). assistant-tools.test 'F-034: the send's wait is the client's stated answer bound...' and 'F-034: a late answer ... put in words' failed at import (missing exports). The two wire tests 'flow 542 T18 — F-034 ...' (Stop then late answer; derived wait then late answer) were run with the exports in place and server.ts unchanged, and both timed out waiting for the note and the derived wait. assistant_chat.rs tests assistant_send_answer_bound_is_the_open_and_the_session_wait_and_every_start_answer_carries_it and assistant_open_that_does_not_finish_in_time_is_refused_and_nothing_is_queued failed to compile (no start_answer, opened_within, OPEN_TIMEOUT, SEND_ANSWER_BOUND). sendToProject.test 'r1 F-034' tests failed at import. 'F-071: a session leased elsewhere does not fail...' failed at runtime (kind failed, could not start). useAssistantDeliveries.dom.test 'r1 F-071: while the shown session is leased elsewhere...' failed at runtime (both reports 'could not start'). terminal-run-delivery.fixture assistant-delivery failed at runtime ('the assistant's send refuses a slot a command holds': false !== true). F-083 controls: the four hook tests pass on the unchanged hook (test-only finding). Under mutations of useAssistantDeliveries.ts they failed: running never cleared, all 4 failed; no one-at-a-time guard, the one-at-a-time test failed; failed readiness not reported, the failed-readiness test failed. The hook was restored byte-for-byte before the F-071 change.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "partial: for T18's items, AC1 (r1 F-071, r2 F-002, r1 F-034, r1 F-083 each fixed with a red-then-green test, F-083 with mutation controls) and the F-034 part of AC2 are met. AC3 is met (check:static, docs:check, and src/acp src/assistant apart from the 67 environmental child-channel failures). AC4 (bun test src, bun run build, cargo test, clippy) is met. AC5 for F-034 is met in both docs files. The other items of AC1, AC2 and AC5 belong to other tasks.",
+  "skill_drift": "none",
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "read" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "read" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "read" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "read" },
+    { "path": ".metaproject/rules/core/security-baseline.mdc", "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee", "how": "read" },
+    { "path": ".metaproject/rules/core/async-patterns.mdc", "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa", "how": "read" },
+    { "path": ".metaproject/rules/core/concurrency-patterns.mdc", "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa", "how": "read" },
+    { "path": ".metaproject/rules/core/cli-interface-design.mdc", "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043", "how": "n/a" }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "The browser dev bridge states no answer bound in its start answer, so in browser dev mode keryx falls back to its 60 s wait. That still covers the bridge's own 45 s delivery wait, because the bridge opens no windows. Making the bridge state its own bound would touch bridge.ts, which another lane owns.",
+      "where": "apps/desktop/dev/bridge.ts assistantChatStart (start answer) and DELIVERY_TIMEOUT_MS"
+    },
+    {
+      "what": "The late-answer note reaches the operator in the chat and keryx's stderr but is not written into the session's model history, so the model's next turn sees it only if the operator relays it. The tool result does tell the model to check sessions_list before sending again.",
+      "where": "src/acp/server.ts sendToProjectFor reportLate"
+    },
+    {
+      "what": "AcpClientRequests keeps a withdrawn id until the client answers it; a client that never answers a withdrawn request leaves its entry for the connection's life (pre-existing, unbounded in principle).",
+      "where": "src/acp/client-requests.ts withdrawn map"
+    }
+  ],
+  "assumptions": [
+    "The dispatch says both 'you own those two docs files for this' (inside the owner decision on F-034) and, later, 'Do not edit docs/docs/cli-reference.md or docs/requirements/**'. The later sentence reads as template text copied from another task: the file-ownership list names both docs files, the intent line names T15, and the caller's prompt says to follow the owner decision. The docs were edited.",
+    "'Desktop bounds the open' is a bound on waiting for the open, not a cancel of it: an open that is late keeps running (the window may still come forward) while the send is refused and queues nothing. Dropping a project_transition future mid-way could leave the window registry inconsistent.",
+    "The bound keryx derives its wait from is the open plus the untaken-delivery wait (75 s). A text a view took may be answered up to 120 s later (TAKEN_REPORT_TIMEOUT). That answer is the late answer the owner decision says to report in the chat, rather than something keryx's wait should cover.",
+    "A client that advertises assistantSendToProject without a bound (an older Desktop) keeps the old 60 s wait. This is keryx's own default, not a copy of Desktop's bound.",
+    "Files outside the owned list changed minimally because the bound has to travel from the host's start answer to initialize: assistantChatModel.ts (parameter), useAssistantChat.ts (one call), platform/assistant.ts (optional field on the start answer type). terminal-run-delivery.fixture.tsx is the test harness of useAcpSession, counted under 'their tests'."
+  ],
+  "behavior_changes": [
+    {
+      "description": "A send_to_project whose project does not open (or come forward) within 30 s is now answered 'open-failed: <project> did not open within 30 s; nothing was sent' instead of waiting without limit. keryx waits 75 s + 5 s = 80 s for Desktop's answer instead of 60 s.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": [
+        "One 45 s deadline around the open and the session wait together (the reviewer's suggestion), with keryx waiting 50 s. A cold open then leaves less time for the session to become ready.",
+        "A different open bound (e.g. 15 s or 60 s), with keryx's wait following it automatically."
+      ]
+    },
+    {
+      "description": "A late answer to a withdrawn send now appears in the assistant chat as a system note, e.g. 'keryx: the send to /work/alpha that this chat stopped waiting for reached session p-7 after all; do not send it again' or '... was not delivered (<reason>)'. After a Stop of a turn with a send that no view took yet, Desktop's late 'cancelled: ... nothing was sent' answer therefore also shows a note.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": [
+        "Report only late answers that say the text was delivered (opened: true) or unknown, and stay silent on late refusals."
+      ]
+    },
+    {
+      "description": "While the shown project session is leased elsewhere (the lease dialog is up), a newSession send now opens a new session instead of failing. A send to the shown session is refused as 'not-ready: the project's session is open in another window or Keryx process; nothing was sent' instead of 'could not start'. This follows the triage fix sketch.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "The 'unknown' project_session_send tool results end with 'a late answer is reported in this chat; check sessions_list before sending it again'.",
+      "user_visible": false,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [
+    {
+      "path": "apps/desktop/dev/bridge.ts",
+      "reason": "not needed: its start answer states no bound, so keryx keeps its 60 s default there, which covers the bridge's 45 s wait; the bridge is outside the owned files"
+    },
+    {
+      "path": "apps/desktop/dev/assistantSettingsLimits.ts",
+      "reason": "already correct: none of its mirrored limits changed"
+    },
+    {
+      "path": "apps/desktop/src/test/assistantSettingsBridge.test.ts",
+      "reason": "already correct: nothing it pins changed (it passes in the Desktop suite)"
+    },
+    {
+      "path": "apps/desktop/src-tauri/src/projects.rs",
+      "reason": "out of scope: show_project_for_assistant is unchanged; the bound wraps it from assistant_chat.rs"
+    }
+  ],
+  "notes": "Dispatch constraints kept: no commit, no stash, no git add; flow.json and the acceptance criteria were not edited; cargo built only into apps/desktop/src-tauri/target. Where each wait and open happened before: the open was projects::show_project_for_assistant awaited without limit in assistant_chat.rs send_claimed. Desktop's wait was DELIVERY_TIMEOUT 45 s plus TAKEN_REPORT_TIMEOUT 120 s in await_report. keryx's wait was SEND_TO_PROJECT_TIMEOUT_MS 60 s via AbortSignal.timeout in assistant-tools.ts. The late answer was dropped in client-requests.ts resolve (`return this.withdrawn.delete(key)`). One home for the figure: SEND_ANSWER_BOUND in assistant_chat.rs. The TS client carries what the host's start answer gives and pins only the field and key names (sendToProject.test.ts reads assistant_chat.rs, useAssistantChat.ts and assistant-tools.ts). The dev bridge's existing 45 s mirror of DELIVERY_TIMEOUT is unchanged and is not used by keryx. docs_needed: none beyond the two docs files edited here. Not verified: the native app was not run, so the bounded open (spawned show_project_for_assistant plus opened_within) was checked only through the opened_within unit test and a compile; the system note's rendering in the Desktop assistant panel was not seen live (it uses the same SYSTEM_NOTE_META agent_message_chunk as the MCP and hook notices)."
+}

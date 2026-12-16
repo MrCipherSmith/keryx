@@ -14,6 +14,7 @@
 // Pure: importing this reads nothing and spawns nothing.
 
 import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../harness/tool/builtin/ask-user-tool";
+import type { AcpClientRequestOutcome } from "./client-requests";
 import type { AcpClientCapabilities, AcpMeta, AcpSessionId } from "./protocol";
 
 export interface KeryxAskUserOption {
@@ -74,4 +75,13 @@ export function askUserAnswerFromResult(result: unknown, request: AskUserRequest
     request.options.find((option) => option.label === text) ?? request.options.find((option) => option.id === text);
   if (picked !== undefined) return picked.id;
   return { kind: "own", text };
+}
+
+/**
+ * Whether Desktop's outcome to `_keryx/ask_user` is an answer to the question, for the assistant leg's
+ * `DESKTOP_ANSWERED` signal. Desktop's decline arrives as a JSON-RPC result (`{ outcome: "cancelled" }`) and
+ * reads as the question's cancel: that is not an answer, so the leg is not told one was given.
+ */
+export function desktopAskAnswered(outcome: AcpClientRequestOutcome, request: AskUserRequest): boolean {
+  return outcome.kind === "result" && askUserAnswerFromResult(outcome.result, request) !== ASK_USER_CANCEL;
 }
