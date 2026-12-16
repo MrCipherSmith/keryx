@@ -73,6 +73,8 @@ interface Props {
   /** "Fix findings" in a Review panel: the PR card, the list's repository (to bind the PR's session) and the prompt to prefill. */
   onFixFindings?: ((card: ReviewCard, repository: { repo: string; repositoryId: string }, prompt: string,
     fixRoundPrompt: (flow: FixFindingsFlow) => string) => void) | undefined;
+  /** "Diagnose" in a Review panel: runs `keryx review doctor --pr <the pull request>` in a terminal tab. */
+  onDiagnose?: ((repo: string, number: number) => void) | undefined;
   load?: typeof fetchReviews;
   runCommand?: typeof reviewRun | undefined;
   publishCommand?: typeof reviewPublish | undefined;
@@ -140,7 +142,7 @@ export function ReviewsView(props: Props) {
     selectRepo={selectRepo} focusRepo={setRepo} pending={pending} settlePending={settlePending} />;
 }
 
-function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onVerifiedList, reloadSignal, rulesTarget: boardRules, flows, reviewModels, sessionMarks, onResumeReview, onStopSessionReview, onRestartReview, onCheckReviewRouting, onChoosePullRequest, pullRequestsUnavailable, onOpenOriginSession, onOpenReviewSession, onOpenFlow, onFixFindings,
+function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onVerifiedList, reloadSignal, rulesTarget: boardRules, flows, reviewModels, sessionMarks, onResumeReview, onStopSessionReview, onRestartReview, onCheckReviewRouting, onChoosePullRequest, pullRequestsUnavailable, onOpenOriginSession, onOpenReviewSession, onOpenFlow, onFixFindings, onDiagnose,
   load = fetchReviews, runCommand, publishCommand, rulesCommand = reviewRules, repo, selectRepo, focusRepo, pending, settlePending }: Props & RepositoryProps) {
   const [read, setRead] = useState<ReadState>({ snapshot: null, error: "", loading: true, request: 0 });
   const [attempt, setAttempt] = useState(0);
@@ -418,7 +420,7 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
     </section>
     {active && review && target && <ReviewPanel key={review.id} cwd={cwd} target={target} review={review} reviewIntent={selected?.intent} onIntentConsumed={consumeIntent}
       onOpenOriginSession={onOpenOriginSession} onResumeReview={onResumeReview} onStopSessionReview={onStopSessionReview} onRestartReview={onRestartReview} onCheckReviewRouting={onCheckReviewRouting} flows={flows} reviewModels={reviewModels} runCommand={runCommand} publishCommand={publishCommand} onRunSnapshot={observeRuns}
-      onAccessLost={accessLost} onOpenReviewSession={onOpenReviewSession} onOpenFlow={onOpenFlow} onFixFindings={fixFindings} onRefresh={refresh}
+      onAccessLost={accessLost} onOpenReviewSession={onOpenReviewSession} onOpenFlow={onOpenFlow} onFixFindings={fixFindings} onDiagnose={onDiagnose} onRefresh={refresh}
       width={panelWidth} onResize={setPanelWidth} onClose={() => setSelected(null)} />}
   </div>;
 }

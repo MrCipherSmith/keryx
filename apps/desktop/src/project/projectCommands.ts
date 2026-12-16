@@ -1,5 +1,5 @@
 // Project commands the title bar's Run menu runs in a terminal tab: `keryx init`, `keryx update`, the graph
-// build and sync, the read-only checks (status, doctor, standard doctor), the wiki maintenance commands, and
+// build and sync, the read-only checks (status, doctor, standard doctor, review doctor), the wiki maintenance commands, and
 // `keryx wiki enrich` built from its settings dialog. The menu's Setup entries are scenarios, not single
 // commands (setupRun.ts). No React.
 
@@ -20,6 +20,7 @@ export const PROJECT_COMMANDS: readonly ProjectCommand[] = [
   { id: "status", group: "Check", label: "Status", description: "The manifest and the state of each layer", args: ["status"] },
   { id: "doctor", group: "Check", label: "Doctor", description: "Version, tools, providers, integrations and freshness", args: ["doctor"] },
   { id: "standard-doctor", group: "Check", label: "Standard doctor", description: "What the Metaproject Standard finds missing or stale", args: ["standard", "doctor"] },
+  { id: "review-doctor", group: "Check", label: "Review doctor", description: "Where each pull request's review stores disagree, and the fix for each", args: ["review", "doctor"] },
   { id: "wiki-status", group: "Wiki", label: "Wiki status", description: "Pages, drafts and what needs work", args: ["wiki", "status"] },
   { id: "wiki-collect", group: "Wiki", label: "Wiki collect", description: "Draft pages from graph, health and test data", args: ["wiki", "collect"] },
   { id: "wiki-index", group: "Wiki", label: "Wiki index", description: "Rebuild the wiki index", args: ["wiki", "index"] },
@@ -27,6 +28,11 @@ export const PROJECT_COMMANDS: readonly ProjectCommand[] = [
   { id: "wiki-freshness", group: "Wiki", label: "Wiki freshness", description: "Pages the code has moved under", args: ["wiki", "freshness"] },
   { id: "wiki-refresh", group: "Wiki", label: "Wiki refresh", description: "Regenerate Reference blocks from the graph", args: ["wiki", "refresh"] },
 ];
+
+/** `keryx review doctor --pr <url>` for one pull request: what a review card's and the Review panel's Diagnose run. */
+export function reviewDoctorArgs(repo: string, number: number): string[] {
+  return ["review", "doctor", "--pr", `https://github.com/${repo}/pull/${number}`];
+}
 
 /** `--concurrency` above this is clamped by keryx. */
 export const MAX_CONCURRENCY = 16;

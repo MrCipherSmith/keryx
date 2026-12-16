@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { buildEnrichArgs, commandLine, DEFAULT_ENRICH, previewGroupsArgs, PROJECT_COMMANDS, type EnrichSettings, type ProjectCommand } from "./projectCommands";
+import { buildEnrichArgs, commandLine, DEFAULT_ENRICH, previewGroupsArgs, PROJECT_COMMANDS, reviewDoctorArgs, type EnrichSettings, type ProjectCommand } from "./projectCommands";
 
 const s = (over: Partial<EnrichSettings> = {}): EnrichSettings => ({ ...DEFAULT_ENRICH, ...over });
 
@@ -107,12 +107,18 @@ test("AC8: Project adds Graph build (gdgraph build) and Sync (sync --apply) afte
   ]);
 });
 
-test("AC8: the Check group holds Status, Doctor and Standard doctor", () => {
+test("AC8: the Check group holds Status, Doctor, Standard doctor and Review doctor", () => {
   expect(inGroup("Check")).toEqual([
     { id: "status", label: "Status", args: ["status"] },
     { id: "doctor", label: "Doctor", args: ["doctor"] },
     { id: "standard-doctor", label: "Standard doctor", args: ["standard", "doctor"] },
+    { id: "review-doctor", label: "Review doctor", args: ["review", "doctor"] },
   ]);
+});
+
+test("Diagnose runs the review doctor for that pull request's URL", () => {
+  expect(reviewDoctorArgs("Org/Repo", 9409)).toEqual(["review", "doctor", "--pr", "https://github.com/Org/Repo/pull/9409"]);
+  expect(commandLine(reviewDoctorArgs("Org/Repo", 9409))).toBe("keryx review doctor --pr https://github.com/Org/Repo/pull/9409");
 });
 
 test("AC8: Init, Update and the six Wiki entries are unchanged", () => {
