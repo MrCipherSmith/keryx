@@ -26,6 +26,8 @@ export interface BlameRequest {
   /** False: nothing is requested and the hook stays `off`. */
   enabled: boolean;
   api?: BlameApi;
+  /** A key that changes when the blamed content may have (the working copy's diff was re-read): blame is read again. */
+  stamp?: unknown;
 }
 
 export const TIMED_OUT_REASON = "Blame timed out: authors may be missing for some lines.";
@@ -42,7 +44,7 @@ function reasonOf(error: unknown): string {
  * Loads blame for one file while `enabled`. A response for a file or revision that is no longer
  * requested is dropped, so a slow old answer cannot overwrite the current one.
  */
-export function useBlame({ cwd, rev, path, enabled, api = gitBlame }: BlameRequest): BlameResult {
+export function useBlame({ cwd, rev, path, enabled, api = gitBlame, stamp }: BlameRequest): BlameResult {
   const [result, setResult] = useState<BlameResult>(OFF);
 
   useEffect(() => {
@@ -69,7 +71,7 @@ export function useBlame({ cwd, rev, path, enabled, api = gitBlame }: BlameReque
     return () => {
       current = false;
     };
-  }, [cwd, rev, path, enabled, api]);
+  }, [cwd, rev, path, enabled, api, stamp]);
 
   return result;
 }

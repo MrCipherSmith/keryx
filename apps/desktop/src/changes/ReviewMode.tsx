@@ -17,7 +17,7 @@ import { BlameNotice, useBlame, type BlameApi } from "./BlameGutter";
 import { ChangedTree } from "./ChangedTree";
 import { countHunks, type HunkStep } from "./hunkNav";
 import { effectiveLayout } from "./layout";
-import { ReviewDiff } from "./ReviewDiff";
+import { ReviewDiff, type ReviewAsk } from "./ReviewDiff";
 import { hasUnknown, locateCursor, positionText, stepTarget, treeOrder, type KnownCounts } from "./reviewHunks";
 import {
   baseUnavailableReason,
@@ -26,7 +26,7 @@ import {
   shortRev,
   type ReviewState,
 } from "./reviewState";
-import type { BaseKind, BaseRef, CompareBases, CompareFile, FetchPrHead } from "./types";
+import { WORKTREE, type BaseKind, type BaseRef, type CompareBases, type CompareFile, type FetchPrHead } from "./types";
 import { useChangesReviewSettings, type ChangesReviewSettingsDeps } from "./useChangesReviewSettings";
 import { useHunkKeys } from "./useHunkKeys";
 
@@ -63,6 +63,10 @@ export interface ReviewModeProps {
   cwd: string;
   /** The file to select first (the one chosen in the Changes panel). */
   initialPath?: string | null;
+  /** Changes with every request to open the view: a new request for a file selects it while the view is open. */
+  openKey?: number;
+  /** False while the session view is hidden: the hunk keys are then not taken. */
+  visible?: boolean;
   onClose: () => void;
   api?: ReviewApi;
   /** Left slot: the changed-file tree. A plain list is drawn when absent. */
@@ -75,6 +79,8 @@ export interface ReviewModeProps {
   canComment?: boolean;
   /** Add a line comment to the next message; false when it could not be added. */
   onComment?: (comment: LineComment) => boolean;
+  /** Ask about a selected change: the session's side question / prompt senders. No Ask action when absent. */
+  ask?: ReviewAsk;
   /** The width the layout choice is made against; measured from the diff area when absent (tests pass it). */
   diffWidth?: number;
 }
@@ -90,6 +96,8 @@ const NO_COUNTS: KnownCounts = {};
 export function ReviewMode({
   cwd,
   initialPath = null,
+  openKey = 0,
+  visible = true,
   onClose,
   api = HOST,
   renderTree,
@@ -97,6 +105,7 @@ export function ReviewMode({
   renderDiffHead,
   canComment = false,
   onComment,
+  ask,
   diffWidth,
 }: ReviewModeProps) {
   const [state, dispatch] = useReducer(reviewReducer, initialPath, (path): ReviewState => reviewReducer(initialReviewState(), { type: "open", path }));
@@ -194,7 +203,16 @@ export function ReviewMode({
     if (n > 0) dispatch({ type: "setCursor", cursor: p.dir === "next" ? 1 : n });
     else step(p.dir);
   }, [state.diff, known]);
-  useHunkKeys(true, step);
+  useHunkKeys(visible, step);
+  // The Changes panel asks for a file while the view is open: select it (queued until the list is there).
+  const firstRequest = useRef(true);
+  useEffect(() => {
+    if (firstRequest.current) { firstRequest.current = false; return; }
+    if (!initialPath) return;
+    pending.current = null;
+    dispatch({ type: "open", path: initialPath });
+    if (latest.current.list.value) dispatch({ type: "selectFile", path: initialPath });
+  }, [initialPath, openKey]);
   const cur = locateCursor(paths, known, state.selectedFile, state.cursor);
   const hunkCursor = cur ? cur.hunkIndex + 1 : 1;
 
@@ -231,6 +249,8 @@ export function ReviewMode({
     path: file?.path ?? "",
     enabled: blameOn && file?.status !== "D",
     api: api.blame,
+    // The working copy changes under an open view: its blame is read again with each new diff.
+    stamp: state.base?.toRev === WORKTREE ? diffValue?.text : null,
   });
 
   // ---- a pull request head that is not in the repository (AC3, AC4) ----
@@ -351,6 +371,8 @@ export function ReviewMode({
                 canComment={canComment}
                 onComment={onComment}
                 cursor={hunkCursor}
+                ask={ask}
+                prNumber={bases?.pr.number}
               />
             )}
           />

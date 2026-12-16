@@ -18,12 +18,16 @@ export function useChangesReviewSettings(deps: ChangesReviewSettingsDeps = HOST)
   const current = useRef(settings);
   const depsRef = useRef(deps);
   depsRef.current = deps;
+  /** The user changed an option: a late load must not overwrite it. */
+  const touched = useRef(false);
+  /** Saves are answered in any order; only the newest one's answer is applied. */
+  const saveSeq = useRef(0);
 
   useEffect(() => {
     let alive = true;
     depsRef.current.load().then(
       (s) => {
-        if (alive && s.changesReview) {
+        if (alive && !touched.current && s.changesReview) {
           current.current = s.changesReview;
           setSettings(s.changesReview);
         }
@@ -38,9 +42,12 @@ export function useChangesReviewSettings(deps: ChangesReviewSettingsDeps = HOST)
   const update = useCallback((patch: Partial<ChangesReviewSettings>) => {
     const next = { ...current.current, ...patch };
     current.current = next;
+    touched.current = true;
+    const mine = ++saveSeq.current;
     setSettings(next);
     saveChangesReview(next, {}, depsRef.current.save).then(
       (stored) => {
+        if (saveSeq.current !== mine) return;
         current.current = stored;
         setSettings(stored);
       },
