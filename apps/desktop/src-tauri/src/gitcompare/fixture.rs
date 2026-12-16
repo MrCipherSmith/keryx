@@ -26,6 +26,7 @@ pub struct FixtureBuilder {
     deleted: bool,
     renamed: bool,
     added: bool,
+    unborn: bool,
 }
 
 impl FixtureBuilder {
@@ -87,6 +88,12 @@ impl FixtureBuilder {
         self
     }
 
+    /// No commit at all: `HEAD` is unborn, with `added.txt` staged and `untracked.txt` untracked.
+    pub fn unborn(mut self) -> Self {
+        self.unborn = true;
+        self
+    }
+
     /// Every working-tree state at once.
     pub fn all_worktree_states(self) -> Self {
         self.modified().untracked().binary().deleted().renamed().added()
@@ -106,6 +113,13 @@ impl FixtureBuilder {
         fx.git(&["init", "-q", "-b", "main"]);
         let origin_url = fx.origin.to_string_lossy().into_owned();
         fx.git(&["remote", "add", "origin", &origin_url]);
+
+        if self.unborn {
+            fx.write("added.txt", b"new and staged\n");
+            fx.git(&["add", "added.txt"]);
+            fx.write("untracked.txt", b"not added\n");
+            return fx;
+        }
 
         fx.write("README.md", b"readme\n");
         fx.write("modified.txt", b"one\ntwo\nthree\n");
