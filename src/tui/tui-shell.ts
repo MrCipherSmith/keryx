@@ -364,6 +364,7 @@ import type { ModelsFailure, ModelsResolveResult } from "../commands/providers";
 import {
   MODELS_FETCH_TIMEOUT_MS,
   classifyProviderConnection,
+  codexAccountOption,
   disconnectProvider,
   fetchOpenAiCompatModelsDetailed,
   formatProfileSummarySuffix,
@@ -394,6 +395,25 @@ import { loginDeviceCode } from "../lib/oauth/login";
 import { openVerificationUrl } from "../lib/oauth/open-url";
 import { envWithSavedApiKeys, loadShellConfig, noteSavedCredentialEnv, saveApiKey, saveProviderBaseUrl, saveShellConfig, updateShellConfig } from "../lib/shell-config";
 import { saveCustomCompatProvider } from "../lib/provider-config";
+import { accountCredentialEnv, nextAccountId, providerAccountName, providerTypeOf } from "../lib/provider-accounts";
+import {
+  abandonAccount,
+  accountRowLabel,
+  addAccountOfferTypes,
+  addAccountRow,
+  addAccountRowType,
+  canRenameAccount,
+  createAccountForConnect,
+  customProviderAccountRefusal,
+  hasConnectCredential,
+  loadAccountIndex,
+  newAccountRow,
+  renameAccountForConnect,
+  saveAccountApiKey,
+  stepConnectRowAction,
+  type AccountIndex,
+  type ConnectRowAction,
+} from "./provider-accounts-flow";
 import {
   allowShellPattern,
   parseShellExecCommand,
@@ -498,8 +518,8 @@ import {
 } from "./main-queue";
 import { buildMainQueueHelp, buildMainQueueRow } from "./main-queue-view";
 import { createTurnLoop } from "./turn-loop";
-import type { AddNavAction, ConnectNavAction, QueueNavAction } from "./queue-nav";
-import { clampQueueNavIndex, stepAddNavAction, stepConnectNavAction, stepQueueNavAction, stepQueueNavIndex } from "./queue-nav";
+import type { AddNavAction, QueueNavAction } from "./queue-nav";
+import { clampQueueNavIndex, stepAddNavAction, stepQueueNavAction, stepQueueNavIndex } from "./queue-nav";
 
 import { setSubagentFleetListener } from "./subagent-bridge";
 import { openSubagentInspector, paintSubagentSidebar } from "./subagent-inspector";
@@ -806,17 +826,24 @@ export async function filterConnectedDetectedProviders(
 
   const connected: DetectedProvider[] = [];
   for (const prov of detected) {
-    if (prov.name === "openai-codex") {
+    // A further account (flow 542) is connected on ITS credential only: never
+    // the env or the saved slot, which hold the first account's.
+    const type = providerTypeOf(prov.name, options.configDir);
+    const ownKey = (key: string): string | undefined =>
+      type === prov.name ? env[key] ?? loadShellConfig(options.configDir).apiKeys?.[key] : accountCredentialEnv(prov.name, {}, options.configDir)[key];
+    if (type === "openai-codex") {
       if (oauthAccessToken(prov.name, options.configDir) === undefined) continue;
-      const result = await fetchOpenAiCodexModels(fetchFn, { ...(options.configDir !== undefined ? { configDir: options.configDir } : {}) });
+      const result = await fetchOpenAiCodexModels(fetchFn, {
+        ...(options.configDir !== undefined ? { configDir: options.configDir } : {}),
+        ...codexAccountOption(prov.name, type),
+      });
       if (result.source === "live" && result.models.length > 0) connected.push({ ...prov, models: result.models });
       continue;
     }
     const registry = providerByName(prov.name, options.configDir);
     if (registry === undefined) {
-      if (prov.name === "anthropic") {
-        const key = prov.envKey ?? "ANTHROPIC_API_KEY";
-        const have = env[key] ?? loadShellConfig(options.configDir).apiKeys?.[key];
+      if (type === "anthropic") {
+        const have = ownKey(prov.envKey ?? "ANTHROPIC_API_KEY");
         if (have !== undefined && have.length > 0) connected.push(prov);
         continue;
       }
@@ -826,7 +853,7 @@ export async function filterConnectedDetectedProviders(
 
     const requiresApiKey = registry.requiresApiKey ?? true;
     const envKey = prov.envKey ?? registry.envKey;
-    const raw = envKey !== undefined ? env[envKey] ?? loadShellConfig(options.configDir).apiKeys?.[envKey] : undefined;
+    const raw = envKey !== undefined ? ownKey(envKey) : undefined;
     if (requiresApiKey && (raw === undefined || raw.length === 0)) {
       continue;
     }
@@ -839,6 +866,8 @@ export async function filterConnectedDetectedProviders(
     };
     const result = await fetchOpenAiCompatModelsDetailed(fetchFn, compat, raw ?? compat.apiKey ?? "", {
       timeoutMs: MODELS_FETCH_TIMEOUT_MS,
+      // Resolves an account id to its type for the request headers (Copilot's).
+      ...(options.configDir !== undefined ? { configDir: options.configDir } : {}),
     });
     if (result.source !== "live" || result.models.length === 0) {
       continue;
@@ -984,18 +1013,27 @@ async function promptOptionalNumberStep(
  * caller to persist. Esc at any step backs up one step; Esc at the first step
  * cancels the whole wizard. Invalid input re-opens the same step.
  */
-async function promptCustomProviderWizard(otui: OpenTui, target: StepTarget): Promise<CustomProviderWizardResult | undefined> {
+async function promptCustomProviderWizard(otui: OpenTui, target: StepTarget, configDir?: string): Promise<CustomProviderWizardResult | undefined> {
+  const nameNote = "unique id used in /connect (letters, digits, - _)";
+  let accountRefusal: string | undefined;
   while (true) {
     const nameStep = await promptCustomFieldStep(otui, target, {
       title: "Provider name",
-      note: "unique id used in /connect (letters, digits, - _)",
+      note: accountRefusal === undefined ? nameNote : `${nameNote} · ✗ ${accountRefusal}`,
     });
     if (nameStep.kind === "back") {
       return undefined; // Esc at the first step → cancel the wizard
     }
     const name = nameStep.value;
-    if (name.length === 0 || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name) || providerByName(name) !== undefined) {
+    if (name.length === 0 || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name) || providerByName(name, configDir) !== undefined) {
+      accountRefusal = undefined;
       continue; // invalid or colliding with an existing provider → re-prompt
+    }
+    // Flow 542: a stored account id, or an id an account could be given
+    // (`deepseek-2`), is refused with the reason.
+    accountRefusal = customProviderAccountRefusal(name, configDir);
+    if (accountRefusal !== undefined) {
+      continue;
     }
     while (true) {
       const urlStep = await promptCustomFieldStep(otui, target, {
@@ -2879,7 +2917,18 @@ function promptBaseUrlStep(
  * a key); Esc → `back` (return to the previous step). Absolute overlay; removes its
  * key handler on close.
  */
-function promptApiKeyStep(otui: OpenTui, target: StepTarget, opts: { label: string; envKey: string; placeholder?: string; notice?: string }): Promise<KeyStepResult> {
+function promptApiKeyStep(
+  otui: OpenTui,
+  target: StepTarget,
+  opts: {
+    label: string;
+    envKey: string;
+    placeholder?: string;
+    notice?: string;
+    /** Where the key goes, when it is not the env var `envKey` (a further account keeps its own). */
+    storedAs?: string;
+  },
+): Promise<KeyStepResult> {
   const r = stepRenderer(target);
   return new Promise((resolve) => {
     const surface = openStepSurface(otui, target, {
@@ -2905,7 +2954,7 @@ function promptApiKeyStep(otui: OpenTui, target: StepTarget, opts: { label: stri
     box.add(
       new otui.TextRenderable(r, {
         id: "kp-note",
-        content: otui.t`${dimChunk(otui, `Set as ${opts.envKey} · saved to your keryx config dir (owner-only, 0600)`)}`,
+        content: otui.t`${dimChunk(otui, `${opts.storedAs ?? `Set as ${opts.envKey}`} · saved to your keryx config dir (owner-only, 0600)`)}`,
         marginTop: 1,
       }),
     );
@@ -2931,6 +2980,9 @@ function pickAuthMethodStep(
   target: StepTarget,
   providerLabel: string,
   methods: readonly AuthMethodChoice[],
+  /** The provider (or account) id: the device-code label follows its type, not its display name. */
+  provider: string,
+  dir?: string,
 ): Promise<AuthMethodChoice | undefined> {
   const r = stepRenderer(target);
   return new Promise((resolve) => {
@@ -2947,7 +2999,7 @@ function pickAuthMethodStep(
       },
     });
     const descriptions: Record<AuthMethodChoice, string> = {
-      "device-code": deviceCodeMethodLabel(providerLabel === "GitHub Copilot" ? "github-copilot" : providerLabel === "OpenAI" ? "openai" : "grok"),
+      "device-code": deviceCodeMethodLabel(provider, dir),
       "api-key": "Manually enter API Key",
     };
     const select = new otui.SelectRenderable(r, {
@@ -2978,7 +3030,7 @@ function runDeviceLoginInTui(otui: OpenTui, target: StepTarget, provider: string
     const controller = new AbortController();
     const surface = openStepSurface(otui, target, {
       id: "device-login",
-      title: deviceCodeMethodLabel(provider),
+      title: deviceCodeMethodLabel(provider, dir),
       tab: "Device login",
       hint: "(Esc to cancel)",
       footer: [{ key: "esc", label: "cancel" }],
@@ -3129,7 +3181,11 @@ type ProvidersTabAction =
   /** An Add-tab [Connect]: run the connect sequence for this provider. */
   | { kind: "connect"; provider: DetectedProvider }
   /** The Add-tab "Add custom provider" row. */
-  | { kind: "custom" };
+  | { kind: "custom" }
+  /** An Add-tab "another account" row (flow 542): name, create and connect a further account of `typeRow`'s type. */
+  | { kind: "add-account"; typeRow: DetectedProvider }
+  /** A Connected-tab [Rename] (flow 542): rename this account. */
+  | { kind: "rename"; provider: DetectedProvider };
 
 /** A one-line result shown under the tab header (never carries a credential). */
 interface ProvidersNotice {
@@ -3239,12 +3295,14 @@ type StatusContent = string | ReturnType<OpenTui["t"]>;
  * - **Connected** — one row per connected provider, drawn like the queue dock's
  *   rows: a label (Enter/click selects the provider) plus `[Test]` and
  *   `[Disconnect]` buttons built by the SAME `smallActionButton` the queue dock
- *   uses, and an `[Add provider]` button that opens the other tab.
+ *   uses, and an `[Add provider]` button that opens the other tab. A provider
+ *   account (flow 542) reads `name (Type)` and also gets `[Rename]`.
  * - **Add provider** — every detected provider (connected or not) plus "Add
- *   custom provider", each with `[Connect]` and `[Test]`.
+ *   custom provider", each with `[Connect]` and `[Test]`. A connected type that
+ *   can have several accounts is followed by an "Another <type> account" row.
  *
  * Row/action navigation reuses `stepQueueNavIndex`/`clampQueueNavIndex` for
- * up/down and `stepConnectNavAction`/`stepAddNavAction` for left/right. Tabs
+ * up/down and `stepConnectRowAction`/`stepAddNavAction` for left/right. Tabs
  * switch with 1/2, Tab, the mouse and `[Add provider]`/`a`. Long lists scroll in
  * a window sized to the body, so the dialog fits 80x24 with its footer.
  *
@@ -3259,14 +3317,29 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
   const r = stepRenderer(target);
   return new Promise((resolve) => {
     const connected = opts.connected;
-    const addRows = (): DetectedProvider[] => [...opts.all, CUSTOM_ADD_ENTRY];
+    // Flow 542: one read of the account store for this opening of the dialog;
+    // the caller reopens the step after anything that changes it.
+    const accounts: AccountIndex = loadAccountIndex(opts.configDir);
+    const addRows = (): DetectedProvider[] => {
+      const offers = addAccountOfferTypes(opts.all, connected, accounts);
+      const rows: DetectedProvider[] = [];
+      for (const d of opts.all) {
+        rows.push(d);
+        if (offers.has(d.name)) rows.push(addAccountRow(d));
+      }
+      rows.push(CUSTOM_ADD_ENTRY);
+      return rows;
+    };
     const rowsOf = (tabId: ProvidersTabId): readonly DetectedProvider[] => (tabId === "connected" ? connected : addRows());
     const isConnected = (name: string): boolean => connected.some((d) => d.name === name);
+    /** An Add-tab row with only [Connect]: the custom entry and the "another account" rows. */
+    const isSingleActionRow = (name: string): boolean => name === CUSTOM_PROVIDER_ADD_ID || addAccountRowType(name) !== undefined;
+    const renamable = (d: DetectedProvider | undefined): boolean => d !== undefined && canRenameAccount(d.name, accounts);
 
     let tab: ProvidersTabId = connected.length === 0 ? "add" : opts.initialTab;
     const selected: Record<ProvidersTabId, number> = { connected: 0, add: 0 };
     const windowStart: Record<ProvidersTabId, number> = { connected: 0, add: 0 };
-    let connectAction: ConnectNavAction = "label";
+    let connectAction: ConnectRowAction = "label";
     let addAction: AddNavAction = "connect";
     let pendingDisconnect: string | undefined;
     let resolved = false;
@@ -3289,10 +3362,14 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
       status: InstanceType<OpenTui["TextRenderable"]>;
       first: { box: Box; setActive: (active: boolean) => void };
       second?: { box: Box; setActive: (active: boolean) => void };
+      /** A Connected account row's [Rename] (flow 542). */
+      third?: { box: Box; setActive: (active: boolean) => void };
     }
     let blocks: RowBlock[] = [];
 
-    const labelOf = (d: DetectedProvider): string => d.label ?? d.name;
+    // An account shows its name and type (flow 542); any other row its own label.
+    const typeLabelOf = (type: string): string | undefined => opts.all.find((d) => d.name === type)?.label;
+    const labelOf = (d: DetectedProvider): string => accountRowLabel(d, typeLabelOf(accounts.typeOf(d.name)), accounts);
     // Flow 309 (AC6): decorate each Connected row with the CACHED catalog's
     // status, balance (when known) and reading age — read once, synchronously,
     // when this step opens. Additive only: it never changes which providers are
@@ -3307,12 +3384,16 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
         entry === undefined
           ? base
           : `${base} · ${describeCatalogStatus(entry.status)}${entry.balance !== undefined ? ` · ${formatBalance(entry.balance)}` : ""} · ${formatCatalogAge(entry.fetchedAt)}`;
-      // [Test] and [Disconnect] take ~22 columns; a narrow dialog (80x24) clips
-      // the note instead of wrapping it into the next line.
-      return clipText(full, bodyWidth - 24 - labelOf(d).length);
+      // [Test] and [Disconnect] take ~22 columns, an inline [Rename] ~9 more; a
+      // narrow dialog (80x24) clips the note instead of wrapping it into the next line.
+      return clipText(full, bodyWidth - (renameInline(d) ? 33 : 24) - labelOf(d).length);
     };
+    // [Rename] sits on the row when the label and some of its note still fit
+    // beside three buttons; otherwise on the row's second line, by its status.
+    const renameInline = (d: DetectedProvider): boolean => renamable(d) && bodyWidth - 33 - labelOf(d).length >= 10;
     const addNoteOf = (d: DetectedProvider): string => {
       if (d.name === CUSTOM_PROVIDER_ADD_ID) return "OpenAI-compatible · name, URL, key, models";
+      if (addAccountRowType(d.name) !== undefined) return clipText(d.note ?? "", bodyWidth - 16 - labelOf(d).length);
       // Buttons (Connect, Test) take ~22 columns; keep the row on one line.
       const room = bodyWidth - 24 - labelOf(d).length - (isConnected(d.name) ? 13 : 0);
       return clipText(d.note ?? `${d.models.length} model(s)`, room);
@@ -3356,6 +3437,7 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
         if (block.tab === "connected") {
           block.first.setActive(active && connectAction === "test");
           block.second?.setActive(active && connectAction === "disconnect");
+          block.third?.setActive(active && connectAction === "rename");
         } else {
           block.first.setActive(active && (addAction === "connect" || block.second === undefined));
           block.second?.setActive(active && addAction === "test");
@@ -3454,13 +3536,23 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
       const total = rowsOf(tab).length;
       selected[tab] = stepQueueNavIndex(selected[tab], total, direction);
       if (addCustomRowSelected()) addAction = "connect";
+      // A row with no [Rename] cannot keep it highlighted.
+      if (tab === "connected" && connectAction === "rename" && !renamable(connected[selected.connected])) connectAction = "label";
       const start = windowStart[tab];
       if (selected[tab] < start || selected[tab] >= start + capacityRows()) paint();
       else applyHighlight();
     }
 
+    /** Whether the highlighted Add-tab row has only [Connect] (the custom entry, an "another account" row). */
     function addCustomRowSelected(): boolean {
-      return tab === "add" && rowsOf("add")[selected.add]?.name === CUSTOM_PROVIDER_ADD_ID;
+      if (tab !== "add") return false;
+      const row = rowsOf("add")[selected.add];
+      return row !== undefined && isSingleActionRow(row.name);
+    }
+
+    /** Step the Connected tab's highlighted action; Rename only on a row that has it. */
+    function stepConnectedAction(direction: "left" | "right"): void {
+      connectAction = stepConnectRowAction(connectAction, direction, renamable(connected[selected.connected]));
     }
 
     function capacityRows(): number {
@@ -3471,6 +3563,12 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
     function runAddSelection(d: DetectedProvider): void {
       if (d.name === CUSTOM_PROVIDER_ADD_ID) {
         finish({ kind: "custom" });
+        return;
+      }
+      const accountType = addAccountRowType(d.name);
+      if (accountType !== undefined) {
+        const typeRow = opts.all.find((row) => row.name === accountType);
+        if (typeRow !== undefined) finish({ kind: "add-account", typeRow });
         return;
       }
       finish({ kind: "connect", provider: d });
@@ -3519,7 +3617,7 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
       const prefix = tab === "connected" ? "cp" : "ap";
       for (let i = start; i < Math.min(rows.length, start + cap); i++) {
         const d = rows[i]!;
-        const isCustom = d.name === CUSTOM_PROVIDER_ADD_ID;
+        const isCustom = isSingleActionRow(d.name);
         const outer = new otui.BoxRenderable(r, { id: `${prefix}-${d.name}`, width: "100%", flexDirection: "column", flexShrink: 0 });
         const row = new otui.BoxRenderable(r, { id: `${prefix}-${d.name}-row`, width: "100%", flexDirection: "row" });
         const base = { tab, index: i, name: d.name };
@@ -3546,6 +3644,7 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
 
         let first: RowBlock["first"];
         let second: RowBlock["second"];
+        let third: RowBlock["third"];
         if (tab === "connected") {
           first = smallActionButton(otui, r, "Test", `cp-test-${d.name}`, getTheme().focus, () => {
             clearPending();
@@ -3560,6 +3659,14 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
             applyHighlight();
             armOrConfirmDisconnect(d.name);
           });
+          if (renamable(d)) {
+            third = smallActionButton(otui, r, "Rename", `cp-rename-${d.name}`, getTheme().focus, () => {
+              clearPending();
+              selected.connected = i;
+              connectAction = "rename";
+              finish({ kind: "rename", provider: d });
+            });
+          }
         } else {
           first = smallActionButton(otui, r, "Connect", `ap-connect-${d.name}`, getTheme().focus, () => {
             selected.add = i;
@@ -3577,11 +3684,30 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
         }
         row.add(first.box);
         if (second !== undefined) row.add(second.box);
+        const thirdInline = third !== undefined && renameInline(d);
+        if (third !== undefined && thirdInline) row.add(third.box);
         outer.add(row);
-        const status = new otui.TextRenderable(r, { id: `${prefix}-${d.name}-status`, content: statuses.get(statusKey(tab, d.name)) ?? "", marginLeft: 1 });
+        const statusContent = statuses.get(statusKey(tab, d.name)) ?? "";
+        if (third !== undefined && !thirdInline) {
+          // Narrow dialog: the second line carries [Rename], then the status.
+          const line2 = new otui.BoxRenderable(r, { id: `${prefix}-${d.name}-line2`, width: "100%", flexDirection: "row" });
+          third.box.marginLeft = 0;
+          line2.add(third.box);
+          const status = new otui.TextRenderable(r, { id: `${prefix}-${d.name}-status`, content: statusContent, marginLeft: 1, flexGrow: 1, minWidth: 0 });
+          line2.add(status);
+          outer.add(line2);
+          body.add(outer);
+          blocks.push({ tab, index: i, name: d.name, outer, labelText, status, first, ...(second !== undefined ? { second } : {}), third });
+          continue;
+        }
+        const status = new otui.TextRenderable(r, { id: `${prefix}-${d.name}-status`, content: statusContent, marginLeft: 1 });
         outer.add(status);
         body.add(outer);
-        blocks.push({ tab, index: i, name: d.name, outer, labelText, status, first, ...(second !== undefined ? { second } : {}) });
+        blocks.push({
+          tab, index: i, name: d.name, outer, labelText, status, first,
+          ...(second !== undefined ? { second } : {}),
+          ...(third !== undefined ? { third } : {}),
+        });
       }
       applyHighlight();
     }
@@ -3613,7 +3739,7 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
     }
     const focusApplied = new Set<ProvidersTabId>();
 
-    const rowCount = Math.max(connected.length, opts.all.length + 1);
+    const rowCount = Math.max(connected.length, addRows().length);
     const surface: TabbedSurface | undefined = openTabbedSurface(otui, target, {
       id: "providers",
       title: "Providers",
@@ -3625,7 +3751,7 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
       ownsKeys: () => pendingDisconnect !== undefined,
       onArrowKeys: (key, direction) => {
         if (resolved) return false;
-        if (tab === "connected") connectAction = stepConnectNavAction(connectAction, direction);
+        if (tab === "connected") stepConnectedAction(direction);
         else if (!addCustomRowSelected()) addAction = stepAddNavAction(addAction, direction);
         applyHighlight();
         key.preventDefault();
@@ -3658,7 +3784,7 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
       // left/right to `onArrowKeys` and stops the key there.
       if (key.name === "left" || key.name === "right") {
         clearPending();
-        if (tab === "connected") connectAction = stepConnectNavAction(connectAction, key.name);
+        if (tab === "connected") stepConnectedAction(key.name);
         else if (!addCustomRowSelected()) addAction = stepAddNavAction(addAction, key.name);
         applyHighlight();
         key.preventDefault();
@@ -3675,10 +3801,13 @@ function pickProvidersTabbedStep(otui: OpenTui, target: StepTarget, opts: Provid
           } else if (connectAction === "test") {
             clearPending();
             void runTest("connected", row.name);
+          } else if (connectAction === "rename") {
+            clearPending();
+            if (renamable(row)) finish({ kind: "rename", provider: row });
           } else {
             armOrConfirmDisconnect(row.name);
           }
-        } else if (addAction === "test" && row.name !== CUSTOM_PROVIDER_ADD_ID) {
+        } else if (addAction === "test" && !isSingleActionRow(row.name)) {
           void runTest("add", row.name);
         } else {
           runAddSelection(row);
@@ -3757,7 +3886,10 @@ async function runProviderConnectSequence(
   // Picking a connected provider never edits the endpoint or collects a key.
   // Copilot's API host comes from the token exchange (`endpoints.api`),
   // not from typing api.githubcopilot.com — that origin 404s on /v1/models.
-  const lockDiscoveredHost = ["github-copilot", "openai", "openai-codex"].includes(prov.name);
+  // Decided by TYPE (flow 542): every account of a type locks the same way.
+  const type = providerTypeOf(prov.name, deps.configDir);
+  const furtherAccount = type !== prov.name;
+  const lockDiscoveredHost = ["github-copilot", "openai", "openai-codex"].includes(type);
   let selectedBaseUrl =
     !setup || prov.baseUrl === undefined || lockDiscoveredHost
       ? prov.baseUrl
@@ -3780,22 +3912,20 @@ async function runProviderConnectSequence(
    * and the operator finally gets asked.
    */
   const collectCredential = async (notice?: string): Promise<"ok" | "back" | "no-key"> => {
-    if (!setup || (envKey === undefined && !catalogAllows(prov.name, "device-code"))) {
+    if (!setup || (envKey === undefined && !catalogAllows(prov.name, "device-code", deps.configDir))) {
       return "ok";
     }
-    if (notice === undefined) {
-      const existingKey = envKey === undefined ? undefined : (deps.env ?? process.env)[envKey] ?? loadShellConfig(deps.configDir).apiKeys?.[envKey];
-      const hasOauth = prov.name !== "openai" && oauthAccessToken(prov.name, deps.configDir) !== undefined;
-      if ((existingKey !== undefined && existingKey.length > 0) || hasOauth) {
-        return "ok";
-      }
+    // THIS account's key or grant (flow 542): a further account never counts
+    // the first account's, so a new one is always asked.
+    if (notice === undefined && hasConnectCredential(prov.name, envKey, deps.env ?? process.env, deps.configDir)) {
+      return "ok";
     }
     const offered: AuthMethodChoice[] = [];
-    if (catalogAllows(prov.name, "device-code")) offered.push("device-code");
-    if (catalogMethods(prov.name).includes("api-key")) offered.push("api-key");
+    if (catalogAllows(prov.name, "device-code", deps.configDir)) offered.push("device-code");
+    if (catalogMethods(prov.name, deps.configDir).includes("api-key")) offered.push("api-key");
     let method: AuthMethodChoice | undefined = offered.length === 1 ? offered[0] : undefined;
     if (offered.length > 1) {
-      method = await pickAuthMethodStep(otui, target, label, offered);
+      method = await pickAuthMethodStep(otui, target, label, offered, prov.name, deps.configDir);
       if (method === undefined) {
         return "back";
       }
@@ -3816,11 +3946,16 @@ async function runProviderConnectSequence(
       label: prov.name === "openai" ? "OpenAI" : label,
       envKey,
       ...(notice === undefined ? {} : { notice }),
+      ...(furtherAccount ? { storedAs: `Kept on account ${prov.name} only` } : {}),
     });
     if (kr.kind === "back") {
       return "back"; // Esc at the key step → nothing saved, back to the list
     }
-    if (kr.kind === "key") {
+    if (kr.kind === "key" && furtherAccount) {
+      // A further account's key lives on its record only: never `apiKeys`
+      // (the first account's slot), never `process.env` (flow 542).
+      saveAccountApiKey(prov.name, kr.value, deps.configDir);
+    } else if (kr.kind === "key") {
       process.env[envKey] = kr.value;
       // Set here, not exported by the operator: `shell_exec` withholds it (K-015).
       noteSavedCredentialEnv([envKey]);
@@ -3882,6 +4017,143 @@ async function runProviderConnectSequence(
     }
   }
   return { kind: "ready", provider: selectedProvider, baseUrl: selectedBaseUrl, models, label };
+}
+
+/** Result of an account-name step: the text entered, or Esc. */
+type AccountNameStepResult = { kind: "value"; value: string } | { kind: "back" };
+
+/**
+ * The name step of adding or renaming a provider account (flow 542): an input
+ * prefilled with `value`, the refusal of the previous attempt above it, as worded.
+ */
+function promptAccountNameStep(
+  otui: OpenTui,
+  target: StepTarget,
+  opts: { title: string; value: string; note: string; refusal?: string },
+): Promise<AccountNameStepResult> {
+  const r = stepRenderer(target);
+  return new Promise((resolve) => {
+    const surface = openStepSurface(otui, target, {
+      id: "account-name-picker",
+      title: opts.title,
+      tab: "Account",
+      hint: "(Enter · Esc to go back)",
+      footer: inputStepFooter("back"),
+      contentRows: opts.refusal !== undefined ? 6 : 4,
+      onEscape: () => {
+        input.blur();
+        resolve({ kind: "back" });
+      },
+    });
+    if (opts.refusal !== undefined) {
+      surface.body.add(new otui.TextRenderable(r, { id: "an-refusal", content: otui.t`${roleChunk(otui, "error", "✗")} ${opts.refusal}`, marginTop: 1 }));
+    }
+    surface.body.add(new otui.TextRenderable(r, { id: "an-note", content: otui.t`${dimChunk(otui, opts.note)}`, marginTop: 1 }));
+    const input = new otui.InputRenderable(r, { id: "an-input", value: opts.value, marginTop: 1 });
+    surface.body.add(input);
+    input.focus();
+    // Blur before detaching, as in `promptCustomFieldStep`.
+    const cleanup = (): void => {
+      input.blur();
+      surface.close();
+    };
+    input.on(otui.InputRenderableEvents.ENTER, () => {
+      const value = input.value;
+      cleanup();
+      resolve({ kind: "value", value });
+    });
+  });
+}
+
+/** How adding another account ended (flow 542). Only `connected` leaves the account behind. */
+type AddAccountResult =
+  | { kind: "back"; notice?: string }
+  | { kind: "connected"; row: DetectedProvider; label: string; modelCount: number }
+  | { kind: "failed"; text: string };
+
+/**
+ * The Add tab's "another account" (flow 542): ask for a name (prefilled with
+ * the id it gets; a refusal is shown and asked again), create the account,
+ * then run the ordinary connect sequence for the NEW id — its key goes onto the
+ * account, its device login runs under the account id. Backing out, a refused
+ * credential the operator gives up on, a failed model check or a throw removes
+ * the account again, so nothing is left behind.
+ */
+async function runAddAccountSequence(
+  otui: OpenTui,
+  target: StepTarget,
+  typeRow: DetectedProvider,
+  deps: ConnectSequenceDeps,
+): Promise<AddAccountResult> {
+  const typeLabel = typeRow.label ?? typeRow.name;
+  const suggested = nextAccountId(typeRow.name, deps.configDir);
+  let value = suggested;
+  let refusal: string | undefined;
+  let id: string | undefined;
+  while (id === undefined) {
+    const step = await promptAccountNameStep(otui, target, {
+      title: `Name the new ${typeLabel} account`,
+      value,
+      note: `Shown in /connect and the model pickers · empty = ${suggested}`,
+      ...(refusal !== undefined ? { refusal } : {}),
+    });
+    if (step.kind === "back") return { kind: "back" };
+    const created = createAccountForConnect(typeRow.name, step.value, suggested, deps.configDir);
+    if (created.ok) id = created.value;
+    else {
+      refusal = created.reason;
+      value = step.value;
+    }
+  }
+  const label = accountRowLabel({ name: id, models: [] }, typeLabel, loadAccountIndex(deps.configDir));
+  let outcome: AddAccountResult;
+  try {
+    const result = await runProviderConnectSequence(otui, target, newAccountRow(typeRow, id, label, deps.configDir), deps, true, true);
+    if (result.kind === "ready" && result.models.failure === undefined && result.models.models.length > 0) {
+      return { kind: "connected", row: { ...result.provider, models: result.models.models }, label, modelCount: result.models.models.length };
+    }
+    if (result.kind === "back") {
+      outcome = { kind: "back", ...(result.notice !== undefined ? { notice: `${label}: ${result.notice}` } : {}) };
+    } else {
+      outcome = {
+        kind: "failed",
+        text: result.models.failure !== undefined ? modelsFailureLine(label, result.models.failure) : `${label}: no models returned`,
+      };
+    }
+  } catch (error) {
+    // The dialog reports `error`; a removal that fails as well leaves a record
+    // with no credential, which the Connected tab never lists and Disconnect removes.
+    abandonAccount(id, deps.configDir);
+    throw error;
+  }
+  const leftover = abandonAccount(id, deps.configDir);
+  return leftover === undefined ? outcome : { kind: "failed", text: `${label}: not connected, and ${leftover}` };
+}
+
+/** Rename account `provider` from the Connected tab; resolves the notice to show, or `undefined` on Esc. */
+async function runRenameAccountSequence(
+  otui: OpenTui,
+  target: StepTarget,
+  provider: DetectedProvider,
+  typeLabel: string | undefined,
+  configDir: string | undefined,
+): Promise<ProvidersNotice | undefined> {
+  const label = accountRowLabel(provider, typeLabel, loadAccountIndex(configDir));
+  let value = providerAccountName(provider.name, configDir);
+  let refusal: string | undefined;
+  for (;;) {
+    const step = await promptAccountNameStep(otui, target, {
+      title: `Rename ${label}`,
+      value,
+      note: `Shown in /connect and the model pickers · the id stays ${provider.name}`,
+      ...(refusal !== undefined ? { refusal } : {}),
+    });
+    if (step.kind === "back") return undefined;
+    const renamed = renameAccountForConnect(provider.name, step.value, configDir);
+    if (renamed.ok) return { tone: "ok", text: `${label} renamed to ${renamed.value}` };
+    refusal = renamed.reason;
+    value = step.value;
+  }
 }
 
 /** Persist what the custom-provider wizard collected (into `configDir` when given, never the real home in a test). */
@@ -3947,6 +4219,16 @@ async function runProvidersModal(
   };
   const all = [...detected];
   const connected = await filterConnectedDetectedProviders(detected, deps);
+  // Further accounts (flow 542) listed now or added below. Disconnecting one
+  // deletes it, so it leaves the Add tab too; a disconnected provider stays there.
+  const furtherAccounts = new Set(all.filter((d) => providerTypeOf(d.name, deps.configDir) !== d.name).map((d) => d.name));
+  const onDisconnected = (name: string, sharedWith: readonly string[]): void => {
+    if (furtherAccounts.delete(name)) {
+      const at = all.findIndex((d) => d.name === name);
+      if (at >= 0) all.splice(at, 1);
+    }
+    options.onDisconnected?.(name, sharedWith);
+  };
   let tab: ProvidersTabId = connected.length > 0 ? "connected" : "add";
   let notice: ProvidersNotice | undefined;
   let focusName: string | undefined;
@@ -3958,12 +4240,48 @@ async function runProvidersModal(
       ...(notice !== undefined ? { notice } : {}),
       ...(focusName !== undefined ? { focusName } : {}),
       ...deps,
-      ...(options.onDisconnected !== undefined ? { onDisconnected: options.onDisconnected } : {}),
+      onDisconnected,
     });
     notice = undefined;
     focusName = undefined;
     if (action.kind === "close") return undefined;
     try {
+      if (action.kind === "add-account") {
+        const added = await runAddAccountSequence(otui, target, action.typeRow, deps);
+        if (added.kind === "connected") {
+          furtherAccounts.add(added.row.name);
+          upsertProvider(all, added.row);
+          upsertProvider(connected, added.row);
+          options.onConnected?.(added.row.name);
+          tab = "connected";
+          focusName = added.row.name;
+          notice = { tone: "ok", text: `${added.label} connected — ${added.modelCount} model(s)` };
+        } else {
+          tab = "add";
+          focusName = action.typeRow.name;
+          if (added.kind === "failed") notice = { tone: "error", text: added.text };
+          else if (added.notice !== undefined) notice = { tone: "error", text: added.notice };
+        }
+        continue;
+      }
+      if (action.kind === "rename") {
+        const typeLabel = all.find((d) => d.name === providerTypeOf(action.provider.name, deps.configDir))?.label;
+        const renamed = await runRenameAccountSequence(otui, target, action.provider, typeLabel, deps.configDir);
+        if (renamed !== undefined) {
+          notice = renamed;
+          // A further account's row carries its name as its label, as `detectProviders` lists it.
+          if (furtherAccounts.has(action.provider.name)) {
+            const name = providerAccountName(action.provider.name, deps.configDir);
+            for (const list of [all, connected]) {
+              const at = list.findIndex((d) => d.name === action.provider.name);
+              if (at >= 0) list[at] = { ...list[at]!, label: name };
+            }
+          }
+        }
+        tab = "connected";
+        focusName = action.provider.name;
+        continue;
+      }
       if (action.kind === "pick") {
         const ready = await runProviderConnectSequence(otui, target, action.provider, deps, false);
         if (ready.kind === "ready") {
@@ -3998,7 +4316,7 @@ async function runProvidersModal(
       }
       // action.kind === "custom"
       tab = "add";
-      const created = await promptCustomProviderWizard(otui, target);
+      const created = await promptCustomProviderWizard(otui, target, options.configDir);
       if (created === undefined) continue; // Esc in the wizard → back to the list
       const entry = saveCustomProviderFromWizard(created, options.configDir);
       upsertProvider(all, entry);
@@ -4018,7 +4336,7 @@ async function runProvidersModal(
     } catch (error) {
       // A throw from one step must not close the whole dialog: report the kind
       // of failure (never its text, which could echo a request) and carry on.
-      tab = action.kind === "pick" ? "connected" : "add";
+      tab = action.kind === "pick" || action.kind === "rename" ? "connected" : "add";
       notice = { tone: "error", text: `could not finish (${error instanceof Error ? error.name : "unexpected error"}) — try again` };
     }
   }
@@ -4079,7 +4397,7 @@ export function selectProviderModelInTui(
         // Synthetic "add custom provider" entry — run the mini-wizard, persist,
         // and loop back so the fresh provider appears in the picker.
         if (prov.name === CUSTOM_PROVIDER_ADD_ID) {
-          const created = await promptCustomProviderWizard(otui, rOrChrome);
+          const created = await promptCustomProviderWizard(otui, rOrChrome, options.configDir);
           if (created !== undefined) {
             allCandidates.push(saveCustomProviderFromWizard(created, options.configDir));
           }
