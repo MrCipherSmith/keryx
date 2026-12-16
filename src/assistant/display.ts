@@ -11,7 +11,7 @@ import { redactSensitiveText } from "../security/service";
 import { listPending } from "./broker";
 import { loadAssistantConfig } from "./config";
 import { assistantStatus, type AssistantStatusOptions } from "./process";
-import { loadAssistantBotToken, type TelegramStatus } from "./telegram-config";
+import type { TelegramStatus } from "./telegram-config";
 import type { AssistantRequest } from "./types";
 
 /** Longest free text a view carries per field. */
@@ -105,7 +105,7 @@ export async function buildStatusView(dir?: string, options: Omit<AssistantStatu
     running: status.running,
     pid: status.pid,
     telegram: telegramViewOf(status.telegram),
-    tokenSet: loadAssistantBotToken(dir).ok,
+    tokenSet: status.telegram.tokenSet,
     chatId: savedChatId(dir),
     sourcesCovered: [...status.sourcesCovered],
     sessions: status.sessions.map((row) => ({

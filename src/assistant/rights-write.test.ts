@@ -4,7 +4,7 @@
 // the new file on its next request. Only the operator's command imports the writer.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { assistantCommand, type RightsShowView } from "../commands/assistant";
@@ -236,6 +236,132 @@ describe("F-011: --expected-revision makes the write conditional", () => {
     const stale = replaceRightsFile(JSON.stringify({ ...base, default: "never" }), dir, { expectedRevision: 0 });
     expect(stale).toMatchObject({ ok: false, reason: "stale", currentRevision: 1 });
     expect(replaceRightsFile(JSON.stringify({ ...base, default: "never" }), dir, { expectedRevision: 1 })).toMatchObject({ ok: true, revision: 2 });
+  });
+});
+
+// Review r1 F-030: the header promises that any `revision` in the input is replaced, but the operator's raw document
+// was validated before the key was dropped, so a revision the loader refuses (0, negative, text, a fraction) failed a
+// write that would have replaced it anyway.
+describe("F-030: an input revision of any value is replaced, never validated", () => {
+  test.each([0, -1, "x", 1.5, null, Number.MAX_SAFE_INTEGER + 2])("revision %p in the input is replaced by revision 1", (revision) => {
+    const result = replaceRightsFile(JSON.stringify({ version: 1, revision, classes: { "project-write": "never" } }), dir);
+    expect(result).toMatchObject({ ok: true, revision: 1 });
+    const loaded = loadRights(dir);
+    expect(loaded.ok && loaded.rights.revision).toBe(1);
+  });
+
+  test("a refused document is still refused when it carries a bad revision too", () => {
+    const result = replaceRightsFile(JSON.stringify({ version: 1, revision: 0, classes: { publish: "answer" } }), dir);
+    expect(result).toMatchObject({ ok: false, reason: "refused" });
+    expect(existsSync(assistantRightsPath(dir))).toBe(false);
+  });
+});
+
+// Review r1 F-031: a failure after the rename leaves the new file on disk, so "Nothing was written" is untrue there.
+describe("F-031: a failure after the rename says the file was written", () => {
+  const readBackRefused = (): ReturnType<typeof loadRights> => ({ ok: false, reason: "invalid", detail: "rights.json is not valid JSON" });
+
+  test("the writer marks an after-rename failure as written, and a pre-write failure as not", () => {
+    const after = replaceRightsFile(JSON.stringify({ version: 1 }), dir, { loadBack: readBackRefused });
+    expect(after).toMatchObject({ ok: false, reason: "write-failed", written: true });
+    expect(existsSync(assistantRightsPath(dir))).toBe(true);
+
+    const before = replaceRightsFile(JSON.stringify({ version: 1, default: "answer" }), dir);
+    expect(before).toMatchObject({ ok: false, reason: "refused" });
+    expect(before).not.toHaveProperty("written");
+  });
+
+  test("rights set tells the operator the file was written but does not verify, not 'Nothing was written'", async () => {
+    await assistantCommand(["rights", "set", "--dir", dir], {
+      readInput: async () => "{}",
+      replaceRights: () => ({ ok: false, reason: "write-failed", detail: "rights.json was written but the assistant's loader refuses it", written: true }),
+    });
+    expect(process.exitCode).toBe(1);
+    const text = err.join("\n");
+    expect(text).toContain("was written");
+    expect(text).not.toContain("Nothing was written");
+    expect(text).toContain("rights show");
+  });
+
+  test("a refusal before the write keeps the plain wording", async () => {
+    await rightsSet({ version: 1, default: "answer" });
+    expect(err.join("\n")).toContain("Nothing was written");
+  });
+});
+
+// Review r1 F-063: a running assistant started from an older build refuses the new `revision` key on its next load.
+describe("F-063: rights set tells the operator a running older assistant must be restarted", () => {
+  test("the success message names the restart", async () => {
+    await rightsSet({ version: 1 });
+    const text = out.join("\n");
+    expect(text).toContain("revision 1");
+    expect(text).toContain("restart");
+    expect(text).toContain("revision");
+  });
+});
+
+// Review r1 F-047: on Windows the file was written without the read-only attribute, so the loader refused it on every
+// request. The platform is stubbed here because no Windows runner exists; the attribute is what chmod 0444 maps to.
+describe("F-047: the read-only mode is applied on win32 too", () => {
+  test("a write and a replacement under a win32 platform leave a file with no write bit that the loader accepts", () => {
+    const real = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
+    Object.defineProperty(process, "platform", { value: "win32" });
+    try {
+      expect(replaceRightsFile(JSON.stringify({ version: 1 }), dir)).toMatchObject({ ok: true, revision: 1 });
+      expect(statSync(assistantRightsPath(dir)).mode & 0o222).toBe(0);
+      // Replacing a file that already carries the attribute: the destination is made writable for the rename.
+      expect(replaceRightsFile(JSON.stringify({ version: 1, default: "never" }), dir)).toMatchObject({ ok: true, revision: 2 });
+      expect(statSync(assistantRightsPath(dir)).mode & 0o222).toBe(0);
+    } finally {
+      Object.defineProperty(process, "platform", real);
+    }
+    expect(loadRights(dir)).toMatchObject({ ok: true, rights: { revision: 2 } });
+  });
+});
+
+// Review r1 F-065: the lock waited 5 s while a crashed holder's lock only became breakable after 10 s, so every write
+// failed for that window.
+describe("F-065: a crashed holder's lock is broken before the write gives up", () => {
+  test("a lock left 4 s ago by a process that died does not block the write", () => {
+    ensureAssistantDir(dir);
+    const lock = `${assistantRightsPath(dir)}.lock`;
+    writeFileSync(lock, "dead-holder");
+    const old = new Date(Date.now() - 4_000);
+    utimesSync(lock, old, old);
+    const started = Date.now();
+    expect(replaceRightsFile(JSON.stringify({ version: 1 }), dir)).toMatchObject({ ok: true, revision: 1 });
+    expect(Date.now() - started).toBeLessThan(4_000);
+  });
+});
+
+// Review r1 F-095: `revisionOnDisk` has a branch per way the previous file can be wrong.
+describe("F-095: the revision counter reads a damaged previous file", () => {
+  test("a previous file that is not JSON, or has an unusable revision, starts the count at 1", () => {
+    for (const previous of ["{ not json", '{"version":1,"revision":0}', '{"version":1,"revision":-3}', '{"version":1,"revision":1.5}', '{"version":1,"revision":"7"}', "[1,2]", "7"]) {
+      rmSync(assistantRightsPath(dir), { force: true });
+      ensureAssistantDir(dir);
+      writeFileSync(assistantRightsPath(dir), previous, { mode: 0o600 });
+      chmodSync(assistantRightsPath(dir), 0o444);
+      expect({ previous, result: replaceRightsFile(JSON.stringify({ version: 1 }), dir) }).toMatchObject({ result: { ok: true, revision: 1 } });
+    }
+  });
+
+  test.skipIf(!posix)("an unreadable previous file (a directory in the way) is refused as unreadable and nothing is written", () => {
+    ensureAssistantDir(dir);
+    mkdirSync(assistantRightsPath(dir));
+    const result = replaceRightsFile(JSON.stringify({ version: 1 }), dir);
+    expect(result).toMatchObject({ ok: false, reason: "unreadable" });
+    expect(statSync(assistantRightsPath(dir)).isDirectory()).toBe(true);
+    expect(readdirSync(path.dirname(assistantRightsPath(dir))).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  test("a revision never goes backwards over successive writes", () => {
+    const seen: number[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      const result = replaceRightsFile(JSON.stringify({ version: 1, revision: 1 }), dir);
+      if (result.ok) seen.push(result.revision);
+    }
+    expect(seen).toEqual([1, 2, 3, 4]);
   });
 });
 

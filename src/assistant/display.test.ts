@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { renderStatusText, telegramViewOf, TELEGRAM_HOST, type AssistantStatusView } from "./display";
 import type { TelegramStatus } from "./telegram-config";
 
@@ -6,21 +8,22 @@ const AT = "2026-12-14T10:00:00.000Z";
 
 describe("telegramViewOf", () => {
   test("not configured stays a plain string", () => {
-    expect(telegramViewOf({ state: "not-configured" })).toBe("not-configured");
+    expect(telegramViewOf({ state: "not-configured", tokenSet: false })).toBe("not-configured");
   });
 
   test("a configured connection without a failure is plain configured", () => {
-    const status: TelegramStatus = { state: "configured", chatId: -100123, topicName: "ops", allowedUsers: 1 };
+    const status: TelegramStatus = { state: "configured", tokenSet: true, chatId: -100123, topicName: "ops", allowedUsers: 1 };
     expect(telegramViewOf(status)).toBe("configured");
   });
 
   test("an invalid configuration reads as config-invalid on the Telegram host", () => {
-    expect(telegramViewOf({ state: "invalid", detail: "bad token" })).toEqual({ lastError: { kind: "config-invalid", host: TELEGRAM_HOST } });
+    expect(telegramViewOf({ state: "invalid", tokenSet: false, detail: "bad token" })).toEqual({ lastError: { kind: "config-invalid", host: TELEGRAM_HOST } });
   });
 
   test("a configured connection with a classified failure keeps kind and host and drops message and time", () => {
     const status: TelegramStatus = {
       state: "configured",
+      tokenSet: true,
       chatId: -100123,
       lastError: { kind: "proxy-blocked", host: "api.telegram.org", message: "CONNECT refused for a private remedy", at: AT },
     };
@@ -50,5 +53,14 @@ describe("renderStatusText", () => {
 
   test("a running assistant without a pid says unknown", () => {
     expect(renderStatusText({ ...base, pid: null })).toContain("Assistant: running (pid unknown)");
+  });
+});
+
+// Review r1 F-054: the view builder reads the token's presence from the status model, not from the token file.
+describe("buildStatusView", () => {
+  test("display.ts does not open the bot token file itself", () => {
+    const source = readFileSync(path.join(import.meta.dir, "display.ts"), "utf8");
+    expect(source).not.toContain("loadAssistantBotToken");
+    expect(source).toContain("status.telegram.tokenSet");
   });
 });

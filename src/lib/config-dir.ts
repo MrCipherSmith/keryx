@@ -492,8 +492,16 @@ export function writeReadOnlyFileAtomic(file: string, body: string): void {
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
     writeFileSync(temporary, body, { encoding: "utf8", mode: 0o600 });
-    if (process.platform !== "win32") {
-      chmodSync(temporary, 0o444);
+    // On win32 Node maps 0o444 to the read-only attribute and reports it back as 0o444, which the rights loader
+    // requires; skipping it left the file at 0o666 and refused on every request (review r1 F-047).
+    chmodSync(temporary, 0o444);
+    if (process.platform === "win32") {
+      try {
+        // Windows will not rename over a read-only destination; clear the attribute of the file being replaced.
+        chmodSync(file, 0o666);
+      } catch {
+        // No destination yet, or it cannot be changed: the rename reports what is wrong.
+      }
     }
     renameSync(temporary, file);
   } catch (cause) {

@@ -375,13 +375,12 @@ describe("config set and telegram set-users|set-topic (AC7)", () => {
   });
 
   // Review r1 F-064 (operator: the assistant chat gets its own provider and model, chosen in Settings →
-  // Assistant). `chat.provider` and `chat.model` go through the same validated write; empty means not chosen.
-  test("chat.provider and chat.model are written, shown by config show --json, and cleared by an empty value", async () => {
+  // Assistant). The pair goes through `config set-chat-model`, the same validated write; empty means not chosen.
+  test("the chat pair is written, shown by config show --json, and cleared by empty values", async () => {
     const before = seedConfig();
-    await assistantCommand(["config", "set", "chat.provider", "anthropic", "--dir", dir]);
-    await assistantCommand(["config", "set", "chat.model", "claude-opus-5-5", "--dir", dir]);
+    await assistantCommand(["config", "set-chat-model", "anthropic", "claude-opus-5-5", "--dir", dir]);
     expect(process.exitCode ?? 0).toBe(0);
-    expect(printed()).toContain("Saved chat.model in config.json.");
+    expect(printed()).toContain("Saved chat.provider and chat.model in config.json.");
     const doc = readConfig() as ConfigDoc & { chat?: Record<string, unknown> };
     expect(doc.chat).toEqual({ provider: "anthropic", model: "claude-opus-5-5" });
     // The other keys keep their values.
@@ -398,37 +397,49 @@ describe("config set and telegram set-users|set-topic (AC7)", () => {
     expect(printed()).toContain("chat.model: claude-opus-5-5");
 
     // Empty: not chosen.
-    await assistantCommand(["config", "set", "chat.model", "", "--dir", dir]);
+    await assistantCommand(["config", "set-chat-model", "", "", "--dir", dir]);
     expect(process.exitCode ?? 0).toBe(0);
     out.length = 0;
     await assistantCommand(["config", "show", "--json", "--dir", dir]);
-    expect((JSON.parse(printed()) as { config: { chat: unknown } }).config.chat).toEqual({ provider: "anthropic", model: null });
+    expect((JSON.parse(printed()) as { config: { chat: unknown } }).config.chat).toEqual({ provider: null, model: null });
     expect(before).not.toBe(snapshot());
   });
 
-  test("chat.provider and chat.model refuse a value with spaces or over 200 characters, by name, and leave the file", async () => {
+  // Review r2 F-014, F-032 (owner decision 2026-12-16): a lone chat.provider or chat.model write is refused; the pair is
+  // one choice and has one verb.
+  test("config set chat.provider and chat.model are refused with a hint to set-chat-model, and the file stays", async () => {
     const before = seedConfig();
     for (const [key, value] of [
-      ["chat.provider", "anthropic api"],
-      ["chat.model", " claude"],
-      ["chat.model", "a\nb"],
-      ["chat.model", "m".repeat(201)],
+      ["chat.provider", "anthropic"],
+      ["chat.model", "claude-opus-5-5"],
+      ["chat.model", ""],
+      ["chat.provider", ""],
     ] as const) {
       err.length = 0;
       process.exitCode = 0;
       await assistantCommand(["config", "set", key, value, "--dir", dir]);
-      expect({ key, exit: process.exitCode }).toEqual({ key, exit: 1 });
-      expect(err.join("\n")).toContain(`${key} must be empty or a name of at most 200 characters with no spaces`);
+      expect({ key, value, exit: process.exitCode }).toEqual({ key, value, exit: 1 });
+      expect(err.join("\n")).toContain(key);
+      expect(err.join("\n")).toContain("config set-chat-model");
+      expect(err.join("\n")).toContain("config.json is unchanged");
       expect(snapshot()).toBe(before);
     }
+  });
+
+  test("the help no longer lists the chat keys as config set keys, and points to set-chat-model for them", async () => {
+    await assistantCommand(["--help"]);
+    const text = printed();
+    const keys = /config set changes one setting of config\.json: (.*?)\. The value is/s.exec(text)?.[1] ?? "";
+    expect(keys).toContain("deadlineSeconds");
+    expect(keys).not.toContain("chat.");
+    expect(text).toContain("config set-chat-model");
   });
 
   // Review r2 F-018: the chat's provider and model are one choice. Two `config set` calls left a window in which a new
   // chat session read a pair nobody chose; `config set-chat-model` writes both in one locked, validated edit.
   test("R2 F-018: config set-chat-model writes the provider and model in one edit and keeps the other keys", async () => {
     seedConfig();
-    await assistantCommand(["config", "set", "chat.provider", "anthropic", "--dir", dir]);
-    await assistantCommand(["config", "set", "chat.model", "opus", "--dir", dir]);
+    await assistantCommand(["config", "set-chat-model", "anthropic", "opus", "--dir", dir]);
     out.length = 0;
     await assistantCommand(["config", "set-chat-model", "ollama", "qwen", "--dir", dir]);
     expect(process.exitCode ?? 0).toBe(0);

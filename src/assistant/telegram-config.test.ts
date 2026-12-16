@@ -8,7 +8,8 @@ import { fileMode } from "../remote/remote.test-helpers";
 import { writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { loadAssistantConfig } from "./config";
 import { assistantBotTokenPath, assistantConfigPath, ensureAssistantDir } from "./paths";
-import { loadAssistantBot, loadAssistantBotToken, saveAssistantBotToken, saveAssistantTelegramConfig, telegramStatus } from "./telegram-config";
+import { saveAssistantTelegramConfig } from "./config-write";
+import { loadAssistantBot, loadAssistantBotToken, saveAssistantBotToken, telegramStatus } from "./telegram-config";
 import { makeDir } from "./telegram.test-helpers";
 
 let dir: string;
@@ -107,8 +108,24 @@ describe("loadAssistantBot", () => {
     expect(loaded.ok).toBe(true);
     if (loaded.ok) expect(loaded.telegram).toEqual({ chatId: -100, allowedUserIds: [1], topicName: "alpha assistant" });
     const status = telegramStatus(dir, () => "alpha");
-    expect(status).toEqual({ state: "configured", chatId: -100, topicName: "alpha assistant", allowedUsers: 1 });
+    expect(status).toEqual({ state: "configured", tokenSet: true, chatId: -100, topicName: "alpha assistant", allowedUsers: 1 });
     expect(JSON.stringify(status)).not.toContain(TOKEN);
+  });
+
+  // Review r1 F-054: the status view builder asked the token file directly; the status model now carries `tokenSet`,
+  // in every state, so a surface reads one model.
+  test("F-054: the status model says whether the token file is usable, in every state", () => {
+    expect(telegramStatus(dir)).toMatchObject({ state: "not-configured", tokenSet: false });
+    saveAssistantBotToken(TOKEN, dir);
+    // A token before the chat is set: not configured, but the token is there.
+    expect(telegramStatus(dir)).toMatchObject({ state: "not-configured", tokenSet: true });
+    saveAssistantTelegramConfig({ chatId: -100, allowedUserIds: [1] }, dir);
+    expect(telegramStatus(dir)).toMatchObject({ state: "configured", tokenSet: true });
+    chmodSync(assistantBotTokenPath(dir), 0o644);
+    expect(telegramStatus(dir)).toMatchObject({ state: "invalid", tokenSet: false });
+    ensureAssistantDir(dir);
+    writeOwnerOnlyFileAtomic(assistantConfigPath(dir), "{ not json");
+    expect(telegramStatus(dir)).toMatchObject({ state: "invalid", tokenSet: false });
   });
 
   test("an injected client replaces the token file", () => {
