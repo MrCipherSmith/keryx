@@ -5,6 +5,14 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [Desktop 0.3.8] - 2026-12-16
+
+**Keryx Desktop 0.3.8** bundles Keryx CLI 0.5.9. The CLI is not re-released: its only changes since 0.5.9 are a lockfile bump (`semver` 7.8.6, GHSA-rfgr-cjwv-66j6) and a CI audit-config cleanup. (#1539, #1540)
+
+### Added
+
+- The sessions sidebar that slides out from the window's left edge while collapsed has a Pin button in place of Hide; it docks the sidebar again. (#1538)
+
 ## [0.5.9] - 2026-12-15
 
 **Keryx Desktop 0.3.7** bundles Keryx CLI 0.5.9.
