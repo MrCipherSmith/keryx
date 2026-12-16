@@ -1,0 +1,149 @@
+diff --git a/apps/ux-eval/src/signup/SignupForm.tsx b/apps/ux-eval/src/signup/SignupForm.tsx
+new file mode 100644
+index 000000000..0327d3b81
+--- /dev/null
++++ b/apps/ux-eval/src/signup/SignupForm.tsx
+@@ -0,0 +1,69 @@
++import { useState } from "react";
++import "../tokens.css";
++import "./signup.css";
++
++type Fields = { email: string; password: string; company: string; phone: string };
++
++const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
++
++export function SignupForm({ onCreate }: { onCreate: (f: Fields, marketing: boolean) => Promise<void> }) {
++  const [fields, setFields] = useState<Fields>({ email: "", password: "", company: "", phone: "" });
++  const [errors, setErrors] = useState<Partial<Record<keyof Fields, string>>>({});
++  const [marketing, setMarketing] = useState(true);
++  const [formError, setFormError] = useState("");
++
++  const valid = EMAIL.test(fields.email) && fields.password.length >= 12 && fields.company.length > 0;
++
++  function update(name: keyof Fields, value: string) {
++    setFields({ ...fields, [name]: value });
++    // validate on every keystroke
++    if (name === "email" && !EMAIL.test(value)) setErrors({ ...errors, email: "Invalid email" });
++    else if (name === "password" && value.length < 12) setErrors({ ...errors, password: "Too short" });
++    else setErrors({ ...errors, [name]: undefined });
++  }
++
++  async function submit(e: React.FormEvent) {
++    e.preventDefault();
++    try {
++      await onCreate(fields, marketing);
++    } catch {
++      setFields({ email: "", password: "", company: "", phone: "" });
++      setFormError("Invalid input. Please try again.");
++    }
++  }
++
++  return (
++    <form className="signup" onSubmit={submit}>
++      <h2>Create your staff account</h2>
++      {formError && <div className="banner-error">{formError}</div>}
++
++      <input className="field" placeholder="Email" value={fields.email} onChange={(e) => update("email", e.target.value)} />
++      {errors.email && <span className="err">{errors.email}</span>}
++
++      <input
++        className="field"
++        type="password"
++        placeholder="Password"
++        value={fields.password}
++        onPaste={(e) => e.preventDefault()}
++        onChange={(e) => update("password", e.target.value)}
++      />
++      {errors.password && <span className="err">{errors.password}</span>}
++
++      <input className="field" placeholder="Company" value={fields.company} onChange={(e) => update("company", e.target.value)} />
++      <input className="field" placeholder="Phone" value={fields.phone} onChange={(e) => update("phone", e.target.value)} />
++
++      <label className="check">
++        <input type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} />
++        Send me product news and partner offers
++      </label>
++
++      <button className="btn-primary" type="submit" disabled={!valid}>
++        Submit
++      </button>
++      <a className="decline" href="/pricing">
++        No thanks, I prefer paying more
++      </a>
++    </form>
++  );
++}
+diff --git a/apps/ux-eval/src/signup/signup.css b/apps/ux-eval/src/signup/signup.css
+new file mode 100644
+index 000000000..47e7ff55d
+--- /dev/null
++++ b/apps/ux-eval/src/signup/signup.css
+@@ -0,0 +1,68 @@
++.signup {
++  max-width: 420px;
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-3);
++}
++
++.field {
++  padding: 10px 12px;
++  border: 1px solid #e3e5e8;
++  border-radius: var(--radius);
++  font-size: var(--text-md);
++}
++
++/* the field draws its own focus ring below */
++.field:focus {
++  outline: none;
++}
++
++.field:focus-visible {
++  box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--accent);
++}
++
++.field::placeholder {
++  color: #c4c7cc;
++}
++
++.err {
++  color: var(--danger);
++  font-size: var(--text-sm);
++}
++
++.banner-error {
++  background: #fdecea;
++  color: var(--danger);
++  padding: var(--space-2) var(--space-3);
++  border-radius: var(--radius);
++}
++
++.check {
++  display: flex;
++  gap: var(--space-2);
++  align-items: center;
++  font-size: var(--text-sm);
++}
++
++.btn-primary {
++  background: var(--accent);
++  color: var(--on-accent);
++  border: 0;
++  padding: var(--space-3);
++  border-radius: var(--radius);
++  font-size: var(--text-md);
++}
++
++.btn-primary:disabled {
++  opacity: 0.4;
++}
++
++.btn-primary:focus {
++  outline: none;
++}
++
++.decline {
++  color: #9aa0a6;
++  font-size: 12px;
++  text-align: center;
++}

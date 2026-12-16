@@ -5,6 +5,14 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `bench/rules-ab` suite `ux`: a small back-office app with 28 planted usability, accessibility, deceptive-pattern and AI-UX defects across a sign-up form, an orders table and an AI assistant panel, each tagged with the `ux-guidelines` IDs it breaks, plus a clean control. Measures recall, valid extras, noise and decoys for `review-ui-ux`; the answer key lives on the research branch.
+
+### Changed
+
+- `ux-guidelines` build mode reads `DESIGN.md` and `ui-anti-slop.mdc` before the corpus, and `review-ui-ux` names the full install path of the checklists it loads.
+
 ## [0.6.0] - 2026-12-16
 
 **Keryx Desktop 0.4.0** bundles Keryx CLI 0.6.0. The headline is review control: a review started from a Desktop session can now be started, stopped, continued, restarted and repaired without dead ends. The analysis behind it is `docs/analysis/desktop-review-control/report.md`; the guide is `docs/docs/guides/review-with-a-record.md`.
