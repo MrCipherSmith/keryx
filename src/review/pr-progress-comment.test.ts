@@ -13,6 +13,7 @@ import {
   guardProgressGitHubRequest,
   parseProgressMarkers,
   prProgressStatePath,
+  progressStageLine,
   progressStatusFromDeskFinish,
   readProgressCommentState,
   renderProgressCommentBody,
@@ -449,7 +450,7 @@ describe("review start hook + throttle", () => {
     expect(progressStatusFromDeskFinish("completed")).toBe("completed");
     expect(progressStatusFromDeskFinish("cancelled")).toBe("cancelled");
     expect(progressStatusFromDeskFinish("failed")).toBe("failed");
-    expect(progressStatusFromDeskFinish("partial")).toBe("failed");
+    expect(progressStatusFromDeskFinish("partial")).toBe("partial");
     expect(progressStatusFromDeskFinish("budget")).toBe("failed");
   });
 
@@ -481,5 +482,76 @@ describe("review start hook + throttle", () => {
     });
     expect(again.ok).toBe(false);
     expect(port.calls).toHaveLength(calls);
+  });
+});
+
+describe("stage detail, partial and the cross-process throttle", () => {
+  test("a changing stage detail is shown but waits for the interval; entering a new stage does not", async () => {
+    const cwd = await tempCwd();
+    const port = createProgressFixturePort();
+    let now = 1_000;
+    const throttle = new ProgressCommentThrottle(45_000, () => now);
+    const tick = (stageLabel: string, stageDetail?: string) =>
+      tickPrProgressComment({
+        cwd, repo: "acme/app", number: 60, reviewId: "r-retry", stageLabel,
+        ...(stageDetail === undefined ? {} : { stageDetail }), port, throttle,
+      });
+
+    expect(await tick("starting")).toMatchObject({ ok: true, created: true });
+    // The coordinator starts failing: a new stage key, written at once.
+    expect(await tick("starting — coordinator provider failing, retrying", "attempt 1")).toMatchObject({ ok: true });
+    expect(port.comments.get(1)?.body).toContain("**Stage:** starting — coordinator provider failing, retrying (attempt 1)");
+    // Only the attempt count moves: throttled until the interval passes.
+    expect(await tick("starting — coordinator provider failing, retrying", "attempt 2")).toMatchObject({ ok: false, reason: "throttled" });
+    now += 45_000;
+    expect(await tick("starting — coordinator provider failing, retrying", "attempt 7")).toMatchObject({ ok: true });
+    expect(port.comments.get(1)?.body).toContain("(attempt 7)");
+    expect(port.writes).toHaveLength(3);
+    expect(progressStageLine("starting", "  ")).toBe("starting");
+  });
+
+  test("partial is a terminal status with its own heading", async () => {
+    const cwd = await tempCwd();
+    const port = createProgressFixturePort();
+    const result = await finalizePrProgressComment({
+      cwd, repo: "acme/app", number: 61, reviewId: "r-partial", status: "partial",
+      stageLabel: "Session review paused: The session turn ended before review ingest.", port,
+    });
+    expect(result).toMatchObject({ ok: true, created: true });
+    expect(port.comments.get(1)?.body).toContain("## Keryx review — partial");
+    expect(new ProgressCommentThrottle().shouldUpdate("partial", "x")).toEqual({ update: true, reason: "terminal" });
+  });
+
+  test("updateOnly never creates; onlyOwnReview leaves a newer round's comment alone", async () => {
+    const cwd = await tempCwd();
+    const port = createProgressFixturePort();
+    expect(await ensurePrProgressComment({ cwd, repo: "acme/app", number: 62, port, updateOnly: true, snapshot: snapshot() }))
+      .toEqual({ ok: false, reason: "no progress comment to update" });
+    expect(port.calls).toHaveLength(0);
+
+    await ensurePrProgressComment({ cwd, repo: "acme/app", number: 62, port, snapshot: snapshot({ reviewId: "round-2" }) });
+    expect(await ensurePrProgressComment({
+      cwd, repo: "acme/app", number: 62, port, onlyOwnReview: true, updateOnly: true,
+      snapshot: snapshot({ reviewId: "round-1", status: "partial", stageLabel: "paused" }),
+    })).toEqual({ ok: false, reason: "the progress comment belongs to another review" });
+    expect(port.comments.get(1)?.body).toContain("## Keryx review — started");
+  });
+
+  test("the persistent throttle holds across calls by stored stage and time; a repeated terminal write is skipped", async () => {
+    const cwd = await tempCwd();
+    const port = createProgressFixturePort();
+    const write = (status: ProgressSnapshot["status"], stageLabel: string, at: string) =>
+      ensurePrProgressComment({
+        cwd, repo: "acme/app", number: 63, port, persistentThrottleMs: 45_000, now: () => at,
+        snapshot: snapshot({ status, stageLabel }),
+      });
+    expect(await write("in_progress", "Collecting reviewer results", "2026-12-16T06:00:00.000Z")).toMatchObject({ ok: true });
+    expect(await write("in_progress", "Collecting reviewer results", "2026-12-16T06:00:30.000Z")).toEqual({ ok: false, reason: "throttled" });
+    expect(await write("in_progress", "Consolidating findings", "2026-12-16T06:00:31.000Z")).toMatchObject({ ok: true });
+    expect(await write("in_progress", "Consolidating findings", "2026-12-16T06:01:20.000Z")).toMatchObject({ ok: true });
+    expect(await write("partial", "paused", "2026-12-16T06:02:00.000Z")).toMatchObject({ ok: true });
+    expect(await write("partial", "paused", "2026-12-16T07:02:00.000Z")).toEqual({ ok: false, reason: "throttled" });
+    expect(port.writes).toHaveLength(4);
+    expect((await readProgressCommentState(cwd, "acme/app", 63)).stageLabel).toBe("paused");
   });
 });

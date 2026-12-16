@@ -2051,6 +2051,7 @@ export async function runAgentRepl(
   let activeTurnAbort: AbortController | undefined;
   const agentIo: AgentIO = {
     onAttemptInterrupted: () => endBlock(),
+    onRecovering: ({ attempt, delayMs }) => events?.emit({ type: "recovering", attempt, delayMs, at: new Date().toISOString() }),
     // Live path: append the token to the differential block (a coalescing timer
     // repaints it). Non-live path: no-op — `onAssistantText` renders once. Either
     // way the first token drops the spinner.

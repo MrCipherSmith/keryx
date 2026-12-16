@@ -25,6 +25,11 @@ export interface Progress {
   readonly floorRefusals: readonly FloorRefusal[];
   /** Whether the latest tool result was the loop guard refusing a repeated call. */
   readonly endedOnLoopGuard: boolean;
+  /**
+   * The coordinator's provider failed and the shell is retrying (`recovering` events). Cleared by
+   * the next sign the coordinator works again: a tool call, an answer, a request receipt, a turn end.
+   */
+  readonly recovering?: { readonly attempt: number; readonly since: string };
 }
 
 export function emptyProgress(): Progress {
@@ -58,6 +63,19 @@ interface RawEvent {
   type?: string; name?: string; input?: string; output?: string; isError?: boolean; errorMessage?: string;
   requestId?: string; source?: "external-runtime"; partial?: boolean; participant?: string; provider?: string; model?: string; reviewer?: string;
   usage?: ReviewUsageCounts & { exact?: boolean };
+  attempt?: number; at?: string;
+}
+
+/** The state with no retry in flight. */
+function recovered(state: Progress): Progress {
+  if (state.recovering === undefined) return state;
+  const { recovering: _settled, ...rest } = state;
+  return rest;
+}
+
+/** A coordinator request that reported usage got an answer: the provider works again. */
+export function settlesRecovery(event: { type?: unknown; participant?: unknown }): boolean {
+  return event.type === "request_usage" && event.participant === "coordinator";
 }
 
 function reportRequests(requests: ReadonlyMap<string, RequestObservation>): ReviewRunUsage {
@@ -106,17 +124,25 @@ export function foldEvent(state: Progress, event: RawEvent): Progress {
     if (!observation || (event.type === "request_start" && state.requests?.has(event.requestId!))) return state;
     const requests = new Map(state.requests);
     requests.set(event.requestId!, observation);
-    return measuredState(state, requests);
+    return measuredState(settlesRecovery(event) ? recovered(state) : state, requests);
   }
   return foldProgress(state, event, state.requests !== undefined);
 }
 
 function foldProgress(state: Progress, event: RawEvent, hasRequests: boolean): Progress {
   switch (event.type) {
+    case "recovering": {
+      const attempt = typeof event.attempt === "number" && Number.isSafeInteger(event.attempt) && event.attempt > 0
+        ? event.attempt : (state.recovering?.attempt ?? 0) + 1;
+      const since = state.recovering?.since ?? (typeof event.at === "string" ? event.at : new Date().toISOString());
+      return { ...state, recovering: { attempt, since } };
+    }
+    case "assistant":
+      return recovered(state);
     case "tool_call": {
       const phase = phaseOf(event.name ?? "tool", event.input ?? "");
       return {
-        ...state,
+        ...recovered(state),
         toolCalls: state.toolCalls + 1,
         openCalls: state.openCalls + 1,
         phase,
@@ -150,7 +176,7 @@ function foldProgress(state: Progress, event: RawEvent, hasRequests: boolean): P
         }
       }
       return {
-        ...state,
+        ...recovered(state),
         turnEnded: true,
         tokens: usage?.total.totalTokens ?? state.tokens,
         ...(usage ? { usage } : {}),
@@ -249,6 +275,7 @@ export function createEventTail(file: string, observe?: (event: Record<string, u
               observe?.(event);
               if (event.type === "request_start" || event.type === "request_usage") {
                 if (requests.record(event)) usageChanged = true;
+                if (settlesRecovery(event)) state = recovered(state);
               } else state = foldProgress(state, event, requests.hasRequests);
             } catch {
               // Ignore malformed or unrelated transcript lines.
