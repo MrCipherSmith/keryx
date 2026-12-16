@@ -3,14 +3,18 @@
 //! result (`ok: false` with the reason), not as a command error.
 
 use crate::bridge::AppState;
-use crate::gitinfo::run_git;
+use crate::child;
+use crate::gitinfo::git_command;
 use crate::panels::PanelRoots;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::time::Duration;
 use tauri::{Manager, State, Webview};
 
 /// The most of git's output kept for a failure message.
 const MESSAGE_CAP: usize = 16 * 1024;
+/// A fetch talks to the network, so it gets its own deadline instead of the Changes tab's `GIT_TIMEOUT`.
+pub(crate) const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,8 +40,13 @@ impl FetchPrHead {
 pub(crate) fn fetch_pr_head_in(dir: &Path, path_env: Option<&str>, pr_number: u64) -> FetchPrHead {
     let Some(argv) = fetch_argv(pr_number) else { return not_positive() };
     let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-    match run_git(&args, dir, path_env, MESSAGE_CAP) {
-        Err(message) => FetchPrHead::failed(message),
+    let mut cmd = git_command(&args, dir, path_env);
+    // A credential prompt would hang until the deadline: fail at once instead.
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    match child::run_bounded(cmd, FETCH_TIMEOUT, MESSAGE_CAP) {
+        Err(child::RunError::Timeout) => FetchPrHead::failed(format!("git fetch timed out after {} s", FETCH_TIMEOUT.as_secs())),
+        Err(child::RunError::Spawn(_)) => FetchPrHead::failed("git is not available"),
+        Err(child::RunError::Wait(e)) => FetchPrHead::failed(e.to_string()),
         Ok(out) => fetch_outcome(out.status.success(), &out.stderr, &out.status.to_string()),
     }
 }
