@@ -11,7 +11,7 @@
   "title": "Desktop change review: full-width diff with bases, navigation, blame, Ask, Affected, Next to check, detach (R1-R9)",
   "status": "in-progress",
   "createdAt": "2026-12-16T12:17:01.550Z",
-  "updatedAt": "2026-12-16T12:34:31.740Z",
+  "updatedAt": "2026-12-16T13:24:51.020Z",
   "source": {
     "type": "description",
     "ref": null
@@ -122,7 +122,7 @@
       "id": "T6",
       "title": "T0.3 Contracts and skeleton: types, command stubs, registration, SSH arm stubs, settings, TS wrappers, LineComment.rev (Strong)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 2,
@@ -141,13 +141,14 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T7",
       "title": "T0.4 Shared diff-row renderer extracted from ChangesPanel (Middle)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -161,231 +162,344 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T8",
       "title": "A1 Git test fixtures for gitcompare (Middle)",
       "kind": "test",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T12:44:52.404Z",
+            "outcome": "started",
+            "detail": "543-T8 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T9",
       "title": "A2 git_compare_bases with PR head/base re-read (Strong)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T12:49:57.532Z",
+            "outcome": "started",
+            "detail": "543-T9 stacked on cr/T8 3da3f004a"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T10",
       "title": "A3 git_compare_changes and git_compare_file_diff (Middle)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T12:50:06.854Z",
+            "outcome": "started",
+            "detail": "543-T10 stacked on cr/T8 3da3f004a"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T11",
       "title": "A4 git_blame with WORKTREE rules and timeout (Middle)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T12:50:16.089Z",
+            "outcome": "started",
+            "detail": "543-T11 stacked on cr/T8 3da3f004a"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T12",
       "title": "A5 git_fetch_pr_head (Light)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T12:50:25.264Z",
+            "outcome": "started",
+            "detail": "543-T12 stacked on cr/T8 3da3f004a"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T13",
       "title": "A6 SSH match arms for the five commands (Middle)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T13:16:41.949Z",
+            "outcome": "started",
+            "detail": "543-T13 on T9+T10+T11+T12"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T14",
       "title": "B1 Review mode shell: Cmd-Shift-D/Esc, header, slots (Middle)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T13:01:21.705Z",
+            "outcome": "started",
+            "detail": "543-T14 on cr/T6 + cr/T7"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T15",
       "title": "B2 Changed-files tree (Light)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T12:44:52.870Z",
+            "outcome": "started",
+            "detail": "543-T15 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T16",
       "title": "B3 Hunk navigation model and keys (Middle)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T12:44:53.344Z",
+            "outcome": "started",
+            "detail": "543-T16 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T17",
       "title": "B4 Side-by-side rows, layout and wrap toggles (Middle)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T13:01:31.904Z",
+            "outcome": "started",
+            "detail": "543-T17 on cr/T6 + cr/T7"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T18",
       "title": "B5 LineComment rev formatting (Light)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T12:44:53.833Z",
+            "outcome": "started",
+            "detail": "543-T18 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T19",
       "title": "B6 Blame gutter UI (Light)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T13:01:42.705Z",
+            "outcome": "started",
+            "detail": "543-T19 on cr/T6 + cr/T7"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T20",
       "title": "C1 Ask-about-change builder and routing (Middle)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T12:44:54.293Z",
+            "outcome": "started",
+            "detail": "543-T20 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T21",
       "title": "C2 Affected panel from catalog and neighbors (Middle)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T12:44:54.773Z",
+            "outcome": "started",
+            "detail": "543-T21 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T22",
       "title": "N1 Not-viewed state and attention_next in Rust (Strong)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T12:44:55.266Z",
+            "outcome": "started",
+            "detail": "543-T22 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T23",
       "title": "N2 Not-viewed mark, Cmd-J and palette in UI (Middle)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T12:55:40.363Z",
+            "outcome": "started",
+            "detail": "543-T23 stacked on cr/T22"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T24",
@@ -731,6 +845,176 @@
       "at": "2026-12-16T12:34:31.740Z",
       "event": "task-attempt",
       "detail": "T6: started (attempt 2) — fix round 1: seam gaps from focused review (shared git runner/limits, not-viewed read surface, narrow settings setter, lenient layout)"
+    },
+    {
+      "at": "2026-12-16T12:44:52.404Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 543-T8 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged"
+    },
+    {
+      "at": "2026-12-16T12:44:52.870Z",
+      "event": "task-attempt",
+      "detail": "T15: started (attempt 1) — 543-T15 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged"
+    },
+    {
+      "at": "2026-12-16T12:44:53.344Z",
+      "event": "task-attempt",
+      "detail": "T16: started (attempt 1) — 543-T16 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged"
+    },
+    {
+      "at": "2026-12-16T12:44:53.833Z",
+      "event": "task-attempt",
+      "detail": "T18: started (attempt 1) — 543-T18 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged"
+    },
+    {
+      "at": "2026-12-16T12:44:54.293Z",
+      "event": "task-attempt",
+      "detail": "T20: started (attempt 1) — 543-T20 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged"
+    },
+    {
+      "at": "2026-12-16T12:44:54.773Z",
+      "event": "task-attempt",
+      "detail": "T21: started (attempt 1) — 543-T21 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged"
+    },
+    {
+      "at": "2026-12-16T12:44:55.266Z",
+      "event": "task-attempt",
+      "detail": "T22: started (attempt 1) — 543-T22 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged"
+    },
+    {
+      "at": "2026-12-16T12:49:57.532Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 543-T9 stacked on cr/T8 3da3f004a"
+    },
+    {
+      "at": "2026-12-16T12:50:06.854Z",
+      "event": "task-attempt",
+      "detail": "T10: started (attempt 1) — 543-T10 stacked on cr/T8 3da3f004a"
+    },
+    {
+      "at": "2026-12-16T12:50:16.089Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — 543-T11 stacked on cr/T8 3da3f004a"
+    },
+    {
+      "at": "2026-12-16T12:50:25.264Z",
+      "event": "task-attempt",
+      "detail": "T12: started (attempt 1) — 543-T12 stacked on cr/T8 3da3f004a"
+    },
+    {
+      "at": "2026-12-16T12:50:25.501Z",
+      "event": "task-done",
+      "detail": "T8: A1 Git test fixtures for gitcompare (Middle)"
+    },
+    {
+      "at": "2026-12-16T12:51:36.097Z",
+      "event": "task-done",
+      "detail": "T6: T0.3 Contracts and skeleton: types, command stubs, registration, SSH arm stubs, settings, TS wrappers, LineComment.rev (Strong)"
+    },
+    {
+      "at": "2026-12-16T12:51:36.387Z",
+      "event": "task-done",
+      "detail": "T7: T0.4 Shared diff-row renderer extracted from ChangesPanel (Middle)"
+    },
+    {
+      "at": "2026-12-16T12:51:36.667Z",
+      "event": "task-done",
+      "detail": "T15: B2 Changed-files tree (Light)"
+    },
+    {
+      "at": "2026-12-16T12:51:36.927Z",
+      "event": "task-done",
+      "detail": "T16: B3 Hunk navigation model and keys (Middle)"
+    },
+    {
+      "at": "2026-12-16T12:51:37.215Z",
+      "event": "task-done",
+      "detail": "T18: B5 LineComment rev formatting (Light)"
+    },
+    {
+      "at": "2026-12-16T12:51:37.484Z",
+      "event": "task-done",
+      "detail": "T20: C1 Ask-about-change builder and routing (Middle)"
+    },
+    {
+      "at": "2026-12-16T12:51:37.760Z",
+      "event": "task-done",
+      "detail": "T21: C2 Affected panel from catalog and neighbors (Middle)"
+    },
+    {
+      "at": "2026-12-16T12:53:21.573Z",
+      "event": "task-done",
+      "detail": "T12: A5 git_fetch_pr_head (Light)"
+    },
+    {
+      "at": "2026-12-16T12:53:36.136Z",
+      "event": "task-done",
+      "detail": "T11: A4 git_blame with WORKTREE rules and timeout (Middle)"
+    },
+    {
+      "at": "2026-12-16T12:54:08.781Z",
+      "event": "task-done",
+      "detail": "T10: A3 git_compare_changes and git_compare_file_diff (Middle)"
+    },
+    {
+      "at": "2026-12-16T12:55:29.776Z",
+      "event": "task-done",
+      "detail": "T22: N1 Not-viewed state and attention_next in Rust (Strong)"
+    },
+    {
+      "at": "2026-12-16T12:55:40.363Z",
+      "event": "task-attempt",
+      "detail": "T23: started (attempt 1) — 543-T23 stacked on cr/T22"
+    },
+    {
+      "at": "2026-12-16T13:00:50.186Z",
+      "event": "task-done",
+      "detail": "T23: N2 Not-viewed mark, Cmd-J and palette in UI (Middle)"
+    },
+    {
+      "at": "2026-12-16T13:01:21.705Z",
+      "event": "task-attempt",
+      "detail": "T14: started (attempt 1) — 543-T14 on cr/T6 + cr/T7"
+    },
+    {
+      "at": "2026-12-16T13:01:31.904Z",
+      "event": "task-attempt",
+      "detail": "T17: started (attempt 1) — 543-T17 on cr/T6 + cr/T7"
+    },
+    {
+      "at": "2026-12-16T13:01:42.705Z",
+      "event": "task-attempt",
+      "detail": "T19: started (attempt 1) — 543-T19 on cr/T6 + cr/T7"
+    },
+    {
+      "at": "2026-12-16T13:15:19.558Z",
+      "event": "task-done",
+      "detail": "T14: B1 Review mode shell: Cmd-Shift-D/Esc, header, slots (Middle)"
+    },
+    {
+      "at": "2026-12-16T13:15:19.819Z",
+      "event": "task-done",
+      "detail": "T17: B4 Side-by-side rows, layout and wrap toggles (Middle)"
+    },
+    {
+      "at": "2026-12-16T13:15:20.071Z",
+      "event": "task-done",
+      "detail": "T19: B6 Blame gutter UI (Light)"
+    },
+    {
+      "at": "2026-12-16T13:16:30.317Z",
+      "event": "task-done",
+      "detail": "T9: A2 git_compare_bases with PR head/base re-read (Strong)"
+    },
+    {
+      "at": "2026-12-16T13:16:41.949Z",
+      "event": "task-attempt",
+      "detail": "T13: started (attempt 1) — 543-T13 on T9+T10+T11+T12"
+    },
+    {
+      "at": "2026-12-16T13:24:51.020Z",
+      "event": "task-done",
+      "detail": "T13: A6 SSH match arms for the five commands (Middle)"
     }
   ],
   "acKinds": {
