@@ -16,6 +16,7 @@ import type { ReviewerActivityEvent } from "../harness/tool/builtin/reviewer-act
 import type { NormalizedUsage, ProviderPort } from "../harness/provider/types";
 import type { ReviewUsageCounts } from "../review/run-usage";
 import { estimateTaskCostUsd, readTurnCostProfile } from "../harness/routing/turn-cost";
+import { providerTypeOf } from "../lib/provider-accounts";
 import { appendFileSync } from "node:fs";
 // Through the security facade, not `security/redact`: reaching past a facade
 // reaches everything behind it, and the import policy counts that as a bypass
@@ -159,6 +160,8 @@ export function observeReviewProvider(port: ProviderPort, sink: ShellEventSink, 
   // The observer is tied to this provider and model. Snapshot pricing on the
   // first estimate, including unknown pricing, for the lifetime of the observer.
   let pricing: { profile: ReturnType<typeof readTurnCostProfile> } | undefined;
+  // Every account of the subscription type is a subscription, not priced per token.
+  const subscription = providerTypeOf(provider, userConfigDir) === "openai-codex";
   return {
     describe: () => port.describe(),
     async *stream(request, opts) {
@@ -169,9 +172,9 @@ export function observeReviewProvider(port: ProviderPort, sink: ShellEventSink, 
           const u = event.usage;
           // A Codex subscription does not bill its account at an API model's token price.
           let usd: number | undefined;
-          if (provider !== "openai-codex" && !u.cost && u.inputTokens !== undefined && u.outputTokens !== undefined) {
+          if (!subscription && !u.cost && u.inputTokens !== undefined && u.outputTokens !== undefined) {
             pricing ??= { profile: readTurnCostProfile(provider, model, userConfigDir) };
-            usd = estimateTaskCostUsd(pricing.profile, provider, u.inputTokens, u.outputTokens, u.cacheReadTokens, u.cacheWriteTokens);
+            usd = estimateTaskCostUsd(pricing.profile, provider, u.inputTokens, u.outputTokens, u.cacheReadTokens, u.cacheWriteTokens, userConfigDir);
           }
           sink.emit({ type: "request_usage", ...identity, usage: { ...u,
             ...(usd !== undefined && Number.isFinite(usd) && usd >= 0 ? { estimatedCost: { amount: usd, currency: "USD" } } : {}) } });

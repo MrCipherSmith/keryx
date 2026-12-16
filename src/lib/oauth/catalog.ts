@@ -4,6 +4,8 @@
 // login, and DeepSeek subscription OAuth are not in this file as grants.
 
 import type { OAuthGrantMethod } from "./grants";
+// Import cycle (through `commands/providers`): used only inside functions.
+import { providerTypeOf } from "../provider-accounts";
 
 export type AuthMethodKind = "none" | "api-key" | "device-code" | "oauth-pkce-loopback" | "cloud-credentials";
 
@@ -64,8 +66,9 @@ export const GITHUB_COPILOT_DEVICE: DeviceCodeEndpoints = {
   afterToken: "github-copilot",
 };
 
-export function extraRequestHeaders(provider: string): Readonly<Record<string, string>> | undefined {
-  if (provider === "github-copilot") {
+/** Headers every request to `provider` (an account id resolves to its type) must carry. */
+export function extraRequestHeaders(provider: string, dir?: string): Readonly<Record<string, string>> | undefined {
+  if (provider === "github-copilot" || providerTypeOf(provider, dir) === "github-copilot") {
     return GITHUB_COPILOT_REQUEST_HEADERS;
   }
   return undefined;
@@ -107,26 +110,35 @@ export const PROVIDER_AUTH_CATALOG: readonly ProviderAuthCatalog[] = [
   { provider: "rapid-mlx", label: "Rapid-MLX (Local)", methods: ["none"] },
 ];
 
-export function authCatalogEntry(provider: string): ProviderAuthCatalog | undefined {
-  return PROVIDER_AUTH_CATALOG.find((entry) => entry.provider === provider);
+/**
+ * The catalogue entry of `provider`. An account id (`grok-2`) answers with its
+ * TYPE's entry: every account of a type signs in the same ways. `dir` scopes
+ * the account lookup; default the real config dir.
+ */
+export function authCatalogEntry(provider: string, dir?: string): ProviderAuthCatalog | undefined {
+  const direct = PROVIDER_AUTH_CATALOG.find((entry) => entry.provider === provider);
+  if (direct !== undefined) return direct;
+  const type = providerTypeOf(provider, dir);
+  return type === provider ? undefined : PROVIDER_AUTH_CATALOG.find((entry) => entry.provider === type);
 }
 
-export function catalogMethods(provider: string): readonly AuthMethodKind[] {
-  return authCatalogEntry(provider)?.methods ?? ["api-key"];
+export function catalogMethods(provider: string, dir?: string): readonly AuthMethodKind[] {
+  return authCatalogEntry(provider, dir)?.methods ?? ["api-key"];
 }
 
-export function catalogAllows(provider: string, method: AuthMethodKind): boolean {
-  return catalogMethods(provider).includes(method);
+export function catalogAllows(provider: string, method: AuthMethodKind, dir?: string): boolean {
+  return catalogMethods(provider, dir).includes(method);
 }
 
-export function catalogRefusal(provider: string): string | undefined {
-  return authCatalogEntry(provider)?.refusal;
+export function catalogRefusal(provider: string, dir?: string): string | undefined {
+  return authCatalogEntry(provider, dir)?.refusal;
 }
 
-export function deviceCodeMethodLabel(provider: string): string {
-  if (provider === "grok") return "SuperGrok Subscription";
-  if (provider === "github-copilot") return "Login with GitHub Copilot";
-  if (provider === "openai-codex") return "ChatGPT Plus/Pro (headless)";
+export function deviceCodeMethodLabel(provider: string, dir?: string): string {
+  const type = authCatalogEntry(provider, dir)?.provider ?? provider;
+  if (type === "grok") return "SuperGrok Subscription";
+  if (type === "github-copilot") return "Login with GitHub Copilot";
+  if (type === "openai-codex") return "ChatGPT Plus/Pro (headless)";
   return "Device authorization";
 }
 

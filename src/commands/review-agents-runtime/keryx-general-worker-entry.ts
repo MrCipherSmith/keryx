@@ -4,6 +4,7 @@ import { makeProvider } from "../../harness/provider/make-provider";
 import { loadShellConfig } from "../../lib/shell-config";
 import { providerByName } from "../providers";
 import { oauthEnvKeyFor } from "../../lib/oauth/grants";
+import { accountCredentialEnv, providerTypeOf } from "../../lib/provider-accounts";
 import type { ReviewAgentAdapterRequest } from "../../review/agents/types";
 import { createExternalBridgeClientFromEnv } from "../../review/agents/external-transport";
 import { requestBudgetFile } from "../../review/request-budget";
@@ -41,16 +42,26 @@ function parseRequest(text: string, signal: AbortSignal): ReviewAgentAdapterRequ
   return { ...(value as Omit<ReviewAgentAdapterRequest, "signal">), signal };
 }
 
-/** Only the selected provider's bearer enters the dedicated worker runtime. */
+/**
+ * Only the selected provider's bearer enters the dedicated worker runtime. A
+ * further account (`deepseek-2`) hands over its OWN key or grant under its
+ * type's env key, never the first account's.
+ */
 export function scopedProviderCredentials(provider: string, configDir: string): Record<string, string> {
-  if (provider === "openai-codex" || provider === "ollama") return {};
+  const type = providerTypeOf(provider, configDir);
+  if (type === "openai-codex" || type === "ollama") return {};
   const saved = loadShellConfig(configDir);
   const envKey = providerByName(provider, configDir)?.envKey ?? ({
     anthropic: "ANTHROPIC_API_KEY",
     openai: "OPENAI_API_KEY",
     gemini: "GEMINI_API_KEY",
-  } as const)[provider as "anthropic" | "openai" | "gemini"];
+  } as const)[type as "anthropic" | "openai" | "gemini"];
   if (envKey === undefined) return {};
+  if (type !== provider) {
+    // Over an empty env the only value set is the account's own credential.
+    const own = accountCredentialEnv(provider, {}, configDir)[envKey];
+    return typeof own === "string" && own.length > 0 ? { [envKey]: own } : {};
+  }
   const apiKey = saved.apiKeys?.[envKey];
   if (typeof apiKey === "string" && apiKey.length > 0) return { [envKey]: apiKey };
   if (oauthEnvKeyFor(provider) === envKey) {
@@ -75,7 +86,7 @@ export async function runKeryxExternalWorkerEntry(
     const provider = makeProvider(parsed.provider, parsed.model, {
       fetch: globalThis.fetch,
       configDir: parsed.configDir,
-      ...(parsed.provider === "openai-codex" ? {} : { credentials }),
+      ...(providerTypeOf(parsed.provider, parsed.configDir) === "openai-codex" ? {} : { credentials }),
       ...(saved.provider === parsed.provider && saved.baseUrl !== undefined ? { baseUrl: saved.baseUrl } : {}),
     });
     if (["fake", "fake-provider"].includes(provider.describe().descriptor.providerId)) {

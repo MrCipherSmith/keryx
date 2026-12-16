@@ -355,6 +355,7 @@ import {
   type ConformTarget,
 } from "../review/conform-report";
 import { hasCredential, runModelTurn } from "../harness/provider/single-turn";
+import { providerTypeOf } from "../lib/provider-accounts";
 
 // ---------------------------------------------------------------------------
 // Flags
@@ -2297,11 +2298,11 @@ async function tierCatalog(args: string[], session: SessionModelContext): Promis
   }
   const env = envWithSavedApiKeys();
   const detected = await detectProviders({ fetch, env });
-  const hasKey = typeof env.ANTHROPIC_API_KEY === "string" && env.ANTHROPIC_API_KEY.length > 0;
-  const catalog = detected.filter(d => d.name !== "anthropic" || hasKey);
+  // Anthropic rows (the first account and every further one) only with their own key.
+  const catalog = detected.filter(d => providerTypeOf(d.name) !== "anthropic" || hasCredential(d.name, env));
   // A Desktop coordinator already authenticated on its own model. Its router
   // still checks credentials, capabilities and project policy for every request.
-  if (deskReviewRoutingRoot() && session.providerId === "openai-codex" &&
+  if (deskReviewRoutingRoot() && providerTypeOf(session.providerId) === "openai-codex" &&
       !catalog.some(entry => entry.name === session.providerId) && hasCredential(session.providerId, env)) {
     return await withLiveCodexModels([...catalog, { name: session.providerId }]);
   }

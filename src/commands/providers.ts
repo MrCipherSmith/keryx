@@ -23,6 +23,16 @@ import {
   removeCustomCompatProvider,
 } from "../lib/provider-config";
 import { extraRequestHeaders } from "../lib/oauth/catalog";
+// Import cycle: provider-accounts imports this module. Its exports are used only
+// inside functions here, never at module top level.
+import {
+  accountCredentialEnv,
+  listProviderAccounts,
+  ProviderAccountError,
+  providerAccountName,
+  providerTypeOf,
+  removeProviderAccount,
+} from "../lib/provider-accounts";
 import {
   parseModelProfileFieldsFromBody,
   refreshModelProfiles,
@@ -463,16 +473,43 @@ export const OPENAI_COMPAT_PROVIDERS: readonly OpenAiCompatProvider[] = [
   },
 ];
 
-/** Look up a registry provider by its `name`. `dir` scopes the custom-provider lookup, same as {@link allOpenAiCompatProviders}. */
+/**
+ * Look up a registry provider by its `name`. `dir` scopes the custom-provider
+ * lookup, same as {@link allOpenAiCompatProviders}. For a further account of a
+ * registry type (`deepseek-2`) it is the TYPE's entry under the account id and
+ * the account's display name, with its endpoint resolved: the endpoint saved
+ * for the account (`baseUrls[<account id>]`) when there is one, else the type's
+ * default under the TYPE's env override (`KERYX_DEEPSEEK_BASE_URL`, read from
+ * `process.env` like {@link resolveProviderBaseUrl}'s default) — the endpoint
+ * provider construction uses, so every caller agrees. The first account of a
+ * type is the registry entry itself, unchanged.
+ */
 export function providerByName(name: string, dir?: string): OpenAiCompatProvider | undefined {
-  return allOpenAiCompatProviders(dir).find((p) => p.name === name);
+  const providers = allOpenAiCompatProviders(dir);
+  const direct = providers.find((p) => p.name === name);
+  if (direct !== undefined) return direct;
+  const type = providerTypeOf(name, dir);
+  if (type === name) return undefined;
+  const entry = providers.find((p) => p.name === type);
+  if (entry === undefined) return undefined;
+  const saved = loadShellConfig(dir).baseUrls?.[name];
+  const baseUrl = typeof saved === "string" && saved.length > 0 ? saved : resolveProviderBaseUrl(entry);
+  return { ...asAccountEntry(entry, name, dir), baseUrl };
+}
+
+/** `entry` (a type's) as account `id` sees it: same models and env key; its own id and name. */
+function asAccountEntry(entry: OpenAiCompatProvider, id: string, dir?: string): OpenAiCompatProvider {
+  return { ...entry, name: id, label: providerAccountName(id, dir) };
 }
 
 /** Metadata for connection management; subscription transport is never registered as Chat Completions. */
 export function connectionProviderByName(name: string, dir?: string): OpenAiCompatProvider | undefined {
-  if (name === "openai-codex") return OPENAI_CODEX_PICKER;
+  const type = providerTypeOf(name, dir);
+  if (type === "openai-codex") return name === type ? OPENAI_CODEX_PICKER : asAccountEntry(OPENAI_CODEX_PICKER, name, dir);
   const registered = providerByName(name, dir);
-  if (registered === undefined && name === "anthropic") return ANTHROPIC_PICKER;
+  if (registered === undefined && type === "anthropic") {
+    return name === type ? ANTHROPIC_PICKER : asAccountEntry(ANTHROPIC_PICKER, name, dir);
+  }
   return registered;
 }
 
@@ -483,12 +520,16 @@ export function connectionProviderByName(name: string, dir?: string): OpenAiComp
  * `allowPrivateLan` re-permit loopback and RFC1918 private-LAN egress for
  * them (a URL the operator typed into their own 0600 config file is operator
  * intent), while built-in providers remain denied on both. A custom entry
- * whose `name` collides with a built-in is excluded (built-ins win).
+ * whose `name` collides with a built-in or with a stored account id is
+ * excluded (built-ins and accounts win). A custom provider named like an id an
+ * account COULD be given stays listed: account-id allocation skips existing
+ * custom names, and refusing to create one is the surfaces' job.
  */
 export function customCompatProviders(dir?: string): OpenAiCompatProvider[] {
   const builtinNames = new Set([...OPENAI_COMPAT_PROVIDERS.map((p) => p.name), "openai-codex"]);
+  const accountIds = new Set(listProviderAccounts(dir).map((account) => account.id));
   return loadCustomCompatProviders(dir)
-    .filter((p) => !builtinNames.has(p.name))
+    .filter((p) => !builtinNames.has(p.name) && !accountIds.has(p.name))
     .map((p): OpenAiCompatProvider => ({
       name: p.name,
       label: p.label ?? p.name,
@@ -737,9 +778,10 @@ export async function fetchOpenAiCompatModelsDetailed(
   fetchFn: typeof fetch,
   provider: OpenAiCompatProvider,
   apiKey?: string,
-  opts?: { timeoutMs?: number; refreshProfiles?: ProfileRefreshOpts },
+  opts?: { timeoutMs?: number; refreshProfiles?: ProfileRefreshOpts; configDir?: string },
 ): Promise<ModelsResolveResult> {
   const url = `${provider.baseUrl.replace(/\/+$/, "")}${provider.modelsPath ?? DEFAULT_MODELS_PATH}`;
+  const configDir = opts?.configDir ?? opts?.refreshProfiles?.dir;
   const timeoutMs = opts?.timeoutMs ?? MODELS_FETCH_TIMEOUT_MS;
   // A failed discovery must never turn curated/documentary ids into selectable
   // models: only the provider's live `/models` response is authoritative. The
@@ -750,7 +792,7 @@ export async function fetchOpenAiCompatModelsDetailed(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const init: RequestInit = { signal: controller.signal };
-    const extraHeaders = extraRequestHeaders(provider.name);
+    const extraHeaders = extraRequestHeaders(provider.name, configDir);
     const headers: Record<string, string> = extraHeaders === undefined ? {} : { ...extraHeaders };
     if (apiKey !== undefined && apiKey.length > 0) {
       headers.authorization = `Bearer ${apiKey}`;
@@ -877,6 +919,15 @@ export async function fetchAnthropicModels(
 }
 
 /**
+ * The `account` option the ChatGPT subscription helpers take: a further
+ * `openai-codex` account names itself; the first account and every other type
+ * pass nothing, so their calls stay as they were.
+ */
+export function codexAccountOption(id: string, type: string): { account?: string } {
+  return type === "openai-codex" && id !== type ? { account: id } : {};
+}
+
+/**
  * Resolve the model list for a picker entry: registry OpenAI-compat providers
  * ALWAYS hit live `/models` when the network is available (Bearer key from
  * `env` when required); ollama/anthropic/fake keep their already-detected list.
@@ -888,12 +939,15 @@ export async function resolveModelsForPicker(
   env: Record<string, string | undefined> = process.env,
   opts?: { timeoutMs?: number; configDir?: string },
 ): Promise<ModelsResolveResult> {
-  if (provider.name === "openai-codex") return fetchOpenAiCodexModels(fetchFn, opts);
+  const type = providerTypeOf(provider.name, opts?.configDir);
+  if (type === "openai-codex") return fetchOpenAiCodexModels(fetchFn, { ...opts, ...codexAccountOption(provider.name, type) });
   const compat = providerByName(provider.name, opts?.configDir);
-  if (compat === undefined && provider.name === "anthropic") {
+  // A further account reads only its own credential, never the first account's.
+  const credentials = accountCredentialEnv(provider.name, envWithSavedApiKeys(env, opts?.configDir), opts?.configDir);
+  if (compat === undefined && type === "anthropic") {
     // Native Anthropic: its own /v1/models with x-api-key. No key -> keep the curated list
     // (the same answer as before); a key -> the live list, never the stale curated one.
-    const raw = envWithSavedApiKeys(env, opts?.configDir)[provider.envKey ?? "ANTHROPIC_API_KEY"];
+    const raw = credentials[provider.envKey ?? "ANTHROPIC_API_KEY"];
     if (typeof raw !== "string" || raw.length === 0) return { models: [...provider.models], source: "fallback" };
     return fetchAnthropicModels(fetchFn, raw, opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {});
   }
@@ -901,7 +955,7 @@ export async function resolveModelsForPicker(
     return { models: [...provider.models], source: "fallback" };
   }
   const envKey = provider.envKey ?? compat.envKey;
-  const raw = envKey === undefined ? undefined : envWithSavedApiKeys(env, opts?.configDir)[envKey];
+  const raw = envKey === undefined ? undefined : credentials[envKey];
   const apiKey = typeof raw === "string" && raw.length > 0 ? raw : compat.apiKey;
   return fetchOpenAiCompatModelsDetailed(
     fetchFn,
@@ -931,9 +985,9 @@ export interface ProviderBalance {
 /** Network timeout for balance probes (a slow endpoint must not hang the UI). */
 export const BALANCE_FETCH_TIMEOUT_MS = 8_000;
 
-/** Look up a registry provider that exposes a balance endpoint, by name. */
-export function balanceCapableProvider(name: string): OpenAiCompatProvider | undefined {
-  const provider = providerByName(name);
+/** Look up a registry provider that exposes a balance endpoint, by name (an account id resolves to its type's entry). */
+export function balanceCapableProvider(name: string, dir?: string): OpenAiCompatProvider | undefined {
+  const provider = providerByName(name, dir);
   if (provider === undefined || provider.balancePath === undefined || provider.balanceKind === undefined) {
     return undefined;
   }
@@ -1138,14 +1192,19 @@ export async function testProviderConnection(
   env: Record<string, string | undefined> = process.env,
   profiles?: ProfileRefreshOpts,
 ): Promise<ModelsResolveResult> {
-  if (provider.name === "openai-codex") return fetchOpenAiCodexModels(fetchFn, {
+  const dir = profiles?.dir;
+  const type = providerTypeOf(provider.name, dir);
+  if (type === "openai-codex") return fetchOpenAiCodexModels(fetchFn, {
     refreshCatalogVersion: true,
-    ...(profiles?.dir !== undefined ? { configDir: profiles.dir } : {}),
+    ...(dir !== undefined ? { configDir: dir } : {}),
+    ...codexAccountOption(provider.name, type),
   });
-  if (provider === ANTHROPIC_PICKER) {
-    return fetchAnthropicModels(fetchFn, envWithSavedApiKeys(env, profiles?.dir)[ANTHROPIC_PICKER.envKey ?? "ANTHROPIC_API_KEY"], { timeoutMs: MODELS_FETCH_TIMEOUT_MS });
+  // A further account reads only its own credential, never the first account's.
+  const credentials = accountCredentialEnv(provider.name, envWithSavedApiKeys(env, dir), dir);
+  if (provider === ANTHROPIC_PICKER || (type === "anthropic" && provider.name !== type)) {
+    return fetchAnthropicModels(fetchFn, credentials[ANTHROPIC_PICKER.envKey ?? "ANTHROPIC_API_KEY"], { timeoutMs: MODELS_FETCH_TIMEOUT_MS });
   }
-  const apiKey = providerApiKey(provider, envWithSavedApiKeys(env, profiles?.dir)) ?? provider.apiKey;
+  const apiKey = providerApiKey(provider, credentials) ?? provider.apiKey;
   return fetchOpenAiCompatModelsDetailed(fetchFn, provider, apiKey, {
     timeoutMs: MODELS_FETCH_TIMEOUT_MS,
     ...(profiles !== undefined ? { refreshProfiles: profiles } : {}),
@@ -1228,6 +1287,7 @@ export function classifyProviderConnection(
   if (customCompatProviders(dir).some((p) => p.name === name)) {
     return { kind: "custom", sharedWith: [] };
   }
+  if (isFurtherAccount(name, dir)) return classifyFurtherAccount(name, dir);
   if (name !== "openai" && loadOAuthGrant(name, dir) !== undefined) {
     const envKey = oauthEnvKeyFor(name);
     const sharedWith = envKey === undefined ? [] : providersSharingEnvKey(envKey, name, allOpenAiCompatProviders(dir));
@@ -1247,6 +1307,42 @@ export function classifyProviderConnection(
     return { kind: "env-var-only", envKey, sharedWith };
   }
   return { kind: "no-credential", sharedWith: [] };
+}
+
+/** An account other than the first of its type: it has a stored record whose type is not its id. */
+function isFurtherAccount(name: string, dir?: string): boolean {
+  return providerTypeOf(name, dir) !== name;
+}
+
+/**
+ * A further account holds its credential in its own record or grant, never in
+ * a shared env var: nothing is shared, and nothing in `process.env` is its.
+ */
+function classifyFurtherAccount(name: string, dir?: string): ProviderConnectionClassification {
+  if (loadOAuthGrant(name, dir) !== undefined) return { kind: "oauth-grant", sharedWith: [] };
+  // Over an empty env, the only value `accountCredentialEnv` can set is the account's own key.
+  const ownKey = Object.values(accountCredentialEnv(name, {}, dir)).some((value) => value !== undefined && value.length > 0);
+  return { kind: ownKey ? "saved-api-key" : "no-credential", sharedWith: [] };
+}
+
+/**
+ * Remove a further account: its record, key, grant and endpoint, through
+ * `removeProviderAccount` — that id only, never the first account's or a
+ * sibling's. A failed write is reported, not thrown.
+ */
+function disconnectFurtherAccount(
+  name: string,
+  classification: ProviderConnectionClassification,
+  dir?: string,
+): DisconnectProviderResult {
+  try {
+    removeProviderAccount(name, dir);
+    removeProviderModelParams(name, dir);
+  } catch (error) {
+    const reason = error instanceof ProviderAccountError ? error.message : `could not remove ${name}`;
+    return { ok: false, kind: classification.kind, reason, sharedWith: [] };
+  }
+  return { ok: true, kind: classification.kind, sharedWith: [] };
 }
 
 export interface DisconnectProviderResult {
@@ -1278,6 +1374,9 @@ export function disconnectProvider(
   dir?: string,
 ): DisconnectProviderResult {
   const classification = classifyProviderConnection(name, env, dir);
+  if (classification.kind !== "custom" && isFurtherAccount(name, dir)) {
+    return disconnectFurtherAccount(name, classification, dir);
+  }
   switch (classification.kind) {
     case "custom":
       removeCustomCompatProvider(name, dir);
@@ -1349,7 +1448,27 @@ export function configuredProviders(
     })
     .filter((provider) => isProviderPlatformSupported(provider))
     .map((provider) => ({ name: provider.name, models: provider.models }))
-    .concat(loadOAuthGrant("openai-codex", dir) === undefined ? [] : [{ name: "openai-codex", models: [...OPENAI_CODEX_PICKER.models] }]);
+    .concat(loadOAuthGrant("openai-codex", dir) === undefined ? [] : [{ name: "openai-codex", models: [...OPENAI_CODEX_PICKER.models] }])
+    .concat(configuredFurtherAccounts(dir));
+}
+
+/**
+ * The further accounts that hold a credential of their own, of the types
+ * {@link configuredProviders} lists (registry types and `openai-codex`): an
+ * account with no key or grant is an offer, not a capability.
+ */
+function configuredFurtherAccounts(dir?: string): Array<{ name: string; models: string[] }> {
+  const out: Array<{ name: string; models: string[] }> = [];
+  for (const account of listProviderAccounts(dir)) {
+    if (account.id === account.type) continue;
+    const entry = account.type === "openai-codex" ? connectionProviderByName(account.id, dir) : providerByName(account.id, dir);
+    if (entry === undefined || !isProviderPlatformSupported(entry)) continue;
+    const held = account.type === "openai-codex"
+      ? loadOAuthGrant(account.id, dir) !== undefined
+      : providerApiKey(entry, accountCredentialEnv(account.id, {}, dir)) !== undefined;
+    if (held) out.push({ name: account.id, models: [...entry.models] });
+  }
+  return out;
 }
 
 /** Seams for `keryx providers test`/`keryx providers remove` tests: production passes none. */
@@ -1446,9 +1565,9 @@ async function runProvidersTest(args: string[], deps: ProvidersCommandDeps): Pro
   // than a fire-and-forget task that could outlive a caller's temp dir
   // (tests) or the process (CLI).
   const catalogStatus = classifyModelsStatus(result);
-  const apiKeyForBalance = providerApiKey(provider, env) ?? provider.apiKey;
+  const apiKeyForBalance = providerApiKey(provider, accountCredentialEnv(name, env, dir)) ?? provider.apiKey;
   const catalogBalance =
-    balanceCapableProvider(name) !== undefined
+    balanceCapableProvider(name, dir) !== undefined
       ? await fetchProviderBalance(fetchFn, provider, apiKeyForBalance, { timeoutMs: BALANCE_FETCH_TIMEOUT_MS }).catch(() => undefined)
       : undefined;
   const catalogEntry: ProviderCatalogEntry = {

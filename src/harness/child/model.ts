@@ -20,6 +20,7 @@
 // inputs yield deep-equal output. All non-determinism (credential detection, env
 // reading, tier config) is injected via `deps`.
 import { OPENAI_COMPAT_PROVIDERS, providerByName } from "../../commands/providers";
+import { providerTypeOf } from "../../lib/provider-accounts";
 import { axesOf } from "../policy/ranks";
 import type { PolicyProfile } from "../policy/types";
 
@@ -86,12 +87,15 @@ const NATIVE_NETWORK_PROVIDER_IDS: ReadonlySet<string> = new Set<string>(["anthr
  * the native network providers (`anthropic`, `openai-codex`, `gemini`) and every
  * registered OpenAI-compatible provider are network-class;
  * anything else is `unknown` (and thus denied on the orchestrated child path).
- * Pure — derived from the static provider registry.
+ * A further account (`anthropic-2`, `deepseek-2`) is classified by its stored
+ * type, read from the default config dir; an id that is neither a provider nor
+ * a stored account stays `unknown`.
  */
 export function providerClass(id: string): ProviderClass {
   if (id === "ollama") return "local";
   if (NATIVE_NETWORK_PROVIDER_IDS.has(id)) return "network";
   if (providerByName(id) !== undefined) return "network";
+  if (NATIVE_NETWORK_PROVIDER_IDS.has(providerTypeOf(id))) return "network";
   return "unknown";
 }
 

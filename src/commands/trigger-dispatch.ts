@@ -63,6 +63,7 @@ import type { NormalizedEvent, NormalizedMessage, NormalizedUsage, ProviderPort 
 import { planUnattendedSandbox, type UnattendedSandboxInput, type UnattendedSandboxPlan } from "../harness/process/sandbox/unattended";
 import { ensureScratchParent } from "./unattended-scratch";
 import { providerByName, resolveProviderModelParamsByName } from "./providers";
+import { providerTypeOf } from "../lib/provider-accounts";
 import {
   cachedRoutingProviders,
   resolveUnattendedRouting,
@@ -229,9 +230,11 @@ function refusal(
  * confirmed, and never guessed here). Anything else is refused: a run whose
  * cost cannot be counted cannot be held to a ceiling.
  */
-export function providerReportsUsage(provider: string): boolean {
-  if (provider === "anthropic" || provider === "openai" || provider === "gemini") return true;
-  return providerByName(provider)?.streamUsage === true;
+export function providerReportsUsage(provider: string, dir?: string): boolean {
+  // An account (`anthropic-2`, `grok-2`) reports usage exactly as its type does.
+  const type = providerTypeOf(provider, dir);
+  if (type === "anthropic" || type === "openai" || type === "gemini") return true;
+  return providerByName(provider, dir)?.streamUsage === true;
 }
 
 /** `provider !== "fake"` and construction fell back to the offline `FakeProvider` — the one credential problem both `defaultMakeProvider` and `providerHasUsableCredential` report. */

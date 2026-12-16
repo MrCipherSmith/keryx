@@ -12,7 +12,8 @@ import type { ProviderPort } from "../../harness/provider/types";
 import { keryxConfigDir, readConfigFile, readTurnFile, writeOwnerOnlyFileAtomic } from "../../lib/config-dir";
 import { loadOAuthGrant } from "../../lib/oauth/grants";
 import { ensureOpenAiCodexGrant, refreshOpenAiCodexGrant } from "../../lib/oauth/openai-subscription";
-import { providerByName } from "../providers";
+import { codexAccountOption, providerByName } from "../providers";
+import { providerTypeOf } from "../../lib/provider-accounts";
 import { loadShellConfig } from "../../lib/shell-config";
 import type {
   ExternalBridgeAuthorityRequest,
@@ -523,16 +524,19 @@ async function preflightExternalProvider(
   requiredLifetimeMs: number,
 ): Promise<KeryxProviderPreflightEvidence> {
   if (!input.provider.trim() || !input.model.trim()) throw new Error("External Keryx provider and model must be selected");
-  if (input.provider === "openai-codex") {
-    let prepared = await ensureOpenAiCodexGrant({ configDir: input.configDir, fetch: globalThis.fetch });
+  const type = providerTypeOf(input.provider, input.configDir);
+  if (type === "openai-codex") {
+    // A further codex account prepares and refreshes its OWN grant.
+    const grantInput = { configDir: input.configDir, fetch: globalThis.fetch, ...codexAccountOption(input.provider, type) };
+    let prepared = await ensureOpenAiCodexGrant(grantInput);
     if (prepared.expires !== undefined && prepared.expires <= Date.now() + requiredLifetimeMs && prepared.refresh !== undefined) {
-      await refreshOpenAiCodexGrant({ configDir: input.configDir, fetch: globalThis.fetch, forceRefresh: true });
-      prepared = await ensureOpenAiCodexGrant({ configDir: input.configDir, fetch: globalThis.fetch });
+      await refreshOpenAiCodexGrant({ ...grantInput, forceRefresh: true });
+      prepared = await ensureOpenAiCodexGrant(grantInput);
     }
     if (prepared.expires === undefined || prepared.expires <= Date.now() + requiredLifetimeMs) {
-      throw new Error("External Keryx openai-codex grant cannot cover the coordinator lifetime; re-authenticate before starting the run");
+      throw new Error(`External Keryx ${input.provider} grant cannot cover the coordinator lifetime; re-authenticate before starting the run`);
     }
-  } else if (input.provider !== "ollama") {
+  } else if (type !== "ollama") {
     const descriptor = providerByName(input.provider, input.configDir);
     const credentials = scopedProviderCredentials(input.provider, input.configDir);
     const keyless = descriptor?.requiresApiKey === false;
@@ -541,7 +545,11 @@ async function preflightExternalProvider(
       throw new Error(`External Keryx provider ${input.provider} has no selected durable credential in the canonical Keryx state directory`);
     }
     const credentialKey = Object.keys(credentials)[0];
-    const savedApiKey = credentialKey === undefined ? undefined : loadShellConfig(input.configDir).apiKeys?.[credentialKey];
+    const saved = loadShellConfig(input.configDir);
+    // A further account's key lives in its own record, never in `apiKeys`.
+    const savedApiKey = credentialKey === undefined
+      ? undefined
+      : type === input.provider ? saved.apiKeys?.[credentialKey] : saved.providerAccounts?.[input.provider]?.apiKey;
     const oauth = savedApiKey === undefined ? loadOAuthGrant(input.provider, input.configDir) : undefined;
     if (oauth?.expires !== undefined && oauth.expires <= Date.now() + requiredLifetimeMs) {
       throw new Error(`External Keryx provider ${input.provider} OAuth grant cannot cover the coordinator lifetime and cannot refresh inside the child`);

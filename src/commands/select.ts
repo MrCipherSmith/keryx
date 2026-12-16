@@ -39,6 +39,8 @@ import {
 // file's own `../commands/providers` dependency. Re-imported here under the
 // same names so every other reference in this file is unchanged.
 import { ANTHROPIC_MODELS, GEMINI_MODELS } from "./curated-model-lists";
+import { accountCredentialEnv, listProviderAccounts, providerTypeOf, type ProviderAccountSummary } from "../lib/provider-accounts";
+import { loadShellConfig } from "../lib/shell-config";
 
 type ShellIO = {
   lines: AsyncIterable<string>;
@@ -190,7 +192,7 @@ export async function detectProviders(deps: DetectProvidersDeps): Promise<Detect
     models: [...ANTHROPIC_MODELS],
   });
 
-  detected.push({ name: OPENAI_CODEX_PICKER.name, label: OPENAI_CODEX_PICKER.label, models: [...OPENAI_CODEX_PICKER.models], note: "ChatGPT subscription · browser device login" });
+  detected.push({ name: OPENAI_CODEX_PICKER.name, label: OPENAI_CODEX_PICKER.label, models: [...OPENAI_CODEX_PICKER.models], note: CODEX_NOTE });
 
   const geminiKey = deps.env.GEMINI_API_KEY ?? deps.env.GOOGLE_API_KEY;
   if (typeof geminiKey === "string" && geminiKey.length > 0) {
@@ -218,8 +220,48 @@ export async function detectProviders(deps: DetectProvidersDeps): Promise<Detect
     });
   }
 
+  for (const account of listProviderAccounts(deps.configDir)) {
+    if (account.id === account.type) continue;
+    const row = accountRow(account, deps, platform);
+    if (row !== undefined) detected.push(row);
+  }
+
   detected.push({ name: "fake", models: [...FAKE_MODELS] });
   return detected;
+}
+
+const CODEX_NOTE = "ChatGPT subscription · browser device login";
+
+/**
+ * The picker row of a further account: its type's row (models, paths, env key,
+ * note) under the account id and name. A registry type's endpoint is the one
+ * saved for the account, else the type's default; gemini is key-gated like its
+ * built-in row, on the account's own key. `undefined` for a type with no row
+ * here or one unsupported on this platform.
+ */
+function accountRow(account: ProviderAccountSummary, deps: DetectProvidersDeps, platform: string): DetectedProvider | undefined {
+  const base = { name: account.id, label: account.name };
+  if (account.type === "openai-codex") return { ...base, models: [...OPENAI_CODEX_PICKER.models], note: CODEX_NOTE };
+  if (account.type === "anthropic") {
+    return { ...base, envKey: "ANTHROPIC_API_KEY", note: "Claude · API key", models: [...ANTHROPIC_MODELS] };
+  }
+  if (account.type === "gemini") {
+    const own = accountCredentialEnv(account.id, deps.env, deps.configDir);
+    const key = own.GEMINI_API_KEY ?? own.GOOGLE_API_KEY;
+    return typeof key === "string" && key.length > 0 ? { ...base, models: [...GEMINI_MODELS] } : undefined;
+  }
+  const type = providerByName(account.type, deps.configDir);
+  if (type === undefined || !isProviderPlatformSupported(type, platform)) return undefined;
+  const saved = loadShellConfig(deps.configDir).baseUrls?.[account.id];
+  return {
+    ...base,
+    models: [...type.models],
+    baseUrl: typeof saved === "string" && saved.length > 0 ? saved : resolveProviderBaseUrl(type, deps.env),
+    ...(type.chatPath !== undefined ? { chatPath: type.chatPath } : {}),
+    ...(type.modelsPath !== undefined ? { modelsPath: type.modelsPath } : {}),
+    ...(type.note !== undefined ? { note: type.note } : {}),
+    ...(type.envKey !== undefined ? { envKey: type.envKey } : {}),
+  };
 }
 
 /**
@@ -287,7 +329,7 @@ export interface PickProviderModelDeps {
 
 class SubscriptionSelectionError extends Error {}
 
-async function loginSubscriptionInReadline(io: ShellIO, deps: PickProviderModelDeps, fetchFn: typeof fetch): Promise<void> {
+async function loginSubscriptionInReadline(io: ShellIO, deps: PickProviderModelDeps, fetchFn: typeof fetch, account: string): Promise<void> {
   const controller = new AbortController();
   const cancel = (): void => controller.abort();
   const signal = deps.signal === undefined ? controller.signal : AbortSignal.any([controller.signal, deps.signal]);
@@ -295,7 +337,7 @@ async function loginSubscriptionInReadline(io: ShellIO, deps: PickProviderModelD
   try {
     io.write("Connect your ChatGPT subscription (Ctrl+C to cancel).\n");
     const result = await loginDeviceCode({
-      provider: "openai-codex",
+      provider: account,
       fetch: (url, init) => fetchFn(url, init),
       signal,
       ...(deps.configDir === undefined ? {} : { dir: deps.configDir }),
@@ -327,9 +369,13 @@ export async function pickProviderModel(
   const env = deps.env ?? process.env;
   // `detectProviders()` always lists anthropic so `/connect` can prompt for a key;
   // without one, selecting it would build an unusable FakeProvider. Drop it here
-  // unless a key is present.
-  const hasAnthropicKey = typeof env.ANTHROPIC_API_KEY === "string" && env.ANTHROPIC_API_KEY.length > 0;
-  const detected = allDetected.filter((d) => d.name !== "anthropic" || hasAnthropicKey);
+  // unless a key is present — for an account, its OWN key.
+  const typeOf = (name: string): string => providerTypeOf(name, deps.configDir);
+  const hasAnthropicKey = (name: string): boolean => {
+    const key = accountCredentialEnv(name, env, deps.configDir).ANTHROPIC_API_KEY;
+    return typeof key === "string" && key.length > 0;
+  };
+  const detected = allDetected.filter((d) => typeOf(d.name) !== "anthropic" || hasAnthropicKey(d.name));
   if (detected.length === 0) throw new Error("No usable providers available; configure a provider credential first.");
   const iterator = io.lines[Symbol.asyncIterator]();
   const nextLine = async (): Promise<string | undefined> => {
@@ -376,24 +422,25 @@ export async function pickProviderModel(
     break;
   }
 
-  if (chosenProvider.name === "openai-codex" && loadOAuthGrant("openai-codex", deps.configDir) === undefined) {
-    await loginSubscriptionInReadline(io, deps, fetchFn);
+  const isCodex = typeOf(chosenProvider.name) === "openai-codex";
+  if (isCodex && loadOAuthGrant(chosenProvider.name, deps.configDir) === undefined) {
+    await loginSubscriptionInReadline(io, deps, fetchFn, chosenProvider.name);
   }
   // Stage 2 — live model list when the network is up; curated offline fallback.
   io.write(`Fetching models for ${chosenProvider.name}…\n`);
   const modelOptions = deps.configDir === undefined ? {} : { configDir: deps.configDir };
   let resolved = await resolveModelsForPicker(fetchFn, chosenProvider, env, modelOptions);
-  if (chosenProvider.name === "openai-codex" && resolved.failure?.kind === "rejected") {
-    await loginSubscriptionInReadline(io, deps, fetchFn);
+  if (isCodex && resolved.failure?.kind === "rejected") {
+    await loginSubscriptionInReadline(io, deps, fetchFn, chosenProvider.name);
     resolved = await resolveModelsForPicker(fetchFn, chosenProvider, env, modelOptions);
   }
-  if (chosenProvider.name === "openai-codex" && (resolved.source !== "live" || resolved.models.length === 0)) {
-    throw new SubscriptionSelectionError("ChatGPT subscription models are unavailable. Try again or run `keryx auth login openai-codex`.");
+  if (isCodex && (resolved.source !== "live" || resolved.models.length === 0)) {
+    throw new SubscriptionSelectionError(`ChatGPT subscription models are unavailable. Try again or run \`keryx auth login ${chosenProvider.name}\`.`);
   }
   const models = resolved.models.length > 0 ? resolved.models : chosenProvider.models;
   if (resolved.source === "live") {
     io.write(`  (${models.length} model(s) from API)\n`);
-  } else if (providerByName(chosenProvider.name) !== undefined) {
+  } else if (providerByName(chosenProvider.name, deps.configDir) !== undefined) {
     io.write(`  (offline/API fallback · ${models.length} curated model(s))\n`);
   }
 

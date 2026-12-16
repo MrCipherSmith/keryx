@@ -1,4 +1,5 @@
 import { loadModelProfiles, profileKey, type ModelProfile } from "./model-profile";
+import { providerTypeOf } from "../../lib/provider-accounts";
 
 /**
  * OpenAI's documented flat discount on cache-READ input tokens — 50% of the
@@ -34,6 +35,9 @@ const ANTHROPIC_CACHE_WRITE_MULTIPLIER = 1.25;
  * researched, never a fabricated guess. Absent/`0` cache counts reproduce the
  * pre-L-11 all-full-price calculation exactly.
  */
+/** Types with a researched cache rate below; any other id may be an account of one of them. */
+const KNOWN_CACHE_RATE_TYPES: ReadonlySet<string> = new Set(["openai", "openai-codex", "anthropic"]);
+
 export function estimateTaskCostUsd(
   profile: ModelProfile | undefined,
   providerId: string,
@@ -41,6 +45,7 @@ export function estimateTaskCostUsd(
   outputTokens: number,
   cacheReadTokens?: number,
   cacheWriteTokens?: number,
+  configDir?: string,
 ): number | undefined {
   if (profile === undefined) return undefined;
   const priceIn = profile.priceInputPerMillion.value;
@@ -50,9 +55,11 @@ export function estimateTaskCostUsd(
   // OWN cached-input rate is researched and named here explicitly.
   let cacheReadMultiplier = 1;
   let cacheWriteMultiplier = 1;
-  if (providerId === "openai" || providerId === "openai-codex") {
+  // An account (`openai-codex-2`) is billed like its type.
+  const type = KNOWN_CACHE_RATE_TYPES.has(providerId) ? providerId : providerTypeOf(providerId, configDir);
+  if (type === "openai" || type === "openai-codex") {
     cacheReadMultiplier = OPENAI_CACHED_INPUT_DISCOUNT;
-  } else if (providerId === "anthropic") {
+  } else if (type === "anthropic") {
     // flow 387 T16: Anthropic's adapter folds cache reads AND writes into
     // `inputTokens` (both subsets), each billed at its own multiple of the
     // input rate.
@@ -93,6 +100,7 @@ export function estimateTurnCostUsd(input: {
     input.outputTokens,
     input.cacheReadTokens,
     input.cacheWriteTokens,
+    input.userConfigDir,
   );
 }
 

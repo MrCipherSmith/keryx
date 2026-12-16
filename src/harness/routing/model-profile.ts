@@ -47,6 +47,8 @@ import { ensureKeryxConfigDir, keryxConfigDir, readConfigFile, writeOwnerOnlyFil
 import { updateConfigFile } from "../../lib/config-update";
 import { withFileLock } from "../../lib/fs";
 import { loadShellConfig, shellConfigPath } from "../../lib/shell-config";
+// Import cycle (through `commands/providers`): used only inside functions.
+import { listProviderAccounts } from "../../lib/provider-accounts";
 import { MODEL_RANK_HINTS, TIER_RANK_HINTS, pinHintsFor, rankModelId, type ModelRankHint } from "../../gdskills/model-tier";
 import type { AvailablePredicate } from "./table";
 
@@ -630,7 +632,28 @@ export function loadStoredModelProfiles(dir?: string): Record<string, ModelProfi
  */
 export function loadModelProfiles(dir?: string, now: () => number = Date.now): Record<string, ModelProfile> {
   const nowIso = new Date(now()).toISOString();
-  return { ...curatedSeedProfiles(nowIso), ...loadStoredModelProfiles(dir) };
+  return withAccountAliases({ ...curatedSeedProfiles(nowIso), ...loadStoredModelProfiles(dir) }, dir);
+}
+
+/**
+ * Flow 542: a further account (`deepseek-2`) serves its type's models, so until
+ * it has a stored profile of its own it sees the TYPE's profiles (stored or
+ * curated) under its own id — the same context length and price for tiers and
+ * cost estimates. An account with any profile of its own gets no aliases: its
+ * refreshes are its catalogue. Never written to disk.
+ */
+function withAccountAliases(profiles: Record<string, ModelProfile>, dir?: string): Record<string, ModelProfile> {
+  const owners = new Set(Object.values(profiles).map((profile) => profile.providerId));
+  const out = { ...profiles };
+  for (const account of listProviderAccounts(dir)) {
+    if (account.id === account.type || owners.has(account.id)) continue;
+    for (const profile of Object.values(profiles)) {
+      if (profile.providerId === account.type) {
+        out[profileKey(account.id, profile.modelId)] = { ...profile, providerId: account.id };
+      }
+    }
+  }
+  return out;
 }
 
 /** `AvailablePredicate` (`./table.ts`) built from a profile map (AC10). A `"model"` id with no profile at all is treated as available — no data is not evidence of absence. */
