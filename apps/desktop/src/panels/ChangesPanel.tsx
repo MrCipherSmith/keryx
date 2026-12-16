@@ -2,7 +2,8 @@ import { Button, IconButton } from "../components/Button";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Spinner } from "../components/ui";
-import { highlightToHtml, languageForPath } from "../components/highlight";
+import { DiffLines, highlightDiffLines, type DiffSide } from "../components/diff/DiffLines";
+import { languageForPath } from "../components/highlight";
 import { numberedDiffLines, type NumberedDiffLine } from "../components/unifiedDiff";
 import { errMessage } from "../lib/format";
 import { gitChanges, gitFileDiff, gitInfo, type ChangedFile, type FileDiff } from "../platform/commands";
@@ -22,7 +23,7 @@ export interface ChangesApi {
 }
 const HOST: ChangesApi = { changes: gitChanges, fileDiff: gitFileDiff, info: gitInfo };
 
-type Side = "new" | "old";
+type Side = DiffSide;
 interface Selection { side: Side; anchor: number; start: number; end: number }
 type Loaded<T> = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; value: T };
 
@@ -185,10 +186,8 @@ function DiffBody({ diff, canComment, onComment }: { diff: FileDiff; canComment:
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const lines = useMemo(() => (diff.text ? numberedDiffLines(diff.text) : []), [diff.text]);
   const lang = languageForPath(diff.path);
-  const html = useMemo(
-    () => lines.slice(0, shown).map((l) => (l.kind === "add" || l.kind === "del" || l.kind === "ctx") && lang ? highlightToHtml(l.text.slice(1), lang) : null),
-    [lines, shown, lang],
-  );
+  const visible = useMemo(() => lines.slice(0, shown), [lines, shown]);
+  const html = useMemo(() => highlightDiffLines(visible, lang), [visible, lang]);
   // The diff changed under an open selection (a re-read): the line numbers may no longer mean the same lines.
   useEffect(() => setSel(null), [diff.text]);
 
@@ -203,7 +202,7 @@ function DiffBody({ diff, canComment, onComment }: { diff: FileDiff; canComment:
     return n !== undefined && n >= sel.start && n <= sel.end;
   };
   let formAfter = -1;
-  if (sel) lines.slice(0, shown).forEach((l, i) => { if (numberOf(l, sel.side) === sel.end) formAfter = i; });
+  if (sel) visible.forEach((l, i) => { if (numberOf(l, sel.side) === sel.end) formAfter = i; });
   const pick = (side: Side, line: number, shift: boolean) => {
     setNotice(null);
     setSel((cur) => extendSelection(cur, side, line, shift));
@@ -221,69 +220,41 @@ function DiffBody({ diff, canComment, onComment }: { diff: FileDiff; canComment:
   return (
     <>
       {notice ? <div className={`changes-note${notice.ok ? "" : " changes-error"}`} role={notice.ok ? "status" : "alert"}>{notice.text}</div> : null}
-      <div className="changes-lines" role="group" aria-label={`Diff of ${diff.path}`}>
-        {lines.slice(0, shown).map((l, i) => (
-          <div key={i} className="changes-row-group">
-            <div className={`changes-line changes-${l.kind}${inSel(l) ? " is-selected" : ""}`}>
-              <Gutter line={l} side="old" enabled={canComment} onPick={pick} />
-              <Gutter line={l} side="new" enabled={canComment} onPick={pick} />
-              {html[i] ? (
-                <span className="changes-code hljs">
-                  <span className="changes-sign">{l.text[0]}</span>
-                  <span dangerouslySetInnerHTML={{ __html: html[i] ?? "" }} />
-                </span>
-              ) : (
-                <span className="changes-code">{l.text || " "}</span>
-              )}
+      <DiffLines
+        lines={visible}
+        html={html}
+        ariaLabel={`Diff of ${diff.path}`}
+        isSelected={inSel}
+        canPick={canComment}
+        onPickLine={pick}
+        renderAfter={(i) => (sel && i === formAfter ? (
+          <form className="changes-comment" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+            <label className="changes-comment-label">
+              Comment on {sel.side === "old" ? "old " : ""}line{sel.end > sel.start ? `s ${sel.start}-${sel.end}` : ` ${sel.start}`}
+              <textarea
+                rows={2}
+                value={text}
+                autoFocus
+                placeholder="What should change here?"
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") { e.preventDefault(); setSel(null); }
+                  else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); }
+                }}
+              />
+            </label>
+            <div className="changes-comment-actions">
+              <Button type="button" size="sm" onClick={() => setSel(null)}>Cancel</Button>
+              <Button type="submit" size="sm" variant="primary" disabled={!text.trim()}>Add comment</Button>
             </div>
-            {sel && i === formAfter ? (
-              <form className="changes-comment" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-                <label className="changes-comment-label">
-                  Comment on {sel.side === "old" ? "old " : ""}line{sel.end > sel.start ? `s ${sel.start}-${sel.end}` : ` ${sel.start}`}
-                  <textarea
-                    rows={2}
-                    value={text}
-                    autoFocus
-                    placeholder="What should change here?"
-                    onChange={(e) => setText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") { e.preventDefault(); setSel(null); }
-                      else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); }
-                    }}
-                  />
-                </label>
-                <div className="changes-comment-actions">
-                  <Button type="button" size="sm" onClick={() => setSel(null)}>Cancel</Button>
-                  <Button type="submit" size="sm" variant="primary" disabled={!text.trim()}>Add comment</Button>
-                </div>
-              </form>
-            ) : null}
-          </div>
-        ))}
-      </div>
+          </form>
+        ) : null)}
+      />
       {lines.length > shown ? (
         <Button type="button" size="sm" className="changes-more" onClick={() => setShown((n) => n + LINE_CAP)}>
           Show {Math.min(LINE_CAP, lines.length - shown)} more lines
         </Button>
       ) : null}
     </>
-  );
-}
-
-function Gutter({ line, side, enabled, onPick }: { line: NumberedDiffLine; side: Side; enabled: boolean; onPick: (side: Side, line: number, shift: boolean) => void }) {
-  const n = side === "new" ? line.newNo : line.oldNo;
-  if (n === undefined) return <span className={`changes-gutter changes-gutter-${side}`} />;
-  return enabled ? (
-    <button
-      type="button"
-      className={`changes-gutter changes-gutter-${side} is-pickable`}
-      aria-label={`Comment on ${side} line ${n}`}
-      title="Click to comment; Shift-click extends the range"
-      onClick={(e) => onPick(side, n, e.shiftKey)}
-    >
-      {n}
-    </button>
-  ) : (
-    <span className={`changes-gutter changes-gutter-${side}`}>{n}</span>
   );
 }
