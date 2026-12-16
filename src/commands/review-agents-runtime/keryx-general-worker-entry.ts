@@ -4,7 +4,8 @@ import { makeProvider } from "../../harness/provider/make-provider";
 import { loadShellConfig } from "../../lib/shell-config";
 import { providerByName } from "../providers";
 import { oauthEnvKeyFor } from "../../lib/oauth/grants";
-import { accountCredentialEnv, providerTypeOf } from "../../lib/provider-accounts";
+import { providerTypeOf } from "../../lib/provider-accounts";
+import { furtherAccountCredential } from "../../lib/provider-account-rules";
 import type { ReviewAgentAdapterRequest } from "../../review/agents/types";
 import { createExternalBridgeClientFromEnv } from "../../review/agents/external-transport";
 import { requestBudgetFile } from "../../review/request-budget";
@@ -58,9 +59,9 @@ export function scopedProviderCredentials(provider: string, configDir: string): 
   } as const)[type as "anthropic" | "openai" | "gemini"];
   if (envKey === undefined) return {};
   if (type !== provider) {
-    // Over an empty env the only value set is the account's own credential.
-    const own = accountCredentialEnv(provider, {}, configDir)[envKey];
-    return typeof own === "string" && own.length > 0 ? { [envKey]: own } : {};
+    // The account's own key or access token only, never the first account's.
+    const own = furtherAccountCredential(provider, configDir);
+    return own !== undefined ? { [envKey]: own } : {};
   }
   const apiKey = saved.apiKeys?.[envKey];
   if (typeof apiKey === "string" && apiKey.length > 0) return { [envKey]: apiKey };

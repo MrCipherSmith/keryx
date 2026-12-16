@@ -32,7 +32,9 @@
 // account again, so a failed add leaves nothing. A new account's API key goes
 // into its record only — never `saveApiKey`, never the env. An api-key connect
 // to an existing further account replaces that account's key, after the new
-// key passed the live check.
+// key passed the live check. Rules every surface shares (the locked endpoints,
+// a custom provider's account-id refusal, an account's own credential, the
+// add-verify-remove of a new account) come from `../lib/provider-account-rules`.
 
 import { randomUUID } from "node:crypto";
 import { httpUrl, isCustomProviderName } from "./provider-input";
@@ -42,9 +44,6 @@ import {
   connectionProviderByName,
   customCompatProviders,
   disconnectProvider,
-  fetchAnthropicModels,
-  fetchOpenAiCompatModelsDetailed,
-  MODELS_FETCH_TIMEOUT_MS,
   modelsFailureLine,
   providerByName,
   resolveModelsForPicker,
@@ -57,21 +56,26 @@ import type { SearchProviderController } from "../harness/search";
 import { removeCustomCompatProvider, saveCustomCompatProvider } from "../lib/provider-config";
 import { authCatalogEntry, catalogMethods, catalogRefusal, type AuthMethodKind } from "../lib/oauth/catalog";
 import type { OAuthFetch } from "../lib/oauth/device-code";
-import { applyOAuthAccessToEnv, envWithOAuthAccess, loadOAuthGrant, oauthAccessToken } from "../lib/oauth/grants";
+import { applyOAuthAccessToEnv, envWithOAuthAccess, oauthAccessToken } from "../lib/oauth/grants";
 import { loginDeviceCode } from "../lib/oauth/login";
 import {
-  accountCredentialEnv,
-  addProviderAccount,
   isAccountableType,
+  isFurtherAccount,
   listProviderAccounts,
   nextAccountId,
   ProviderAccountError,
   providerTypeOf,
-  removeProviderAccount,
   renameProviderAccount,
   setProviderAccountKey,
   type ProviderAccountSummary,
 } from "../lib/provider-accounts";
+import {
+  customProviderAccountRefusal,
+  furtherAccountCredential,
+  furtherAccountHasCredential,
+  isEndpointLockedType,
+  withNewProviderAccount,
+} from "../lib/provider-account-rules";
 import {
   envWithSavedApiKeys,
   loadShellConfig,
@@ -92,6 +96,8 @@ export interface ProviderRow {
   readonly id: string;
   /** The display name: an account's name when it has a record, else the provider's label. */
   readonly label: string;
+  /** The display name of the row's provider TYPE (`DeepSeek`), never an account's name: what a renamed account is "of". */
+  readonly typeLabel: string;
   /** A further account (`deepseek-2`): the provider type it is an account of. Absent on a type's own row. */
   readonly accountOf?: string;
   /** A connected type that can have more accounts: the id the next one would get, to prefill its name. */
@@ -146,8 +152,6 @@ export interface AcpProvidersHandlers {
 }
 
 const DEFAULT_OLLAMA_URL = "http://localhost:11434";
-/** Hosts whose API endpoint comes from a token exchange or is fixed: the endpoint is never edited. */
-const LOCKED_ENDPOINT_PROVIDERS: readonly string[] = ["github-copilot", "openai", "openai-codex"];
 /** How long one provider's reachability probe may take while listing. */
 const LIST_PROBE_TIMEOUT_MS = 3_000;
 const REDACTED = "[redacted]";
@@ -172,13 +176,18 @@ function optionalString(obj: Record<string, unknown>, field: string, method: str
   return value;
 }
 
-/** `newAccount: { name? }` of `connect`/`login`; absent (or null) is the request as it always was. */
+/** `newAccount: { name?, requestId? }` of `connect`/`login`; absent (or null) is the request as it always was. */
 function newAccountOf(obj: Record<string, unknown>, method: string): NewAccountRequest | undefined {
   const value = obj["newAccount"];
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "object" || Array.isArray(value)) refuse(`${method}: newAccount must be an object`, { field: "newAccount" });
-  const name = optionalString(value as Record<string, unknown>, "name", method);
-  return name !== undefined && name.trim().length > 0 ? { name } : {};
+  const fields = value as Record<string, unknown>;
+  const name = optionalString(fields, "name", method);
+  const requestId = optionalString(fields, "requestId", method);
+  return {
+    ...(name !== undefined && name.trim().length > 0 ? { name } : {}),
+    ...(requestId !== undefined ? { requestId } : {}),
+  };
 }
 
 const errorMessage = (error: unknown, fallback: string): string => (error instanceof Error ? error.message : fallback);
@@ -196,12 +205,14 @@ const GEMINI_ENTRY: DetectedProvider = { name: "gemini", models: [], label: "Goo
 /** Names a custom provider may not take: built-ins win over a custom entry of the same name, so it would never be used. */
 const RESERVED_NAMES: readonly string[] = ["fake", "ollama", "anthropic", "gemini", "openai", "openai-codex"];
 
-/** `<type>-<n>`: the shape of an id keryx gives a further account (operator decision, flow 542). */
-const ACCOUNT_ID_SHAPE = /^(.+)-(\d+)$/;
-
 /** What `newAccount` asks for: a further account of the request's provider type, optionally named. */
 interface NewAccountRequest {
   readonly name?: string;
+  /**
+   * `login` only: the client's own tag for this login, echoed in its `login_challenge` so a client
+   * running several logins ties each challenge to the login that asked for it.
+   */
+  readonly requestId?: string;
 }
 
 interface LoginRun {
@@ -231,9 +242,9 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
   /** The provider type of `id`: an account's stored type, else `id` itself. */
   const typeOf = (id: string): string => providerTypeOf(id, dir);
   /** An account other than the first of its type (it has a record naming another type). */
-  const isFurtherAccount = (id: string): boolean => typeOf(id) !== id;
+  const furtherAccount = (id: string): boolean => isFurtherAccount(id, dir);
   /** Endpoints fixed by the vendor are fixed for every account of the type. */
-  const endpointLocked = (id: string): boolean => LOCKED_ENDPOINT_PROVIDERS.includes(typeOf(id));
+  const endpointLocked = (id: string): boolean => isEndpointLockedType(typeOf(id));
   const accountsById = (): Map<string, ProviderAccountSummary> => new Map(listProviderAccounts(dir).map((account) => [account.id, account]));
 
   /** The provider as the picker would list it, with the endpoint the shell saved for it. */
@@ -252,7 +263,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
         models: [...registry.models],
         label: account?.name ?? registry.label,
         // A further account's entry already carries its endpoint (saved, else the type's).
-        baseUrl: isFurtherAccount(id) ? registry.baseUrl : resolveProviderBaseUrl(registry, env),
+        baseUrl: furtherAccount(id) ? registry.baseUrl : resolveProviderBaseUrl(registry, env),
         ...(registry.chatPath !== undefined ? { chatPath: registry.chatPath } : {}),
         ...(registry.modelsPath !== undefined ? { modelsPath: registry.modelsPath } : {}),
         ...(registry.note !== undefined ? { note: registry.note } : {}),
@@ -275,21 +286,25 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
   function secretsFor(provider: DetectedProvider, extra: readonly (string | undefined)[] = []): (string | undefined)[] {
     const registry = providerByName(provider.name, dir);
     const held = provider.envKey === undefined ? undefined : credentialEnv()[provider.envKey];
-    // A further account's own key (over an empty env, the only value it can set).
-    const own = provider.envKey === undefined ? undefined : accountCredentialEnv(provider.name, {}, dir)[provider.envKey];
+    // A further account's own key or access token.
+    const own = furtherAccountCredential(provider.name, dir);
     return [...extra, held, own, registry?.apiKey];
   }
 
-  /** A further account is connected by its OWN credential: its grant, or its key (or grok/copilot access). */
-  const furtherAccountConnected = (id: string): boolean =>
-    loadOAuthGrant(id, dir) !== undefined ||
-    Object.values(accountCredentialEnv(id, {}, dir)).some((value) => typeof value === "string" && value.length > 0);
+  /** The display name of provider TYPE `type` (`DeepSeek`), whatever its accounts are called; `fallback` when keryx has none. */
+  function typeLabelOf(type: string, fallback: string): string {
+    if (type === "ollama") return "Ollama";
+    if (type === "gemini") return GEMINI_ENTRY.label ?? fallback;
+    return connectionProviderByName(type, dir)?.label ?? fallback;
+  }
 
   // ---- list ----------------------------------------------------------------
 
   async function rowFor(provider: DetectedProvider, probed: boolean, accounts: ReadonlyMap<string, ProviderAccountSummary>): Promise<ProviderRow> {
     const account = accounts.get(provider.name);
     const accountOf = account !== undefined && account.type !== provider.name ? account.type : undefined;
+    // A first account renamed `Main` has a record too: its label is the name, its type label the type's.
+    const typeLabel = typeLabelOf(accountOf ?? provider.name, account === undefined ? labelOf(provider) : provider.name);
     const registry = providerByName(provider.name, dir);
     const custom = accountOf === undefined && customCompatProviders(dir).some((entry) => entry.name === provider.name);
     const keyless = provider.name === "ollama" || registry?.requiresApiKey === false;
@@ -299,7 +314,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     if (provider.name === "ollama") {
       connected = probed; // detected = it answered on `/api/tags`
     } else if (accountOf !== undefined) {
-      connected = furtherAccountConnected(provider.name);
+      connected = furtherAccountHasCredential(provider.name, dir);
     } else if (provider.name === "openai-codex") {
       connected = oauthAccessToken("openai-codex", dir) !== undefined;
     } else if (custom) {
@@ -315,6 +330,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     return {
       id: provider.name,
       label: account?.name ?? labelOf(provider),
+      typeLabel,
       ...(accountOf !== undefined ? { accountOf } : {}),
       ...(offersAccount ? { nextAccountId: nextAccountId(provider.name, dir) } : {}),
       connected,
@@ -447,7 +463,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     }
     if (apiKey.length === 0) return { ok: false, error: "An API key is required.", retry: "credential" };
     // Its key lives in its own record; the path below would save it as the FIRST account's key.
-    if (isFurtherAccount(provider.name)) return replaceAccountKey(provider, apiKey);
+    if (furtherAccount(provider.name)) return replaceAccountKey(provider, apiKey);
     const locked = endpointLocked(provider.name);
     let baseUrl = provider.baseUrl;
     if (baseUrlRaw !== undefined && baseUrlRaw.trim().length > 0 && !locked) {
@@ -490,14 +506,16 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
 
   /**
    * `provider`'s live model list fetched with `apiKey` rather than the key saved for it, so a key can
-   * be checked before it is stored. A type with no live list here (gemini) answers its curated list,
-   * as `resolveModelsForPicker` does for it.
+   * be checked before it is stored. The probe is the account's TYPE row at the account's own
+   * endpoint, with `apiKey` on the type's env key: `resolveModelsForPicker` then dispatches by type
+   * as it does for every other list (a type with no live list here, gemini, answers its curated one),
+   * and no stored account credential can stand in for the key under test.
    */
   async function modelsWithKey(provider: DetectedProvider, apiKey: string): Promise<ModelsResolveResult> {
-    if (typeOf(provider.name) === "anthropic") return fetchAnthropicModels(fetchImpl, apiKey, { timeoutMs: MODELS_FETCH_TIMEOUT_MS });
-    const entry = providerByName(provider.name, dir);
-    if (entry === undefined) return { models: [...provider.models], source: "fallback" };
-    return fetchOpenAiCompatModelsDetailed(fetchImpl, entry, apiKey, { ...(dir !== undefined ? { configDir: dir } : {}) });
+    const envKey = provider.envKey;
+    const probe = { ...provider, name: typeOf(provider.name) };
+    const probeEnv = envKey === undefined ? { ...env } : { ...env, [envKey]: apiKey };
+    return resolveModelsForPicker(fetchImpl, probe, probeEnv, { ...(dir !== undefined ? { configDir: dir } : {}) });
   }
 
   /**
@@ -522,23 +540,15 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     }
   }
 
-  /**
-   * Undo a new account whose add failed: its record, key, grant and endpoint. Returns a sentence to
-   * append to the error when even that failed, so the operator learns an account was left behind.
-   */
-  function discardAccount(id: string): string {
-    try {
-      removeProviderAccount(id, dir);
-      return "";
-    } catch (error) {
-      return ` The unfinished account ${id} could not be removed: ${errorMessage(error, "the config could not be written")}`;
-    }
-  }
+  /** The sentence appended to an error when a failed new account could not be removed again. */
+  const leftoverSentence = (id: string, leftover: string | undefined): string =>
+    leftover === undefined ? "" : ` The unfinished account ${id} could not be removed: ${leftover}`;
 
   /**
    * Add a further account of `provider`'s type with `apiKey` (flow 542): the key goes into the
    * account's record only, the endpoint is saved under the account id, and the live `/models`
-   * check runs with the account's own credential. Any failure removes the account again.
+   * check runs with the account's own credential. Any failure removes the account again
+   * (`withNewProviderAccount`).
    */
   async function connectNewAccount(provider: DetectedProvider, apiKey: string, baseUrlRaw: string | undefined, request: NewAccountRequest): Promise<ConnectResult> {
     const type = provider.name;
@@ -554,26 +564,36 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
       if (baseUrl === undefined) return { ok: false, error: "The base URL must start with http:// or https://", retry: "base-url" };
     }
     const secrets = [apiKey, ...secretsFor(provider)];
-    let id: string;
-    try {
-      // Refuses a type that cannot have accounts (ollama, a custom provider) and a bad name, saving nothing.
-      id = addProviderAccount(type, { apiKey, ...(request.name !== undefined ? { name: request.name } : {}) }, dir);
-    } catch (error) {
-      return { ok: false, error: redactSecrets(errorMessage(error, `${label}: the account could not be added`), secrets) };
-    }
-    try {
-      if (baseUrl !== undefined && baseUrl !== provider.baseUrl) saveProviderBaseUrl(id, baseUrl, dir);
-      const probe = lookup(id) ?? { ...provider, name: id };
-      const models = await resolveModelsForPicker(fetchImpl, probe, env, { ...(dir !== undefined ? { configDir: dir } : {}) });
-      if (models.failure !== undefined || models.models.length === 0) {
-        const outcome = failureOutcome(label, models.failure, locked, secrets);
-        return { ...outcome, error: `${outcome.error ?? ""}${discardAccount(id)}` };
-      }
-      host.onProvidersChanged();
-      return { ok: true, providerId: id, models: models.models.length };
-    } catch (error) {
-      const left = discardAccount(id);
-      return { ok: false, error: redactSecrets(`${errorMessage(error, `${label} could not be connected`)}${left}`, secrets) };
+    // Refuses a type that cannot have accounts (ollama, a custom provider) and a bad name, saving nothing.
+    const run = await withNewProviderAccount<ConnectResult>(
+      type,
+      { apiKey, ...(request.name !== undefined ? { name: request.name } : {}) },
+      async (id) => {
+        // Compared with the endpoint THIS account would get, not the type row's: that one is the
+        // first account's saved endpoint, which a new account never inherits.
+        if (baseUrl !== undefined && baseUrl !== lookup(id)?.baseUrl) saveProviderBaseUrl(id, baseUrl, dir);
+        const probe = lookup(id) ?? { ...provider, name: id };
+        const models = await resolveModelsForPicker(fetchImpl, probe, env, { ...(dir !== undefined ? { configDir: dir } : {}) });
+        if (models.failure !== undefined || models.models.length === 0) {
+          return { ok: false, value: failureOutcome(label, models.failure, locked, secrets) };
+        }
+        return { ok: true, value: { ok: true, providerId: id, models: models.models.length } };
+      },
+      dir,
+    );
+    switch (run.kind) {
+      case "refused":
+        return { ok: false, error: redactSecrets(run.reason, secrets) };
+      case "kept":
+        host.onProvidersChanged();
+        return run.value;
+      case "removed":
+        return { ...run.value, error: `${run.value.error ?? ""}${redactSecrets(leftoverSentence(run.id, run.leftover), secrets)}` };
+      case "threw":
+        return {
+          ok: false,
+          error: redactSecrets(`${errorMessage(run.error, `${label} could not be connected`)}${leftoverSentence(run.id, run.leftover)}`, secrets),
+        };
     }
   }
 
@@ -623,13 +643,6 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     }
   }
 
-  /** A stored account id, or `<accountable built-in type>-<n>` — an id an account could be given. */
-  function isAccountIdName(name: string): boolean {
-    if (accountsById().has(name)) return true;
-    const shape = ACCOUNT_ID_SHAPE.exec(name);
-    return shape !== null && isAccountableType(shape[1] ?? "");
-  }
-
   async function connectCustom(custom: Record<string, unknown>): Promise<ConnectResult> {
     const name = typeof custom["name"] === "string" ? custom["name"].trim() : "";
     const baseUrlRaw = typeof custom["baseUrl"] === "string" ? custom["baseUrl"].trim() : "";
@@ -637,9 +650,9 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     if (!isCustomProviderName(name)) {
       return { ok: false, error: "A provider name is letters, digits, '.', '_' or '-' (up to 64, starting with a letter or digit)." };
     }
-    if (isAccountIdName(name)) {
-      return { ok: false, error: `"${name}" is the id of a provider account, or one keryx gives to accounts; choose another name` };
-    }
+    // The TUI wizard's rule, from one place: a stored account id or `<accountable type>-<n>`, any case.
+    const accountRefusal = customProviderAccountRefusal(name, dir);
+    if (accountRefusal !== undefined) return { ok: false, error: accountRefusal };
     if (RESERVED_NAMES.includes(name) || providerByName(name, dir) !== undefined) {
       return { ok: false, error: `"${name}" is already a provider; choose another name` };
     }
@@ -706,45 +719,15 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
   type LoginResult = { outcome: "connected" | "cancelled" | "failed"; error?: string; providerId?: string };
 
   /**
-   * `newAccount` login: create the account of type `type` that the device login then runs under.
-   * The id, or the reply that refuses it (a type with no device login, a refused name or type).
+   * One device login under account id `providerId`, answered as the request's reply. `requestId`
+   * (a new-account login's client tag) is echoed in the challenge.
    */
-  function openLoginAccount(type: string, request: NewAccountRequest): { id: string } | { refused: LoginResult } {
-    if (isAccountableType(type) && !catalogMethods(type, dir).includes("device-code")) {
-      return { refused: { outcome: "failed", error: catalogRefusal(type, dir) ?? `${type} has no device login` } };
-    }
-    try {
-      return { id: addProviderAccount(type, request.name !== undefined ? { name: request.name } : {}, dir) };
-    } catch (error) {
-      if (error instanceof ProviderAccountError) return { refused: { outcome: "failed", error: error.message } };
-      throw error;
-    }
-  }
-
-  async function handleLogin(params: unknown): Promise<LoginResult> {
-    const method = KERYX_ACP_EXTENSION_METHODS.providersLogin;
-    host.requireInitialized(method);
-    const obj = requireObjectParams(params, method);
-    const requested = requireStringField(obj, "providerId", method);
-    requireProvider(method, requested);
-    const newAccount = newAccountOf(obj, method);
-    let providerId = requested;
-    if (newAccount !== undefined) {
-      const opened = openLoginAccount(requested, newAccount);
-      if ("refused" in opened) return opened.refused;
-      providerId = opened.id;
-    }
-    // A new account's reply names it; a failed or cancelled one is removed again (nothing is left).
-    const finish = (result: LoginResult): LoginResult => {
-      if (newAccount === undefined) return result;
-      const left = result.outcome === "connected" ? "" : discardAccount(providerId);
-      return { ...result, ...(left.length > 0 ? { error: `${result.error ?? "The account was not added."}${left}` } : {}), providerId };
-    };
+  async function runLogin(providerId: string, requestId: string | undefined): Promise<LoginResult> {
     // One login per account id at a time; two accounts of one type may log in side by side.
     if ([...logins.values()].some((run) => run.providerId === providerId)) {
-      return finish({ outcome: "failed", error: "A login for this provider is already in progress." });
+      return { outcome: "failed", error: "A login for this provider is already in progress." };
     }
-    const accountOf = isFurtherAccount(providerId) ? typeOf(providerId) : undefined;
+    const accountOf = furtherAccount(providerId) ? typeOf(providerId) : undefined;
     const loginId = newId();
     const controller = new AbortController();
     logins.set(loginId, { providerId, controller });
@@ -760,6 +743,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
             loginId,
             providerId,
             ...(accountOf !== undefined ? { accountOf } : {}),
+            ...(requestId !== undefined ? { requestId } : {}),
             userCode: challenge.userCode,
             verificationUri: challenge.verificationUri,
             ...(challenge.verificationUriComplete !== undefined ? { verificationUriComplete: challenge.verificationUriComplete } : {}),
@@ -767,17 +751,59 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
           });
         },
       });
-      if (controller.signal.aborted) return finish({ outcome: "cancelled" });
-      if (!result.ok) return finish({ outcome: "failed", error: result.error });
+      if (controller.signal.aborted) return { outcome: "cancelled" };
+      if (!result.ok) return { outcome: "failed", error: result.error };
       applyOAuthAccessToEnv(dir);
       host.onProvidersChanged();
-      return finish({ outcome: "connected" });
+      return { outcome: "connected" };
     } catch (error) {
-      if (controller.signal.aborted) return finish({ outcome: "cancelled" });
-      return finish({ outcome: "failed", error: errorMessage(error, "device authorization failed") });
+      if (controller.signal.aborted) return { outcome: "cancelled" };
+      return { outcome: "failed", error: errorMessage(error, "device authorization failed") };
     } finally {
       logins.delete(loginId);
     }
+  }
+
+  /**
+   * `newAccount` login: create an account of type `type`, run the device login under its id, and
+   * remove it again unless the login connected (`withNewProviderAccount`), so a failed or cancelled
+   * login leaves nothing. The reply names the account.
+   */
+  async function loginNewAccount(type: string, request: NewAccountRequest): Promise<LoginResult> {
+    if (isAccountableType(type) && !catalogMethods(type, dir).includes("device-code")) {
+      return { outcome: "failed", error: catalogRefusal(type, dir) ?? `${type} has no device login` };
+    }
+    const run = await withNewProviderAccount<LoginResult>(
+      type,
+      request.name !== undefined ? { name: request.name } : {},
+      async (id) => {
+        const result = await runLogin(id, request.requestId);
+        return { ok: result.outcome === "connected", value: result };
+      },
+      dir,
+    );
+    switch (run.kind) {
+      case "refused":
+        return { outcome: "failed", error: run.reason };
+      case "kept":
+        return { ...run.value, providerId: run.id };
+      case "removed": {
+        const left = leftoverSentence(run.id, run.leftover);
+        return { ...run.value, ...(left.length > 0 ? { error: `${run.value.error ?? "The account was not added."}${left}` } : {}), providerId: run.id };
+      }
+      case "threw":
+        return { outcome: "failed", error: `${errorMessage(run.error, "device authorization failed")}${leftoverSentence(run.id, run.leftover)}`, providerId: run.id };
+    }
+  }
+
+  async function handleLogin(params: unknown): Promise<LoginResult> {
+    const method = KERYX_ACP_EXTENSION_METHODS.providersLogin;
+    host.requireInitialized(method);
+    const obj = requireObjectParams(params, method);
+    const requested = requireStringField(obj, "providerId", method);
+    requireProvider(method, requested);
+    const newAccount = newAccountOf(obj, method);
+    return newAccount === undefined ? runLogin(requested, undefined) : loginNewAccount(requested, newAccount);
   }
 
   // ---- rename --------------------------------------------------------------

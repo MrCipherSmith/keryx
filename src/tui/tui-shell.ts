@@ -395,21 +395,24 @@ import { loginDeviceCode } from "../lib/oauth/login";
 import { openVerificationUrl } from "../lib/oauth/open-url";
 import { envWithSavedApiKeys, loadShellConfig, noteSavedCredentialEnv, saveApiKey, saveProviderBaseUrl, saveShellConfig, updateShellConfig } from "../lib/shell-config";
 import { saveCustomCompatProvider } from "../lib/provider-config";
-import { accountCredentialEnv, nextAccountId, providerAccountName, providerTypeOf } from "../lib/provider-accounts";
+import { isFurtherAccount, nextAccountId, providerAccountName, providerTypeOf, setProviderAccountKey } from "../lib/provider-accounts";
 import {
-  abandonAccount,
+  customProviderAccountRefusal,
+  furtherAccountCredential,
+  isEndpointLockedType,
+  withNewProviderAccount,
+} from "../lib/provider-account-rules";
+import {
   accountRowLabel,
   addAccountOfferTypes,
   addAccountRow,
   addAccountRowType,
   canRenameAccount,
-  createAccountForConnect,
-  customProviderAccountRefusal,
   hasConnectCredential,
   loadAccountIndex,
+  newAccountNameOption,
   newAccountRow,
   renameAccountForConnect,
-  saveAccountApiKey,
   stepConnectRowAction,
   type AccountIndex,
   type ConnectRowAction,
@@ -830,7 +833,7 @@ export async function filterConnectedDetectedProviders(
     // the env or the saved slot, which hold the first account's.
     const type = providerTypeOf(prov.name, options.configDir);
     const ownKey = (key: string): string | undefined =>
-      type === prov.name ? env[key] ?? loadShellConfig(options.configDir).apiKeys?.[key] : accountCredentialEnv(prov.name, {}, options.configDir)[key];
+      type === prov.name ? env[key] ?? loadShellConfig(options.configDir).apiKeys?.[key] : furtherAccountCredential(prov.name, options.configDir);
     if (type === "openai-codex") {
       if (oauthAccessToken(prov.name, options.configDir) === undefined) continue;
       const result = await fetchOpenAiCodexModels(fetchFn, {
@@ -1025,15 +1028,20 @@ async function promptCustomProviderWizard(otui: OpenTui, target: StepTarget, con
       return undefined; // Esc at the first step → cancel the wizard
     }
     const name = nameStep.value;
-    if (name.length === 0 || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name) || providerByName(name, configDir) !== undefined) {
+    if (name.length === 0 || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) {
       accountRefusal = undefined;
-      continue; // invalid or colliding with an existing provider → re-prompt
+      continue; // invalid → re-prompt
     }
     // Flow 542: a stored account id, or an id an account could be given
-    // (`deepseek-2`), is refused with the reason.
+    // (`deepseek-2`), is refused with the reason. Checked BEFORE the collision
+    // with an existing provider: `providerByName` resolves a stored account id
+    // too, and that branch has no reason to show.
     accountRefusal = customProviderAccountRefusal(name, configDir);
     if (accountRefusal !== undefined) {
       continue;
+    }
+    if (providerByName(name, configDir) !== undefined) {
+      continue; // colliding with an existing provider → re-prompt
     }
     while (true) {
       const urlStep = await promptCustomFieldStep(otui, target, {
@@ -3889,7 +3897,7 @@ async function runProviderConnectSequence(
   // Decided by TYPE (flow 542): every account of a type locks the same way.
   const type = providerTypeOf(prov.name, deps.configDir);
   const furtherAccount = type !== prov.name;
-  const lockDiscoveredHost = ["github-copilot", "openai", "openai-codex"].includes(type);
+  const lockDiscoveredHost = isEndpointLockedType(type);
   let selectedBaseUrl =
     !setup || prov.baseUrl === undefined || lockDiscoveredHost
       ? prov.baseUrl
@@ -3954,7 +3962,7 @@ async function runProviderConnectSequence(
     if (kr.kind === "key" && furtherAccount) {
       // A further account's key lives on its record only: never `apiKeys`
       // (the first account's slot), never `process.env` (flow 542).
-      saveAccountApiKey(prov.name, kr.value, deps.configDir);
+      setProviderAccountKey(prov.name, kr.value, deps.configDir);
     } else if (kr.kind === "key") {
       process.env[envKey] = kr.value;
       // Set here, not exported by the operator: `shell_exec` withholds it (K-015).
@@ -4076,8 +4084,8 @@ type AddAccountResult =
  * the id it gets; a refusal is shown and asked again), create the account,
  * then run the ordinary connect sequence for the NEW id — its key goes onto the
  * account, its device login runs under the account id. Backing out, a refused
- * credential the operator gives up on, a failed model check or a throw removes
- * the account again, so nothing is left behind.
+ * credential the operator gives up on, a failed or empty model check or a throw
+ * removes the account again (`withNewProviderAccount`), so nothing is left behind.
  */
 async function runAddAccountSequence(
   otui: OpenTui,
@@ -4089,8 +4097,7 @@ async function runAddAccountSequence(
   const suggested = nextAccountId(typeRow.name, deps.configDir);
   let value = suggested;
   let refusal: string | undefined;
-  let id: string | undefined;
-  while (id === undefined) {
+  for (;;) {
     const step = await promptAccountNameStep(otui, target, {
       title: `Name the new ${typeLabel} account`,
       value,
@@ -4098,36 +4105,40 @@ async function runAddAccountSequence(
       ...(refusal !== undefined ? { refusal } : {}),
     });
     if (step.kind === "back") return { kind: "back" };
-    const created = createAccountForConnect(typeRow.name, step.value, suggested, deps.configDir);
-    if (created.ok) id = created.value;
-    else {
-      refusal = created.reason;
-      value = step.value;
+    let label = "";
+    const run = await withNewProviderAccount<AddAccountResult>(
+      typeRow.name,
+      newAccountNameOption(step.value, suggested),
+      async (id) => {
+        label = accountRowLabel({ name: id, models: [] }, typeLabel, loadAccountIndex(deps.configDir));
+        const result = await runProviderConnectSequence(otui, target, newAccountRow(typeRow, id, label, deps.configDir), deps, true, true);
+        if (result.kind === "ready" && result.models.failure === undefined && result.models.models.length > 0) {
+          const row = { ...result.provider, models: result.models.models };
+          return { ok: true, value: { kind: "connected", row, label, modelCount: result.models.models.length } };
+        }
+        if (result.kind === "back") {
+          return { ok: false, value: { kind: "back", ...(result.notice !== undefined ? { notice: `${label}: ${result.notice}` } : {}) } };
+        }
+        const text = result.models.failure !== undefined ? modelsFailureLine(label, result.models.failure) : `${label}: no models returned`;
+        return { ok: false, value: { kind: "failed", text } };
+      },
+      deps.configDir,
+    );
+    switch (run.kind) {
+      case "refused":
+        refusal = run.reason;
+        value = step.value;
+        continue;
+      case "kept":
+        return run.value;
+      case "removed":
+        return run.leftover === undefined ? run.value : { kind: "failed", text: `${label}: not connected, and ${run.leftover}` };
+      case "threw":
+        // The dialog reports the error; a removal that failed as well leaves a record
+        // with no credential, which the Connected tab never lists and Disconnect removes.
+        throw run.error;
     }
   }
-  const label = accountRowLabel({ name: id, models: [] }, typeLabel, loadAccountIndex(deps.configDir));
-  let outcome: AddAccountResult;
-  try {
-    const result = await runProviderConnectSequence(otui, target, newAccountRow(typeRow, id, label, deps.configDir), deps, true, true);
-    if (result.kind === "ready" && result.models.failure === undefined && result.models.models.length > 0) {
-      return { kind: "connected", row: { ...result.provider, models: result.models.models }, label, modelCount: result.models.models.length };
-    }
-    if (result.kind === "back") {
-      outcome = { kind: "back", ...(result.notice !== undefined ? { notice: `${label}: ${result.notice}` } : {}) };
-    } else {
-      outcome = {
-        kind: "failed",
-        text: result.models.failure !== undefined ? modelsFailureLine(label, result.models.failure) : `${label}: no models returned`,
-      };
-    }
-  } catch (error) {
-    // The dialog reports `error`; a removal that fails as well leaves a record
-    // with no credential, which the Connected tab never lists and Disconnect removes.
-    abandonAccount(id, deps.configDir);
-    throw error;
-  }
-  const leftover = abandonAccount(id, deps.configDir);
-  return leftover === undefined ? outcome : { kind: "failed", text: `${label}: not connected, and ${leftover}` };
 }
 
 /** Rename account `provider` from the Connected tab; resolves the notice to show, or `undefined` on Esc. */
@@ -4221,7 +4232,7 @@ async function runProvidersModal(
   const connected = await filterConnectedDetectedProviders(detected, deps);
   // Further accounts (flow 542) listed now or added below. Disconnecting one
   // deletes it, so it leaves the Add tab too; a disconnected provider stays there.
-  const furtherAccounts = new Set(all.filter((d) => providerTypeOf(d.name, deps.configDir) !== d.name).map((d) => d.name));
+  const furtherAccounts = new Set(all.filter((d) => isFurtherAccount(d.name, deps.configDir)).map((d) => d.name));
   const onDisconnected = (name: string, sharedWith: readonly string[]): void => {
     if (furtherAccounts.delete(name)) {
       const at = all.findIndex((d) => d.name === name);

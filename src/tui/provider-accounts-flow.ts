@@ -4,22 +4,23 @@
 // credential counts for the connect sequence's "already has one" shortcut.
 //
 // Kept apart from `tui-shell.ts` so it is tested without a terminal. Every
-// read of the account store goes through `src/lib/provider-accounts.ts`; the
-// one write it adds (an API key onto an existing account record) goes through
-// `updateShellConfig`, like every other writer of `auth.json`.
-import { connectionProviderByName } from "../commands/providers";
+// read and write of the account store goes through the account layer
+// (`src/lib/provider-accounts.ts`); the rules the TUI shares with the ACP
+// providers API — creating and verifying a new account, an account's own
+// credential, a custom provider's refused names, the locked endpoints — come
+// from `src/lib/provider-account-rules.ts`.
 import type { DetectedProvider } from "../commands/select";
 import { loadOAuthGrant } from "../lib/oauth/grants";
+import { furtherAccountCredential } from "../lib/provider-account-rules";
 import {
-  accountCredentialEnv,
-  addProviderAccount,
   isAccountableType,
+  isFurtherAccount,
   listProviderAccounts,
   ProviderAccountError,
-  removeProviderAccount,
+  providerEnvKeys,
   renameProviderAccount,
 } from "../lib/provider-accounts";
-import { loadShellConfig, shellConfigPath, updateShellConfig } from "../lib/shell-config";
+import { loadShellConfig } from "../lib/shell-config";
 import { stepConnectNavAction, type ConnectNavAction } from "./queue-nav";
 
 /** Name prefix of the Add tab's synthetic "another account of <type>" rows. */
@@ -122,19 +123,13 @@ function refusalOf(error: unknown): string {
 }
 
 /**
- * Create a further account of `type` named `entered`. An empty entry, or the
- * suggested id left as it was, takes the default name (the id). A refusal
- * (`validateAccountName`, a type that cannot have accounts) comes back as
- * worded; nothing is saved then. Any other failure throws.
+ * The name a new account is created with from what the name step returned: an
+ * empty entry, or the suggested id left as it was, takes the default name (the
+ * id); anything else is passed on as typed, for the account layer to check.
  */
-export function createAccountForConnect(type: string, entered: string, suggestedId: string, dir?: string): AccountFlowOutcome<string> {
+export function newAccountNameOption(entered: string, suggestedId: string): { name?: string } {
   const trimmed = entered.trim();
-  const name = trimmed.length === 0 || trimmed === suggestedId ? undefined : trimmed;
-  try {
-    return { ok: true, value: addProviderAccount(type, name === undefined ? {} : { name }, dir) };
-  } catch (error) {
-    return { ok: false, reason: refusalOf(error) };
-  }
+  return trimmed.length === 0 || trimmed === suggestedId ? {} : { name: trimmed };
 }
 
 /** Rename account `id`; a refusal comes back as worded and nothing changes. */
@@ -148,56 +143,14 @@ export function renameAccountForConnect(id: string, entered: string, dir?: strin
 }
 
 /**
- * Undo an account the dialog created but did not connect: its record and its
- * grant and endpoint (`removeProviderAccount`). `undefined` when it is gone,
- * else why it could not be removed.
- */
-export function abandonAccount(id: string, dir?: string): string | undefined {
-  try {
-    removeProviderAccount(id, dir);
-    return undefined;
-  } catch (error) {
-    return refusalOf(error);
-  }
-}
-
-/**
- * Store `apiKey` on further account `id`'s own record — never in `apiKeys`,
- * never in `process.env`. Throws {@link ProviderAccountError} when `id` has no
- * record of a type other than itself, or the write fails.
- */
-export function saveAccountApiKey(id: string, apiKey: string, dir?: string): void {
-  let missing = false;
-  const outcome = updateShellConfig((current) => {
-    const record = current.providerAccounts?.[id];
-    if (record === undefined || record.type === id) {
-      missing = true;
-      return undefined;
-    }
-    missing = false;
-    return { ...current, providerAccounts: { ...current.providerAccounts, [id]: { ...record, apiKey } } };
-  }, dir);
-  if (missing) throw new ProviderAccountError(`${id} is not a further provider account; its key was not saved`);
-  if (outcome === "failed") {
-    throw new ProviderAccountError(`could not save the key of ${id}: ${shellConfigPath(dir)} kept changing or could not be written`);
-  }
-}
-
-/** Env keys of the native types, for a type row that does not carry one. */
-const NATIVE_ENV_KEYS: Readonly<Record<string, string>> = {
-  anthropic: "ANTHROPIC_API_KEY",
-  openai: "OPENAI_API_KEY",
-  gemini: "GEMINI_API_KEY",
-};
-
-/**
  * The row the connect sequence runs for new account `id`: its type's row (models,
  * endpoint, paths, env key) under the account id and label. The env key is
  * always set for a keyed type, so the key step is offered even where the type's
  * own row leaves it out (gemini).
  */
-export function newAccountRow(typeRow: DetectedProvider, id: string, label: string, dir?: string): DetectedProvider {
-  const envKey = typeRow.envKey ?? connectionProviderByName(typeRow.name, dir)?.envKey ?? NATIVE_ENV_KEYS[typeRow.name];
+export function newAccountRow(typeRow: DetectedProvider, id: string, label: string, _dir?: string): DetectedProvider {
+  // The account layer's own table (`providerEnvKeys`), primary key first.
+  const envKey = typeRow.envKey ?? providerEnvKeys(typeRow.name)[0];
   return { ...typeRow, name: id, label, ...(envKey !== undefined ? { envKey } : {}) };
 }
 
@@ -214,8 +167,7 @@ export function heldApiKey(
   dir?: string,
 ): string | undefined {
   if (envKey === undefined) return undefined;
-  const further = listProviderAccounts(dir).some((account) => account.id === name && account.type !== name);
-  const raw = further ? accountCredentialEnv(name, {}, dir)[envKey] : env[envKey] ?? loadShellConfig(dir).apiKeys?.[envKey];
+  const raw = isFurtherAccount(name, dir) ? furtherAccountCredential(name, dir) : env[envKey] ?? loadShellConfig(dir).apiKeys?.[envKey];
   return raw !== undefined && raw.length > 0 ? raw : undefined;
 }
 
@@ -232,20 +184,4 @@ export function hasConnectCredential(
 ): boolean {
   if (heldApiKey(name, envKey, env, dir) !== undefined) return true;
   return name !== "openai" && loadOAuthGrant(name, dir)?.access !== undefined;
-}
-
-/**
- * Why the custom-provider wizard refuses `name` because of accounts, or
- * `undefined`: a stored account id, or `<accountable built-in type>-<n>` — an
- * id an account of that type could be given (operator decision, flow 542).
- */
-export function customProviderAccountRefusal(name: string, dir?: string): string | undefined {
-  const lower = name.toLowerCase();
-  const taken = listProviderAccounts(dir).find((account) => account.id.toLowerCase() === lower);
-  if (taken !== undefined) return `"${name}" is the id of a ${taken.type} account`;
-  const match = /^(.+)-(\d+)$/.exec(lower);
-  if (match !== null && isAccountableType(match[1]!)) {
-    return `"${name}" is reserved for ${match[1]} accounts — choose another name`;
-  }
-  return undefined;
 }
