@@ -13,14 +13,17 @@ import type { DetectedProvider } from "../commands/select";
 import { loadOAuthGrant } from "../lib/oauth/grants";
 import { furtherAccountCredential } from "../lib/provider-account-rules";
 import {
+  addProviderAccount,
   isAccountableType,
   isFurtherAccount,
   listProviderAccounts,
   ProviderAccountError,
   providerEnvKeys,
+  removeProviderAccount,
   renameProviderAccount,
+  setProviderAccountKey,
 } from "../lib/provider-accounts";
-import { loadShellConfig } from "../lib/shell-config";
+import { loadShellConfig, saveProviderBaseUrl } from "../lib/shell-config";
 import { stepConnectNavAction, type ConnectNavAction } from "./queue-nav";
 
 /** Name prefix of the Add tab's synthetic "another account of <type>" rows. */
@@ -131,6 +134,70 @@ function refusalOf(error: unknown): string {
 export function newAccountNameOption(entered: string, suggestedId: string): { name?: string } {
   const trimmed = entered.trim();
   return trimmed.length === 0 || trimmed === suggestedId ? {} : { name: trimmed };
+}
+
+/**
+ * A new account that exists only once something verified is ready to keep
+ * (SEC-R2-W1-F-001): the connect sequence asks for the name, the endpoint and
+ * the key with NOTHING written, checks the key live at the endpoint the
+ * account will have, and calls {@link create} only on a pass — with the key
+ * and the endpoint in the same step. A failed check therefore leaves no record
+ * and no key, and a process that ends during the check leaves nothing either.
+ * A device login is the one step that needs the record first (its grant is
+ * stored under the account id): it calls {@link create} without a key.
+ */
+export interface LazyNewAccount {
+  /** The id the account will get (the type's next free one). */
+  readonly id: string;
+  readonly type: string;
+  /** Whether the record has been written. */
+  created(): boolean;
+  /** Where the account's endpoint is saved: held until the record exists, then written under its id. */
+  saveBaseUrl(url: string): void;
+  /** Write the record (once), with `apiKey` when one was verified; later calls only set a verified key. Throws on a refusal. */
+  create(apiKey?: string): void;
+  /** Remove the record again when one was written; the account layer's words when even that failed. */
+  discard(): string | undefined;
+}
+
+/** See {@link LazyNewAccount}. `name` is {@link newAccountNameOption}'s result. */
+export function lazyNewAccount(type: string, id: string, name: { name?: string }, dir?: string): LazyNewAccount {
+  let written = false;
+  let heldBaseUrl: string | undefined;
+  return {
+    id,
+    type,
+    created: () => written,
+    saveBaseUrl(url) {
+      if (written) saveProviderBaseUrl(id, url, dir);
+      else heldBaseUrl = url;
+    },
+    create(apiKey) {
+      if (written) {
+        if (apiKey !== undefined) setProviderAccountKey(id, apiKey, dir);
+        return;
+      }
+      const added = addProviderAccount(type, { ...name, ...(apiKey !== undefined ? { apiKey } : {}) }, dir);
+      if (added !== id) {
+        // Another process added an account meanwhile: this record is not the one the dialog labelled.
+        removeProviderAccount(added, dir);
+        throw new ProviderAccountError(`the new account got the id ${added} instead of ${id}: try again`);
+      }
+      written = true;
+      // After the add: it drops anything stored under the id before.
+      if (heldBaseUrl !== undefined) saveProviderBaseUrl(id, heldBaseUrl, dir);
+    },
+    discard() {
+      if (!written) return undefined;
+      try {
+        removeProviderAccount(id, dir);
+        written = false;
+        return undefined;
+      } catch (error) {
+        return error instanceof Error ? error.message : "the config could not be written";
+      }
+    },
+  };
 }
 
 /** Rename account `id`; a refusal comes back as worded and nothing changes. */

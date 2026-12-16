@@ -368,6 +368,7 @@ import {
   fetchOpenAiCompatModelsDetailed,
   formatProfileSummarySuffix,
   modelsFailureLine,
+  modelsForCandidateKey,
   providerByName,
   connectionProviderByName,
   resolveModelsForPicker,
@@ -394,11 +395,10 @@ import { loginDeviceCode } from "../lib/oauth/login";
 import { openVerificationUrl } from "../lib/oauth/open-url";
 import { envWithSavedApiKeys, loadShellConfig, noteSavedCredentialEnv, saveApiKey, routedProviderBaseUrl, saveProviderBaseUrl, saveShellConfig, updateShellConfig } from "../lib/shell-config";
 import { saveCustomCompatProvider } from "../lib/provider-config";
-import { codexAccountOption, isFurtherAccount, nextAccountId, providerAccountName, providerTypeOf, setProviderAccountKey } from "../lib/provider-accounts";
+import { codexAccountOption, isFurtherAccount, nextAccountId, providerAccountName, providerTypeOf, setProviderAccountKey, validateAccountName } from "../lib/provider-accounts";
 import {
   customProviderAccountRefusal,
   isEndpointLockedType,
-  withNewProviderAccount,
 } from "../lib/provider-account-rules";
 import {
   accountRowLabel,
@@ -408,6 +408,7 @@ import {
   canRenameAccount,
   hasConnectCredential,
   heldApiKey,
+  lazyNewAccount,
   loadAccountIndex,
   newAccountNameOption,
   newAccountRow,
@@ -415,6 +416,7 @@ import {
   stepConnectRowAction,
   type AccountIndex,
   type ConnectRowAction,
+  type LazyNewAccount,
 } from "./provider-accounts-flow";
 import {
   allowShellPattern,
@@ -3894,13 +3896,26 @@ async function runProviderConnectSequence(
    * The startup and chat-shell wizard leave this off: skipping there keeps the curated models.
    */
   requireKey = false,
+  /**
+   * A NEW account that does not exist yet (flow 542, SEC-R2-W1-F-001): its key is checked live with
+   * the type's own probe at the endpoint it will have, and the record, key and endpoint are written
+   * only when that check passes. Left out for every other connect.
+   */
+  newAccount?: LazyNewAccount,
 ): Promise<ConnectSequenceResult> {
   // Picking a connected provider never edits the endpoint or collects a key.
   // Copilot's API host comes from the token exchange (`endpoints.api`),
   // not from typing api.githubcopilot.com — that origin 404s on /v1/models.
   // Decided by TYPE (flow 542): every account of a type locks the same way.
-  const type = providerTypeOf(prov.name, deps.configDir);
-  const furtherAccount = isFurtherAccount(prov.name, deps.configDir);
+  const type = newAccount?.type ?? providerTypeOf(prov.name, deps.configDir);
+  const furtherAccount = newAccount !== undefined || isFurtherAccount(prov.name, deps.configDir);
+  // A new account has no record yet, so its endpoint is held until the record is written.
+  const saveBaseUrl = (url: string): void => {
+    if (newAccount !== undefined) newAccount.saveBaseUrl(url);
+    else saveProviderBaseUrl(prov.name, url, deps.configDir);
+  };
+  // The key typed for the new account: checked below, saved only when the check passes.
+  let candidateKey: string | undefined;
   const lockDiscoveredHost = isEndpointLockedType(type);
   let selectedBaseUrl =
     !setup || prov.baseUrl === undefined || lockDiscoveredHost
@@ -3910,7 +3925,7 @@ async function runProviderConnectSequence(
     return { kind: "back" };
   }
   if (setup && !lockDiscoveredHost && selectedBaseUrl !== undefined) {
-    saveProviderBaseUrl(prov.name, selectedBaseUrl, deps.configDir);
+    saveBaseUrl(selectedBaseUrl);
   }
   let selectedProvider = selectedBaseUrl === undefined ? prov : { ...prov, baseUrl: selectedBaseUrl };
 
@@ -3924,25 +3939,27 @@ async function runProviderConnectSequence(
    * and the operator finally gets asked.
    */
   const collectCredential = async (notice?: string): Promise<"ok" | "back" | "no-key"> => {
-    if (!setup || (envKey === undefined && !catalogAllows(prov.name, "device-code", deps.configDir))) {
+    if (!setup || (envKey === undefined && !catalogAllows(type, "device-code", deps.configDir))) {
       return "ok";
     }
     // THIS account's key or grant (flow 542): a further account never counts
     // the first account's, so a new one is always asked.
-    if (notice === undefined && hasConnectCredential(prov.name, envKey, deps.env ?? process.env, deps.configDir)) {
+    if (notice === undefined && newAccount === undefined && hasConnectCredential(prov.name, envKey, deps.env ?? process.env, deps.configDir)) {
       return "ok";
     }
     const offered: AuthMethodChoice[] = [];
-    if (catalogAllows(prov.name, "device-code", deps.configDir)) offered.push("device-code");
-    if (catalogMethods(prov.name, deps.configDir).includes("api-key")) offered.push("api-key");
+    if (catalogAllows(type, "device-code", deps.configDir)) offered.push("device-code");
+    if (catalogMethods(type, deps.configDir).includes("api-key")) offered.push("api-key");
     let method: AuthMethodChoice | undefined = offered.length === 1 ? offered[0] : undefined;
     if (offered.length > 1) {
-      method = await pickAuthMethodStep(otui, target, label, offered, prov.name, deps.configDir);
+      method = await pickAuthMethodStep(otui, target, label, offered, type, deps.configDir);
       if (method === undefined) {
         return "back";
       }
     }
     if (method === "device-code") {
+      // The login stores its grant under the account id: the record comes first (no key to leak).
+      newAccount?.create();
       if (!(await runDeviceLoginInTui(otui, target, prov.name, deps.configDir, deps.fetch))) {
         return "back";
       }
@@ -3963,7 +3980,9 @@ async function runProviderConnectSequence(
     if (kr.kind === "back") {
       return "back"; // Esc at the key step → nothing saved, back to the list
     }
-    if (kr.kind === "key" && furtherAccount) {
+    if (kr.kind === "key" && newAccount !== undefined && !newAccount.created()) {
+      candidateKey = kr.value; // saved only after the live check below passes
+    } else if (kr.kind === "key" && furtherAccount) {
       // A further account's key lives on its record only: never `apiKeys`
       // (the first account's slot), never `process.env` (flow 542).
       setProviderAccountKey(prov.name, kr.value, deps.configDir);
@@ -3977,8 +3996,9 @@ async function runProviderConnectSequence(
     if (
       kr.kind === "skip" &&
       requireKey &&
-      (connectionProviderByName(prov.name, deps.configDir)?.requiresApiKey ?? true) &&
-      classifyProviderConnection(prov.name, deps.env ?? process.env, deps.configDir).kind === "no-credential"
+      (connectionProviderByName(type, deps.configDir)?.requiresApiKey ?? true) &&
+      (newAccount !== undefined && !newAccount.created() ||
+        classifyProviderConnection(prov.name, deps.env ?? process.env, deps.configDir).kind === "no-credential")
     ) {
       return "no-key";
     }
@@ -3998,8 +4018,15 @@ async function runProviderConnectSequence(
     ...(deps.env === undefined ? {} : { env: deps.env }),
     ...(deps.configDir === undefined ? {} : { configDir: deps.configDir }),
   };
-  // Fetch AFTER key is available so live GET /models can authenticate.
-  let models = await modelsForPicker(selectedProvider, modelDeps);
+  // Fetch AFTER key is available so live GET /models can authenticate. A new account's key is not
+  // stored yet: it is tried as a candidate on the TYPE row at the endpoint the account will have.
+  const fetchModels = (): Promise<ModelsResolveResult> =>
+    newAccount !== undefined && !newAccount.created() && candidateKey !== undefined
+      ? modelsForCandidateKey(deps.fetch ?? globalThis.fetch, { ...selectedProvider, name: newAccount.type }, candidateKey, deps.env ?? process.env, {
+          ...(deps.configDir !== undefined ? { configDir: deps.configDir } : {}),
+        })
+      : modelsForPicker(selectedProvider, modelDeps);
+  let models = await fetchModels();
   // A refused credential is the one failure that is fixable from right
   // here, and the old code could not offer the fix: the dead value in
   // `env` was itself the reason the key step never ran, so an expired
@@ -4012,7 +4039,7 @@ async function runProviderConnectSequence(
     if (retried === "no-key") {
       return { kind: "back", notice: NO_KEY_ENTERED_TEXT };
     }
-    models = await modelsForPicker(selectedProvider, modelDeps);
+    models = await fetchModels();
   }
   // The endpoint is the other failure fixable from right here — see
   // `endpointMayBeAtFault` for which kinds re-open the URL step and why.
@@ -4022,11 +4049,16 @@ async function runProviderConnectSequence(
       return { kind: "back" }; // Esc at the endpoint step → back to the list
     }
     if (corrected !== selectedProvider.baseUrl) {
-      saveProviderBaseUrl(prov.name, corrected, deps.configDir);
+      saveBaseUrl(corrected);
       selectedBaseUrl = corrected;
       selectedProvider = { ...prov, baseUrl: corrected };
-      models = await modelsForPicker(selectedProvider, modelDeps);
+      models = await fetchModels();
     }
+  }
+  // The key of a new account is kept only now: the live check passed, so the record, the key and
+  // the endpoint are written together. Any other outcome leaves nothing of it.
+  if (newAccount !== undefined && !newAccount.created() && candidateKey !== undefined && models.failure === undefined && models.models.length > 0) {
+    newAccount.create(candidateKey);
   }
   return { kind: "ready", provider: selectedProvider, baseUrl: selectedBaseUrl, models, label };
 }
@@ -4085,11 +4117,13 @@ type AddAccountResult =
 
 /**
  * The Add tab's "another account" (flow 542): ask for a name (prefilled with
- * the id it gets; a refusal is shown and asked again), create the account,
- * then run the ordinary connect sequence for the NEW id — its key goes onto the
- * account, its device login runs under the account id. Backing out, a refused
- * credential the operator gives up on, a failed or empty model check or a throw
- * removes the account again (`withNewProviderAccount`), so nothing is left behind.
+ * the id it gets; a refusal is shown and asked again), then run the ordinary
+ * connect sequence for the NEW id. Nothing is written until the key has passed
+ * the live check at the endpoint the account will have (SEC-R2-W1-F-001): then
+ * the record, its key and its endpoint are written together
+ * (`lazyNewAccount`). Only a device login writes the record earlier, without a
+ * key. Backing out, a refused credential the operator gives up on, a failed or
+ * empty model check or a throw removes whatever was written, so nothing is left behind.
  */
 async function runAddAccountSequence(
   otui: OpenTui,
@@ -4109,42 +4143,47 @@ async function runAddAccountSequence(
       ...(refusal !== undefined ? { refusal } : {}),
     });
     if (step.kind === "back") return { kind: "back" };
-    let label = "";
-    const run = await withNewProviderAccount<AddAccountResult>(
-      typeRow.name,
-      newAccountNameOption(step.value, suggested),
-      async (id) => {
-        label = accountRowLabel({ name: id, models: [] }, typeLabel, loadAccountIndex(deps.configDir));
-        const result = await runProviderConnectSequence(otui, target, newAccountRow(typeRow, id, label), deps, true, true);
-        if (result.kind === "ready" && result.models.failure === undefined && result.models.models.length > 0) {
-          const row = { ...result.provider, models: result.models.models };
-          return { ok: true, value: { kind: "connected", row, label, modelCount: result.models.models.length } };
-        }
-        if (result.kind === "back") {
-          return { ok: false, value: { kind: "back", ...(result.notice !== undefined ? { notice: `${label}: ${result.notice}` } : {}) } };
-        }
-        const text = result.models.failure !== undefined ? modelsFailureLine(label, result.models.failure) : `${label}: no models returned`;
-        return { ok: false, value: { kind: "failed", text } };
-      },
-      deps.configDir,
-    );
-    switch (run.kind) {
-      case "refused":
-        refusal = run.reason;
-        value = step.value;
-        continue;
-      case "kept":
-        return run.value;
-      case "removed":
-        return run.leftover === undefined ? run.value : { kind: "failed", text: `${label}: not connected, and ${run.leftover}` };
-      case "threw":
-        // The dialog reports the error. When the removal failed as well, the account is
-        // still there (possibly with its key, endpoint or grant): say so, as the ACP surface
-        // does. Only `keryx providers remove <id>` clears it — the Connected tab never lists
-        // a credential-less account and the Add tab offers no Disconnect.
-        if (run.leftover === undefined) throw run.error;
-        return { kind: "failed", text: `${label}: could not finish, and ${run.leftover} (keryx providers remove ${run.id} clears it)` };
+    const named = newAccountNameOption(step.value, suggested);
+    // A refused name costs nothing: no record exists yet, and no request goes out.
+    const check = named.name === undefined ? undefined : validateAccountName(named.name, deps.configDir);
+    if (check !== undefined && !check.ok) {
+      refusal = check.reason;
+      value = step.value;
+      continue;
     }
+    const account = lazyNewAccount(typeRow.name, suggested, named, deps.configDir);
+    // A further account always reads `name (Type)`, as `accountRowLabel` words it once the record exists.
+    const label = `${named.name ?? suggested} (${typeLabel})`;
+    let result: ConnectSequenceResult | undefined;
+    let threw: { error: unknown } | undefined;
+    try {
+      result = await runProviderConnectSequence(otui, target, newAccountRow(typeRow, suggested, label), deps, true, true, account);
+    } catch (error) {
+      threw = { error };
+    }
+    if (result !== undefined && result.kind === "ready" && result.models.failure === undefined && result.models.models.length > 0 && account.created()) {
+      const row = { ...result.provider, models: result.models.models };
+      return { kind: "connected", row, label, modelCount: result.models.models.length };
+    }
+    // Anything else keeps nothing: a record written by a device login goes again.
+    const leftover = account.discard();
+    if (threw !== undefined) {
+      // The dialog reports the error. When the removal failed as well, the account is
+      // still there (possibly with its grant or endpoint): say so, as the ACP surface
+      // does. Only `keryx providers remove <id>` clears it — the Connected tab never lists
+      // a credential-less account and the Add tab offers no Disconnect.
+      if (leftover === undefined) throw threw.error;
+      return { kind: "failed", text: `${label}: could not finish, and ${leftover} (keryx providers remove ${suggested} clears it)` };
+    }
+    if (result === undefined) return { kind: "failed", text: `${label}: not connected` };
+    let outcome: AddAccountResult;
+    if (result.kind === "back") {
+      outcome = { kind: "back", ...(result.notice !== undefined ? { notice: `${label}: ${result.notice}` } : {}) };
+    } else {
+      const text = result.models.failure !== undefined ? modelsFailureLine(label, result.models.failure) : `${label}: no models returned`;
+      outcome = { kind: "failed", text };
+    }
+    return leftover === undefined ? outcome : { kind: "failed", text: `${label}: not connected, and ${leftover}` };
   }
 }
 

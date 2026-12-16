@@ -4,7 +4,7 @@
 // chrome, the same harness as `connect-modal.test.ts`, with a temp config dir
 // and a fake fetch — never the real home, never the network.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commandsForMode } from "../commands/agent-commands";
@@ -17,7 +17,8 @@ import * as accountLayer from "../lib/provider-accounts";
 import { addProviderAccount, listProviderAccounts, ProviderAccountError, setProviderAccountKey } from "../lib/provider-accounts";
 import { customProviderAccountRefusal, withNewProviderAccount } from "../lib/provider-account-rules";
 import { saveCustomCompatProvider } from "../lib/provider-config";
-import { loadShellConfig, saveApiKey, saveProviderBaseUrl } from "../lib/shell-config";
+import * as shellConfigLayer from "../lib/shell-config";
+import { loadShellConfig, saveApiKey, saveProviderBaseUrl, shellConfigPath } from "../lib/shell-config";
 import {
   accountRowLabel,
   addAccountOfferTypes,
@@ -562,18 +563,103 @@ describe("Add tab — another account of a connected provider", () => {
       h.mockInput.pressEnter(); // keep the suggested id
       await keepEndpoint(h, "deepseek-2 (DeepSeek)");
       await waitFor(h, (f) => f.includes("API key"));
-      expect(loadShellConfig(configDir).baseUrls?.["deepseek-2"]).toBe("https://api.deepseek.com"); // saved by the endpoint step
+      expect(loadShellConfig(configDir).baseUrls?.["deepseek-2"]).toBeUndefined(); // held until a key passes the check
       await h.mockInput.typeText("sk-wrong");
       h.mockInput.pressEnter();
       await waitFor(h, (f) => f.includes("rejected the credential"));
-      expect(listProviderAccounts(configDir).map((a) => a.id)).toEqual(["deepseek-2"]); // exists while asked again
+      expect(listProviderAccounts(configDir)).toEqual([]); // no record while asked again
 
       await pressEscape(h);
       await waitFor(h, (f) => f.includes("Add custom provider") && !f.includes("API key"));
       const config = loadShellConfig(configDir);
-      expect(config.providerAccounts).toEqual({});
+      expect(config.providerAccounts ?? {}).toEqual({});
       expect(config.apiKeys).toEqual({ DEEPSEEK_API_KEY: FIRST_KEY });
       expect(config.baseUrls?.["deepseek-2"]).toBeUndefined(); // no endpoint left behind (AC9)
+
+      await pressEscape(h);
+      expect(await pending).toBeUndefined();
+    } finally {
+      h.destroy();
+    }
+  });
+
+  otuiTest("the new account's key is checked live BEFORE the account or its key is saved (SEC-R2-W1-F-001)", async () => {
+    const otui = requireOtui();
+    const h = await mountChrome(otui);
+    saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
+    const base = keyedFetch();
+    // The check of the new key is held open; what auth.json holds at that moment is what a crash would leave.
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let inFlight: { raw: string; accounts: unknown } | undefined;
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (new Headers(init?.headers).get("authorization") === `Bearer ${SECOND_KEY}`) {
+        inFlight = { raw: readFileSync(shellConfigPath(configDir), "utf8"), accounts: loadShellConfig(configDir).providerAccounts };
+        await gate;
+      }
+      return base.fetchFn(input, init);
+    }) as typeof fetch;
+    try {
+      const pending = selectProviderModelInTui(otui.core, h.chrome, [DEEPSEEK], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
+      await openAddAnotherAccount(h, "DeepSeek");
+      h.mockInput.pressEnter();
+      await waitFor(h, (f) => f.includes("Name the new DeepSeek account"));
+      h.mockInput.pressEnter();
+      await keepEndpoint(h, "deepseek-2 (DeepSeek)");
+      await waitFor(h, (f) => f.includes("API key"));
+      await h.mockInput.typeText(SECOND_KEY);
+      h.mockInput.pressEnter();
+      // Wait for the condition: the check of the new key is in flight.
+      for (const until = Date.now() + 3_000; inFlight === undefined; await h.flush()) {
+        if (Date.now() >= until) throw new Error("the live check of the new key never started");
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      expect(inFlight.raw).not.toContain(SECOND_KEY);
+      expect(inFlight.raw).not.toContain("deepseek-2");
+      expect(inFlight.accounts ?? {}).toEqual({});
+      release();
+
+      const done = await waitFor(h, (f) => f.includes("connected —") && f.includes("[Disconnect]"));
+      expect(done).toContain("deepseek-2 (DeepSeek) connected");
+      expect(loadShellConfig(configDir).providerAccounts?.["deepseek-2"]).toMatchObject({ type: "deepseek", apiKey: SECOND_KEY });
+      expect(loadShellConfig(configDir).baseUrls).toEqual({ "deepseek-2": "https://api.deepseek.com" });
+
+      await pressEscape(h);
+      expect(await pending).toBeUndefined();
+    } finally {
+      release();
+      h.destroy();
+    }
+  });
+
+  otuiTest("a key the check refuses leaves no account record and no key, while asked again and after", async () => {
+    const otui = requireOtui();
+    const h = await mountChrome(otui);
+    saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
+    const { fetchFn } = keyedFetch([FIRST_KEY]);
+    try {
+      const pending = selectProviderModelInTui(otui.core, h.chrome, [DEEPSEEK], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
+      await openAddAnotherAccount(h, "DeepSeek");
+      h.mockInput.pressEnter();
+      await waitFor(h, (f) => f.includes("Name the new DeepSeek account"));
+      h.mockInput.pressEnter();
+      await keepEndpoint(h, "deepseek-2 (DeepSeek)");
+      await waitFor(h, (f) => f.includes("API key"));
+      await h.mockInput.typeText("sk-wrong");
+      h.mockInput.pressEnter();
+      await waitFor(h, (f) => f.includes("rejected the credential"));
+      const asked = readFileSync(shellConfigPath(configDir), "utf8");
+      expect(asked).not.toContain("sk-wrong");
+      expect(asked).not.toContain("deepseek-2");
+      expect(listProviderAccounts(configDir)).toEqual([]);
+
+      await pressEscape(h);
+      await waitFor(h, (f) => f.includes("Add custom provider") && !f.includes("API key"));
+      const left = readFileSync(shellConfigPath(configDir), "utf8");
+      expect(left).not.toContain("sk-wrong");
+      expect(left).not.toContain("deepseek-2");
 
       await pressEscape(h);
       expect(await pending).toBeUndefined();
@@ -602,7 +688,7 @@ describe("Add tab — another account of a connected provider", () => {
       // The reason the live check gave (an empty list), not a generic line.
       const reason = modelsFailureLine("deepseek-2 (DeepSeek)", { kind: "empty" });
       expect(failed.replace(/\s+/g, " ")).toContain(reason.replace(/\s+/g, " "));
-      expect(loadShellConfig(configDir).providerAccounts).toEqual({});
+      expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
       expect(loadShellConfig(configDir).baseUrls?.["deepseek-2"]).toBeUndefined();
 
       await pressEscape(h);
@@ -617,7 +703,8 @@ describe("Add tab — another account of a connected provider", () => {
     const h = await mountChrome(otui);
     saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
     const { fetchFn } = keyedFetch();
-    const spy = spyOn(accountLayer, "setProviderAccountKey").mockImplementation(() => {
+    // The record is written only after the check passes; its endpoint goes right after it.
+    const spy = spyOn(shellConfigLayer, "saveProviderBaseUrl").mockImplementation(() => {
       throw new TypeError("unexpected");
     });
     try {
@@ -632,7 +719,7 @@ describe("Add tab — another account of a connected provider", () => {
       h.mockInput.pressEnter();
       await waitFor(h, (f) => f.includes("could not finish (TypeError)"));
       const config = loadShellConfig(configDir);
-      expect(config.providerAccounts).toEqual({});
+      expect(config.providerAccounts ?? {}).toEqual({});
       expect(config.baseUrls?.["deepseek-2"]).toBeUndefined();
 
       await pressEscape(h);
@@ -659,7 +746,7 @@ describe("Add tab — another account of a connected provider", () => {
     const h = await mountChrome(otui);
     saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
     const { fetchFn } = keyedFetch();
-    const keySpy = spyOn(accountLayer, "setProviderAccountKey").mockImplementation(() => {
+    const keySpy = spyOn(shellConfigLayer, "saveProviderBaseUrl").mockImplementation(() => {
       throw new TypeError("unexpected");
     });
     const removeSpy = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
@@ -684,21 +771,59 @@ describe("Add tab — another account of a connected provider", () => {
     }
   });
 
-  otuiTest("backing out of the key step with a removal that fails names the account left behind", async () => {
+  otuiTest("backing out of the key step creates nothing, so there is nothing for a removal to fail on", async () => {
     const otui = requireOtui();
     const h = await mountChrome(otui);
     saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
     const { fetchFn } = keyedFetch();
-    const removeSpy = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
-      throw new ProviderAccountError("could not remove deepseek-2: disk full");
-    });
+    const removeSpy = spyOn(accountLayer, "removeProviderAccount");
     try {
       const pending = selectProviderModelInTui(otui.core, h.chrome, [DEEPSEEK], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
       await reachKeyStep(h);
+      expect(listProviderAccounts(configDir)).toEqual([]);
+      await pressEscape(h);
+      await waitFor(h, (f) => f.includes("Add custom provider") && !f.includes("API key"));
+      expect(removeSpy).not.toHaveBeenCalled();
+      expect(listProviderAccounts(configDir)).toEqual([]);
+
+      await pressEscape(h);
+      expect(await pending).toBeUndefined();
+    } finally {
+      removeSpy.mockRestore();
+      h.destroy();
+    }
+  });
+
+  otuiTest("a cancelled device login with a removal that fails names the account left behind", async () => {
+    const otui = requireOtui();
+    const h = await mountChrome(otui);
+    saveOAuthGrant("openai-codex", {
+      method: "device-code", access: "first-access", accountId: "first-account",
+      expires: Date.now() + 3_600_000, obtainedAt: new Date().toISOString(),
+    }, configDir);
+    const fetchFn = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === CODEX_VERSION_REGISTRY_URL) return Promise.resolve(Response.json({ name: "@openai/codex", version: "0.159.2" }));
+      if (url.includes("client_version")) return Promise.resolve(Response.json({ models: [{ slug: "gpt-6-sol", visibility: "list" }] }));
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    }) as typeof fetch;
+    const removeSpy = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
+      throw new ProviderAccountError("could not remove openai-codex-2: disk full");
+    });
+    try {
+      const pending = selectProviderModelInTui(otui.core, h.chrome, [CODEX], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
+      await openAddAnotherAccount(h, "ChatGPT / Codex");
+      h.mockInput.pressEnter();
+      await waitFor(h, (f) => f.includes("Name the new ChatGPT / Codex account"));
+      h.mockInput.pressEnter();
+      await waitFor(h, (f) => f.includes("Device login"));
       await pressEscape(h);
       const notice = await waitFor(h, (f) => f.includes("Add custom provider") && f.includes("disk full"));
-      expect(notice).toContain("deepseek-2 (DeepSeek): not connected, and"); // the leftover wraps after this
-      expect(notice).toContain("disk full");
+      expect(notice).toContain("openai-codex-2 (ChatGPT / Codex): not connected, and"); // the leftover wraps after this
+      // The record the removal could not take is still there, and the notice said so.
+      expect(listProviderAccounts(configDir).map((a) => a.id)).toEqual(["openai-codex-2"]);
 
       await pressEscape(h);
       expect(await pending).toBeUndefined();
@@ -719,7 +844,7 @@ describe("Add tab — another account of a connected provider", () => {
       h.mockInput.pressEnter(); // an empty key: skipped
       const notice = await waitFor(h, (f) => f.includes("Add custom provider") && f.includes("no key entered"));
       expect(notice).toContain("deepseek-2 (DeepSeek): no key entered");
-      expect(loadShellConfig(configDir).providerAccounts).toEqual({});
+      expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
 
       await pressEscape(h);
       expect(await pending).toBeUndefined();
@@ -746,7 +871,7 @@ describe("Add tab — another account of a connected provider", () => {
       h.mockInput.pressEnter();
       await keepEndpoint(h, "groqq (DeepSeek)");
       await waitFor(h, (f) => f.includes("API key"));
-      expect(listProviderAccounts(configDir).map((a) => [a.id, a.name])).toEqual([["deepseek-2", "groqq"]]);
+      expect(listProviderAccounts(configDir)).toEqual([]); // named, but nothing is written until a key passes the check
 
       await pressEscape(h);
       await waitFor(h, (f) => f.includes("Add custom provider") && !f.includes("API key"));
@@ -774,7 +899,7 @@ describe("Add tab — another account of a connected provider", () => {
 
       await pressEscape(h); // back out of the key step: the account goes
       await waitFor(h, (f) => f.includes("Add custom provider") && !f.includes("Paste your"));
-      expect(loadShellConfig(configDir).providerAccounts).toEqual({});
+      expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
       await pressEscape(h);
       expect(await pending).toBeUndefined();
     } finally {
@@ -799,7 +924,7 @@ describe("Add tab — another account of a connected provider", () => {
 
       await pressEscape(h);
       await waitFor(h, (f) => f.includes("Add custom provider") && !f.includes("How to connect"));
-      expect(loadShellConfig(configDir).providerAccounts).toEqual({});
+      expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
       await pressEscape(h);
       expect(await pending).toBeUndefined();
     } finally {
