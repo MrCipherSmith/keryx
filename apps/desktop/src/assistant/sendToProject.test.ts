@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { Fatal } from "../session/useAcpSession";
 import { NO_REPLY } from "../acp/client";
 import { readFileSync } from "node:fs";
 import { initialState, pendingQueueSend, reducer, type Action, type WindowState } from "../session/reducer";
@@ -96,7 +97,8 @@ describe("deliveryReadiness (the project's side)", () => {
   // a new session can still be opened, and only a send to a shown session this window does not hold is refused, and
   // for the true reason.
   test("F-071: a session leased elsewhere does not fail the window's deliveries as 'could not start'", () => {
-    const leased = { kind: "leased", sessionId: "s-other" };
+    // Typed as the real fatal: a change to its shape or kind fails the typecheck here, not just this test.
+    const leased: Fatal = { kind: "leased", sessionId: "s-other" };
     expect(deliveryReadiness(ready, leased)).toEqual({ kind: "ready" });
     const unheld = deliveryReadiness({ ...ready, sessionId: "s-other", held: false }, leased);
     expect(unheld.kind).toBe("newSessionOnly");

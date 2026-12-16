@@ -163,6 +163,8 @@ test("polling pauses while the window is hidden and refreshes once when it becom
   installManualTimers();
   await mount(async () => { calls += 1; return status; }, 10);
   const afterMount = calls;
+  // The poll is under the fake: without this a view that stopped using the timer would pass the check below.
+  expect(timers.size).toBe(1);
   await tick();
   await tick();
   expect(calls).toBe(afterMount);
@@ -215,6 +217,7 @@ test("a hidden (retained) view does not poll, and showing it again reads once", 
   installManualTimers();
   await mount(load, 10, false);
   const afterMount = calls;
+  expect(timers.size).toBe(1);
   await tick();
   await tick();
   expect(calls).toBe(afterMount);

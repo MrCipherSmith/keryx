@@ -62,6 +62,9 @@ function fakeChannel(waiting: AssistantDelivery[], failedReports = 0, failedTake
   let takeFailures = failedTakes;
   let handler: (() => void) | null = null;
   const counts = { inFlight: 0, most: 0 };
+  // As the host (assistant_chat.rs take_delivery): the front text, once taken, stays taken by its page until a report
+  // for it reaches the host; that page's own takes get nothing meanwhile, and a different page (a reload) settles it as lost.
+  let front: { by: unknown } | null = null;
   const channel: DeliveryChannel = {
     take: async (...args: unknown[]) => {
       takes.push(args[0]);
@@ -69,8 +72,11 @@ function fakeChannel(waiting: AssistantDelivery[], failedReports = 0, failedTake
         takeFailures -= 1;
         throw "The host could not be reached.";
       }
+      if (front && front.by !== args[0]) { front = null; counts.inFlight -= 1; }
+      if (front) return null;
       const next = waiting.shift() ?? null;
       if (next) {
+        front = { by: args[0] };
         counts.inFlight += 1;
         counts.most = Math.max(counts.most, counts.inFlight);
       }
@@ -83,6 +89,7 @@ function fakeChannel(waiting: AssistantDelivery[], failedReports = 0, failedTake
         throw "The host could not be reached.";
       }
       counts.inFlight -= 1;
+      front = null;
       return true;
     },
     wanted: async () => true,
@@ -206,15 +213,30 @@ test("r1 F-083: a take the host could not answer does not stop the view: the nex
   expect(fake.reports[0]).toEqual({ id: 1, report: { sessionId: "s-1" } });
 });
 
-test("r1 F-083: a report that never reaches the host does not stop the view: the next delivery event takes the next text", async () => {
+test("r1 F-083: a report that never reaches the host leaves the text taken: the next delivery event takes nothing, as the host answers", async () => {
   const fake = fakeChannel([delivery(1), delivery(2)], 3);
   await mount({ channel: fake.channel, mount: "page-1", retryDelaysMs: [0, 0] });
   await waitFor(() => fake.reports.length === 3);
   await pause(20);
   expect(fake.reports.map((r) => r.id)).toEqual([1, 1, 1]);
+  const takesBefore = fake.takes.length;
   await fake.nudge();
-  await waitFor(() => fake.reports.length === 4);
-  expect(fake.reports[3]).toEqual({ id: 2, report: { sessionId: "s-1" } });
+  await waitFor(() => fake.takes.length > takesBefore);
+  await pause(20);
+  // The host hands out nothing while this page still holds text 1 (it waits for the sender's wait to drop it): the
+  // view asked again and was not stopped, but text 2 was not taken.
+  expect(fake.reports.map((r) => r.id)).toEqual([1, 1, 1]);
+  expect(fake.counts.inFlight).toBe(1);
+});
+
+test("r2 F-016: a reloaded page takes the text after one its predecessor took and never reported", async () => {
+  const fake = fakeChannel([delivery(1), delivery(2)], 10);
+  await mount({ channel: fake.channel, mount: "page-1", retryDelaysMs: [] });
+  await waitFor(() => fake.reports.length === 1);
+  await React.act(() => root.render(null));
+  await mount({ channel: fake.channel, mount: "page-2", retryDelaysMs: [] });
+  await waitFor(() => fake.reports.some((r) => r.id === 2));
+  expect(fake.reports.map((r) => r.id)).toEqual([1, 2]);
 });
 
 test("r1 F-071: while the shown session is leased elsewhere, a new-session text opens one, and a text for the shown session is refused for that reason", async () => {

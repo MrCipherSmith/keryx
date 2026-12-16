@@ -13,6 +13,7 @@
 
 import { NO_REPLY } from "../acp/client";
 import { errMessage } from "../lib/format";
+import type { Fatal } from "../session/useAcpSession";
 import {
   assistantSendToProject,
   type AssistantDelivery,
@@ -115,9 +116,13 @@ export type DeliveryReadiness =
   /** The window's keryx works but its shown session is held elsewhere: a new session can take a text, the shown one cannot. */
   | { kind: "newSessionOnly"; reason: string };
 
+/** The `kind` of useAcpSession's lease refusal; written against `Fatal`, so renaming it there fails the typecheck here. */
+const LEASED = "leased" satisfies Fatal["kind"];
+type LeaseRefusal = Extract<Fatal, { kind: typeof LEASED }>;
+
 /** A lease refusal (useAcpSession's `leased` fatal): another window or process holds the session the operator opened. */
-function isLeaseRefusal(fatal: unknown): boolean {
-  return typeof fatal === "object" && fatal !== null && (fatal as { kind?: unknown }).kind === "leased";
+function isLeaseRefusal(fatal: unknown): fatal is LeaseRefusal {
+  return typeof fatal === "object" && fatal !== null && "kind" in fatal && fatal.kind === LEASED;
 }
 
 /**

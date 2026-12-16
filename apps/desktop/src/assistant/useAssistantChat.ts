@@ -203,7 +203,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     if (banner) dispatch({ t: "banner", level: "warn", text: banner });
     // The session this chat will load is known before keryx answers, so a request for it that lands while the chat
     // initializes is admitted instead of cancelled (review r1 F-012).
-    const stored = host.sessions.read();
+    let stored = host.sessions.read();
     l.sessionId = stored;
     setStatus({ kind: "connecting" });
     // Ids of its own: the host forwards keryx's replies to whichever view owns the chat now, and a reply to a request
@@ -234,11 +234,16 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     // one handed over from a view that took the chat (or seen twice around an attach) is never delivered again.
     // A request can reach this client twice: live, and again in the start answer's snapshot (the host attaches before
     // it snapshots). The first one is the one answered (review r1 F-067).
+    // Only the start answer's snapshot can repeat a request, and it is replayed once at the end of connect: the ids are
+    // kept until then and dropped after, so a long connection does not collect one per request it ever saw.
     const seenRequests = new Set<string>();
+    let dedupe = true;
     client.onRequest = (method, params, id) => {
       const key = String(id);
-      if (seenRequests.has(key)) return Promise.resolve(NO_REPLY);
-      seenRequests.add(key);
+      if (dedupe) {
+        if (seenRequests.has(key)) return Promise.resolve(NO_REPLY);
+        seenRequests.add(key);
+      }
       return method === SEND_TO_PROJECT_METHOD
         ? answerSendToProject(params, id, host.sendToProject)
         : answerAgentRequest(method, params, admit, dialogs, undefined, id);
@@ -275,6 +280,14 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       l.unlisten = off;
       const start = await host.start();
       if (!current()) return;
+      // The attach is done, so no other view receives keryx's replies and none can write the stored id any more. One that
+      // finished a New chat between the read above and the attach has written a newer id: this view opens that one, not
+      // the old one it read, and does not write the old id back over it.
+      const attached = host.sessions.read();
+      if (attached !== stored) {
+        stored = attached;
+        l.sessionId = attached;
+      }
       const init = await client.request<InitializeResult>("initialize", assistantInitializeParams(start.sendToProjectAnswerMs), initializeTimeoutMs);
       if (!current()) return;
       if (!servesAssistantChat(init)) {
@@ -319,6 +332,8 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       }
       // Requests the previous owner left unanswered (an approval card): this view answers them now.
       for (const line of start.pendingRequests) client.handleLine(line);
+      dedupe = false;
+      seenRequests.clear();
       dispatch({ t: "phase", phase: "ready" });
       setStatus({ kind: "ready" });
     } catch (e) {

@@ -37,6 +37,8 @@ export function AssistantView({ load, pollMs, onOpenSettings, chatHost = platfor
     const was = shown.current;
     shown.current = visible;
     if (visible && !was && status.kind === "detached") attach();
+    // A question left open in a view that is hidden would hold the Esc stack and overlayOpen() with nothing on screen.
+    if (!visible) setConfirming(false);
   }, [visible, status.kind, attach]);
   return (
     <div className="assistant-view">
@@ -52,7 +54,7 @@ export function AssistantView({ load, pollMs, onOpenSettings, chatHost = platfor
         <AssistantChat chat={chat} visible={visible} />
         <AssistantStatus load={load} pollMs={pollMs} visible={visible} onOpenSettings={onOpenSettings} />
       </div>
-      {confirming ? (
+      {confirming && visible ? (
         <Dialog
           title="Start a new chat?"
           icon="alert"
