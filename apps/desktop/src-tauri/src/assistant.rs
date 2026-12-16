@@ -134,8 +134,11 @@ pub(crate) fn settings_call(action: &SettingsAction) -> Result<CliCall, String> 
         SettingsAction::Stop => call(&["assistant", "stop"]),
         SettingsAction::ConfigSet { key, value } => {
             let mut c = call(&["assistant", "config", "set"]);
-            c.args.push(word("The setting name", key)?);
-            c.args.push(word("The value", value)?);
+            let key = word("The setting name", key)?;
+            // chat.provider and chat.model accept an empty value: "not chosen" (review r1 F-064).
+            let value = if key.starts_with("chat.") && value.is_empty() { String::new() } else { word("The value", value)? };
+            c.args.push(key);
+            c.args.push(value);
             c
         }
         SettingsAction::ConfigShow => call(&["assistant", "config", "show", "--json"]),
@@ -353,6 +356,8 @@ mod tests {
         let refused = |json| settings_call(&action(json)).unwrap_err();
         assert!(refused(serde_json::json!({"type": "configSet", "key": "--dir", "value": "x"})).contains("--"));
         assert!(refused(serde_json::json!({"type": "configSet", "key": "deadlineSeconds", "value": ""})).contains("empty"));
+        assert_eq!(settings_call(&action(serde_json::json!({"type": "configSet", "key": "chat.model", "value": ""}))).unwrap().args, ["assistant", "config", "set", "chat.model", ""]);
+        assert!(refused(serde_json::json!({"type": "configSet", "key": "chat.model", "value": "  "})).contains("empty"));
         assert!(refused(serde_json::json!({"type": "telegramSetTopic", "name": "a\nb"})).contains("control"));
         assert!(refused(serde_json::json!({"type": "telegramSetChat", "chatId": 0, "userIds": [1]})).contains("chat id"));
         assert!(refused(serde_json::json!({"type": "telegramSetUsers", "userIds": []})).contains("at least one"));

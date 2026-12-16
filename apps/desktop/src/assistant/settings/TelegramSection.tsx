@@ -65,6 +65,9 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
   const heading = useId();
   const [token, setToken] = useState("");
   const [draft, setDraft] = useState<Values>(EMPTY);
+  // What keryx held when this tab last read it (on load, after a save, after a conflict): a write that finds
+  // something else stored refuses instead of overwriting another editor's change (review r1 F-011).
+  const [baseline, setBaseline] = useState<Values>(EMPTY);
   const [initialized, setInitialized] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<"token" | Field, string>>>({});
   const [saving, setSaving] = useState(false);
@@ -72,6 +75,7 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
   useEffect(() => {
     if (config && !initialized) {
       setDraft(valuesOf(config));
+      setBaseline(valuesOf(config));
       setInitialized(true);
     }
   }, [config, initialized]);
@@ -80,9 +84,11 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
   // A keryx older than flow 541 has no `tokenSet`; a configured bot has a token, the rest cannot be told.
   const tokenSet = status ? status.tokenSet ?? state?.configured === true : null;
   const saved = config ? valuesOf(config) : EMPTY;
-  // A field cannot be cleared with these verbs, so a blank field is not a change.
+  // No verb clears a saved value, so a blank field is not a change: it keeps what is saved, and the screen says so
+  // (review r1 F-010) instead of showing the field as Default or Not set.
   const changed = (field: Field) => normal(field, draft[field]) !== "" && normal(field, draft[field]) !== normal(field, saved[field]);
   const dirty = token.trim() !== "" || changed("chat") || changed("users") || changed("topic");
+  const keeps = (field: Field) => config !== null && normal(field, draft[field]) === "" && normal(field, saved[field]) !== "";
   const edit = (field: Field, value: string) => setDraft((current) => ({ ...current, [field]: value }));
 
   const saveToken = async (): Promise<boolean> => {
@@ -103,7 +109,8 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
       setErrors({ chat: "Chat id must be a non-zero whole number, such as -1001234567890." });
       return false;
     }
-    const users = userIdsOf(draft.users);
+    // A blank users field keeps the saved list (the chat id verb takes both).
+    const users = userIdsOf(normal("users", draft.users) === "" ? baseline.users : draft.users);
     if (users === null) {
       setErrors({ users: "Allowed user ids must be positive whole numbers separated by commas." + (chatChanged ? " They are saved together with the chat id." : "") });
       return false;
@@ -131,6 +138,25 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
   const save = async () => {
     setSaving(true);
     setErrors({});
+    // The chat id verb writes the allowed users too: re-read first, so a list another editor changed since this tab
+    // loaded is never written back from the stale draft.
+    if (changed("chat") || changed("users")) {
+      const current = await readConfig();
+      if (!current) {
+        setErrors({ chat: "The saved Telegram settings could not be re-read, so nothing was changed. Retry." });
+        setSaving(false);
+        return;
+      }
+      const now = valuesOf(current);
+      if ((["chat", "users", "topic"] as const).some((field) => normal(field, now[field]) !== normal(field, baseline[field]))) {
+        setDraft(now);
+        setBaseline(now);
+        setErrors({ chat: "The Telegram settings changed elsewhere (another window or the CLI) since this tab loaded. They are reloaded: check them and save again. Nothing was overwritten." });
+        setSaving(false);
+        return;
+      }
+    }
+    const touched = { chat: changed("chat"), users: changed("users"), topic: changed("topic") };
     const steps: Array<[Step, () => Promise<boolean>]> = [];
     if (token.trim() !== "") steps.push(["token", saveToken]);
     if (changed("chat") || changed("users")) steps.push(["chat", saveChatAndUsers]);
@@ -146,11 +172,15 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
         const [fresh] = await Promise.all([readConfig(), readStatus()]);
         if (fresh) {
           const stored = valuesOf(fresh);
+          const refresh = (field: Field, step: Step) => done.includes(step) || !touched[field];
+          // A saved field and any field the operator did not edit show what keryx holds now; a refused edit stays.
           setDraft((current) => ({
             ...current,
-            ...(done.includes("chat") ? { chat: stored.chat, users: stored.users } : {}),
-            ...(done.includes("topic") ? { topic: stored.topic } : {}),
+            ...(refresh("chat", "chat") ? { chat: stored.chat } : {}),
+            ...(refresh("users", "chat") ? { users: stored.users } : {}),
+            ...(refresh("topic", "topic") ? { topic: stored.topic } : {}),
           }));
+          setBaseline(stored);
         }
       }
     } finally {
@@ -158,7 +188,11 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
     }
   };
 
-  const hint = (field: Field, help: string) => (config && changed(field) ? `Saved: ${saved[field] || "not set"}` : help);
+  const hint = (field: Field, help: string) => {
+    if (config && changed(field)) return `Saved: ${saved[field] || "not set"}`;
+    return keeps(field) ? `Saved: ${saved[field]}. A blank field keeps it: it cannot be cleared here.` : help;
+  };
+  const placeholder = (field: Field, empty: string) => (keeps(field) ? saved[field] : empty);
 
   return (
     <section className="settings-group" aria-labelledby={heading}>
@@ -193,18 +227,18 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
         <>
           <SettingsField label="Chat id" error={errors.chat} hint={hint("chat", "The forum supergroup's id. Saved together with the allowed user ids.")}>
             {(control) => (
-              <input {...control} className="mono" inputMode="numeric" placeholder="Not set" value={draft.chat} disabled={saving}
+              <input {...control} className="mono" inputMode="numeric" placeholder={placeholder("chat", "Not set")} value={draft.chat} disabled={saving}
                 onChange={(event) => edit("chat", event.currentTarget.value)} />
             )}
           </SettingsField>
           <SettingsField label="Allowed user ids" error={errors.users} hint={hint("users", "Comma-separated Telegram user ids whose button presses count. Nobody else can answer.")}>
             {(control) => (
-              <input {...control} className="mono" placeholder="Not set" value={draft.users} disabled={saving} onChange={(event) => edit("users", event.currentTarget.value)} />
+              <input {...control} className="mono" placeholder={placeholder("users", "Not set")} value={draft.users} disabled={saving} onChange={(event) => edit("users", event.currentTarget.value)} />
             )}
           </SettingsField>
-          <SettingsField label="Topic name" error={errors.topic} hint={hint("topic", "The forum topic the assistant writes in. Blank: the default, <hostname> assistant.")}>
+          <SettingsField label="Topic name" error={errors.topic} hint={hint("topic", "The forum topic the assistant writes in. Not set: the default, <hostname> assistant. A saved name cannot be cleared here.")}>
             {(control) => (
-              <input {...control} maxLength={128} placeholder="Default" value={draft.topic} disabled={saving} onChange={(event) => edit("topic", event.currentTarget.value)} />
+              <input {...control} maxLength={128} placeholder={placeholder("topic", "Default")} value={draft.topic} disabled={saving} onChange={(event) => edit("topic", event.currentTarget.value)} />
             )}
           </SettingsField>
         </>

@@ -16,6 +16,11 @@ function revisionText(view: AssistantRightsView): string {
     : `No rights file yet at ${view.path}: every class is suggest-only.`;
 }
 
+/** What identifies the file a view was read from: its revision, or "unusable" when the loader refuses it. */
+function revisionOf(view: AssistantRightsView): string {
+  return view.outcome === "ok" ? `revision ${view.revision ?? "none"}` : "an unusable file";
+}
+
 /**
  * The rights editor (`keryx assistant rights show --json` / `rights set`). Floor classes offer only never and
  * suggest-only. keryx validates every save with the loader's rules; a refusal is shown with the class it names
@@ -82,8 +87,29 @@ export function RightsEditor({ api }: { api: AssistantSettingsApi }) {
     setError("");
     setRefused([]);
     setNotice("");
+    // `rights set` replaces the whole file, so the file is re-read first: one that is no longer at the revision this
+    // tab loaded was changed by another window or the CLI, and saving the stale draft would overwrite that
+    // (review r1 F-011). The breaker and deadline keys are carried over from this fresh read.
+    let current: AssistantRightsView;
     try {
-      await api.rightsSet(rightsDocument(draft, view.outcome === "ok" ? view.rights : null));
+      current = await api.rightsShow();
+    } catch (cause) {
+      setError(`The rights could not be re-read before saving, so nothing was changed: ${errMessage(cause)}`);
+      setSaving(false);
+      return;
+    }
+    if (revisionOf(current) !== revisionOf(view)) {
+      setError(`The rights changed since this tab loaded (it had ${revisionOf(view)}, keryx now has ${revisionOf(current)}). They are reloaded: check them and save again. Nothing was overwritten.`);
+      try {
+        await read();
+      } catch (cause) {
+        setError((message) => `${message} The reload failed: ${errMessage(cause)}`);
+      }
+      setSaving(false);
+      return;
+    }
+    try {
+      await api.rightsSet(rightsDocument(draft, current.outcome === "ok" ? current.rights : null));
     } catch (cause) {
       const message = errMessage(cause);
       setError(message);

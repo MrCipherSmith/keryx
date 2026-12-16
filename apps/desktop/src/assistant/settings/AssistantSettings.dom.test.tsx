@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../../test/dom";
 import type { AssistantCliOutput, AssistantConfigView, AssistantRightsView } from "../../platform/assistant";
+import type { ReviewLaunchModel } from "../../review/ReviewLaunchDialog";
 import type { AssistantConfigValues, AssistantSettingsApi, AssistantSettingsStatus } from "./api";
 
 let root: Root;
@@ -48,6 +49,7 @@ function defaultConfig(): AssistantConfigValues {
     tiers: { triage: "light", judgement: "standard" },
     breaker: { consecutive: 3, flood: 20 },
     telegram: { chatId: null, allowedUserIds: [], topicName: null },
+    chat: { provider: null, model: null },
   };
 }
 
@@ -77,7 +79,9 @@ function fakeCli(initial: { status?: Partial<AssistantSettingsStatus>; rights?: 
       schemaVersion: 1 as const, outcome: "ok" as const, path: "/data/assistant/config.json", source: "file" as const, config: structuredClone(state.config),
     }),
     configSet: (key, value) => verb("configSet", [key, value], () => {
-      if (key === "deadlineSeconds") state.config.deadlineSeconds = Number(value);
+      if (key === "chat.provider" || key === "chat.model") {
+        state.config.chat = { provider: null, model: null, ...state.config.chat, [key === "chat.provider" ? "provider" : "model"]: value === "" ? null : value };
+      } else if (key === "deadlineSeconds") state.config.deadlineSeconds = Number(value);
       else state.config.tiers[key === "tiers.triage" ? "triage" : "judgement"] = value;
       return ok;
     }),
@@ -148,8 +152,8 @@ async function click(label: string) {
   await React.act(async () => { button(label).click(); });
   await settle();
 }
-async function mount(cli: ReturnType<typeof fakeCli>) {
-  await React.act(async () => { root.render(<AssistantSettings api={cli.api} />); });
+async function mount(cli: ReturnType<typeof fakeCli>, models: ReviewLaunchModel[] = []) {
+  await React.act(async () => { root.render(<AssistantSettings api={cli.api} models={models} />); });
   await settle();
 }
 
@@ -371,7 +375,8 @@ test("the chat id and allowed users are sent together, and a wrong chat id is na
   expect(field("Allowed user ids").value).toBe("11, 12");
   expect(field("Topic name").value).toBe("Ops");
   expect(button("Save Telegram").disabled).toBe(true);
-  expect(cli.count("configShow")).toBe(2);
+  // Loaded, re-read before each chat id write (F-011: the refused attempt and the saved one), read back after the save.
+  expect(cli.count("configShow")).toBe(4);
 });
 
 test("a start failure is shown inline and the stopped state stays; a retry starts once", async () => {
@@ -386,4 +391,133 @@ test("a start failure is shown inline and the stopped state stays; a retry start
   expect(cli.count("start")).toBe(2);
   expect(text()).toContain("Running (pid 77)");
   expect(host.querySelector('[data-process-error][role="alert"]')).toBeNull();
+});
+
+// ---- review r1 F-010: a cleared field is not a change, and the screen never shows a value other than the saved one ----
+
+test("F-010: a cleared topic, chat id, users and deadline keep showing the saved value and say that a blank field keeps it", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), deadlineSeconds: 600, telegram: { chatId: -100777, allowedUserIds: [11, 12], topicName: "Ops" } } });
+  await mount(cli);
+  await setValue("Topic name", "");
+  await setValue("Chat id", "");
+  await setValue("Allowed user ids", "");
+  await setValue("Deadline (seconds)", "");
+  const hintOf = (label: string) => document.getElementById(field(label).getAttribute("aria-describedby")!.split(" ")[0]!)?.textContent ?? "";
+  expect(hintOf("Topic name")).toContain("Saved: Ops. A blank field keeps it");
+  expect(hintOf("Chat id")).toContain("Saved: -100777. A blank field keeps it");
+  expect(hintOf("Allowed user ids")).toContain("Saved: 11, 12. A blank field keeps it");
+  expect(hintOf("Deadline (seconds)")).toContain("Saved: 600. A blank field keeps it");
+  expect(hintOf("Topic name")).not.toContain("Blank: the default");
+  expect((field("Topic name") as HTMLInputElement).placeholder).toBe("Ops");
+  expect((field("Chat id") as HTMLInputElement).placeholder).toBe("-100777");
+  expect((field("Deadline (seconds)") as HTMLInputElement).placeholder).toBe("600");
+});
+
+test("F-010: after a save the cleared fields show what keryx still holds, never Default or Not set", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), telegram: { chatId: -100777, allowedUserIds: [11, 12], topicName: "Ops" } } });
+  await mount(cli);
+  await setValue("Topic name", "");
+  await setValue("Allowed user ids", "");
+  await setValue("Chat id", "-100222");
+  await click("Save Telegram");
+  // The blank users field keeps the saved list and the topic is not touched.
+  expect(cli.calls.filter(([verb]) => verb === "setChat" || verb === "setTopic" || verb === "setUsers")).toEqual([["setChat", -100222, [11, 12]]]);
+  expect(field("Topic name").value).toBe("Ops");
+  expect(field("Allowed user ids").value).toBe("11, 12");
+  expect(field("Chat id").value).toBe("-100222");
+  expect(cli.state.config.telegram.topicName).toBe("Ops");
+});
+
+// ---- review r1 F-011: a write never overwrites another editor's change ----
+
+test("F-011: rights changed elsewhere since the tab loaded are not overwritten; the conflict is shown and the editor reloads", async () => {
+  const cli = fakeCli({ rights: rightsOk(4, { classes: { "project-write": "never" } }) });
+  await mount(cli);
+  await setValue("project-shell right", "never");
+  // Another window (or the CLI) saves revision 5 after this tab loaded.
+  cli.state.rights = rightsOk(5, { classes: { publish: "never" }, breaker: { consecutive: 9, flood: 99 }, revision: 5 });
+  await click("Save rights");
+  expect(cli.count("rightsSet")).toBe(0);
+  const alert = host.querySelector('[data-rights-error][role="alert"]');
+  expect(alert?.textContent).toContain("changed since this tab loaded");
+  expect(alert?.textContent).toContain("revision 5");
+  expect(text()).toContain("Revision 5");
+  expect(field("publish right").value).toBe("never");
+  expect(field("project-shell right").value).toBe("");
+
+  await setValue("project-shell right", "never");
+  await click("Save rights");
+  expect(cli.count("rightsSet")).toBe(1);
+  const sent = JSON.parse(cli.calls.find(([verb]) => verb === "rightsSet")![1] as string) as { classes: unknown; breaker: unknown };
+  expect(sent.classes).toEqual({ publish: "never", "project-shell": "never" });
+  expect(sent.breaker).toEqual({ consecutive: 9, flood: 99 });
+});
+
+test("F-011: a chat id save does not write back a user list another editor changed; the conflict is shown and the fields reload", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), telegram: { chatId: -100777, allowedUserIds: [11, 12], topicName: null } } });
+  await mount(cli);
+  await setValue("Chat id", "-100222");
+  cli.state.config.telegram = { ...cli.state.config.telegram, allowedUserIds: [11] };
+  await click("Save Telegram");
+  expect(cli.count("setChat")).toBe(0);
+  expect(errorOf("Chat id")).toContain("changed elsewhere");
+  expect(field("Allowed user ids").value).toBe("11");
+  expect(field("Chat id").value).toBe("-100777");
+
+  await setValue("Chat id", "-100222");
+  await click("Save Telegram");
+  expect(cli.calls.filter(([verb]) => verb === "setChat")).toEqual([["setChat", -100222, [11]]]);
+  expect(cli.state.config.telegram.allowedUserIds).toEqual([11]);
+});
+
+// ---- review r1 F-064: the assistant chat's own provider and model ----
+
+const MODELS: ReviewLaunchModel[] = [
+  { provider: "anthropic", model: "opus", label: "Opus" },
+  { provider: "anthropic", model: "sonnet", label: "Sonnet" },
+  { provider: "ollama", model: "qwen", label: "Qwen" },
+];
+
+test("F-064: Provider and Model offer the app's model choices and save through chat.provider and chat.model", async () => {
+  const cli = fakeCli();
+  await mount(cli, MODELS);
+  expect(Array.from((field("Chat provider") as HTMLSelectElement).options).map((o) => o.value)).toEqual(["", "anthropic", "ollama"]);
+  expect((field("Chat model") as HTMLSelectElement).disabled).toBe(true);
+  await setValue("Chat provider", "anthropic");
+  expect(Array.from((field("Chat model") as HTMLSelectElement).options).map((o) => o.value)).toEqual(["", "opus", "sonnet"]);
+  await setValue("Chat model", "sonnet");
+  await click("Save chat model");
+  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "chat.provider", "anthropic"], ["configSet", "chat.model", "sonnet"]]);
+  expect(cli.state.config.chat).toEqual({ provider: "anthropic", model: "sonnet" });
+  expect(field("Chat model").value).toBe("sonnet");
+  expect(button("Save chat model").disabled).toBe(true);
+  expect(text()).toContain("next session");
+});
+
+test("F-064: without a model list (the welcome screen) both are typed, a saved choice shows, and clearing it sends an empty value", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "ollama", model: "qwen" } } });
+  await mount(cli);
+  expect(field("Chat provider").value).toBe("ollama");
+  expect(field("Chat model").value).toBe("qwen");
+  await setValue("Chat model", "");
+  await setValue("Chat provider", "");
+  await click("Save chat model");
+  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "chat.model", ""], ["configSet", "chat.provider", ""]]);
+  expect(cli.state.config.chat).toEqual({ provider: null, model: null });
+});
+
+test("F-064: a refused chat model names the field and keeps the saved choice; a model without a provider is refused before anything runs", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "ollama", model: "qwen" } } });
+  await mount(cli);
+  cli.refuse("configSet", "Not saved: chat.model must be empty or a name of at most 200 characters with no spaces. config.json is unchanged.");
+  await setValue("Chat model", "bad name");
+  await click("Save chat model");
+  expect(errorOf("Chat model")).toContain("chat.model");
+  expect(text()).toContain("Saved: qwen");
+  expect(cli.state.config.chat?.model).toBe("qwen");
+
+  await setValue("Chat provider", "");
+  await click("Save chat model");
+  expect(errorOf("Chat model")).toContain("provider");
+  expect(cli.count("configSet")).toBe(1);
 });

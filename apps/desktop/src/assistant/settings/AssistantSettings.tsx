@@ -7,6 +7,8 @@ import { Banner } from "../../components/Status";
 import { Spinner } from "../../components/ui";
 import { errMessage } from "../../lib/format";
 import { platformAssistantSettingsApi, type AssistantConfigValues, type AssistantSettingsApi, type AssistantSettingsStatus } from "./api";
+import type { ReviewLaunchModel } from "../../review/ReviewLaunchDialog";
+import { ChatModelSection } from "./ChatModelSection";
 import { ModelTimingSection } from "./ModelTimingSection";
 import { RightsEditor } from "./RightsEditor";
 import { fieldErrorText } from "./SettingsField";
@@ -64,8 +66,14 @@ function ProcessSection({ api, status, statusError, onChanged }: {
   );
 }
 
+const NO_MODELS: readonly ReviewLaunchModel[] = [];
+
 /** The Assistant tab's content. `api` defaults to the bundled CLI; tests pass a fake. */
-export function AssistantSettings({ api = platformAssistantSettingsApi }: { api?: AssistantSettingsApi }) {
+export function AssistantSettings({ api = platformAssistantSettingsApi, models = NO_MODELS }: {
+  api?: AssistantSettingsApi;
+  /** The model choices the app's model picker offers (a project session's model list); empty on the welcome screen. */
+  models?: readonly ReviewLaunchModel[];
+}) {
   const [status, setStatus] = useState<AssistantSettingsStatus | null>(null);
   const [statusError, setStatusError] = useState("");
   const [config, setConfig] = useState<AssistantConfigValues | null>(null);
@@ -117,6 +125,7 @@ export function AssistantSettings({ api = platformAssistantSettingsApi }: { api?
       <ProcessSection api={api} status={status} statusError={statusError} onChanged={readStatus} />
       <TelegramSection api={api} status={status} config={config} loaded={configLoaded} readConfig={readConfig} readStatus={readStatus} />
       <ModelTimingSection api={api} config={config} loaded={configLoaded} readConfig={readConfig} />
+      <ChatModelSection api={api} config={config} loaded={configLoaded} readConfig={readConfig} models={models} />
       <RightsEditor api={api} />
     </>
   );

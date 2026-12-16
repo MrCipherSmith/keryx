@@ -19,7 +19,10 @@ import {
 } from "../../platform/assistant";
 
 /** The `config set` keys the tab edits (the CLI's SETTABLE_CONFIG_KEYS, src/assistant/config-write.ts). */
-export type AssistantConfigKey = "tiers.triage" | "tiers.judgement" | "deadlineSeconds";
+export type TimingConfigKey = "tiers.triage" | "tiers.judgement" | "deadlineSeconds";
+/** The assistant chat's own provider and model (review r1 F-064). An empty value on the CLI means not chosen. */
+export type ChatConfigKey = "chat.provider" | "chat.model";
+export type AssistantConfigKey = TimingConfigKey | ChatConfigKey;
 
 /**
  * `status --json` with `tokenSet` (flow 541, T12): whether the bot token file holds a usable token, never the

@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { Button } from "../../components/Button";
 import { Spinner } from "../../components/ui";
-import type { AssistantConfigKey, AssistantConfigValues, AssistantSettingsApi } from "./api";
+import type { AssistantConfigValues, AssistantSettingsApi, TimingConfigKey as AssistantConfigKey } from "./api";
 import { fieldErrorText, SettingsField } from "./SettingsField";
 
 const TIER_LABEL: Readonly<Record<string, string>> = { light: "Light", standard: "Standard" };
@@ -51,13 +51,16 @@ export function ModelTimingSection({ api, config, loaded, readConfig }: {
   }, [config, initialized]);
 
   const saved = config ? valuesOf(config) : EMPTY;
+  // No verb clears a saved deadline, so a blank field keeps it, and the screen says so (review r1 F-010).
   const changed = (key: AssistantConfigKey) => draft[key].trim() !== "" && draft[key].trim() !== saved[key];
+  const keeps = (key: AssistantConfigKey) => config !== null && draft[key].trim() === "" && saved[key] !== "";
   const dirty = FIELDS.some(({ key }) => changed(key));
 
   const save = async () => {
     setSaving(true);
     setErrors({});
     const done: AssistantConfigKey[] = [];
+    const untouched = FIELDS.filter(({ key }) => !changed(key)).map(({ key }) => key);
     try {
       for (const { key, label } of FIELDS.filter(({ key }) => changed(key))) {
         try {
@@ -72,7 +75,7 @@ export function ModelTimingSection({ api, config, loaded, readConfig }: {
         const fresh = await readConfig();
         if (fresh) {
           const stored = valuesOf(fresh);
-          setDraft((current) => ({ ...current, ...Object.fromEntries(done.map((key) => [key, stored[key]])) }));
+          setDraft((current) => ({ ...current, ...Object.fromEntries([...done, ...untouched].map((key) => [key, stored[key]])) }));
         }
       }
     } finally {
@@ -80,7 +83,10 @@ export function ModelTimingSection({ api, config, loaded, readConfig }: {
     }
   };
 
-  const hint = (key: AssistantConfigKey, help: string) => (config && changed(key) ? `Saved: ${shown(key, saved[key])}` : help);
+  const hint = (key: AssistantConfigKey, help: string) => {
+    if (config && changed(key)) return `Saved: ${shown(key, saved[key])}`;
+    return keeps(key) ? `Saved: ${shown(key, saved[key])}. A blank field keeps it.` : help;
+  };
   const edit = (key: AssistantConfigKey, value: string) => setDraft((current) => ({ ...current, [key]: value }));
 
   return (
@@ -96,7 +102,7 @@ export function ModelTimingSection({ api, config, loaded, readConfig }: {
           {FIELDS.map(({ key, label, help }) => (
             <SettingsField key={key} label={label} hint={hint(key, help)} error={errors[key]}>
               {(control) => key === "deadlineSeconds" ? (
-                <input {...control} type="number" inputMode="numeric" min={1} max={3600} value={draft[key]} disabled={saving}
+                <input {...control} type="number" inputMode="numeric" min={1} max={3600} placeholder={keeps(key) ? saved[key] : undefined} value={draft[key]} disabled={saving}
                   onChange={(event) => edit(key, event.currentTarget.value)} />
               ) : (
                 <select {...control} className="select-compact" value={draft[key]} disabled={saving} onChange={(event) => edit(key, event.currentTarget.value)}>
