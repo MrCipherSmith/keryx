@@ -2089,9 +2089,9 @@ mod tests {
     fn review_detach_owner_is_never_evicted_while_its_window_is_open() {
         let mut i = inner(&[("a", "win", "/a", "idle", 1), ("b", "win", "/b", "idle", 2), ("c", "win", "/c", "idle", 3)], &[("win", "c")]);
         assert_eq!(i.attach_review("a", "review-1", false), Ok("/a".to_string()));
-        assert_eq!(i.over_cap(&i.hidden(), 0), strings(&["b"]));
+        assert_eq!(i.over_cap(&i.hidden(), 0, None), strings(&["b"]));
         assert_eq!(i.reviews.take_owned_by("a"), strings(&["review-1"]));
-        assert_eq!(i.over_cap(&i.hidden(), 0), strings(&["a", "b"]));
+        assert_eq!(i.over_cap(&i.hidden(), 0, None), strings(&["a", "b"]));
     }
 
     #[test]
