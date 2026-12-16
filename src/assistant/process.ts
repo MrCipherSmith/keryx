@@ -232,9 +232,10 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
         ...(options.telegramTimeoutSec === undefined ? {} : { timeoutSec: options.telegramTimeoutSec }),
         ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
         // A conflict is published when the poller meets it, not when the tick that is running ends (review r2 F-022).
+        // Nothing else is: whether Telegram is configured and readable is the tick's to say, and a `running` from the
+        // poller (start, a failed cycle, a recovery) must not overwrite a tick that found nothing is posted.
         onStatus: (status) => {
           if (status.state === "conflict") reportTelegramState("conflict");
-          else if (status.state === "running") reportTelegramState("active");
         },
       });
       if (started.ok) {

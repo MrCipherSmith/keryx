@@ -22,10 +22,11 @@ import { classifyRequest } from "./classifier";
 import * as escalationModule from "./escalation";
 import { escalatePending, readEscalation } from "./escalation";
 import { listDecisions } from "./journal";
-import { assistantInboxDir, assistantPidPath, assistantRightsPath, assistantTelegramStatePath, ensureAssistantDir } from "./paths";
+import { assistantConfigPath, assistantInboxDir, assistantPidPath, assistantRightsPath, assistantTelegramStatePath, ensureAssistantDir } from "./paths";
 import { assistantRelayAvailable, runAssistant, type AssistantTick } from "./process";
 import { defaultRights, loadRights, type Rights } from "./rights";
 import * as storeModule from "./store";
+import * as runtimeModule from "./telegram-runtime";
 import { saveAssistantTelegramConfig } from "./config-write";
 import { saveAssistantBotToken } from "./telegram-config";
 import { acquireTelegramLock } from "./telegram-lock";
@@ -644,13 +645,78 @@ describe("flow 542: the sweep reads little and says what it did", () => {
     try {
       const handler = handlerFor(api);
       for (let sweep = 0; sweep < 6; sweep += 1) await handler.sweep();
-      // One read for the deadline and one when the settled-row pass first meets the id.
-      expect(reads.mock.calls.filter((call) => call[0] === row.id).length).toBeLessThanOrEqual(2);
+      // One read serves the deadline and the settled-row pass alike (review r2 F-034, PC-001).
+      expect(reads.mock.calls.filter((call) => call[0] === row.id).length).toBe(1);
     } finally {
       reads.mockRestore();
     }
     desktop.resolve({ kind: "result", result: allowOnce });
     await result;
+  });
+
+  test("F-034: an ordinary pending row's record is read once and its request is never read for the settled-row pass", async () => {
+    const desktop = pendingDesktop();
+    const result = raceApproval(relaySeam(), desktop);
+    const row = await waitFor(() => listPending(dir)[0]);
+    const api = new FakeBotApi();
+    // An ordinary row: posted through the provider path, so its record does not carry the chat's reason.
+    escalationModule.writeEscalation({ requestId: "ordinary1", chatId: api.chatId, threadId: 1, messageId: 1, sentAt: new Date().toISOString(), text: "x", reason: "suggest-only", model: null, rightsVersion: 1, verbs: ["allow", "deny"] }, dir);
+    expect(submitRequest(request("ordinary1", { raisedAt: new Date().toISOString() }), dir)).toEqual({ ok: true });
+    const records = spyOn(escalationModule, "readEscalation");
+    const requests = spyOn(storeModule, "readRequest");
+    try {
+      const handler = handlerFor(api);
+      for (let sweep = 0; sweep < 4; sweep += 1) await handler.sweep();
+      expect(records.mock.calls.filter((call) => call[0] === "ordinary1").length).toBe(1);
+      // After a restart the record alone settles a non-chat id: no request read for it from the settled-row pass.
+      const before = requests.mock.calls.filter((call) => call[0] === "ordinary1").length;
+      records.mockClear();
+      const restarted = handlerFor(api);
+      await restarted.sweep();
+      expect(records.mock.calls.filter((call) => call[0] === "ordinary1").length).toBe(1);
+      expect(requests.mock.calls.filter((call) => call[0] === "ordinary1").length - before).toBeLessThanOrEqual(1);
+    } finally {
+      records.mockRestore();
+      requests.mockRestore();
+    }
+    desktop.resolve({ kind: "result", result: allowOnce });
+    await result;
+    void row;
+  });
+
+  test("F-080: the inbox is listed once by the settled-row pass, not on every sweep, and a row posted later is still closed", async () => {
+    const api = new FakeBotApi();
+    const handler = handlerFor(api);
+    await handler.sweep();
+    const listings = spyOn(escalationModule, "listEscalatedIds");
+    try {
+      for (let sweep = 0; sweep < 3; sweep += 1) await handler.sweep();
+      expect(listings).toHaveBeenCalledTimes(0);
+      const { row, record, desktop, result } = await postedChatRow(api);
+      expect((await handler.sweep()).settledInChat).toEqual([]);
+      desktop.resolve({ kind: "result", result: allowOnce });
+      await result;
+      await waitFor(() => (requestStatus(row.id, dir) as { status?: string }).status === "dropped" ? true : undefined);
+      expect((await handler.sweep()).settledInChat).toEqual([row.id]);
+      expect(api.message(record.messageId)?.text).toBeDefined();
+      expect(listings).toHaveBeenCalledTimes(0);
+    } finally {
+      listings.mockRestore();
+    }
+  });
+
+  test("PC-003: closed chat rows are reported in id order", async () => {
+    const api = new FakeBotApi();
+    const posted: Awaited<ReturnType<typeof postedChatRow>>[] = [];
+    for (let count = 0; count < 3; count += 1) {
+      const one = await postedChatRow(api);
+      one.desktop.resolve({ kind: "result", result: allowOnce });
+      await one.result;
+      await waitFor(() => (requestStatus(one.row.id, dir) as { status?: string }).status === "dropped" ? true : undefined);
+      posted.push(one);
+    }
+    const settled = (await handlerFor(api).sweep()).settledInChat;
+    expect(settled).toEqual([...posted.map((one) => one.row.id)].sort());
   });
 
   test("F-030: a failed record write does not reset the retry count; the edit is still given up after the cap", async () => {
@@ -723,6 +789,34 @@ describe("flow 542: a running assistant", () => {
       expect(resolveRequest("relay2", { status: "dropped", reason: "answered-in-chat" }, dir)).toMatchObject({ ok: true });
       await until(() => ticks.some((tick) => tick.telegram?.settledInChat?.includes("relay2") === true), "a tick that reports the closed chat row");
     } finally {
+      controller.abort();
+      await running;
+    }
+  });
+
+  test("F-022: a poller `running` never publishes `active` over a tick that found Telegram not configured", async () => {
+    const api = new FakeBotApi();
+    configureTelegram(api);
+    const writes = spyOn(runtimeModule, "writeTelegramRuntime");
+    const controller = new AbortController();
+    const ticks: AssistantTick[] = [];
+    const running = startDaemon(api, ticks, controller);
+    try {
+      await until(() => ticks.some((tick) => tick.telegram?.state === "active"), "a tick that reports Telegram active");
+      // The chat and the allowlist can no longer be read: from now on nothing is posted.
+      writeFileSync(assistantConfigPath(dir), "{}\n", { mode: 0o600 });
+      await until(() => ticks.at(-1)?.telegram?.state === "not-configured", "a tick that reports not-configured");
+      const from = writes.mock.calls.length;
+      // The poller leaves and re-enters `running` on a failed getUpdates cycle.
+      api.failNext("getUpdates", new BotApiError("network", "getUpdates: request failed"));
+      const seen = ticks.length;
+      // The poll in flight returns within telegramTimeoutSec; the next call fails and the poller reports `running`.
+      await until(() => ticks.length > seen + 250, "ticks after the poller's failed cycle");
+      const states = writes.mock.calls.slice(from).map((call) => (call[1] as { state: string }).state);
+      expect(states).not.toContain("active");
+      expect(assistantRelayAvailable(dir, () => true)).toBe(false);
+    } finally {
+      writes.mockRestore();
       controller.abort();
       await running;
     }
