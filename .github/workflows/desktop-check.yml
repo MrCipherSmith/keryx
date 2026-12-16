@@ -27,6 +27,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its older run: this job holds a macOS
+# runner for about six minutes, and the free tier has five for every open PR.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   desktop-check:
     name: desktop check
@@ -41,7 +47,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: '1.4.5' # the version ci.yml pins
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
