@@ -19,10 +19,15 @@ export function lineCommentRange(c: Pick<LineComment, "path" | "startLine" | "en
   return c.endLine > c.startLine ? `${c.path}:${c.startLine}-${c.endLine}` : `${c.path}:${c.startLine}`;
 }
 
+/** `path:12-14 (new)`, or `path:9 (old @ 1a2b3c4)` when the comment carries the side's revision. */
+export function lineCommentLocation(c: LineComment): string {
+  return `${lineCommentRange(c)} (${c.side}${c.rev ? ` @ ${c.rev}` : ""})`;
+}
+
 /** The text block that goes out with the message; empty when there are no comments. */
 export function formatLineComments(comments: readonly LineComment[]): string {
   if (comments.length === 0) return "";
-  return ["Line comments:", ...comments.map((c) => `- ${lineCommentRange(c)} (${c.side}): ${oneLine(c.text)}`)].join("\n");
+  return ["Line comments:", ...comments.map((c) => `- ${lineCommentLocation(c)}: ${oneLine(c.text)}`)].join("\n");
 }
 
 /** The user's text with the comments block appended (alone when the user typed nothing). */
