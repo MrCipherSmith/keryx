@@ -3,7 +3,7 @@ import type { ComponentProps } from "react";
 import type { Root } from "react-dom/client";
 import type { DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import { DESK_RUN_SCOPE, type DeskRun, type DeskRunSnapshot } from "../../../../src/review/desk-run-types";
-import type { ReviewSummary } from "../../../../src/review/review-entity";
+import type { ReviewAttemptSummary, ReviewSummary } from "../../../../src/review/review-entity";
 import type { ReviewRunAction, reviewRun } from "../platform/reviewRuns";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { ReviewPanel } from "./ReviewPanel";
@@ -1597,5 +1597,71 @@ test("Fix findings shows only on an eligible Review with a handler and hands the
   await render(eligible(own), false);
   expect(fixButton()).toBeUndefined();
   expect(calls).toHaveLength(1);
+  await act(() => root.render(null));
+});
+
+// Review control (stage 2): a session review's Stop, Continue and Restart in the Reviews panel.
+function sessionReview(state: ReviewSummary["state"], attemptState: DeskRun["state"]): { review: ReviewSummary; attempt: ReviewAttemptSummary } {
+  const attempt: ReviewAttemptSummary = {
+    id: "owner-repo-42-tester#2", round: 2, savedRound: 2, previousRunId: null, source: "session", sessionId: "review-session",
+    state: attemptState, baseSha: pr.baseSha, headSha: pr.headSha, reviewed: null, coverage: null, findings: null, verdict: null,
+    publication: null, decision: null, flowId: null, tokens: null, awaitingAnswer: false, archived: false, createdAt: time, finishedAt: null,
+  };
+  const review: ReviewSummary = { ...summary(pr), state, source: "session", sessionId: "review-session", runId: attempt.id, latestRound: 2,
+    rounds: [{ number: 2, baseSha: pr.baseSha, headSha: pr.headSha, previousRunId: null, attempts: [attempt] }] };
+  return { review, attempt };
+}
+
+async function showSession(review: ReviewSummary, handlers: Partial<ComponentProps<typeof ReviewPanel>>) {
+  await act(() => root.render(null));
+  await renderComponent({ cwd: "/project", target, review, runCommand: async () => ({ version: 1, runs: [] }), onRefresh: () => {}, onClose: () => {}, ...handlers });
+}
+
+test("a running session review in Reviews has a Stop that cancels its session's turn, never desk-run cancel", async () => {
+  const stops: string[] = [];
+  const actions: ReviewRunAction[] = [];
+  const { review } = sessionReview("running", "running");
+  await showSession(review, {
+    runCommand: async (_cwd, _key, action) => { actions.push(action); return { version: 1, runs: [] }; },
+    onStopSessionReview: async sessionId => { stops.push(sessionId); },
+    onRestartReview: async () => { throw new Error("must not restart"); },
+  });
+  await click("Stop review");
+  expect(stops).toEqual(["review-session"]);
+  expect(actions.some(action => action.kind === "cancel")).toBe(false);
+  expect([...document.querySelectorAll("button")].some(b => b.textContent === "Restart review")).toBe(false);
+  await act(() => root.render(null));
+});
+
+test("a paused session review in Reviews needs action: Continue resumes it in its session, Restart asks before abandoning the round", async () => {
+  const resumed: string[] = [];
+  const restarted: Array<[number, string]> = [];
+  const { review, attempt } = sessionReview("stopped", "cancelled");
+  await showSession(review, {
+    onResumeReview: async (key, selected) => { resumed.push(`${key.number}:${selected.runId}`); },
+    onRestartReview: async (key, _selected, chosen) => { restarted.push([key.number, chosen.id]); },
+    onStopSessionReview: async () => { throw new Error("must not stop"); },
+  });
+  expect(document.body.textContent).toContain("Action required");
+  expect([...document.querySelectorAll("button")].some(b => b.getAttribute("aria-label") === "Stop review")).toBe(false);
+  await click("Continue review");
+  expect(resumed).toEqual([`42:${attempt.id}`]);
+  await click("Restart review");
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("abandons the current round");
+  expect(restarted).toEqual([]);
+  await click("Abandon round and restart");
+  expect(restarted).toEqual([[42, attempt.id]]);
+  await act(() => root.render(null));
+});
+
+test("an interrupted session review offers Restart beside Resume; a moved pull request offers no Restart", async () => {
+  const { review } = sessionReview("interrupted", "running");
+  await showSession(review, { onResumeReview: async () => {}, onRestartReview: async () => {} });
+  const labels = () => [...document.querySelectorAll("button")].map(b => b.textContent);
+  expect(labels()).toContain("Resume review");
+  expect(labels()).toContain("Restart review");
+  const stopped = sessionReview("stopped", "cancelled").review;
+  await showSession({ ...stopped, card: { ...pr, headSha: "moved" } }, { onResumeReview: async () => {}, onRestartReview: async () => {} });
+  expect(labels()).not.toContain("Restart review");
   await act(() => root.render(null));
 });
