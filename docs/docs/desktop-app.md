@@ -659,6 +659,84 @@ The panel remembers the open group and each group's tab. The title bar no
 longer has the session info, activity, terminal and browser toggles; the menu
 and the shortcuts open the same groups.
 
+### Review changes
+
+Review changes shows the changed files as one full-width diff in place of the
+transcript. Open it with **⌘⇧D**, with **Review changes** in the command
+palette, or with the **Review changes** button in the Changes tab's header.
+Esc closes it. The transcript's scroll position and the composer's draft stay
+as they were.
+
+Esc does not close the view while a comment or Ask form is open, or while
+focus is in a text field inside the view; there it belongs to that field or
+form. Esc from the composer closes the view.
+
+Choose what to compare with the base buttons:
+
+- **Local**: the working copy against HEAD.
+- **Branch**: your branch against its merge-base with the upstream, or with
+  `origin/HEAD` when there is no upstream.
+- **PR**: an open linked pull request, against the merge-base of its base
+  branch and its head.
+
+A base that cannot be used is disabled, and its tooltip says why. When the
+pull request's head is not in the local repository, **Fetch PR head** appears;
+it runs only when you click it. When the pull request head differs from the
+commit checked out here, the toolbar shows **differs from local HEAD**. The
+view also works in SSH projects; the PR base needs `gh` on the host.
+
+To move through the changes:
+
+- Pick a file in the file tree.
+- **F7** goes to the next change and **⇧F7** to the previous one; **⌥⌘↓** and
+  **⌥⌘↑** do the same. The changes follow the order of the file tree.
+- The toolbar shows where you are among the changes.
+
+The toolbar also has these toggles:
+
+- **Unified** or **Split** (side by side). Split needs the diff area to be at
+  least 960 px wide. In a narrower window the view shows unified and says
+  **Temporarily unified**.
+- **Wrap** wraps long lines.
+- **Authors** shows the blame author of each line: the old side for context
+  and removed lines, the new side for added lines.
+
+To comment on lines, select them and write the comment. Comments go into your
+next message in the session. On the Branch and PR bases, a comment on the old
+side names the revision it refers to. ⌘Enter sends the comment; Esc closes
+the form.
+
+To ask about lines, select them and choose **Ask**. While the session's turn
+is running, the question is a side question. When the session is idle, it is
+sent as a new turn, and the button then reads **Ask (new turn)**.
+
+The **Affected** column on the right lists:
+
+- the files that import the current file;
+- with the code graph's symbol layer, the functions the file defines and
+  their callers. Callers of the changed functions load first; the rest load
+  on demand.
+
+When the code graph is stale or missing, the column shows a warning and does
+not present the list as current. **Rebuild graph** runs only when you click
+it.
+
+When a session's turn finishes while no window shows it, the session gets a
+**Not viewed** mark, which clears once you open it. **⌘J** (or **Next to
+check** in the palette) opens a session that is waiting for you first, then
+the oldest **Not viewed** one. When there is none, it says **Nothing to
+check**. The marks are kept in memory and are lost on restart.
+
+**Detach** in the view's header opens the review in its own window, at the
+same base, file and change. In that window the button reads **Reattach**: it
+brings the review back to the project window at the same place and closes the
+detached window. While the window is detached:
+
+- line comments go to the project's composer, when its session can take one;
+- the window refreshes when a turn ends;
+- Esc does not close it;
+- closing the project closes it.
+
 ### Appearance
 
 Open **Settings** from the sidebar and use the **Appearance**, **Sessions**,
