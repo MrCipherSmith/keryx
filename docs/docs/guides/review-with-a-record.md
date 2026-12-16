@@ -305,6 +305,78 @@ raised value.
 The round number you see is one number, the pull request's round. Where `review.json` counts differently, `keryx review
 state show` prints both: `round 1 (PR round 6)`.
 
+## The progress comment on the pull request
+
+A review of a pull request keeps one comment on that pull request up to date. `keryx review start` posts it, and from
+then on keryx edits the same comment instead of adding new ones. It looks like this:
+
+```markdown
+## Keryx review — in progress
+
+<details>
+<summary>What’s happening now</summary>
+
+**Stage:** Collecting reviewer results
+
+**Findings so far**
+_No findings summarised yet._
+
+_Updated 2026-12-16T10:14:02.000Z · head `9c51418ce0a1`_
+
+</details>
+```
+
+The heading carries the status. Under it are the stage, up to 8 findings with their severity (the rest as `+N more`),
+the time of the last update and the head commit. The text goes through the same public-text filter as the rest of the
+review's output, so package paths and internal names are not posted.
+
+| Status | When |
+|---|---|
+| `started` | `keryx review start` posted the comment. |
+| `in progress` | The round is running. The stage says what it reached. |
+| `completed` | `keryx review complete` finished the round, or a Desktop run completed. |
+| `partial` | The run ended before the round was finished, for example a session turn that ended before the reviewer results were ingested ("Session review paused"). |
+| `failed` | The run failed. |
+| `cancelled` | The run was stopped or cancelled. |
+
+**A Desktop run** updates the stage from its worker at most once every 45 seconds. The stage is the run's phase, the one
+its card shows, followed by the wave once reviewers run: `<phase> (wave 2; 3/5 reviewers)`. When the coordinator's model
+provider keeps failing and the run is retrying, the stage says so at once:
+
+```text
+<phase> (wave 2) — coordinator provider failing, retrying (attempt 3, since 14:02 UTC)
+```
+
+The attempt count refreshes within the same 45-second interval. The line goes back to the plain stage when the provider
+answers again.
+
+**A review in an agent session** has no worker, so the review commands move the stage:
+
+| Command | Stage |
+|---|---|
+| `keryx review dispatch-check` | Dispatching reviewers |
+| `keryx review next` | Collecting reviewer results |
+| `keryx review ingest` | Recording reviewer findings |
+| `keryx review consolidate` | Consolidating findings |
+| `keryx review readiness` | Checking readiness |
+
+The same stage is not written twice within 45 seconds. Reviewer work between two commands does not move the stage on its
+own. When the session's attempt ends, the comment takes the status it ended with (`completed`, `partial`, `failed` or
+`cancelled`) and the reason as its stage, including a turn that ended before ingest. A session only edits the comment
+`review start` posted for its own review: it never posts one, and it leaves alone a comment that a newer round has taken
+over. A round replaced by a newer one is not finalized; the newer round owns the comment.
+
+**When it is skipped.** With no `gh`, no GitHub login, no permission to comment, or a pull request GitHub does not
+find, `review start` prints `progress comment skipped: <reason>` and the review goes on. After a 401 or 403 keryx stops
+trying for that pull request until a write succeeds. The comment never blocks a review or its completion.
+
+**What keryx may do on GitHub here.** It reads the pull request's comments and creates or edits this one comment.
+It does not delete, resolve or reply to anything, and it uses no GraphQL.
+
+**Where its state lives.** `.metaproject/reviews/pr-progress/<owner>__<repo>__<number>.json` in the project; for a
+session review, in the session's project. If that file is lost, keryx finds the comment again by a hidden
+`<!-- keryx:progress … -->` marker in its body.
+
 ## When a review is stuck: review doctor
 
 When a card says one thing, the session another and the CLI a third, run the doctor. It reads every place a review
