@@ -23,7 +23,7 @@ use tauri::{AppHandle, CloseRequestApi, Emitter, EventTarget, Manager, PhysicalP
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 
 /// Background project views kept beyond this are closed, oldest idle first. A project with a
-/// turn running or an answer waiting is never closed this way.
+/// turn running or an answer waiting is never closed this way, nor the view driving the assistant chat.
 pub const MAX_BACKGROUND: usize = 6;
 
 pub const STATE_EVENT: &str = "projects://state";
@@ -103,6 +103,36 @@ impl NotViewedMarks {
 struct Attention {
     target: AttentionTarget,
     view: String,
+}
+
+/// What `show_project_for_assistant` does for each [`OwnView`]; a pure choice so a test pins the wiring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OwnAction {
+    /// Only mark the view as used.
+    Touch,
+    /// Bring it forward through the rail's activation (review r2 F-008).
+    Activate,
+    /// Switch to the target as a rail switch would.
+    Switch,
+}
+
+fn own_action(own: OwnView) -> OwnAction {
+    match own {
+        OwnView::InFront => OwnAction::Touch,
+        OwnView::Hidden => OwnAction::Activate,
+        OwnView::Elsewhere => OwnAction::Switch,
+    }
+}
+
+/// The assistant chat's own view, for a `send_to_project` to a project (see `Inner::own_view`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OwnView {
+    /// It shows another project (or none): switch to the target as a rail switch from it would.
+    Elsewhere,
+    /// It shows the target and is in front of its window: the text goes there.
+    InFront,
+    /// It shows the target behind another view of its window: bring it forward, then the text goes there.
+    Hidden,
 }
 
 #[derive(Default)]
@@ -334,9 +364,12 @@ impl Inner {
             .map(|(l, _)| l.clone())
     }
 
-    /// View `label` already shows project `cwd` (the assistant chat's own view, for `send_to_project`).
-    fn shows(&self, label: &str, cwd: &str) -> bool {
-        self.by_label.get(label).is_some_and(|e| e.cwd.as_deref() == Some(cwd))
+    /// What a `send_to_project` to `cwd` from the assistant chat's own view `label` does with that view.
+    fn own_view(&self, label: &str, cwd: &str) -> OwnView {
+        if !self.by_label.get(label).is_some_and(|e| e.cwd.as_deref() == Some(cwd)) {
+            return OwnView::Elsewhere;
+        }
+        if self.is_front(label) { OwnView::InFront } else { OwnView::Hidden }
     }
 
     fn is_front(&self, label: &str) -> bool {
@@ -364,13 +397,15 @@ impl Inner {
         out
     }
 
-    /// Hidden labels to close so at most `max` stay in the background; only idle ones, oldest first.
-    fn over_cap(&self, hidden: &[String], max: usize) -> Vec<String> {
+    /// Hidden labels to close so at most `max` stay in the background; only idle ones, oldest first, and never
+    /// `keep` (the view driving the assistant chat, review r1 F-068).
+    fn over_cap(&self, hidden: &[String], max: usize, keep: Option<&str>) -> Vec<String> {
         if hidden.len() <= max {
             return Vec::new();
         }
         let mut idle: Vec<(&String, u64)> = hidden
             .iter()
+            .filter(|l| keep != Some(l.as_str()))
             .filter_map(|l| self.by_label.get(l).filter(|e| e.activity == "idle" && e.work.is_empty() && !e.closing).map(|e| (l, e.shown)))
             .collect();
         idle.sort_by_key(|(_, shown)| *shown);
@@ -379,8 +414,8 @@ impl Inner {
 
     /// Remove all eviction candidates while the registry still describes the snapshot we checked.
     /// Resource teardown follows after the caller releases the registry lock.
-    fn take_over_cap(&mut self, max: usize) -> Vec<String> {
-        let labels = self.over_cap(&self.hidden(), max);
+    fn take_over_cap(&mut self, max: usize, keep: Option<&str>) -> Vec<String> {
+        let labels = self.over_cap(&self.hidden(), max, keep);
         for label in &labels { self.remove(label); }
         labels
     }
@@ -851,8 +886,16 @@ fn release_and_close_view(app: &AppHandle, label: &str) {
     }
 }
 
+/// Choose and remove the views over the background cap; never the one driving the assistant chat (review r1 F-068).
+/// Lock order: the chat's lock, then the registry's, held together so an attach cannot move the owner between the
+/// read and the choice (review r3 highload F-002). The chat never takes the registry lock under its own, and the
+/// registry lock is never held while the chat's is taken, so the order has no inverse.
+fn evict_over_cap(chat: &crate::assistant_chat::AssistantChat, registry: &Mutex<Inner>, max: usize) -> Vec<String> {
+    chat.with_owner(|owner| registry.lock().unwrap().take_over_cap(max, owner))
+}
+
 fn close_over_cap(app: &AppHandle, state: &ProjectWindows) {
-    let doomed = state.inner.lock().unwrap().take_over_cap(MAX_BACKGROUND);
+    let doomed = evict_over_cap(&app.state::<crate::assistant_chat::AssistantChat>(), &state.inner, MAX_BACKGROUND);
     for label in doomed {
         release_and_close_view(app, &label);
     }
@@ -1196,19 +1239,24 @@ async fn restore_to_catalog(app: AppHandle, cwd: String) -> Result<(), String> {
 /// drives the chat, exactly as a rail switch from that view would (a project in front of another
 /// window is brought forward there; otherwise it takes the owner's window, opened when closed), and
 /// return the label of the project view now showing it. The owner's own project is not switched to:
-/// its view already shows it, and a switch would open a second view (and a second keryx) of it.
+/// its view already shows it, and a switch would open a second view (and a second keryx) of it. That
+/// view is brought forward when another project hides it, so the operator sees the text land (review
+/// r2 F-008). The check runs inside the transition, so no other switch lands between it and the change.
 pub(crate) async fn show_project_for_assistant(app: AppHandle, owner: Webview, project: String) -> Result<String, String> {
     let identity = open_identity(&app, &project);
-    {
-        let state = app.state::<ProjectWindows>();
-        let mut inner = state.inner.lock().unwrap();
-        if inner.shows(owner.label(), &identity) {
-            inner.touch(owner.label());
-            return Ok(owner.label().to_owned());
-        }
-    }
     let (changed, label, cwd) = project_transition(app.clone(), move |app| {
-        let (changed, label) = switch_project_view(app, &owner, &identity, false)?;
+        let own = app.state::<ProjectWindows>().inner.lock().unwrap().own_view(owner.label(), &identity);
+        let (changed, label) = match own_action(own) {
+            OwnAction::Touch => {
+                app.state::<ProjectWindows>().inner.lock().unwrap().touch(owner.label());
+                (false, owner.label().to_owned())
+            }
+            OwnAction::Activate => {
+                activate_project(app, &owner.window(), &owner)?;
+                (false, owner.label().to_owned())
+            }
+            OwnAction::Switch => switch_project_view(app, &owner, &identity, false)?,
+        };
         Ok((changed, label, identity))
     }).await?;
     if changed {
@@ -1436,7 +1484,7 @@ mod tests {
         assert!(!entry.update_sessions("current", 1, Vec::new()));
         assert_eq!(entry.sessions, rows);
         assert_eq!(entry.work, work);
-        assert!(i.take_over_cap(0).is_empty());
+        assert!(i.take_over_cap(0, None).is_empty());
     }
 
     #[test]
@@ -1517,10 +1565,10 @@ mod tests {
             &[],
         );
         let hidden = strings(&["a", "b", "c", "d", "e"]);
-        assert_eq!(i.over_cap(&hidden, 3), strings(&["a", "c"]));
-        assert!(i.over_cap(&hidden, 5).is_empty());
+        assert_eq!(i.over_cap(&hidden, 3, None), strings(&["a", "c"]));
+        assert!(i.over_cap(&hidden, 5, None).is_empty());
         // Busy and waiting projects are never closed, even over the cap.
-        assert_eq!(i.over_cap(&hidden, 0), strings(&["a", "c", "e"]));
+        assert_eq!(i.over_cap(&hidden, 0, None), strings(&["a", "c", "e"]));
     }
 
     #[test]
@@ -1532,7 +1580,7 @@ mod tests {
         i.by_label.get_mut("draft").unwrap().work.drafts = 1;
         i.by_label.get_mut("queue").unwrap().work.queued_messages = 1;
         i.by_label.get_mut("prompt").unwrap().closing = true;
-        assert_eq!(i.over_cap(&i.hidden(), 0), strings(&["idle"]));
+        assert_eq!(i.over_cap(&i.hidden(), 0, None), strings(&["idle"]));
     }
 
     #[test]
@@ -1557,7 +1605,7 @@ mod tests {
         );
         let hidden = i.hidden();
         assert_eq!(hidden, strings(&["a", "c"]));
-        assert_eq!(i.over_cap(&hidden, 1), strings(&["a"]));
+        assert_eq!(i.over_cap(&hidden, 1, None), strings(&["a"]));
     }
 
     #[test]
@@ -1569,10 +1617,10 @@ mod tests {
             ("working", "main", "/working", "busy", 1),
         ], &[("main", "front")]);
         i.set_front("selected");
-        assert_eq!(i.take_over_cap(2), strings(&["finished"]));
+        assert_eq!(i.take_over_cap(2, None), strings(&["finished"]));
         assert_eq!(i.hidden(), strings(&["front", "working"]));
         assert!(i.is_front("selected"));
-        assert!(i.take_over_cap(2).is_empty());
+        assert!(i.take_over_cap(2, None).is_empty());
     }
 
     #[test]
@@ -1701,13 +1749,57 @@ mod tests {
 
     /// F-019 (flow 541 review r1): a send to the project the chat's own view shows reuses that view. `label_of`
     /// leaves the calling view out, so the switch alone would open a second view (and a second keryx) of it.
+    /// Review r2 F-008: when another project hides that view (an earlier send switched its window), it is brought
+    /// forward, so the text never lands in a view nobody sees.
     #[test]
-    fn assistant_send_to_the_chat_views_own_project_reuses_that_view() {
-        let i = inner(&[("project-1", "main", "/dev/alpha", "idle", 1), ("project-2", "main", "/dev/beta", "idle", 2)], &[("main", "project-1")]);
+    fn assistant_send_to_the_chat_views_own_project_reuses_that_view_and_brings_it_forward() {
+        let mut i = inner(&[("project-1", "main", "/dev/alpha", "idle", 1), ("project-2", "main", "/dev/beta", "idle", 2)], &[("main", "project-1")]);
         assert_eq!(i.label_of("/dev/alpha", "project-1"), None, "the switch's lookup does not see the caller");
-        assert!(i.shows("project-1", "/dev/alpha"));
-        assert!(!i.shows("project-1", "/dev/beta"));
-        assert!(!i.shows("project-9", "/dev/alpha"), "a view that is gone shows nothing");
+        assert_eq!(i.own_view("project-1", "/dev/alpha"), OwnView::InFront);
+        assert_eq!(i.own_view("project-1", "/dev/beta"), OwnView::Elsewhere);
+        assert_eq!(i.own_view("project-9", "/dev/alpha"), OwnView::Elsewhere, "a view that is gone shows nothing");
+        // A send to beta switched the chat's window to beta: the chat's own view of alpha is hidden behind it.
+        i.set_front("project-2");
+        assert_eq!(i.own_view("project-1", "/dev/alpha"), OwnView::Hidden);
+        assert_eq!(i.own_view("project-1", "/dev/beta"), OwnView::Elsewhere, "beta is switched to as before");
+    }
+
+    /// Review r1 F-068: the view that drives the assistant chat is never closed to keep the background under the cap,
+    /// idle or not: a send it runs hides it, and its chat may have a request open that keryx waits on.
+    #[test]
+    fn over_cap_never_closes_the_assistant_chat_owner() {
+        let mut i = inner(&[
+            ("owner", "main", "/owner", "idle", 1), ("older", "main", "/older", "idle", 2),
+            ("busy", "main", "/busy", "busy", 3), ("front", "main", "/front", "idle", 4),
+        ], &[("main", "front")]);
+        let hidden = i.hidden();
+        assert_eq!(i.over_cap(&hidden, 0, None), strings(&["owner", "older"]), "without an owner the oldest idle goes first");
+        assert_eq!(i.over_cap(&hidden, 1, Some("owner")), strings(&["older"]));
+        assert_eq!(i.take_over_cap(0, Some("owner")), strings(&["older"]));
+        assert!(i.by_label.contains_key("owner"), "the chat's view stays open");
+        assert!(i.take_over_cap(0, Some("owner")).is_empty());
+    }
+
+    /// DEG-W2-001, r2 F-008: the `Hidden` arm activates the view (it was `touch` only on base).
+    #[test]
+    fn a_hidden_own_view_is_activated_not_touched() {
+        assert_eq!(own_action(OwnView::Hidden), OwnAction::Activate);
+        assert_eq!(own_action(OwnView::InFront), OwnAction::Touch);
+        assert_eq!(own_action(OwnView::Elsewhere), OwnAction::Switch);
+    }
+
+    /// DEG-W2-001, r1 F-068 and r3 highload F-002: the eviction reads the chat's owner itself and spares it.
+    #[test]
+    fn eviction_spares_the_owner_the_chat_reports() {
+        let chat = crate::assistant_chat::AssistantChat::default();
+        chat.own_for_test("owner");
+        let registry = Mutex::new(inner(&[
+            ("owner", "main", "/owner", "idle", 1), ("older", "main", "/older", "idle", 2),
+            ("front", "main", "/front", "idle", 4),
+        ], &[("main", "front")]));
+        let doomed = evict_over_cap(&chat, &registry, 0);
+        assert_eq!(doomed, strings(&["older"]), "the owner is spared though it is the oldest idle view");
+        assert!(registry.lock().unwrap().by_label.contains_key("owner"));
     }
 
     // ---- "Not viewed" (change review R8, AC13) ----

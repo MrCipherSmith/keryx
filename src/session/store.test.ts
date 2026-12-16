@@ -1123,3 +1123,50 @@ test("titleFromPrompt reads only the start of a long line, and the title is the 
   // A character of two code units across the scan boundary is not halved into the title.
   expect(titleFromPrompt(`${" ".repeat(1_023)}\u{1f680} launch`)).toBe("\u{1f680} launch");
 });
+
+// Flow 542 (review r1 F-024): a text the operator's assistant sent keeps its `assistant` mark across the store, as a
+// Telegram line keeps `telegram`; any other value, or a non-user role, is dropped on both the write and the read path.
+test("a user message's source mark (assistant, telegram) is written to the transcript and read back; other values are dropped", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-source-mark-"));
+  try {
+    const handle = createSession({ cwd: proj, dataDir });
+    persistHistory(handle, [
+      { role: "user", content: "from the assistant", provenance: "project", source: "assistant" },
+      { role: "user", content: "from the phone", provenance: "project", source: "telegram" },
+      { role: "user", content: "from the operator", provenance: "project" },
+    ]);
+    const written = readFileSync(path.join(handle.dir, "context.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { content: string; source?: string });
+    expect(written.map((row) => [row.content, row.source])).toEqual([
+      ["from the assistant", "assistant"],
+      ["from the phone", "telegram"],
+      ["from the operator", undefined],
+    ]);
+    expect(loadContext(proj, handle.summary.id, dataDir).map((m) => [m.content, m.source])).toEqual([
+      ["from the assistant", "assistant"],
+      ["from the phone", "telegram"],
+      ["from the operator", undefined],
+    ]);
+
+    // The read path alone: a transcript line written by hand keeps `assistant` on a user message and drops it from any
+    // other role and any unknown value.
+    const lines = [
+      { role: "user", content: "hand assistant", ts: "t", kind: "message", source: "assistant" },
+      { role: "user", content: "hand unknown", ts: "t", kind: "message", source: "hub" },
+      { role: "assistant", content: "hand model", ts: "t", kind: "message", source: "assistant" },
+    ];
+    rmSync(path.join(handle.dir, "preservation"), { recursive: true, force: true });
+    writeFileSync(path.join(handle.dir, "context.jsonl"), `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+    expect(loadContext(proj, handle.summary.id, dataDir).map((m) => [m.content, m.source])).toEqual([
+      ["hand assistant", "assistant"],
+      ["hand unknown", undefined],
+      ["hand model", undefined],
+    ]);
+  } finally {
+    rmSync(proj, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

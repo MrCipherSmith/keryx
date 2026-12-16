@@ -89,8 +89,8 @@ that wins over `VIS-04`.
 
 ## Mode `build`
 
-Produce the applicable guideline set for what is about to be built, for `ui-craft` or the user to
-implement. This skill writes no UI code.
+Read `DESIGN.md` (if any) and `rules/core/ui-anti-slop.mdc` first; their decisions override the corpus.
+Then produce the guideline set for `ui-craft` or the user to implement. This skill writes no UI code.
 
 Done when: every item of each matching surface checklist is either listed with its IDs and a
 one-line rule adapted to this screen, or marked `n/a — <reason>`; every `contested` item states

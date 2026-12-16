@@ -236,8 +236,12 @@ export interface MessageReasoning {
 export interface NormalizedMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
-  /** Display provenance for an authenticated Telegram operator message. Store-only. */
-  source?: "telegram";
+  /**
+   * Display provenance of a user message the operator did not type in this session. Store-only. `telegram`: an
+   * authenticated Telegram operator message. `assistant`: a text the operator's assistant chat sent to this session
+   * through Keryx Desktop (flow 542, review r1 F-024); it never names the session.
+   */
+  source?: "telegram" | "assistant";
   /**
    * Trust provenance of the content (trusted policy vs. project/model output).
    *

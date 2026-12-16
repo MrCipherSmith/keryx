@@ -76,6 +76,27 @@ export function rightsDocument(draft: RightsDraft, base: object | null): string 
   return JSON.stringify({ version: 1, ...kept, default: draft.default, classes: draft.classes, projects }, null, 2);
 }
 
+function sortedLevels(levels: ClassLevels): Array<[string, RightLevel]> {
+  return Object.entries(levels).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** The draft as the file would hold it: keys sorted, a project with no override dropped (as `rightsDocument` writes it). */
+function normalized(draft: RightsDraft): unknown {
+  return [
+    draft.default,
+    sortedLevels(draft.classes),
+    Object.entries(draft.projects)
+      .filter(([, levels]) => Object.keys(levels).length > 0)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([project, levels]) => [project, sortedLevels(levels)]),
+  ];
+}
+
+/** Whether two drafts write the same document: key order and a project with no override are not differences (review r1 F-073). */
+export function draftsEqual(a: RightsDraft, b: RightsDraft): boolean {
+  return JSON.stringify(normalized(a)) === JSON.stringify(normalized(b));
+}
+
 /** `draft` with `cls` set to `level` for `scope` ("" is every project); `""` removes the entry. */
 export function withLevel(draft: RightsDraft, scope: string, cls: string, level: RightLevel | ""): RightsDraft {
   const set = (levels: ClassLevels): ClassLevels => {

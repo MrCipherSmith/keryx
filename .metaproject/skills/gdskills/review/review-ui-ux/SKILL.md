@@ -88,7 +88,7 @@ where each is read in each mode, and each finding cites the measured value and t
 
 Against the stated primary task:
 
-- **Guidelines** — map each problem to one `ux-guidelines` ID (its `checklists/review-heuristic.md`
+- **Guidelines** — map each problem to one `ux-guidelines` ID (`.metaproject/skills/gdskills/quality/ux-guidelines/checklists/review-heuristic.md`
   and surface checklists); `problem` starts `[<Pass 1 criterion, if any> · UXG <ID>]`. Severity stays this rule's;
   a Pass 1 defect gains the ID, never a second finding. Add a Nielsen heuristic number when it helps.
 - **States** — every interactive element: hover, focus-visible, active, disabled, loading.

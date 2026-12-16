@@ -16,6 +16,7 @@ import {
 import { setPrefs, useAppearanceMode, usePrefs, MOD, PALETTES, type PaletteId, type Prefs } from "../lib/prefs";
 import { errMessage } from "../lib/format";
 import { RETENTION_CHOICES, retentionDays, setRetentionDays } from "../lib/retention";
+import { BrandMark } from "../components/BrandMark";
 import { Icon } from "../components/Icon";
 import { Spinner } from "../components/ui";
 import { useToast } from "../components/Toasts";
@@ -45,7 +46,7 @@ const SETTINGS_TABS = [
   { id: "sessions", label: "Sessions", icon: "chat" },
   { id: "routing", label: "Routing", icon: "branch" },
   { id: "integrations", label: "Integrations", icon: "globe" },
-  { id: "assistant", label: "Assistant", icon: "sparkle" },
+  { id: "assistant", label: "Assistant", icon: "keryx" },
   { id: "desktop", label: "Desktop", icon: "settings" },
 ] as const;
 
@@ -252,7 +253,7 @@ export function SettingsView({ onBack, agentVersion, integrations, projects, rou
               onClick={() => setTab(name)}
               onKeyDown={(e) => selectTabByKey(e, index)}
             >
-              <Icon name={icon} />
+              {icon === "keryx" ? <BrandMark className="inline-mark" /> : <Icon name={icon} />}
               {label}
             </button>
           ))}

@@ -75,10 +75,29 @@ class FakeAssistant {
   /** stop waits for `releaseStop` (a keryx that is slow to stop). */
   holdStop = false;
   private heldStops: Array<() => void> = [];
+  /** stop fails with this message. */
+  stopError: string | null = null;
+  /** Runs while keryx handles `initialize` / right after it answers `session/load` (a line landing in that window). */
+  afterInitialize: (() => void) | null = null;
+  afterLoad: (() => void) | null = null;
+  /** Runs inside `start`, before the view attaches: another window's New chat finishing in that gap. */
+  beforeAttach: (() => void) | null = null;
+  /** Every send the host was handed, answered or not (the host drops a repeat of an id it already ran). */
+  forwardCalls = 0;
   /** The session of every prompt keryx received, in order. */
   promptSessions: string[] = [];
+  /** Everything a view sent to keryx, rejected sends included (a view that lost the chat may still try). */
+  attempts: Array<{ label: string; kind: "request" | "response"; method?: string; owned: boolean }> = [];
+  /** Every session/load keryx answered: who asked, which session, and whether it was refused. */
+  loadOutcomes: Array<{ label: string; sessionId: string; ok: boolean }> = [];
+  /** A count of everything the fake did, so a test can tell when nothing more is going to happen. */
+  activity = 0;
   private held: Array<(stopReason: string) => void> = [];
   private nextRequest = 100;
+
+  constructor() {
+    activeFake = this;
+  }
 
   host(label: string): AssistantChatHost {
     return {
@@ -86,6 +105,7 @@ class FakeAssistant {
       stop: async () => {
         this.stops += 1;
         if (this.holdStop) await new Promise<void>((resolve) => this.heldStops.push(resolve));
+        if (this.stopError) throw new Error(this.stopError);
         this.running = false;
       },
       transport: { send: async (line) => this.receive(label, line) },
@@ -98,6 +118,8 @@ class FakeAssistant {
       // As the host: the owner hands the request over with its id, the host runs it once and answers keryx itself.
       sendToProject: async (project, text, newSession, requestId): Promise<boolean> => {
         if (label !== this.owner) throw new Error("The assistant chat is open in another view; open it here again to continue.");
+        this.activity += 1;
+        this.forwardCalls += 1;
         const key = String(requestId);
         if (this.inFlight.has(key) || this.settled.has(key)) return false;
         this.inFlight.add(key);
@@ -113,7 +135,13 @@ class FakeAssistant {
     };
   }
 
+  /** The line of a request keryx has not had answered yet. */
+  pendingLine(id: string): string {
+    return this.pending.get(id)!;
+  }
+
   private emit(line: Json) {
+    this.activity += 1;
     if (!this.owner) return;
     const l = this.views.get(this.owner);
     const text = JSON.stringify(line);
@@ -126,6 +154,7 @@ class FakeAssistant {
 
   private async start(label: string): Promise<AssistantStartInfo> {
     this.starts += 1;
+    this.beforeAttach?.();
     const previous = this.owner;
     this.owner = label;
     if (previous && previous !== label) this.views.get(previous)?.onDetached(label);
@@ -153,6 +182,7 @@ class FakeAssistant {
 
   /** keryx asks the client something (an approval, a send to a project). */
   request(method: string, params: Json): string {
+    this.activity += 1;
     const id = String(this.nextRequest++);
     const line = JSON.stringify({ jsonrpc: "2.0", id, method, params });
     this.pending.set(id, line);
@@ -190,8 +220,10 @@ class FakeAssistant {
   }
 
   private receive(label: string, line: string) {
-    if (label !== this.owner) throw new Error("The assistant chat is open in another view; open it here again to continue.");
+    this.activity += 1;
     const msg = JSON.parse(line) as { id?: string | number; method?: string; params?: Json; result?: unknown; error?: unknown };
+    this.attempts.push({ label, kind: msg.method ? "request" : "response", method: msg.method, owned: label === this.owner });
+    if (label !== this.owner) throw new Error("The assistant chat is open in another view; open it here again to continue.");
     if (!msg.method) {
       this.pending.delete(String(msg.id));
       this.answers.push(msg as Json);
@@ -200,6 +232,7 @@ class FakeAssistant {
     const p = msg.params ?? {};
     switch (msg.method) {
       case "initialize":
+        this.afterInitialize?.();
         return this.reply(msg.id, { protocolVersion: 1, agentInfo: { version: "0.6.0" }, _meta: { keryx: { profile: "assistant" } } });
       case "session/new": {
         this.news += 1;
@@ -214,11 +247,17 @@ class FakeAssistant {
       case "session/load": {
         const sessionId = String(p.sessionId);
         this.loads.push(sessionId);
-        if (this.turnRunning) return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32600, message: "a turn is already running", data: { condition: "session-busy" } } });
+        if (this.turnRunning) {
+          this.loadOutcomes.push({ label, sessionId, ok: false });
+          return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32600, message: "a turn is already running", data: { condition: "session-busy" } } });
+        }
         const history = this.sessions.get(sessionId);
+        this.loadOutcomes.push({ label, sessionId, ok: history !== undefined });
         if (!history) return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32002, message: `Unknown ACP session: ${sessionId}` } });
         for (const u of history) this.update(sessionId, u);
-        return this.reply(msg.id, {});
+        this.reply(msg.id, {});
+        this.afterLoad?.();
+        return;
       }
       case "session/prompt": {
         const sessionId = String(p.sessionId);
@@ -258,6 +297,8 @@ interface Mounted {
 }
 
 const mounted: Mounted[] = [];
+/** The fake of the test that runs: `settle` watches its activity. */
+let activeFake: FakeAssistant | null = null;
 
 async function mount(fake: FakeAssistant, label: string, opts: { load?: () => Promise<AssistantStatusView>; visible?: boolean } = {}): Promise<Mounted> {
   const el = document.createElement("div");
@@ -310,6 +351,12 @@ async function type(el: Element, value: string) {
   await React.act(async () => {
     area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   });
+}
+
+/** New chat on a chat that has messages asks first; this answers the question with Start new chat. */
+async function newChatConfirmed(el: Element) {
+  await React.act(async () => button(el, "New chat")!.click());
+  await React.act(async () => button(document.body, "Start new chat")!.click());
 }
 
 const ready = (m: Mounted) => () => !composer(m.el).disabled && !text(m.el).includes("Starting the assistant chat");
@@ -375,7 +422,7 @@ test("AC9: opening the view again (from the rail) takes the chat back; a hidden 
   await a.render(false);
   fake.request("session/request_permission", { sessionId: "chat-1", toolCall: { toolCallId: "t1", title: "Send to alpha", kind: "other" },
     options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] });
-  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await settle();
   expect(document.body.querySelector(".permission-overlay")).toBeNull();
   await a.render(true);
   await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
@@ -393,6 +440,11 @@ test("AC9: an approval card shows in the chat and its answer goes to keryx; a ca
   const b = await mount(fake, "project-2");
   await waitFor(ready(b));
   expect(fake.answers).toHaveLength(0);
+  // A rejected send never reaches `answers`, so the attempts say what the old view tried: no response at all.
+  await waitFor(() => text(a.el).includes("open in another window"));
+  await settle();
+  expect(fake.attempts.filter((x) => x.label === "project-1" && !x.owned)).toEqual([]);
+  expect(fake.attempts.filter((x) => x.label === "project-1" && x.kind === "response")).toEqual([]);
   // The new owner raises the same card from the start answer, and its answer resolves the request once.
   await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
   const allow = Array.from(document.body.querySelectorAll(".permission-overlay button")).find((el) => el.textContent?.startsWith("Allow once")) as HTMLButtonElement;
@@ -412,6 +464,22 @@ test("send_to_project is answered through Desktop's forward", async () => {
   expect(fake.answers[0]).toMatchObject({ result: { opened: true, sessionId: "p-9" } });
 });
 
+test("a send_to_project that reaches a view which lost the chat is refused and says the chat is open in another view", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  // Another view took the chat, and this view has not heard `detached` yet when a request still reaches it.
+  fake.owner = "project-2";
+  const id = fake.request("_keryx/assistant/send_to_project", { sessionId: "chat-1", project: "/dev/alpha", text: "run the tests", newSession: false });
+  fake.views.get("project-1")!.onMessage(fake.pendingLine(id));
+  // The refusal is answered to keryx, which the host refuses too; the client retries for about 6 s before it says so.
+  await waitFor(() => text(a.el).includes("open in another view"), 10_000);
+  expect(text(a.el)).toContain("Could not send keryx the answer to _keryx/assistant/send_to_project");
+  // The host ran nothing for the view that no longer owns the chat.
+  expect(fake.forwarded).toEqual([]);
+  expect(fake.answers).toEqual([]);
+}, 15_000);
+
 test("F-006/F-007/F-008/F-009: a send the previous view is running is neither handed to the view that takes the chat nor delivered or answered twice", async () => {
   const fake = new FakeAssistant();
   fake.holdSends = true;
@@ -425,7 +493,7 @@ test("F-006/F-007/F-008/F-009: a send the previous view is running is neither ha
   await waitFor(() => text(a.el).includes("open in another window"));
   fake.releaseSends();
   await waitFor(() => fake.answers.length >= 1);
-  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await settle();
   expect(fake.forwarded).toEqual([{ project: "/dev/beta", text: "run the tests", newSession: false }]);
   expect(fake.answers).toEqual([{ jsonrpc: "2.0", id: "100", result: { opened: true, sessionId: "p-9" } }]);
   expect(fake.pending.size).toBe(0);
@@ -437,7 +505,7 @@ test("F-079: New chat starts a fresh session; the history is not replayed, and t
   await waitFor(ready(a));
   await type(a.el, "old topic");
   await waitFor(() => text(a.el).includes("You said: old topic"));
-  await React.act(async () => button(a.el, "New chat")!.click());
+  await newChatConfirmed(a.el);
   await waitFor(() => fake.storedId === "chat-2" && !text(a.el).includes("old topic"));
   expect(fake.news).toBe(2);
   await type(a.el, "new topic");
@@ -473,9 +541,16 @@ test("a turn another view started keeps running: the new view shows it as runnin
   await waitFor(() => text(b.el).includes("still answering a message sent from another window"));
   expect(composer(b.el).disabled).toBe(false);
   expect(fake.processes).toBe(1);
+  // The retries while the turn runs were refused; none of them loaded the chat.
+  await waitFor(() => fake.loadOutcomes.some((o) => o.label === "project-2" && !o.ok));
+  expect(fake.loadOutcomes.some((o) => o.label === "project-2" && o.ok)).toBe(false);
+  expect(text(b.el)).not.toContain("long job");
   fake.finishTurn();
-  await waitFor(() => text(b.el).includes("You said: long job") && fake.loads.filter((id) => id === "chat-1").length >= 2);
-  expect(text(b.el)).toContain("long job");
+  // The reload itself: keryx answered a session/load for this view, and its replay put the user's message in the transcript
+  // (the answer "You said: long job" is also streamed live when the turn ends, so it proves nothing about the reload).
+  await waitFor(() => fake.loadOutcomes.some((o) => o.label === "project-2" && o.sessionId === "chat-1" && o.ok));
+  await waitFor(() => text(b.el).includes("long job") && !text(b.el).includes("still answering a message sent from another window"));
+  expect(text(b.el)).toMatch(/long job[\s\S]*You said: long job/);
 });
 
 test("AC16: a --profile usage error shows the update keryx message, never the project noShell fatal", async () => {
@@ -551,7 +626,33 @@ test("a stored session keryx no longer knows opens a new chat quietly", async ()
 // The composer queue (operator decision on T11): the project sessions' queue, drained by the same reducer arbiter.
 
 const queueRows = (el: Element) => Array.from(el.querySelectorAll(".queue-panel .queue-row-text")).map((r) => r.textContent);
-const settle = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+/**
+ * Lets everything already under way finish, then returns: flushes microtasks and React, and lets one real timer pass
+ * (longer than the chat's 5 ms busy retry), until the fake has done nothing new for three rounds in a row. For a check
+ * that something did NOT happen. It does not wait for the 250 ms update batch (that only draws, it sends nothing).
+ */
+async function settle() {
+  let quiet = 0;
+  let seen = -1;
+  for (let i = 0; i < 200 && quiet < 3; i += 1) {
+    await React.act(async () => {
+      for (let n = 0; n < 5; n += 1) await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 8));
+    });
+    const now = activeFake?.activity ?? 0;
+    if (now === seen) quiet += 1;
+    else { quiet = 0; seen = now; }
+  }
+}
+
+test("settle also waits for work that sits behind a timer", async () => {
+  const fake = new FakeAssistant();
+  setTimeout(() => { fake.activity += 1; }, 20);
+  const before = fake.activity;
+  await settle();
+  expect(fake.activity).toBe(before + 1);
+  expect(fake.forwardCalls).toBe(0);
+});
 
 async function runningTurn(fake: FakeAssistant, first = "first") {
   fake.holdPrompts = true;
@@ -649,7 +750,7 @@ test("R2 F-027: while New chat waits for session/new the composer is held and sa
   await type(a.el, "old topic");
   await waitFor(() => text(a.el).includes("You said: old topic"));
   fake.holdNew = true;
-  await React.act(async () => button(a.el, "New chat")!.click());
+  await newChatConfirmed(a.el);
   await waitFor(() => fake.newsWaiting === 1);
   expect(composer(a.el).disabled).toBe(true);
   expect(composer(a.el).placeholder).toContain("Starting a new chat");
@@ -671,7 +772,7 @@ test("R2 F-027: a queue resumed while New chat waits for session/new sends nothi
   await React.act(async () => a.el.querySelector<HTMLButtonElement>('.assistant-chat button[aria-label="Stop"]')!.click());
   await waitFor(() => fake.cancels === 1 && button(a.el, "Resume queue") !== undefined && !button(a.el, "New chat")!.disabled);
   fake.holdNew = true;
-  await React.act(async () => button(a.el, "New chat")!.click());
+  await newChatConfirmed(a.el);
   await waitFor(() => fake.newsWaiting === 1);
   await React.act(async () => button(a.el, "Resume queue")!.click());
   await settle();
@@ -680,4 +781,147 @@ test("R2 F-027: a queue resumed while New chat waits for session/new sends nothi
   await waitFor(() => fake.storedId === "chat-2" && ready(a)());
   await settle();
   expect(fake.promptSessions).toEqual(["chat-1"]);
+});
+
+// ---- flow 542 T13: the chat hook's deferred findings and New chat's two owner decisions ----
+
+const permissionParams = (sessionId: string) => ({
+  sessionId,
+  toolCall: { toolCallId: "t1", title: "Send to alpha", kind: "other" },
+  options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }],
+});
+const allowOnce = () => Array.from(document.body.querySelectorAll(".permission-overlay button")).find((el) => el.textContent?.startsWith("Allow once")) as HTMLButtonElement;
+
+test("r1 F-012: a request for the stored session that lands while the chat initializes raises its card, not a cancel", async () => {
+  const fake = new FakeAssistant();
+  fake.storedId = "chat-1";
+  fake.sessions.set("chat-1", []);
+  fake.afterInitialize = () => { fake.request("session/request_permission", permissionParams("chat-1")); };
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  expect(fake.answers).toEqual([]);
+});
+
+test("r1 F-067: a request seen live and again in the start answer raises one card and is answered once", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  const id = fake.request("session/request_permission", permissionParams("chat-1"));
+  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  // Another window takes the chat; the request is both in the start answer and delivered live while it loads.
+  let liveCopies = 0;
+  fake.afterLoad = () => { liveCopies += 1; fake.views.get("project-2")?.onMessage(fake.pendingLine(id)); };
+  const b = await mount(fake, "project-2");
+  await waitFor(ready(b));
+  // The duplicate really was delivered live right after the load, so the single card below is the dedupe's doing.
+  expect(liveCopies).toBe(1);
+  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  await React.act(async () => allowOnce().click());
+  await settle();
+  await waitFor(() => fake.answers.length >= 1);
+  expect(fake.answers).toHaveLength(1);
+  expect(document.body.querySelector(".permission-overlay")).toBeNull();
+});
+
+test("r1 F-072: the warning that Restart could not stop keryx first survives the reconnect", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await React.act(async () => fake.exit(1, "panic"));
+  await waitFor(() => text(a.el).includes("The assistant chat stopped"));
+  fake.stopError = "stop timed out";
+  await React.act(async () => button(a.el, "Restart")!.click());
+  await waitFor(ready(a));
+  expect(text(a.el)).toContain("could not be stopped first: stop timed out");
+});
+
+test("r2 F-048: New chat carries a queue that is not empty into the new chat, paused; nothing goes until the operator resumes it", async () => {
+  const fake = new FakeAssistant();
+  const a = await runningTurn(fake);
+  await type(a.el, "after stop");
+  await waitFor(() => queueRows(a.el).length === 1);
+  await React.act(async () => a.el.querySelector<HTMLButtonElement>('.assistant-chat button[aria-label="Stop"]')!.click());
+  await waitFor(() => fake.cancels === 1 && button(a.el, "Resume queue") !== undefined && !button(a.el, "New chat")!.disabled);
+  await newChatConfirmed(a.el);
+  await waitFor(() => fake.storedId === "chat-2" && ready(a)());
+  await settle();
+  expect(queueRows(a.el)).toEqual(["after stop"]);
+  expect(button(a.el, "Resume queue")).not.toBeUndefined();
+  expect(fake.prompts).toEqual(["first"]);
+  await React.act(async () => button(a.el, "Resume queue")!.click());
+  await waitFor(() => fake.prompts.length === 2);
+  expect(fake.promptSessions).toEqual(["chat-1", "chat-2"]);
+  expect(fake.prompts[1]).toBe("after stop");
+});
+
+test("r2 F-044: New chat asks first when the chat has messages; Cancel changes nothing, Start new chat opens it", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await type(a.el, "keep me");
+  await waitFor(() => text(a.el).includes("You said: keep me"));
+  await React.act(async () => button(a.el, "New chat")!.click());
+  expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(fake.news).toBe(1);
+  await React.act(async () => button(document.body, "Cancel")!.click());
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  await settle();
+  expect(fake.news).toBe(1);
+  expect(text(a.el)).toContain("keep me");
+  await newChatConfirmed(a.el);
+  await waitFor(() => fake.storedId === "chat-2");
+  expect(fake.news).toBe(2);
+});
+
+test("r2 F-044: New chat on an empty chat starts without asking", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await React.act(async () => button(a.el, "New chat")!.click());
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  await waitFor(() => fake.storedId === "chat-2");
+  expect(fake.news).toBe(2);
+});
+
+test("r1 F-HL-001: a New chat another window finished between the stored-id read and the attach is the chat this view opens", async () => {
+  const fake = new FakeAssistant();
+  fake.sessions.set("chat-1", []);
+  fake.sessions.set("chat-2", []);
+  fake.storedId = "chat-1";
+  // The other window's session/new answered and it wrote chat-2, after this view read chat-1 and before it attached.
+  fake.beforeAttach = () => { fake.storedId = "chat-2"; };
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  expect(fake.loads).toEqual(["chat-2"]);
+  expect(fake.storedId).toBe("chat-2");
+});
+
+test("r1 F-PERF-001: request ids are kept only for the start's replay, not for the whole connection", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  const id = fake.request("_keryx/assistant/send_to_project", { sessionId: "chat-1", project: "/dev/alpha", text: "one", newSession: false });
+  await waitFor(() => fake.forwardCalls === 1);
+  // The same line again, long after the start: a bounded set no longer remembers it, so the host is asked again (and it
+  // drops the repeat itself). An unbounded one would have swallowed it here and grown by one id per request.
+  await React.act(async () => fake.views.get("project-1")!.onMessage(JSON.stringify({ jsonrpc: "2.0", id, method: "_keryx/assistant/send_to_project", params: { sessionId: "chat-1", project: "/dev/alpha", text: "one", newSession: false } })));
+  await waitFor(() => fake.forwardCalls === 2);
+  expect(fake.forwarded).toHaveLength(1);
+});
+
+test("r1 F-FE-001: the New chat question is not drawn, and holds no Esc layer, while the view is hidden", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await type(a.el, "keep me");
+  await waitFor(() => text(a.el).includes("You said: keep me"));
+  await React.act(async () => button(a.el, "New chat")!.click());
+  expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+  await a.render(false);
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  // Shown again, the question is gone: it was not left waiting behind the hidden view.
+  await a.render(true);
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  expect(fake.news).toBe(1);
 });

@@ -22,7 +22,6 @@ import { createAssistantFetch, createLastErrorRecorder, readTelegramLastError, t
 import { isBotTokenShape } from "../remote/config";
 import type { BotApi } from "../remote/types";
 import { loadAssistantConfig } from "./config";
-import { editAssistantConfigFile, type ConfigPrecondition } from "./config-write";
 import { assistantBotTokenPath, ensureAssistantDir } from "./paths";
 import type { AssistantConfig } from "./types";
 
@@ -142,20 +141,27 @@ export interface TelegramStatus {
   chatId?: number;
   topicName?: string;
   allowedUsers?: number;
+  /**
+   * Whether the bot token file holds a usable token, whatever the Telegram state is: the status view reads it here
+   * instead of opening the token file itself (review r1 F-054). Yes or no only; the token never leaves this module.
+   */
+  tokenSet: boolean;
   /** The last classified connection failure (kind, host, one-sentence remedy); absent while the connection works. No secrets. */
   lastError?: TelegramLastError;
 }
 
 export function telegramStatus(dir?: string, hostname: () => string = osHostname): TelegramStatus {
-  const config = loadAssistantConfig(dir);
-  if (!config.ok) return { state: "invalid", detail: config.reason };
-  const telegram = telegramFromConfig(config.config, hostname());
-  if (telegram === undefined) return { state: "not-configured", detail: "telegram.chatId and telegram.allowedUserIds are not set in config.json" };
   const token = loadAssistantBotToken(dir);
-  if (!token.ok) return { state: token.reason === "absent" ? "not-configured" : "invalid", detail: token.detail };
+  const tokenSet = token.ok;
+  const config = loadAssistantConfig(dir);
+  if (!config.ok) return { state: "invalid", tokenSet, detail: config.reason };
+  const telegram = telegramFromConfig(config.config, hostname());
+  if (telegram === undefined) return { state: "not-configured", tokenSet, detail: "telegram.chatId and telegram.allowedUserIds are not set in config.json" };
+  if (!token.ok) return { state: token.reason === "absent" ? "not-configured" : "invalid", tokenSet, detail: token.detail };
   const lastError = readTelegramLastError(dir);
   return {
     state: "configured",
+    tokenSet,
     chatId: telegram.chatId,
     topicName: telegram.topicName,
     allowedUsers: telegram.allowedUserIds.length,
@@ -177,27 +183,4 @@ export function saveAssistantBotToken(token: string, dir?: string): SaveResult {
   } catch {
     return { ok: false, reason: `the bot token file ${assistantBotTokenPath(dir)} could not be written` };
   }
-}
-
-export interface AssistantTelegramInput {
-  chatId: number;
-  allowedUserIds: number[];
-  /** Null or absent keeps the default `<hostname> assistant`. */
-  topicName?: string | null;
-}
-
-/**
- * Write the `telegram` block of `config.json`. The file is edited as it is: the other keys keep their
- * place, and the result goes through the same closed schema as a load, so a bad value is refused and
- * the file is not touched (config-write.ts, under the same lock as every other config write). `precondition`, when
- * given, is checked under that lock first: a reason refuses the write as `stale` (review r1 F-011).
- */
-export function saveAssistantTelegramConfig(input: AssistantTelegramInput, dir?: string, precondition?: ConfigPrecondition): SaveResult {
-  const saved = editAssistantConfigFile((doc) => {
-    const previous = typeof doc.telegram === "object" && doc.telegram !== null && !Array.isArray(doc.telegram) ? (doc.telegram as Record<string, unknown>) : {};
-    const telegram: Record<string, unknown> = { ...previous, chatId: input.chatId, allowedUserIds: input.allowedUserIds };
-    if (input.topicName !== undefined) telegram.topicName = input.topicName;
-    return { ...doc, telegram };
-  }, dir, precondition);
-  return saved.ok ? { ok: true } : saved;
 }
