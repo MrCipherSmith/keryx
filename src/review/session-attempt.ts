@@ -127,7 +127,9 @@ async function register(input: RegisterSessionInput, store: DeskRunStore, manife
   if (bound && (bound.repositoryId !== key.repositoryId || bound.viewer.toLowerCase() !== key.viewer.toLowerCase())) {
     return { skipped: "the package belongs to a different GitHub account or repository" };
   }
-  const round = readRoundNumber(input.packageDir) ?? 1;
+  // The package's PR round (round.json) is also the round its Attempt row is placed in (`recordSession`).
+  const prRound = readRoundNumber(input.packageDir);
+  const round = prRound ?? 1;
   const plain = sessionAttemptId(key, manifest.reviewId, round);
   // A package directory that was removed frees its name, and the next round of the pull request can take it: the same
   // review id, and round 1 again because the earlier package is gone. That is another review, on another commit. The
@@ -204,7 +206,7 @@ async function register(input: RegisterSessionInput, store: DeskRunStore, manife
       await writeFileAtomic(receiptPath(directory), JSON.stringify(earlier), { mode: 0o600 });
     }
     store.atomic(() => {
-      store.recordSession(input.cwd, key, run, input.sessionOwner ?? store.byId(id)?.workerIdentity, input.taskToken ?? store.byId(id)?.taskToken);
+      store.recordSession(input.cwd, key, run, input.sessionOwner ?? store.byId(id)?.workerIdentity, input.taskToken ?? store.byId(id)?.taskToken, prRound);
       if (input.sessionId !== undefined && run.state === "running") store.supersedeSessionDrafts(input.cwd, key, input.sessionId, id, { baseSha: base, headSha: head });
     });
   });

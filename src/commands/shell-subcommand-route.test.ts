@@ -21,6 +21,7 @@ function recorder(): { actions: SharedSubcommandActions; calls: string[] } {
     jevProfileSet: answer("jevProfileSet"),
     jevProfileApply: answer("jevProfileApply"),
     reviewDecide: answer("reviewDecide"),
+    reviewDoctor: answer("reviewDoctor"),
     triggerRunNow: answer("triggerRunNow"),
     schedulePause: answer("schedulePause"),
     scheduleResume: answer("scheduleResume"),
@@ -79,6 +80,9 @@ describe("which lines are shared subcommands", () => {
       ["/review accept ws-1 p-2", "reviewDecide(/nowhere|accept|ws-1 p-2)"],
       ["/review accept-ack ws-1 p-2", "reviewDecide(/nowhere|accept-ack|ws-1 p-2)"],
       ["/review decline ws-1 p-2", "reviewDecide(/nowhere|decline|ws-1 p-2)"],
+      ["/review doctor", "reviewDoctor(/nowhere|)"],
+      ["/review doctor 9409", "reviewDoctor(/nowhere|9409)"],
+      ["/review doctor https://github.com/Org/Repo/pull/9409 --repair", "reviewDoctor(/nowhere|https://github.com/Org/Repo/pull/9409 --repair)"],
       ["/ac recheck 12", "acRecheck(/nowhere|12)"],
       ["/ci triage 99 build", "ciTriage(/nowhere|99 build)"],
       ["/conform run spec docs/spec.md", "conformRun(/nowhere|spec docs/spec.md)"],
@@ -111,6 +115,8 @@ describe("which forms ask first", () => {
     "/review accept ws-1 p-2",
     "/review accept-ack ws-1 p-2",
     "/review decline ws-1 p-2",
+    "/review doctor --repair",
+    "/review doctor 9409 --repair",
     "/ac recheck 12",
     "/ci triage 99",
     "/conform run spec docs/spec.md",
@@ -118,7 +124,7 @@ describe("which forms ask first", () => {
     "/routing trust",
     "/task fix something",
   ];
-  const unasked = ["/schedules pause nightly", "/schedules resume nightly", "/routing set coding baseline", "/jevprofile set risk off", "/governance run", "/governance check 12"];
+  const unasked = ["/review doctor", "/review doctor 9409", "/review doctor --json", "/schedules pause nightly", "/schedules resume nightly", "/routing set coding baseline", "/jevprofile set risk off", "/governance run", "/governance check 12"];
 
   test("deleting, running, applying, accepting, declining, closing, trusting and starting a task ask", () => {
     const { actions } = recorder();
@@ -146,6 +152,7 @@ describe("which forms ask first", () => {
     expect(await matchSharedSubcommand("/schedules delete nightly", { cwd, actions })?.confirm?.()).toContain("Delete schedule nightly");
     expect(await matchSharedSubcommand("/review accept ws-1 p-2", { cwd, actions })?.confirm?.()).toContain("p-2");
     expect(await matchSharedSubcommand("/governance close 12", { cwd, actions })?.confirm?.()).toContain("flow 12");
+    expect(await matchSharedSubcommand("/review doctor --repair", { cwd, actions })?.confirm?.()).toContain("review.json, packages and GitHub are not touched");
   });
 });
 

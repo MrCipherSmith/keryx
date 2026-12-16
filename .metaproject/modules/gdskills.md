@@ -70,6 +70,7 @@ Native bundled Metaproject working skills and orchestrators.
 - `test-gen`: Generate tests for a file or module using local patterns and existing test stack.
 - `tests-creator`: Create test scenarios before implementation from acceptance criteria and project patterns.
 - `ui-craft`: Build or restyle UI from DESIGN.md: tokens first, every state, purposeful motion, WCAG 2.2 AA, verified in a browser.
+- `ux-guidelines`: Apply research-backed UX guidelines (NN/g, cross-checked, with confidence per rule) when building, reviewing or answering best-practice questions.
 
 ### review
 

@@ -15,10 +15,12 @@
 // never blocked, no escape marker needed — because their output is already
 // bounded and there is no compaction/redaction value to add: `git status`,
 // `git blame`, `git branch`, `git tag`, bounded `git log --oneline -N`, and
-// `git diff --stat`/`--shortstat`/`--numstat` (see `isGitReadonlyAllowed`,
-// checked before `GIT_ROUTABLE`, W7-AC9). Plain
-// `git diff`/`git log` (unbounded, or with a patch/stat modifier like `-p`)
-// and `git show` still route through `GIT_ROUTABLE`.
+// `git diff|log|show` with a file-summary flag (`--stat`, `--shortstat`,
+// `--numstat`, `--name-status`, `--name-only`; `log` also needs a commit bound),
+// and `git rev-parse` (see `isGitReadonlyAllowed`, checked before
+// `GIT_ROUTABLE`, W7-AC9). Plain `git diff`/`git log`/`git show` (unbounded, or
+// with a patch modifier like `-p`) and `git show <rev>:<path>` still route
+// through `GIT_ROUTABLE`.
 
 export interface HookClassification {
   block: boolean;
@@ -130,14 +132,21 @@ const GIT_LOG_BOUND_MAX_COUNT_EQ = /^--max-count=\d+$/;
 // anything it forgot to name (`-p`, `--dirstat`, `--word-diff`, `--cc`, …),
 // which is exactly how `git diff --stat -p` (a 4297-line patch) got through
 // the previous, modifier-based check.
-const GIT_DIFF_SAFE_FLAGS = new Set(["--stat", "--shortstat", "--numstat", "--cached", "--staged"]);
+//
+// `--name-status` / `--name-only` are the same family: one line per changed file,
+// no hunk bodies. `--no-renames`, `--no-color` and `--diff-filter=<letters>` only
+// change how those lines are computed or drawn, never how many bodies print.
+const GIT_SUMMARY_FLAGS = new Set(["--stat", "--shortstat", "--numstat", "--name-status", "--name-only"]);
+const GIT_COSMETIC_FLAGS = new Set(["--no-renames", "--no-color"]);
+const GIT_DIFF_FILTER = /^--diff-filter=[A-Za-z]+$/;
+const GIT_DIFF_SAFE_FLAGS = new Set([...GIT_SUMMARY_FLAGS, ...GIT_COSMETIC_FLAGS, "--cached", "--staged"]);
 
 /**
  * `git diff` is read-only-allowed only when every token is either one of
  * `GIT_DIFF_SAFE_FLAGS`, a `--` separator, or a non-flag operand (a revision
  * or a path — a diff is bounded by which paths/revisions it covers, never by
  * which flags name them). Any other flag falls through unclassified, which
- * routes it. At least one of `--stat`/`--shortstat`/`--numstat` must be
+ * routes it. At least one summary flag (`GIT_SUMMARY_FLAGS`) must be
  * present — `git diff --cached` or `git diff HEAD~1` alone still emit a full
  * patch and must stay routed.
  */
@@ -150,8 +159,8 @@ function isGitDiffReadonlyAllowed(args: readonly string[]): boolean {
       sawDashDash = true;
       continue;
     }
-    if (GIT_DIFF_SAFE_FLAGS.has(arg)) {
-      if (arg === "--stat" || arg === "--shortstat" || arg === "--numstat") {
+    if (GIT_DIFF_SAFE_FLAGS.has(arg) || GIT_DIFF_FILTER.test(arg)) {
+      if (GIT_SUMMARY_FLAGS.has(arg)) {
         hasSummaryFlag = true;
       }
       continue;
@@ -169,6 +178,8 @@ function isGitDiffReadonlyAllowed(args: readonly string[]): boolean {
 // unbounded per-commit output. Exact tokens only, same rationale as the diff
 // allowlist above.
 const GIT_LOG_SAFE_FLAGS = new Set([
+  ...GIT_SUMMARY_FLAGS,
+  ...GIT_COSMETIC_FLAGS,
   "--oneline",
   "--decorate",
   "--graph",
@@ -194,7 +205,9 @@ const GIT_LOG_MAX_BOUND = 200;
  * individually named as unsafe.
  */
 function isGitLogReadonlyAllowed(args: readonly string[]): boolean {
-  if (!args.includes("--oneline")) {
+  // One line per commit (`--oneline`) or a per-commit file summary: either is
+  // bounded by the commit-count cap below, a patch never is.
+  if (!args.includes("--oneline") && !args.some((a) => GIT_SUMMARY_FLAGS.has(a))) {
     return false;
   }
   let sawDashDash = false;
@@ -206,7 +219,7 @@ function isGitLogReadonlyAllowed(args: readonly string[]): boolean {
       sawDashDash = true;
       continue;
     }
-    if (GIT_LOG_SAFE_FLAGS.has(token)) continue;
+    if (GIT_LOG_SAFE_FLAGS.has(token) || GIT_DIFF_FILTER.test(token)) continue;
     if (GIT_LOG_BOUND_SHORT.test(token)) {
       bound = Number(token.slice(1));
       continue;
@@ -234,6 +247,33 @@ function isGitLogReadonlyAllowed(args: readonly string[]): boolean {
     // revision range operand (does not start with `-`): fine
   }
   return bound !== null && bound <= GIT_LOG_MAX_BOUND;
+}
+
+/**
+ * `git show` is read-only-allowed only as a file summary of a commit: at least
+ * one summary flag, nothing else from outside the safe lists, and no `<rev>:<path>`
+ * operand. That names a blob or tree and prints its whole content whatever the
+ * flags say, so it stays routed (`keryx ctx run -- git show <rev>:<path>`).
+ */
+function isGitShowReadonlyAllowed(args: readonly string[]): boolean {
+  let hasSummaryFlag = false;
+  let sawDashDash = false;
+  for (const arg of args) {
+    if (sawDashDash) continue;
+    if (arg === "--") {
+      sawDashDash = true;
+      continue;
+    }
+    if (GIT_SUMMARY_FLAGS.has(arg)) {
+      hasSummaryFlag = true;
+      continue;
+    }
+    if (arg === "--oneline" || GIT_COSMETIC_FLAGS.has(arg) || GIT_DIFF_FILTER.test(arg)) continue;
+    if (arg.startsWith("-")) return false;
+    if (arg.includes(":")) return false; // <rev>:<path> blob/tree
+    if (arg.includes("..")) return false; // a range shows every commit in it: no bound
+  }
+  return hasSummaryFlag;
 }
 
 /**
@@ -266,6 +306,10 @@ function isGitReadonlyAllowed(sub: string, args: readonly string[]): boolean {
       return isGitLogReadonlyAllowed(args);
     case "diff":
       return isGitDiffReadonlyAllowed(args);
+    case "show":
+      return isGitShowReadonlyAllowed(args);
+    case "rev-parse":
+      return true; // prints a SHA, a path or a flag value: one short line per argument
     default:
       return false;
   }

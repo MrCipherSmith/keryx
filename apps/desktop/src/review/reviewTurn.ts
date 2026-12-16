@@ -3,7 +3,7 @@
 // A literal `/review` would be keryx's review-inbox view in the ACP shell, so the turn names the skill in plain text.
 import type { DeskRevision, DeskRunKey, DeskRunSnapshot } from "../../../../src/review/desk-run-types";
 import { sameRange } from "../../../../src/review/board-badges";
-import { DEFAULT_REVIEW_PARALLEL, DESK_REVIEW_POOLS, deskOptionsKey, readDeskOptionsJson, type DeskReviewModel, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
+import { DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_PARALLEL, DESK_REVIEW_POOLS, deskOptionsKey, readDeskOptionsJson, type DeskReviewModel, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import { reviewStateId } from "../../../../src/review/review-state-id";
 
 export const REVIEW_SKILL_PATH = ".metaproject/skills/gdskills/review/review-orchestrator/SKILL.md";
@@ -45,13 +45,56 @@ function shellWord(value: string): string {
   return /^[\w.,:/@%+=-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-/** The launch settings in one readable line: mode, adaptivity, parallelism, limits, model pools and Flow. */
+/** The review round limit keryx enforces, as the settings line says it: 0 is none, omitted is the default. */
+export function describeRoundLimit(maxRounds: number | undefined): string {
+  return maxRounds === 0 ? "no round limit" : `round limit ${maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS}`;
+}
+
+/** The PR round of a review attempt, when the CLI reports it (`prRound`); read structurally, as older CLIs do not. */
+export function attemptPrRound(attempt: unknown): number | undefined {
+  const value = attempt && typeof attempt === "object" ? (attempt as { prRound?: unknown }).prRound : undefined;
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+/**
+ * What the Restart dialog starts its round limit from: the saved limit, or, when the review's current PR round has
+ * reached it, one round more (`reached`), so the restarted round is allowed. An unknown PR round keeps the saved limit.
+ */
+export function restartRoundLimit(options: DeskReviewOptions | undefined, prRound: number | undefined): { saved: number; initial: number; reached: boolean } {
+  const saved = options?.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS;
+  const reached = saved > 0 && prRound !== undefined && prRound >= saved;
+  return { saved, initial: reached ? prRound + 1 : saved, reached };
+}
+
+/** The restart's launch settings with round limit `maxRounds`; the default is left out, as canonical settings do. */
+export function withRoundLimit(options: DeskReviewOptions, maxRounds: number): DeskReviewOptions {
+  const next: DeskReviewOptions = { ...options, maxRounds };
+  if (maxRounds === DEFAULT_REVIEW_MAX_ROUNDS) delete next.maxRounds;
+  return next;
+}
+
+/** The launch form's own starting settings: Auto, adaptive, no limits, no model pools (empty tiers use the project's routing). */
+export function sessionDefaultReviewOptions(): DeskReviewOptions {
+  return { mode: "auto", adaptive: true, modelPools: { strong: [], middle: [], light: [] } };
+}
+
+/**
+ * The settings a Restart starts its round with. Saved settings keep everything but the limit; a review with none starts
+ * from the launch form's defaults plus the limit, and stays without settings while the limit is still the default.
+ */
+export function restartLaunchOptions(options: DeskReviewOptions | undefined, maxRounds: number): DeskReviewOptions | undefined {
+  if (options === undefined && maxRounds === DEFAULT_REVIEW_MAX_ROUNDS) return undefined;
+  return withRoundLimit(options ?? sessionDefaultReviewOptions(), maxRounds);
+}
+
+/** The launch settings in one readable line: mode, adaptivity, parallelism, round limit, limits, model pools and Flow. */
 export function describeLaunchSettings(options?: DeskReviewOptions): string {
   if (!options) return "defaults";
   const parts = [`mode ${options.mode}`];
   if (options.orchestrator === false) parts.push("single reviewer");
   else parts.push(`adaptive ${options.adaptive ? "on" : "off"}`);
   if (options.maxParallel !== undefined) parts.push(`max parallel ${options.maxParallel}`);
+  if (options.orchestrator !== false) parts.push(describeRoundLimit(options.maxRounds));
   const limits = [
     options.maxMinutes !== undefined && `${options.maxMinutes} min`,
     options.maxWaves !== undefined && `${options.maxWaves} waves`,
@@ -89,6 +132,7 @@ export function reviewLaunchReceipt(text: string) {
     options?.maxMinutes === undefined ? "No added time limit" : `${options.maxMinutes} min`,
     options?.maxTokens === undefined ? "No added token limit" : `${options.maxTokens.toLocaleString()} tokens`,
     !oneReviewer && options?.maxWaves !== undefined ? `${options.maxWaves} waves` : "",
+    !oneReviewer && options ? options.maxRounds === 0 ? "No round limit" : `Round limit ${options.maxRounds ?? DEFAULT_REVIEW_MAX_ROUNDS}` : "",
   ].filter(Boolean).join(" · ");
   return {
     pr: `${subject[1]} #${subject[2]}`, baseSha: range[1]!, headSha: range[2]!,

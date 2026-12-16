@@ -21,6 +21,7 @@ import {
   } from "../harness/routing/table";
 import { selectClassifierModel } from "../harness/routing/classifier-model";
 import { hasCredential, type ProviderFactory } from "../harness/provider/single-turn";
+import { providerDescriptorId } from "../harness/provider/make-provider";
 import { envWithSavedApiKeys } from "../lib/shell-config";
 import { redactSensitiveText } from "../security/service";
 import { resolveExternalSetting } from "../lib/external-switch";
@@ -185,7 +186,8 @@ function catalogCapabilityFacts(
     if (!catalogHasTarget) continue;
     try {
       const description = opts.describeProvider(target.providerId, target.modelId);
-      if (description.descriptor.providerId !== target.providerId) throw new Error("provider description identity mismatch");
+      // The offline stand-in a missing credential produces describes another provider and proves nothing here.
+      if (description.descriptor.providerId !== providerDescriptorId(target.providerId, opts.userConfigDir)) throw new Error("provider description identity mismatch");
       facts.set(key, [...capabilitiesFromDescription(description)].sort());
     } catch {
       // Missing or invalid provider metadata proves no capability.

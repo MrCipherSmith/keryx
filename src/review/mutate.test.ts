@@ -6,7 +6,7 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, utimes
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { reviewCommand } from "../commands/review";
-import { BaselineError, DEAD_PID_GRACE_HEARTBEATS, doneMutantIds, EVIDENCE_DIR, HEARTBEAT_MS, MUTANTS_SPEC, type MutantResult, type MutationRecord, parseMutantSpec, pendingMutants, renderMutationTable, runMutation, SCRATCH_DIR, STALE_HEARTBEAT_MS, STALE_SCRATCH_MS, sweepStaleScratch, unjudgedMutants, withBail, writeMutationEvidence } from "./mutate";
+import { BaselineError, DEAD_PID_GRACE_HEARTBEATS, doneMutantIds, EVIDENCE_DIR, HEARTBEAT_MS, MUTANTS_SPEC, type MutantResult, type MutationRecord, parseMutantSpec, pendingMutants, renderMutationTable, runMutation, SCRATCH_DIR, sharedRemoval, STALE_HEARTBEAT_MS, STALE_SCRATCH_MS, sweepStaleScratch, unjudgedMutants, withBail, writeMutationEvidence } from "./mutate";
 import { DEFAULT_PROVENANCE_LIMITS, REVIEW_PACKAGES_DIR, worktreeProvenance } from "./worktree-provenance";
 
 let base: string;
@@ -217,6 +217,18 @@ describe("runMutation", () => {
     }
     expect(alive).toBe(false);
   }, 30_000);
+
+  test("the signal cleanup and the pass's finally share one removal of the copy", async () => {
+    const dir = path.join(scratch, "keryx-mutate-shared");
+    await mkdir(path.join(dir, "tree", "nested"), { recursive: true });
+    for (let i = 0; i < 50; i++) await writeFile(path.join(dir, "tree", "nested", `f${i}.txt`), "x");
+    const removeScratch = sharedRemoval(dir);
+    const first = removeScratch();
+    // A second caller (the `finally` that unwinds after the signal killed the run) gets the same removal, not a rival one.
+    expect(removeScratch()).toBe(first);
+    await first;
+    expect(existsSync(dir)).toBe(false);
+  });
 
   test("a mutant that hangs is a timeout, not a survivor", async () => {
     await writeFile(path.join(tree, "check.js"), 'const c = require("./calc");\nif (c.add(2, 3) !== 5) while (true) {}\n');
