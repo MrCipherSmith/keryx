@@ -41,6 +41,19 @@ const OLLAMA_COMPAT_IDENTITY = {
   defaultModel: { modelId: "llama3.1:latest", revision: "latest" },
 } as const;
 
+const NATIVE_ADAPTER_NAMES: ReadonlySet<string> = new Set(["openai-codex", "anthropic", "openai", "gemini", "ollama"]);
+
+/**
+ * The provider id the adapter `makeProvider(name, …)` builds reports in `describe().descriptor`: the provider's own
+ * name for a native adapter, and Ollama's for every registered OpenAI-compatible provider, which runs on that engine
+ * under its identity. `undefined` for a name no adapter serves. A caller that checks a description against the
+ * provider it asked for compares with this, not with the name: the name matches only for the native adapters.
+ */
+export function providerDescriptorId(name: string, configDir?: string): string | undefined {
+  if (NATIVE_ADAPTER_NAMES.has(name)) return name;
+  return providerByName(name, configDir) === undefined ? undefined : OLLAMA_COMPAT_IDENTITY.providerId;
+}
+
 /** Injected construction inputs (fetch is passed through to the network providers). */
 export interface MakeProviderOpts {
   fetch: typeof fetch;

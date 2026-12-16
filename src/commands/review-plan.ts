@@ -23,7 +23,7 @@ import { readPrContext } from "../review/context-collect";
 import type { ManagedReviewManifest } from "../review/types";
 
 export const PLAN_FILE = "plan.json";
-export const PLAN_FLAGS = ["--target", "--ref", "--head", "--host", "--memory-query", "--unattended", "--json", "--help", "-h"] as const;
+export const PLAN_FLAGS = ["--target", "--ref", "--head", "--host", "--memory-query", "--unattended", "--max-rounds", "--json", "--help", "-h"] as const;
 
 /** What one re-entered review subcommand did: its stdout, stderr and exit code. */
 export type StepResult = { stdout: string; stderr: string; exitCode: number };
@@ -58,7 +58,7 @@ export type ReviewPlan = {
 
 export function printPlanHelp(): void {
   console.log(`keryx review plan --target <pr-url|branch> [--ref <base>] [--head <sha>] [--host ${REVIEW_HOSTS.join("|")}]
-                  [--memory-query "<query>"] [--unattended] [--json]
+                  [--memory-query "<query>"] [--unattended] [--max-rounds <n>] [--json]
 
 The round plan in one command; it never dispatches. Runs, in this order: \`review start\` (which finds the previous round
 of the target in every source and writes round.json), \`review scope\`, \`review blast-radius --package\`,
@@ -70,7 +70,9 @@ slices, the roster, dispatches, minutes, whether the plan is over the operator t
 --target is a pull request (URL, owner/repo#n or number) or a branch. --ref is the base the diff is taken against (a first round;
 a delta round uses the previous reviewed head). --head pins the commit the round reviews (scope, blast-radius and slice
 read that commit, not the working tree). --host: the agent host. --memory-query and --unattended are passed to
-\`review start\` as they are; --unattended is refused there at a terminal, like \`review start --unattended\`.`);
+\`review start\` as they are; --unattended is refused there at a terminal, like \`review start --unattended\`.
+--max-rounds <n> is passed to \`review start\` too: a pull request round over the limit (default 5, or the Desktop launch
+settings' limit; 0 = no limit) is refused there before any package exists, and the plan stops with that line.`);
 }
 
 /** A pull request reference (URL, `owner/repo#n`, `#n`, number) targets kind `pr`; anything else is a branch. */
@@ -196,6 +198,7 @@ export async function runPlan(args: string[], deps: PlanDeps): Promise<void> {
 
   // 1. start: finds the previous round and writes round.json beside the package.
   const memoryQuery = optionValue(args, "--memory-query");
+  const maxRounds = optionValue(args, "--max-rounds");
   const started = await deps.run([
     "start",
     "--target",
@@ -208,6 +211,7 @@ export async function runPlan(args: string[], deps: PlanDeps): Promise<void> {
     ...(host === undefined ? [] : ["--host", host]),
     ...(memoryQuery === undefined ? [] : ["--memory-query", memoryQuery]),
     ...(args.includes("--unattended") ? ["--unattended"] : []),
+    ...(maxRounds === undefined ? [] : ["--max-rounds", maxRounds]),
   ]);
   if (started.exitCode !== 0) fail("start", started);
   const packageDir = packagePathOf(started.stdout, cwd);

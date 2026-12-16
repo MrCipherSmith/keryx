@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { replaceRoutingLayer } from "../harness/routing/settings";
 import { ROUTING_AVAILABILITY_TTL_MS } from "../harness/routing/snapshot-adapter";
-import { sessionRoutingCatalogue } from "./routing-providers";
+import { routingMaySwitchModel, sessionRoutingCatalogue } from "./routing-providers";
 
 const now = Date.parse("2026-12-07T10:00:00.000Z");
 const at = (ageMs: number): string => new Date(now - ageMs).toISOString();
@@ -24,4 +28,30 @@ test("the session's own provider is always present: the session is running on it
   // A status row for a provider whose credential was rejected is kept as it is, for routing to exclude by name.
   const failed = [{ name: "anthropic", models: [], authFailed: true, observedAt: at(1_000) }];
   expect(sessionRoutingCatalogue(failed, "anthropic", now)).toEqual(failed);
+});
+
+const tmp = (): string => mkdtempSync(path.join(tmpdir(), "keryx-routing-providers-"));
+
+test("routing that keeps every category on the session model cannot switch models", () => {
+  const dir = tmp();
+  expect(routingMaySwitchModel(dir, dir)).toBe(false);
+});
+
+test("a category pinned to a model, or tiers turned on, can switch models", async () => {
+  const pinned = tmp();
+  await replaceRoutingLayer("user", { cwd: pinned, configDir: pinned }, {
+    schemaVersion: 2,
+    categories: { subagents: { mode: "model", target: { providerId: "openrouter", modelId: "vendor/model-a" } } },
+  });
+  expect(routingMaySwitchModel(pinned, pinned)).toBe(true);
+
+  const tiers = tmp();
+  await replaceRoutingLayer("user", { cwd: tiers, configDir: tiers }, { schemaVersion: 2, tierRouting: true });
+  expect(routingMaySwitchModel(tiers, tiers)).toBe(true);
+});
+
+test("settings that cannot be read do not start a catalogue load: the dispatch that needs them reports the fault", () => {
+  const dir = tmp();
+  writeFileSync(path.join(dir, "auth.json"), JSON.stringify({ modelRouting: { schemaVersion: 2, categories: { default: { mode: "sideways" } } } }));
+  expect(routingMaySwitchModel(dir, dir)).toBe(false);
 });

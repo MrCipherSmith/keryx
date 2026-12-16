@@ -11,6 +11,7 @@ import { runRoutingClassifierForTurn, renderRoutingSidebarValue, type RoutingCla
 import { approveProjectRouting, replaceRoutingLayer } from "../harness/routing/settings";
 import { setModelProfileField } from "../harness/routing/model-profile";
 import type { RoutingAssignment } from "../harness/routing/config";
+import { makeProvider } from "../harness/provider/make-provider";
 
 function tmpDir(): string {
   return mkdtempSync(path.join(tmpdir(), "keryx-routing-classifier-source-"));
@@ -115,6 +116,38 @@ test("malformed routing settings block the turn with the reason, never routing o
   expect(result?.blockTurn).toBe(true);
   expect(result?.fallbackReason).toContain("routing configuration is invalid");
   expect(result?.fallbackReason).toContain("categories.default.mode is invalid");
+});
+
+const COMPAT_TARGET = { providerId: "openrouter", modelId: "vendor/model-a" } as const;
+
+/** A tool-using turn whose `default` category is pinned to an OpenAI-compatible provider. */
+async function compatPinTurn(cwd: string, env: Record<string, string>): Promise<RoutingClassifierTurnOptions> {
+  await profiled(cwd);
+  await setModelProfileField(COMPAT_TARGET.providerId, COMPAT_TARGET.modelId, { field: "contextLength", value: 200_000 }, cwd);
+  await replaceRoutingLayer("user", { cwd, configDir: cwd }, { schemaVersion: 2, categories: { default: { mode: "model", target: COMPAT_TARGET } } });
+  return turn(cwd, {
+    env,
+    detected: [{ name: "anthropic", models: MODELS }, { name: COMPAT_TARGET.providerId, models: [COMPAT_TARGET.modelId] }],
+    requirements: { capabilities: ["tools"], inputTokensRequired: 1_000, outputTokensReserved: 4_096 },
+    baselineCapabilities: ["tools"],
+    // The production factory: what the shell hands the routing source.
+    describeProvider: (providerId, modelId) => makeProvider(providerId, modelId, { env, fetch: globalThis.fetch, configDir: cwd }).describe(),
+  });
+}
+
+test("a pin on an OpenAI-compatible provider routes a tool-using turn: those adapters share one engine identity", async () => {
+  const cwd = tmpDir();
+  const result = await runRoutingClassifierForTurn("please look at this", await compatPinTurn(cwd, { ...ENV_WITH_KEY, OPENROUTER_API_KEY: "test-only" }));
+  expect(result?.fallbackReason).toBeUndefined();
+  expect(result?.routed).toEqual(COMPAT_TARGET);
+});
+
+test("a pinned provider without a credential proves no capability: the offline stand-in is not that provider", async () => {
+  const cwd = tmpDir();
+  // No OPENROUTER_API_KEY: the factory answers with the offline FakeProvider, which says it makes tool calls.
+  const result = await runRoutingClassifierForTurn("please look at this", await compatPinTurn(cwd, { ...ENV_WITH_KEY }));
+  expect(result?.blockTurn).toBe(true);
+  expect(result?.routed).toBeUndefined();
 });
 
 test("a legacy category table keeps routing the turn without any migration step", async () => {

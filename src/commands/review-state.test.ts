@@ -123,6 +123,22 @@ describe("verbs and --json shape (AC4)", () => {
     expect(result.stdout).toContain(`review ${ID}: reviewing`);
     expect(result.stdout).toContain("created: round 1 planning");
   });
+
+  test("round --package records the package's PR round, and show prints it beside review.json's own number", async () => {
+    const pkg = path.join(root, ".metaproject", "reviews", "rv-6");
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(path.join(pkg, "round.json"), JSON.stringify({ v: 1, round: 6 }));
+    await stateJson(...openArgs());
+    const recorded = await stateJson("round", "--review", ID, "--package", ".metaproject/reviews/rv-6");
+    expect(recorded.round).toMatchObject({ number: 1, prRound: 6, package: ".metaproject/reviews/rv-6" });
+    const shown = await state("show", "--review", ID);
+    expect(shown.code).toBe(0);
+    expect(shown.stdout).toContain("round 1 (PR round 6) planning");
+    // The same number reads plainly.
+    writeFileSync(path.join(pkg, "round.json"), JSON.stringify({ v: 1, round: 1 }));
+    await stateJson("round", "--review", ID, "--package", ".metaproject/reviews/rv-6");
+    expect((await state("show", "--review", ID)).stdout).toContain("\nround 1 planning");
+  });
 });
 
 describe("refusals exit non-zero with one error line (AC3)", () => {

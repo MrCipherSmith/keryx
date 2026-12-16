@@ -79,7 +79,7 @@ import { GitHubItemModal } from "./github/GitHubItemModal";
 import { GitHubPanelContent, GitHubPanelHead } from "./github/GitHubPanel";
 import { GitHubWorkspaceContext, useGitHubWorkspaceState, type GitHubNavigation } from "./github/workspace";
 import { requestIssues } from "./platform/issues";
-import { PROJECT_COMMANDS } from "./project/projectCommands";
+import { PROJECT_COMMANDS, reviewDoctorArgs } from "./project/projectCommands";
 import { useProjectRunner, useSetupRunner } from "./project/useProjectRunner";
 import { providersLister, WikiEnrichDialog } from "./project/WikiEnrichDialog";
 import { supportsProviders, supportsRouting } from "./acp/providers";
@@ -350,6 +350,10 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     void runProject(["gdgraph", "build"], "Build Metaproject graph", code => resolve(code === 0))
       .then(started => { if (!started) resolve(false); });
   }), [runProject]);
+  // "Diagnose" on a review card and in a Review panel: the review doctor for that pull request, in a terminal tab like the Run menu.
+  const diagnoseReview = useCallback((repo: string, number: number) => {
+    void runProject(reviewDoctorArgs(repo, number), `Review doctor #${number}`);
+  }, [runProject]);
   const listProviders = useMemo(() => (supportsProviders(s.extensions) ? providersLister(s.rpc) : null), [s.extensions, s.rpc]);
   const composer = useRef<ComposerHandle>(null);
   const paletteOpen = useRef(false);
@@ -892,8 +896,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     }
     return startSessionReview(key, revision, from.options, undefined, undefined, { fresh: true });
   }, [startSessionReview, showView]);
-  const restartReviewFromReviews = useCallback(async (key: DeskRunKey, review: ReviewSummary, attempt: ReviewAttemptSummary) => {
-    await restartSessionReview(key, { baseSha: attempt.baseSha, headSha: attempt.headSha }, { sessionId: attempt.sessionId ?? review.sessionId, options: attempt.settings });
+  const restartReviewFromReviews = useCallback(async (key: DeskRunKey, review: ReviewSummary, attempt: ReviewAttemptSummary, options?: DeskReviewOptions) => {
+    await restartSessionReview(key, { baseSha: attempt.baseSha, headSha: attempt.headSha }, { sessionId: attempt.sessionId ?? review.sessionId, options: options ?? attempt.settings });
   }, [restartSessionReview]);
   const restartSessionCard = useCallback(async (link: SessionReviewLink, options?: DeskReviewOptions) => {
     await restartSessionReview(link.key, link.revision, { sessionId: link.sessionId, options });
@@ -960,7 +964,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     const common = { cwd, allLinks: sessionReviews, visible: view === "session", onContinueTurn: continueSessionReview, onActiveChange: markReviewActive,
       memory: reviewCardMemory.current, onOpenInReviews: (key: DeskRunKey) => openInReviews({ repo: key.repo, repositoryId: key.repositoryId, number: key.number }),
       onUpdateReview: (link: SessionReviewLink, revision: DeskRevision, id: string) => advanceSessionReview(link.key, revision, id),
-      onStopSession: stopSessionReview, onRestartReview: restartSessionCard };
+      onStopSession: stopSessionReview, onRestartReview: restartSessionCard, onDiagnose: (key: DeskRunKey) => diagnoseReview(key.repo, key.number) };
     return {
       pinned: pinned.length ? <SessionReviewActivity {...common} links={pinned} pinned /> : undefined,
       pinnedKeys: pinned.map(placeKey),
@@ -969,7 +973,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         node: <SessionReviewActivity {...common} links={[link]} /> })),
     };
   }, [reviewDisconnected, sessionReviews, activeReviews, cwd, host, identity, view, continueSessionReview, markReviewActive, openInReviews, advanceSessionReview,
-    stopSessionReview, restartSessionCard]);
+    stopSessionReview, restartSessionCard, diagnoseReview]);
   const sessionTitle = state.sessionId === null ? "No session open" :
     reviewSessionTitle(state.title?.trim(), sessionReviews.at(-1)) ||
     state.sessions.find(session => session.sessionId === state.sessionId)?.title?.trim() || "New session";
@@ -1016,7 +1020,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       focus={reviewsFocus} onFocusHandled={reviewsFocusHandled} reloadSignal={github.watcher.polls}
       rulesTarget={boardIdentity} onIndicatorChange={updateReviewsNotice} onVerifiedList={setVerifiedReviewList} flows={flows.cards} reviewModels={reviewModels}
       onChoosePullRequest={choosePullRequest(githubConnected)} pullRequestsUnavailable={noPullRequests} onCheckReviewRouting={checkReviewRouting}
-      sessionMarks={s.marks} onResumeReview={resumeInterruptedReview} onStopSessionReview={stopSessionReview} onRestartReview={restartReviewFromReviews} runCommand={boardReviewRun} onOpenOriginSession={openOriginReviewSession} onOpenReviewSession={openReviewWorkspace} onFixFindings={fixFindingsFromReviews} onOpenFlow={openFlow} />
+      sessionMarks={s.marks} onResumeReview={resumeInterruptedReview} onStopSessionReview={stopSessionReview} onRestartReview={restartReviewFromReviews} runCommand={boardReviewRun} onOpenOriginSession={openOriginReviewSession} onOpenReviewSession={openReviewWorkspace} onFixFindings={fixFindingsFromReviews} onDiagnose={diagnoseReview} onOpenFlow={openFlow} />
   );
 
   return (
