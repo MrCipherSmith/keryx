@@ -887,9 +887,11 @@ test("recordTurnTaskCostBestEffort: a further openai account of userConfigDir ge
 });
 
 // Flow 542 (review ARC-R2-W8-F-001): the recorder prices a turn through the one
-// estimate the busy footer uses, so an unreadable profile store means "price
-// unknown" — the task is still recorded, just without a cost.
-test("recordTurnTaskCostBestEffort: an unreadable profile store records the task without a cost", async () => {
+// estimate the busy footer uses. `loadModelProfiles` never throws on a real
+// unreadable store (it answers {}), so this pins the estimate's DEFENSIVE catch
+// only: if pricing throws anyway, the task is still recorded, just without a cost
+// (TST-R3-W2-F-004).
+test("recordTurnTaskCostBestEffort: pricing that throws records the task without a cost (the defensive catch)", async () => {
   const dir = await mkdtemp(join(tmpdir(), "keryx-task-cost-broken-profiles-"));
   const spy = spyOn(modelProfiles, "loadModelProfiles").mockImplementation(() => {
     throw new Error("profile store unreadable");

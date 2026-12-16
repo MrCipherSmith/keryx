@@ -1,14 +1,22 @@
 // The account side of the TUI `/connect` dialog (flow 542 T10): which rows
 // offer "another account", what a row is labelled, the Rename action cycle,
-// the new account's name option and row, and which existing credential counts
-// for the connect sequence's "already has one" shortcut.
+// the new account's name option and row, which existing credential counts for
+// the connect sequence's "already has one" shortcut, and the TUI's own
+// lifecycle of a new account ({@link lazyNewAccount}).
+//
+// `lazyNewAccount` is deliberately not `withNewProviderAccount`: the dialog
+// cannot add the record first and verify inside one callback, because the key
+// is typed, checked live and retried across several steps, and a check that
+// fails must leave NOTHING behind (SEC-R2-W1-F-001). So the record is created
+// after the check, or before a device login, and removed again through the
+// same account-layer call the shared rule uses (`removeProviderAccount`).
 //
 // Kept apart from `tui-shell.ts` so it is tested without a terminal. Every
 // read and write of the account store goes through the account layer
 // (`src/lib/provider-accounts.ts`); the rules the TUI shares with the ACP
-// providers API — creating and verifying a new account, an account's own
-// credential, a custom provider's refused names, the locked endpoints — come
-// from `src/lib/provider-account-rules.ts`.
+// providers API and the CLI — an account's own credential, a custom
+// provider's refused names, the locked endpoints — come from
+// `src/lib/provider-account-rules.ts`.
 import type { DetectedProvider } from "../commands/select";
 import { loadOAuthGrant } from "../lib/oauth/grants";
 import { furtherAccountCredential } from "../lib/provider-account-rules";
@@ -158,18 +166,81 @@ export interface LazyNewAccount {
   create(apiKey?: string): void;
   /** Remove the record again when one was written; the account layer's words when even that failed. */
   discard(): string | undefined;
+  /** The account is kept: stop guarding a record written without a key against a kill or a closed terminal. */
+  settle(): void;
+}
+
+/** How the process ends when a guarded record has been removed again; replaced in tests. */
+export interface LazyNewAccountHooks {
+  terminate?: (signal: NodeJS.Signals) => void;
+}
+
+/**
+ * Signals that end the process during a device login while its account record
+ * exists without a credential: a kill and a closed terminal or dropped SSH
+ * session (LOG-R2-W4-F-002). Ctrl+C is a key in the TUI, not a signal.
+ */
+const RECORD_GUARD_SIGNALS = ["SIGTERM", "SIGHUP"] as const;
+
+/** Whether `url` is the endpoint saved for `id` now: `saveProviderBaseUrl` never throws and reports nothing, so read it back. */
+function endpointSaved(id: string, url: string, dir?: string): boolean {
+  return loadShellConfig(dir).baseUrls?.[id] === url;
 }
 
 /** See {@link LazyNewAccount}. `name` is {@link newAccountNameOption}'s result. */
-export function lazyNewAccount(type: string, id: string, name: { name?: string }, dir?: string): LazyNewAccount {
+export function lazyNewAccount(
+  type: string,
+  id: string,
+  name: { name?: string },
+  dir?: string,
+  hooks: LazyNewAccountHooks = {},
+): LazyNewAccount {
   let written = false;
   let heldBaseUrl: string | undefined;
+  let guards: Array<[NodeJS.Signals, () => void]> = [];
+  const settle = (): void => {
+    for (const [signal, handler] of guards) process.removeListener(signal, handler);
+    guards = [];
+  };
+  const discard = (): string | undefined => {
+    settle();
+    if (!written) return undefined;
+    try {
+      removeProviderAccount(id, dir);
+      written = false;
+      return undefined;
+    } catch (error) {
+      return error instanceof Error ? error.message : "the config could not be written";
+    }
+  };
+  // A record with no credential yet (a device login's) goes with a kill or a closed terminal too.
+  const guard = (): void => {
+    if (guards.length > 0) return;
+    const terminate = hooks.terminate ?? ((signal: NodeJS.Signals) => process.kill(process.pid, signal));
+    guards = RECORD_GUARD_SIGNALS.map((signal): [NodeJS.Signals, () => void] => [
+      signal,
+      () => {
+        discard();
+        terminate(signal);
+      },
+    ]);
+    for (const [signal, handler] of guards) process.on(signal, handler);
+  };
+  /** Save the endpoint under the record; when it did not land the account goes again (never a key at the wrong host). */
+  const saveEndpoint = (url: string): void => {
+    saveProviderBaseUrl(id, url, dir);
+    if (endpointSaved(id, url, dir)) return;
+    const leftover = discard();
+    throw new ProviderAccountError(
+      `the endpoint ${url} could not be saved for ${id}${leftover === undefined ? ", so the account was not kept" : `, and ${leftover}`}`,
+    );
+  };
   return {
     id,
     type,
     created: () => written,
     saveBaseUrl(url) {
-      if (written) saveProviderBaseUrl(id, url, dir);
+      if (written) saveEndpoint(url);
       else heldBaseUrl = url;
     },
     create(apiKey) {
@@ -184,19 +255,12 @@ export function lazyNewAccount(type: string, id: string, name: { name?: string }
         throw new ProviderAccountError(`the new account got the id ${added} instead of ${id}: try again`);
       }
       written = true;
+      if (apiKey === undefined) guard();
       // After the add: it drops anything stored under the id before.
-      if (heldBaseUrl !== undefined) saveProviderBaseUrl(id, heldBaseUrl, dir);
+      if (heldBaseUrl !== undefined) saveEndpoint(heldBaseUrl);
     },
-    discard() {
-      if (!written) return undefined;
-      try {
-        removeProviderAccount(id, dir);
-        written = false;
-        return undefined;
-      } catch (error) {
-        return error instanceof Error ? error.message : "the config could not be written";
-      }
-    },
+    discard,
+    settle,
   };
 }
 

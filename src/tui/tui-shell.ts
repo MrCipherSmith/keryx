@@ -395,7 +395,7 @@ import { loginDeviceCode } from "../lib/oauth/login";
 import { openVerificationUrl } from "../lib/oauth/open-url";
 import { envWithSavedApiKeys, loadShellConfig, noteSavedCredentialEnv, saveApiKey, routedProviderBaseUrl, saveProviderBaseUrl, saveShellConfig, updateShellConfig } from "../lib/shell-config";
 import { saveCustomCompatProvider } from "../lib/provider-config";
-import { codexAccountOption, isFurtherAccount, nextAccountId, providerAccountName, providerTypeOf, setProviderAccountKey, validateAccountName } from "../lib/provider-accounts";
+import { codexAccountOption, isFurtherAccount, nextAccountId, ProviderAccountError, providerAccountName, providerTypeOf, setProviderAccountKey, validateAccountName } from "../lib/provider-accounts";
 import {
   customProviderAccountRefusal,
   isEndpointLockedType,
@@ -4162,6 +4162,7 @@ async function runAddAccountSequence(
       threw = { error };
     }
     if (result !== undefined && result.kind === "ready" && result.models.failure === undefined && result.models.models.length > 0 && account.created()) {
+      account.settle();
       const row = { ...result.provider, models: result.models.models };
       return { kind: "connected", row, label, modelCount: result.models.models.length };
     }
@@ -4172,8 +4173,16 @@ async function runAddAccountSequence(
       // still there (possibly with its grant or endpoint): say so, as the ACP surface
       // does. Only `keryx providers remove <id>` clears it — the Connected tab never lists
       // a credential-less account and the Add tab offers no Disconnect.
-      if (leftover === undefined) throw threw.error;
-      return { kind: "failed", text: `${label}: could not finish, and ${leftover} (keryx providers remove ${suggested} clears it)` };
+      // An account-layer refusal is worded for the operator (a taken id, an endpoint that did not save): shown as worded.
+      const refused = threw.error instanceof ProviderAccountError ? threw.error.message : undefined;
+      if (leftover === undefined) {
+        if (refused === undefined) throw threw.error;
+        return { kind: "failed", text: `${label}: ${refused}` };
+      }
+      return {
+        kind: "failed",
+        text: `${label}: ${refused === undefined ? "could not finish" : refused}, and ${leftover} (keryx providers remove ${suggested} clears it)`,
+      };
     }
     if (result === undefined) return { kind: "failed", text: `${label}: not connected` };
     let outcome: AddAccountResult;
@@ -4279,6 +4288,13 @@ async function runProvidersModal(
   };
   const all = [...detected];
   const connected = await filterConnectedDetectedProviders(detected, deps);
+  // The label the connect sequence and the model picker show for a row: the one `accountRowLabel`
+  // derivation the Connected and Add rows use (flow 542), read off the store now, so a rename shows.
+  const labelledRow = (row: DetectedProvider): DetectedProvider => {
+    const index = loadAccountIndex(deps.configDir);
+    const typeLabel = all.find((d) => d.name === index.typeOf(row.name))?.label;
+    return { ...row, label: accountRowLabel(row, typeLabel, index) };
+  };
   // Further accounts (flow 542) listed now or added below. Disconnecting one
   // deletes it, so it leaves the Add tab too; a disconnected provider stays there.
   const furtherAccounts = new Set(all.filter((d) => isFurtherAccount(d.name, deps.configDir)).map((d) => d.name));
@@ -4327,23 +4343,14 @@ async function runProvidersModal(
       if (action.kind === "rename") {
         const typeLabel = all.find((d) => d.name === providerTypeOf(action.provider.name, deps.configDir))?.label;
         const renamed = await runRenameAccountSequence(otui, target, action.provider, typeLabel, deps.configDir);
-        if (renamed !== undefined) {
-          notice = renamed;
-          // A further account's row carries its name as its label, as `detectProviders` lists it.
-          if (furtherAccounts.has(action.provider.name)) {
-            const name = providerAccountName(action.provider.name, deps.configDir);
-            for (const list of [all, connected]) {
-              const at = list.findIndex((d) => d.name === action.provider.name);
-              if (at >= 0) list[at] = { ...list[at]!, label: name };
-            }
-          }
-        }
+        // No row label is patched: every label is `accountRowLabel`'s, read off the store when shown.
+        if (renamed !== undefined) notice = renamed;
         tab = "connected";
         focusName = action.provider.name;
         continue;
       }
       if (action.kind === "pick") {
-        const ready = await runProviderConnectSequence(otui, target, action.provider, deps, false);
+        const ready = await runProviderConnectSequence(otui, target, labelledRow(action.provider), deps, false);
         if (ready.kind === "ready") {
           const selection = await pickModelForProvider(otui, target, ready, action.provider.name);
           if (selection !== undefined) return selection;
@@ -4353,7 +4360,7 @@ async function runProvidersModal(
         continue;
       }
       if (action.kind === "connect") {
-        const result = await runProviderConnectSequence(otui, target, action.provider, deps, true, true);
+        const result = await runProviderConnectSequence(otui, target, labelledRow(action.provider), deps, true, true);
         focusName = action.provider.name;
         if (result.kind === "back") {
           tab = "add";

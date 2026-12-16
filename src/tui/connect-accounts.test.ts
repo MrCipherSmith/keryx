@@ -4,7 +4,7 @@
 // chrome, the same harness as `connect-modal.test.ts`, with a temp config dir
 // and a fake fetch — never the real home, never the network.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commandsForMode } from "../commands/agent-commands";
@@ -13,8 +13,9 @@ import type { NormalizedRequest } from "../harness/provider/types";
 import { CODEX_VERSION_REGISTRY_URL } from "../lib/oauth/codex-catalog-version";
 import { modelsFailureLine } from "../commands/providers";
 import { saveOAuthGrant } from "../lib/oauth/grants";
+import * as openUrlLayer from "../lib/oauth/open-url";
 import * as accountLayer from "../lib/provider-accounts";
-import { addProviderAccount, listProviderAccounts, ProviderAccountError, setProviderAccountKey } from "../lib/provider-accounts";
+import { addProviderAccount, listProviderAccounts, setProviderAccountKey } from "../lib/provider-accounts";
 import { customProviderAccountRefusal, withNewProviderAccount } from "../lib/provider-account-rules";
 import { saveCustomCompatProvider } from "../lib/provider-config";
 import * as shellConfigLayer from "../lib/shell-config";
@@ -98,6 +99,23 @@ function keyedFetch(
   }) as unknown as typeof fetch;
   return { fetchFn, bearers, urls, headers };
 }
+
+/**
+ * Make the next write of auth.json fail at the file system, as a full or read-only disk would: it
+ * becomes a link into a directory that turns read-only. Returns the undo. (The account layer re-opens
+ * the config dir itself, so the read-only directory is the link's target.)
+ */
+function lockAuthJson(dir: string): () => void {
+  const locked = join(dir, "locked");
+  mkdirSync(locked);
+  renameSync(shellConfigPath(dir), join(locked, "auth.json"));
+  symlinkSync(join(locked, "auth.json"), shellConfigPath(dir));
+  chmodSync(locked, 0o500);
+  return () => chmodSync(locked, 0o700);
+}
+
+/** Root ignores directory permissions; Windows has no POSIX modes. */
+const CAN_LOCK_DIRECTORIES = process.getuid?.() !== 0 && process.platform !== "win32";
 
 // ---------------------------------------------------------------------------
 // The pure half
@@ -392,6 +410,7 @@ type Mounted = TestSetup & { chrome: ShellChrome; destroy: () => void };
 
 const OTUI = await loadOpenTui();
 const otuiTest = test.skipIf(OTUI === undefined);
+const otuiLockedTest = test.skipIf(OTUI === undefined || !CAN_LOCK_DIRECTORIES);
 
 function requireOtui(): OtuiBundle {
   if (OTUI === undefined) throw new Error("unreachable: otuiTest skips without @opentui/core");
@@ -546,6 +565,99 @@ describe("Add tab — another account of a connected provider", () => {
       await pressEscape(h);
       expect(await pending).toBeUndefined();
     } finally {
+      h.destroy();
+    }
+  });
+
+  // TST-R3-W2-F-002: the retry is code of its own: the typed key replaces the candidate and is re-probed.
+  otuiTest("a rejected key, then a corrected one, saves the account with the key that passed", async () => {
+    const otui = requireOtui();
+    const h = await mountChrome(otui);
+    saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
+    const { fetchFn, bearers } = keyedFetch([FIRST_KEY, SECOND_KEY]);
+    try {
+      const pending = selectProviderModelInTui(otui.core, h.chrome, [DEEPSEEK], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
+      await openAddAnotherAccount(h, "DeepSeek");
+      h.mockInput.pressEnter();
+      await waitFor(h, (f) => f.includes("Name the new DeepSeek account"));
+      h.mockInput.pressEnter();
+      await keepEndpoint(h, "deepseek-2 (DeepSeek)");
+      await waitFor(h, (f) => f.includes("API key"));
+      await h.mockInput.typeText("sk-wrong");
+      h.mockInput.pressEnter();
+      await waitFor(h, (f) => f.includes("rejected the credential"));
+      expect(listProviderAccounts(configDir)).toEqual([]);
+
+      await h.mockInput.typeText(SECOND_KEY);
+      h.mockInput.pressEnter();
+      const done = await waitFor(h, (f) => f.includes("connected —") && f.includes("[Disconnect]"));
+      expect(done).toContain("deepseek-2 (DeepSeek) connected — 2 model(s)");
+      // Both keys were probed, in order, and the account holds the one that passed.
+      expect(bearers.filter((b) => b === "Bearer sk-wrong" || b === `Bearer ${SECOND_KEY}`)).toEqual([
+        "Bearer sk-wrong",
+        `Bearer ${SECOND_KEY}`,
+      ]);
+      const config = loadShellConfig(configDir);
+      expect(config.providerAccounts?.["deepseek-2"]).toMatchObject({ type: "deepseek", apiKey: SECOND_KEY });
+      expect(JSON.stringify(config)).not.toContain("sk-wrong");
+      expect(config.apiKeys).toEqual({ DEEPSEEK_API_KEY: FIRST_KEY });
+
+      await pressEscape(h);
+      expect(await pending).toBeUndefined();
+    } finally {
+      h.destroy();
+    }
+  });
+
+  // TST-R3-W2-F-003: the id is chosen only when the record is written, after a check that can take a while.
+  otuiTest("an account added elsewhere during the check is refused as 'try again' and nothing of the new dialog remains", async () => {
+    const otui = requireOtui();
+    const h = await mountChrome(otui);
+    saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
+    const base = keyedFetch();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let inFlight = false;
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (new Headers(init?.headers).get("authorization") === `Bearer ${SECOND_KEY}`) {
+        inFlight = true;
+        await gate;
+      }
+      return base.fetchFn(input, init);
+    }) as typeof fetch;
+    try {
+      const pending = selectProviderModelInTui(otui.core, h.chrome, [DEEPSEEK], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
+      await openAddAnotherAccount(h, "DeepSeek");
+      h.mockInput.pressEnter();
+      await waitFor(h, (f) => f.includes("Name the new DeepSeek account"));
+      h.mockInput.pressEnter();
+      await keepEndpoint(h, "deepseek-2 (DeepSeek)");
+      await waitFor(h, (f) => f.includes("API key"));
+      await h.mockInput.typeText(SECOND_KEY);
+      h.mockInput.pressEnter();
+      for (const until = Date.now() + 3_000; !inFlight; await h.flush()) {
+        if (Date.now() >= until) throw new Error("the live check of the new key never started");
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      // Another keryx process takes the id the dialog labelled.
+      expect(addProviderAccount("deepseek", { name: "elsewhere" }, configDir)).toBe("deepseek-2");
+      release();
+
+      const failed = await waitFor(h, (f) => f.includes("Add custom provider") && f.includes("try again"));
+      expect(failed.replace(/\s+/g, " ")).toContain("deepseek-2 (DeepSeek): the new account got the id deepseek-3 instead of");
+      expect(failed).not.toContain("connected —");
+      const config = loadShellConfig(configDir);
+      expect(listProviderAccounts(configDir).map((a) => [a.id, a.name])).toEqual([["deepseek-2", "elsewhere"]]);
+      expect(JSON.stringify(config)).not.toContain(SECOND_KEY);
+      expect(config.baseUrls?.["deepseek-2"]).toBeUndefined();
+      expect(config.baseUrls?.["deepseek-3"]).toBeUndefined();
+
+      await pressEscape(h);
+      expect(await pending).toBeUndefined();
+    } finally {
+      release();
       h.destroy();
     }
   });
@@ -741,31 +853,35 @@ describe("Add tab — another account of a connected provider", () => {
     await waitFor(h, (f) => f.includes("API key"));
   }
 
-  otuiTest("a throw while adding, with a removal that fails too, names the account left behind", async () => {
+  otuiLockedTest("a throw while adding, with a removal that fails too, names the account left behind", async () => {
     const otui = requireOtui();
     const h = await mountChrome(otui);
     saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
     const { fetchFn } = keyedFetch();
+    // The endpoint write right after the record throws, and auth.json goes unwritable at that moment:
+    // the removal then fails at the file system, in the account layer's own words (TST-R3-W2-F-004).
+    let unlock: (() => void) | undefined;
     const keySpy = spyOn(shellConfigLayer, "saveProviderBaseUrl").mockImplementation(() => {
+      unlock = lockAuthJson(configDir);
       throw new TypeError("unexpected");
-    });
-    const removeSpy = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
-      throw new ProviderAccountError("could not remove deepseek-2: disk full");
     });
     try {
       const pending = selectProviderModelInTui(otui.core, h.chrome, [DEEPSEEK], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
       await reachKeyStep(h);
       await h.mockInput.typeText(SECOND_KEY);
       h.mockInput.pressEnter();
-      const notice = await waitFor(h, (f) => f.includes("disk full"));
-      expect(notice).toContain("deepseek-2 (DeepSeek): could not finish");
+      const notice = await waitFor(h, (f) => f.includes("could not finish, and could not remove"));
+      // The account layer's own words for the failed removal, then where to clear it.
+      expect(notice).toContain("deepseek-2 (DeepSeek): could not finish, and could not remove deepseek-");
+      expect(notice).toContain("kept changing or could not be written");
+      expect(notice).toContain("providers remove deepseek-2 clears it");
       // The record the removal could not take is still there, and the notice said so.
       expect(listProviderAccounts(configDir).map((a) => a.id)).toEqual(["deepseek-2"]);
 
       await pressEscape(h);
       expect(await pending).toBeUndefined();
     } finally {
-      removeSpy.mockRestore();
+      unlock?.();
       keySpy.mockRestore();
       h.destroy();
     }
@@ -794,7 +910,7 @@ describe("Add tab — another account of a connected provider", () => {
     }
   });
 
-  otuiTest("a cancelled device login with a removal that fails names the account left behind", async () => {
+  otuiLockedTest("a cancelled device login with a removal that fails names the account left behind", async () => {
     const otui = requireOtui();
     const h = await mountChrome(otui);
     saveOAuthGrant("openai-codex", {
@@ -809,9 +925,7 @@ describe("Add tab — another account of a connected provider", () => {
         init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
       });
     }) as typeof fetch;
-    const removeSpy = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
-      throw new ProviderAccountError("could not remove openai-codex-2: disk full");
-    });
+    let unlock: (() => void) | undefined;
     try {
       const pending = selectProviderModelInTui(otui.core, h.chrome, [CODEX], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
       await openAddAnotherAccount(h, "ChatGPT / Codex");
@@ -819,16 +933,65 @@ describe("Add tab — another account of a connected provider", () => {
       await waitFor(h, (f) => f.includes("Name the new ChatGPT / Codex account"));
       h.mockInput.pressEnter();
       await waitFor(h, (f) => f.includes("Device login"));
+      // The record exists now (the login stores its grant under it); the disk then refuses the removal.
+      expect(listProviderAccounts(configDir).map((a) => a.id)).toEqual(["openai-codex-2"]);
+      unlock = lockAuthJson(configDir);
       await pressEscape(h);
-      const notice = await waitFor(h, (f) => f.includes("Add custom provider") && f.includes("disk full"));
-      expect(notice).toContain("openai-codex-2 (ChatGPT / Codex): not connected, and"); // the leftover wraps after this
+      const notice = await waitFor(h, (f) => f.includes("not connected, and could not remove"));
+      expect(notice).toContain("openai-codex-2 (ChatGPT / Codex): not connected, and could not remove");
       // The record the removal could not take is still there, and the notice said so.
       expect(listProviderAccounts(configDir).map((a) => a.id)).toEqual(["openai-codex-2"]);
 
       await pressEscape(h);
       expect(await pending).toBeUndefined();
     } finally {
-      removeSpy.mockRestore();
+      unlock?.();
+      h.destroy();
+    }
+  });
+
+  // TST-R3-W6-F-002: the kept path of a device login: the record is written without a key, the grant is
+  // saved under the new id, and the account is returned as connected.
+  otuiTest("a completed device login keeps the account with its own grant and leaves the first account alone", async () => {
+    const otui = requireOtui();
+    const h = await mountChrome(otui);
+    const claims = { "https://api.openai.com/auth": { chatgpt_account_id: "second-account" }, exp: Math.floor(Date.now() / 1000) + 3600 };
+    const secondAccess = `header.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signature`;
+    saveOAuthGrant("openai-codex", {
+      method: "device-code", access: "first-access", accountId: "first-account",
+      expires: Date.now() + 3_600_000, obtainedAt: new Date().toISOString(),
+    }, configDir);
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === CODEX_VERSION_REGISTRY_URL) return Response.json({ name: "@openai/codex", version: "0.159.2" });
+      if (url.includes("client_version")) return Response.json({ models: [{ slug: "gpt-6-sol", visibility: "list" }] });
+      if (url.endsWith("/deviceauth/usercode")) return Response.json({ device_auth_id: "device", user_code: "ABCD-1234", interval: 1 });
+      if (url.endsWith("/deviceauth/token")) return Response.json({ authorization_code: "code", code_verifier: "verifier" });
+      if (url.endsWith("/oauth/token")) return Response.json({ access_token: secondAccess, expires_in: 3600 });
+      return Response.json({ error: "unexpected" }, { status: 500 });
+    }) as typeof fetch;
+    // The login would open the verification page in a real browser.
+    const openSpy = spyOn(openUrlLayer, "openVerificationUrl").mockImplementation(() => {});
+    try {
+      const pending = selectProviderModelInTui(otui.core, h.chrome, [CODEX], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
+      await openAddAnotherAccount(h, "ChatGPT / Codex");
+      h.mockInput.pressEnter();
+      await waitFor(h, (f) => f.includes("Name the new ChatGPT / Codex account"));
+      h.mockInput.pressEnter();
+
+      const done = await waitFor(h, (f) => f.includes("connected —") && f.includes("[Disconnect]"), 10_000);
+      expect(done).toContain("openai-codex-2 (ChatGPT / Codex) connected — 1 model(s)");
+      const config = loadShellConfig(configDir);
+      expect(listProviderAccounts(configDir).map((a) => [a.id, a.type])).toEqual([["openai-codex-2", "openai-codex"]]);
+      expect(config.providerAccounts?.["openai-codex-2"]?.apiKey).toBeUndefined();
+      expect(config.oauthGrants?.["openai-codex-2"]?.access).toBe(secondAccess);
+      expect(config.oauthGrants?.["openai-codex"]).toMatchObject({ access: "first-access", accountId: "first-account" });
+      expect(config.apiKeys ?? {}).toEqual({});
+
+      await pressEscape(h);
+      expect(await pending).toBeUndefined();
+    } finally {
+      openSpy.mockRestore();
       h.destroy();
     }
   });
