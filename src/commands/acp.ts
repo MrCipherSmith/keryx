@@ -13,7 +13,8 @@ import { randomUUID } from "node:crypto";
 import { ACP_PROFILES, DEFAULT_ACP_PROFILE, isAcpProfile, type AcpProfile } from "../acp/profile";
 import { MAX_HELD_SESSIONS, runAcpServer } from "../acp/server";
 import { loadAcpFixture } from "../acp/fixture-provider";
-import { acpModelChoice, type AcpModelChoice, type AcpModelSource, type AcpTurnSettings } from "../acp/models";
+import { acpModelChoice, withProviderLabel, type AcpModelChoice, type AcpModelSource, type AcpTurnSettings } from "../acp/models";
+import { providerAccountName } from "../lib/provider-accounts";
 import { loadRoutingProviders } from "./routing-providers";
 import { FakeProvider } from "../harness/provider/fake-provider";
 import type { ProviderPort } from "../harness/provider/types";
@@ -330,6 +331,8 @@ export function shellModelSource(
           globalThis.fetch(input, { ...init, signal: AbortSignal.timeout(MODEL_LIST_TIMEOUT_MS) })) as typeof fetch,
         env: envWithSavedApiKeys(process.env, deps.configDir),
         platform: process.platform,
+        // The accounts (flow 542) are those of this config directory.
+        ...(deps.configDir !== undefined ? { configDir: deps.configDir } : {}),
         ...(deps.probeBaseUrl !== undefined ? { baseUrl: deps.probeBaseUrl } : {}),
       }));
   const modelsFor =
@@ -338,8 +341,11 @@ export function shellModelSource(
       (
         await resolveModelsForPicker(globalThis.fetch, provider, envWithSavedApiKeys(process.env, deps.configDir), {
           timeoutMs: MODEL_LIST_TIMEOUT_MS,
+          ...(deps.configDir !== undefined ? { configDir: deps.configDir } : {}),
         })
       ).models);
+  // An account's choices show its name as their provider; the value stays `<accountId>/<model>`.
+  const labelled = (choice: AcpModelChoice): AcpModelChoice => withProviderLabel(choice, providerAccountName(choice.providerId, deps.configDir));
   const runnable = (provider: DetectedProvider): boolean => {
     if (provider.name === "fake") return false;
     if (provider.name === launch.providerId) return true;
@@ -364,11 +370,11 @@ export function shellModelSource(
             models = entry.models;
           }
           const baseUrl = entry.name === launch.providerId ? launch.baseUrl : entry.baseUrl;
-          return models.map((model) => acpModelChoice(entry.name, model, baseUrl));
+          return models.map((model) => labelled(acpModelChoice(entry.name, model, baseUrl)));
         }),
       );
       const seen = new Set<string>();
-      const choices: AcpModelChoice[] = [acpModelChoice(launch.providerId, launch.modelId, launch.baseUrl)];
+      const choices: AcpModelChoice[] = [labelled(acpModelChoice(launch.providerId, launch.modelId, launch.baseUrl))];
       seen.add(choices[0]?.value ?? "");
       for (const choice of listed.flat()) {
         if (!seen.has(choice.value)) {

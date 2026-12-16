@@ -276,6 +276,34 @@ export function renameProviderAccount(id: string, name: string, dir?: string): v
 }
 
 /**
+ * Replace the API key of further account `id` on its own record — never in
+ * `apiKeys`, never in the env. Its id, name, type and endpoint stay. Throws
+ * {@link ProviderAccountError} for an empty key, an id that is not an account
+ * and the first account of a type (whose key is the provider's own), saving
+ * nothing; the caller checks the key live before calling this.
+ */
+export function setProviderAccountKey(id: string, apiKey: string, dir?: string): void {
+  if (apiKey.length === 0) throw new ProviderAccountError(`the new API key of ${id} is empty`);
+  let refusal: string | undefined;
+  const outcome = updateShellConfig((current) => {
+    const record = current.providerAccounts?.[id];
+    if (record === undefined) {
+      refusal = `${id} is not a provider account`;
+      return undefined;
+    }
+    if (record.type === id) {
+      refusal = `${id} is the first account of its type: its key is the provider's own, not an account's`;
+      return undefined;
+    }
+    refusal = undefined;
+    if (record.apiKey === apiKey) return undefined;
+    return { ...current, providerAccounts: { ...current.providerAccounts, [id]: { ...record, apiKey } } };
+  }, dir);
+  if (refusal !== undefined) throw new ProviderAccountError(refusal);
+  if (outcome === "failed") throw failedWrite(`save the new key of ${id}`, dir);
+}
+
+/**
  * Remove account `id`: its record, and for a non-first account also
  * `oauthGrants[id]` and `baseUrls[id]` — that id only. For the first account
  * only the name record goes; the type's credentials are removed by the

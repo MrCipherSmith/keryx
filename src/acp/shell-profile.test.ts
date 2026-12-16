@@ -483,6 +483,7 @@ describe("AC6 — initialize reports the real version and the profiles; _keryx/i
           "_keryx/providers/test",
           "_keryx/providers/disconnect",
           "_keryx/providers/connect",
+          "_keryx/providers/rename",
           "_keryx/providers/login",
           "_keryx/providers/login_cancel",
           "_keryx/providers/login_challenge",

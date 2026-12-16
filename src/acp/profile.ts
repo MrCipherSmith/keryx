@@ -60,6 +60,8 @@ export const KERYX_ACP_EXTENSION_METHODS = {
   providersTest: "_keryx/providers/test",
   providersDisconnect: "_keryx/providers/disconnect",
   providersConnect: "_keryx/providers/connect",
+  /** `{ providerId, name }` → `{ ok, error? }`: the display name of a provider account (flow 542). */
+  providersRename: "_keryx/providers/rename",
   /** Answered when the device login ends; `providersLoginChallenge` is sent while it runs. */
   providersLogin: "_keryx/providers/login",
   providersLoginCancel: "_keryx/providers/login_cancel",
@@ -183,6 +185,7 @@ export function acpProfileExtensions(profile: AcpProfile): string[] {
         KERYX_ACP_EXTENSION_METHODS.providersTest,
         KERYX_ACP_EXTENSION_METHODS.providersDisconnect,
         KERYX_ACP_EXTENSION_METHODS.providersConnect,
+        KERYX_ACP_EXTENSION_METHODS.providersRename,
         KERYX_ACP_EXTENSION_METHODS.providersLogin,
         KERYX_ACP_EXTENSION_METHODS.providersLoginCancel,
         KERYX_ACP_EXTENSION_METHODS.providersLoginChallenge,

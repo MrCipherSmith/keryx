@@ -319,6 +319,154 @@ test("device code without verificationUriComplete opens the plain verification U
   expect(document.body.textContent).toContain("OpenAI Codex is connected");
 });
 
+// ---- several accounts of one provider type (flow 542) -------------------------------------------
+
+const WITH_RENAME = [...ALL, "_keryx/providers/rename"];
+
+const ACCOUNTS: ProviderInfo[] = [
+  { id: "anthropic", label: "Anthropic", connected: true, authMethods: ["api-key"], needsBaseUrl: false, nextAccountId: "anthropic-2" },
+  { id: "anthropic-2", label: "Work", accountOf: "anthropic", connected: true, authMethods: ["api-key"], needsBaseUrl: false },
+  { id: "openai-codex", label: "OpenAI Codex", connected: true, authMethods: ["device-code"], needsBaseUrl: false, nextAccountId: "openai-codex-2" },
+  { id: "openai", label: "OpenAI", connected: false, authMethods: ["api-key"], needsBaseUrl: false },
+];
+
+const row = (id: string) => document.querySelector(`[data-provider="${id}"]`)!;
+const rowButton = (id: string, label: string) => Array.from(row(id).querySelectorAll("button")).find((b) => b.textContent!.trim() === label);
+
+test("account rows: Connected shows each account by name with its type, Rename only where keryx can rename; Add offers another account", async () => {
+  handlers["_keryx/providers/list"] = () => ({ providers: ACCOUNTS });
+  await open("connect", "", api(WITH_RENAME));
+  const connected = Array.from(document.querySelectorAll(".providers-row")).map((r) => r.getAttribute("data-provider"));
+  expect(connected).toEqual(["anthropic", "anthropic-2", "openai-codex"]);
+  expect(row("anthropic-2").querySelector(".providers-row-label")!.textContent).toBe("Work");
+  expect(row("anthropic-2").textContent).toContain("Anthropic");
+  expect(row("anthropic").textContent).not.toContain("Work");
+  for (const id of connected) expect(rowButton(id!, "Rename")).not.toBeUndefined();
+
+  await click(tab("Add"));
+  expect(document.querySelector('[data-provider="anthropic-2"]')).toBeNull();
+  expect(rowButton("anthropic", "Add another account")).not.toBeUndefined();
+  expect(rowButton("openai-codex", "Add another account")).not.toBeUndefined();
+  expect(rowButton("openai", "Add another account")).toBeUndefined();
+
+  // An older keryx has no rename: no Rename button.
+  await act(() => root.render(null));
+  await open("connect", "", api(ALL));
+  expect(row("anthropic-2")).not.toBeNull();
+  expect(rowButton("anthropic-2", "Rename")).toBeUndefined();
+});
+
+test("Add another account: the Name field is prefilled with the next id; the connect sends newAccount; a refusal stays inline", async () => {
+  const KEY = "sk-second-account-777";
+  const replies = [
+    { ok: false, error: `account name "Work" is already used by anthropic-2 for ${KEY}` },
+    { ok: true, providerId: "anthropic-3" },
+  ];
+  handlers["_keryx/providers/list"] = () => ({ providers: ACCOUNTS });
+  handlers["_keryx/providers/connect"] = () => replies.shift();
+  await open("connect", "", api(WITH_RENAME));
+  await click(tab("Add"));
+  await click(rowButton("anthropic", "Add another account")!);
+  const name = document.querySelector<HTMLInputElement>('input[name="account-name"]')!;
+  expect(name.value).toBe("anthropic-2");
+  expect(document.querySelector(".providers-form-title")!.textContent).toContain("Anthropic");
+
+  await setValue(name, "Work");
+  const key = document.querySelector<HTMLInputElement>('input[type="password"]')!;
+  key.value = KEY;
+  await submit(key);
+  await flush();
+  expect(calls.filter((c) => c.method === "_keryx/providers/connect")[0]!.params).toEqual({
+    providerId: "anthropic",
+    method: "api-key",
+    apiKey: KEY,
+    newAccount: { name: "Work" },
+  });
+  expect(document.querySelector(".field-error")!.textContent).toContain("already used");
+  expect(document.body.innerHTML.includes(KEY)).toBe(false);
+  expect(document.querySelector<HTMLInputElement>('input[name="account-name"]')).not.toBeNull();
+
+  await setValue(document.querySelector<HTMLInputElement>('input[name="account-name"]')!, "Personal");
+  document.querySelector<HTMLInputElement>('input[type="password"]')!.value = KEY;
+  await submit(document.querySelector('input[type="password"]')!);
+  await flush();
+  expect(calls.filter((c) => c.method === "_keryx/providers/connect")[1]!.params).toMatchObject({ newAccount: { name: "Personal" } });
+  expect(document.body.textContent).toContain("Personal is connected");
+  expect(document.body.innerHTML.includes(KEY)).toBe(false);
+});
+
+test("Add another account by device login: newAccount is sent, and the challenge is matched by type, then by the new id", async () => {
+  handlers["_keryx/providers/list"] = () => ({ providers: ACCOUNTS });
+  handlers["_keryx/providers/login"] = () => new Promise((r) => (loginResolve = r));
+  await open("connect", "", api(WITH_RENAME));
+  await click(tab("Add"));
+  await click(rowButton("openai-codex", "Add another account")!);
+  const name = document.querySelector<HTMLInputElement>('input[name="account-name"]')!;
+  expect(name.value).toBe("openai-codex-2");
+  await setValue(name, "Team");
+  await click(button("Sign in with OpenAI Codex"));
+  expect(calls.find((c) => c.method === "_keryx/providers/login")!.params).toEqual({ providerId: "openai-codex", newAccount: { name: "Team" } });
+
+  // The first account's own login is someone else's challenge.
+  await act(async () => challengeCb!({ loginId: "L0", providerId: "openai-codex", userCode: "FIRST", verificationUri: "https://auth.example/device" }));
+  expect(document.querySelector(".device-code")).toBeNull();
+  await act(async () => challengeCb!({ loginId: "L1", providerId: "openai-codex-2", accountOf: "openai-codex", userCode: "NEW-1", verificationUri: "https://auth.example/device" }));
+  expect(document.querySelector(".device-code")!.textContent).toBe("NEW-1");
+  // Another new account of the same type (a second window) does not take over this one.
+  await act(async () => challengeCb!({ loginId: "L9", providerId: "openai-codex-3", accountOf: "openai-codex", userCode: "OTHER", verificationUri: "https://auth.example/device" }));
+  expect(document.querySelector(".device-code")!.textContent).toBe("NEW-1");
+
+  await act(async () => loginResolve!({ outcome: "connected", providerId: "openai-codex-2" }));
+  await flush();
+  expect(document.body.textContent).toContain("Team is connected");
+});
+
+test("Reconnect on an added account opens its key form, which sends that account's id (no new account)", async () => {
+  const KEY = "sk-replacement-key-31";
+  handlers["_keryx/providers/list"] = () => ({ providers: ACCOUNTS });
+  handlers["_keryx/providers/connect"] = () => ({ ok: true, models: 3 });
+  await open("connect", "", api(WITH_RENAME));
+  // Only an added account gets Reconnect on the Connected tab; a type's row keeps it on the Add tab.
+  expect(rowButton("anthropic", "Reconnect")).toBeUndefined();
+  await click(rowButton("anthropic-2", "Reconnect")!);
+  expect(document.querySelector(".providers-form-title")!.textContent).toBe("Work");
+  expect(document.querySelector('input[name="account-name"]')).toBeNull();
+  const key = document.querySelector<HTMLInputElement>('input[type="password"]')!;
+  key.value = KEY;
+  await submit(key);
+  await flush();
+  expect(calls.find((c) => c.method === "_keryx/providers/connect")!.params).toEqual({ providerId: "anthropic-2", method: "api-key", apiKey: KEY });
+  expect(document.body.textContent).toContain("Work is connected");
+  expect(document.body.innerHTML.includes(KEY)).toBe(false);
+});
+
+test("Rename: an inline field renames that one account; a refusal is shown inline and the field stays", async () => {
+  const replies = [{ ok: false, error: 'account name "Main" is already used by anthropic' }, { ok: true }];
+  handlers["_keryx/providers/list"] = () => ({ providers: ACCOUNTS });
+  handlers["_keryx/providers/rename"] = () => replies.shift();
+  await open("connect", "", api(WITH_RENAME));
+  await click(rowButton("anthropic-2", "Rename")!);
+  const field = row("anthropic-2").querySelector<HTMLInputElement>('input[aria-label="Name for Work"]')!;
+  expect(field.value).toBe("Work");
+  // Only that row is being renamed.
+  expect(row("anthropic").querySelector("input")).toBeNull();
+
+  await setValue(field, "Main");
+  await submit(field);
+  await flush();
+  expect(calls.filter((c) => c.method === "_keryx/providers/rename")[0]!.params).toEqual({ providerId: "anthropic-2", name: "Main" });
+  expect(row("anthropic-2").querySelector('[role="alert"]')!.textContent).toContain("already used");
+  expect(row("anthropic-2").querySelector('input[aria-label="Name for Work"]')).not.toBeNull();
+
+  const listsBefore = calls.filter((c) => c.method === "_keryx/providers/list").length;
+  await setValue(row("anthropic-2").querySelector<HTMLInputElement>('input[aria-label="Name for Work"]')!, "Personal");
+  await submit(row("anthropic-2").querySelector("input")!);
+  await flush();
+  expect(calls.filter((c) => c.method === "_keryx/providers/rename")[1]!.params).toEqual({ providerId: "anthropic-2", name: "Personal" });
+  expect(calls.filter((c) => c.method === "_keryx/providers/list").length).toBe(listsBefore + 1);
+  expect(row("anthropic-2").querySelector("input")).toBeNull();
+});
+
 test("a keryx without the providers methods gets an update notice instead of a dialog body", async () => {
   await open("connect", "", api([]));
   expect(document.body.textContent).toContain("Update keryx");

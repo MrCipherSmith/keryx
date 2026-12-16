@@ -9,6 +9,7 @@ import {
   PROVIDERS_LIST,
   PROVIDERS_LOGIN,
   PROVIDERS_LOGIN_CANCEL,
+  PROVIDERS_RENAME,
   PROVIDERS_TEST,
   SEARCH_PROVIDERS_CONNECT,
   SEARCH_PROVIDERS_LIST,
@@ -16,12 +17,15 @@ import {
   loginUrl,
   supportsDeviceLogin,
   supportsProviders,
+  supportsRename,
   supportsSearchProviders,
   type LoginChallenge,
+  type NewAccount,
   type ProviderConnectResult,
   type ProviderDisconnectResult,
   type ProviderInfo,
   type ProviderLoginResult,
+  type ProviderRenameResult,
   type ProviderTestResult,
   type SearchProviderInfo,
 } from "../acp/providers";
@@ -160,7 +164,19 @@ export function ProvidersDialog({ request, api, onClose }: { request: ProvidersR
         </div>
       ) : null}
       {(active === "connected" || active === "add") && providers === null ? <ProviderListStatus error={loadError} refresh={refresh} /> : null}
-      {active === "connected" && providers ? <ConnectedTab providers={providers} api={api} onChanged={refresh} setNote={setNote} /> : null}
+      {active === "connected" && providers ? (
+        <ConnectedTab
+          providers={providers}
+          api={api}
+          onChanged={refresh}
+          setNote={setNote}
+          onReconnect={(id) => {
+            // An added account's key form; it sends that account's id, so keryx replaces its key.
+            setPresel(id);
+            setTab("add");
+          }}
+        />
+      ) : null}
       {active === "add" && providers ? (
         <AddTab
           providers={providers}
@@ -186,18 +202,24 @@ function ConnectedTab({
   api,
   onChanged,
   setNote,
+  onReconnect,
 }: {
   providers: ProviderInfo[];
   api: ProvidersApi;
   onChanged: () => Promise<void>;
   setNote: (t: string | null) => void;
+  /** Open the connect form of an added account (its row is not on the Add tab). */
+  onReconnect: (id: string) => void;
 }) {
   const [busy, setBusy] = useState<Record<string, "test" | "disconnect" | undefined>>({});
   const [tests, setTests] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [confirm, setConfirm] = useState<ProviderInfo | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
 
   const connected = providers.filter((p) => p.connected);
   const labelOf = (id: string) => providers.find((p) => p.id === id)?.label ?? id;
+  // An account (a further one, or a type that can have more) can be named; an older keryx cannot rename.
+  const canRename = (p: ProviderInfo) => supportsRename(api.extensions) && (p.accountOf !== undefined || p.nextAccountId !== undefined);
 
   const test = async (p: ProviderInfo) => {
     setBusy((b) => ({ ...b, [p.id]: "test" }));
@@ -245,10 +267,35 @@ function ConnectedTab({
           <li key={p.id} className="providers-row" data-provider={p.id}>
             <div className="providers-row-main">
               <span className="providers-row-label">{p.label}</span>
+              {p.accountOf !== undefined && labelOf(p.accountOf) !== p.label ? (
+                <span className="providers-row-detail">{labelOf(p.accountOf)}</span>
+              ) : null}
               {p.baseUrl ? <span className="providers-row-detail mono truncate">{p.baseUrl}</span> : null}
               {tests[p.id] ? <span className={`providers-test ${tests[p.id]!.ok ? "is-ok" : "is-bad"}`}>{tests[p.id]!.text}</span> : null}
               {p.refusal ? <span className="field-hint">{p.refusal}</span> : null}
+              {renaming === p.id ? (
+                <RenameForm
+                  provider={p}
+                  api={api}
+                  onCancel={() => setRenaming(null)}
+                  onRenamed={(name) => {
+                    setRenaming(null);
+                    setNote(`${p.label} is now named ${name}.`);
+                    void onChanged();
+                  }}
+                />
+              ) : null}
             </div>
+            {p.accountOf !== undefined && !p.refusal ? (
+              <Button size="sm" disabled={busy[p.id] !== undefined} onClick={() => onReconnect(p.id)}>
+                Reconnect
+              </Button>
+            ) : null}
+            {canRename(p) && renaming !== p.id ? (
+              <Button size="sm" disabled={busy[p.id] !== undefined} onClick={() => setRenaming(p.id)}>
+                Rename
+              </Button>
+            ) : null}
             <Button size="sm" disabled={busy[p.id] !== undefined} onClick={() => void test(p)}>
               {busy[p.id] === "test" ? "Testing…" : "Test"}
             </Button>
@@ -283,33 +330,96 @@ function ConnectedTab({
   );
 }
 
+/** Inline rename of one account row. keryx decides whether the name is taken; its reason stays in the row. */
+function RenameForm({ provider, api, onCancel, onRenamed }: { provider: ProviderInfo; api: ProvidersApi; onCancel: () => void; onRenamed: (name: string) => void }) {
+  const [name, setName] = useState(provider.label);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    const next = name.trim();
+    if (!next) {
+      setError("Enter a name.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.request<ProviderRenameResult>(PROVIDERS_RENAME, { providerId: provider.id, name: next });
+      if (r?.ok) onRenamed(next);
+      else setError(r?.error || "keryx could not rename this account.");
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form
+      className="providers-rename providers-device-actions"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <input
+        className="providers-inline-key"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        aria-label={`Name for ${provider.label}`}
+        aria-invalid={error ? true : undefined}
+        data-autofocus
+      />
+      <Button type="submit" size="sm" variant="primary" disabled={busy}>
+        {busy ? "Saving…" : "Save"}
+      </Button>
+      <Button type="button" size="sm" disabled={busy} onClick={onCancel}>
+        Cancel
+      </Button>
+      {error ? <div className="field-error" role="alert">{error}</div> : null}
+    </form>
+  );
+}
+
 // ---- add ----------------------------------------------------------------------------------------
 
 const CUSTOM = "__custom__";
 
 function AddTab({ providers, api, presel, onConnected }: { providers: ProviderInfo[]; api: ProvidersApi; presel: string | null; onConnected: (label: string) => void }) {
   const [picked, setPicked] = useState<string | null>(presel);
-  useEffect(() => setPicked(presel), [presel]);
+  // "Add another account" of the picked provider, rather than connecting (or reconnecting) it.
+  const [another, setAnother] = useState(false);
+  useEffect(() => {
+    setPicked(presel);
+    setAnother(false);
+  }, [presel]);
+  const pick = (id: string | null, asAnother = false) => {
+    setPicked(id);
+    setAnother(asAnother);
+  };
   const p = picked && picked !== CUSTOM ? providers.find((x) => x.id === picked) : undefined;
   if (picked === CUSTOM) {
     return (
       <>
-        <BackLink onClick={() => setPicked(null)} />
+        <BackLink onClick={() => pick(null)} />
         <CustomForm api={api} onConnected={onConnected} />
       </>
     );
   }
   if (p) {
+    const newAccount = another && p.nextAccountId !== undefined ? { suggested: p.nextAccountId } : undefined;
     return (
       <>
-        <BackLink onClick={() => setPicked(null)} />
-        <ConnectForm key={p.id} provider={p} api={api} onConnected={() => onConnected(p.label)} />
+        <BackLink onClick={() => pick(null)} />
+        <ConnectForm key={`${p.id}:${newAccount ? "another" : "own"}`} provider={p} api={api} newAccount={newAccount} onConnected={onConnected} />
       </>
     );
   }
+  // An added account is managed on the Connected tab; here each provider type appears once.
   return (
     <ul className="providers-list">
-      {providers.map((x) => (
+      {providers.filter((x) => x.accountOf === undefined).map((x) => (
         <li key={x.id} className="providers-row" data-provider={x.id}>
           <div className="providers-row-main">
             <span className="providers-row-label">{x.label}</span>
@@ -319,9 +429,14 @@ function AddTab({ providers, api, presel, onConnected }: { providers: ProviderIn
               <span className="field-hint">Connected</span>
             ) : null}
           </div>
-          <Button size="sm" disabled={!!x.refusal} onClick={() => setPicked(x.id)}>
+          <Button size="sm" disabled={!!x.refusal} onClick={() => pick(x.id)}>
             {x.connected ? "Reconnect" : "Connect"}
           </Button>
+          {x.connected && x.nextAccountId !== undefined && !x.refusal ? (
+            <Button size="sm" onClick={() => pick(x.id, true)}>
+              Add another account
+            </Button>
+          ) : null}
         </li>
       ))}
       <li className="providers-row" data-provider={CUSTOM}>
@@ -329,7 +444,7 @@ function AddTab({ providers, api, presel, onConnected }: { providers: ProviderIn
           <span className="providers-row-label">Custom provider</span>
           <span className="field-hint">Any OpenAI-compatible endpoint.</span>
         </div>
-        <Button size="sm" onClick={() => setPicked(CUSTOM)}>
+        <Button size="sm" onClick={() => pick(CUSTOM)}>
           Add
         </Button>
       </li>
@@ -358,15 +473,33 @@ function retryHint(r: ProviderConnectResult): string {
  * state, never logged or rendered. The field is emptied before the request is sent, and any reply text is
  * scrubbed of the key in case keryx echoes it.
  */
-function ConnectForm({ provider, api, onConnected }: { provider: ProviderInfo; api: ProvidersApi; onConnected: () => void }) {
+function ConnectForm({
+  provider,
+  api,
+  newAccount,
+  onConnected,
+}: {
+  provider: ProviderInfo;
+  api: ProvidersApi;
+  /** Add another account of this provider: `suggested` prefills its Name (the id keryx would give it). */
+  newAccount?: { suggested: string };
+  /** `label` is what the "connected" note names: the provider, or the new account. */
+  onConnected: (label: string) => void;
+}) {
   const hasKey = provider.authMethods.includes("api-key");
   const hasDevice = provider.authMethods.includes("device-code");
   const keyRef = useRef<HTMLInputElement>(null);
   const [baseUrl, setBaseUrl] = useState(provider.baseUrl ?? "");
+  const [accountName, setAccountName] = useState(newAccount?.suggested ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // An empty Name lets keryx give the account its id as its name.
+  const account: NewAccount | undefined = newAccount ? (accountName.trim() ? { name: accountName.trim() } : {}) : undefined;
+  const connectedLabel = (providerId?: string) => (account ? account.name ?? providerId ?? provider.label : provider.label);
 
   const submit = async () => {
+    // A device-only provider signs in with its button; Return in the Name field connects nothing.
+    if (!hasKey && hasDevice) return;
     const el = keyRef.current;
     const key = el?.value ?? "";
     if (hasKey && !key) {
@@ -390,8 +523,9 @@ function ConnectForm({ provider, api, onConnected }: { provider: ProviderInfo; a
       const params: Record<string, unknown> = { providerId: provider.id, method: hasKey ? "api-key" : "none" };
       if (hasKey) params.apiKey = key;
       if (provider.needsBaseUrl) params.baseUrl = url;
+      if (account) params.newAccount = account;
       const r = await api.request<ProviderConnectResult>(PROVIDERS_CONNECT, params);
-      if (r?.ok) onConnected();
+      if (r?.ok) onConnected(connectedLabel(r.providerId));
       else setError(scrub(retryHint(r ?? { ok: false })));
     } catch (e) {
       setError(scrub(errText(e)));
@@ -408,7 +542,14 @@ function ConnectForm({ provider, api, onConnected }: { provider: ProviderInfo; a
         void submit();
       }}
     >
-      <h3 className="providers-form-title">{provider.label}</h3>
+      <h3 className="providers-form-title">{newAccount ? `Another ${provider.label} account` : provider.label}</h3>
+      {newAccount ? (
+        <label className="field">
+          <span className="field-label">Name</span>
+          <input value={accountName} onChange={(e) => setAccountName(e.target.value)} name="account-name" aria-describedby="account-name-hint" />
+          <span id="account-name-hint" className="field-hint">How this account appears in the provider and model menus.</span>
+        </label>
+      ) : null}
       {provider.needsBaseUrl ? (
         <label className="field">
           <span className="field-label">Base URL</span>
@@ -428,7 +569,9 @@ function ConnectForm({ provider, api, onConnected }: { provider: ProviderInfo; a
           {busy ? "Connecting…" : "Connect"}
         </Button>
       ) : null}
-      {hasDevice ? <DeviceLogin provider={provider} api={api} onConnected={onConnected} /> : null}
+      {hasDevice ? (
+        <DeviceLogin provider={provider} api={api} newAccount={account} onConnected={(providerId) => onConnected(connectedLabel(providerId))} />
+      ) : null}
     </form>
   );
 }
@@ -507,7 +650,19 @@ function CustomForm({ api, onConnected }: { api: ProvidersApi; onConnected: (lab
 
 // ---- device code ---------------------------------------------------------------------------------
 
-function DeviceLogin({ provider, api, onConnected }: { provider: ProviderInfo; api: ProvidersApi; onConnected: () => void }) {
+function DeviceLogin({
+  provider,
+  api,
+  newAccount,
+  onConnected,
+}: {
+  provider: ProviderInfo;
+  api: ProvidersApi;
+  /** Sign in a new account of this provider's type instead of the provider itself. */
+  newAccount?: NewAccount;
+  /** `providerId` is the new account's id when keryx named one. */
+  onConnected: (providerId?: string) => void;
+}) {
   const supported = supportsDeviceLogin(api.extensions);
   const [waiting, setWaiting] = useState(false);
   const [challenge, setChallenge] = useState<LoginChallenge | null>(null);
@@ -515,11 +670,23 @@ function DeviceLogin({ provider, api, onConnected }: { provider: ProviderInfo; a
   const [message, setMessage] = useState<string | null>(null);
   const loginId = useRef<string | null>(null);
   const live = useRef(false);
+  // A new account's id is keryx's to give, so its first challenge is matched by type (`accountOf`)
+  // while this login is pending, and every later one by the id that challenge carried.
+  const addsAccount = newAccount !== undefined;
+  const pending = useRef(false);
+  const accountId = useRef<string | null>(null);
 
   useEffect(() => {
     live.current = true;
+    const ours = (c: LoginChallenge): boolean => {
+      if (!addsAccount) return c.providerId === provider.id;
+      if (accountId.current !== null) return c.providerId === accountId.current;
+      if (!pending.current || c.accountOf !== provider.id) return false;
+      accountId.current = c.providerId;
+      return true;
+    };
     const off = api.onChallenge((c) => {
-      if (c.providerId !== provider.id) return;
+      if (!ours(c)) return;
       loginId.current = c.loginId;
       setChallenge(c);
     });
@@ -529,7 +696,7 @@ function DeviceLogin({ provider, api, onConnected }: { provider: ProviderInfo; a
       // Closing the dialog mid-login ends the login on keryx's side too.
       if (loginId.current) void api.request(PROVIDERS_LOGIN_CANCEL, { loginId: loginId.current }).catch(() => {});
     };
-  }, [api, provider.id]);
+  }, [api, provider.id, addsAccount]);
 
   if (!supported) return <p className="field-hint">This keryx cannot sign in from the app. Update keryx.</p>;
 
@@ -538,15 +705,20 @@ function DeviceLogin({ provider, api, onConnected }: { provider: ProviderInfo; a
     setMessage(null);
     setChallenge(null);
     loginId.current = null;
+    accountId.current = null;
+    pending.current = true;
     try {
-      const r = await api.request<ProviderLoginResult>(PROVIDERS_LOGIN, { providerId: provider.id });
+      const params = newAccount ? { providerId: provider.id, newAccount } : { providerId: provider.id };
+      const r = await api.request<ProviderLoginResult>(PROVIDERS_LOGIN, params);
       if (!live.current) return;
       loginId.current = null;
-      if (r?.outcome === "connected") onConnected();
+      if (r?.outcome === "connected") onConnected(r.providerId);
       else setMessage(r?.outcome === "cancelled" ? "Sign-in cancelled." : r?.error || "Sign-in failed.");
     } catch (e) {
       if (live.current) setMessage(errText(e));
     } finally {
+      pending.current = false;
+      accountId.current = null;
       if (live.current) {
         setWaiting(false);
         setChallenge(null);

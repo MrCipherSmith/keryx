@@ -8,6 +8,8 @@ export const PROVIDERS_LIST = "_keryx/providers/list";
 export const PROVIDERS_TEST = "_keryx/providers/test";
 export const PROVIDERS_DISCONNECT = "_keryx/providers/disconnect";
 export const PROVIDERS_CONNECT = "_keryx/providers/connect";
+/** `{ providerId, name }` → `{ ok, error? }`: rename a provider account. */
+export const PROVIDERS_RENAME = "_keryx/providers/rename";
 export const PROVIDERS_LOGIN = "_keryx/providers/login";
 export const PROVIDERS_LOGIN_CANCEL = "_keryx/providers/login_cancel";
 export const PROVIDERS_LOGIN_CHALLENGE = "_keryx/providers/login_challenge";
@@ -48,6 +50,11 @@ export function supportsRouting(ext: Extensions): boolean {
   return ext.includes(ROUTING_GET) && ext.includes(ROUTING_SET);
 }
 
+/** A keryx that names provider accounts; an older one has no accounts to rename. */
+export function supportsRename(ext: Extensions): boolean {
+  return ext.includes(PROVIDERS_RENAME);
+}
+
 export function supportsDeviceLogin(ext: Extensions): boolean {
   return ext.includes(PROVIDERS_LOGIN) && ext.includes(PROVIDERS_LOGIN_CANCEL);
 }
@@ -64,6 +71,7 @@ export type AuthMethod = "api-key" | "device-code" | "none";
 
 export interface ProviderInfo {
   id: string;
+  /** The display name: an account's name, else the provider's label. */
   label: string;
   connected: boolean;
   authMethods: AuthMethod[];
@@ -71,6 +79,15 @@ export interface ProviderInfo {
   baseUrl?: string;
   /** Why this provider cannot be connected from the app. */
   refusal?: string;
+  /** A further account of a provider type (`deepseek-2`): the type's id. */
+  accountOf?: string;
+  /** A connected type that can have another account: the id that account would get. */
+  nextAccountId?: string;
+}
+
+/** What a connect or login asks for when it adds another account of the provider's type. */
+export interface NewAccount {
+  name?: string;
 }
 
 export interface ProvidersListResult {
@@ -88,14 +105,24 @@ export interface ProviderConnectResult {
   ok: boolean;
   error?: string;
   retry?: "credential" | "base-url";
+  /** A `newAccount` connect: the id the new account got. */
+  providerId?: string;
 }
 export interface ProviderLoginResult {
   outcome: "connected" | "cancelled" | "failed";
+  error?: string;
+  /** A `newAccount` login: the id the new account got (removed again unless connected). */
+  providerId?: string;
+}
+export interface ProviderRenameResult {
+  ok: boolean;
   error?: string;
 }
 export interface LoginChallenge {
   loginId: string;
   providerId: string;
+  /** A login of a further account: its provider type, so a new account's challenge can be matched before its id is known. */
+  accountOf?: string;
   userCode: string;
   verificationUri: string;
   verificationUriComplete?: string;

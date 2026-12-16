@@ -178,6 +178,40 @@ test("a long provider or model label carries its full text in the title and trun
   for (const l of labels) expect(l.getAttribute("title")).toBe(l.textContent);
 });
 
+// ---- provider accounts (flow 542) ---------------------------------------------------------------------
+
+test("an account's models show its name on the provider chip and in the menu; the value stays the account id", async () => {
+  await act(() => root.render(null));
+  const calls: string[] = [];
+  const opt = (provider: string, model: string, description = provider) => ({ value: `${provider}/${model}`, name: model, description });
+  const model = {
+    id: "model",
+    name: "Model",
+    category: "model",
+    type: "select",
+    currentValue: "deepseek-2/deepseek-chat",
+    options: [opt("deepseek", "deepseek-chat"), opt("deepseek-2", "deepseek-chat", "Work"), opt("deepseek-2", "deepseek-reasoner", "Work")],
+  } as unknown as import("../acp/types").ConfigOption;
+  await act(() => root.render(createElement(Composer, {
+    ...props("accounts", createRef()),
+    model,
+    onModel: (id: string, value: string) => void calls.push(`${id}=${value}`),
+    onProviders: () => void calls.push("providers"),
+  })));
+  const chip = host.querySelector<HTMLElement>('button[aria-label="Provider"]')!;
+  expect(chip.textContent).toContain("Work");
+  expect(chip.querySelector(".chip-model")?.getAttribute("title")).toBe("Work");
+  const items = () => Array.from(document.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
+  await act(async () => chip.click());
+  expect(items().map((e) => (e.textContent ?? "").trim())).toEqual(["deepseek", "Work", "Add or manage providers…"]);
+  await act(async () => items().find((e) => e.textContent?.trim() === "deepseek")!.click());
+  expect(calls).toEqual(["model=deepseek/deepseek-chat"]);
+  // The model menu holds the account's own models, found by the account id.
+  await act(async () => host.querySelector<HTMLElement>('button[title="Model for this session"]')!.click());
+  expect(items().map((e) => e.textContent ?? "").filter((t) => t.includes("deepseek-"))).toHaveLength(2);
+  await act(() => root.render(null));
+});
+
 // ---- attachments (page elements picked in the browser panel) -----------------------------------------
 
 const SHOT = "data:image/png;base64,iVBORw0KGgo=";

@@ -14,6 +14,7 @@ import {
   providerTypeOf,
   removeProviderAccount,
   renameProviderAccount,
+  setProviderAccountKey,
   validateAccountName,
 } from "./provider-accounts";
 import { saveOAuthGrant, loadOAuthGrant } from "./oauth/grants";
@@ -252,6 +253,35 @@ describe("rename", () => {
     const dir = tempDir();
     expect(() => renameProviderAccount("deepseek-7", "x", dir)).toThrow(/not a provider account/);
     expect(() => renameProviderAccount("ollama", "x", dir)).toThrow(/not a provider account/);
+  });
+});
+
+describe("setProviderAccountKey", () => {
+  test("replaces a further account's key on its own record; id, name, type, endpoint and the first account's key stay", () => {
+    const dir = tempDir();
+    saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, dir);
+    const id = addProviderAccount("deepseek", { name: "Work", apiKey: SECOND_KEY }, dir);
+    saveProviderBaseUrl(id, "https://gateway.example/v1", dir);
+    const before = loadShellConfig(dir).providerAccounts?.[id];
+    setProviderAccountKey(id, "sk-replaced-key", dir);
+    const config = loadShellConfig(dir);
+    expect(config.providerAccounts?.[id]).toEqual({ ...before!, apiKey: "sk-replaced-key" });
+    expect(config.baseUrls?.[id]).toBe("https://gateway.example/v1");
+    expect(config.apiKeys?.["DEEPSEEK_API_KEY"]).toBe(FIRST_KEY);
+    expect(accountCredentialEnv(id, {}, dir)["DEEPSEEK_API_KEY"]).toBe("sk-replaced-key");
+  });
+
+  test("refuses the first account of a type, an unknown id and an empty key, saving nothing", () => {
+    const dir = tempDir();
+    const id = addProviderAccount("deepseek", { apiKey: SECOND_KEY }, dir);
+    renameProviderAccount("deepseek", "Personal", dir);
+    const before = JSON.stringify(loadShellConfig(dir));
+    expect(() => setProviderAccountKey("deepseek", "sk-x", dir)).toThrow(ProviderAccountError);
+    expect(() => setProviderAccountKey("deepseek", "sk-x", dir)).toThrow(/first account/);
+    expect(() => setProviderAccountKey("groq", "sk-x", dir)).toThrow(/not a provider account/);
+    expect(() => setProviderAccountKey("deepseek-9", "sk-x", dir)).toThrow(ProviderAccountError);
+    expect(() => setProviderAccountKey(id, "", dir)).toThrow(/empty/);
+    expect(JSON.stringify(loadShellConfig(dir))).toBe(before);
   });
 });
 

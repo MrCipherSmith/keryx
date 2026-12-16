@@ -22,6 +22,17 @@
 // The server owns what the model list is: after a connect or a disconnect it is
 // told (`onProvidersChanged`) and sends `config_option_update` to every held
 // session.
+//
+// ACCOUNTS (flow 542). A further account of a provider type is a provider id of
+// its own (`deepseek-2`) with a record in `auth.json` (`../lib/provider-accounts`).
+// `list` shows one row per account under its name, with `accountOf` naming the
+// type; every per-type decision (auth methods, locked endpoint, codex) asks the
+// account's TYPE. `connect`/`login` with `newAccount` create the account first,
+// then check it live; a rejected key, a failed or a cancelled login removes the
+// account again, so a failed add leaves nothing. A new account's API key goes
+// into its record only — never `saveApiKey`, never the env. An api-key connect
+// to an existing further account replaces that account's key, after the new
+// key passed the live check.
 
 import { randomUUID } from "node:crypto";
 import { httpUrl, isCustomProviderName } from "./provider-input";
@@ -31,6 +42,9 @@ import {
   connectionProviderByName,
   customCompatProviders,
   disconnectProvider,
+  fetchAnthropicModels,
+  fetchOpenAiCompatModelsDetailed,
+  MODELS_FETCH_TIMEOUT_MS,
   modelsFailureLine,
   providerByName,
   resolveModelsForPicker,
@@ -41,10 +55,23 @@ import {
 } from "../commands/providers";
 import type { SearchProviderController } from "../harness/search";
 import { removeCustomCompatProvider, saveCustomCompatProvider } from "../lib/provider-config";
-import { authCatalogEntry, catalogMethods, type AuthMethodKind } from "../lib/oauth/catalog";
+import { authCatalogEntry, catalogMethods, catalogRefusal, type AuthMethodKind } from "../lib/oauth/catalog";
 import type { OAuthFetch } from "../lib/oauth/device-code";
-import { applyOAuthAccessToEnv, envWithOAuthAccess, oauthAccessToken } from "../lib/oauth/grants";
+import { applyOAuthAccessToEnv, envWithOAuthAccess, loadOAuthGrant, oauthAccessToken } from "../lib/oauth/grants";
 import { loginDeviceCode } from "../lib/oauth/login";
+import {
+  accountCredentialEnv,
+  addProviderAccount,
+  isAccountableType,
+  listProviderAccounts,
+  nextAccountId,
+  ProviderAccountError,
+  providerTypeOf,
+  removeProviderAccount,
+  renameProviderAccount,
+  setProviderAccountKey,
+  type ProviderAccountSummary,
+} from "../lib/provider-accounts";
 import {
   envWithSavedApiKeys,
   loadShellConfig,
@@ -63,7 +90,12 @@ export type ProviderAuthMethod = "api-key" | "device-code" | "none";
 /** One row of `_keryx/providers/list`. */
 export interface ProviderRow {
   readonly id: string;
+  /** The display name: an account's name when it has a record, else the provider's label. */
   readonly label: string;
+  /** A further account (`deepseek-2`): the provider type it is an account of. Absent on a type's own row. */
+  readonly accountOf?: string;
+  /** A connected type that can have more accounts: the id the next one would get, to prefill its name. */
+  readonly nextAccountId?: string;
   readonly connected: boolean;
   readonly authMethods: readonly ProviderAuthMethod[];
   readonly needsBaseUrl: boolean;
@@ -140,9 +172,21 @@ function optionalString(obj: Record<string, unknown>, field: string, method: str
   return value;
 }
 
-function methodsOf(provider: string, fallback: readonly ProviderAuthMethod[]): ProviderAuthMethod[] {
-  if (authCatalogEntry(provider) === undefined) return [...fallback];
-  const kinds: readonly AuthMethodKind[] = catalogMethods(provider);
+/** `newAccount: { name? }` of `connect`/`login`; absent (or null) is the request as it always was. */
+function newAccountOf(obj: Record<string, unknown>, method: string): NewAccountRequest | undefined {
+  const value = obj["newAccount"];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) refuse(`${method}: newAccount must be an object`, { field: "newAccount" });
+  const name = optionalString(value as Record<string, unknown>, "name", method);
+  return name !== undefined && name.trim().length > 0 ? { name } : {};
+}
+
+const errorMessage = (error: unknown, fallback: string): string => (error instanceof Error ? error.message : fallback);
+
+/** How `provider` signs in; an account id answers with its type's methods (`dir` scopes the account lookup). */
+function methodsOf(provider: string, fallback: readonly ProviderAuthMethod[], dir?: string): ProviderAuthMethod[] {
+  if (authCatalogEntry(provider, dir) === undefined) return [...fallback];
+  const kinds: readonly AuthMethodKind[] = catalogMethods(provider, dir);
   return kinds.filter((kind): kind is ProviderAuthMethod => kind === "api-key" || kind === "device-code" || kind === "none");
 }
 
@@ -151,6 +195,14 @@ const GEMINI_ENTRY: DetectedProvider = { name: "gemini", models: [], label: "Goo
 
 /** Names a custom provider may not take: built-ins win over a custom entry of the same name, so it would never be used. */
 const RESERVED_NAMES: readonly string[] = ["fake", "ollama", "anthropic", "gemini", "openai", "openai-codex"];
+
+/** `<type>-<n>`: the shape of an id keryx gives a further account (operator decision, flow 542). */
+const ACCOUNT_ID_SHAPE = /^(.+)-(\d+)$/;
+
+/** What `newAccount` asks for: a further account of the request's provider type, optionally named. */
+interface NewAccountRequest {
+  readonly name?: string;
+}
 
 interface LoginRun {
   readonly providerId: string;
@@ -176,21 +228,31 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     return typeof saved === "string" && saved.length > 0 ? saved : undefined;
   };
 
+  /** The provider type of `id`: an account's stored type, else `id` itself. */
+  const typeOf = (id: string): string => providerTypeOf(id, dir);
+  /** An account other than the first of its type (it has a record naming another type). */
+  const isFurtherAccount = (id: string): boolean => typeOf(id) !== id;
+  /** Endpoints fixed by the vendor are fixed for every account of the type. */
+  const endpointLocked = (id: string): boolean => LOCKED_ENDPOINT_PROVIDERS.includes(typeOf(id));
+  const accountsById = (): Map<string, ProviderAccountSummary> => new Map(listProviderAccounts(dir).map((account) => [account.id, account]));
+
   /** The provider as the picker would list it, with the endpoint the shell saved for it. */
   function lookup(id: string): DetectedProvider | undefined {
     let found: DetectedProvider | undefined;
+    const account = accountsById().get(id);
     if (id === "ollama") {
       found = { name: "ollama", models: [], label: "Ollama", baseUrl: DEFAULT_OLLAMA_URL };
-    } else if (id === "gemini") {
-      found = GEMINI_ENTRY;
+    } else if (typeOf(id) === "gemini") {
+      found = account === undefined ? GEMINI_ENTRY : { ...GEMINI_ENTRY, name: id, label: account.name };
     } else {
       const registry = connectionProviderByName(id, dir) ?? (id === "anthropic" ? ANTHROPIC_PICKER : undefined);
       if (registry === undefined) return undefined;
       found = {
         name: registry.name,
         models: [...registry.models],
-        label: registry.label,
-        baseUrl: resolveProviderBaseUrl(registry, env),
+        label: account?.name ?? registry.label,
+        // A further account's entry already carries its endpoint (saved, else the type's).
+        baseUrl: isFurtherAccount(id) ? registry.baseUrl : resolveProviderBaseUrl(registry, env),
         ...(registry.chatPath !== undefined ? { chatPath: registry.chatPath } : {}),
         ...(registry.modelsPath !== undefined ? { modelsPath: registry.modelsPath } : {}),
         ...(registry.note !== undefined ? { note: registry.note } : {}),
@@ -198,7 +260,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
       };
     }
     const saved = savedBaseUrl(id);
-    return saved === undefined || LOCKED_ENDPOINT_PROVIDERS.includes(id) ? found : { ...found, baseUrl: saved };
+    return saved === undefined || endpointLocked(id) ? found : { ...found, baseUrl: saved };
   }
 
   function requireProvider(method: string, id: string): DetectedProvider {
@@ -213,20 +275,31 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
   function secretsFor(provider: DetectedProvider, extra: readonly (string | undefined)[] = []): (string | undefined)[] {
     const registry = providerByName(provider.name, dir);
     const held = provider.envKey === undefined ? undefined : credentialEnv()[provider.envKey];
-    return [...extra, held, registry?.apiKey];
+    // A further account's own key (over an empty env, the only value it can set).
+    const own = provider.envKey === undefined ? undefined : accountCredentialEnv(provider.name, {}, dir)[provider.envKey];
+    return [...extra, held, own, registry?.apiKey];
   }
+
+  /** A further account is connected by its OWN credential: its grant, or its key (or grok/copilot access). */
+  const furtherAccountConnected = (id: string): boolean =>
+    loadOAuthGrant(id, dir) !== undefined ||
+    Object.values(accountCredentialEnv(id, {}, dir)).some((value) => typeof value === "string" && value.length > 0);
 
   // ---- list ----------------------------------------------------------------
 
-  async function rowFor(provider: DetectedProvider, probed: boolean): Promise<ProviderRow> {
+  async function rowFor(provider: DetectedProvider, probed: boolean, accounts: ReadonlyMap<string, ProviderAccountSummary>): Promise<ProviderRow> {
+    const account = accounts.get(provider.name);
+    const accountOf = account !== undefined && account.type !== provider.name ? account.type : undefined;
     const registry = providerByName(provider.name, dir);
-    const custom = customCompatProviders(dir).some((entry) => entry.name === provider.name);
+    const custom = accountOf === undefined && customCompatProviders(dir).some((entry) => entry.name === provider.name);
     const keyless = provider.name === "ollama" || registry?.requiresApiKey === false;
     const fallback: readonly ProviderAuthMethod[] = keyless ? ["none"] : provider.envKey !== undefined ? ["api-key"] : [];
-    const authMethods = custom ? (["none"] as ProviderAuthMethod[]) : methodsOf(provider.name, fallback);
+    const authMethods = custom ? (["none"] as ProviderAuthMethod[]) : methodsOf(provider.name, fallback, dir);
     let connected: boolean;
     if (provider.name === "ollama") {
       connected = probed; // detected = it answered on `/api/tags`
+    } else if (accountOf !== undefined) {
+      connected = furtherAccountConnected(provider.name);
     } else if (provider.name === "openai-codex") {
       connected = oauthAccessToken("openai-codex", dir) !== undefined;
     } else if (custom) {
@@ -238,15 +311,18 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
       connected = (typeof key === "string" && key.length > 0) || (provider.name === "gemini" && hasGeminiKey());
     }
     const needsBaseUrl = authMethods.includes("none") && !authMethods.includes("api-key") && !custom;
+    const offersAccount = accountOf === undefined && connected && isAccountableType(provider.name);
     return {
       id: provider.name,
-      label: labelOf(provider),
+      label: account?.name ?? labelOf(provider),
+      ...(accountOf !== undefined ? { accountOf } : {}),
+      ...(offersAccount ? { nextAccountId: nextAccountId(provider.name, dir) } : {}),
       connected,
       authMethods,
       needsBaseUrl,
       ...(provider.baseUrl !== undefined ? { baseUrl: provider.baseUrl } : {}),
       ...(authMethods.length === 0
-        ? { refusal: authCatalogEntry(provider.name)?.refusal ?? "keryx has no way to connect this provider from the app" }
+        ? { refusal: authCatalogEntry(provider.name, dir)?.refusal ?? "keryx has no way to connect this provider from the app" }
         : {}),
     };
   }
@@ -287,11 +363,12 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
       // Not running now: still offered, so its endpoint can be set.
       entries.unshift({ name: "ollama", models: [], label: "Ollama", baseUrl: savedBaseUrl("ollama") ?? DEFAULT_OLLAMA_URL });
     }
+    const accounts = accountsById();
     const rows = await Promise.all(
       entries.map((entry) => {
         const saved = savedBaseUrl(entry.name);
-        const withSaved = saved === undefined || LOCKED_ENDPOINT_PROVIDERS.includes(entry.name) ? entry : { ...entry, baseUrl: saved };
-        return rowFor(withSaved, entry.name === "ollama" && ollamaAnswered);
+        const withSaved = saved === undefined || endpointLocked(entry.name) ? entry : { ...entry, baseUrl: saved };
+        return rowFor(withSaved, entry.name === "ollama" && ollamaAnswered, accounts);
       }),
     );
     return { providers: rows };
@@ -351,7 +428,8 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
 
   // ---- connect -------------------------------------------------------------
 
-  type ConnectResult = { ok: boolean; error?: string; retry?: "credential" | "base-url"; models?: number };
+  /** `providerId` answers a `newAccount` connect: the id the new account got. */
+  type ConnectResult = { ok: boolean; error?: string; retry?: "credential" | "base-url"; models?: number; providerId?: string };
 
   /** What a failed live check says to do next. `locked` endpoints are never the user's to fix. */
   function failureOutcome(label: string, failure: ModelsFailure | undefined, locked: boolean, secrets: readonly (string | undefined)[]): ConnectResult {
@@ -364,11 +442,13 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
   async function connectApiKey(provider: DetectedProvider, apiKey: string, baseUrlRaw: string | undefined): Promise<ConnectResult> {
     const label = labelOf(provider);
     const envKey = provider.envKey;
-    if (!catalogMethods(provider.name).includes("api-key") || envKey === undefined) {
+    if (!catalogMethods(provider.name, dir).includes("api-key") || envKey === undefined) {
       return { ok: false, error: `${label} does not take an API key` };
     }
     if (apiKey.length === 0) return { ok: false, error: "An API key is required.", retry: "credential" };
-    const locked = LOCKED_ENDPOINT_PROVIDERS.includes(provider.name);
+    // Its key lives in its own record; the path below would save it as the FIRST account's key.
+    if (isFurtherAccount(provider.name)) return replaceAccountKey(provider, apiKey);
+    const locked = endpointLocked(provider.name);
     let baseUrl = provider.baseUrl;
     if (baseUrlRaw !== undefined && baseUrlRaw.trim().length > 0 && !locked) {
       baseUrl = httpUrl(baseUrlRaw.trim());
@@ -408,9 +488,98 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     }
   }
 
+  /**
+   * `provider`'s live model list fetched with `apiKey` rather than the key saved for it, so a key can
+   * be checked before it is stored. A type with no live list here (gemini) answers its curated list,
+   * as `resolveModelsForPicker` does for it.
+   */
+  async function modelsWithKey(provider: DetectedProvider, apiKey: string): Promise<ModelsResolveResult> {
+    if (typeOf(provider.name) === "anthropic") return fetchAnthropicModels(fetchImpl, apiKey, { timeoutMs: MODELS_FETCH_TIMEOUT_MS });
+    const entry = providerByName(provider.name, dir);
+    if (entry === undefined) return { models: [...provider.models], source: "fallback" };
+    return fetchOpenAiCompatModelsDetailed(fetchImpl, entry, apiKey, { ...(dir !== undefined ? { configDir: dir } : {}) });
+  }
+
+  /**
+   * Replace the key of an existing further account (operator decision, flow 542): the new key is
+   * checked live at the account's own endpoint FIRST and stored on that account's record only on
+   * success. Its id, name, endpoint and routing pins stay; `apiKeys` and the env are never touched.
+   * A rejected key leaves the old one, answered with the usual retry hint.
+   */
+  async function replaceAccountKey(provider: DetectedProvider, apiKey: string): Promise<ConnectResult> {
+    const label = labelOf(provider);
+    const secrets = [apiKey, ...secretsFor(provider)];
+    try {
+      const models = await modelsWithKey(provider, apiKey);
+      if (models.failure !== undefined || models.models.length === 0) {
+        return failureOutcome(label, models.failure, endpointLocked(provider.name), secrets);
+      }
+      setProviderAccountKey(provider.name, apiKey, dir);
+      host.onProvidersChanged();
+      return { ok: true, models: models.models.length };
+    } catch (error) {
+      return { ok: false, error: redactSecrets(errorMessage(error, `${label} could not be connected`), secrets) };
+    }
+  }
+
+  /**
+   * Undo a new account whose add failed: its record, key, grant and endpoint. Returns a sentence to
+   * append to the error when even that failed, so the operator learns an account was left behind.
+   */
+  function discardAccount(id: string): string {
+    try {
+      removeProviderAccount(id, dir);
+      return "";
+    } catch (error) {
+      return ` The unfinished account ${id} could not be removed: ${errorMessage(error, "the config could not be written")}`;
+    }
+  }
+
+  /**
+   * Add a further account of `provider`'s type with `apiKey` (flow 542): the key goes into the
+   * account's record only, the endpoint is saved under the account id, and the live `/models`
+   * check runs with the account's own credential. Any failure removes the account again.
+   */
+  async function connectNewAccount(provider: DetectedProvider, apiKey: string, baseUrlRaw: string | undefined, request: NewAccountRequest): Promise<ConnectResult> {
+    const type = provider.name;
+    const label = labelOf(provider);
+    if (isAccountableType(type) && (!catalogMethods(type, dir).includes("api-key") || provider.envKey === undefined)) {
+      return { ok: false, error: `${label} does not take an API key` };
+    }
+    if (apiKey.length === 0) return { ok: false, error: "An API key is required.", retry: "credential" };
+    const locked = endpointLocked(type);
+    let baseUrl: string | undefined;
+    if (baseUrlRaw !== undefined && baseUrlRaw.trim().length > 0 && !locked) {
+      baseUrl = httpUrl(baseUrlRaw.trim());
+      if (baseUrl === undefined) return { ok: false, error: "The base URL must start with http:// or https://", retry: "base-url" };
+    }
+    const secrets = [apiKey, ...secretsFor(provider)];
+    let id: string;
+    try {
+      // Refuses a type that cannot have accounts (ollama, a custom provider) and a bad name, saving nothing.
+      id = addProviderAccount(type, { apiKey, ...(request.name !== undefined ? { name: request.name } : {}) }, dir);
+    } catch (error) {
+      return { ok: false, error: redactSecrets(errorMessage(error, `${label}: the account could not be added`), secrets) };
+    }
+    try {
+      if (baseUrl !== undefined && baseUrl !== provider.baseUrl) saveProviderBaseUrl(id, baseUrl, dir);
+      const probe = lookup(id) ?? { ...provider, name: id };
+      const models = await resolveModelsForPicker(fetchImpl, probe, env, { ...(dir !== undefined ? { configDir: dir } : {}) });
+      if (models.failure !== undefined || models.models.length === 0) {
+        const outcome = failureOutcome(label, models.failure, locked, secrets);
+        return { ...outcome, error: `${outcome.error ?? ""}${discardAccount(id)}` };
+      }
+      host.onProvidersChanged();
+      return { ok: true, providerId: id, models: models.models.length };
+    } catch (error) {
+      const left = discardAccount(id);
+      return { ok: false, error: redactSecrets(`${errorMessage(error, `${label} could not be connected`)}${left}`, secrets) };
+    }
+  }
+
   async function connectKeyless(provider: DetectedProvider, baseUrlRaw: string | undefined): Promise<ConnectResult> {
     const label = labelOf(provider);
-    if (!catalogMethods(provider.name).includes("none")) return { ok: false, error: `${label} needs a credential` };
+    if (!catalogMethods(provider.name, dir).includes("none")) return { ok: false, error: `${label} needs a credential` };
     let baseUrl = provider.baseUrl;
     if (baseUrlRaw !== undefined && baseUrlRaw.trim().length > 0) {
       baseUrl = httpUrl(baseUrlRaw.trim());
@@ -454,12 +623,22 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     }
   }
 
+  /** A stored account id, or `<accountable built-in type>-<n>` — an id an account could be given. */
+  function isAccountIdName(name: string): boolean {
+    if (accountsById().has(name)) return true;
+    const shape = ACCOUNT_ID_SHAPE.exec(name);
+    return shape !== null && isAccountableType(shape[1] ?? "");
+  }
+
   async function connectCustom(custom: Record<string, unknown>): Promise<ConnectResult> {
     const name = typeof custom["name"] === "string" ? custom["name"].trim() : "";
     const baseUrlRaw = typeof custom["baseUrl"] === "string" ? custom["baseUrl"].trim() : "";
     const apiKey = typeof custom["apiKey"] === "string" && custom["apiKey"].length > 0 ? custom["apiKey"] : undefined;
     if (!isCustomProviderName(name)) {
       return { ok: false, error: "A provider name is letters, digits, '.', '_' or '-' (up to 64, starting with a letter or digit)." };
+    }
+    if (isAccountIdName(name)) {
+      return { ok: false, error: `"${name}" is the id of a provider account, or one keryx gives to accounts; choose another name` };
     }
     if (RESERVED_NAMES.includes(name) || providerByName(name, dir) !== undefined) {
       return { ok: false, error: `"${name}" is already a provider; choose another name` };
@@ -507,6 +686,13 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     const provider = requireProvider(method, providerId);
     const how = requireStringField(obj, "method", method);
     const baseUrl = optionalString(obj, "baseUrl", method);
+    const newAccount = newAccountOf(obj, method);
+    if (newAccount !== undefined) {
+      if (how !== "api-key") {
+        refuse(`${method}: a new account connects with method "api-key" (device-code providers use ${KERYX_ACP_EXTENSION_METHODS.providersLogin})`, { method: how });
+      }
+      return connectNewAccount(provider, (optionalString(obj, "apiKey", method) ?? "").trim(), baseUrl, newAccount);
+    }
     if (how === "api-key") {
       const apiKey = optionalString(obj, "apiKey", method) ?? "";
       return connectApiKey(provider, apiKey.trim(), baseUrl);
@@ -517,15 +703,48 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
 
   // ---- device login --------------------------------------------------------
 
-  async function handleLogin(params: unknown): Promise<{ outcome: "connected" | "cancelled" | "failed"; error?: string }> {
+  type LoginResult = { outcome: "connected" | "cancelled" | "failed"; error?: string; providerId?: string };
+
+  /**
+   * `newAccount` login: create the account of type `type` that the device login then runs under.
+   * The id, or the reply that refuses it (a type with no device login, a refused name or type).
+   */
+  function openLoginAccount(type: string, request: NewAccountRequest): { id: string } | { refused: LoginResult } {
+    if (isAccountableType(type) && !catalogMethods(type, dir).includes("device-code")) {
+      return { refused: { outcome: "failed", error: catalogRefusal(type, dir) ?? `${type} has no device login` } };
+    }
+    try {
+      return { id: addProviderAccount(type, request.name !== undefined ? { name: request.name } : {}, dir) };
+    } catch (error) {
+      if (error instanceof ProviderAccountError) return { refused: { outcome: "failed", error: error.message } };
+      throw error;
+    }
+  }
+
+  async function handleLogin(params: unknown): Promise<LoginResult> {
     const method = KERYX_ACP_EXTENSION_METHODS.providersLogin;
     host.requireInitialized(method);
     const obj = requireObjectParams(params, method);
-    const providerId = requireStringField(obj, "providerId", method);
-    requireProvider(method, providerId);
-    if ([...logins.values()].some((run) => run.providerId === providerId)) {
-      return { outcome: "failed", error: "A login for this provider is already in progress." };
+    const requested = requireStringField(obj, "providerId", method);
+    requireProvider(method, requested);
+    const newAccount = newAccountOf(obj, method);
+    let providerId = requested;
+    if (newAccount !== undefined) {
+      const opened = openLoginAccount(requested, newAccount);
+      if ("refused" in opened) return opened.refused;
+      providerId = opened.id;
     }
+    // A new account's reply names it; a failed or cancelled one is removed again (nothing is left).
+    const finish = (result: LoginResult): LoginResult => {
+      if (newAccount === undefined) return result;
+      const left = result.outcome === "connected" ? "" : discardAccount(providerId);
+      return { ...result, ...(left.length > 0 ? { error: `${result.error ?? "The account was not added."}${left}` } : {}), providerId };
+    };
+    // One login per account id at a time; two accounts of one type may log in side by side.
+    if ([...logins.values()].some((run) => run.providerId === providerId)) {
+      return finish({ outcome: "failed", error: "A login for this provider is already in progress." });
+    }
+    const accountOf = isFurtherAccount(providerId) ? typeOf(providerId) : undefined;
     const loginId = newId();
     const controller = new AbortController();
     logins.set(loginId, { providerId, controller });
@@ -540,6 +759,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
           host.notify(KERYX_ACP_EXTENSION_METHODS.providersLoginChallenge, {
             loginId,
             providerId,
+            ...(accountOf !== undefined ? { accountOf } : {}),
             userCode: challenge.userCode,
             verificationUri: challenge.verificationUri,
             ...(challenge.verificationUriComplete !== undefined ? { verificationUriComplete: challenge.verificationUriComplete } : {}),
@@ -547,17 +767,37 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
           });
         },
       });
-      if (controller.signal.aborted) return { outcome: "cancelled" };
-      if (!result.ok) return { outcome: "failed", error: result.error };
+      if (controller.signal.aborted) return finish({ outcome: "cancelled" });
+      if (!result.ok) return finish({ outcome: "failed", error: result.error });
       applyOAuthAccessToEnv(dir);
       host.onProvidersChanged();
-      return { outcome: "connected" };
+      return finish({ outcome: "connected" });
     } catch (error) {
-      if (controller.signal.aborted) return { outcome: "cancelled" };
-      return { outcome: "failed", error: error instanceof Error ? error.message : "device authorization failed" };
+      if (controller.signal.aborted) return finish({ outcome: "cancelled" });
+      return finish({ outcome: "failed", error: errorMessage(error, "device authorization failed") });
     } finally {
       logins.delete(loginId);
     }
+  }
+
+  // ---- rename --------------------------------------------------------------
+
+  async function handleRename(params: unknown): Promise<{ ok: boolean; error?: string }> {
+    const method = KERYX_ACP_EXTENSION_METHODS.providersRename;
+    host.requireInitialized(method);
+    const obj = requireObjectParams(params, method);
+    const providerId = requireStringField(obj, "providerId", method);
+    const name = requireStringField(obj, "name", method);
+    requireProvider(method, providerId);
+    try {
+      renameProviderAccount(providerId, name, dir);
+    } catch (error) {
+      // A refused name or a provider that is not an account: the message is shown as worded.
+      if (error instanceof ProviderAccountError) return { ok: false, error: error.message };
+      throw error;
+    }
+    host.onProvidersChanged();
+    return { ok: true };
   }
 
   async function handleLoginCancel(params: unknown): Promise<Record<string, never>> {
@@ -648,6 +888,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
       [KERYX_ACP_EXTENSION_METHODS.providersTest]: handleTest,
       [KERYX_ACP_EXTENSION_METHODS.providersDisconnect]: handleDisconnect,
       [KERYX_ACP_EXTENSION_METHODS.providersConnect]: handleConnect,
+      [KERYX_ACP_EXTENSION_METHODS.providersRename]: handleRename,
       [KERYX_ACP_EXTENSION_METHODS.providersLogin]: handleLogin,
       [KERYX_ACP_EXTENSION_METHODS.providersLoginCancel]: handleLoginCancel,
       [KERYX_ACP_EXTENSION_METHODS.searchProvidersList]: handleSearchList,
