@@ -23,7 +23,7 @@
 
 import { isDestructiveCommand, isPublishCommand } from "../lib/command-risk";
 import { awaitResolution, submitRequest } from "./broker";
-import { loadAssistantConfig } from "./config";
+import { currentDeadlineMs, loadAssistantConfig } from "./config";
 import { buildProposalPrompt } from "./input-minimisation";
 import { proposeWithModel, type ProposeDeps, type ProposeInput, type ProposeResult } from "./model-tier";
 import { decide, parseProposal, type AssistantSuggestion } from "./rights-policy";
@@ -200,10 +200,8 @@ export const DEFAULT_POLL_MS = 500;
 export async function askViaAssistant(request: AssistantRequest, deps: AskViaAssistantDeps): Promise<AskViaAssistantResult> {
   if (!deps.optedIn) return { kind: "not-opted-in" };
   try {
-    const deadlineMs = deps.deadlineMs ?? (() => {
-      const config = loadAssistantConfig(deps.dir);
-      return (config.ok ? config.config.deadlineSeconds : 120) * 1000;
-    })();
+    // The same live read the running assistant makes on every press and poll (config.ts currentDeadlineMs).
+    const deadlineMs = deps.deadlineMs ?? currentDeadlineMs(deps.dir);
     const submitted = submitRequest(request, deps.dir);
     if (!submitted.ok) return { kind: "fall-back-to-human", reason: submitted.reason };
     const outcome = await awaitResolution(request.id, {

@@ -13,17 +13,20 @@ import type { AcpClientRequestOutcome } from "../acp/client-requests";
 import { raceProjectedApproval } from "../acp/telegram-approval";
 import type { ProposeInput, ProposeResult } from "./model-tier";
 import { FakeBotApi } from "../remote/fake-bot-api";
+import { OWNER_ID, until } from "../remote/remote.test-helpers";
+import { BotApiError } from "../remote/types";
 import { createAssistantProvider, decidedBeforeModel } from "./answer-provider";
 import { listPending, requestStatus, resolveRequest, submitRequest } from "./broker";
-import { createCallbackHandler } from "./callbacks";
+import { CLOSE_RETRY_BASE_MS, createCallbackHandler, MAX_CLOSE_ATTEMPTS } from "./callbacks";
 import { classifyRequest } from "./classifier";
 import { escalatePending, readEscalation } from "./escalation";
 import { listDecisions } from "./journal";
 import { assistantInboxDir, assistantPidPath, assistantRightsPath, ensureAssistantDir } from "./paths";
-import { assistantRelayAvailable } from "./process";
+import { assistantRelayAvailable, runAssistant, type AssistantTick } from "./process";
 import { defaultRights, loadRights, type Rights } from "./rights";
 import { saveAssistantBotToken, saveAssistantTelegramConfig } from "./telegram-config";
-import { makeDir, press, request, TELEGRAM } from "./telegram.test-helpers";
+import { acquireTelegramLock } from "./telegram-lock";
+import { makeDir, press, request, stubProvider, TELEGRAM } from "./telegram.test-helpers";
 import { FLOOR_CLASSES, REQUEST_CLASSES, type AssistantRequest } from "./types";
 
 let dir: string;
@@ -257,13 +260,14 @@ describe("AC6: failure paths", () => {
     expect(listDecisions(dir)).toEqual([]);
   });
 
-  test("process running but Telegram not configured: unavailable as well", () => {
+  test("process running but its Telegram loop not active: unavailable, whatever the files say (F-016)", () => {
     ensureAssistantDir(dir);
     writeFileSync(assistantPidPath(dir), `${process.pid}\n`, { mode: 0o600 });
     expect(assistantRelayAvailable(dir)).toBe(false);
+    // The files say configured, but no running assistant reported a live Telegram loop: nobody would post.
     expect(saveAssistantTelegramConfig({ chatId: TELEGRAM.chatId, allowedUserIds: [...TELEGRAM.allowedUserIds] }, dir)).toEqual({ ok: true });
     expect(saveAssistantBotToken("123456789:fake_test_token_value_only_here", dir)).toEqual({ ok: true });
-    expect(assistantRelayAvailable(dir)).toBe(true);
+    expect(assistantRelayAvailable(dir)).toBe(false);
     rmSync(assistantPidPath(dir));
     expect(assistantRelayAvailable(dir)).toBe(false);
   });
@@ -372,5 +376,172 @@ describe("AC6: failure paths", () => {
     expect(api.message(record.messageId)?.text).toContain("<b>Closed</b>");
     expect(api.message(record.messageId)?.inlineKeyboard ?? []).toEqual([]);
     expect(allowOrDenyRecorded()).toEqual([]);
+  });
+});
+
+// Review r1 F-001 / F-002: the sweep that closes a settled chat row's message must not resend the same edit
+// forever. A press first, "message is not modified", "message to edit not found" and a lasting network
+// failure each end with the record marked closed, and the mark holds across a restart.
+describe("F-001/F-002: closing a settled chat row's message is bounded", () => {
+  async function chatAnsweredRow(api: FakeBotApi) {
+    const desktop = pendingDesktop();
+    const result = raceApproval(relaySeam(), desktop);
+    const row = await waitFor(() => listPending(dir)[0]);
+    await escalatePending({ bot: api, telegram: TELEGRAM, provider: createAssistantProvider({ dir, propose: proposeSpy().propose }), dir, deadlineMs: DEADLINE_MS });
+    const record = readEscalation(row.id, dir);
+    if (record === undefined) throw new Error("expected a posted escalation");
+    desktop.resolve({ kind: "result", result: allowOnce });
+    await result;
+    await waitFor(() => {
+      const status = requestStatus(row.id, dir);
+      return status.ok && status.status === "dropped" ? status : undefined;
+    });
+    return { row, record };
+  }
+  const editCalls = (api: FakeBotApi): number => api.calls.filter((call) => call.method === "editMessageText").length;
+  const handlerFor = (api: FakeBotApi, now?: () => number) => createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS, ...(now === undefined ? {} : { now }) });
+
+  test("a press before the sweep marks the message closed: no sweep, and no restarted sweep, edits it again", async () => {
+    const api = new FakeBotApi();
+    const { row, record } = await chatAnsweredRow(api);
+    const handler = handlerFor(api);
+    await handler.handle([press(api, "allow", row.id, { messageId: record.messageId })]);
+    expect(api.answeredCallbacks.at(-1)?.text).toBe("Already answered in the chat.");
+    expect(api.message(record.messageId)?.text).toContain("<b>Answered</b>: answered in the assistant chat");
+    expect(readEscalation(row.id, dir)).toMatchObject({ closeOutcome: "edited" });
+    expect(readEscalation(row.id, dir)?.closedAt).toBeDefined();
+    const before = editCalls(api);
+    for (let sweep = 0; sweep < 3; sweep += 1) expect((await handler.sweep()).settledInChat).toEqual([]);
+    expect((await handlerFor(api).sweep()).settledInChat).toEqual([]);
+    expect(editCalls(api)).toBe(before);
+    expect(requestStatus(row.id, dir)).toMatchObject({ status: "dropped", resolution: { reason: "answered-in-chat" } });
+  });
+
+  test("an edit Telegram answers 'message is not modified' counts as done, once", async () => {
+    const api = new FakeBotApi();
+    const { row } = await chatAnsweredRow(api);
+    api.failNext("editMessageText", new BotApiError("rejected", "editMessageText: 400 Bad Request: message is not modified", { status: 400 }));
+    const handler = handlerFor(api);
+    expect((await handler.sweep()).settledInChat).toEqual([row.id]);
+    expect(readEscalation(row.id, dir)).toMatchObject({ closeOutcome: "unchanged" });
+    expect(readEscalation(row.id, dir)?.closedAt).toBeDefined();
+    const before = editCalls(api);
+    expect((await handler.sweep()).settledInChat).toEqual([]);
+    expect((await handlerFor(api).sweep()).settledInChat).toEqual([]);
+    expect(editCalls(api)).toBe(before);
+  });
+
+  test("an edit refused for good ('message to edit not found') closes the row with no retry", async () => {
+    const api = new FakeBotApi();
+    const { row } = await chatAnsweredRow(api);
+    api.failNext("editMessageText", new BotApiError("rejected", "editMessageText: 400 Bad Request: message to edit not found", { status: 400 }));
+    const events: string[] = [];
+    const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS, onEvent: (kind) => events.push(kind) });
+    // Nothing was edited into the final state, so the report does not claim it was.
+    expect((await handler.sweep()).settledInChat).toEqual([]);
+    expect(events).toContain("edit-failed");
+    expect(readEscalation(row.id, dir)).toMatchObject({ closeOutcome: "refused" });
+    expect(readEscalation(row.id, dir)?.closedAt).toBeDefined();
+    const before = editCalls(api);
+    for (let sweep = 0; sweep < 3; sweep += 1) await handler.sweep();
+    await handlerFor(api).sweep();
+    expect(editCalls(api)).toBe(before);
+  });
+
+  test(`a lasting network failure is retried with backoff, at most ${MAX_CLOSE_ATTEMPTS} times in all, across a restart`, async () => {
+    const api = new FakeBotApi();
+    const { row } = await chatAnsweredRow(api);
+    api.failNext("editMessageText", new BotApiError("network", "editMessageText: network unreachable"), 1_000);
+    let clock = Date.now();
+    const now = (): number => clock;
+    const before = editCalls(api);
+
+    let handler = handlerFor(api, now);
+    expect((await handler.sweep()).settledInChat).toEqual([]);
+    // Inside the backoff window: no second call.
+    expect((await handler.sweep()).settledInChat).toEqual([]);
+    expect(editCalls(api) - before).toBe(1);
+    expect(readEscalation(row.id, dir)?.closeAttempts).toBe(1);
+    expect(readEscalation(row.id, dir)?.closedAt).toBeUndefined();
+
+    // A restart keeps the count: the cap is over every process, not per process.
+    handler = handlerFor(api, now);
+    for (let sweep = 0; sweep < 20; sweep += 1) {
+      clock += 60 * 60_000;
+      await handler.sweep();
+    }
+    expect(editCalls(api) - before).toBe(MAX_CLOSE_ATTEMPTS);
+    expect(readEscalation(row.id, dir)).toMatchObject({ closeOutcome: "gave-up", closeAttempts: MAX_CLOSE_ATTEMPTS });
+    expect(readEscalation(row.id, dir)?.closedAt).toBeDefined();
+    clock += 60 * 60_000;
+    await handlerFor(api, now).sweep();
+    expect(editCalls(api) - before).toBe(MAX_CLOSE_ATTEMPTS);
+  });
+
+  test("a transient failure that clears is retried after its backoff and then marks the message answered", async () => {
+    const api = new FakeBotApi();
+    const { row, record } = await chatAnsweredRow(api);
+    api.failNext("editMessageText", new BotApiError("server", "editMessageText: 502 Bad Gateway", { status: 502 }));
+    let clock = Date.now();
+    const handler = handlerFor(api, () => clock);
+    expect((await handler.sweep()).settledInChat).toEqual([]);
+    clock += CLOSE_RETRY_BASE_MS;
+    expect((await handler.sweep()).settledInChat).toEqual([row.id]);
+    expect(readEscalation(row.id, dir)).toMatchObject({ closeOutcome: "edited" });
+    expect(api.message(record.messageId)?.text).toContain("<b>Answered</b>: answered in the assistant chat");
+  });
+});
+
+// Review r1 F-016: the relay probe follows the RUNNING assistant's own Telegram loop, not the files it read
+// at start. A daemon started before Telegram was set up picks it up on a later poll; one whose poller lock is
+// held elsewhere never counts as available.
+describe("F-016: the relay probe and a running assistant agree", () => {
+  function startDaemon(api: FakeBotApi, ticks: AssistantTick[], controller: AbortController) {
+    return runAssistant({ dir, bot: api, provider: stubProvider(), pid: 4242, isAlive: () => true, pollMs: 10, telegramTimeoutSec: 1, signal: controller.signal, onTick: (tick) => ticks.push(tick) });
+  }
+
+  test("a daemon started before Telegram was set up is unavailable, then picks it up and posts the relayed row", async () => {
+    const api = new FakeBotApi();
+    const controller = new AbortController();
+    const ticks: AssistantTick[] = [];
+    const running = startDaemon(api, ticks, controller);
+    try {
+      await until(() => ticks.length >= 1, "the first poll");
+      expect(ticks[0]?.telegram?.state).toBe("not-configured");
+      expect(assistantRelayAvailable(dir, () => true)).toBe(false);
+
+      // `keryx assistant telegram set-chat` and `set-token` after the start: no restart.
+      expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID] }, dir)).toEqual({ ok: true });
+      expect(saveAssistantBotToken("123456789:fake_test_token_value_only_here", dir)).toEqual({ ok: true });
+      await until(() => assistantRelayAvailable(dir, () => true), "the running assistant to start its Telegram loop");
+      expect(ticks.at(-1)?.telegram?.state).toBe("active");
+
+      expect(submitRequest(request("relay1", { asker: "assistant-chat", class: "self-request", kind: "execute", tool: "shell_exec", args: "bun test", raisedAt: new Date().toISOString() }), dir)).toEqual({ ok: true });
+      await until(() => api.sent.length === 1, "the relayed row posted");
+      expect(readEscalation("relay1", dir)).toMatchObject({ reason: "assistant-chat" });
+    } finally {
+      controller.abort();
+      await running;
+    }
+    // Stopped: nothing is there to post.
+    expect(assistantRelayAvailable(dir, () => true)).toBe(false);
+  });
+
+  test("a daemon whose Telegram poller lock is held elsewhere is unavailable", async () => {
+    const api = new FakeBotApi();
+    expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID] }, dir)).toEqual({ ok: true });
+    expect(saveAssistantBotToken("123456789:fake_test_token_value_only_here", dir)).toEqual({ ok: true });
+    expect(acquireTelegramLock({ dir, pid: 999, isAlive: () => true }).ok).toBe(true);
+    const controller = new AbortController();
+    const ticks: AssistantTick[] = [];
+    const running = startDaemon(api, ticks, controller);
+    try {
+      await until(() => ticks.length >= 3, "three polls");
+      expect(ticks.at(-1)?.telegram?.state).toBe("lock-held");
+      expect(assistantRelayAvailable(dir, () => true)).toBe(false);
+    } finally {
+      controller.abort();
+      await running;
+    }
   });
 });

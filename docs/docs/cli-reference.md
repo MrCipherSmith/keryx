@@ -3400,15 +3400,15 @@ keryx assistant rights set < rights.json
 |---|---|
 | `start` | Start the assistant as a detached background process. Says so when one already runs for this machine. |
 | `stop` | Send `SIGTERM` and wait for the process to exit. It is never killed by force: a process that does not exit is reported, and you decide. |
-| `status` | Whether it runs (and its pid), whether its Telegram bot is set up, which session sources it covers, the sessions it sees with their pending counts, and the pending requests. |
+| `status` | Whether it runs (and its pid), whether its Telegram bot is set up and the Telegram chat id saved for it, which session sources it covers, the sessions it sees with their pending counts, and the pending requests. |
 | `pending` | The requests waiting for an answer, oldest first: id, time, class, tool, project and session. |
 | `revoke <request-id> --reason "<why>"` | Mark a recorded operator answer as revoked in the assistant's own decision journal. The reason is required. The session already acted on the answer; nothing is undone there. A request that was only escalated or dropped has no answer to revoke. |
 | `telegram set-token` | Store the assistant's bot token in an owner-only file. The token is read from standard input (`printf '%s' "$TOKEN" \| keryx assistant telegram set-token`) or, on a terminal, from a prompt that does not echo it. It is never printed. |
 | `telegram set-chat <chatId> <allowedUserId,...>` | Save the supergroup (forum) the assistant's topic lives in and the Telegram user ids whose presses and replies count. Nobody else can answer; with no list, nobody can. |
 | `telegram set-users <allowedUserId,...>` | Replace only the allowed Telegram user ids, keeping the chat. Every id must be a positive whole number. A running assistant uses the new list from its next press or poll. |
 | `telegram set-topic "<topic name>"` | Name the assistant's forum topic (at most 128 characters). Without it the topic is `<hostname> assistant`. |
-| `config set <key> <value>` | Change one setting in the assistant's `config.json`: `deadlineSeconds` (1–3600), `tiers.triage` or `tiers.judgement` (`light` or `standard`), `telegram.topicName`. The value is checked by the same rules the assistant applies when it loads the file. An unknown key or a bad value is refused by name, exits 1, and leaves the file as it was. Some settings are read only at start, so restart a running assistant to be sure. |
-| `config show [--json]` | Print the assistant's settings as it loads `config.json`: the file's path (or that the defaults apply), `deadlineSeconds`, `tiers.triage`, `tiers.judgement`, the breaker, and the Telegram chat id, allowed user ids and topic name (`(not set)` / `(default)` when absent). It never prints the bot token, which is not in `config.json`. A file the assistant would refuse is reported with its reason and exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, config: { deadlineSeconds, tiers, breaker, telegram: { chatId, allowedUserIds, topicName } } }` (`chatId` and `topicName` `null`, `allowedUserIds` `[]` when not set), or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
+| `config set <key> <value>` | Change one setting in the assistant's `config.json`: `deadlineSeconds` (1–3600), `tiers.triage` or `tiers.judgement` (`light` or `standard`), `telegram.topicName`, `chat.provider`, `chat.model`. The value is checked by the same rules the assistant applies when it loads the file. An unknown key or a bad value is refused by name, exits 1, and leaves the file as it was. A running assistant uses the new deadline, tiers and topic name from its next request, press or poll, with no restart. `chat.provider` and `chat.model` choose the provider and model of the assistant's own chat (`keryx acp --profile assistant`), as Settings → Assistant does; each is a name of at most 200 characters with no spaces, and an empty value means not chosen. They never change the model of `keryx shell` or of project sessions, and the request decider keeps resolving its model from the tiers. |
+| `config show [--json]` | Print the assistant's settings as it loads `config.json`: the file's path (or that the defaults apply), `deadlineSeconds`, `tiers.triage`, `tiers.judgement`, the breaker, the Telegram chat id, allowed user ids and topic name (`(not set)` / `(default)` when absent), and `chat.provider` and `chat.model` (`(not chosen)` when absent). It never prints the bot token, which is not in `config.json`. A file the assistant would refuse is reported with its reason and exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, config: { deadlineSeconds, tiers, breaker, telegram: { chatId, allowedUserIds, topicName }, chat: { provider, model } } }` (`chatId`, `topicName`, `provider` and `model` `null`, `allowedUserIds` `[]` when not set), or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
 | `rights show [--json]` | Print the rights file: its path, `revision`, the default, the per-class and per-project rights, and the floor classes. With no file, every class is `suggest-only`. A file the assistant would refuse (a write bit, invalid content) is reported with exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, revision, rightsVersion, floorClasses, rights }`, or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
 | `rights set` | Replace the rights file with the JSON document read from standard input (`keryx assistant rights set < rights.json`). The document is checked by the assistant's own loader rules: one that sets a floor class or `"default"` to `"answer"` is refused, naming the class, and nothing is written. An accepted file is written read-only (mode `0444`, replacing the old read-only file in one step) with `revision` one above the previous file's; any `revision` in the input is replaced. The running assistant reads it on its next request; the assistant itself never writes this file. Unparseable input exits 2, a refusal 1. |
 | `run` | The foreground loop `start` spawns. Not meant to be typed: it stops on `SIGTERM` or `SIGINT`, and removes its lock and pid files on the way out. |
@@ -3416,12 +3416,21 @@ keryx assistant rights set < rights.json
 
 `status --json` prints one object: `running`, `pid`, `telegram` (`"not-configured"`,
 `"configured"`, or `{ "lastError": { "kind", "host" } }`), `tokenSet` (whether the
-bot token file holds a usable token: `true` or `false`, never the token), `sourcesCovered`,
+bot token file holds a usable token: `true` or `false`, never the token), `chatId`
+(the Telegram chat id saved in `config.json`, from the moment it is saved and before
+the token too; `null` when none is saved or the file cannot be used), `sourcesCovered`,
 `sessions` (`sessionId`, `name`, `project`, `source`, `pendingCount`) and
-`pending`. `pending --json` prints the `pending` array: `id`, `sessionId`,
+`pending`. The plain-text `status` shows the chat id as `Telegram chat: <id>` or
+`Telegram chat: (not set)`. `pending --json` prints the `pending` array: `id`, `sessionId`,
 `project`, `class`, `kind`, `tool`, `raisedAt`, `status`. Neither carries a
 token, a Telegram user id or the arguments of a request. `config show` does print
 the allowed Telegram user ids: it is the operator's own view of `config.json`.
+
+The assistant's own chat (`keryx acp --profile assistant`) relays an approval to
+Telegram only while a running assistant reports its Telegram loop active. A
+token or chat saved after `start` is picked up on the next poll, with no restart;
+until then, and while the loop's lock is held elsewhere or Telegram reports a
+conflict, the chat card alone decides.
 
 In `keryx shell`, `/assistant` prints the same status and `/assistant pending`
 the same list. Starting, stopping, revoking, the Telegram setup, `config set`

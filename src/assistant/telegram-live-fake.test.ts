@@ -9,13 +9,15 @@ import { createAssistantSeam } from "../acp/assistant-leg";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { OWNER_ID, until } from "../remote/remote.test-helpers";
 import { listPending, requestStatus, submitRequest } from "./broker";
-import { callbackData } from "./escalation";
+import { createCallbackHandler } from "./callbacks";
+import { setAssistantConfigValue } from "./config-write";
+import { callbackData, readEscalation } from "./escalation";
 import { listDecisions } from "./journal";
 import { assistantLockPath, assistantPidPath, assistantTelegramLockPath } from "./paths";
 import { assistantStatus, runAssistant, type AssistantTick } from "./process";
 import { acquireTelegramLock } from "./telegram-lock";
 import { saveAssistantTelegramConfig } from "./telegram-config";
-import { makeDir, request, stubProvider } from "./telegram.test-helpers";
+import { DEADLINE_MS, makeDir, post, press, request, stubProvider, T0, TELEGRAM } from "./telegram.test-helpers";
 
 let dir: string;
 let api: FakeBotApi;
@@ -141,6 +143,61 @@ describe("a live run against the fake Bot API", () => {
 
     controller.abort();
     await running;
+  });
+});
+
+// Review r1 F-015: the running assistant reads `deadlineSeconds` the way a session does, on every use, so
+// `keryx assistant config set deadlineSeconds` (or the Desktop Settings tab) holds both ways without a restart.
+describe("F-015: the deadline is read live", () => {
+  test("lowered while the assistant runs: a press past the new deadline is not recorded as an answer", async () => {
+    expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID] }, dir)).toEqual({ ok: true });
+    expect(setAssistantConfigValue("deadlineSeconds", "600", dir)).toMatchObject({ ok: true });
+    const ticks: AssistantTick[] = [];
+    const running = start(ticks);
+    await until(() => ticks.length >= 1, "the first poll");
+    expect(submitRequest(request("late1", { raisedAt: new Date(Date.now() - 300_000).toISOString() }), dir)).toEqual({ ok: true });
+    await until(() => api.sent.length === 1, "the escalation message");
+
+    // A session asking now waits 60 s; the 300 s old row is past that.
+    expect(setAssistantConfigValue("deadlineSeconds", "60", dir)).toMatchObject({ ok: true });
+    api.pushCallback({ fromId: OWNER_ID, data: callbackData("deny", "late1"), messageId: api.sent[0]?.messageId ?? 0 });
+    await until(() => api.answeredCallbacks.length >= 1, "the press handled");
+    controller.abort();
+    await running;
+
+    expect(requestStatus("late1", dir)).toMatchObject({ ok: true, status: "dropped", resolution: { reason: "deadline-passed" } });
+    expect(listDecisions(dir).filter((entry) => entry.decidedBy === "operator")).toEqual([]);
+  });
+
+  test("raised while the assistant runs: a request older than the old deadline is still posted and answerable", async () => {
+    expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID] }, dir)).toEqual({ ok: true });
+    expect(setAssistantConfigValue("deadlineSeconds", "60", dir)).toMatchObject({ ok: true });
+    const ticks: AssistantTick[] = [];
+    const running = start(ticks);
+    await until(() => ticks.length >= 1, "the first poll");
+
+    // A session asking now waits 600 s; a row raised 120 s ago is well inside that.
+    expect(setAssistantConfigValue("deadlineSeconds", "600", dir)).toMatchObject({ ok: true });
+    expect(submitRequest(request("long1", { raisedAt: new Date(Date.now() - 120_000).toISOString() }), dir)).toEqual({ ok: true });
+    await until(() => api.sent.length === 1, "the escalation message");
+    api.pushCallback({ fromId: OWNER_ID, data: callbackData("allow", "long1"), messageId: api.sent[0]?.messageId ?? 0 });
+    await until(() => api.answeredCallbacks.length >= 1, "the press handled");
+    controller.abort();
+    await running;
+
+    expect(api.answeredCallbacks[0]?.text).toBe("Allowed.");
+    expect(requestStatus("long1", dir)).toMatchObject({ ok: true, status: "answered", resolution: { decidedBy: "operator" } });
+  });
+
+  test("a row posted before a raise keeps the deadline it was posted with: the session that asked stops waiting then", async () => {
+    // The session read 120 s when it asked; the escalation records the same deadline.
+    const posted = await post(api, dir, "r1");
+    expect(readEscalation("r1", dir)?.deadlineMs).toBe(DEADLINE_MS);
+    // config.json now says 600 s, but this row's session gave up at 120 s.
+    const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: () => 600_000, now: () => T0 + 200_000 });
+    await handler.handle([press(api, "allow", "r1", { messageId: posted.messageId })]);
+    expect(api.answeredCallbacks.at(-1)?.text).toBe("This request has expired.");
+    expect(requestStatus("r1", dir)).toMatchObject({ ok: true, status: "dropped", resolution: { reason: "deadline-passed" } });
   });
 });
 

@@ -221,9 +221,29 @@ export interface EscalationRecord {
   suggestion?: { verdict: string; reason: string };
   /** The buttons the message offered. A press of any other verb is refused. Absent: the kind's verbs without Allow. */
   verbs?: CallbackVerb[];
-  /** Set once the message was edited into its final state after the session closed the row; it is not edited again. */
+  /**
+   * The session deadline in ms when the message was posted (the session read the same value when it asked). A press
+   * is judged by the shorter of this and the deadline config.json holds now, so a deadline raised later never
+   * answers a row whose session already stopped waiting (review r1 F-015). Absent on records written before it.
+   */
+  deadlineMs?: number;
+  /**
+   * Set once the closing edit after the session closed the row is settled, however it ended (`closeOutcome`); the
+   * message is not edited again, by this process or after a restart.
+   */
   closedAt?: string;
+  /**
+   * How that closing edit ended: `edited`; `unchanged` (Telegram said "message is not modified": it already read
+   * so); `refused` (any other 4xx: the message, the topic or the bot's access is gone); `gave-up` (transient
+   * failures until the attempt cap, so the message may still show its buttons; a press on it changes nothing).
+   */
+  closeOutcome?: CloseOutcome;
+  /** Failed transient attempts of the closing edit so far, kept so a restart does not reset the cap. */
+  closeAttempts?: number;
 }
+
+export const CLOSE_OUTCOMES = ["edited", "unchanged", "refused", "gave-up"] as const;
+export type CloseOutcome = (typeof CLOSE_OUTCOMES)[number];
 
 /** The verbs a posted message offers: what was recorded, never more than the kind can use. Fails closed on Allow. */
 export function offeredVerbs(request: AssistantRequest, record: Pick<EscalationRecord, "verbs">): CallbackVerb[] {
@@ -251,6 +271,9 @@ export function readEscalation(requestId: string, dir?: string): EscalationRecor
     if (typeof value.sentAt !== "string" || typeof value.text !== "string" || typeof value.reason !== "string") return undefined;
     if (value.verbs !== undefined && (!Array.isArray(value.verbs) || !value.verbs.every((verb) => (CALLBACK_VERBS as readonly unknown[]).includes(verb)))) return undefined;
     if (value.closedAt !== undefined && typeof value.closedAt !== "string") return undefined;
+    if (value.deadlineMs !== undefined && (typeof value.deadlineMs !== "number" || !Number.isSafeInteger(value.deadlineMs) || value.deadlineMs <= 0)) return undefined;
+    if (value.closeOutcome !== undefined && !(CLOSE_OUTCOMES as readonly unknown[]).includes(value.closeOutcome)) return undefined;
+    if (value.closeAttempts !== undefined && (typeof value.closeAttempts !== "number" || !Number.isSafeInteger(value.closeAttempts) || value.closeAttempts < 0)) return undefined;
     return value as unknown as EscalationRecord;
   } catch {
     return undefined;
@@ -617,6 +640,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
           rightsVersion: base.rightsVersion,
           ...(suggestion === undefined ? {} : { suggestion: { verdict: suggestion.verdict, reason: suggestion.reason } }),
           verbs: rendered.verbs,
+          ...(Number.isSafeInteger(deps.deadlineMs) && deps.deadlineMs > 0 ? { deadlineMs: deps.deadlineMs } : {}),
         },
         deps.dir,
       );

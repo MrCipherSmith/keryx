@@ -162,7 +162,7 @@ Desktop delivery (`apps/desktop/src/assistant/sendToProject.ts`, `useAssistantDe
 chat session raises an approval
   -> chat card (the ACP approval race, as today)
   -> relay leg: inbox row with asker "assistant-chat"
-       assistant process running and Telegram configured:
+       assistant process running and reporting its Telegram loop active:
          class self-request (floor) -> post to the assistant topic verbatim, no model call
        otherwise:
          leg resolves "unavailable" at once; only the chat card remains
@@ -170,6 +170,12 @@ answer in either place -> one O_EXCL resolution file -> Telegram message shows t
 ```
 
 The relay waits for an answer in Telegram for at most `deadlineSeconds` from `config.json` (default 120, at most 3600; the same deadline as every other request). When it runs out, the relay leg says nothing and the chat card stays the only place to answer; the assistant closes the row `dropped` with reason `deadline-passed`, journals it, and edits the Telegram message to "Expired" without buttons. A press after the deadline is not an answer. The deadline never allows or denies anything.
+
+The running assistant reads `deadlineSeconds` again on every request, press and poll, as a session does when it asks, so `config set deadlineSeconds` holds without a restart. A posted row keeps the deadline it was posted with as an upper bound: a later raise never answers a row whose session already stopped waiting, and a lower value holds at once.
+
+"Running" means the process reports its own Telegram loop `active` in `<assistant dir>/telegram-state.json` (written by that process, keyed by its pid). A token or chat saved after the start is picked up on the next poll with no restart; until then, and while the loop's lock is held elsewhere or Telegram reports a conflict, the relay is unavailable and the chat card alone decides.
+
+When the chat closes a row, the assistant edits the Telegram message into its final state once. Telegram's "message is not modified" counts as done; any other refusal (message, topic or access gone) ends it; a network, server or rate-limit failure is retried with a doubling backoff, at most five times in all across restarts. The outcome is kept on the escalation record (`closedAt`, `closeOutcome`), and a press that closes the message marks it the same way, so no restart edits it again.
 
 The assistant never answers a relayed request, under any rights file. With the process stopped the assistant records no allow and no deny for it. The chat agent's approvals go only through the assistant's own bot, never the `keryx serve` bot.
 
@@ -185,7 +191,7 @@ The assistant never answers a relayed request, under any rights file. With the p
 ### 6.5 Settings, Assistant tab
 
 - Present in both call sites of the Settings view (project window and welcome screen) and loads without a project connection.
-- Shows: process status with start and stop; the assistant's own Telegram bot (token as set or not set, from `tokenSet` in `status --json`; chat id, allowed users, topic name, the last connection error class: `token-invalid`, `proxy-blocked`, `tls-untrusted`, `network-down`); model tiers and deadline; the rights editor. Fields are prefilled from `keryx assistant config show --json` and `rights show --json`.
+- Shows: process status with start and stop; the assistant's own Telegram bot (token as set or not set, from `tokenSet` in `status --json`; chat id, allowed users, topic name, the last connection error class: `token-invalid`, `proxy-blocked`, `tls-untrusted`, `network-down`); model tiers and deadline; the chat's own provider and model (`chat.provider`, `chat.model`); the rights editor. Fields are prefilled from `keryx assistant config show --json` and `rights show --json`.
 - Every write goes through a CLI verb of section 6.6, called by a Desktop Rust command that has a `dev/bridge.ts` mirror. The bot token travels on standard input only and is never shown.
 - After a save the tab re-reads and shows the saved values. A refused save shows an inline error naming the field or class and keeps the previous values on screen.
 
@@ -193,7 +199,7 @@ The assistant never answers a relayed request, under any rights file. With the p
 
 | Verb | Writes | Input | Refuses |
 |---|---|---|---|
-| `keryx assistant config set <key> <value>` | `config.json` | key (`deadlineSeconds`, `tiers.triage`, `tiers.judgement`, `telegram.topicName`) and value | an unknown key or an invalid value, with a named error; the file is left unchanged |
+| `keryx assistant config set <key> <value>` | `config.json` | key (`deadlineSeconds`, `tiers.triage`, `tiers.judgement`, `telegram.topicName`, `chat.provider`, `chat.model`) and value | an unknown key or an invalid value, with a named error; the file is left unchanged |
 | `keryx assistant config show [--json]` | nothing | none | none; a file the loader refuses exits 1, an unreadable one 2 |
 | `keryx assistant telegram set-token` | the owner-only token file | the token on standard input only, or a prompt without echo; no argument | any argument, without echoing it |
 | `keryx assistant telegram set-chat <chatId> <allowedUserId,...>` | `config.json`, `telegram.chatId` and `telegram.allowedUserIds` | chat id and comma-separated user ids | a non-integer id, or a user id that is not positive |
@@ -202,7 +208,9 @@ The assistant never answers a relayed request, under any rights file. With the p
 | `keryx assistant rights show [--json]` | nothing | none | none; a file the loader refuses exits 1, an unreadable one 2 |
 | `keryx assistant rights set` | `rights.json` | JSON on standard input (`< rights.json`) | a floor class or the default set to `answer`, naming the class (section 4) |
 
-`config set` validates through the existing config loader. `keryx assistant status --json` also carries `tokenSet` (true when the bot token file holds a usable token; never the token). The exact argument shapes are documented in `docs/docs/cli-reference.md`.
+`config set` validates through the existing config loader. `keryx assistant status --json` also carries `tokenSet` (true when the bot token file holds a usable token; never the token) and `chatId` (the Telegram chat id saved in `config.json`, from the moment it is saved, before the token too; `null` when none is saved), which the plain-text `status` shows as `Telegram chat: <id>`. The exact argument shapes are documented in `docs/docs/cli-reference.md`.
+
+`chat.provider` and `chat.model` hold the provider and model of the assistant's own chat session, chosen in Settings → Assistant: each a name of at most 200 characters with no spaces, an empty value meaning not chosen. `config show --json` prints them as `config.chat: { provider, model }` (`null` when not chosen). They are the operator's choice for the chat session only: a model picked there never becomes the saved model of `keryx shell` or of project sessions, and the request decider still resolves its model from `tiers` (AC2 of flow 540).
 
 ## 7. Data contracts
 

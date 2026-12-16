@@ -273,7 +273,13 @@ function reportConfigSet(key: string, saved: ReturnType<typeof setAssistantConfi
     return;
   }
   console.log(`Saved ${key} in config.json.`);
-  console.log("A running assistant reads some settings only when it starts: restart it (keryx assistant stop, then start) to be sure it uses the new value.");
+  // The deadline, the tiers and the topic name are read again on every request, press and poll (review r1 F-015);
+  // the chat's own model is read when the assistant chat starts a session.
+  console.log(
+    key.startsWith("chat.")
+      ? "The assistant chat reads it when it starts a chat session."
+      : "This applies immediately: a running assistant uses the new value from its next request, press or poll; no restart is needed.",
+  );
 }
 
 const CONFIG_SET_USAGE = `Usage: keryx assistant config set <key> <value>   (keys: ${SETTABLE_CONFIG_KEYS.join(", ")})`;
@@ -292,6 +298,8 @@ export type ConfigShowView =
         breaker: AssistantConfig["breaker"];
         /** `null` / `[]`: not set. A `null` topic means the default `<hostname> assistant`. */
         telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
+        /** The assistant chat's own provider and model (review r1 F-064); `null`: not chosen. */
+        chat: { provider: string | null; model: string | null };
       };
     }
   | { schemaVersion: 1; outcome: "invalid" | "unreadable"; path: string; detail: string };
@@ -320,6 +328,7 @@ function configShowView(dir: string | undefined): ConfigShowView {
         allowedUserIds: [...(config.telegram.allowedUserIds ?? [])],
         topicName: config.telegram.topicName ?? null,
       },
+      chat: { provider: config.chat.provider, model: config.chat.model },
     },
   };
 }
@@ -336,6 +345,8 @@ function renderConfigText(view: Extract<ConfigShowView, { outcome: "ok" }>): str
     `telegram.chatId: ${config.telegram.chatId ?? "(not set)"}`,
     `telegram.allowedUserIds: ${ids.length === 0 ? "(not set)" : ids.join(", ")}`,
     `telegram.topicName: ${config.telegram.topicName ?? "(default)"}`,
+    `chat.provider: ${config.chat.provider ?? "(not chosen)"}`,
+    `chat.model: ${config.chat.model ?? "(not chosen)"}`,
   ].join("\n");
 }
 
@@ -551,8 +562,8 @@ own Telegram topic with a suggested answer, and a session whose request is not a
 falls back to its usual prompts.
 
 start runs it as a detached background process; stop sends SIGTERM and waits, and never kills
-by force. status shows whether it runs, whether its Telegram bot is set up, which session
-sources it covers, the sessions it sees and what is pending. pending lists the requests
+by force. status shows whether it runs, whether its Telegram bot is set up and the chat id it is
+set to, which session sources it covers, the sessions it sees and what is pending. pending lists the requests
 waiting for an answer. --json prints exactly what the Shell /assistant command and the
 Desktop panel read.
 
@@ -566,8 +577,11 @@ telegram set-users replaces only the user ids; telegram set-topic names the assi
 
 config set changes one setting of config.json: ${SETTABLE_CONFIG_KEYS.join(", ")}. The value is
 checked exactly as the assistant checks the file; an unknown key or a bad value is refused by name
-and the file is left as it was. config show prints the settings as the assistant loads them
-(--json: the same, for a program); config.json never holds the bot token.
+and the file is left as it was. A running assistant uses a new value from its next request, press
+or poll. chat.provider and chat.model choose the assistant chat's own model (an empty value: not
+chosen); they never change the model of keryx shell or of project sessions. config show prints the
+settings as the assistant loads them (--json: the same, for a program); config.json never holds
+the bot token.
 
 rights show prints the rights file (--json: the same, for a program). rights set reads a whole rights
 document on standard input, refuses one that sets a floor class or the default to "answer" (naming

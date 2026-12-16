@@ -19,8 +19,12 @@ const CONFIG_LOCK_TIMEOUT_MS = 5_000;
 
 export type SaveConfigResult = { ok: true; config: AssistantConfig } | { ok: false; reason: string };
 
-/** The keys `keryx assistant config set` accepts. The Telegram chat and users have verbs of their own. */
-export const SETTABLE_CONFIG_KEYS = ["deadlineSeconds", "tiers.triage", "tiers.judgement", "telegram.topicName"] as const;
+/**
+ * The keys `keryx assistant config set` accepts. The Telegram chat and users have verbs of their own.
+ * `chat.provider` and `chat.model` are the assistant chat's own model, chosen in Settings → Assistant
+ * (review r1 F-064); an empty value means "not chosen". Desktop and the ACP assistant profile use these names.
+ */
+export const SETTABLE_CONFIG_KEYS = ["deadlineSeconds", "tiers.triage", "tiers.judgement", "telegram.topicName", "chat.provider", "chat.model"] as const;
 export type SettableConfigKey = (typeof SETTABLE_CONFIG_KEYS)[number];
 
 export function isSettableConfigKey(value: string): value is SettableConfigKey {

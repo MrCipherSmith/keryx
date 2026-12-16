@@ -3,11 +3,13 @@
 // `keryx assistant status --json` prints an `AssistantStatusView` and `keryx assistant pending --json`
 // prints a `PendingView[]`, exactly. The Shell `/assistant` command builds its text from the same
 // builders, and the Desktop panel parses the same JSON, so the same state reads the same on every
-// surface. The shapes carry no secret: no token (only whether one is set), no Telegram user id, no request arguments. The free
+// surface. The shapes carry no secret: no token (only whether one is set), no Telegram user id, no request arguments; the
+// saved chat id is shown (flow 541 AC15), as the operator's own setting. The free
 // text fields that do come from a session (name, project, tool, kind) are redacted and clipped.
 
 import { redactSensitiveText } from "../security/service";
 import { listPending } from "./broker";
+import { loadAssistantConfig } from "./config";
 import { assistantStatus, type AssistantStatusOptions } from "./process";
 import { loadAssistantBotToken, type TelegramStatus } from "./telegram-config";
 import type { AssistantRequest } from "./types";
@@ -47,6 +49,11 @@ export interface AssistantStatusView {
    * itself never travels. True before the chat is set too, which `telegram` cannot say (flow 541, T12).
    */
   tokenSet: boolean;
+  /**
+   * The Telegram chat id saved in config.json, or null when none is saved or the file cannot be used. Shown from
+   * the moment it is saved, before the token too (flow 541 AC15, review r1 F-017). A chat id, never a user id.
+   */
+  chatId: number | null;
   sourcesCovered: string[];
   sessions: SessionView[];
   pending: PendingView[];
@@ -85,6 +92,12 @@ export function telegramViewOf(telegram: TelegramStatus): TelegramView {
   return telegram.state;
 }
 
+/** The chat id config.json holds, or null. A file that cannot be used shows as no chat; `telegram` names that failure. */
+function savedChatId(dir: string | undefined): number | null {
+  const config = loadAssistantConfig(dir);
+  return config.ok ? (config.config.telegram.chatId ?? null) : null;
+}
+
 /** Read-only snapshot for the Shell and the Desktop: running, Telegram, sources, sessions, pending. */
 export async function buildStatusView(dir?: string, options: Omit<AssistantStatusOptions, "dir"> = {}): Promise<AssistantStatusView> {
   const status = await assistantStatus({ ...options, ...(dir === undefined ? {} : { dir }) });
@@ -93,6 +106,7 @@ export async function buildStatusView(dir?: string, options: Omit<AssistantStatu
     pid: status.pid,
     telegram: telegramViewOf(status.telegram),
     tokenSet: loadAssistantBotToken(dir).ok,
+    chatId: savedChatId(dir),
     sourcesCovered: [...status.sourcesCovered],
     sessions: status.sessions.map((row) => ({
       sessionId: clean(row.sessionId),
@@ -115,6 +129,7 @@ export function renderStatusText(view: AssistantStatusView): string {
     const error = view.telegram.lastError;
     lines.push(`Telegram: ${error === undefined ? "configured" : error.kind === "config-invalid" ? `configuration invalid (${error.host})` : `last delivery failed: ${error.kind} (${error.host})`}`);
   }
+  lines.push(`Telegram chat: ${view.chatId ?? "(not set)"}`);
   lines.push(`Sources covered: ${view.sourcesCovered.length === 0 ? "none" : view.sourcesCovered.join(", ")}`);
   lines.push(`Sessions: ${view.sessions.length}`);
   for (const session of view.sessions) {

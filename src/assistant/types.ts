@@ -148,4 +148,13 @@ export interface AssistantConfig {
     /** Judgement pass on what triage could not settle. */
     judgement: AssistantTier;
   };
+  /**
+   * The provider and model of the assistant's own chat session (`keryx acp --profile assistant`), chosen in
+   * Settings → Assistant (flow 541, review r1 F-064). Null: not chosen. Never used by the request decider, whose
+   * model comes from `tiers` on every call (AC2 of flow 540).
+   */
+  chat: {
+    provider: string | null;
+    model: string | null;
+  };
 }

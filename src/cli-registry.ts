@@ -455,7 +455,7 @@ export const USAGE_BODY = `Usage:
                                                Mark a recorded operator answer as revoked in the assistant's journal
   keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>
                                                Set the assistant's own bot token, its chat, allowed users and topic
-  keryx assistant config set <key> <value>     Change one assistant setting (deadline, tiers, topic name), validated
+  keryx assistant config set <key> <value>     Change one assistant setting (deadline, tiers, topic name, chat model), validated
   keryx assistant config show [--json]         Print the assistant settings as it loads them (never the bot token)
   keryx assistant rights show [--json]|set     Show the rights file, or replace it from JSON on stdin (floor checked)
   keryx decisions open|answer|reason|report [--json|--line]|import <file.jsonl> [--dry-run] [--json]

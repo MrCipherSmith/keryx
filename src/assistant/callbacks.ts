@@ -30,7 +30,13 @@
 // (answered there, or the card went away) is not waited on for a press: `sweep` edits its message into the
 // final state on the next poll, "Answered" for an answer given in the chat, and marks the record
 // `closedAt` so a restart does not edit it again. A later press finds the row closed, is told so, and
-// changes nothing.
+// changes nothing. That closing edit is settled once (review r1 F-001, F-002): Telegram's "message is not
+// modified" means it already reads so; any other 4xx means it never will (message, topic or access gone);
+// a transient failure is retried with a doubling backoff, at most `MAX_CLOSE_ATTEMPTS` times in all, the
+// count kept on the record so a restart does not reset it. A press that closes such a message marks it too.
+//
+// The deadline is read live (review r1 F-015): `deadlineMs` may be a reader, called on every press and sweep,
+// and a posted row is never judged by a longer deadline than the one recorded when it was posted.
 //
 // Nothing here throws for one bad update: a throw would make the poller serve the same update again
 // forever. Failures are reported through `onEvent` and the update is dropped.
@@ -38,7 +44,8 @@
 // Limit, stated honestly: a press is verified by sender id and chat id, which is what Telegram's own
 // delivery gives us. It is not a cryptographic proof that a person pressed it.
 
-import type { BotApi, BotCallbackQuery, BotMessage, BotUpdate } from "../remote/types";
+import { isNotModified } from "../remote/format-html";
+import { isBotApiError, type BotApi, type BotCallbackQuery, type BotMessage, type BotUpdate } from "../remote/types";
 import { UpdatePoller, type PollerStatus } from "../remote/poller";
 import { listPending, requestStatus, resolveRequest } from "./broker";
 import { loadAssistantConfig } from "./config";
@@ -55,6 +62,7 @@ import {
   requestLine,
   sessionClosure,
   writeEscalation,
+  type CloseOutcome,
   type EscalationRecord,
   type TelegramEventSink,
 } from "./escalation";
@@ -67,6 +75,10 @@ import { ANSWERED_IN_CHAT_REASON, isAssistantChatRequest, SETTLED_BY_SESSION_REA
 
 export const DEFAULT_OTHER_WAIT_MS = 10 * 60_000;
 const ANSWER_TEXT_MAX = 2_000;
+/** Transient failures of the edit that closes a settled chat row, in all and across restarts, before it is given up. */
+export const MAX_CLOSE_ATTEMPTS = 5;
+/** Wait after the first transient failure of that edit; it doubles with each further failure. */
+export const CLOSE_RETRY_BASE_MS = 5_000;
 
 /**
  * The Telegram settings as config.json holds them NOW, or undefined when they are missing or the file
@@ -89,8 +101,11 @@ export interface CallbackDeps {
   bot: BotApi;
   telegram: TelegramConfigSource;
   dir?: string;
-  /** How long a session waits for the assistant; a press after `raisedAt + deadlineMs` is not an answer. */
-  deadlineMs: number;
+  /**
+   * How long a session waits for the assistant; a press after `raisedAt + deadlineMs` is not an answer. A reader is
+   * called on every press and sweep (production: config.json read live, as the sessions read it).
+   */
+  deadlineMs: number | (() => number);
   /** Test seam: the clock, in milliseconds. */
   now?: () => number;
   /** How long an `other` prompt waits for the operator's text. */
@@ -152,10 +167,25 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     }
   };
 
-  const isExpired = (request: AssistantRequest): boolean => Date.parse(request.raisedAt) + deps.deadlineMs <= now();
+  /** The deadline config.json holds now (or the fixed one a test passes). */
+  const liveDeadlineMs = (): number => (typeof deps.deadlineMs === "function" ? deps.deadlineMs() : deps.deadlineMs);
 
-  /** Edit the posted message into its final state. False when the edit failed (the resolution is what matters). */
-  const editClosed = async (record: EscalationRecord, label: string, closing: string): Promise<boolean> => {
+  /**
+   * Past its deadline: the shorter of the deadline now and the one recorded when the row was posted. Lowered, the
+   * new value holds at once; raised, a row whose session asked under the old value is not answered after that
+   * session stopped waiting.
+   */
+  const isExpired = (request: AssistantRequest, record: Pick<EscalationRecord, "deadlineMs">, deadlineNow: number = liveDeadlineMs()): boolean => {
+    const deadline = record.deadlineMs === undefined ? deadlineNow : Math.min(record.deadlineMs, deadlineNow);
+    return Date.parse(request.raisedAt) + deadline <= now();
+  };
+
+  /**
+   * Edit the posted message into its final state. `unchanged`: Telegram said it already reads so ("message is not
+   * modified", the case src/remote handles the same way); `refused`: any other 4xx, which no retry fixes;
+   * `failed`: network, server or rate limit, which a later attempt may get through. The resolution is what matters.
+   */
+  const editClosed = async (record: EscalationRecord, label: string, closing: string): Promise<"edited" | "unchanged" | "refused" | "failed"> => {
     try {
       await deps.bot.editMessageText({
         chatId: record.chatId,
@@ -163,25 +193,38 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         text: finalText(record, label, closing),
         parseMode: "HTML",
       });
-      return true;
-    } catch {
-      // The message may be gone, or already in this state. The resolution is what matters.
+      return "edited";
+    } catch (error) {
+      if (isNotModified(error)) return "unchanged";
       event("edit-failed", record.requestId);
-      return false;
+      return isBotApiError(error) && error.kind === "rejected" ? "refused" : "failed";
     }
   };
 
-  /** Rows already judged by `closeSettledInChat`: not a chat row, or already in their final state. In memory only. */
+  /** Mark the closing edit of `record` settled, so neither this process nor a restarted one edits it again. */
+  const markClosed = (record: EscalationRecord, outcome: CloseOutcome): void => {
+    try {
+      writeEscalation({ ...record, closedAt: new Date(now()).toISOString(), closeOutcome: outcome }, deps.dir);
+    } catch {
+      // Unmarked, the next sweep edits once more: the same state ("not modified" settles it) or the same refusal.
+      event("record-failed", record.requestId);
+    }
+  };
+
+  /** Rows already judged by `closeSettledInChat`: not a chat row, or their closing edit settled. In memory only. */
   const settledChecked = new Set<string>();
+  /** When a row whose closing edit failed transiently may be tried again. In memory: a restart retries at once. */
+  const retryAt = new Map<string, number>();
 
   /**
-   * Edit the message of every assistant-chat row the chat closed into its final state, once. The mark on
-   * the record (`closedAt`) survives a restart; a failed edit is retried on the next poll.
+   * Edit the message of every assistant-chat row the chat closed into its final state, once. The mark on the
+   * record (`closedAt`, `closeOutcome`) survives a restart. Returns the rows whose message reads its final state now.
    */
   const closeSettledInChat = async (): Promise<string[]> => {
     const closed: string[] = [];
     for (const id of listEscalatedIds(deps.dir)) {
       if (settledChecked.has(id)) continue;
+      if ((retryAt.get(id) ?? 0) > now()) continue;
       const read = readRequest(id, deps.dir);
       if (!read.ok || !isAssistantChatRequest(read.request)) {
         settledChecked.add(id);
@@ -200,15 +243,29 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         continue;
       }
       const closure = sessionClosure(status.status, status.resolution);
-      if (!(await editClosed(record, closure.label, closure.closing))) continue;
-      settledChecked.add(id);
-      try {
-        writeEscalation({ ...record, closedAt: new Date(now()).toISOString() }, deps.dir);
-      } catch {
-        // Unmarked, a restart edits the message once more into the same state; nothing else depends on it.
-        event("record-failed", id);
+      const outcome = await editClosed(record, closure.label, closure.closing);
+      if (outcome === "failed") {
+        const attempts = (record.closeAttempts ?? 0) + 1;
+        if (attempts < MAX_CLOSE_ATTEMPTS) {
+          retryAt.set(id, now() + CLOSE_RETRY_BASE_MS * 2 ** (attempts - 1));
+          try {
+            writeEscalation({ ...record, closeAttempts: attempts }, deps.dir);
+          } catch {
+            // The count stays in memory through the backoff; a restart may then try once more than the cap.
+            event("record-failed", id);
+          }
+          continue;
+        }
+        event("edit-gave-up", id);
+        settledChecked.add(id);
+        retryAt.delete(id);
+        markClosed({ ...record, closeAttempts: attempts }, "gave-up");
+        continue;
       }
-      closed.push(id);
+      settledChecked.add(id);
+      retryAt.delete(id);
+      markClosed(record, outcome);
+      if (outcome !== "refused") closed.push(id);
     }
     return closed;
   };
@@ -286,9 +343,11 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       const closure = sessionClosure(status.status, status.resolution);
       await notice(query.id, closure.notice);
       // A row closed some other way (the session settled elsewhere) leaves live buttons behind; take them away,
-      // unless the message was already put in its final state.
+      // unless the message was already put in its final state. Settled, the record is marked, so the sweep does
+      // not send the same edit again (review r1 F-001); a transient failure is left to the sweep's bounded retry.
       if (record !== undefined && record.closedAt === undefined && status.status !== "answered") {
-        await editClosed(record, closure.label, closure.closing);
+        const outcome = await editClosed(record, closure.label, closure.closing);
+        if (outcome !== "failed") markClosed(record, outcome);
       }
       return;
     }
@@ -297,7 +356,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       await notice(query.id, "Unknown request.");
       return;
     }
-    if (isExpired(read.request)) {
+    if (isExpired(read.request, record)) {
       await closeExpired(read.request, record);
       await notice(query.id, "This request has expired.");
       return;
@@ -354,7 +413,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     const status = requestStatus(waiting.requestId, deps.dir);
     const read = readRequest(waiting.requestId, deps.dir);
     if (!status.ok || status.status !== "pending" || !read.ok) return;
-    if (isExpired(read.request)) {
+    if (isExpired(read.request, record)) {
       await closeExpired(read.request, record);
       return;
     }
@@ -398,11 +457,12 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         for (const [userId, wait] of awaiting) {
           if (wait.expiresAt <= now()) awaiting.delete(userId);
         }
+        const deadlineNow = liveDeadlineMs();
         for (const request of listPending(deps.dir)) {
-          if (!isExpired(request)) continue;
           const record = readEscalation(request.id, deps.dir);
           // A row that was never posted is the escalation step's to close, not this one's.
           if (record === undefined) continue;
+          if (!isExpired(request, record, deadlineNow)) continue;
           if (await closeExpired(request, record)) report.expired.push(request.id);
         }
         report.settledInChat = await closeSettledInChat();

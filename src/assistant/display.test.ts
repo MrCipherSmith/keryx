@@ -31,7 +31,7 @@ describe("telegramViewOf", () => {
 });
 
 describe("renderStatusText", () => {
-  const base: AssistantStatusView = { running: true, pid: 7, telegram: "configured", tokenSet: true, sourcesCovered: [], sessions: [], pending: [] };
+  const base: AssistantStatusView = { running: true, pid: 7, telegram: "configured", tokenSet: true, chatId: -100123, sourcesCovered: [], sessions: [], pending: [] };
 
   test("a configured status with a classified failure names the failure and the host", () => {
     const text = renderStatusText({ ...base, telegram: { lastError: { kind: "tls-untrusted", host: "api.telegram.org" } } });
