@@ -38,12 +38,14 @@ export function extendSelection(current: Selection | null, side: Side, line: num
 const STATUS_TITLE: Record<ChangedFile["status"], string> = { M: "Modified", A: "Added", D: "Deleted", R: "Renamed", "?": "Untracked" };
 
 /** The changed files of the project and the diff of one of them; a line can be commented on for the next message. */
-export function ChangesPanel({ cwd, visible = true, canComment, onComment, api = HOST }: {
+export function ChangesPanel({ cwd, visible = true, canComment, onComment, onReview, api = HOST }: {
   cwd: string;
   visible?: boolean;
   canComment: boolean;
   /** Add the comment to the next message; false when it could not be added. */
   onComment: (comment: LineComment) => boolean;
+  /** Open the full-width review view on the selected file (or on none). */
+  onReview?: (path: string | null) => void;
   api?: ChangesApi;
 }) {
   const [list, setList] = useState<Loaded<{ files: ChangedFile[]; truncated: boolean }>>({ state: "loading" });
@@ -99,6 +101,11 @@ export function ChangesPanel({ cwd, visible = true, canComment, onComment, api =
     <div className="changes-panel">
       <div className="changes-head">
         <span className="grow">{files ? (files.length === 0 ? "No changes" : `${files.length} changed file${files.length === 1 ? "" : "s"}`) : "Changes"}</span>
+        {onReview ? (
+          <IconButton type="button" size="sm" onClick={() => onReview(selected)} label="Review changes" title="Review changes (full width)">
+            <Icon name="fileDiff" size={13} />
+          </IconButton>
+        ) : null}
         <IconButton type="button" size="sm" onClick={() => void refresh()} label="Refresh changes" title="Refresh">
           <Icon name="refresh" size={13} />
         </IconButton>

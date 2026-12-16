@@ -1,0 +1,93 @@
+// Whether the review view is open, and the file it opens on: a tiny window-level store, so the palette, the
+// shortcut and the Changes panel button can open the view that SessionView draws in place of the transcript.
+
+import { useEffect, useSyncExternalStore } from "react";
+import { overlayOpen } from "../components/ui";
+
+export interface ReviewOpen {
+  open: boolean;
+  /** The project the view was opened for. */
+  cwd: string | null;
+  /** The file to select first (the one chosen in the Changes panel), if any. */
+  path: string | null;
+}
+
+const CLOSED: ReviewOpen = { open: false, cwd: null, path: null };
+let current: ReviewOpen = CLOSED;
+const listeners = new Set<() => void>();
+
+function set(next: ReviewOpen): void {
+  current = next;
+  for (const l of listeners) l();
+}
+
+export function openReview(cwd: string, path?: string | null): void {
+  set({ open: true, cwd, path: path ?? null });
+}
+
+export function closeReview(): void {
+  if (current.open) set(CLOSED);
+}
+
+export function toggleReview(cwd: string): void {
+  if (current.open && current.cwd === cwd) closeReview();
+  else openReview(cwd);
+}
+
+export function reviewOpenState(): ReviewOpen {
+  return current;
+}
+
+/** The open state for `cwd`: closed for every other project. */
+export function useReviewOpen(cwd: string): ReviewOpen {
+  const s = useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => void listeners.delete(l);
+    },
+    () => current,
+  );
+  return s.cwd === cwd ? s : CLOSED;
+}
+
+type KeyEvent = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented">;
+
+/** A target a terminal draws: its keys are the terminal's, never the app's. */
+export function inTerminal(target: EventTarget | null): boolean {
+  return typeof Element !== "undefined" && target instanceof Element && target.closest(".xterm, .term-view") !== null;
+}
+
+/** A field the user types in: Esc there belongs to the field (a comment form, a search box), not to the view. */
+export function inTextField(target: EventTarget | null): boolean {
+  if (typeof Element === "undefined" || !(target instanceof Element)) return false;
+  if (target.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']")) return true;
+  const form = target.closest("form");
+  return form !== null && form.closest(".review-mode") !== null;
+}
+
+/** What a key press does to the view: ⌘⇧D toggles it, Esc closes it (not out of a text field). */
+export function reviewKeyAction(e: KeyEvent, target: EventTarget | null, open: boolean): "toggle" | "close" | null {
+  if (inTerminal(target)) return null;
+  if (e.code === "KeyD" && e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey) return "toggle";
+  if (open && e.code === "Escape" && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && !e.defaultPrevented && !inTextField(target)) return "close";
+  return null;
+}
+
+/** The window's capture-phase listener for the view's keys, active while the session view is shown. */
+export function useReviewShortcuts(cwd: string, active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (overlayOpen()) return;
+      const open = current.open && current.cwd === cwd;
+      const action = reviewKeyAction(e, e.target, open);
+      if (!action) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (action === "toggle") toggleReview(cwd);
+      else closeReview();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [cwd, active]);
+}

@@ -17,6 +17,7 @@ import { basename, errMessage } from "./lib/format";
 import { Dialog, overlayOpen } from "./components/ui";
 import { AppShell, PROJECT_VIEWS, projectViewForKey, isGlobalView, type View } from "./shell/AppShell";
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
+import { openReview } from "./changes/reviewOpen";
 import { globalViewExit, navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
 import { SettingsView, type SettingsTab } from "./shell/SettingsView";
 import { AssistantSettings } from "./assistant/settings/AssistantSettings";
@@ -647,10 +648,16 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     openBoard(kind);
   }, [leaveGlobalView, openBoard]);
 
+  const paletteReview = useCallback(() => {
+    leaveGlobalView();
+    go("session");
+    openReview(cwd);
+  }, [leaveGlobalView, go, cwd]);
+
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [
       // Spec §6.2: the modules and Settings, the side-panel groups and, while GitHub is connected, its lists and boards.
-      ...navigationPaletteItems({ project: basename(cwd), connected: githubConnected, go, openSideGroup: paletteSideGroup, openBoard: paletteBoard }),
+      ...navigationPaletteItems({ project: basename(cwd), connected: githubConnected, go, openSideGroup: paletteSideGroup, openBoard: paletteBoard, openReview: paletteReview }),
       {
         id: "a-new",
         group: "Session",
@@ -704,7 +711,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       { id: "t-dark", group: "Appearance", label: "Theme: Dark", icon: "moon", run: () => setPrefs({ theme: "dark" }) },
     );
     return items;
-  }, [go, s, state.busy, state.phase, state.modes, state.commands, state.sessions, state.sessionId, recents, projectNames, cwd, identity, openFolder, switchProject, fillComposer, runProject, openListedSession, githubConnected, paletteSideGroup, paletteBoard]);
+  }, [go, s, state.busy, state.phase, state.modes, state.commands, state.sessions, state.sessionId, recents, projectNames, cwd, identity, openFolder, switchProject, fillComposer, runProject, openListedSession, githubConnected, paletteSideGroup, paletteBoard, paletteReview]);
 
   const topPermission = s.permissions[0];
   const firstAsk = s.asks[0];

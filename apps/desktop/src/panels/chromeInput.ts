@@ -68,7 +68,7 @@ export function chordLetter(e: Pick<KeyboardEvent, "key" | "code">): string {
 
 /** App shortcuts the canvas must leave to the app (panel toggles, the picker, window commands). */
 export function isAppShortcut(e: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">): boolean {
-  if (e.metaKey && e.shiftKey && (e.code === "KeyB" || e.code === "KeyC")) return true;
+  if (e.metaKey && e.shiftKey && (e.code === "KeyB" || e.code === "KeyC" || e.code === "KeyD")) return true;
   if (e.ctrlKey && !e.metaKey && e.code === "Backquote") return true;
   // Window-level Cmd chords (new tab, close, quit, settings, switch project) stay with the app; editing chords go to the page.
   return e.metaKey && !e.shiftKey && !e.altKey && ["KeyW", "KeyQ", "KeyN", "KeyT", "Comma", "KeyO"].includes(e.code);
