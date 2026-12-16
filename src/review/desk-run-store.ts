@@ -477,6 +477,23 @@ export class DeskRunStore {
   }
 
   /**
+   * The mirror of `settleSessionDrafts`: the operator continued the review, so the session's newest settled draft for
+   * this range (a `session` row of this session, `partial`, phase "Session review paused", no result, no decision) runs
+   * again. A draft that finished, was decided on, or belongs to another session or range is not touched. Returns the
+   * ids it put back to running.
+   */
+  resumeSessionDrafts(cwd: string, sessionId: string, range: DeskRevision): string[] {
+    return this.db.query<{ id: string }, [string, string, string, string]>(
+      `UPDATE runs SET state='running', details=json_remove(json_set(details, '$.state', 'running', '$.phase', 'Session review in progress'),
+      '$.finishedAt', '$.reason') WHERE id=(SELECT id FROM runs WHERE cwd=? AND state='partial' AND json_extract(details,'$.source')='session'
+      AND json_extract(details,'$.sessionId')=? AND json_extract(details,'$.phase')='Session review paused'
+      AND json_extract(details,'$.result') IS NULL AND json_extract(details,'$.decision') IS NULL
+      AND json_extract(details,'$.baseSha')=? AND json_extract(details,'$.headSha')=? ORDER BY rowid DESC LIMIT 1)
+      RETURNING id`,
+    ).all(cwd, sessionId, range.baseSha, range.headSha).map((row) => row.id);
+  }
+
+  /**
    * A session that opens a second package for the same range (a plan run again) leaves the first package's draft with
    * nothing behind it. It is closed as replaced, so one round shows one running attempt; a draft that has a result,
    * or belongs to another session or range, is not touched.
