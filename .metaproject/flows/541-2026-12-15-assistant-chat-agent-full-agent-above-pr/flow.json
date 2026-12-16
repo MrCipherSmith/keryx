@@ -9,17 +9,82 @@
   "id": "541",
   "slug": "assistant-chat-agent-full-agent-above-pr",
   "title": "Assistant chat agent: full agent above projects in Desktop, assistant settings tab",
-  "status": "in-progress",
+  "status": "implemented",
   "createdAt": "2026-12-15T19:37:54.172Z",
-  "updatedAt": "2026-12-16T06:45:51.180Z",
+  "updatedAt": "2026-12-16T07:15:47.046Z",
   "source": {
     "type": "description",
     "ref": null
   },
   "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b",
-  "acConfirmed": {},
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-16T07:15:42.185Z",
+      "note": "bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (assistant-profile.test.ts)"
+    },
+    "AC2": {
+      "at": "2026-12-16T07:15:42.509Z",
+      "note": "bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (assistant-tools.test.ts)"
+    },
+    "AC3": {
+      "at": "2026-12-16T07:15:42.843Z",
+      "note": "bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (assistant-tools.test.ts); review r1/r2 send outcomes fixed and re-checked"
+    },
+    "AC4": {
+      "at": "2026-12-16T07:15:43.164Z",
+      "note": "bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (assistant-tools.test.ts)"
+    },
+    "AC5": {
+      "at": "2026-12-16T07:15:43.485Z",
+      "note": "bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (chat-relay.test.ts); review r2 F-020 deadline fix refuted at 887118989"
+    },
+    "AC6": {
+      "at": "2026-12-16T07:15:43.813Z",
+      "note": "bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (chat-relay.test.ts); review r1 F-001/F-002 settle-edit fix confirmed closed in round 2"
+    },
+    "AC7": {
+      "at": "2026-12-16T07:15:44.133Z",
+      "note": "bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (commands/assistant.test.ts 45+ tests incl. chat.provider/chat.model)"
+    },
+    "AC8": {
+      "at": "2026-12-16T07:15:44.455Z",
+      "note": "bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (rights-write.test.ts)"
+    },
+    "AC9": {
+      "at": "2026-12-16T07:15:44.777Z",
+      "note": "cd apps/desktop && bun test src/assistant src/shell src/shell/SettingsView.dom.test.tsx: 148 pass 0 fail; full bun test src 2209 pass at ed60d4850 (code = 887118989); rail attention and New chat added in T17, New chat race fixed in T20"
+    },
+    "AC10": {
+      "at": "2026-12-16T07:15:45.097Z",
+      "note": "cd apps/desktop && bun test src/assistant src/shell src/shell/SettingsView.dom.test.tsx: 148 pass 0 fail; full bun test src 2209 pass at ed60d4850 (code = 887118989); Settings Assistant chat-model section added in T18/T20"
+    },
+    "AC11": {
+      "at": "2026-12-16T07:15:45.420Z",
+      "note": "cd apps/desktop && bun test src/assistant src/shell src/shell/SettingsView.dom.test.tsx: 148 pass 0 fail; full bun test src 2209 pass at ed60d4850 (code = 887118989); stale-overwrite refusal (r1 F-011, r2 F-001) and clearable fields (r1 F-010) tested"
+    },
+    "AC12": {
+      "at": "2026-12-16T07:15:45.744Z",
+      "note": "cd apps/desktop/src-tauri && cargo test assistant: 32 pass 0 fail; clippy -D warnings clean at ed60d4850 (code = 887118989); dev/bridge.ts mirrors build-checked only"
+    },
+    "AC13": {
+      "at": "2026-12-16T07:15:46.078Z",
+      "note": "bun run docs:check 67 pass at ed60d4850 (code = 887118989). Version is now 0.3.2, not 0.3.0: R21 amended per operator decision (round 1 F-022) and send_to_project contract synced in rounds 1-2; R20-R26 Status/Verification lines and cli-reference present"
+    },
+    "AC14": {
+      "at": "2026-12-16T07:15:46.400Z",
+      "note": "bun run check:static clean; cd apps/desktop && bun run build green at ed60d4850 (code = 887118989)"
+    },
+    "AC15": {
+      "at": "2026-12-16T07:15:46.723Z",
+      "note": "Judged: T14 live Desktop dev run passed (chat answered, projects listed, approved project send, Settings saved chat id) with one deviation: status --json lacked the chat id; that deviation was fixed in T15 (r1 F-017, chatId in status --json, verified by execution). Live run predates the review fixes; no live re-run after them"
+    },
+    "AC16": {
+      "at": "2026-12-16T07:15:47.046Z",
+      "note": "cd apps/desktop && bun test src/assistant src/shell src/shell/SettingsView.dom.test.tsx: 148 pass 0 fail; full bun test src 2209 pass at ed60d4850 (code = 887118989) (assistant view: update-keryx message, single restart)"
+    }
+  },
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1542"
   },
   "baseBranch": "main",
   "outcomeAuthor": "agent",
@@ -737,6 +802,96 @@
       "at": "2026-12-16T06:45:51.180Z",
       "event": "task-done",
       "detail": "T19: Fix review r2: keryx deadline at ask, chat model per session with endpoint, paused-queue wording, in-flight checks, send_to_project docs"
+    },
+    {
+      "at": "2026-12-16T07:14:13.174Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1542"
+    },
+    {
+      "at": "2026-12-16T07:14:13.517Z",
+      "event": "owner-set",
+      "detail": "not set -> MrCipherSmith (repository owner who asked for flow 541 and answered its decisions)"
+    },
+    {
+      "at": "2026-12-16T07:15:42.185Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (assistant-profile.test.ts) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:15:42.509Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (assistant-tools.test.ts) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:15:42.843Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (assistant-tools.test.ts); review r1/r2 send outcomes fixed and re-checked (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:15:43.164Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (assistant-tools.test.ts) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:15:43.485Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (chat-relay.test.ts); review r2 F-020 deadline fix refuted at 887118989 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:15:43.813Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (chat-relay.test.ts); review r1 F-001/F-002 settle-edit fix confirmed closed in round 2 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:15:44.133Z",
+      "event": "ac-confirmed",
+      "detail": "AC7: bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (commands/assistant.test.ts 45+ tests incl. chat.provider/chat.model) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:15:44.456Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: bun test src/acp/assistant-profile.test.ts src/acp/assistant-tools.test.ts src/assistant/chat-relay.test.ts src/assistant/rights-write.test.ts src/commands/assistant.test.ts: 112 pass 0 fail at ed60d4850 (code = 887118989) (rights-write.test.ts) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:15:44.777Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: cd apps/desktop && bun test src/assistant src/shell src/shell/SettingsView.dom.test.tsx: 148 pass 0 fail; full bun test src 2209 pass at ed60d4850 (code = 887118989); rail attention and New chat added in T17, New chat race fixed in T20 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:15:45.097Z",
+      "event": "ac-confirmed",
+      "detail": "AC10: cd apps/desktop && bun test src/assistant src/shell src/shell/SettingsView.dom.test.tsx: 148 pass 0 fail; full bun test src 2209 pass at ed60d4850 (code = 887118989); Settings Assistant chat-model section added in T18/T20 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:15:45.420Z",
+      "event": "ac-confirmed",
+      "detail": "AC11: cd apps/desktop && bun test src/assistant src/shell src/shell/SettingsView.dom.test.tsx: 148 pass 0 fail; full bun test src 2209 pass at ed60d4850 (code = 887118989); stale-overwrite refusal (r1 F-011, r2 F-001) and clearable fields (r1 F-010) tested (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:15:45.744Z",
+      "event": "ac-confirmed",
+      "detail": "AC12: cd apps/desktop/src-tauri && cargo test assistant: 32 pass 0 fail; clippy -D warnings clean at ed60d4850 (code = 887118989); dev/bridge.ts mirrors build-checked only (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:15:46.078Z",
+      "event": "ac-confirmed",
+      "detail": "AC13: bun run docs:check 67 pass at ed60d4850 (code = 887118989). Version is now 0.3.2, not 0.3.0: R21 amended per operator decision (round 1 F-022) and send_to_project contract synced in rounds 1-2; R20-R26 Status/Verification lines and cli-reference present (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:15:46.401Z",
+      "event": "ac-confirmed",
+      "detail": "AC14: bun run check:static clean; cd apps/desktop && bun run build green at ed60d4850 (code = 887118989) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:15:46.723Z",
+      "event": "ac-confirmed",
+      "detail": "AC15: Judged: T14 live Desktop dev run passed (chat answered, projects listed, approved project send, Settings saved chat id) with one deviation: status --json lacked the chat id; that deviation was fixed in T15 (r1 F-017, chatId in status --json, verified by execution). Live run predates the review fixes; no live re-run after them (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:15:47.046Z",
+      "event": "ac-confirmed",
+      "detail": "AC16: cd apps/desktop && bun test src/assistant src/shell src/shell/SettingsView.dom.test.tsx: 148 pass 0 fail; full bun test src 2209 pass at ed60d4850 (code = 887118989) (assistant view: update-keryx message, single restart) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
     }
   ],
   "acKinds": {
@@ -805,5 +960,188 @@
       "kind": "exec",
       "check": "cd apps/desktop && bun test src/assistant"
     }
-  }
+  },
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow owner set`"
+  },
+  "signatures": [
+    {
+      "at": "2026-12-16T07:15:42.185Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    },
+    {
+      "at": "2026-12-16T07:15:42.509Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    },
+    {
+      "at": "2026-12-16T07:15:42.843Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    },
+    {
+      "at": "2026-12-16T07:15:43.164Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    },
+    {
+      "at": "2026-12-16T07:15:43.485Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    },
+    {
+      "at": "2026-12-16T07:15:43.813Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    },
+    {
+      "at": "2026-12-16T07:15:44.133Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC7",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    },
+    {
+      "at": "2026-12-16T07:15:44.455Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    },
+    {
+      "at": "2026-12-16T07:15:44.777Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    },
+    {
+      "at": "2026-12-16T07:15:45.097Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC10",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    },
+    {
+      "at": "2026-12-16T07:15:45.420Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC11",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    },
+    {
+      "at": "2026-12-16T07:15:45.744Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC12",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    },
+    {
+      "at": "2026-12-16T07:15:46.078Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC13",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    },
+    {
+      "at": "2026-12-16T07:15:46.400Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC14",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    },
+    {
+      "at": "2026-12-16T07:15:46.723Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC15",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    },
+    {
+      "at": "2026-12-16T07:15:47.046Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC16",
+      "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b"
+    }
+  ]
 }
