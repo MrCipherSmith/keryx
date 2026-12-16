@@ -32,7 +32,8 @@ import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { ServerWebSocket, Subprocess } from "bun";
 import { createChatAttachmentStore, type ChatOwner } from "./chatAttachments";
-import { MAX_RIGHTS_BYTES, rightsTooLarge, settingsOutput } from "./assistantSettingsLimits";
+import { assistantWorkspaceDir } from "../../../src/lib/keryx-home";
+import { MAX_RIGHTS_BYTES, PendingLines, loneChatPairKeyProblem, rightsTooLarge, sendTextProblem, settingsOutput, settingsToken, settingsWord } from "./assistantSettingsLimits";
 import { githubRepositoryFromOrigin } from "../src/lib/githubPr";
 
 import { reviewWatcherArgs, reviewRuleArgs } from "./reviewWatcher";
@@ -582,7 +583,7 @@ const assistantChat = {
   proc: null as Subprocess<"pipe", "pipe", "pipe"> | null,
   gen: 0,
   owner: null as ServerWebSocket<Conn> | null,
-  pending: new Map<string, string>(),
+  pending: new PendingLines("_keryx/assistant/send_to_project"),
   info: null as Json | null,
   /** By JSON-RPC id key: the sends the bridge answers keryx for itself; never handed to a new driver. */
   inFlight: new Map<string, InFlight>(),
@@ -604,15 +605,7 @@ function rememberSettled(key: string): void {
 
 /** Every connection hears the chat's approvals waiting and running turn (the rail's Assistant item). */
 function assistantAttentionNow(): { pending: number; turn: boolean } {
-  let pending = 0;
-  for (const line of assistantChat.pending.values()) {
-    try {
-      if ((JSON.parse(line) as Json).method !== SEND_TO_PROJECT) pending++;
-    } catch {
-      /* kept lines are JSON */
-    }
-  }
-  return { pending, turn: assistantChat.turns.size > 0 };
+  return { pending: assistantChat.pending.approvals, turn: assistantChat.turns.size > 0 };
 }
 
 function announceAttention(): void {
@@ -625,8 +618,7 @@ function announceAttention(): void {
 const NOT_ASSISTANT_OWNER = "The assistant chat is open in another view; open it here again to continue.";
 
 function assistantWorkspace(): string {
-  const home = process.env.KERYX_HOME || homedir();
-  return join(home, ".keryx", "assistant");
+  return assistantWorkspaceDir();
 }
 
 /** The JSON-RPC id of `msg` as a map key, when it has one. */
@@ -645,8 +637,8 @@ function trackAgentLine(msg: Json | null, line: string): void {
   const key = rpcKey(msg);
   if (key !== null) {
     assistantChat.pending.delete(key);
-    if (assistantChat.pending.size >= 256) assistantChat.pending.delete(assistantChat.pending.keys().next().value as string);
-    assistantChat.pending.set(key, line);
+    if (assistantChat.pending.size >= 256) assistantChat.pending.delete(assistantChat.pending.oldestKey() as string);
+    assistantChat.pending.set(key, line, msg.method);
   } else if (msg.method === "$/cancel_request") {
     const id = (msg.params as Json | undefined)?.requestId;
     if (id !== undefined) {
@@ -689,7 +681,7 @@ function assistantChatStart(ws: ServerWebSocket<Conn>): Json {
   if (previous && previous !== ws) emit(previous, "assistant://detached", { owner: "another browser tab" });
   if (assistantChat.proc && assistantChat.info) {
     // The sends the bridge is answering are not handed over: the new driver would deliver them again.
-    const handed = [...assistantChat.pending].filter(([key]) => !assistantChat.inFlight.has(key)).map(([, line]) => line);
+    const handed = assistantChat.pending.entries().filter(([key]) => !assistantChat.inFlight.has(key)).map(([, line]) => line);
     return { ...assistantChat.info, attached: true, pendingRequests: handed };
   }
   const workspace = assistantWorkspace();
@@ -832,7 +824,8 @@ async function sendClaimed(flight: InFlight, args: Json): Promise<SendAnswer> {
   const project = typeof args.project === "string" ? args.project : "";
   const text = typeof args.text === "string" ? args.text : "";
   if (!isAbsolute(project)) return refused("invalid: the project must be an absolute path");
-  if (!text.trim()) return refused("invalid: the text is empty");
+  const textProblem = sendTextProblem(text);
+  if (textProblem) return refused(textProblem);
   let real: string;
   try {
     real = realpathSync(project);
@@ -892,14 +885,6 @@ function assistantDeliveryResult(ws: ServerWebSocket<Conn>, args: Json): boolean
 
 // ---- Settings → Assistant: the same fixed argv table as src-tauri/src/assistant.rs (settings_call) ------------
 
-function settingsWord(what: string, value: unknown): string {
-  if (typeof value !== "string" || !value.trim()) throw new Error(`${what} is empty.`);
-  if (value.startsWith("--")) throw new Error(`${what} cannot start with "--".`);
-  // eslint-disable-next-line no-control-regex
-  if (value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`${what} is too long or contains control characters.`);
-  return value;
-}
-
 function settingsUsers(ids: unknown): string {
   if (!Array.isArray(ids) || ids.length === 0) throw new Error("List at least one Telegram user id.");
   if (ids.some((id) => !Number.isSafeInteger(id) || id <= 0)) throw new Error("Every Telegram user id must be a positive whole number.");
@@ -918,6 +903,8 @@ function assistantSettingsCall(action: Json): { argv: string[]; stdin?: string; 
     case "stop": return { argv: ["assistant", "stop"] };
     case "configSet": {
       const key = settingsWord("The setting name", action.key);
+      const lone = loneChatPairKeyProblem(key);
+      if (lone) throw new Error(lone);
       // chat.provider and chat.model accept an empty value: "not chosen" (review r1 F-064).
       const value = key.startsWith("chat.") && action.value === "" ? "" : settingsWord("The value", action.value);
       // The value the tab read (review r1 F-011): keryx refuses a value changed since. The `=` spelling keeps "" one argument.
@@ -940,9 +927,7 @@ function assistantSettingsCall(action: Json): { argv: string[]; stdin?: string; 
     case "configShow": return { argv: ["assistant", "config", "show", "--json"] };
     case "telegramSetToken": {
       const token = typeof action.token === "string" ? action.token.trim() : "";
-      if (!token) throw new Error("The bot token is empty.");
-      // eslint-disable-next-line no-control-regex
-      if (token.length > 512 || /[\u0000-\u001f\u007f]/.test(token)) throw new Error("The bot token is too long or contains control characters.");
+      settingsToken(token);
       return { argv: ["assistant", "telegram", "set-token"], stdin: token, secret: token };
     }
     // The Telegram writes carry what the tab read (review r1 F-011); null, [] and "" are "not set".

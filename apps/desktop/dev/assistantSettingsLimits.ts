@@ -13,6 +13,99 @@ export const MAX_SETTINGS_OUTPUT_BYTES = 4 * MAX_RIGHTS_BYTES;
 
 const utf8 = new TextEncoder();
 
+/** The largest text one `send_to_project` carries, in UTF-8 bytes (src-tauri/src/assistant_chat.rs `MAX_SEND_TEXT_BYTES`). */
+export const MAX_SEND_TEXT_BYTES = 256 * 1024;
+
+/** The longest settings word (key, value, name) and bot token, in UTF-8 bytes (src-tauri/src/assistant.rs `MAX_WORD`, `MAX_TOKEN`). */
+export const MAX_SETTINGS_WORD_BYTES = 4096;
+export const MAX_SETTINGS_TOKEN_BYTES = 512;
+
+/** Why `text` cannot be sent to a project's session, or null (the host's `check_send`: empty, then bytes). */
+export function sendTextProblem(text: string): string | null {
+  if (!text.trim()) return "invalid: the text is empty";
+  if (utf8.encode(text).length > MAX_SEND_TEXT_BYTES) return `invalid: the text is larger than ${MAX_SEND_TEXT_BYTES / 1024} KiB`;
+  return null;
+}
+
+/** Rust's `char::is_control`: every Unicode Cc code point (C0, DEL and C1), not only the ASCII ones. */
+export function hasControlChar(value: string): boolean {
+  return /\p{Cc}/u.test(value);
+}
+
+/** A settings argument the host's `word` accepts: non-empty, no leading `--`, at most 4096 bytes, no control character. */
+export function settingsWord(what: string, value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) throw new Error(`${what} is empty.`);
+  if (value.startsWith("--")) throw new Error(`${what} cannot start with "--".`);
+  if (utf8.encode(value).length > MAX_SETTINGS_WORD_BYTES || hasControlChar(value)) throw new Error(`${what} is too long or contains control characters.`);
+  return value;
+}
+
+/** A bot token the host's `telegram set-token` accepts (at most 512 bytes, no control character). */
+export function settingsToken(token: string): string {
+  if (!token) throw new Error("The bot token is empty.");
+  if (utf8.encode(token).length > MAX_SETTINGS_TOKEN_BYTES || hasControlChar(token)) throw new Error("The bot token is too long or contains control characters.");
+  return token;
+}
+
+/**
+ * `config set` writes one key. The chat's provider and model are one pair (a model belongs to its provider), so a lone
+ * `chat.provider` or `chat.model` write is refused: it would leave a model the provider does not offer
+ * (`config set-chat-model` writes both). Mirrors the `config set` refusal in src/commands/assistant.ts.
+ */
+export function loneChatPairKeyProblem(key: string): string | null {
+  return key === "chat.provider" || key === "chat.model"
+    ? `${key} is one half of the chat's provider and model pair: set both together with \`keryx assistant config set-chat-model <provider> <model>\`.`
+    : null;
+}
+
+type PendingLine = { line: string; method: string | null };
+
+/**
+ * The agent's unanswered requests by JSON-RPC id key, oldest first (src-tauri/src/assistant_chat.rs). The method is kept
+ * when a line is inserted, so counting the approvals waiting parses nothing (review r2 F-033).
+ */
+export class PendingLines {
+  private readonly lines = new Map<string, PendingLine>();
+  private sends = 0;
+
+  constructor(private readonly sendMethod: string) {}
+
+  get size(): number {
+    return this.lines.size;
+  }
+
+  /** The requests waiting that are not sends the bridge answers itself: the chat's approvals. */
+  get approvals(): number {
+    return this.lines.size - this.sends;
+  }
+
+  entries(): [string, string][] {
+    return [...this.lines].map(([key, kept]) => [key, kept.line]);
+  }
+
+  oldestKey(): string | undefined {
+    return this.lines.keys().next().value;
+  }
+
+  set(key: string, line: string, method: string | null): void {
+    this.delete(key);
+    this.lines.set(key, { line, method });
+    if (method === this.sendMethod) this.sends++;
+  }
+
+  delete(key: string): void {
+    const kept = this.lines.get(key);
+    if (!kept) return;
+    this.lines.delete(key);
+    if (kept.method === this.sendMethod) this.sends--;
+  }
+
+  clear(): void {
+    this.lines.clear();
+    this.sends = 0;
+  }
+}
+
 export function rightsTooLarge(rights: string): boolean {
   return utf8.encode(rights).length > MAX_RIGHTS_BYTES;
 }
