@@ -1,0 +1,175 @@
+# Use the assistant chat in Desktop
+
+The assistant chat is one conversation that sits above your projects. You ask it what is running, and you ask it to pass a message to a project's session. It runs in Keryx Desktop. Approvals it needs can reach you in Telegram through the assistant's own bot.
+
+The chat needs a bundled keryx new enough to know the `assistant` profile. If yours is older, the chat shows **Update keryx** and a **Check again** action.
+
+## What the assistant chat is
+
+- One chat per app, not per project. It is never listed as a project.
+- It runs `keryx acp --profile assistant` in its own process, apart from your project sessions.
+- Its workspace is `~/.keryx/assistant`. Keryx creates it when it is missing. The chat's shell and file tools start there.
+- It has its own model setting, kept apart from the model `keryx shell` uses (see [Choose the chat's model](#choose-the-chats-model)).
+
+To open it, use any of these:
+
+- the **Assistant** item at the bottom of the sidebar (it shows the Keryx mark);
+- **Assistant** under **Go to** in the command palette;
+- the **Assistant** button in the footer of the welcome screen.
+
+Switching projects keeps the same chat, the same transcript, a running turn and a waiting approval card.
+
+## What it can do
+
+The chat can see your projects and your live sessions, and it can send text to a project session. It also has the full shell tool roster, including shell commands and file edits, under the session's permission mode.
+
+| Tool | What it does | Asks you first |
+| --- | --- | --- |
+| `projects_list` | Lists the projects Keryx knows. | No |
+| `sessions_list` | Lists live sessions, with the sources it covers. | No |
+| `project_session_send` | Sends text to a session of one project. | Yes, under the session's permission mode |
+
+The shell tools follow the permission mode of the chat session:
+
+- **ask** asks for each action outside the workspace and each change to project files.
+- **trust** lifts approval for non-destructive actions.
+- **auto** lifts approval for all of them.
+
+The chat can act outside its workspace, so choose the mode with that in mind. See [Permission modes](../desktop-app.md#permission-modes).
+
+Session names come from other processes, so `sessions_list` results are treated as untrusted. After the chat calls `sessions_list` in a turn, every tool that is not read-only asks you again for the rest of that turn, even in **trust** and **auto**. This includes `project_session_send`.
+
+## Send a message to a project
+
+1. Ask the chat to tell a project something, for example "Tell the billing project to rerun its tests."
+2. Desktop shows an approval card worded as a send to a project ("send a message to a project?"). Read the text and the project, then allow or deny.
+3. After you allow, Desktop opens that project's window, or brings it forward if it is open, and submits the text to the project's session.
+4. The text appears on that session's user row with the mark **From the assistant**. It stays marked after a reload. It never sets the session's title.
+
+If you deny the approval, or the project cannot be opened, nothing is sent and the chat gets an error that names the cause.
+
+### What the chat reports back
+
+| Outcome | What it means |
+| --- | --- |
+| Sent | The session took the text as a prompt at once. |
+| Queued | The session was busy (a turn, a command such as `/compact`, or a load). The text waits in that session's queue and goes out when the session is free. |
+| Queued into a paused queue | The queue of that project is paused. The text is sent only when you resume that project's queue. The chat is told so. |
+| Not sent, with a reason | The reason starts with one of `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`, `cancelled`, `closed` or `timeout`. Each one means nothing was sent. |
+| Unknown | The text may or may not have reached a session. The chat is told to check `sessions_list` before it sends again. |
+
+### How long it waits
+
+- Desktop gives a project 30 seconds to open or come forward. If it does not, the send fails with `open-failed` and nothing is queued.
+- Desktop then waits 45 seconds for the project's session to take the text, and answers `timeout` if it does not.
+- A client states this 75 second bound to keryx when the chat starts. Keryx waits that long plus 5 seconds. If no bound is stated, keryx waits 60 seconds.
+- Up to 16 sends can wait for one project window. More than that is answered `queue-full`.
+
+### A late answer
+
+Sometimes Desktop answers after keryx stopped waiting, or after you stopped the turn. The result is not dropped. The chat shows a system note: the session the text reached after all, why nothing was sent, or that the outcome stays unknown. The note is for you. The model does not see it. It is also written to keryx's stderr.
+
+## Start a new chat
+
+Use **New chat** in the chat header.
+
+- If the chat has messages, Desktop asks "Start a new chat?" Choose **Start new chat** to go on.
+- If the chat is empty, it starts without asking.
+- Messages still waiting in the composer queue move to the new chat, paused. Choose **Resume** on the queue to send them in order, **Send now** to send one first, or delete them.
+
+## Use the chat from one window at a time
+
+The chat is a singleton. The window that opens it takes it over. Another window that shows the chat says it is open elsewhere and offers **Use here**.
+
+- **Use here** takes the chat back on the same session. It starts no new process.
+- The window that lost the chat keeps its composer queue and sends none of it.
+- When a window gets the chat back (**Use here**, Restart, or opening the view again), the queue comes back paused. Resume it, or send one item now.
+
+If the agent process exits, the view shows the error and a **Restart** action that starts one new process.
+
+## Answer approvals
+
+An approval from the assistant chat appears as a card in the chat. When the background assistant process is running and its Telegram loop is active, the same approval is also posted to the assistant's topic in Telegram. You can answer in either place. The first answer wins, and Telegram then shows the answered state.
+
+- The wait in Telegram is `deadlineSeconds` (120 by default, at most 3600). When it runs out, the Telegram message shows "Expired" without buttons, and the chat card stays the only place to answer. The deadline never allows or denies anything.
+- If the assistant process is stopped, or its Telegram bot is not set up, only the chat card is used.
+- The assistant never answers its own chat's approvals. This holds under any rights file.
+- These approvals use the assistant's own bot, never the `keryx serve` bot.
+
+To set up the bot, see the next section.
+
+## Configure it in Settings → Assistant
+
+Open **Settings** and choose the **Assistant** tab. It works without a project open, from a project window or from the welcome screen. Each section reads the saved values when the tab opens and shows what was saved after you press Save.
+
+### Process
+
+Shows whether the background assistant runs (with its pid) and a **Start** or **Stop** button. It is one process per machine; saving settings does not start it. The chat's side section shows the same process under **Background assistant**, in the row "Daemon (Telegram, inbox)", next to the live sessions and pending requests, and points here.
+
+The chat works without this process. You need it only to relay approvals to Telegram and to handle requests from other sessions.
+
+### Telegram: the assistant's own bot
+
+- **Token.** It shows only whether a token is set. Desktop hands a new token to keryx on standard input and never shows it again.
+- **Chat id and allowed users.** The supergroup (forum) for the assistant's topic, and the Telegram user ids whose presses and replies count. Nobody else can answer.
+- **Topic name.** Default is `<hostname> assistant`.
+- **Last connection error,** if any: `token-invalid`, `proxy-blocked`, `tls-untrusted` or `network-down`.
+
+### Model and timing
+
+Choose the model tiers and the deadline (`deadlineSeconds`). A running assistant picks up a new deadline with no restart.
+
+### Choose the chat's model
+
+The **Assistant chat model** section sets the provider and model of the chat itself.
+
+- It is separate from the model of `keryx shell` and of project sessions. Picking a model in the chat does not change those.
+- A new choice applies from the next **New chat**. A session already open keeps its model.
+- The chat has no endpoint of its own. It uses the endpoint `keryx shell` saved for that provider.
+- Provider and model are saved as a pair. A provider without a model is refused.
+
+### Rights
+
+The rights editor decides what the assistant may answer for each class of request. A per-project override is picked from the projects Desktop and keryx know. An override for a path that is no longer a known project is shown marked, and you can remove it with **Remove project overrides**.
+
+Some classes can never be set to `answer`: publishing, destructive actions, requests the permission layer escalated, requests from the assistant itself, and anything unknown. A save that sets one is refused, names the class, and writes nothing.
+
+### When another window changed the settings
+
+If settings changed elsewhere (another window, the CLI, or the chat's own model switch) since the tab read them, Save is refused and writes nothing. Your edits stay on screen. The newly saved values appear beside them as "Saved elsewhere: …". Fields you did not edit take the new values. Press Save a second time to write your values over the new ones, on purpose.
+
+## The same settings from the CLI
+
+Every Settings write goes through one of these verbs. For full syntax and the stale-write checks, see [`keryx assistant`](../cli-reference.md#assistant).
+
+| What | Command |
+| --- | --- |
+| Show settings | `keryx assistant config show [--json]` |
+| Deadline, tiers, topic name | `keryx assistant config set <key> <value>` |
+| The chat's provider and model | `keryx assistant config set-chat-model <provider> <model>` |
+| Bot token | `keryx assistant telegram set-token` (token on standard input) |
+| Telegram chat and users | `keryx assistant telegram set-chat <chatId> <userId,...>` |
+| Allowed users only | `keryx assistant telegram set-users <userId,...>` |
+| Topic name | `keryx assistant telegram set-topic "<name>"` |
+| Show rights | `keryx assistant rights show [--json]` |
+| Replace rights | `keryx assistant rights set < rights.json` |
+| Start, stop, status | `keryx assistant start`, `stop`, `status` |
+
+## Limits and what is not done
+
+- The Telegram path has not been run against real Telegram; it is tested only against a fake Bot API.
+- Automatic answers are not enabled. `answer` in the rights file is loaded and checked, but it acts as `suggest-only`. Nothing is answered without your button press.
+- The model does not see the late-delivery system note. It goes to you and to the log only.
+- If the owner view shows the chat while a send is delivered, the text still goes to the project session behind it. Desktop does not switch the view.
+- Hub session sync drops the "assistant" source mark and keeps only "telegram".
+
+## Troubleshooting
+
+| What you see | What to check |
+| --- | --- |
+| **Update keryx** in the chat | The bundled keryx is too old for `--profile assistant`. Update it, then choose **Check again**. |
+| The chat says it is open elsewhere | Another window holds it. Choose **Use here**. |
+| Queued text does not go out | The queue came back paused after you moved the chat. Resume it. |
+| No approval appears in Telegram | Check that the process is running, the token and chat are saved, and the status shows no connection error. Until then the chat card alone decides. |
+| A save says "Saved elsewhere" | Read the shown values, edit if needed, and press Save again. |
+| The chat reports an unknown outcome | Ask it to check `sessions_list` before it sends again. |

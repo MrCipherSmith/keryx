@@ -91,6 +91,15 @@ try {
       ["4.3.2", "8.7.6", "Keryx.app"]);
   });
 
+  // Review r1 F-037: the rail and the palette show the assistant by the Keryx mark; its Settings tab did too, not a sparkle.
+  await check("The Assistant tab carries the Keryx mark like the rail and the palette", async () => {
+    await openSettings();
+    const assistant = tab("Assistant");
+    assert.ok(assistant.querySelector("img.inline-mark"), "the Assistant tab shows the Keryx mark");
+    assert.equal(assistant.querySelector("svg"), null, "no sparkle icon");
+    assert.ok(tab("Appearance").querySelector("svg"), "the other tabs keep their icons");
+  });
+
   await check("Tabs switch by keyboard and keep the Desktop draft", async () => {
     await openSettings();
     assert.deepEqual(Array.from(host.querySelectorAll('[role="tab"]')).map((el) => el.textContent),

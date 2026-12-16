@@ -22,8 +22,24 @@ function devRemoved(): string[] {
   } catch { return []; }
 }
 
-export function useProjectCatalog() {
-  const [catalog, setCatalog] = useState<{ recent: string[]; removed: string[]; ready: boolean }>({ recent: [], removed: [], ready: false });
+/** `failed`: the last read of the catalog failed, so `recent` and `removed` are not a list that was read (review 2026-12-16 UX-101). */
+export type ProjectCatalog = { recent: string[]; removed: string[]; ready: boolean; failed: boolean };
+
+/**
+ * The local projects Desktop knows (opened lately, or saved with a configuration, minus the removed ones), or why there
+ * is no list: `loading` until the catalog is read, `failed` when it could not be. A remote (`ssh:`) project is not
+ * here. Only a list that was read can say a project is unknown.
+ */
+export function desktopProjectsOf(catalog: ProjectCatalog, configs: readonly ProjectConfig[]): readonly string[] | "loading" | "failed" {
+  if (catalog.failed) return "failed";
+  if (!catalog.ready) return "loading";
+  const removed = new Set(catalog.removed);
+  return [...catalog.recent, ...configs.filter(project => project.host === undefined).map(project => project.path)]
+    .filter(path => absolutePath(path) && !removed.has(path));
+}
+
+export function useProjectCatalog(): ProjectCatalog {
+  const [catalog, setCatalog] = useState<ProjectCatalog>({ recent: [], removed: [], ready: false, failed: false });
   useEffect(() => {
     let alive = true;
     let request = 0;
@@ -33,10 +49,10 @@ export function useProjectCatalog() {
       try {
         const settings: Settings = await settingsGet();
         if (alive && latest === request) {
-          setCatalog({ recent: settings.recentProjects, ready: true, removed: isTauri() ? settings.removedProjects ?? [] : devRemoved() });
+          setCatalog({ recent: settings.recentProjects, ready: true, failed: false, removed: isTauri() ? settings.removedProjects ?? [] : devRemoved() });
         }
       } catch {
-        if (alive && latest === request) setCatalog(state => ({ ...state, ready: true }));
+        if (alive && latest === request) setCatalog(state => ({ ...state, ready: true, failed: true }));
       }
     };
     void (async () => {
@@ -46,7 +62,7 @@ export function useProjectCatalog() {
         else off();
       }
       await refresh();
-    })().catch(() => { if (alive) setCatalog(state => ({ ...state, ready: true })); });
+    })().catch(() => { if (alive) setCatalog(state => ({ ...state, ready: true, failed: true })); });
     const refreshDev = () => setCatalog(state => ({ ...state, removed: devRemoved() }));
     window.addEventListener(REMOVED, refreshDev);
     return () => {

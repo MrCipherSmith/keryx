@@ -22,6 +22,8 @@ Use it for the clean-code lens and its rules. Run at least 3 reps: single runs v
 
 **ui** (4 cases). The frontend app (`apps/orders-web`) with Tailwind 3, theme tokens, `DESIGN.md`, an en/de/ar message catalog and a home page, as the base commit; u01 (states, accessibility and forms), u02 (AI-slop tells and copy) and u03 (layout, with measurements supplied in `apps/orders-web/layout-measurements.json` because a reviewer cannot run a browser) each add a feature with planted defects, 24 in all; u04 is a clean control. Scored like seeded (recall out of 24). Use it for `review-ui-ux` and `review-layout` and the UI rule: `review-ui-ux` runs on u01, u02 and u04, `review-layout` on u03 and u04 (use `--cases` for each lens). The case commits live on branches `bench-seeds/ui-*`; the diffs in `suites/ui/diff/` hold the same change. Truth: `bench-archive/2026-11-16/ubench/truth/uNN.json` and `uNN.decoys.json`.
 
+**ux** (4 cases). A small React back-office app (`apps/ux-eval`, README and colour/type tokens) added on top of `main` as the base commit; x01 (staff sign-up form), x02 (orders table) and x03 (AI assistant panel) carry planted usability, accessibility, deceptive-pattern and AI-UX defects, 28 in all (13, 6 and 9), each tagged with the `ux-guidelines` IDs it breaks; x04 (customers table) is a clean control. Scored like seeded (recall out of 28). Use it for `review-ui-ux` and the `ux-guidelines` corpus it cites, for example an arm with the corpus wired into Pass 2 against one without. The case commits live on branches `bench-seeds/ux-*`; the diffs in `suites/ux/diff/` hold the same change. Truth: `bench-archive/2026-12-16/xbench/truth/xNN.json` and `xNN.decoys.json`.
+
 **history** (13 cases). Past review packages: for each, the base and head commits and the 46 blocker/major findings that were later confirmed and fixed. One general reviewer reads each change cold. It measures recall against real, already-fixed defects: how much of what reviews historically had to catch a single pass catches. There is no decoy or noise measure here.
 
 ## Procedure
@@ -49,6 +51,7 @@ The planted defects, decoys and the history findings are the answer key. They ar
 - backend truth: `bench-archive/2026-11-15/bbench/truth/bNN.json` and `bNN.decoys.json`
 - frontend truth: `bench-archive/2026-11-15/fbench/truth/fNN.json` and `fNN.decoys.json`
 - ui truth: `bench-archive/2026-11-16/ubench/truth/uNN.json` and `uNN.decoys.json`
+- ux truth: `bench-archive/2026-12-16/xbench/truth/xNN.json` and `xNN.decoys.json`
 - history truth: `bench/truth/cNN.json` (findings with reviewer names stripped; the full corpus is `bench/corpus.json`)
 - old arm keys: `sealed/`
 

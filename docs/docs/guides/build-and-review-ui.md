@@ -100,5 +100,6 @@ give task success rates, time on task, satisfaction or how many users are affect
   `A11Y` entries are not legal or compliance advice.
 - Some sources refused automated fetches (MeasuringU, iso.org, several Material pages);
   the affected guidelines name the source they rely on instead.
-- No orchestrated review has been run with the corpus on a real UI yet, so how often
-  reviewers cite guideline IDs in practice is not measured.
+- The review path is checked on seeded screens, not on a production UI: one emulated run of
+  `review-ui-ux` found every planted defect and cited guideline IDs. Recall over repeated runs
+  is measured with the `ux` suite of `bench/rules-ab`; field use is not measured.

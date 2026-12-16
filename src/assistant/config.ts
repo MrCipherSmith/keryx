@@ -55,9 +55,16 @@ function chatName(value: unknown, where: string): { ok: true; value: string | nu
   return { ok: true, value };
 }
 
+/**
+ * `unreadable`: config.json is there and could not be read (permissions, a directory in the way): the operator cannot
+ * tell what it holds. `invalid`: it was read and its content is refused. `reason` is the sentence for either
+ * (review r1 F-057).
+ */
+export type LoadConfigFailureKind = "unreadable" | "invalid";
+
 export type LoadConfigResult =
   | { ok: true; config: AssistantConfig; source: "defaults" | "file" }
-  | { ok: false; reason: string };
+  | { ok: false; kind: LoadConfigFailureKind; reason: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -81,34 +88,38 @@ function tier(value: unknown, where: string): { ok: true; value: AssistantTier }
     : { ok: false, reason: `${where} must be "light" or "standard"` };
 }
 
+function invalid(reason: string): { ok: false; kind: "invalid"; reason: string } {
+  return { ok: false, kind: "invalid", reason };
+}
+
 /** Validate a parsed `config.json` over the defaults. Pure. */
 export function parseAssistantConfig(raw: unknown): LoadConfigResult {
-  if (!isRecord(raw)) return { ok: false, reason: "config.json must be a JSON object" };
+  if (!isRecord(raw)) return { ok: false, kind: "invalid", reason: "config.json must be a JSON object" };
   const config = defaultAssistantConfig();
   const top = unknownKeys(raw, ["telegram", "deadlineSeconds", "breaker", "tiers", "chat"], "config.json");
-  if (top !== undefined) return { ok: false, reason: top };
+  if (top !== undefined) return invalid(top);
 
   if (raw.deadlineSeconds !== undefined) {
     const parsed = positiveInt(raw.deadlineSeconds, "deadlineSeconds", MAX_DEADLINE_SECONDS);
-    if (!parsed.ok) return parsed;
+    if (!parsed.ok) return invalid(parsed.reason);
     config.deadlineSeconds = parsed.value;
   }
 
   if (raw.telegram !== undefined) {
-    if (!isRecord(raw.telegram)) return { ok: false, reason: "telegram must be an object" };
+    if (!isRecord(raw.telegram)) return { ok: false, kind: "invalid", reason: "telegram must be an object" };
     const extra = unknownKeys(raw.telegram, ["topicName", "chatId", "allowedUserIds"], "telegram");
-    if (extra !== undefined) return { ok: false, reason: extra };
+    if (extra !== undefined) return invalid(extra);
     const chatId = raw.telegram.chatId;
     if (chatId !== undefined) {
       if (typeof chatId !== "number" || !Number.isSafeInteger(chatId) || chatId === 0) {
-        return { ok: false, reason: "telegram.chatId must be a non-zero whole number" };
+        return { ok: false, kind: "invalid", reason: "telegram.chatId must be a non-zero whole number" };
       }
       config.telegram.chatId = chatId;
     }
     const allowed = raw.telegram.allowedUserIds;
     if (allowed !== undefined) {
       if (!Array.isArray(allowed) || allowed.length === 0 || allowed.length > 100 || !allowed.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
-        return { ok: false, reason: "telegram.allowedUserIds must be a non-empty list of positive whole numbers" };
+        return { ok: false, kind: "invalid", reason: "telegram.allowedUserIds must be a non-empty list of positive whole numbers" };
       }
       config.telegram.allowedUserIds = [...new Set(allowed as number[])];
     }
@@ -116,44 +127,44 @@ export function parseAssistantConfig(raw: unknown): LoadConfigResult {
     if (name !== undefined && name !== null) {
       // Telegram caps a forum topic name at 128 characters.
       if (typeof name !== "string" || name.trim().length === 0 || name.length > 128) {
-        return { ok: false, reason: "telegram.topicName must be a non-empty string of at most 128 characters" };
+        return { ok: false, kind: "invalid", reason: "telegram.topicName must be a non-empty string of at most 128 characters" };
       }
       config.telegram.topicName = name;
     }
   }
 
   if (raw.breaker !== undefined) {
-    if (!isRecord(raw.breaker)) return { ok: false, reason: "breaker must be an object" };
+    if (!isRecord(raw.breaker)) return { ok: false, kind: "invalid", reason: "breaker must be an object" };
     const extra = unknownKeys(raw.breaker, ["consecutive", "flood"], "breaker");
-    if (extra !== undefined) return { ok: false, reason: extra };
+    if (extra !== undefined) return invalid(extra);
     for (const key of ["consecutive", "flood"] as const) {
       if (raw.breaker[key] === undefined) continue;
       const parsed = positiveInt(raw.breaker[key], `breaker.${key}`, 10_000);
-      if (!parsed.ok) return parsed;
+      if (!parsed.ok) return invalid(parsed.reason);
       config.breaker[key] = parsed.value;
     }
   }
 
   if (raw.tiers !== undefined) {
-    if (!isRecord(raw.tiers)) return { ok: false, reason: "tiers must be an object" };
+    if (!isRecord(raw.tiers)) return { ok: false, kind: "invalid", reason: "tiers must be an object" };
     const extra = unknownKeys(raw.tiers, ["triage", "judgement"], "tiers");
-    if (extra !== undefined) return { ok: false, reason: extra };
+    if (extra !== undefined) return invalid(extra);
     for (const key of ["triage", "judgement"] as const) {
       if (raw.tiers[key] === undefined) continue;
       const parsed = tier(raw.tiers[key], `tiers.${key}`);
-      if (!parsed.ok) return parsed;
+      if (!parsed.ok) return invalid(parsed.reason);
       config.tiers[key] = parsed.value;
     }
   }
 
   if (raw.chat !== undefined) {
-    if (!isRecord(raw.chat)) return { ok: false, reason: "chat must be an object" };
+    if (!isRecord(raw.chat)) return { ok: false, kind: "invalid", reason: "chat must be an object" };
     const extra = unknownKeys(raw.chat, ["provider", "model"], "chat");
-    if (extra !== undefined) return { ok: false, reason: extra };
+    if (extra !== undefined) return invalid(extra);
     for (const key of ["provider", "model"] as const) {
       if (raw.chat[key] === undefined) continue;
       const parsed = chatName(raw.chat[key], `chat.${key}`);
-      if (!parsed.ok) return parsed;
+      if (!parsed.ok) return invalid(parsed.reason);
       config.chat[key] = parsed.value;
     }
   }
@@ -167,13 +178,13 @@ export function loadAssistantConfig(dir?: string): LoadConfigResult {
   if (!read.ok) {
     return isDefiniteAbsence(read.reason)
       ? { ok: true, config: defaultAssistantConfig(), source: "defaults" }
-      : { ok: false, reason: `config.json cannot be read (${read.reason})` };
+      : { ok: false, kind: "unreadable", reason: `config.json cannot be read (${read.reason})` };
   }
   let raw: unknown;
   try {
     raw = JSON.parse(read.text);
   } catch {
-    return { ok: false, reason: "config.json is not valid JSON" };
+    return invalid("config.json is not valid JSON");
   }
   return parseAssistantConfig(raw);
 }

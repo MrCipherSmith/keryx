@@ -582,6 +582,12 @@ is what the keryx desktop app launches, and is open to any ACP client:
   `session/prompt` takes `_meta.keryx.terminalResults` (the results of the
   desktop's Run button), only from a client that advertised
   `_meta.keryx.terminalResults: true` in its `initialize` client capabilities.
+- **Assistant-sent prompts:** `session/prompt` also takes
+  `_meta.keryx.source: "assistant"`, which Keryx Desktop sets on a text the
+  assistant chat sent to this session. keryx stores it with the message
+  (`context.jsonl` `source`), replays it as `_meta.keryx.source` on the
+  `user_message_chunk`, and never names the session from it. Any other value
+  is ignored.
 
 `assistant` is the operator assistant's chat, which the desktop app launches
 for its Assistant view. It behaves as `shell` in every point above, with these
@@ -589,11 +595,20 @@ differences:
 
 - **Root:** every session is bound to the assistant workspace
   (`~/.keryx/assistant`, created owner-only when missing), whatever `cwd` the
-  client sends, and also when a parent directory is a git repository.
+  client sends, and also when a parent directory is a git repository (the
+  workspace and its parent `~/.keryx` are owner-only). Session listing and
+  loading, `_keryx/hub_sessions`, `_keryx/hub_session_pull` and
+  `_keryx/routing/get|set` use the workspace too and ignore the `cwd` the client
+  sends; in the `shell` profile they keep reading the client's project.
 - **Tools:** the `shell` roster plus `projects_list` (the project registry:
   name, path, projectId, state), `sessions_list` (the machine's live sessions
   with the sources that saw them, and which sources answered) and
-  `project_session_send {project, text, newSession?}`. The send is gated by
+  `project_session_send {project, text, newSession?}`. The `sessions_list`
+  result is untrusted: session names are other processes' text, so a
+  `project_session_send` later in the same turn asks the operator in every
+  permission mode (`trust` and `auto` included). `project` may also be given
+  as `projects_list` shows it (control characters stripped), and the send's
+  approval is a tool call of ACP kind `other`. The send is gated by
   the session's permission mode like any other mutating tool; only after it
   is allowed does keryx send the agent → client request
   `_keryx/assistant/send_to_project {sessionId, project, text, newSession}`
@@ -612,14 +627,26 @@ differences:
   carries `paused: true`: the text is sent only when the operator resumes that
   project's queue, and the tool result says so (`sent: false, queued: true,
   paused: true`). At most 16 texts wait for one project view (more answer
-  `queue-full`), and Desktop answers `timeout` when the session has not taken
-  the text after 45 s. A refusal reason starts with one of `invalid`,
+  `queue-full`). Desktop answers `open-failed` when the project has not opened
+  within 30 s, and `timeout` when its session has not taken the text 45 s
+  after that. A refusal reason starts with one of `invalid`,
   `path-missing`, `open-failed`, `queue-full`, `not-ready`, `cancelled` (keryx
   withdrew the send before a session took it), `closed`, `timeout`; each means
   nothing was sent. A text the session took but did not report on within a
   further 120 s, or whose view closed first, is answered with a JSON-RPC error
-  (code `-32000`) saying whether it was sent is unknown. keryx waits 60 s for
-  the answer, then reports that whether the text reached a session is unknown.
+  (code `-32000`) saying whether it was sent is unknown.
+- **Send wait:** a client states the longest it takes to answer a send whose
+  text no session took as `clientCapabilities._meta.keryx.assistantSendToProjectAnswerMs`
+  at `initialize`; Desktop states its open bound plus its session wait (75 s).
+  keryx waits that long plus 5 s (the stated bound is held to at most 10 min),
+  or 60 s for a client that states none. Past its wait the tool reports that
+  whether the text reached a session is unknown and to check `sessions_list`
+  before sending again. An answer that arrives after keryx stopped waiting
+  (its wait ran out, or the turn was stopped, whether or not a view had taken
+  the text; a stop before any view took it gives a late `cancelled`) is not
+  lost: keryx writes it into the assistant chat as a system note (the session
+  the text reached after all, or why nothing was sent) and logs it to stderr.
+  The note is shown to the operator only; the model never sees it.
 - **Model:** the chat starts on `chat.provider`/`chat.model` of the assistant
   config when both are set (flags win), on keryx shell's saved selection
   otherwise; a model picked in the chat is saved to those keys. They are read
@@ -3426,11 +3453,11 @@ keryx assistant rights set [--expected-revision <n>] < rights.json
 | `telegram set-chat <chatId> <allowedUserId,...>` | Save the supergroup (forum) the assistant's topic lives in and the Telegram user ids whose presses and replies count. Nobody else can answer; with no list, nobody can. `--expected-chat <id> --expected-users <list>` (both or neither) name the chat id and the user ids you read with `config show` (an empty value, `--expected-chat=`, for not set; the ids as a comma list): when the stored chat or users differ, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. Settings → Assistant always passes them. |
 | `telegram set-users <allowedUserId,...>` | Replace only the allowed Telegram user ids, keeping the chat. Every id must be a positive whole number. A running assistant uses the new list from its next press or poll. `--expected-users <list>` names the list you read (`--expected-users=` for not set): when the stored list differs, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. |
 | `telegram set-topic "<topic name>"` | Name the assistant's forum topic (at most 128 characters). Without it the topic is `<hostname> assistant`. `--expected-topic <name>` names the topic name you read (`--expected-topic=` for not set): when the stored name differs, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. |
-| `config set <key> <value>` | Change one setting in the assistant's `config.json`: `deadlineSeconds` (1–3600), `tiers.triage` or `tiers.judgement` (`light` or `standard`), `telegram.topicName`, `chat.provider`, `chat.model`. The value is checked by the same rules the assistant applies when it loads the file. An unknown key or a bad value is refused by name, exits 1, and leaves the file as it was. A running assistant uses the new deadline, tiers and topic name from its next request, press or poll, with no restart. `chat.provider` and `chat.model` choose the provider and model of the assistant's own chat (`keryx acp --profile assistant`), as Settings → Assistant does; each is a name of at most 200 characters with no spaces, and an empty value means not chosen. The chat reads them for every new chat session, so a running chat uses them from its next session. They never change the model of `keryx shell` or of project sessions, and the request decider keeps resolving its model from the tiers. `--expected <value>` names the value of `<key>` you read with `config show` (the default counts when the file does not set the key; a deadline as a whole number; `--expected=` for a chat name not chosen): when the stored value differs, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. An expected flag of this or a Telegram verb given with no value, or with one it cannot read, is refused before anything is written. Without the flag the key is written whatever it holds, as before; Settings → Assistant always passes it for the deadline and the tiers. |
-| `config set-chat-model <provider> <model>` | Write `chat.provider` and `chat.model` together, as one choice, in one locked edit of `config.json` through the same validator as `config set`, so a new chat session never starts on the new provider with the old model. `""` for a name is not chosen; a model needs its provider. An invalid pair is refused by name, exits 1, and neither key is written. This applies immediately: the assistant chat starts its next new chat session on the pair, with no restart; a session already open keeps its model. `--expected-provider <provider> --expected-model <model>` (both or neither; `""` for not chosen) name the pair you read: when the stored pair differs, the write is refused inside the lock with `Not saved (stale): …`, exit 1, and nothing is written. Settings → Assistant saves the chat model this way. |
+| `config set <key> <value>` | Change one setting in the assistant's `config.json`: `deadlineSeconds` (1–3600), `tiers.triage` or `tiers.judgement` (`light` or `standard`), `telegram.topicName`. The value is checked by the same rules the assistant applies when it loads the file. An unknown key or a bad value is refused by name, exits 1, and leaves the file as it was. A running assistant uses the new deadline, tiers and topic name from its next request, press or poll, with no restart. `chat.provider` and `chat.model` choose the provider and model of the assistant's own chat (`keryx acp --profile assistant`), as Settings → Assistant does, but they are one choice and `config set` refuses either one on its own (exit 1, the file unchanged), pointing to `config set-chat-model`, so a lone provider or model is never stored. The chat reads the pair for every new chat session, so a running chat uses it from its next session. They never change the model of `keryx shell` or of project sessions, and the request decider keeps resolving its model from the tiers. `--expected <value>` names the value of `<key>` you read with `config show` (the default counts when the file does not set the key; a deadline as a whole number): when the stored value differs, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. An expected flag of this or a Telegram verb given with no value, or with one it cannot read, is refused before anything is written. Without the flag the key is written whatever it holds, as before; Settings → Assistant always passes it for the deadline and the tiers. |
+| `config set-chat-model <provider> <model>` | Write `chat.provider` and `chat.model` together, as one choice, in one locked edit of `config.json` through the same validator as `config set`, so a new chat session never starts on the new provider with the old model. `""` for a name is not chosen; a model needs its provider (Settings → Assistant also refuses a provider without a model). An invalid pair is refused by name, exits 1, and neither key is written. This applies immediately: the assistant chat starts its next new chat session on the pair, with no restart; a session already open keeps its model. `--expected-provider <provider> --expected-model <model>` (both or neither; `""` for not chosen) name the pair you read: when the stored pair differs, the write is refused inside the lock with `Not saved (stale): …`, exit 1, and nothing is written. Settings → Assistant saves the chat model this way. |
 | `config show [--json]` | Print the assistant's settings as it loads `config.json`: the file's path (or that the defaults apply), `deadlineSeconds`, `tiers.triage`, `tiers.judgement`, the breaker, the Telegram chat id, allowed user ids and topic name (`(not set)` / `(default)` when absent), and `chat.provider` and `chat.model` (`(not chosen)` when absent). It never prints the bot token, which is not in `config.json`. A file the assistant would refuse is reported with its reason and exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, config: { deadlineSeconds, tiers, breaker, telegram: { chatId, allowedUserIds, topicName }, chat: { provider, model } } }` (`chatId`, `topicName`, `provider` and `model` `null`, `allowedUserIds` `[]` when not set), or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
 | `rights show [--json]` | Print the rights file: its path, `revision`, the default, the per-class and per-project rights, and the floor classes. With no file, every class is `suggest-only`. A file the assistant would refuse (a write bit, invalid content) is reported with exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, revision, rightsVersion, floorClasses, rights }`, or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
-| `rights set` | Replace the rights file with the JSON document read from standard input (`keryx assistant rights set < rights.json`). The document is checked by the assistant's own loader rules: one that sets a floor class or `"default"` to `"answer"` is refused, naming the class, and nothing is written. An accepted file is written read-only (mode `0444`, replacing the old read-only file in one step) with `revision` one above the previous file's; any `revision` in the input is replaced. The running assistant reads it on its next request; the assistant itself never writes this file. Unparseable input exits 2, a refusal 1. `--expected-revision <n>` makes the write conditional: `n` is the `revision` you read (`rights show --json`; `0` when it is `null`, no file yet). When the file is at another revision, another editor saved since, and the write is refused inside the writer's lock with `Rights not saved (stale): …`, exit 1, and nothing is written. Without the flag the file is replaced whatever its revision, as before. Settings → Assistant always passes it. |
+| `rights set` | Replace the rights file with the JSON document read from standard input (`keryx assistant rights set < rights.json`). The document is checked by the assistant's own loader rules: one that sets a floor class or `"default"` to `"answer"` is refused, naming the class, and nothing is written. An accepted file is written read-only (mode `0444`, replacing the old read-only file in one step) with `revision` one above the previous file's; any `revision` in the input, whatever its value, is replaced. The running assistant reads it on its next request, but an assistant process started before keryx was upgraded to this version refuses the `revision` key, so restart it (the success message says so). If the file is renamed into place and then fails the read-back, the message is `Rights written but not verified: …` (the file is on disk; run `rights show`), not `Nothing was written`; the assistant itself never writes this file. Unparseable input exits 2, a refusal 1. `--expected-revision <n>` makes the write conditional: `n` is the `revision` you read (`rights show --json`; `0` when it is `null`, no file yet). When the file is at another revision, another editor saved since, and the write is refused inside the writer's lock with `Rights not saved (stale): …`, exit 1, and nothing is written. Without the flag the file is replaced whatever its revision, as before. Settings → Assistant always passes it. |
 | `run` | The foreground loop `start` spawns. Not meant to be typed: it stops on `SIGTERM` or `SIGINT`, and removes its lock and pid files on the way out. |
 | `--json` | With `status` or `pending`: print the same JSON the Shell `/assistant` command and the Desktop panel render. With `config show` and `rights show`: the views described above. |
 
@@ -3439,8 +3466,11 @@ keryx assistant rights set [--expected-revision <n>] < rights.json
 bot token file holds a usable token: `true` or `false`, never the token), `chatId`
 (the Telegram chat id saved in `config.json`, from the moment it is saved and before
 the token too; `null` when none is saved or the file cannot be used), `sourcesCovered`,
-`sessions` (`sessionId`, `name`, `project`, `source`, `pendingCount`) and
-`pending`. The plain-text `status` shows the chat id as `Telegram chat: <id>` or
+`sessions` (`sessionId`, `name`, `project`, `source`, `pendingCount`),
+`projects` (every registered project and every live session's project, raw and
+sorted: the exact keys a per-project rights override matches, unlike the
+redacted and clipped `sessions[].project`; `null` when the project registry
+could not be read) and `pending`. The plain-text `status` shows the chat id as `Telegram chat: <id>` or
 `Telegram chat: (not set)`. `pending --json` prints the `pending` array: `id`, `sessionId`,
 `project`, `class`, `kind`, `tool`, `raisedAt`, `status`. Neither carries a
 token, a Telegram user id or the arguments of a request. `config show` does print

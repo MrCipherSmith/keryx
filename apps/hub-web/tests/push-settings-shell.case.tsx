@@ -81,6 +81,9 @@ describe("notifications page inside the shell", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { level: 1, name: "Notifications" })).toBeInTheDocument();
     expect(window.location.search).toBe("?view=notifications");
+    // The heading is there in the page's first commit, before its mount effect has read the browser:
+    // wait for that read to land so the test does not end with it still pending.
+    expect(await screen.findByRole("button", { name: en.enable })).toBeInTheDocument();
   });
 
   test("the page does not wait for the project list", async () => {

@@ -74,6 +74,11 @@ export interface AcpHubSessionsHost {
    * given: the recorded model is kept, and `session/load` names it when it cannot run it.
    */
   readonly isModelConfigured?: (recorded: SessionRecordedModel) => boolean | Promise<boolean>;
+  /**
+   * The assistant profile's workspace (flow 542, r1 F-052): when given, both requests use what it returns instead of
+   * the `cwd` the client sent (which is still checked for shape). Not given (shell profile): the client's project.
+   */
+  readonly pinnedCwd?: () => string;
 }
 
 /** One stored session as `_keryx/hub_sessions` lists it. */
@@ -226,6 +231,7 @@ export function createHubSessionsHandlers(host: AcpHubSessionsHost): AcpHubSessi
   const running = new Set<AbortController>();
   const byRequestId = new Map<string, AbortController>();
   let closed = false;
+  const pinnedOr = (requested: string): string => host.pinnedCwd?.() ?? requested;
   const keyOf = (id: JsonRpcId | undefined): string | undefined => (id === undefined || id === null ? undefined : `${typeof id}:${id}`);
 
   function begin(id: JsonRpcId | undefined, deadlineMs: number): RequestScope {
@@ -272,7 +278,7 @@ export function createHubSessionsHandlers(host: AcpHubSessionsHost): AcpHubSessi
   async function handleList(params: unknown, context?: { readonly id?: JsonRpcId }): Promise<AcpHubSessionsResponse> {
     const method = KERYX_ACP_EXTENSION_METHODS.hubSessions;
     host.requireInitialized(method);
-    const cwd = requireCwd(requireObjectParams(params, method), method);
+    const cwd = pinnedOr(requireCwd(requireObjectParams(params, method), method));
     const scope = begin(context?.id, HUB_SESSIONS_LIST_DEADLINE_MS);
     const stopped = (): AcpHubSessionsResponse => ({ unavailable: earlyEndRefusal(scope.ended() ?? "cancelled", HUB_SESSIONS_LIST_DEADLINE_MS, LIST_WORDS) });
     try {
@@ -292,7 +298,7 @@ export function createHubSessionsHandlers(host: AcpHubSessionsHost): AcpHubSessi
     const method = KERYX_ACP_EXTENSION_METHODS.hubSessionPull;
     host.requireInitialized(method);
     const obj = requireObjectParams(params, method);
-    const cwd = requireCwd(obj, method);
+    const cwd = pinnedOr(requireCwd(obj, method));
     const hubSessionId = requireHubSessionId(obj, method);
     const confirmed = requireMismatchConfirmation(obj, method);
     const scope = begin(context?.id, HUB_SESSION_PULL_DEADLINE_MS);

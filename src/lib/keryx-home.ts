@@ -38,7 +38,8 @@ export function userStoreRoot(env: NodeJS.ProcessEnv = process.env, homeDir?: st
  * Never creates directories.
  */
 export function assistantWorkspaceDir(env: NodeJS.ProcessEnv = process.env, homeDir?: string): string {
-  return path.join(userStoreRoot(env, homeDir), "assistant");
+  // Absolute, so the registry, the held-session check and every store key see one path even for a relative `KERYX_HOME`.
+  return path.resolve(userStoreRoot(env, homeDir), "assistant");
 }
 
 export interface UserStorePaths {

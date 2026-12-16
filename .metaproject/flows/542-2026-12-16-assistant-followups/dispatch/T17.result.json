@@ -1,0 +1,87 @@
+{
+  "task_id": "task-17",
+  "task_name": "Rust: redacting Debug, chat owner view, bridge cycle, lone chat-model refusal (Desktop)",
+  "task_type": "fix",
+  "status": "success",
+  "description": "r1:F-036: SettingsAction::TelegramSetToken now holds a BotToken newtype (serde transparent) whose Debug prints [redacted], and CliCall has a hand-written Debug that shows argv and timeout, stdin only as '<N bytes>' and the secret as [redacted]. Owner decision r2 F-014/F-032: settings_call refuses configSet of chat.provider or chat.model (any value, empty included) before anything runs, with keryx's exact sentence from setAssistantConfigValue (src/assistant/config-write.ts): '<key> is not written on its own: the chat's provider and model are one choice; use `keryx assistant config set-chat-model <provider> <model>`'. The chat.* empty-value and chat_name branches of configSet are gone (no other chat.* key is settable). The dev bridge's loneChatPairKeyProblem now uses the same sentence. r1:F-068: Inner::over_cap/take_over_cap take a `keep` label that is never closed; close_over_cap passes AssistantChat::owner() (read before the registry lock), so the view driving the chat is never evicted to keep the background under MAX_BACKGROUND. r2:F-008: Inner::shows became Inner::own_view returning OwnView { Elsewhere, InFront, Hidden }; show_project_for_assistant now runs that check inside project_transition and, when the chat's own view shows the target but another project hides it, brings it forward with activate_project before the text is queued (InFront keeps the old touch-only path; Elsewhere switches as before). r1:F-049: bridge.rs no longer names assistant_chat. Route::Assistant became Route::Sink(EventSink), a struct of three fn pointers (line, error, exited); bridge exposes spawn_with_sink(app, sink, config, fs_root) and StartInfo::bundled(program, log_path). ASSISTANT_ACP_ARGS, AssistantLaunch, assistant_launch, launch_assistant and create_private_dir moved into assistant_chat.rs (now private), which passes its agent_line/agent_error/agent_exited (now private) as the sink, so the dependency runs one way, assistant_chat -> bridge. The two assistant_launch tests moved with the code unchanged.",
+  "files_modified": [
+    "apps/desktop/src-tauri/src/assistant.rs",
+    "apps/desktop/src-tauri/src/projects.rs",
+    "apps/desktop/src-tauri/src/bridge.rs",
+    "apps/desktop/src-tauri/src/assistant_chat.rs",
+    "apps/desktop/dev/assistantSettingsLimits.ts",
+    "apps/desktop/src/test/assistantSettingsBridge.test.ts"
+  ],
+  "files_created": [
+    ".metaproject/flows/542-2026-12-16-assistant-followups/dispatch/T17.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass: cargo clippy --all-targets -- -D warnings in apps/desktop/src-tauri, exit 0",
+  "type_check_result": "Rust: pass (cargo build of tests and clippy). TypeScript: apps/desktop `bun run build` exit 2, run twice, both times with the same 6 TS6133 errors only in root files no lane in this worktree has modified (src/harness/policy/engine.ts x2, src/hub/remote-v2/index.ts, src/hub/remote-v2/sessions.ts, src/sac/proposal-lifecycle.ts, src/security/detect/injection/adapter.ts); no error in any file this task touched. Not fixed: outside my files.",
+  "test_result": "cargo test in apps/desktop/src-tauri: 432 passed, 0 failed, 1 ignored (lib), doc/integration targets 0 failed. RED before the fixes (run on the worktree sources with only the new tests and signature stubs in place; nothing checked out), all five failed at runtime: assistant::tests::assistant_settings_refuse_a_lone_chat_provider_or_model_write_as_keryx_does (unwrap_err on an Ok lone write), assistant::tests::assistant_settings_debug_never_prints_the_bot_token (Debug printed the token), projects::tests::over_cap_never_closes_the_assistant_chat_owner (owner evicted while `keep` was ignored), projects::tests::assistant_send_to_the_chat_views_own_project_reuses_that_view_and_brings_it_forward (own_view stub with today's behaviour returned InFront for a hidden view), bridge::tests::the_process_host_names_no_feature_module (bridge.rs code named assistant_chat on 3 lines). GREEN after. apps/desktop `bun test src/test/assistantSettingsBridge.test.ts`: RED 6 pass 1 fail (old dev-bridge sentence), GREEN 7 pass 0 fail. Full `bun test src` in apps/desktop was not run.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "partial: AC1 and AC2 for the T17 items (r1 F-036, r1 F-068, r2 F-008, r1 F-049, and the native half of r2 F-014/F-032) are met with red-then-green tests; AC3 and AC5 belong to other tasks; AC4's `bun run build` fails on 6 TS6133 errors in root src files outside this task (see type_check_result); cargo test and clippy pass.",
+  "skill_drift": "none",
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "read" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "read" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "read" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "read" },
+    { "path": ".metaproject/rules/core/security-baseline.mdc", "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee", "how": "n/a" },
+    { "path": ".metaproject/rules/core/async-patterns.mdc", "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa", "how": "read" },
+    { "path": ".metaproject/rules/core/concurrency-patterns.mdc", "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa", "how": "read" },
+    { "path": ".metaproject/rules/core/cli-interface-design.mdc", "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043", "how": "n/a" }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "r2 F-008 case (b): when the chat's own view shows the chat (the SPA's assistant view) and the send targets that view's own project, the text still goes to the project session behind the chat view; only the hidden-view case (a) is brought forward. Whether to switch the view to the session is a UX call nobody decided.",
+      "where": "apps/desktop/src-tauri/src/projects.rs show_project_for_assistant (OwnView::InFront)"
+    },
+    {
+      "what": "A hidden project view with a send_to_project delivery waiting (not yet taken) can still be closed over the cap by a later activation; view_closed answers it 'closed: ... nothing was sent'. Only the chat's owner view is protected by F-068's fix.",
+      "where": "apps/desktop/src-tauri/src/projects.rs Inner::over_cap"
+    },
+    {
+      "what": "The module doc of assistant_chat.rs still says 'Nothing here touches projects', but send_to_project calls projects::show_project_for_assistant and projects calls back into assistant_chat (release -> view_closed, close_over_cap -> owner): a second intra-crate cycle, projects <-> assistant_chat, untouched by F-049 (which was about bridge).",
+      "where": "apps/desktop/src-tauri/src/assistant_chat.rs module doc; projects.rs release/close_over_cap"
+    },
+    {
+      "what": "apps/desktop `bun run build` fails on 6 TS6133 unused-variable errors in root src files (harness/policy/engine.ts, hub/remote-v2/index.ts and sessions.ts, sac/proposal-lifecycle.ts, security/detect/injection/adapter.ts), which the worktree has not modified.",
+      "where": "src/harness/policy/engine.ts, src/hub/remote-v2/, src/sac/proposal-lifecycle.ts, src/security/detect/injection/adapter.ts"
+    }
+  ],
+  "assumptions": [
+    "\"Same wording as keryx\" means the exact sentence of setAssistantConfigValue in src/assistant/config-write.ts (no trailing period), not the dev bridge's earlier sentence; the dev bridge mirror and its test were changed to that sentence too.",
+    "The Rust wording test reads src/assistant/config-write.ts at test time via CARGO_MANIFEST_DIR/../../../ (the crate lives in the monorepo); it fails loudly if the file moves.",
+    "F-049's EventSink is a struct of three fn pointers rather than a trait object: one implementer, no dyn, and the route stays Copy."
+  ],
+  "behavior_changes": [
+    {
+      "description": "Desktop native Settings: a configSet of chat.provider or chat.model alone is refused before keryx runs, with keryx's own sentence. The Settings tab writes the pair through configSetChatModel, so the UI does not reach this path.",
+      "user_visible": false,
+      "needs_operator": false
+    },
+    {
+      "description": "send_to_project to the project the chat's own view shows, while another project hides that view in its window (an earlier send switched it), now brings that view forward before the text is delivered (r2 F-008 case a, per R21 'opens or focuses that project's window').",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "The project view driving the assistant chat is never closed to keep the background views under MAX_BACKGROUND (6), so at most one idle view more than the cap can stay open.",
+      "user_visible": false,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [
+    {
+      "path": "apps/desktop/dev/bridge.ts",
+      "reason": "not needed: it already calls loneChatPairKeyProblem, whose sentence changed in assistantSettingsLimits.ts"
+    },
+    {
+      "path": "src/assistant/config-write.ts",
+      "reason": "read only: the source of keryx's wording"
+    }
+  ],
+  "notes": "Dispatch constraints kept: no commit, stash or git add; flow.json, acceptance criteria and docs not edited; cargo built only into apps/desktop/src-tauri/target. F-049 is the full fix the review suggested (sink route + launch spec moved), not a partial one; what it leaves is the separate projects <-> assistant_chat cycle (noticed_not_touched). The keryx-wording drift check was seen failing once on a real mismatch (TypeScript's escaped backticks) before the test unescaped them, which shows it can fail. docs_needed: none from T17; the lone-pair refusal text is keryx's existing text, and the F-008/F-068 changes are Desktop window behaviour covered by R21's 'opens or focuses that project's window'. Not verified: the native app was not run, so the bring-forward path (activate_project from show_project_for_assistant) and the eviction guard were checked through Inner-level unit tests only."
+}

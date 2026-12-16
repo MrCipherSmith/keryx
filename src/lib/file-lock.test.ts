@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { withFileLock, withFileLockAsync } from "./file-lock";
 
@@ -19,6 +19,40 @@ function plantAbandoned(lock: string): void {
   writeFileSync(lock, "crashed-holder");
   const old = new Date(Date.now() - 60_000);
   utimesSync(lock, old, old);
+}
+
+const FILE_LOCK = path.join(import.meta.dir, "file-lock.ts");
+
+/** A lock taken by a real keryx holder that was then killed inside its section: the lock names a pid that is gone. */
+function plantKilledHolder(lock: string): void {
+  const child = Bun.spawnSync([
+    process.execPath,
+    "-e",
+    `const { withFileLock } = await import(${JSON.stringify(FILE_LOCK)}); withFileLock(${JSON.stringify(lock)}, () => process.kill(process.pid, "SIGKILL"));`,
+  ]);
+  expect(child.signalCode).toBe("SIGKILL");
+  expect(existsSync(lock)).toBe(true);
+}
+
+/** A keryx holder that takes the lock and keeps it, alive, until `stop` kills it. */
+async function liveHolder(lock: string, ready: string): Promise<{ stop: () => Promise<void> }> {
+  const child = Bun.spawn([
+    process.execPath,
+    "-e",
+    `const { writeFileSync } = await import("node:fs"); const { withFileLock } = await import(${JSON.stringify(FILE_LOCK)});
+     withFileLock(${JSON.stringify(lock)}, () => { writeFileSync(${JSON.stringify(ready)}, "held"); Bun.sleepSync(60_000); });`,
+  ]);
+  const until = Date.now() + 10_000;
+  while (!existsSync(ready)) {
+    if (Date.now() > until) throw new Error("the live holder never took the lock");
+    await Bun.sleep(5);
+  }
+  return {
+    stop: async () => {
+      child.kill("SIGKILL");
+      await child.exited;
+    },
+  };
 }
 
 type Lock = <T>(lockPath: string, fn: () => T, options?: Parameters<typeof withFileLock>[2]) => Promise<T | null>;
@@ -77,6 +111,87 @@ for (const [name, lock] of variants) {
         rmSync(root, { recursive: true, force: true });
       }
     });
+
+    test("the lock names its holder: nonce, pid and host, one per line", async () => {
+      const root = scratch();
+      try {
+        const file = path.join(root, "x.lock");
+        const body = await lock(file, () => readFileSync(file, "utf8"));
+        expect(body?.split("\n").slice(1)).toEqual([String(process.pid), hostname()]);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    // Flow 542 review (highload F-001): an age threshold short enough to break a crashed holder's lock quickly also broke
+    // a live, slow holder's lock. breakDeadHolder breaks early only when the holder's process is gone.
+    test("breakDeadHolder: a live holder's lock is waited on, never broken; once its process dies it is broken at once", async () => {
+      const root = scratch();
+      const file = path.join(root, "x.lock");
+      const holder = await liveHolder(file, path.join(root, "ready"));
+      try {
+        const body = readFileSync(file, "utf8");
+        let ran = false;
+        expect(await lock(file, () => { ran = true; }, { breakDeadHolder: true, timeoutMs: 300 })).toBeNull();
+        expect(ran).toBe(false);
+        expect(readFileSync(file, "utf8")).toBe(body);
+        await holder.stop();
+        const started = Date.now();
+        expect(await lock(file, () => "ran", { breakDeadHolder: true, timeoutMs: 2_000 })).toBe("ran");
+        expect(Date.now() - started).toBeLessThan(1_000);
+        expect(existsSync(file)).toBe(false);
+      } finally {
+        await holder.stop();
+        rmSync(root, { recursive: true, force: true });
+      }
+    }, 20_000);
+
+    test("breakDeadHolder: a killed holder's lock is broken at once, long before the stale age", async () => {
+      const root = scratch();
+      try {
+        const file = path.join(root, "x.lock");
+        plantKilledHolder(file);
+        expect(await lock(file, () => "ran", { breakDeadHolder: true, staleMs: 60_000, timeoutMs: 2_000 })).toBe("ran");
+        expect(existsSync(file)).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }, 20_000);
+
+    test("without breakDeadHolder a killed holder's lock keeps the age rule, as for every existing caller", async () => {
+      const root = scratch();
+      try {
+        const file = path.join(root, "x.lock");
+        plantKilledHolder(file);
+        expect(await lock(file, () => "ran", { staleMs: 60_000, timeoutMs: 200 })).toBeNull();
+        expect(existsSync(file)).toBe(true);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }, 20_000);
+
+    test("breakDeadHolder: a lock that names no pid, or another host, keeps the age rule", async () => {
+      const root = scratch();
+      try {
+        const file = path.join(root, "x.lock");
+        plantFresh(file);
+        expect(await lock(file, () => "ran", { breakDeadHolder: true, staleMs: 60_000, timeoutMs: 100 })).toBeNull();
+        expect(readFileSync(file, "utf8")).toBe("another-holder");
+
+        rmSync(file);
+        plantKilledHolder(file);
+        const [nonce, pid] = readFileSync(file, "utf8").split("\n");
+        writeFileSync(file, `${nonce}\n${pid}\nanother-host.invalid`);
+        expect(await lock(file, () => "ran", { breakDeadHolder: true, staleMs: 60_000, timeoutMs: 100 })).toBeNull();
+        expect(existsSync(file)).toBe(true);
+
+        // The age rule still breaks such a lock once it is old enough.
+        plantAbandoned(file);
+        expect(await lock(file, () => "ran", { breakDeadHolder: true, staleMs: 1_000 })).toBe("ran");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }, 20_000);
 
     test("createDir: false never creates the directory; a missing one throws ENOENT at once instead of timing out", async () => {
       const root = scratch();

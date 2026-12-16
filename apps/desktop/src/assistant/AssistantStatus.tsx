@@ -21,6 +21,8 @@ export interface AssistantStatusProps {
   pollMs?: number;
   /** The view is on screen. A retained, hidden view does not poll; showing it again reads once. */
   visible?: boolean;
+  /** Opens Settings → Assistant, where the background assistant is controlled; no link is shown without it. */
+  onOpenSettings?: () => void;
 }
 
 /**
@@ -28,7 +30,7 @@ export interface AssistantStatusProps {
  * live sessions it sees (with the sources it covers) and the requests waiting for an answer. Read on open, every
  * `pollMs` while the window is visible, and on Refresh. Process control and settings live in Settings → Assistant.
  */
-export function AssistantStatus({ load = assistantStatus, pollMs = POLL_MS, visible = true }: AssistantStatusProps) {
+export function AssistantStatus({ load = assistantStatus, pollMs = POLL_MS, visible = true, onOpenSettings }: AssistantStatusProps) {
   const [status, setStatus] = useState<AssistantStatusView | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
@@ -99,10 +101,14 @@ export function AssistantStatus({ load = assistantStatus, pollMs = POLL_MS, visi
         {status && telegram ? (
           <>
             <section className="settings-group" aria-labelledby="assistant-state">
-              <h3 id="assistant-state">Assistant</h3>
+              <h3 id="assistant-state">Background assistant</h3>
+              <p className="settings-row-help">
+                The process behind Telegram and the inbox. It runs on its own, apart from this chat.
+                {onOpenSettings ? <>{" "}<Button size="sm" onClick={onOpenSettings}>Open Assistant settings</Button></> : " Control it in Settings → Assistant."}
+              </p>
               <div className="settings-row">
                 <div className="settings-row-text">
-                  <div className="settings-row-title">Process</div>
+                  <div className="settings-row-title">Daemon (Telegram, inbox)</div>
                   <div className="settings-row-help">{status.running ? `Running${status.pid !== null ? `, pid ${status.pid}` : ""}` : "Stopped"}</div>
                 </div>
                 <Badge tone={status.running ? "ok" : "neutral"}>{status.running ? "running" : "stopped"}</Badge>
