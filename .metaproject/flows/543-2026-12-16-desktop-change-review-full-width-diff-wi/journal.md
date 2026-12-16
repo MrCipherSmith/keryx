@@ -36,3 +36,47 @@
 - 2026-12-16T12:18:48.089Z - task-added: T33: Final PR integration branch to main: review loop, merge on owner command
 - 2026-12-16T12:19:22.873Z - frozen: 18 criteria; checksum recorded
 - 2026-12-16T12:19:23.326Z - started
+- 2026-12-16T12:20:45.707Z - task-attempt: T5: started (attempt 1) — 543-T5 wave 0 dispatch
+- 2026-12-16T12:20:45.949Z - task-attempt: T6: started (attempt 1) — 543-T6 wave 0 dispatch
+- 2026-12-16T12:20:46.189Z - task-attempt: T7: started (attempt 1) — 543-T7 wave 0 dispatch
+
+### Orchestrator notes — init and wave 0
+
+- Owner answered (question card, this session):
+  - D1–D5: accept all proposals;
+  - scope: R1–R9 without keryx core;
+  - lane PRs: the orchestrator merges them into the integration branch after green CI on the final head and a clean review;
+  - execution metrics: yes.
+- Context comes from the requirements package. No context-collector or brainstorm dispatch: the approach and the alternatives were already decided there.
+- Scaffold tasks T1–T4 are skipped, replaced by T5–T33. The map is in tasks.md.
+- Integration branch `fix-/rex-keryx-comparison-65c3b9` pushed at 6bd5359a8.
+- Wave 0 dispatched in parallel:
+  - T5 (Light, read-only audit);
+  - T6 (Strong, worktree `cr-t6`, branch `cr/T6-contracts-skeleton`);
+  - T7 (Middle, worktree `cr-t7`, branch `cr/T7-diff-renderer`).
+- Workers run no tests: CI only.
+
+### T5 shortcut audit (Light, DONE_WITH_CONCERNS)
+
+- ⌘⇧D, ⌘J, F7, ⇧F7, ⌥⌘↓ and ⌥⌘↑ are all free in Keryx code.
+- Existing bindings: ⌘1–4, ⌘K, ⌘, ⌘N, ⌘O, ⌘F (boards), Ctrl+\`, ⌘⇧B, ⌘⇧C. Native menu accelerators: ⌘Q, ⌘K, Ctrl+\`, ⌘⇧B (`lib.rs:92-102`).
+- Recommendations for B1, B3 and N2:
+  - register the keys in the window capture-phase listener next to `AppShell.tsx:137-147`, gated on overlays;
+  - skip events whose target is inside the terminal container (D3);
+  - add the keys to `isAppShortcut` in `panels/chromeInput.ts:70-75`, so the embedded browser leaves them to the app;
+  - do not use Tauri menu accelerators, which fire before the terminal and the page.
+- Unverified: macOS system bindings for F7 (a media key by default) and ⌥⌘↑/↓, Tauri default menus, and xterm's handling of meta and alt chords. The ⌥⌘↓/↑ fallback covers the F7 media-key case.
+- T7 PR: https://github.com/MrCipherSmith/keryx/pull/1564. Worker DONE_WITH_CONCERNS: nothing run (by design); it did not open the resolved-context rules. Bound to this session with Auto-fix on.
+- CI on #1564 failed in "Core tests (1/4)": `src/flow/verify-exec-files.test.ts` requires the test files named in frozen exec criteria to exist, and flow 543 names seven that the lanes have not written yet. The T7 code is not at fault. Fix on the integration branch:
+  - list the seven files under `KNOWN_MISSING` for flow 543;
+  - **lane contract:** the PR that adds one of these test files removes it from `KNOWN_MISSING` in the same PR, otherwise the "known-missing list holds only files that are still missing" test fails.
+- T6 focused review (Strong): no blockers; 2 major seam gaps and 2 minor settings issues. All fixed in fix round 1 (a3b998cbc):
+  - pub(crate) git runner and limits;
+  - `not_viewed_list` read surface;
+  - `settings_set_changes_review`, with the Settings form keeping the stored value;
+  - lenient `layout` parsing.
+- Per-PR review policy:
+  - each lane PR gets one focused reviewer pass (or an orchestrator read for small refactors);
+  - the full `review-orchestrator` fan-out runs at the wave reviews (T25, T29) and on the final PR to main (T33), to keep spend proportional.
+- 2026-12-16T12:23:50.224Z - task-done: T5: T0.2 Shortcut audit for Cmd-Shift-D, Cmd-J, F7, Opt-Cmd-arrows (Light)
+- 2026-12-16T12:34:31.740Z - task-attempt: T6: started (attempt 2) — fix round 1: seam gaps from focused review (shared git runner/limits, not-viewed read surface, narrow settings setter, lenient layout)
