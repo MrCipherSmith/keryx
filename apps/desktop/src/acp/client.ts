@@ -26,7 +26,12 @@ interface Pending {
 }
 
 export type NotificationHandler = (method: string, params: unknown) => void;
-/** Return the result, or throw an RpcError to answer with an error response. */
+/**
+ * A request handler's result when someone else answers keryx (the assistant chat's host answers
+ * `send_to_project` itself): the client writes no response.
+ */
+export const NO_REPLY: unique symbol = Symbol("no reply");
+/** Return the result (or `NO_REPLY`), or throw an RpcError to answer with an error response. */
 export type RequestHandler = (method: string, params: unknown, id: Id) => Promise<unknown>;
 
 export class AcpClient {
@@ -121,6 +126,7 @@ export class AcpClient {
     let frame: Record<string, unknown>;
     try {
       const result = await this.onRequest(method, params, id);
+      if (result === NO_REPLY) return;
       frame = { jsonrpc: "2.0", id, result: result ?? null };
     } catch (e) {
       const err =

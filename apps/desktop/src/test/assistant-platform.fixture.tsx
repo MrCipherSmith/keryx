@@ -19,6 +19,7 @@ mockIPC((command, args) => {
     case "assistant_acp_start":
     case "assistant_send_to_project":
     case "assistant_take_delivery":
+    case "assistant_attention":
       return next;
     case "assistant_acp_send":
     case "assistant_acp_stop":
@@ -76,9 +77,12 @@ next = { keryxPath: "/app/keryx", source: "bundled", note: null, logPath: "/l", 
 assert.deepEqual((await platform.assistantChatStart()).pendingRequests, ["{}"]);
 await platform.assistantChatTransport.send("{\"jsonrpc\":\"2.0\"}");
 assert.deepEqual(calls.at(-1), { command: "assistant_acp_send", args: { message: "{\"jsonrpc\":\"2.0\"}" } });
-next = { opened: false, reason: "timeout: the project's session did not take the text within 45 s; nothing was sent" };
-assert.equal((await platform.assistantSendToProject("/work/app", "hi", true)).opened, false);
-assert.deepEqual(calls.at(-1)?.args, { project: "/work/app", text: "hi", newSession: true });
+// The send goes with keryx's request id: the host answers keryx itself and says whether this call ran it.
+next = true;
+assert.equal(await platform.assistantSendToProject("/work/app", "hi", true, "100"), true);
+assert.deepEqual(calls.at(-1)?.args, { project: "/work/app", text: "hi", newSession: true, requestId: "100" });
+next = { pending: 1, turn: true };
+assert.deepEqual(await platform.assistantAttention(), { pending: 1, turn: true });
 await platform.assistantDeliveryResult(4, { sessionId: "s-1" });
 assert.deepEqual(calls.at(-1)?.args, { id: 4, sessionId: "s-1" });
 await platform.assistantDeliveryResult(5, { error: "not-ready: no session" });

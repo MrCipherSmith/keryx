@@ -168,6 +168,35 @@ test("Assistant is a global rail destination: it opens outside the project menu 
   expect(host.querySelector("main nav")?.getAttribute("aria-label")).toBe("Project views for alpha");
 });
 
+test("F-005: the rail's Assistant item says an approval waits or a turn runs while the chat is not on screen", async () => {
+  const { railAttention } = await import("../assistant/useAssistantAttention");
+  const noop = () => {};
+  function Window({ view, attention }: { view: View; attention: "idle" | "busy" | "action" }) {
+    return (
+      <AppShell cwd="/dev/alpha" projects={["/dev/alpha"]} view={view} onView={noop} title={view} status={{ tone: "ok", label: "Ready" }}
+        flowsActive={0} activity="idle" assistantAttention={attention} recents={[]} live={[]} onRemoveProject={noop} onOpenFolder={noop}
+        onSwitchProject={noop} onNewWindow={noop} onCloseProject={noop} onPalette={noop}>
+        <span>{view}</span>
+      </AppShell>
+    );
+  }
+  const assistant = () => Array.from(host.querySelectorAll('nav[aria-label="Projects and settings"] button'))
+    .find((b) => b.textContent?.trim() === "Assistant")!;
+  // A send to a project switched the window away from the chat, which waits for an approval.
+  await React.act(() => root.render(<Window view="session" attention={railAttention({ pending: 1, turn: true })} />));
+  expect(assistant().querySelector(".rail-dot-action")).not.toBeNull();
+  expect(assistant().getAttribute("aria-label")).toBe("Assistant, an approval waits for you");
+  await React.act(() => root.render(<Window view="session" attention={railAttention({ pending: 0, turn: true })} />));
+  expect(assistant().querySelector(".rail-dot-busy")).not.toBeNull();
+  // Nothing waits, or the chat is on screen here: no mark.
+  await React.act(() => root.render(<Window view="session" attention={railAttention({ pending: 0, turn: false })} />));
+  expect(assistant().querySelector(".rail-dot")).toBeNull();
+  expect(assistant().hasAttribute("aria-label")).toBe(false);
+  await React.act(() => root.render(<Window view="assistant" attention="action" />));
+  expect(assistant().querySelector(".rail-dot")).toBeNull();
+  expect(railAttention(null)).toBe("idle");
+});
+
 test("the project navigation can wrap to keep all its destinations in the visible pane", () => {
   const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
   const rule = css.match(/^\.project-views\s*\{([^}]*)\}/m)?.[1];

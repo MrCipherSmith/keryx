@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
-import type { AssistantStatusView, AssistantChatListeners, AssistantStartInfo, SendToProjectAnswer } from "../platform/assistant";
+import type { AssistantStatusView, AssistantChatListeners, AssistantStartInfo } from "../platform/assistant";
 import type { AssistantChatHost } from "./useAssistantChat";
 
 let React: typeof import("react");
@@ -63,6 +63,12 @@ class FakeAssistant {
   /** Every prompt text keryx received, in order. */
   prompts: string[] = [];
   cancels = 0;
+  /** Sends the host is running, and those it answered, by request id (assistant_chat.rs `claim_send`). */
+  inFlight = new Set<string>();
+  settled = new Set<string>();
+  /** A send waits for `releaseSends` (the project's session has not taken the text yet). */
+  holdSends = false;
+  private heldSends: Array<() => void> = [];
   private held: Array<(stopReason: string) => void> = [];
   private nextRequest = 100;
 
@@ -80,9 +86,19 @@ class FakeAssistant {
           if (this.views.get(label) === l) this.views.delete(label);
         };
       },
-      sendToProject: async (project, text, newSession): Promise<SendToProjectAnswer> => {
+      // As the host: the owner hands the request over with its id, the host runs it once and answers keryx itself.
+      sendToProject: async (project, text, newSession, requestId): Promise<boolean> => {
+        if (label !== this.owner) throw new Error("The assistant chat is open in another view; open it here again to continue.");
+        const key = String(requestId);
+        if (this.inFlight.has(key) || this.settled.has(key)) return false;
+        this.inFlight.add(key);
         this.forwarded.push({ project, text, newSession });
-        return { opened: true, sessionId: "p-9" };
+        if (this.holdSends) await new Promise<void>((resolve) => this.heldSends.push(resolve));
+        this.inFlight.delete(key);
+        this.settled.add(key);
+        this.pending.delete(key);
+        this.answers.push({ jsonrpc: "2.0", id: requestId, result: { opened: true, sessionId: "p-9" } });
+        return true;
       },
       sessions: { read: () => this.storedId, write: (id) => { this.storedId = id; } },
     };
@@ -111,7 +127,8 @@ class FakeAssistant {
       queueMicrotask(() => l?.onExit({ code: 2, stderrTail: "error: unknown value 'assistant' for option '--profile'" }));
       return { ...info, attached: false, pendingRequests: [] };
     }
-    if (this.running) return { ...info, attached: true, pendingRequests: [...this.pending.values()] };
+    // A send the host is running is not handed over.
+    if (this.running) return { ...info, attached: true, pendingRequests: [...this.pending].filter(([id]) => !this.inFlight.has(id)).map(([, line]) => line) };
     this.running = true;
     this.processes += 1;
     this.pending.clear();
@@ -133,6 +150,10 @@ class FakeAssistant {
     const l = this.owner ? this.views.get(this.owner) : undefined;
     queueMicrotask(() => l?.onMessage(line));
     return id;
+  }
+
+  releaseSends() {
+    for (const f of this.heldSends.splice(0)) f();
   }
 
   finishTurn(stopReason = "end_turn") {
@@ -359,6 +380,56 @@ test("send_to_project is answered through Desktop's forward", async () => {
   await waitFor(() => fake.answers.length === 1);
   expect(fake.forwarded).toEqual([{ project: "/dev/alpha", text: "run the tests", newSession: true }]);
   expect(fake.answers[0]).toMatchObject({ result: { opened: true, sessionId: "p-9" } });
+});
+
+test("F-006/F-007/F-008/F-009: a send the previous view is running is neither handed to the view that takes the chat nor delivered or answered twice", async () => {
+  const fake = new FakeAssistant();
+  fake.holdSends = true;
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  fake.request("_keryx/assistant/send_to_project", { sessionId: "chat-1", project: "/dev/beta", text: "run the tests", newSession: false });
+  await waitFor(() => fake.forwarded.length === 1);
+  // Another view takes the chat while the project's session has not taken the text yet.
+  const b = await mount(fake, "project-2");
+  await waitFor(ready(b));
+  await waitFor(() => text(a.el).includes("open in another window"));
+  fake.releaseSends();
+  await waitFor(() => fake.answers.length >= 1);
+  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(fake.forwarded).toEqual([{ project: "/dev/beta", text: "run the tests", newSession: false }]);
+  expect(fake.answers).toEqual([{ jsonrpc: "2.0", id: "100", result: { opened: true, sessionId: "p-9" } }]);
+  expect(fake.pending.size).toBe(0);
+});
+
+test("F-079: New chat starts a fresh session; the history is not replayed, and the next view loads only the new chat", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await type(a.el, "old topic");
+  await waitFor(() => text(a.el).includes("You said: old topic"));
+  await React.act(async () => button(a.el, "New chat")!.click());
+  await waitFor(() => fake.storedId === "chat-2" && !text(a.el).includes("old topic"));
+  expect(fake.news).toBe(2);
+  await type(a.el, "new topic");
+  await waitFor(() => text(a.el).includes("You said: new topic"));
+  // Another window attaches to the same process and loads the new chat only.
+  const b = await mount(fake, "project-2");
+  await waitFor(() => text(b.el).includes("You said: new topic"));
+  expect(text(b.el)).not.toContain("old topic");
+  expect(fake.loads).toEqual(["chat-2"]);
+  expect(fake.processes).toBe(1);
+});
+
+test("F-079: New chat waits while the assistant answers", async () => {
+  const fake = new FakeAssistant();
+  fake.holdPrompts = true;
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await type(a.el, "long job");
+  await waitFor(() => fake.turnRunning && button(a.el, "New chat")!.disabled);
+  fake.finishTurn();
+  await waitFor(() => !button(a.el, "New chat")!.disabled);
+  expect(fake.news).toBe(1);
 });
 
 test("a turn another view started keeps running: the new view shows it as running and loads the whole chat when it ends", async () => {

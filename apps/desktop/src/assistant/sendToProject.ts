@@ -1,20 +1,23 @@
 // `_keryx/assistant/send_to_project` (flow 541, T10, R21): keryx's assistant chat asks Desktop to submit a text to a
 // project's session. Two halves meet in the host (src-tauri/src/assistant_chat.rs):
 //
-//   - the assistant chat's client answers the agent request (`answerSendToProject`): Desktop opens or brings forward
-//     the project and waits for its session to take the text, then answers `{opened: true, sessionId}` or
-//     `{opened: false, reason}`;
+//   - the assistant chat's client hands the agent request, with its JSON-RPC id, to the host (`answerSendToProject`).
+//     The host opens or brings forward the project, waits for its session to take the text, and answers keryx
+//     `{opened: true, sessionId}` or `{opened: false, reason}` itself, exactly once per request id: a replay of the
+//     request (a view that took the chat over) runs nothing, and the client writes no answer of its own;
 //   - the target project view's session takes the text when it is ready (`deliverToSession`, driven by
 //     `useAssistantDeliveries`) and reports which session took it, or why it could not.
 //
 // keryx only sends the request to a client that set `_meta.keryx.assistantSendToProject: true` at `initialize`
 // (`ASSISTANT_CLIENT_META`), and only after the operator approved the send.
 
+import { NO_REPLY } from "../acp/client";
 import { errMessage } from "../lib/format";
 import {
   assistantSendToProject,
   type AssistantDelivery,
   type AssistantDeliveryReport,
+  type RequestId,
   type SendToProjectAnswer,
 } from "../platform/assistant";
 
@@ -30,7 +33,8 @@ export interface SendToProjectParams {
   newSession: boolean;
 }
 
-export type Forward = (project: string, text: string, newSession: boolean) => Promise<SendToProjectAnswer>;
+/** Hands the request to the host, which answers keryx; false when the request is answered elsewhere already. */
+export type Forward = (project: string, text: string, newSession: boolean, requestId: RequestId) => Promise<boolean>;
 
 /** The request's params, or what is wrong with them. */
 export function parseSendToProject(params: unknown): SendToProjectParams | { invalid: string } {
@@ -43,14 +47,17 @@ export function parseSendToProject(params: unknown): SendToProjectParams | { inv
 }
 
 /**
- * The answer to one `send_to_project` request. Never rejects: whatever goes wrong becomes `{opened: false, reason}`,
- * which keryx turns into a tool error naming the cause.
+ * The client's part of one `send_to_project` request `id`. Once the host took the request it answers keryx itself
+ * (`NO_REPLY` here), so a request handed from view to view is delivered and answered once. Never rejects: invalid
+ * params, and a host that refused the request before taking it, become `{opened: false, reason}`, which keryx turns
+ * into a tool error naming the cause.
  */
-export async function answerSendToProject(params: unknown, forward: Forward = assistantSendToProject): Promise<SendToProjectAnswer> {
+export async function answerSendToProject(params: unknown, id: RequestId, forward: Forward = assistantSendToProject): Promise<SendToProjectAnswer | typeof NO_REPLY> {
   const parsed = parseSendToProject(params);
   if ("invalid" in parsed) return { opened: false, reason: `invalid: ${parsed.invalid}` };
   try {
-    return await forward(parsed.project, parsed.text, parsed.newSession);
+    await forward(parsed.project, parsed.text, parsed.newSession, id);
+    return NO_REPLY;
   } catch (error) {
     return { opened: false, reason: `open-failed: ${errMessage(error) || "Desktop could not forward the text"}` };
   }
@@ -64,6 +71,11 @@ export interface DeliverySurface {
   shownSessionId(): string | null;
   /** A new session, shown when it opens; null when it could not start. */
   newSession(): Promise<string | null>;
+  /**
+   * The session's turn slot is free: held here, no turn running, no keryx command in flight (/compact and /rewind
+   * hold the slot) and no load holding it for its caller's own turn. A prompt sent otherwise is refused by keryx.
+   */
+  canStartTurn(sessionId: string): boolean;
   /** Starts a turn; false when the session cannot take a prompt now (a turn is running, or it is not held). */
   sendPrompt(text: string, sessionId: string): boolean;
   /** Puts the text in the session's queue (the composer's): sent once when its turn ends. False when not held. */
@@ -90,25 +102,29 @@ export function deliveryReadiness(state: DeliveryState, fatal: unknown): Deliver
 }
 
 /**
- * Submit `delivery` to the shown session, or to a new one when it asks for that. A shown session running a turn takes
- * the text into its queue, as a message typed during a turn does: it goes out once that turn ends, and the answer says
- * `queued`. The answer is final: a queued text dropped later (the view or session closed first) is not reported again.
+ * Submit `delivery` to the shown session, or to a new one when it asks for that. A session whose turn slot is taken (a
+ * turn running, a keryx command such as /compact in flight, a load holding it) takes the text into its queue, as a
+ * message typed during a turn does: it goes out once the slot is free, and the answer says `queued`. A prompt is sent
+ * only when the slot is free, so "sent" is never said of a turn keryx then refuses. The answer is final: a queued text
+ * dropped later (the view or session closed first) is not reported again.
  */
 export async function deliverToSession(delivery: AssistantDelivery, surface: DeliverySurface): Promise<AssistantDeliveryReport> {
+  let sessionId: string | null;
   if (delivery.newSession) {
-    let sessionId: string | null;
     try {
       sessionId = await surface.newSession();
     } catch (error) {
       return { error: `not-ready: a new session could not start (${errMessage(error)}); nothing was sent` };
     }
     if (!sessionId) return { error: "not-ready: a new session could not start; nothing was sent" };
-    if (!surface.sendPrompt(delivery.text, sessionId)) return { error: "not-ready: the new session did not take the text; nothing was sent" };
-    return { sessionId };
+  } else {
+    sessionId = surface.shownSessionId();
+    if (!sessionId) return { error: "not-ready: the project has no open session; nothing was sent" };
   }
-  const sessionId = surface.shownSessionId();
-  if (!sessionId) return { error: "not-ready: the project has no open session; nothing was sent" };
-  if (surface.sendPrompt(delivery.text, sessionId)) return { sessionId };
-  if (surface.queuePrompt(delivery.text, sessionId)) return { sessionId, queued: true };
-  return { error: "not-ready: the project's session cannot take or queue the text; nothing was sent" };
+  if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) return { sessionId };
+  // A new session that refused the prompt with its slot free will not take it later either.
+  if ((!delivery.newSession || !surface.canStartTurn(sessionId)) && surface.queuePrompt(delivery.text, sessionId)) return { sessionId, queued: true };
+  return { error: delivery.newSession
+    ? "not-ready: the new session did not take the text; nothing was sent"
+    : "not-ready: the project's session cannot take or queue the text; nothing was sent" };
 }

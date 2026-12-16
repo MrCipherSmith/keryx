@@ -22,6 +22,7 @@ import { SettingsView, type SettingsTab } from "./shell/SettingsView";
 import { AssistantSettings } from "./assistant/settings/AssistantSettings";
 import { AssistantView } from "./assistant/AssistantView";
 import { useAssistantDeliveries } from "./assistant/useAssistantDeliveries";
+import { useAssistantAttention } from "./assistant/useAssistantAttention";
 import { ProjectsSettings } from "./shell/ProjectsSettings";
 import { prepareProjectSettings, restoreProject, useProjectCatalog, watchProjectSettings } from "./shell/projectCatalog";
 import { Welcome } from "./shell/Welcome";
@@ -273,6 +274,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const s = useAcpSession(cwd, host, config?.references, identity);
   // Texts the assistant chat sends to this project (`_keryx/assistant/send_to_project`) go to its session.
   useAssistantDeliveries(s);
+  // The chat's approvals and running turn, shown on the rail while the chat is not on screen here.
+  const assistantAttention = useAssistantAttention();
   const [confirmClose, setConfirmClose] = useState(false);
   const [hasDrafts, setHasDrafts] = useState(false);
   const flows = useFlows(cwd);
@@ -977,6 +980,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       projectNames={projectNames}
       view={view}
       onView={go}
+      assistantAttention={assistantAttention}
       onProjectSettings={openProjectSettings}
       onManageProjects={() => openSettings("projects")}
       title={<span className="truncate">{view === "session" || view === "settings" || view === "assistant" ? viewTitle : `${projectName} · ${viewTitle}`}</span>}
@@ -1066,7 +1070,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       </RetainedView>
       {view === "settings" ? (
         <div className="view">
-          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} assistant={<AssistantSettings />} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
+          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} assistant={<AssistantSettings models={reviewModels} />} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
             ? <p className="settings-row-help">Manage the Telegram bot and serve settings on {host} with the remote Keryx CLI.</p>
             : <TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
         </div>

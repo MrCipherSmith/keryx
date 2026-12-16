@@ -1,5 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { BrandMark } from "../components/BrandMark";
+import { Button } from "../components/Button";
+import { Icon } from "../components/Icon";
 import { AssistantChat } from "./AssistantChat";
 import { AssistantStatus, type AssistantStatusProps } from "./AssistantStatus";
 import { platformChatHost, useAssistantChat, type AssistantChatHost, type AssistantChatOptions } from "./useAssistantChat";
@@ -33,6 +35,10 @@ export function AssistantView({ load, pollMs, chatHost = platformChatHost, chatO
     <div className="assistant-view">
       <div className="settings-head">
         <h1 className="assistant-title"><BrandMark className="agent-mark" /> Assistant</h1>
+        <Button size="sm" onClick={() => void chat.newChat()} disabled={!chat.canStartNewChat}
+          title="Start a new conversation with the assistant. The current one is kept by keryx but no longer opened.">
+          <Icon name="plus" size={13} /> New chat
+        </Button>
         {actions}
       </div>
       <div className="assistant-layout">

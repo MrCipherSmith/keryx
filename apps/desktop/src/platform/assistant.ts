@@ -25,6 +25,8 @@ export interface AssistantStatusView {
   running: boolean;
   pid: number | null;
   telegram: AssistantTelegramView;
+  /** The Telegram chat id the assistant uses; null when none is set. Absent from a keryx older than review r1. */
+  chatId?: number | null;
   sourcesCovered: string[];
   sessions: AssistantSessionView[];
   pending: PendingView[];
@@ -79,13 +81,31 @@ export async function listenAssistantChat(l: AssistantChatListeners): Promise<Un
 /**
  * keryx's answer to `_keryx/assistant/send_to_project`. `queued`: the session was running a turn and the text waits in
  * its queue, sent once that turn ends. `reason` starts with a stable word: `invalid`, `path-missing`, `open-failed`,
- * `queue-full`, `not-ready`, `closed` or `timeout`.
+ * `queue-full`, `not-ready`, `cancelled`, `closed` or `timeout`.
  */
 export type SendToProjectAnswer = { opened: true; sessionId?: string; queued?: true } | { opened: false; reason: string };
 
-/** Open or bring forward `project` and have its session take `text` (only the view that drives the chat may ask). */
-export const assistantSendToProject = (project: string, text: string, newSession: boolean) =>
-  invoke<SendToProjectAnswer>("assistant_send_to_project", { project, text, newSession });
+/** The JSON-RPC id of an agent → client request, as keryx sent it. */
+export type RequestId = string | number;
+
+/**
+ * Hand `send_to_project` request `requestId` to the host: it opens or brings forward `project`, has its session take
+ * `text`, and answers keryx itself, whichever view drives the chat by then (only the view that drives it now may ask).
+ * True when this call ran the send; false when the request is already answered or being answered (a replay of it).
+ */
+export const assistantSendToProject = (project: string, text: string, newSession: boolean, requestId: RequestId) =>
+  invoke<boolean>("assistant_send_to_project", { project, text, newSession, requestId });
+
+/** Approvals and questions waiting in the chat, and whether a turn runs: the rail's Assistant item shows them. */
+export interface AssistantAttention {
+  pending: number;
+  turn: boolean;
+}
+
+export const assistantAttention = () => invoke<AssistantAttention | null>("assistant_attention");
+/** Every view hears each change of the chat's attention state. */
+export const onAssistantAttention = (handler: (attention: AssistantAttention) => void) =>
+  listen<AssistantAttention>("assistant://attention", handler);
 
 // ---- the project side of a send ------------------------------------------------------------------------------
 
@@ -219,6 +239,8 @@ export type AssistantConfigView =
         tiers: { triage: string; judgement: string };
         breaker: { consecutive: number; flood: number };
         telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
+        /** The assistant chat's own provider and model; null: not chosen. Absent from a keryx older than review r1. */
+        chat?: { provider: string | null; model: string | null };
       };
     }
   | { schemaVersion: 1; outcome: "invalid" | "unreadable"; path: string; detail: string };

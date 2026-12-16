@@ -11,8 +11,20 @@ export interface DeliveryHost {
   state: DeliveryState;
   fatal: unknown;
   newSession(): Promise<string | null>;
+  canStartTurn(sessionId: string): boolean;
   sendPrompt(text: string, target?: string): boolean;
   queuePrompt(text: string, sessionId: string): boolean;
+}
+
+/** What `deliverToSession` uses of the view's session, read from `host()` at each call. */
+export function deliverySurface(host: () => DeliveryHost): DeliverySurface {
+  return {
+    shownSessionId: () => host().state.sessionId,
+    newSession: () => host().newSession(),
+    canStartTurn: (sessionId) => host().canStartTurn(sessionId),
+    sendPrompt: (text, sessionId) => host().sendPrompt(text, sessionId),
+    queuePrompt: (text, sessionId) => host().queuePrompt(text, sessionId),
+  };
 }
 
 /**
@@ -54,15 +66,10 @@ export function useAssistantDeliveries(host: DeliveryHost): void {
     running.current = true;
     void (async () => {
       try {
+        // Taking it claims it: the host no longer drops it as "nothing was sent", and waits for this report.
         const delivery = await assistantTakeDelivery();
         if (!delivery) return;
-        const surface: DeliverySurface = {
-          shownSessionId: () => latest.current.state.sessionId,
-          newSession: () => latest.current.newSession(),
-          sendPrompt: (text, sessionId) => latest.current.sendPrompt(text, sessionId),
-          queuePrompt: (text, sessionId) => latest.current.queuePrompt(text, sessionId),
-        };
-        const report = readiness.kind === "failed" ? { error: readiness.reason } : await deliverToSession(delivery, surface);
+        const report = readiness.kind === "failed" ? { error: readiness.reason } : await deliverToSession(delivery, deliverySurface(() => latest.current));
         await assistantDeliveryResult(delivery.id, report);
         // Another text may be waiting behind this one.
         missed.current = true;

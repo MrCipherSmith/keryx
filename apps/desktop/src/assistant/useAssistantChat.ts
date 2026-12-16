@@ -225,8 +225,10 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
         return typeof sid === "string" && sid === l.sessionId ? sid : null;
       },
     };
+    // A send to a project goes to the host with its id: the host runs each request once and answers keryx itself, so
+    // one handed over from a view that took the chat (or seen twice around an attach) is never delivered again.
     client.onRequest = (method, params, id) => method === SEND_TO_PROJECT_METHOD
-      ? answerSendToProject(params, host.sendToProject)
+      ? answerSendToProject(params, id, host.sendToProject)
       : answerAgentRequest(method, params, admit, dialogs, undefined, id);
     client.onReplyFailed = (method, error) => {
       if (current()) dispatch({ t: "banner", level: "error", text: `Could not send keryx the answer to ${method}: ${error}` });
@@ -367,6 +369,41 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     if (restarting.current) return;
     void connect();
   }, [connect]);
+
+  /**
+   * New chat: a fresh keryx session for the assistant, stored for every view, so a later attach (another window, the
+   * next launch) loads only it instead of replaying the whole history. The old session stays in keryx, no longer
+   * attached. The process, its single owner and the takeover rules are unchanged. Refused while a turn runs.
+   */
+  const startingChat = useRef(false);
+  const [newChatBusy, setNewChatBusy] = useState(false);
+  const newChat = useCallback(async (): Promise<boolean> => {
+    const l = live.current;
+    const client = l.client;
+    const previous = l.sessionId;
+    if (startingChat.current || !client || !l.initialized || l.turn || (previous && winRef.current.convs[previous]?.busy)) return false;
+    startingChat.current = true;
+    setNewChatBusy(true);
+    try {
+      const r = await client.request<NewSessionResult>("session/new", { cwd: ASSISTANT_CWD, mcpServers: [] });
+      if (l.client !== client) return false;
+      if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id for the assistant chat");
+      dispatch({ t: "created", sessionId: r.sessionId, modes: r.modes, configOptions: r.configOptions, show: true });
+      if (previous && previous !== r.sessionId) {
+        dialogs.dropSession(previous);
+        dispatch({ t: "removed", sessionId: previous });
+      }
+      l.sessionId = r.sessionId;
+      host.sessions.write(r.sessionId);
+      return true;
+    } catch (e) {
+      if (l.client === client) dispatch({ t: "banner", level: "error", text: `Could not start a new chat: ${errMessage(e)}` });
+      return false;
+    } finally {
+      startingChat.current = false;
+      setNewChatBusy(false);
+    }
+  }, [host, dialogs, dispatch]);
 
   /** Start a turn; true only when the prompt went out (the composer clears its draft then). */
   const sendPrompt = useCallback((text: string): boolean => {
@@ -519,6 +556,9 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     setModel,
     restart,
     attach,
+    newChat,
+    /** New chat can start now: the chat is held here and no turn runs. */
+    canStartNewChat: status.kind === "ready" && !state.busy && !newChatBusy,
     dismissBanner: (id: number) => dispatch({ t: "dismissBanner", id }),
     answerPermission: (p: PendingPermission, outcome: PermissionOutcome) => dialogs.answerPermission(p, outcome),
     answerAsk: (a: PendingAsk, result: AskUserResult) => dialogs.answerAsk(a, result),

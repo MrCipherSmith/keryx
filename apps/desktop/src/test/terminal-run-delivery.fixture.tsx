@@ -19,6 +19,8 @@
 //                   history, before the reply of the turn keryx resumes for it.
 //   ssh-review-resume a held session outlives SSH: reconnect and send one managed continuation after the check.
 //   local-review-resume the local ACP exits: restart and resume the saved round before pending terminal results.
+//   assistant-delivery a text the assistant chat sends (useAssistantDeliveries' surface) while /compact holds the
+//                   session's turn slot: queued and said so, no session/prompt during the command, sent once after it.
 // Nothing waits on the wall clock: `settle` yields to the event loop with no delay and every wait is for a
 // state; the store's busy retry runs on the test's own clock (`useTestClock`).
 import assert from "node:assert/strict";
@@ -32,7 +34,7 @@ const { emit } = await import("@tauri-apps/api/event");
 const { mockIPC, mockWindows, clearMocks } = await import("@tauri-apps/api/mocks");
 
 type Json = Record<string, unknown>;
-const SCENARIOS = ["delivery", "no-results", "refusals", "load-order", "review-hold", "lost-connection", "ssh-review-resume", "local-review-resume"] as const;
+const SCENARIOS = ["delivery", "no-results", "refusals", "load-order", "review-hold", "lost-connection", "ssh-review-resume", "local-review-resume", "assistant-delivery"] as const;
 type Scenario = (typeof SCENARIOS)[number];
 // No argument is `delivery`; a name this fixture does not know fails instead of running `delivery` in its place.
 const requested = process.argv[2];
@@ -72,7 +74,7 @@ const initializeResult = () => ({
       liveSessions: true,
       ...(scenario.endsWith("review-resume") ? { reviewDeadline: true } : {}),
       ...(takesResultsNow ? { terminalResults: true } : {}),
-      ...(scenario === "refusals" || scenario === "load-order" ? { extensions: ["_keryx/command"] } : {}),
+      ...(scenario === "refusals" || scenario === "load-order" || scenario === "assistant-delivery" ? { extensions: ["_keryx/command"] } : {}),
     },
   },
 });
@@ -851,6 +853,47 @@ async function reviewResume(remote: boolean): Promise<void> {
   none();
 }
 
+/**
+ * F-021 (flow 541 review r1): keryx holds a session's turn slot for /compact, and refuses a prompt sent meanwhile with
+ * session-busy after `sendPrompt` already returned true. A text the assistant sends to the project then must not be
+ * reported as taken: it waits in the session's queue (reported `queued`) and goes, once, when the command ends.
+ */
+async function assistantDelivery(): Promise<void> {
+  const { deliverToSession } = await import("../assistant/sendToProject");
+  const { deliverySurface } = await import("../assistant/useAssistantDeliveries");
+  const ui = { focusSessions() {}, mode() {}, model() {}, openProviders() {} };
+  await inbound({ method: "session/update", params: { sessionId: "s1", update: {
+    sessionUpdate: "available_commands_update",
+    availableCommands: [{ name: "compact", description: "Compact the history", _meta: { keryx: { surface: "text", busy: "refuse" } } }],
+  } } });
+  await waitFor(() => session.state.commands.some((c) => c.name === "compact"), "the compact command");
+  let compacting: Promise<boolean> = Promise.resolve(false);
+  await React.act(async () => { compacting = session.runCommand("/compact", ui); });
+  await waitFor(() => commandsHeld.length === 1, "the /compact request");
+  assert.equal(session.canStartTurn("s1"), false, "a command in flight holds the slot");
+
+  let report: unknown = null;
+  await React.act(async () => { report = await deliverToSession({ id: 1, text: "run the tests", newSession: false }, deliverySurface(() => session)); });
+  assert.deepEqual(report, { sessionId: "s1", queued: true });
+  await waitFor(() => session.state.queue.length === 1, "the delivered text in the queue");
+  await settle();
+  none();
+
+  // The command ends: the queued text goes, once, and the slot is the turn's.
+  await React.act(async () => {
+    await reply(commandsHeld[0]!.id, { text: "Nothing to compact." });
+    await compacting;
+  });
+  const sent = await next("the delivered text once /compact ended");
+  assert.equal(textOf(sent), "run the tests");
+  assert.equal(session.state.queue.length, 0);
+  await reply(sent.id, { stopReason: "end_turn" });
+  await idle("idle after the delivered turn");
+  await settle();
+  none();
+  assert.equal(session.canStartTurn("s1"), true);
+}
+
 try {
   await React.act(async () => root.render(<Workspace />));
   await waitFor(() => session.state.phase === "ready" && session.state.sessionId === "s1", "s1");
@@ -864,6 +907,7 @@ try {
   else if (scenario === "load-order") await loadOrder();
   else if (scenario === "review-hold") await reviewHold();
   else if (scenario === "ssh-review-resume" || scenario === "local-review-resume") await reviewResume(scenario === "ssh-review-resume");
+  else if (scenario === "assistant-delivery") await assistantDelivery();
   else await lostConnection();
 } finally {
   offRuns();

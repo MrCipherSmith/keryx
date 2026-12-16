@@ -267,6 +267,11 @@ impl Inner {
             .map(|(l, _)| l.clone())
     }
 
+    /// View `label` already shows project `cwd` (the assistant chat's own view, for `send_to_project`).
+    fn shows(&self, label: &str, cwd: &str) -> bool {
+        self.by_label.get(label).is_some_and(|e| e.cwd.as_deref() == Some(cwd))
+    }
+
     fn is_front(&self, label: &str) -> bool {
         self.by_label.get(label).is_some_and(|e| self.front.get(&e.window).map(String::as_str) == Some(label))
     }
@@ -1017,9 +1022,18 @@ async fn restore_to_catalog(app: AppHandle, cwd: String) -> Result<(), String> {
 /// The assistant chat's `send_to_project` (see `assistant_chat`): show `project` from the view that
 /// drives the chat, exactly as a rail switch from that view would (a project in front of another
 /// window is brought forward there; otherwise it takes the owner's window, opened when closed), and
-/// return the label of the project view now showing it.
+/// return the label of the project view now showing it. The owner's own project is not switched to:
+/// its view already shows it, and a switch would open a second view (and a second keryx) of it.
 pub(crate) async fn show_project_for_assistant(app: AppHandle, owner: Webview, project: String) -> Result<String, String> {
     let identity = open_identity(&app, &project);
+    {
+        let state = app.state::<ProjectWindows>();
+        let mut inner = state.inner.lock().unwrap();
+        if inner.shows(owner.label(), &identity) {
+            inner.touch(owner.label());
+            return Ok(owner.label().to_owned());
+        }
+    }
     let (changed, label, cwd) = project_transition(app.clone(), move |app| {
         let (changed, label) = switch_project_view(app, &owner, &identity, false)?;
         Ok((changed, label, identity))
@@ -1433,6 +1447,17 @@ mod tests {
         assert_eq!(same_folder("/real/app/", &open, canonical), "/link/app", "the open view's identity is reused");
         assert_eq!(same_folder("/real/app", &strings(&[]), canonical), "/real/app", "a closed project opens under its canonical path");
         assert_eq!(same_folder("/missing", &open, canonical), "/missing");
+    }
+
+    /// F-019 (flow 541 review r1): a send to the project the chat's own view shows reuses that view. `label_of`
+    /// leaves the calling view out, so the switch alone would open a second view (and a second keryx) of it.
+    #[test]
+    fn assistant_send_to_the_chat_views_own_project_reuses_that_view() {
+        let i = inner(&[("project-1", "main", "/dev/alpha", "idle", 1), ("project-2", "main", "/dev/beta", "idle", 2)], &[("main", "project-1")]);
+        assert_eq!(i.label_of("/dev/alpha", "project-1"), None, "the switch's lookup does not see the caller");
+        assert!(i.shows("project-1", "/dev/alpha"));
+        assert!(!i.shows("project-1", "/dev/beta"));
+        assert!(!i.shows("project-9", "/dev/alpha"), "a view that is gone shows nothing");
     }
 
     #[test]

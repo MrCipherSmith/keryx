@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { NO_REPLY } from "../acp/client";
 import { initialState, pendingQueueSend, reducer, type Action, type WindowState } from "../session/reducer";
 import {
   answerSendToProject,
@@ -9,30 +10,38 @@ import {
   type DeliverySurface,
   type Forward,
 } from "./sendToProject";
+import type { SendToProjectAnswer } from "../platform/assistant";
+
+/** The client's own answer, when it writes one (the host answers every request it took). */
+function own(answer: Awaited<ReturnType<typeof answerSendToProject>>): SendToProjectAnswer {
+  if (answer === NO_REPLY) throw new Error("the client wrote no answer");
+  return answer;
+}
 
 describe("answerSendToProject (the assistant chat's side)", () => {
-  test("forwards project, text and newSession and returns the host's answer", async () => {
+  // F-006/F-007/F-008/F-009 (flow 541 review r1): the request id goes to the host, which runs the send once per id
+  // and answers keryx itself; the client writes no answer, so a request handed to another view is never answered twice.
+  test("hands project, text, newSession and the request id to the host, which answers keryx itself", async () => {
     const calls: unknown[][] = [];
     const forward: Forward = async (...args) => {
       calls.push(args);
-      return { opened: true, sessionId: "s-7" };
+      return true;
     };
-    const answer = await answerSendToProject({ sessionId: "chat", project: "/work/app", text: "run the tests", newSession: true }, forward);
-    expect(answer).toEqual({ opened: true, sessionId: "s-7" });
-    expect(calls).toEqual([["/work/app", "run the tests", true]]);
-    await answerSendToProject({ sessionId: "chat", project: "/work/app", text: "again" }, forward);
-    expect(calls[1]).toEqual(["/work/app", "again", false]);
+    const answer = await answerSendToProject({ sessionId: "chat", project: "/work/app", text: "run the tests", newSession: true }, "100", forward);
+    expect(answer).toBe(NO_REPLY);
+    expect(calls).toEqual([["/work/app", "run the tests", true, "100"]]);
+    // A replay the host refuses to run again (it answers, or answered, the request elsewhere) is not answered here either.
+    expect(await answerSendToProject({ sessionId: "chat", project: "/work/app", text: "again" }, 7, async (...args) => {
+      calls.push(args);
+      return false;
+    })).toBe(NO_REPLY);
+    expect(calls[1]).toEqual(["/work/app", "again", false, 7]);
   });
 
-  test("passes the host's refusal through with its reason", async () => {
-    const answer = await answerSendToProject({ project: "/gone", text: "x" }, async () => ({ opened: false, reason: "path-missing: /gone is not a folder" }));
-    expect(answer).toEqual({ opened: false, reason: "path-missing: /gone is not a folder" });
-  });
-
-  test("a host error becomes opened: false naming it, never a rejection", async () => {
-    const answer = await answerSendToProject({ project: "/work/app", text: "x" }, async () => {
+  test("a host error before it took the request becomes opened: false naming it, never a rejection", async () => {
+    const answer = own(await answerSendToProject({ project: "/work/app", text: "x" }, 1, async () => {
       throw "The assistant chat is open in another view";
-    });
+    }));
     expect(answer.opened).toBe(false);
     expect(!answer.opened && answer.reason).toBe("open-failed: The assistant chat is open in another view");
   });
@@ -41,10 +50,10 @@ describe("answerSendToProject (the assistant chat's side)", () => {
     let forwarded = false;
     const forward: Forward = async () => {
       forwarded = true;
-      return { opened: true };
+      return true;
     };
     for (const params of [null, [], { text: "x" }, { project: " ", text: "x" }, { project: "/p", text: "" }, { project: "/p", text: "x", newSession: "yes" }]) {
-      const answer = await answerSendToProject(params, forward);
+      const answer = own(await answerSendToProject(params, 1, forward));
       expect(answer.opened).toBe(false);
       expect(!answer.opened && answer.reason.startsWith("invalid: ")).toBe(true);
     }
@@ -81,6 +90,7 @@ function surface(overrides: Partial<DeliverySurface> = {}): DeliverySurface & { 
     sent,
     shownSessionId: () => "shown",
     newSession: async () => "fresh",
+    canStartTurn: () => true,
     sendPrompt: (text, sessionId) => {
       sent.push([text, sessionId]);
       return true;
@@ -137,6 +147,7 @@ function projectWindow() {
   const surface: DeliverySurface = {
     shownSessionId: () => w.shownId,
     newSession: async () => null,
+    canStartTurn: (sessionId) => !!w.convs[sessionId]?.held && !w.convs[sessionId]?.busy,
     sendPrompt: (text, sessionId) => {
       const conv = w.convs[sessionId];
       if (!conv?.held || conv.busy) return false;
@@ -203,5 +214,28 @@ describe("a text for a session running a turn", () => {
     const failed = await deliverToSession({ id: 11, text: "fresh start", newSession: true }, refusing);
     expect("error" in failed && failed.error.startsWith("not-ready:")).toBe(true);
     expect(queued).toBe(false);
+  });
+});
+
+// F-021 (flow 541 review r1): a session whose turn slot is taken without a turn of its own (a keryx command such as
+// /compact in flight, or a load holding it for its caller) refuses a prompt with session-busy after it was sent, so a
+// delivery is reported taken only when the slot is free; otherwise the text waits in the queue and the answer says so.
+describe("a text for a session whose turn slot is held", () => {
+  test("is queued, not sent, while a command holds the slot", async () => {
+    let queued: string | null = null;
+    const s = surface({ canStartTurn: () => false, queuePrompt: (text) => ((queued = text), true) });
+    expect(await deliverToSession({ id: 12, text: "run the tests", newSession: false }, s)).toEqual({ sessionId: "shown", queued: true });
+    expect(s.sent).toEqual([]);
+    expect(queued).toBe("run the tests");
+  });
+
+  test("in a new session is queued there too, and fails when it cannot be queued", async () => {
+    const s = surface({ canStartTurn: () => false, queuePrompt: () => true });
+    expect(await deliverToSession({ id: 13, text: "fresh", newSession: true }, s)).toEqual({ sessionId: "fresh", queued: true });
+    expect(s.sent).toEqual([]);
+    const none = surface({ canStartTurn: () => false, queuePrompt: () => false });
+    const failed = await deliverToSession({ id: 14, text: "x", newSession: false }, none);
+    expect("error" in failed && failed.error.startsWith("not-ready:")).toBe(true);
+    expect(none.sent).toEqual([]);
   });
 });

@@ -19,27 +19,42 @@
 //! `initialize` on a live connection and `session/load` of a session it already
 //! holds replays its transcript, so the new owner rebuilds the transcript from
 //! keryx; the agent → client requests nobody has answered yet (an approval
-//! card, a `send_to_project`) are kept here and handed to the new owner in the
-//! start answer (`pendingRequests`), so a pending approval is never lost.
+//! card) are kept here and handed to the new owner in the start answer
+//! (`pendingRequests`), so a pending approval is never lost.
 //!
-//! **`_keryx/assistant/send_to_project`.** The owner's client answers the agent
-//! request by calling [`assistant_send_to_project`]: the target project is
-//! opened, or its view brought forward, through the same path as a rail switch
-//! (`projects::show_project_for_assistant`), a delivery is queued for that
-//! view (oldest first), and the view's own session submits the text when it is
-//! ready (`assistant_take_delivery` / `assistant_delivery_result`). A session
-//! running a turn takes the text into its queue (the composer's), sent once
-//! that turn ends. The answer is `{opened: true, sessionId, queued?: true}` or
-//! `{opened: false, reason}`, where the reason starts with a stable word:
-//! `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`,
-//! `closed` or `timeout`. The answer is final: a queued text the view drops
-//! later (it or its session closed first) is not reported again.
+//! **`_keryx/assistant/send_to_project`.** The owner's client hands the agent
+//! request to [`assistant_send_to_project`] with its JSON-RPC id, and from then
+//! on the host owns it: the id is *claimed* (a second call for it, from a replay
+//! or from a view that took the chat over, runs nothing), it is left out of the
+//! requests handed to a new owner, and the host writes keryx's answer itself, so
+//! the answer does not depend on which view drives the chat when it is ready.
+//! The target project is opened, or its view brought forward, through the same
+//! path as a rail switch (`projects::show_project_for_assistant`); the chat's
+//! own view is reused when it already shows the project. A delivery is queued
+//! for that view (oldest first), and the view's own session submits the text
+//! when it is ready (`assistant_take_delivery`, which marks it taken, then
+//! `assistant_delivery_result`). A session running a turn takes the text into
+//! its queue (the composer's), sent once that turn ends. The answer is
+//! `{opened: true, sessionId, queued?: true}` or `{opened: false, reason}`, where
+//! the reason starts with a stable word: `invalid`, `path-missing`,
+//! `open-failed`, `queue-full`, `not-ready`, `cancelled`, `closed` or
+//! `timeout`; every one of them means nothing was sent. A text the view took
+//! and then never reported on (it closed, or its report did not come) may have
+//! gone out: that is answered with a JSON-RPC error saying so, never with
+//! "nothing was sent". keryx's `$/cancel_request` (a stopped turn, or its own
+//! wait running out) drops a text no view took yet. The answer is final: a
+//! queued text the view drops later (it or its session closed first) is not
+//! reported again.
+//!
+//! **Attention.** While a pending approval or a running turn waits in the chat,
+//! every view hears [`ATTENTION_EVENT`], so the rail's Assistant item can say so
+//! in whichever view is in front, also when the chat's own view is hidden.
 
 use crate::bridge::{self, AppState, ExitPayload, StartInfo};
 use crate::process::AcpProcess;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::collections::{HashMap, VecDeque};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -56,17 +71,33 @@ pub const ERROR_EVENT: &str = "assistant://error";
 pub const DETACHED_EVENT: &str = "assistant://detached";
 /// To a project view with a delivery waiting: take it with `assistant_take_delivery`.
 pub const DELIVERY_EVENT: &str = "assistant://delivery";
+/// To every view: the chat's [`Attention`] changed.
+pub const ATTENTION_EVENT: &str = "assistant://attention";
 
 /// How long `send_to_project` waits for the project's session to take the text.
 /// Below keryx's own 60 s wait (`SEND_TO_PROJECT_TIMEOUT_MS`), so keryx gets a reason, not a silence.
 pub const DELIVERY_TIMEOUT: Duration = Duration::from_secs(45);
+/// How much longer the send waits for the view's report once the view took the text. The text may be out by
+/// then, so the host never answers "nothing was sent" for it; keryx's own wait usually ends first and says the
+/// outcome is unknown, and the real report still settles the request here.
+pub const TAKEN_REPORT_TIMEOUT: Duration = Duration::from_secs(120);
 /// Texts that may wait for one project view at a time; more are refused as `queue-full`.
 pub const MAX_DELIVERIES_PER_VIEW: usize = 16;
 /// Unanswered agent → client requests kept for a new owner.
 const MAX_PENDING_REQUESTS: usize = 256;
+/// `send_to_project` ids answered or withdrawn lately, remembered so a replay of one runs nothing.
+const MAX_SETTLED: usize = 256;
 /// The largest text one `send_to_project` carries.
 pub const MAX_SEND_TEXT_BYTES: usize = 256 * 1024;
 const CANCEL_REQUEST_METHOD: &str = "$/cancel_request";
+const SEND_TO_PROJECT_METHOD: &str = "_keryx/assistant/send_to_project";
+const PROMPT_METHOD: &str = "session/prompt";
+/// The JSON-RPC error code of an answer that cannot say whether the text went out.
+const UNKNOWN_OUTCOME_CODE: i64 = -32000;
+
+const CANCELLED: &str = "cancelled: the send was withdrawn before the project's session took the text; nothing was sent";
+const CLOSED_UNTAKEN: &str = "closed: the project was closed before its session took the text; nothing was sent";
+const CLOSED_TAKEN: &str = "closed: the project was closed after its session took the text; whether it was sent is unknown";
 
 /// The top-level fields that tell a request, a response and a notification apart.
 #[derive(Deserialize)]
@@ -86,51 +117,60 @@ struct CancelParams {
     request_id: Option<Value>,
 }
 
+#[derive(Debug)]
+struct PendingRequest {
+    key: String,
+    method: String,
+    line: String,
+}
+
 /// The agent → client requests not answered yet, in arrival order, by JSON-RPC id.
 #[derive(Default, Debug)]
 pub(crate) struct PendingRequests {
-    lines: Vec<(String, String)>,
+    lines: Vec<PendingRequest>,
 }
 
 impl PendingRequests {
-    /// An agent line: a request is kept until answered; `$/cancel_request` withdraws one.
-    pub fn note_agent_line(&mut self, line: &str) {
+    /// An agent line: a request is kept until answered; `$/cancel_request` withdraws one, whose id key is returned.
+    pub fn note_agent_line(&mut self, line: &str) -> Option<String> {
         // Cheap precheck: most lines are notifications without a top-level id.
         if !line.contains("\"method\"") {
-            return;
+            return None;
         }
-        let Ok(envelope) = serde_json::from_str::<Envelope>(line) else { return };
-        match (envelope.method.as_deref(), envelope.id) {
-            (Some(_), Some(id)) => {
+        let envelope = serde_json::from_str::<Envelope>(line).ok()?;
+        match (envelope.method, envelope.id) {
+            (Some(method), Some(id)) => {
                 let key = id.to_string();
-                self.lines.retain(|(k, _)| *k != key);
+                self.answered(&key);
                 if self.lines.len() >= MAX_PENDING_REQUESTS {
                     self.lines.remove(0);
                 }
-                self.lines.push((key, line.to_string()));
+                self.lines.push(PendingRequest { key, method, line: line.to_string() });
+                None
             }
-            (Some(CANCEL_REQUEST_METHOD), None) => {
-                let withdrawn = serde_json::from_str::<CancelNotice>(line).ok().and_then(|n| n.params).and_then(|p| p.request_id);
-                if let Some(id) = withdrawn {
-                    let key = id.to_string();
-                    self.lines.retain(|(k, _)| *k != key);
-                }
+            (Some(method), None) if method == CANCEL_REQUEST_METHOD => {
+                let id = serde_json::from_str::<CancelNotice>(line).ok()?.params?.request_id?;
+                let key = id.to_string();
+                self.answered(&key);
+                Some(key)
             }
-            _ => {}
+            _ => None,
         }
     }
 
-    /// A client line: a response answers the request with its id.
-    pub fn note_client_line(&mut self, line: &str) {
-        let Ok(envelope) = serde_json::from_str::<Envelope>(line) else { return };
-        if let (None, Some(id)) = (envelope.method, envelope.id) {
-            let key = id.to_string();
-            self.lines.retain(|(k, _)| *k != key);
-        }
+    /// The request with id `key` was answered (or withdrawn).
+    pub fn answered(&mut self, key: &str) {
+        self.lines.retain(|r| r.key != key);
     }
 
-    pub fn snapshot(&self) -> Vec<String> {
-        self.lines.iter().map(|(_, line)| line.clone()).collect()
+    /// The requests as keryx sent them, without those `skip` names by id key.
+    pub fn snapshot_without(&self, skip: impl Fn(&str) -> bool) -> Vec<String> {
+        self.lines.iter().filter(|r| !skip(&r.key)).map(|r| r.line.clone()).collect()
+    }
+
+    /// Requests waiting for the operator (an approval card, a question): all but `send_to_project`.
+    fn operator_requests(&self) -> usize {
+        self.lines.iter().filter(|r| r.method != SEND_TO_PROJECT_METHOD).count()
     }
 
     pub fn clear(&mut self) {
@@ -143,7 +183,10 @@ impl PendingRequests {
 pub(crate) enum DeliveryReport {
     /// `queued`: the session was running a turn; the text waits in its queue.
     Delivered { session_id: String, queued: bool },
+    /// Nothing was sent.
     Failed { reason: String },
+    /// The view took the text and nobody can say whether it went out.
+    Unknown { reason: String },
 }
 
 /// What the project view takes from `assistant_take_delivery`.
@@ -158,9 +201,11 @@ pub struct DeliveryRequest {
 struct Delivery {
     request: DeliveryRequest,
     reply: SyncSender<DeliveryReport>,
+    /// The view took it: it may be out, so it is never dropped as "nothing was sent".
+    taken: bool,
 }
 
-/// The answer to `_keryx/assistant/send_to_project`, exactly as keryx reads it.
+/// The result of `_keryx/assistant/send_to_project`, exactly as keryx reads it.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SendOutcome {
@@ -184,19 +229,39 @@ impl SendOutcome {
     }
 }
 
-/// Maps what the wait for the project view produced to the answer keryx gets.
-pub(crate) fn outcome_of(waited: Result<DeliveryReport, RecvTimeoutError>, timeout: Duration) -> SendOutcome {
-    match waited {
+/// What keryx is told about one `send_to_project`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SendAnswer {
+    Outcome(SendOutcome),
+    /// The view took the text and nobody can say whether it went out: a JSON-RPC error, which keryx reports
+    /// without claiming that nothing was sent.
+    Unknown(String),
+}
+
+impl SendAnswer {
+    /// The JSON-RPC response to request `id`.
+    fn line(&self, id: &Value) -> String {
+        match self {
+            Self::Outcome(outcome) => json!({ "jsonrpc": "2.0", "id": id, "result": outcome }),
+            Self::Unknown(reason) => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": UNKNOWN_OUTCOME_CODE, "message": reason } }),
+        }
+        .to_string()
+    }
+}
+
+/// Maps what the wait for the project view produced to the answer keryx gets. A timeout here is for a text the
+/// view never took (a taken one is waited for further, see [`await_report`]).
+pub(crate) fn outcome_of(waited: Result<DeliveryReport, RecvTimeoutError>, timeout: Duration) -> SendAnswer {
+    SendAnswer::Outcome(match waited {
         Ok(DeliveryReport::Delivered { session_id, queued }) => SendOutcome::opened(session_id, queued),
         Ok(DeliveryReport::Failed { reason }) => SendOutcome::refused(reason),
+        Ok(DeliveryReport::Unknown { reason }) => return SendAnswer::Unknown(reason),
         Err(RecvTimeoutError::Timeout) => SendOutcome::refused(format!(
             "timeout: the project's session did not take the text within {} s; nothing was sent",
             timeout.as_secs()
         )),
-        Err(RecvTimeoutError::Disconnected) => {
-            SendOutcome::refused("closed: the project was closed before its session took the text; nothing was sent")
-        }
-    }
+        Err(RecvTimeoutError::Disconnected) => SendOutcome::refused(CLOSED_UNTAKEN),
+    })
 }
 
 /// The checks `send_to_project` makes before opening anything.
@@ -216,6 +281,28 @@ pub(crate) fn check_send(project: &str, text: &str) -> Result<(), SendOutcome> {
     Ok(())
 }
 
+/// A `send_to_project` the host is answering.
+struct InFlight {
+    /// The process it came from ([`ChatInner::generation`]): an answer is written only to that process.
+    generation: u64,
+    /// The JSON-RPC id as keryx sent it, for the answer.
+    id: Value,
+    /// The delivery queued for it, once the project view is known: (view label, delivery id).
+    delivery: Option<(String, u64)>,
+    /// keryx withdrew it before a delivery was queued.
+    withdrawn: bool,
+}
+
+/// What the rail's Assistant item shows while the chat is not on screen.
+#[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Attention {
+    /// Approval cards and questions waiting for the operator.
+    pub pending: usize,
+    /// A turn is running.
+    pub turn: bool,
+}
+
 #[derive(Default)]
 struct ChatInner {
     owner: Option<String>,
@@ -224,12 +311,128 @@ struct ChatInner {
     /// By target project view label: the texts waiting for that view, oldest first.
     deliveries: HashMap<String, VecDeque<Delivery>>,
     next_delivery: u64,
+    /// Bumped by every launch.
+    generation: u64,
+    /// By JSON-RPC id key: the `send_to_project` requests the host is answering.
+    in_flight: HashMap<String, InFlight>,
+    /// `send_to_project` id keys answered or withdrawn lately: a replay of one from an older snapshot runs nothing.
+    settled: VecDeque<String>,
+    /// Id keys of the client's `session/prompt` requests keryx has not answered: a turn is running.
+    turns: HashSet<String>,
+    /// What every view was last told.
+    attention: Attention,
 }
 
 impl ChatInner {
     /// `label` drives the chat from now on; returns the view it replaces.
     fn attach(&mut self, label: &str) -> Option<String> {
         self.owner.replace(label.to_string()).filter(|previous| previous != label)
+    }
+
+    /// A new process runs: nothing of the last one is answered or handed over.
+    fn launched(&mut self) {
+        self.generation += 1;
+        self.pending.clear();
+        self.in_flight.clear();
+        self.settled.clear();
+        self.turns.clear();
+    }
+
+    /// The process exited or was stopped: no request waits and no turn runs.
+    fn ended(&mut self) {
+        self.pending.clear();
+        self.turns.clear();
+    }
+
+    /// An agent line: requests and withdrawals (see [`PendingRequests`]), and the answer that ends a turn.
+    fn note_agent_line(&mut self, line: &str) {
+        // Only a response can end a turn; most lines are notifications.
+        if !self.turns.is_empty() && (line.contains("\"result\"") || line.contains("\"error\"")) {
+            if let Ok(Envelope { method: None, id: Some(id) }) = serde_json::from_str::<Envelope>(line) {
+                self.turns.remove(&id.to_string());
+            }
+        }
+        if let Some(key) = self.pending.note_agent_line(line) {
+            self.withdraw(&key);
+        }
+    }
+
+    /// A client line: a response answers the request with its id; a `session/prompt` starts a turn.
+    fn note_client_line(&mut self, line: &str) {
+        let Ok(envelope) = serde_json::from_str::<Envelope>(line) else { return };
+        match (envelope.method.as_deref(), envelope.id) {
+            (None, Some(id)) => self.pending.answered(&id.to_string()),
+            (Some(PROMPT_METHOD), Some(id)) => {
+                self.turns.insert(id.to_string());
+            }
+            _ => {}
+        }
+    }
+
+    /// The requests a new owner answers: those the host is not answering already.
+    fn handover(&self) -> Vec<String> {
+        self.pending.snapshot_without(|key| self.in_flight.contains_key(key))
+    }
+
+    /// The host takes `send_to_project` request `key` (`id` as keryx sent it). None when it is being answered
+    /// already or was answered or withdrawn: the caller runs nothing. Else the generation to answer under.
+    fn claim_send(&mut self, key: &str, id: Value) -> Option<u64> {
+        if self.in_flight.contains_key(key) || self.settled.iter().any(|k| k == key) {
+            return None;
+        }
+        self.in_flight.insert(key.to_string(), InFlight { generation: self.generation, id, delivery: None, withdrawn: false });
+        Some(self.generation)
+    }
+
+    /// Queue the text of claimed request `key` for `target`, unless keryx withdrew the request meanwhile.
+    fn queue_send(&mut self, key: &str, target: &str, text: String, new_session: bool) -> Result<(u64, Receiver<DeliveryReport>), SendOutcome> {
+        if self.in_flight.get(key).is_some_and(|flight| flight.withdrawn) {
+            return Err(SendOutcome::refused(CANCELLED));
+        }
+        let (id, waiter) = self.queue_delivery(target, text, new_session)?;
+        if let Some(flight) = self.in_flight.get_mut(key) {
+            flight.delivery = Some((target.to_string(), id));
+        }
+        Ok((id, waiter))
+    }
+
+    /// keryx withdrew request `key` (`$/cancel_request`: its turn stopped, or its wait ran out). A text no view
+    /// took yet is dropped and its send answered `cancelled`; a text already taken is reported as it turns out.
+    fn withdraw(&mut self, key: &str) {
+        self.remember_settled(key);
+        let Some(flight) = self.in_flight.get_mut(key) else { return };
+        flight.withdrawn = true;
+        let Some((target, id)) = flight.delivery.clone() else { return };
+        let Some(waiting) = self.deliveries.get_mut(&target) else { return };
+        let Some(at) = waiting.iter().position(|d| d.request.id == id && !d.taken) else { return };
+        if let Some(delivery) = waiting.remove(at) {
+            let _ = delivery.reply.try_send(DeliveryReport::Failed { reason: CANCELLED.into() });
+        }
+        if waiting.is_empty() {
+            self.deliveries.remove(&target);
+        }
+    }
+
+    fn remember_settled(&mut self, key: &str) {
+        if self.settled.iter().any(|k| k == key) {
+            return;
+        }
+        if self.settled.len() >= MAX_SETTLED {
+            self.settled.pop_front();
+        }
+        self.settled.push_back(key.to_string());
+    }
+
+    /// The send of `key` claimed under `generation` is over: the id to answer keryx with, or None when the
+    /// process it came from no longer runs.
+    fn finish_send(&mut self, key: &str, generation: u64) -> Option<Value> {
+        if generation != self.generation || !self.in_flight.get(key).is_some_and(|flight| flight.generation == generation) {
+            return None;
+        }
+        let flight = self.in_flight.remove(key)?;
+        self.remember_settled(key);
+        self.pending.answered(key);
+        Some(flight.id)
     }
 
     /// Queue a text for `target`, behind any text already waiting for it.
@@ -243,13 +446,18 @@ impl ChatInner {
         self.next_delivery += 1;
         let id = self.next_delivery;
         let (reply, waiter) = mpsc::sync_channel(1);
-        waiting.push_back(Delivery { request: DeliveryRequest { id, text, new_session }, reply });
+        waiting.push_back(Delivery { request: DeliveryRequest { id, text, new_session }, reply, taken: false });
         Ok((id, waiter))
     }
 
-    /// The oldest text waiting for `label`.
-    fn take_delivery(&self, label: &str) -> Option<DeliveryRequest> {
-        self.deliveries.get(label).and_then(|waiting| waiting.front()).map(|d| d.request.clone())
+    /// The oldest text waiting for `label`, now taken by it; None while the view still has one taken.
+    fn take_delivery(&mut self, label: &str) -> Option<DeliveryRequest> {
+        let front = self.deliveries.get_mut(label)?.front_mut()?;
+        if front.taken {
+            return None;
+        }
+        front.taken = true;
+        Some(front.request.clone())
     }
 
     /// The view reported on delivery `id`; false when it is not the oldest one waiting (or was answered already).
@@ -267,7 +475,17 @@ impl ChatInner {
         true
     }
 
-    /// The sender stopped waiting for delivery `id` (timed out): the view never takes it.
+    /// The sender's first wait for delivery `id` ran out. A text the view took is waited for further (true);
+    /// one it never took leaves the line (false), so the view never takes it.
+    fn expire_delivery(&mut self, label: &str, id: u64) -> bool {
+        let taken = self.deliveries.get(label).and_then(|waiting| waiting.iter().find(|d| d.request.id == id)).is_some_and(|d| d.taken);
+        if !taken {
+            self.drop_delivery(label, id);
+        }
+        taken
+    }
+
+    /// The sender stopped waiting for delivery `id`: it leaves the line, and a late report on it is refused.
     fn drop_delivery(&mut self, label: &str, id: u64) {
         if let Some(waiting) = self.deliveries.get_mut(label) {
             waiting.retain(|d| d.request.id != id);
@@ -277,18 +495,77 @@ impl ChatInner {
         }
     }
 
-    /// A project view closed: it no longer drives the chat, and every text waiting for it fails.
-    /// A text its session already queued was answered when it was queued; nothing more is said about it.
+    /// A project view closed: it no longer drives the chat, and every text waiting for it is answered: nothing
+    /// was sent for one it never took, unknown for one it took. A text its session already queued was answered
+    /// when it was queued; nothing more is said about it.
     fn view_closed(&mut self, label: &str) {
         if self.owner.as_deref() == Some(label) {
             self.owner = None;
         }
         for delivery in self.deliveries.remove(label).unwrap_or_default() {
-            let _ = delivery.reply.try_send(DeliveryReport::Failed {
-                reason: "closed: the project was closed before its session took the text; nothing was sent".into(),
-            });
+            let report = if delivery.taken {
+                DeliveryReport::Unknown { reason: CLOSED_TAKEN.into() }
+            } else {
+                DeliveryReport::Failed { reason: CLOSED_UNTAKEN.into() }
+            };
+            let _ = delivery.reply.try_send(report);
         }
     }
+
+    fn attention_now(&self) -> Attention {
+        Attention { pending: self.pending.operator_requests(), turn: !self.turns.is_empty() }
+    }
+
+    /// The attention state, when it changed since every view was last told.
+    fn attention_change(&mut self) -> Option<Attention> {
+        let now = self.attention_now();
+        (now != self.attention).then(|| {
+            self.attention = now;
+            now
+        })
+    }
+}
+
+/// Blocks until the project view reports on delivery `id` or the waits run out. A text the view never took is
+/// dropped after `untaken` (a timeout: nothing was sent). A taken one is waited for `taken` longer, then dropped
+/// and answered as unknown. A report that lands as a wait runs out is still the answer.
+fn await_report(
+    chat: &Mutex<ChatInner>,
+    target: &str,
+    id: u64,
+    waiter: Receiver<DeliveryReport>,
+    untaken: Duration,
+    taken: Duration,
+) -> Result<DeliveryReport, RecvTimeoutError> {
+    match waiter.recv_timeout(untaken) {
+        Err(RecvTimeoutError::Timeout) => {}
+        other => return other,
+    }
+    {
+        let mut inner = chat.lock().unwrap();
+        // The view answers under this lock, so a report is either here already or not sent yet.
+        if let Ok(report) = waiter.try_recv() {
+            return Ok(report);
+        }
+        if !inner.expire_delivery(target, id) {
+            return Err(RecvTimeoutError::Timeout);
+        }
+    }
+    match waiter.recv_timeout(taken) {
+        Err(RecvTimeoutError::Timeout) => {}
+        other => return other,
+    }
+    let mut inner = chat.lock().unwrap();
+    if let Ok(report) = waiter.try_recv() {
+        return Ok(report);
+    }
+    inner.drop_delivery(target, id);
+    Ok(DeliveryReport::Unknown {
+        reason: format!(
+            "timeout: the project's session took the text but did not say within {} s whether it was sent",
+            (untaken + taken).as_secs()
+        ),
+    })
 }
 
 #[derive(Default)]
@@ -307,15 +584,22 @@ impl AssistantChat {
     }
 }
 
+fn emit_attention(app: &AppHandle, change: Option<Attention>) {
+    if let Some(attention) = change {
+        let _ = app.emit(ATTENTION_EVENT, attention);
+    }
+}
+
 // ---- process events (from `bridge::spawn_bridge`, Route::Assistant) ----
 
 pub(crate) fn agent_line(app: &AppHandle, line: String) {
     let chat = app.state::<AssistantChat>();
-    let owner = {
+    let (owner, change) = {
         let mut inner = chat.inner.lock().unwrap();
-        inner.pending.note_agent_line(&line);
-        inner.owner.clone()
+        inner.note_agent_line(&line);
+        (inner.owner.clone(), inner.attention_change())
     };
+    emit_attention(app, change);
     if let Some(owner) = owner {
         let _ = app.emit_to(owner.as_str(), MESSAGE_EVENT, line);
     }
@@ -330,11 +614,12 @@ pub(crate) fn agent_error(app: &AppHandle, message: &str) {
 pub(crate) fn agent_exited(app: &AppHandle, proc: &Arc<AcpProcess>, payload: ExitPayload) {
     app.state::<AppState>().forget_exited(CHANNEL, proc);
     let chat = app.state::<AssistantChat>();
-    let owner = {
+    let (owner, change) = {
         let mut inner = chat.inner.lock().unwrap();
-        inner.pending.clear();
-        inner.owner.clone()
+        inner.ended();
+        (inner.owner.clone(), inner.attention_change())
     };
+    emit_attention(app, change);
     if let Some(owner) = owner {
         let _ = app.emit_to(owner.as_str(), EXIT_EVENT, payload);
     }
@@ -367,17 +652,21 @@ pub async fn assistant_acp_start(app: AppHandle, webview: Webview) -> Result<Ass
         }
         let launched = app.state::<AppState>().start_or_attach(CHANNEL, start, || bridge::launch_assistant(&app))?;
         let mut inner = chat.inner.lock().unwrap();
-        match launched {
+        let answer = match launched {
             Some(info) => {
-                inner.pending.clear();
+                inner.launched();
                 inner.info = Some(info.clone());
-                Ok(AssistantStartInfo { start: info, attached: false, pending_requests: Vec::new() })
+                AssistantStartInfo { start: info, attached: false, pending_requests: Vec::new() }
             }
             None => {
                 let info = inner.info.clone().ok_or("The assistant chat is still starting. Try again.")?;
-                Ok(AssistantStartInfo { start: info, attached: true, pending_requests: inner.pending.snapshot() })
+                AssistantStartInfo { start: info, attached: true, pending_requests: inner.handover() }
             }
-        }
+        };
+        let change = inner.attention_change();
+        drop(inner);
+        emit_attention(&app, change);
+        Ok(answer)
     })
     .await
     .map_err(|e| format!("The assistant chat could not start: {e}"))?
@@ -387,64 +676,106 @@ const NOT_OWNER: &str = "The assistant chat is open in another view; open it her
 
 /// Queue a message for the assistant chat's keryx. Sync, for send order (see `bridge::acp_send`).
 #[tauri::command]
-pub fn assistant_acp_send(webview: Webview, chat: State<'_, AssistantChat>, state: State<'_, AppState>, message: String) -> Result<(), String> {
-    let mut inner = chat.inner.lock().unwrap();
-    if inner.owner.as_deref() != Some(webview.label()) {
-        return Err(NOT_OWNER.into());
-    }
-    let proc = state.session(CHANNEL).ok_or("The assistant chat is not running.")?;
-    proc.send_line(&message)?;
-    inner.pending.note_client_line(&message);
+pub fn assistant_acp_send(app: AppHandle, webview: Webview, chat: State<'_, AssistantChat>, state: State<'_, AppState>, message: String) -> Result<(), String> {
+    let change = {
+        let mut inner = chat.inner.lock().unwrap();
+        if inner.owner.as_deref() != Some(webview.label()) {
+            return Err(NOT_OWNER.into());
+        }
+        let proc = state.session(CHANNEL).ok_or("The assistant chat is not running.")?;
+        proc.send_line(&message)?;
+        inner.note_client_line(&message);
+        inner.attention_change()
+    };
+    emit_attention(&app, change);
     Ok(())
 }
 
 /// Stop the assistant chat's keryx (the owner's Stop or restart).
 #[tauri::command]
 pub async fn assistant_acp_stop(app: AppHandle, webview: Webview) -> Result<(), String> {
-    {
+    let change = {
         let chat = app.state::<AssistantChat>();
         let mut inner = chat.inner.lock().unwrap();
         if inner.owner.as_deref().is_some_and(|owner| owner != webview.label()) {
             return Err(NOT_OWNER.into());
         }
-        inner.pending.clear();
-    }
+        inner.ended();
+        inner.attention_change()
+    };
+    emit_attention(&app, change);
     let through = app.state::<AppState>().begin_stop(CHANNEL);
     tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().stop_session(CHANNEL, through))
         .await
         .map_err(|e| format!("The assistant chat could not stop: {e}"))
 }
 
-/// The owner's answer to `_keryx/assistant/send_to_project`: open or bring forward
-/// the project, wait for its session to take the text, and say what happened.
+/// The chat's attention state now (a view that just mounted; [`ATTENTION_EVENT`] says each change).
 #[tauri::command]
-pub async fn assistant_send_to_project(app: AppHandle, webview: Webview, project: String, text: String, new_session: Option<bool>) -> Result<SendOutcome, String> {
-    if app.state::<AssistantChat>().owner().as_deref() != Some(webview.label()) {
-        return Err(NOT_OWNER.into());
-    }
+pub fn assistant_attention(chat: State<'_, AssistantChat>) -> Attention {
+    chat.inner.lock().unwrap().attention_now()
+}
+
+/// The owner hands `_keryx/assistant/send_to_project` request `request_id` to the host, which opens or brings
+/// forward the project, waits for its session to take the text, and answers keryx itself. True when this call
+/// ran the send; false when the request is answered elsewhere (a replay of it): the caller answers nothing.
+#[tauri::command]
+pub async fn assistant_send_to_project(
+    app: AppHandle,
+    webview: Webview,
+    project: String,
+    text: String,
+    new_session: Option<bool>,
+    request_id: Value,
+) -> Result<bool, String> {
+    let key = request_id.to_string();
+    let claimed = {
+        let chat = app.state::<AssistantChat>();
+        let mut inner = chat.inner.lock().unwrap();
+        if inner.owner.as_deref() != Some(webview.label()) {
+            return Err(NOT_OWNER.into());
+        }
+        inner.claim_send(&key, request_id)
+    };
+    let Some(generation) = claimed else { return Ok(false) };
+    let answer = send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false)).await;
+    answer_keryx(&app, &key, generation, &answer).await;
+    Ok(true)
+}
+
+async fn send_claimed(app: &AppHandle, webview: Webview, key: &str, project: String, text: String, new_session: bool) -> SendAnswer {
     if let Err(refused) = check_send(&project, &text) {
-        return Ok(refused);
+        return SendAnswer::Outcome(refused);
     }
     let target = match crate::projects::show_project_for_assistant(app.clone(), webview, project.clone()).await {
         Ok(label) => label,
-        Err(error) => return Ok(SendOutcome::refused(format!("open-failed: {project} could not be opened: {error}"))),
+        Err(error) => return SendAnswer::Outcome(SendOutcome::refused(format!("open-failed: {project} could not be opened: {error}"))),
     };
-    let queued = app.state::<AssistantChat>().inner.lock().unwrap().queue_delivery(&target, text, new_session.unwrap_or(false));
+    let queued = app.state::<AssistantChat>().inner.lock().unwrap().queue_send(key, &target, text, new_session);
     let (id, waiter) = match queued {
         Ok(queued) => queued,
-        Err(refused) => return Ok(refused),
+        Err(refused) => return SendAnswer::Outcome(refused),
     };
     let _ = app.emit_to(target.as_str(), DELIVERY_EVENT, ());
-    let waited = tauri::async_runtime::spawn_blocking(move || waiter.recv_timeout(DELIVERY_TIMEOUT))
-        .await
-        .map_err(|e| format!("The send to {project} could not be awaited: {e}"))?;
-    if waited.is_err() {
-        app.state::<AssistantChat>().inner.lock().unwrap().drop_delivery(&target, id);
-    }
-    Ok(outcome_of(waited, DELIVERY_TIMEOUT))
+    let waiting = app.clone();
+    let waited = tauri::async_runtime::spawn_blocking(move || {
+        await_report(&waiting.state::<AssistantChat>().inner, &target, id, waiter, DELIVERY_TIMEOUT, TAKEN_REPORT_TIMEOUT)
+    })
+    .await
+    .unwrap_or(Err(RecvTimeoutError::Disconnected));
+    outcome_of(waited, DELIVERY_TIMEOUT)
 }
 
-/// The delivery waiting for the calling project view, if any (it stays until reported).
+/// Write keryx's answer to the claimed request `key`, unless the process it came from no longer runs.
+async fn answer_keryx(app: &AppHandle, key: &str, generation: u64, answer: &SendAnswer) {
+    let id = app.state::<AssistantChat>().inner.lock().unwrap().finish_send(key, generation);
+    let Some(id) = id else { return };
+    let Some(proc) = app.state::<AppState>().session(CHANNEL) else { return };
+    let line = answer.line(&id);
+    let _ = tauri::async_runtime::spawn_blocking(move || proc.send_response(line)).await;
+}
+
+/// The oldest delivery waiting for the calling project view, now taken by it (it stays until reported).
 #[tauri::command]
 pub fn assistant_take_delivery(webview: Webview, chat: State<'_, AssistantChat>) -> Option<DeliveryRequest> {
     chat.inner.lock().unwrap().take_delivery(webview.label())
@@ -474,6 +805,22 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The result keryx gets, for a wait that produced one.
+    fn outcome(waited: Result<DeliveryReport, RecvTimeoutError>, timeout: Duration) -> SendOutcome {
+        match outcome_of(waited, timeout) {
+            SendAnswer::Outcome(outcome) => outcome,
+            unknown => panic!("expected a result, got {unknown:?}"),
+        }
+    }
+
+    fn send_line(id: Value, text: &str) -> String {
+        json!({"jsonrpc":"2.0","id":id,"method":SEND_TO_PROJECT_METHOD,"params":{"sessionId":"chat","project":"/p","text":text}}).to_string()
+    }
+
+    fn permission_line(id: Value) -> String {
+        json!({"jsonrpc":"2.0","id":id,"method":"session/request_permission","params":{}}).to_string()
+    }
+
     #[test]
     fn assistant_channel_is_no_view_label() {
         // Views are `project-N`, host windows `main`/`window-N`: none can take the channel's key.
@@ -482,23 +829,23 @@ mod tests {
 
     #[test]
     fn assistant_pending_requests_are_kept_until_answered_or_withdrawn() {
-        let mut pending = PendingRequests::default();
-        let permission = json!({"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{}}).to_string();
-        let send = json!({"jsonrpc":"2.0","id":"s1","method":"_keryx/assistant/send_to_project","params":{"project":"/p","text":"hi"}}).to_string();
-        pending.note_agent_line(&permission);
-        pending.note_agent_line(&send);
+        let mut inner = ChatInner::default();
+        let permission = permission_line(json!(7));
+        let send = send_line(json!("s1"), "hi");
+        inner.note_agent_line(&permission);
+        inner.note_agent_line(&send);
         // Notifications and responses to the client's own requests are not requests.
-        pending.note_agent_line(&json!({"jsonrpc":"2.0","method":"session/update","params":{"id":3}}).to_string());
-        pending.note_agent_line(&json!({"jsonrpc":"2.0","id":1,"result":{}}).to_string());
-        assert_eq!(pending.snapshot(), vec![permission.clone(), send.clone()]);
+        inner.note_agent_line(&json!({"jsonrpc":"2.0","method":"session/update","params":{"id":3}}).to_string());
+        inner.note_agent_line(&json!({"jsonrpc":"2.0","id":1,"result":{}}).to_string());
+        assert_eq!(inner.handover(), vec![permission.clone(), send.clone()]);
 
         // The client's own request with the same id is not an answer.
-        pending.note_client_line(&json!({"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{}}).to_string());
-        assert_eq!(pending.snapshot().len(), 2);
-        pending.note_client_line(&json!({"jsonrpc":"2.0","id":7,"result":{"outcome":{"outcome":"cancelled"}}}).to_string());
-        assert_eq!(pending.snapshot(), vec![send.clone()]);
-        pending.note_agent_line(&json!({"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":"s1"}}).to_string());
-        assert!(pending.snapshot().is_empty());
+        inner.note_client_line(&json!({"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{}}).to_string());
+        assert_eq!(inner.handover().len(), 2);
+        inner.note_client_line(&json!({"jsonrpc":"2.0","id":7,"result":{"outcome":{"outcome":"cancelled"}}}).to_string());
+        assert_eq!(inner.handover(), vec![send.clone()]);
+        inner.note_agent_line(&json!({"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":"s1"}}).to_string());
+        assert!(inner.handover().is_empty());
     }
 
     #[test]
@@ -507,8 +854,9 @@ mod tests {
         for id in 0..(MAX_PENDING_REQUESTS + 5) {
             pending.note_agent_line(&json!({"jsonrpc":"2.0","id":id,"method":"x","params":{}}).to_string());
         }
-        assert_eq!(pending.snapshot().len(), MAX_PENDING_REQUESTS);
-        assert!(pending.snapshot()[0].contains("\"id\":5"), "the oldest are dropped first");
+        let all = pending.snapshot_without(|_| false);
+        assert_eq!(all.len(), MAX_PENDING_REQUESTS);
+        assert!(all[0].contains("\"id\":5"), "the oldest are dropped first");
     }
 
     #[test]
@@ -533,7 +881,7 @@ mod tests {
         assert!(!inner.finish_delivery("project-3", id + 1, sent()));
         assert!(inner.finish_delivery("project-3", id, sent()));
         assert!(!inner.finish_delivery("project-3", id, sent()), "answered once");
-        let outcome = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+        let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
         assert_eq!(outcome, SendOutcome { opened: true, session_id: Some("s-9".into()), queued: None, reason: None });
         assert_eq!(serde_json::to_value(&outcome).unwrap(), json!({ "opened": true, "sessionId": "s-9" }));
     }
@@ -543,7 +891,7 @@ mod tests {
         let mut inner = ChatInner::default();
         let (id, waiter) = inner.queue_delivery("project-3", "after the turn".into(), false).unwrap();
         assert!(inner.finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-1".into(), queued: true }));
-        let outcome = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+        let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
         assert_eq!(serde_json::to_value(&outcome).unwrap(), json!({ "opened": true, "sessionId": "s-1", "queued": true }));
         // The text now waits in the view's own queue: closing the view drops it and says nothing more.
         assert_eq!(inner.take_delivery("project-3"), None, "the view does not take it again");
@@ -559,10 +907,9 @@ mod tests {
         assert_eq!(inner.take_delivery("project-3").map(|d| d.id), Some(first));
         assert!(!inner.finish_delivery("project-3", second, DeliveryReport::Failed { reason: "x".into() }), "only the oldest is answered");
         assert!(inner.finish_delivery("project-3", first, DeliveryReport::Delivered { session_id: "s".into(), queued: false }));
-        assert_eq!(inner.take_delivery("project-3").map(|d| d.text), Some("b".into()));
         assert!(first_waiter.try_recv().is_ok());
-        // A timed-out text leaves the line; the view never takes it.
-        inner.drop_delivery("project-3", second);
+        // A timed-out text the view never took leaves the line; the view never takes it.
+        assert!(!inner.expire_delivery("project-3", second));
         assert_eq!(inner.take_delivery("project-3"), None);
         assert!(second_waiter.try_recv().is_err());
 
@@ -575,7 +922,7 @@ mod tests {
         let waiters: Vec<_> = (0..2).map(|_| inner.queue_delivery("project-5", "x".into(), false).unwrap().1).collect();
         inner.view_closed("project-5");
         for waiter in waiters {
-            assert!(outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).reason.unwrap().starts_with("closed:"));
+            assert!(outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).reason.unwrap().starts_with("closed:"));
         }
     }
 
@@ -585,18 +932,18 @@ mod tests {
         // The view reports a failure.
         let (id, waiter) = inner.queue_delivery("project-3", "a".into(), false).unwrap();
         inner.finish_delivery("project-3", id, DeliveryReport::Failed { reason: "not-ready: no session".into() });
-        let failed = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+        let failed = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
         assert_eq!(serde_json::to_value(&failed).unwrap(), json!({ "opened": false, "reason": "not-ready: no session" }));
 
         // The view closes while the text waits.
         let (_, waiter) = inner.queue_delivery("project-3", "a".into(), false).unwrap();
         inner.view_closed("project-3");
-        let closed = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+        let closed = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
         assert!(closed.reason.unwrap().starts_with("closed:"));
 
         // Nobody answers in time; the waiting delivery is dropped so the view never takes it.
         let (id, waiter) = inner.queue_delivery("project-3", "a".into(), false).unwrap();
-        let timeout = outcome_of(waiter.recv_timeout(Duration::from_millis(1)), DELIVERY_TIMEOUT);
+        let timeout = outcome(waiter.recv_timeout(Duration::from_millis(1)), DELIVERY_TIMEOUT);
         assert!(!timeout.opened && timeout.reason.unwrap().starts_with("timeout:"));
         inner.drop_delivery("project-3", id);
         assert_eq!(inner.take_delivery("project-3"), None);
@@ -604,7 +951,7 @@ mod tests {
         // A dropped reply channel reads as closed.
         let (tx, rx) = mpsc::sync_channel::<DeliveryReport>(1);
         drop(tx);
-        assert!(outcome_of(rx.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).reason.unwrap().starts_with("closed:"));
+        assert!(outcome(rx.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).reason.unwrap().starts_with("closed:"));
     }
 
     #[test]
@@ -618,5 +965,180 @@ mod tests {
         assert!(check_send(&project, "  ").unwrap_err().reason.unwrap().starts_with("invalid:"));
         let huge = "x".repeat(MAX_SEND_TEXT_BYTES + 1);
         assert!(check_send(&project, &huge).unwrap_err().reason.unwrap().starts_with("invalid:"));
+    }
+
+    // ---- review round 1 (flow 541) regressions ----
+
+    /// F-006/F-007/F-008/F-009: a takeover never delivers twice. The send the old owner is running is claimed: it is
+    /// left out of what the new owner is handed, a replay of it (an older snapshot, or the attach window where the
+    /// line also arrived live) runs nothing, and once answered it is never run again. The host answers keryx itself.
+    #[test]
+    fn assistant_send_to_project_is_claimed_so_a_takeover_never_delivers_twice() {
+        let mut inner = ChatInner::default();
+        inner.launched();
+        inner.attach("project-1");
+        let permission = permission_line(json!(9));
+        let send = send_line(json!("100"), "run the tests");
+        inner.note_agent_line(&permission);
+        inner.note_agent_line(&send);
+        // The owner hands the request to the host, which queues one delivery.
+        let key = json!("100").to_string();
+        let generation = inner.claim_send(&key, json!("100")).expect("the first call claims it");
+        let (_, waiter) = inner.queue_send(&key, "project-3", "run the tests".into(), false).unwrap();
+
+        // Another view takes the chat: it is handed the approval, not the send the host is running.
+        assert_eq!(inner.attach("project-2").as_deref(), Some("project-1"));
+        assert_eq!(inner.handover(), vec![permission.clone()]);
+        // A replay of the send (a snapshot taken before the claim, or the same line seen live) runs nothing.
+        assert_eq!(inner.claim_send(&key, json!("100")), None);
+        assert_eq!(inner.deliveries.get("project-3").map(VecDeque::len), Some(1), "one delivery for one request");
+
+        // The project's session takes it; the host answers keryx with the request's own id.
+        let taken = inner.take_delivery("project-3").unwrap();
+        assert!(inner.finish_delivery("project-3", taken.id, DeliveryReport::Delivered { session_id: "p-9".into(), queued: false }));
+        let answer = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+        let id = inner.finish_send(&key, generation).expect("the process it came from still runs");
+        let line: Value = serde_json::from_str(&answer.line(&id)).unwrap();
+        assert_eq!(line, json!({"jsonrpc":"2.0","id":"100","result":{"opened":true,"sessionId":"p-9"}}));
+        assert_eq!(inner.finish_send(&key, generation), None, "answered once");
+        // Answered: no longer handed over, and a stale replay still runs nothing.
+        assert_eq!(inner.handover(), vec![permission]);
+        assert_eq!(inner.claim_send(&key, json!("100")), None);
+    }
+
+    #[test]
+    fn assistant_send_claimed_under_an_older_process_is_not_answered_to_a_new_one() {
+        let mut inner = ChatInner::default();
+        inner.launched();
+        let key = json!(4).to_string();
+        let old = inner.claim_send(&key, json!(4)).unwrap();
+        inner.launched();
+        // The new process may reuse the id: it is a new request, claimed and answered on its own.
+        let new = inner.claim_send(&key, json!(4)).unwrap();
+        assert_eq!(inner.finish_send(&key, old), None);
+        assert_eq!(inner.finish_send(&key, new), Some(json!(4)));
+    }
+
+    /// F-018: the view's take claims the delivery. A taken text is not dropped as "nothing was sent" when the first
+    /// wait runs out: the real report, even a late one, is the answer.
+    #[test]
+    fn assistant_taken_delivery_is_answered_from_the_real_report_after_the_first_wait() {
+        let chat = Arc::new(Mutex::new(ChatInner::default()));
+        let (id, waiter) = chat.lock().unwrap().queue_delivery("project-3", "run the tests".into(), true).unwrap();
+        assert_eq!(chat.lock().unwrap().take_delivery("project-3").map(|d| d.id), Some(id));
+        assert_eq!(chat.lock().unwrap().take_delivery("project-3"), None, "a taken text is not handed out again");
+        // The first wait running out leaves a taken text in line, so its report is still accepted.
+        assert!(chat.lock().unwrap().expire_delivery("project-3", id));
+        let waiting = Arc::clone(&chat);
+        // The first wait runs out at once (the view's session/new of a new session takes longer than it).
+        let sender = std::thread::spawn(move || await_report(&waiting, "project-3", id, waiter, Duration::ZERO, Duration::from_secs(5)));
+        assert!(chat.lock().unwrap().finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-2".into(), queued: false }),
+            "the late report is accepted");
+        let answer = outcome_of(sender.join().unwrap(), DELIVERY_TIMEOUT);
+        assert_eq!(answer, SendAnswer::Outcome(SendOutcome { opened: true, session_id: Some("s-2".into()), queued: None, reason: None }));
+    }
+
+    /// F-018: a taken text whose report never comes, or whose view closes, is answered as unknown: a JSON-RPC error
+    /// that never says nothing was sent. A text no view took still times out as nothing sent.
+    #[test]
+    fn assistant_taken_delivery_without_a_report_is_never_answered_as_nothing_sent() {
+        let chat = Mutex::new(ChatInner::default());
+        let (id, waiter) = chat.lock().unwrap().queue_delivery("project-3", "a".into(), false).unwrap();
+        chat.lock().unwrap().take_delivery("project-3");
+        let silent = outcome_of(await_report(&chat, "project-3", id, waiter, Duration::ZERO, Duration::ZERO), DELIVERY_TIMEOUT);
+        let SendAnswer::Unknown(reason) = &silent else { panic!("expected unknown, got {silent:?}") };
+        assert!(reason.starts_with("timeout:") && !reason.contains("nothing was sent"), "{reason}");
+        assert!(!chat.lock().unwrap().finish_delivery("project-3", id, DeliveryReport::Failed { reason: "late".into() }), "settled");
+        let line: Value = serde_json::from_str(&silent.line(&json!(5))).unwrap();
+        assert_eq!(line["error"]["code"], json!(UNKNOWN_OUTCOME_CODE));
+        assert!(line.get("result").is_none());
+
+        // The view closes after taking it.
+        let (_, waiter) = chat.lock().unwrap().queue_delivery("project-4", "b".into(), false).unwrap();
+        chat.lock().unwrap().take_delivery("project-4");
+        chat.lock().unwrap().view_closed("project-4");
+        let closed = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+        assert_eq!(closed, SendAnswer::Unknown(CLOSED_TAKEN.into()));
+
+        // Never taken: the first wait drops it and says nothing was sent.
+        let (id, waiter) = chat.lock().unwrap().queue_delivery("project-5", "c".into(), false).unwrap();
+        let untaken = outcome(await_report(&chat, "project-5", id, waiter, Duration::ZERO, Duration::from_secs(5)), DELIVERY_TIMEOUT);
+        assert!(untaken.reason.unwrap().ends_with("nothing was sent"));
+        assert_eq!(chat.lock().unwrap().take_delivery("project-5"), None);
+    }
+
+    /// F-020: keryx's `$/cancel_request` for a send drops a text no view took yet, answered `cancelled`; one already
+    /// taken stays and is answered from its real report. A withdrawal before the delivery is queued queues nothing.
+    #[test]
+    fn assistant_withdrawn_send_drops_its_untaken_delivery_and_reports_a_taken_one_truthfully() {
+        let cancel = |id: &str| json!({"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":id}}).to_string();
+        let mut inner = ChatInner::default();
+        inner.launched();
+
+        // Queued, not taken: withdrawn.
+        inner.note_agent_line(&send_line(json!("1"), "stopped prompt"));
+        let key = json!("1").to_string();
+        inner.claim_send(&key, json!("1")).unwrap();
+        let (_, waiter) = inner.queue_send(&key, "project-3", "stopped prompt".into(), false).unwrap();
+        inner.note_agent_line(&cancel("1"));
+        assert_eq!(inner.take_delivery("project-3"), None, "the project never gets it");
+        let answer = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+        assert!(answer.reason.unwrap().starts_with("cancelled:"));
+        assert!(inner.handover().is_empty());
+
+        // Withdrawn while the project still opens: nothing is queued.
+        let key = json!("2").to_string();
+        inner.note_agent_line(&send_line(json!("2"), "too late"));
+        inner.claim_send(&key, json!("2")).unwrap();
+        inner.note_agent_line(&cancel("2"));
+        assert!(inner.queue_send(&key, "project-3", "too late".into(), false).unwrap_err().reason.unwrap().starts_with("cancelled:"));
+        assert_eq!(inner.take_delivery("project-3"), None);
+
+        // Already taken: it stays, and its report is the answer.
+        let key = json!("3").to_string();
+        inner.note_agent_line(&send_line(json!("3"), "on its way"));
+        inner.claim_send(&key, json!("3")).unwrap();
+        let (id, waiter) = inner.queue_send(&key, "project-4", "on its way".into(), false).unwrap();
+        inner.take_delivery("project-4").unwrap();
+        inner.note_agent_line(&cancel("3"));
+        assert!(inner.finish_delivery("project-4", id, DeliveryReport::Delivered { session_id: "s-4".into(), queued: false }));
+        assert!(outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).opened);
+
+        // A withdrawn request never runs from a replay.
+        inner.note_agent_line(&send_line(json!("4"), "never"));
+        inner.note_agent_line(&cancel("4"));
+        assert_eq!(inner.claim_send(&json!("4").to_string(), json!("4")), None);
+    }
+
+    /// F-005: every view hears whether the chat has an approval waiting or a turn running, so the rail can say so
+    /// while the chat's own view is hidden. A send the host is running is not the operator's to answer.
+    #[test]
+    fn assistant_attention_counts_waiting_approvals_and_running_turns() {
+        let mut inner = ChatInner::default();
+        inner.launched();
+        assert_eq!(inner.attention_change(), None, "idle at first, nothing to say");
+        inner.note_agent_line(&send_line(json!("s"), "x"));
+        assert_eq!(inner.attention_change(), None, "a send is not an approval");
+        inner.note_agent_line(&permission_line(json!(7)));
+        assert_eq!(inner.attention_change(), Some(Attention { pending: 1, turn: false }));
+        inner.note_client_line(&json!({"jsonrpc":"2.0","id":7,"result":{"outcome":{"outcome":"selected","optionId":"allow"}}}).to_string());
+        assert_eq!(inner.attention_change(), Some(Attention { pending: 0, turn: false }));
+
+        inner.note_client_line(&json!({"jsonrpc":"2.0","id":"c:3","method":"session/prompt","params":{}}).to_string());
+        assert_eq!(inner.attention_change(), Some(Attention { pending: 0, turn: true }));
+        // Streaming updates and other answers leave the turn running; its own answer ends it.
+        inner.note_agent_line(&json!({"jsonrpc":"2.0","method":"session/update","params":{"update":{"result":1}}}).to_string());
+        inner.note_agent_line(&json!({"jsonrpc":"2.0","id":"c:2","result":{}}).to_string());
+        assert_eq!(inner.attention_change(), None);
+        inner.note_agent_line(&json!({"jsonrpc":"2.0","id":"c:3","result":{"stopReason":"end_turn"}}).to_string());
+        assert_eq!(inner.attention_change(), Some(Attention::default()));
+
+        // A process that ends leaves nothing waiting.
+        inner.note_agent_line(&permission_line(json!(8)));
+        inner.note_client_line(&json!({"jsonrpc":"2.0","id":"c:4","method":"session/prompt","params":{}}).to_string());
+        assert_eq!(inner.attention_change(), Some(Attention { pending: 1, turn: true }));
+        inner.ended();
+        assert_eq!(inner.attention_change(), Some(Attention::default()));
+        assert_eq!(serde_json::to_value(Attention { pending: 2, turn: true }).unwrap(), json!({ "pending": 2, "turn": true }));
     }
 }

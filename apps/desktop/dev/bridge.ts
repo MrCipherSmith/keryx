@@ -10,10 +10,11 @@
 //   flows_list(cwd) / flows_get(cwd, dir) / flows_action(cwd, dir, action) / flows_watch(cwd)
 //   assistant_status / assistant_settings(action)
 //   assistant_acp_start / assistant_acp_send(message) / assistant_acp_stop
-//   assistant_send_to_project(project, text, newSession) / assistant_take_delivery / assistant_delivery_result(id, ...)
+//   assistant_send_to_project(project, text, newSession, requestId) / assistant_take_delivery / assistant_delivery_result(id, ...)
+//   assistant_attention
 //
 // and receives the same events: acp://message, acp://exit, acp://error,
-// flows://changed, assistant://message|exit|error|detached|delivery. One
+// flows://changed, assistant://message|exit|error|detached|delivery|attention. One
 // WebSocket connection is one "window" with its own keryx process; the
 // assistant chat is one process for the whole bridge, driven by the
 // connection that last started it (src-tauri/src/assistant_chat.rs).
@@ -572,13 +573,52 @@ function acpStart(ws: ServerWebSocket<Conn>, cwd: string, noProfile: boolean) {
 
 const connections = new Set<ServerWebSocket<Conn>>();
 
+/** A `send_to_project` the bridge is answering (src-tauri/src/assistant_chat.rs InFlight). */
+type InFlight = { gen: number; id: unknown; delivery: { target: ServerWebSocket<Conn>; id: number } | null; withdrawn: boolean };
+
 const assistantChat = {
   proc: null as Subprocess<"pipe", "pipe", "pipe"> | null,
   gen: 0,
   owner: null as ServerWebSocket<Conn> | null,
   pending: new Map<string, string>(),
   info: null as Json | null,
+  /** By JSON-RPC id key: the sends the bridge answers keryx for itself; never handed to a new driver. */
+  inFlight: new Map<string, InFlight>(),
+  /** Send ids answered or withdrawn lately: a replay of one runs nothing. */
+  settled: [] as string[],
+  /** Ids of the client's session/prompt requests keryx has not answered. */
+  turns: new Set<string>(),
+  attention: { pending: 0, turn: false },
 };
+
+const SEND_TO_PROJECT = "_keryx/assistant/send_to_project";
+const SEND_CANCELLED = "cancelled: the send was withdrawn before the project's session took the text; nothing was sent";
+
+function rememberSettled(key: string): void {
+  if (assistantChat.settled.includes(key)) return;
+  if (assistantChat.settled.length >= 256) assistantChat.settled.shift();
+  assistantChat.settled.push(key);
+}
+
+/** Every connection hears the chat's approvals waiting and running turn (the rail's Assistant item). */
+function assistantAttentionNow(): { pending: number; turn: boolean } {
+  let pending = 0;
+  for (const line of assistantChat.pending.values()) {
+    try {
+      if ((JSON.parse(line) as Json).method !== SEND_TO_PROJECT) pending++;
+    } catch {
+      /* kept lines are JSON */
+    }
+  }
+  return { pending, turn: assistantChat.turns.size > 0 };
+}
+
+function announceAttention(): void {
+  const now = assistantAttentionNow();
+  if (now.pending === assistantChat.attention.pending && now.turn === assistantChat.attention.turn) return;
+  assistantChat.attention = now;
+  for (const c of connections) emit(c, "assistant://attention", now);
+}
 
 const NOT_ASSISTANT_OWNER = "The assistant chat is open in another view; open it here again to continue.";
 
@@ -593,7 +633,13 @@ function rpcKey(msg: Json): string | null {
 }
 
 function trackAgentLine(msg: Json | null, line: string): void {
-  if (!msg || typeof msg.method !== "string") return;
+  if (!msg) return;
+  if (typeof msg.method !== "string") {
+    // An answer: the one to a session/prompt ends the turn.
+    const key = rpcKey(msg);
+    if (key !== null) assistantChat.turns.delete(key);
+    return;
+  }
   const key = rpcKey(msg);
   if (key !== null) {
     assistantChat.pending.delete(key);
@@ -601,8 +647,23 @@ function trackAgentLine(msg: Json | null, line: string): void {
     assistantChat.pending.set(key, line);
   } else if (msg.method === "$/cancel_request") {
     const id = (msg.params as Json | undefined)?.requestId;
-    if (id !== undefined) assistantChat.pending.delete(JSON.stringify(id));
+    if (id !== undefined) {
+      assistantChat.pending.delete(JSON.stringify(id));
+      withdrawSend(JSON.stringify(id));
+    }
   }
+}
+
+/** keryx withdrew send `key`: a text no connection took yet is dropped and answered `cancelled`; a taken one stays. */
+function withdrawSend(key: string): void {
+  rememberSettled(key);
+  const flight = assistantChat.inFlight.get(key);
+  if (!flight) return;
+  flight.withdrawn = true;
+  const queued = flight.delivery;
+  if (!queued) return;
+  const delivery = deliveries.get(queued.target)?.find((d) => d.id === queued.id && !d.taken);
+  delivery?.finish({ opened: false, reason: SEND_CANCELLED });
 }
 
 function assistantChatStart(ws: ServerWebSocket<Conn>): Json {
@@ -610,7 +671,9 @@ function assistantChatStart(ws: ServerWebSocket<Conn>): Json {
   assistantChat.owner = ws;
   if (previous && previous !== ws) emit(previous, "assistant://detached", { owner: "another browser tab" });
   if (assistantChat.proc && assistantChat.info) {
-    return { ...assistantChat.info, attached: true, pendingRequests: [...assistantChat.pending.values()] };
+    // The sends the bridge is answering are not handed over: the new driver would deliver them again.
+    const handed = [...assistantChat.pending].filter(([key]) => !assistantChat.inFlight.has(key)).map(([, line]) => line);
+    return { ...assistantChat.info, attached: true, pendingRequests: handed };
   }
   const workspace = assistantWorkspace();
   mkdirSync(workspace, { recursive: true, mode: 0o700 });
@@ -618,6 +681,10 @@ function assistantChatStart(ws: ServerWebSocket<Conn>): Json {
   const gen = ++assistantChat.gen;
   assistantChat.proc = proc;
   assistantChat.pending.clear();
+  assistantChat.inFlight.clear();
+  assistantChat.settled = [];
+  assistantChat.turns.clear();
+  announceAttention();
   let stderrTail = "";
   void pumpLines(proc.stdout, (line) => {
     if (assistantChat.gen !== gen) return;
@@ -640,6 +707,7 @@ function assistantChatStart(ws: ServerWebSocket<Conn>): Json {
       return;
     }
     trackAgentLine(msg, line);
+    announceAttention();
     if (assistantChat.owner) emit(assistantChat.owner, "assistant://message", line);
   });
   void pumpLines(proc.stderr, (line) => {
@@ -650,6 +718,8 @@ function assistantChatStart(ws: ServerWebSocket<Conn>): Json {
     if (assistantChat.gen !== gen) return;
     assistantChat.proc = null;
     assistantChat.pending.clear();
+    assistantChat.turns.clear();
+    announceAttention();
     if (assistantChat.owner) emit(assistantChat.owner, "assistant://exit", { code, stderrTail });
   });
   assistantChat.info = {
@@ -673,9 +743,11 @@ function assistantChatSend(ws: ServerWebSocket<Conn>, message: string): null {
     const msg = JSON.parse(message) as Json;
     const key = rpcKey(msg);
     if (typeof msg.method !== "string" && key !== null) assistantChat.pending.delete(key);
+    if (msg.method === "session/prompt" && key !== null) assistantChat.turns.add(key);
   } catch {
     /* not JSON: nothing to track */
   }
+  announceAttention();
   return null;
 }
 
@@ -685,15 +757,21 @@ function assistantChatStop(ws: ServerWebSocket<Conn>): null {
   assistantChat.proc?.kill();
   assistantChat.proc = null;
   assistantChat.pending.clear();
+  assistantChat.turns.clear();
+  announceAttention();
   return null;
 }
 
 // ---- assistant send_to_project: deliveries to the connection showing the project -------------------------------
 
 const DELIVERY_TIMEOUT_MS = 45_000;
+/** How much longer a send waits for the report once the connection took the text (it may be out). */
+const TAKEN_REPORT_TIMEOUT_MS = 120_000;
 const MAX_DELIVERIES_PER_VIEW = 16;
 let nextDelivery = 0;
-type Delivery = { id: number; text: string; newSession: boolean; finish: (answer: Json) => void };
+/** `taken`: the connection took it, so it is never dropped as "nothing was sent". `unknown` answers keryx with an error. */
+type Delivery = { id: number; text: string; newSession: boolean; taken: boolean; finish: (answer: Json, unknown?: boolean) => void };
+type SendAnswer = { result: Json } | { unknown: string };
 /** By target connection: the texts waiting for it, oldest first (src-tauri/src/assistant_chat.rs ChatInner). */
 const deliveries = new Map<ServerWebSocket<Conn>, Delivery[]>();
 
@@ -703,41 +781,76 @@ function leaveLine(target: ServerWebSocket<Conn>, id: number): void {
   else deliveries.delete(target);
 }
 
-async function assistantSendToProject(ws: ServerWebSocket<Conn>, args: Json): Promise<Json> {
+/**
+ * The driver hands send `requestId` to the bridge, which runs it once and answers keryx itself (assistant_chat.rs
+ * assistant_send_to_project). True when this call ran it; false for a replay of a send answered or being answered.
+ */
+async function assistantSendToProject(ws: ServerWebSocket<Conn>, args: Json): Promise<boolean> {
   if (assistantChat.owner !== ws) throw new Error(NOT_ASSISTANT_OWNER);
+  const requestId = args.requestId;
+  const key = JSON.stringify(requestId ?? null);
+  if (assistantChat.inFlight.has(key) || assistantChat.settled.includes(key)) return false;
+  const gen = assistantChat.gen;
+  const flight: InFlight = { gen, id: requestId, delivery: null, withdrawn: false };
+  assistantChat.inFlight.set(key, flight);
+  const answer = await sendClaimed(flight, args);
+  if (assistantChat.gen !== gen || assistantChat.inFlight.get(key) !== flight) return true;
+  assistantChat.inFlight.delete(key);
+  rememberSettled(key);
+  assistantChat.pending.delete(key);
+  const frame = "result" in answer
+    ? { jsonrpc: "2.0", id: requestId, result: answer.result }
+    : { jsonrpc: "2.0", id: requestId, error: { code: -32000, message: answer.unknown } };
+  assistantChat.proc?.stdin.write(`${JSON.stringify(frame)}\n`);
+  assistantChat.proc?.stdin.flush();
+  return true;
+}
+
+async function sendClaimed(flight: InFlight, args: Json): Promise<SendAnswer> {
+  const refused = (reason: string): SendAnswer => ({ result: { opened: false, reason } });
   const project = typeof args.project === "string" ? args.project : "";
   const text = typeof args.text === "string" ? args.text : "";
-  if (!isAbsolute(project)) return { opened: false, reason: "invalid: the project must be an absolute path" };
-  if (!text.trim()) return { opened: false, reason: "invalid: the text is empty" };
+  if (!isAbsolute(project)) return refused("invalid: the project must be an absolute path");
+  if (!text.trim()) return refused("invalid: the text is empty");
   let real: string;
   try {
     real = realpathSync(project);
     if (!statSync(real).isDirectory()) throw new Error("not a folder");
   } catch {
-    return { opened: false, reason: `path-missing: ${project} is not a folder on this machine` };
+    return refused(`path-missing: ${project} is not a folder on this machine`);
   }
+  // The driver's own connection already shows the project: it is the target (no second view of it).
   const target = [...connections].find((c) => c.data.root === real);
   if (!target) {
-    return { opened: false, reason: `open-failed: browser dev mode cannot open project windows; open ${project} in another tab and ask again` };
+    return refused(`open-failed: browser dev mode cannot open project windows; open ${project} in another tab and ask again`);
   }
+  if (flight.withdrawn) return refused(SEND_CANCELLED);
   const waiting = deliveries.get(target) ?? [];
   if (waiting.length >= MAX_DELIVERIES_PER_VIEW) {
-    return { opened: false, reason: `queue-full: ${MAX_DELIVERIES_PER_VIEW} texts already wait for this project; nothing was sent` };
+    return refused(`queue-full: ${MAX_DELIVERIES_PER_VIEW} texts already wait for this project; nothing was sent`);
   }
   const id = ++nextDelivery;
-  const answer = new Promise<Json>((resolve) => {
-    const timer = setTimeout(() => {
-      leaveLine(target, id);
-      resolve({ opened: false, reason: `timeout: the project's session did not take the text within ${DELIVERY_TIMEOUT_MS / 1000} s; nothing was sent` });
-    }, DELIVERY_TIMEOUT_MS);
-    deliveries.set(target, [...waiting, {
-      id, text, newSession: args.newSession === true,
-      finish: (result) => {
+  flight.delivery = { target, id };
+  const answer = new Promise<SendAnswer>((resolve) => {
+    let timer: ReturnType<typeof setTimeout>;
+    const delivery: Delivery = {
+      id, text, newSession: args.newSession === true, taken: false,
+      finish: (result, unknown) => {
         clearTimeout(timer);
         leaveLine(target, id);
-        resolve(result);
+        resolve(unknown ? { unknown: String(result.reason) } : { result });
       },
-    }]);
+    };
+    timer = setTimeout(() => {
+      // A text the connection took may be out: wait for its report, and never say nothing was sent.
+      if (!delivery.taken) {
+        delivery.finish({ opened: false, reason: `timeout: the project's session did not take the text within ${DELIVERY_TIMEOUT_MS / 1000} s; nothing was sent` });
+        return;
+      }
+      timer = setTimeout(() => delivery.finish({ reason: `timeout: the project's session took the text but did not say within ${(DELIVERY_TIMEOUT_MS + TAKEN_REPORT_TIMEOUT_MS) / 1000} s whether it was sent` }, true),
+        TAKEN_REPORT_TIMEOUT_MS);
+    }, DELIVERY_TIMEOUT_MS);
+    deliveries.set(target, [...waiting, delivery]);
   });
   emit(target, "assistant://delivery", null);
   return answer;
@@ -774,7 +887,12 @@ function assistantSettingsCall(action: Json): { argv: string[]; stdin?: string; 
   switch (action.type) {
     case "start": return { argv: ["assistant", "start"] };
     case "stop": return { argv: ["assistant", "stop"] };
-    case "configSet": return { argv: ["assistant", "config", "set", settingsWord("The setting name", action.key), settingsWord("The value", action.value)] };
+    case "configSet": {
+      const key = settingsWord("The setting name", action.key);
+      // chat.provider and chat.model accept an empty value: "not chosen" (review r1 F-064).
+      const value = key.startsWith("chat.") && action.value === "" ? "" : settingsWord("The value", action.value);
+      return { argv: ["assistant", "config", "set", key, value] };
+    }
     case "configShow": return { argv: ["assistant", "config", "show", "--json"] };
     case "telegramSetToken": {
       const token = typeof action.token === "string" ? action.token.trim() : "";
@@ -985,11 +1103,16 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
     case "assistant_send_to_project":
       return assistantSendToProject(ws, args);
     case "assistant_take_delivery": {
+      // Taking claims it: one at a time, and a taken text is not handed out again.
       const delivery = deliveries.get(ws)?.[0];
-      return delivery ? { id: delivery.id, text: delivery.text, newSession: delivery.newSession } : null;
+      if (!delivery || delivery.taken) return null;
+      delivery.taken = true;
+      return { id: delivery.id, text: delivery.text, newSession: delivery.newSession };
     }
     case "assistant_delivery_result":
       return assistantDeliveryResult(ws, args);
+    case "assistant_attention":
+      return assistantAttentionNow();
     case "settings_get":
       return loadSettings();
     case "settings_set": {
@@ -1230,7 +1353,8 @@ Bun.serve<Conn>({
       // The assistant chat keeps running; this tab only stops driving it, and a text waiting for it fails.
       if (assistantChat.owner === ws) assistantChat.owner = null;
       for (const delivery of deliveries.get(ws) ?? []) {
-        delivery.finish({ opened: false, reason: "closed: the project was closed before its session took the text; nothing was sent" });
+        if (delivery.taken) delivery.finish({ reason: "closed: the project was closed after its session took the text; whether it was sent is unknown" }, true);
+        else delivery.finish({ opened: false, reason: "closed: the project was closed before its session took the text; nothing was sent" });
       }
     },
   },
