@@ -68,6 +68,7 @@ import {
   nextAccountId,
   ProviderAccountError,
   providerTypeOf,
+  removeProviderAccount,
   renameProviderAccount,
   setProviderAccountKey,
   validateAccountName,
@@ -88,6 +89,8 @@ import {
   removeProviderBaseUrl,
   saveApiKey,
   saveProviderBaseUrl,
+  updateShellConfig,
+  withProviderBaseUrl,
 } from "../lib/shell-config";
 import { AcpError, invalidParams } from "./jsonrpc";
 import { requireObjectParams, requireStringField } from "./protocol";
@@ -229,6 +232,8 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
   const fetchImpl: typeof fetch = host.fetch ?? globalThis.fetch;
   const newId = host.newId ?? (() => randomUUID());
   const logins = new Map<string, LoginRun>();
+  /** New accounts whose device login is still running: ids that exist only for that login. */
+  const unfinishedAccounts = new Set<string>();
 
   /** Env with saved keys and grants merged in, the way the shell reads credentials. */
   const credentialEnv = (): Record<string, string | undefined> => envWithOAuthAccess(envWithSavedApiKeys(env, dir), dir);
@@ -250,10 +255,12 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
   const endpointLocked = (id: string): boolean => isEndpointLockedType(typeOf(id));
   const accountsById = (): Map<string, ProviderAccountSummary> => new Map(listProviderAccounts(dir).map((account) => [account.id, account]));
 
-  /** The provider as the picker would list it, with the endpoint the shell saved for it. */
-  function lookup(id: string): DetectedProvider | undefined {
+  /**
+   * The picker entry of `id` before any saved endpoint: the one place that knows how each kind of
+   * provider (ollama, gemini, a registry type) is listed. `account` names the entry after an account.
+   */
+  function entryFor(id: string, account: ProviderAccountSummary | undefined): DetectedProvider | undefined {
     let found: DetectedProvider | undefined;
-    const account = accountsById().get(id);
     if (id === "ollama") {
       found = { name: "ollama", models: [], label: "Ollama", baseUrl: DEFAULT_OLLAMA_URL };
     } else if (typeOf(id) === "gemini") {
@@ -273,6 +280,13 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
         ...(registry.envKey !== undefined ? { envKey: registry.envKey } : {}),
       };
     }
+    return found;
+  }
+
+  /** The provider as the picker would list it, with the endpoint the shell saved for it. */
+  function lookup(id: string): DetectedProvider | undefined {
+    const found = entryFor(id, accountsById().get(id));
+    if (found === undefined) return undefined;
     const saved = savedBaseUrl(id);
     return saved === undefined || endpointLocked(id) ? found : { ...found, baseUrl: saved };
   }
@@ -294,11 +308,10 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     return [...extra, held, own, registry?.apiKey];
   }
 
-  /** The display name of provider TYPE `type` (`DeepSeek`), whatever its accounts are called; `fallback` when keryx has none. */
-  function typeLabelOf(type: string, fallback: string): string {
-    if (type === "ollama") return "Ollama";
-    if (type === "gemini") return GEMINI_ENTRY.label ?? fallback;
-    return connectionProviderByName(type, dir)?.label ?? fallback;
+  /** The display name of provider TYPE `type` (`DeepSeek`), whatever its accounts are called: the type's own entry, never an account's. */
+  function typeLabelOf(type: string): string {
+    const entry = entryFor(type, undefined);
+    return entry === undefined ? type : labelOf(entry);
   }
 
   // ---- list ----------------------------------------------------------------
@@ -307,7 +320,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     const account = accounts.get(provider.name);
     const accountOf = account !== undefined && furtherAccount(provider.name) ? account.type : undefined;
     // A first account renamed `Main` has a record too: its label is the name, its type label the type's.
-    const typeLabel = typeLabelOf(accountOf ?? provider.name, account === undefined ? labelOf(provider) : provider.name);
+    const typeLabel = typeLabelOf(accountOf ?? provider.name);
     const registry = providerByName(provider.name, dir);
     const custom = accountOf === undefined && customCompatProviders(dir).some((entry) => entry.name === provider.name);
     const keyless = provider.name === "ollama" || registry?.requiresApiKey === false;
@@ -554,7 +567,9 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     try {
       const models = await modelsWithKey(provider, apiKey);
       if (refusesKey(models)) {
-        return failureOutcome(label, models.failure, endpointLocked(provider.name), secrets);
+        // The endpoint is not editable here (a key replacement never changes it), so a failed
+        // check never answers "check the base URL": a corrected URL would be dropped.
+        return failureOutcome(label, models.failure, true, secrets);
       }
       setProviderAccountKey(provider.name, apiKey, dir);
       host.onProvidersChanged();
@@ -593,6 +608,11 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     }
     const secrets = [apiKey, ...secretsFor(provider)];
     let checked: ModelsResolveResult | undefined;
+    // The endpoint a new account of this type gets when none is given: the type's default under
+    // the type's env override, never the first account's saved endpoint. Derived once: the check
+    // below and the decision to save an override both read it.
+    const registry = connectionProviderByName(type, dir);
+    const defaultEndpoint = registry === undefined ? undefined : resolveProviderBaseUrl(registry, env);
     // A type that cannot have accounts is refused by the add below, in the account layer's words.
     if (accountable) {
       // A refused name costs no request to the vendor.
@@ -600,8 +620,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
         const name = validateAccountName(request.name, dir);
         if (!name.ok) return { ok: false, error: redactSecrets(name.reason, secrets) };
       }
-      const registry = connectionProviderByName(type, dir);
-      const endpoint = baseUrl ?? (registry === undefined ? undefined : resolveProviderBaseUrl(registry, env));
+      const endpoint = baseUrl ?? defaultEndpoint;
       const { baseUrl: _typeEndpoint, ...typeRow } = provider;
       checked = await modelsWithKey(endpoint === undefined ? typeRow : { ...typeRow, baseUrl: endpoint }, apiKey);
       if (refusesKey(checked)) return failureOutcome(label, checked.failure, locked, secrets);
@@ -612,8 +631,13 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
       { apiKey, ...(request.name !== undefined ? { name: request.name } : {}) },
       async (id) => {
         // Compared with the endpoint THIS account gets by default, not the type row's: that one is
-        // the first account's saved endpoint, which a new account never inherits.
-        if (baseUrl !== undefined && baseUrl !== lookup(id)?.baseUrl) saveProviderBaseUrl(id, baseUrl, dir);
+        // the first account's saved endpoint, which a new account never inherits. The write's
+        // outcome is read: a failed write throws, so the account is removed again instead of
+        // being kept without the endpoint its key was checked at.
+        if (baseUrl !== undefined && baseUrl !== defaultEndpoint) {
+          const written = updateShellConfig((current) => withProviderBaseUrl(current, id, baseUrl), dir);
+          if (written === "failed") throw new Error("The endpoint of the new account could not be saved.");
+        }
         return { ok: true, value: { ...(models === undefined ? { ok: true } : connectedReply(models)), providerId: id } };
       },
       dir,
@@ -624,8 +648,9 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
       case "kept":
         host.onProvidersChanged();
         return run.value;
-      // The key was checked before the add, so only the endpoint write can fail here: it threw,
-      // and the account was removed again. `removed` (a verdict that refuses) cannot happen.
+      // The key was checked before the add, so only the endpoint write can fail here: it threw
+      // (a failed write included), and the account was removed again. `removed` (a verdict that
+      // refuses) cannot happen.
       case "removed":
       case "threw": {
         const cause = run.kind === "threw" ? errorMessage(run.error, `${label} could not be connected`) : `${label} could not be connected`;
@@ -818,8 +843,13 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
       type,
       request.name !== undefined ? { name: request.name } : {},
       async (id) => {
-        const result = await runLogin(id, requestId);
-        return { ok: result.outcome === "connected", value: result };
+        unfinishedAccounts.add(id);
+        try {
+          const result = await runLogin(id, requestId);
+          return { ok: result.outcome === "connected", value: result };
+        } finally {
+          unfinishedAccounts.delete(id);
+        }
       },
       dir,
     );
@@ -972,6 +1002,15 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     },
     close: () => {
       for (const run of logins.values()) run.controller.abort();
+      // The aborted login removes its account when it unwinds, which a process that exits right
+      // after this call may never reach: do it now. A second removal of the same id is a no-op.
+      for (const id of unfinishedAccounts) {
+        try {
+          removeProviderAccount(id, dir);
+        } catch {
+          // The unwinding login reports a removal that failed; nobody is left to tell here.
+        }
+      }
     },
   };
 }

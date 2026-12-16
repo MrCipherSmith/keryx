@@ -7,7 +7,7 @@
 // reads or writes the developer's real `auth.json`, and `process.env` keeps what it had.
 
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { shellModelSource } from "../commands/acp";
@@ -16,11 +16,11 @@ import { detectProviders } from "../commands/select";
 import type { ProviderPort } from "../harness/provider/types";
 import type { SearchProviderController } from "../harness/search";
 import { loadOAuthGrant } from "../lib/oauth/grants";
-import * as accountLayer from "../lib/provider-accounts";
 import { addProviderAccount } from "../lib/provider-accounts";
 import * as shellConfigModule from "../lib/shell-config";
-import { envWithSavedApiKeys, loadShellConfig, saveApiKey, saveProviderBaseUrl } from "../lib/shell-config";
+import { envWithSavedApiKeys, loadShellConfig, saveApiKey, saveProviderBaseUrl, shellConfigPath } from "../lib/shell-config";
 import { acpModelChoice, type AcpModelChoice } from "./models";
+import { createProvidersHandlers } from "./providers";
 import { KERYX_ACP_EXTENSION_METHODS as M } from "./profile";
 import { ACP_CLIENT_METHODS } from "./protocol";
 import { shellHarness, updateOf, type ShellHarness } from "./shell-profile.test-helpers";
@@ -824,48 +824,148 @@ test("accounts: a new account whose check answers no models is refused and leave
   expect(outbound(h)).not.toContain(KEY);
 });
 
-test("accounts: a new account that cannot be finished, nor removed again, says it was left behind (TST-R2-W1-F-002)", async () => {
+// Root ignores directory permissions; Windows has no POSIX modes.
+const canLockFiles = process.getuid?.() !== 0 && process.platform !== "win32";
+
+/**
+ * Makes `auth.json` unwritable for real: it becomes a link into a read-only directory, so the
+ * account layer's read still works and its write fails at the file system. Returns the undo.
+ */
+function lockAuthJson(): () => void {
+  const locked = path.join(configDir, "locked");
+  mkdirSync(locked);
+  renameSync(shellConfigPath(configDir), path.join(locked, "auth.json"));
+  symlinkSync(path.join(locked, "auth.json"), shellConfigPath(configDir));
+  chmodSync(locked, 0o500);
+  return () => chmodSync(locked, 0o700);
+}
+
+/** `updateShellConfig`, with the `nth` call (1-based) answered `"failed"` instead of running; `before` runs first. */
+function failWriteNumber(nth: number, before: () => void = () => {}) {
+  const original = shellConfigModule.updateShellConfig;
+  let calls = 0;
+  return spyOn(shellConfigModule, "updateShellConfig").mockImplementation((mutate, dir) => {
+    calls += 1;
+    if (calls !== nth) return original(mutate, dir);
+    before();
+    return "failed";
+  });
+}
+
+test("accounts: a failed write of the new account's endpoint leaves no account, key or endpoint (SEC-R3-W2-F-001)", async () => {
   env["DEEPSEEK_API_KEY"] = FIRST;
   const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat")) });
-  const endpoint = spyOn(shellConfigModule, "saveProviderBaseUrl").mockImplementation(() => {
-    throw new Error(`the endpoint could not be written for ${KEY}`);
-  });
-  const removal = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
-    throw new accountLayer.ProviderAccountError("could not remove deepseek-2: the file kept changing");
-  });
+  // Write 1 is the account, write 2 its endpoint.
+  const writes = failWriteNumber(2);
   try {
     const reply = await call(h, M.providersConnect, {
       providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: "https://gw.example", newAccount: {},
     });
     expect(reply.result).toMatchObject({ ok: false });
-    const error = (reply.result as { error: string }).error;
-    expect(error).toContain("The unfinished account deepseek-2 could not be removed: could not remove deepseek-2: the file kept changing");
-    expect(error).not.toContain(KEY);
+    expect((reply.result as { error: string }).error).not.toContain("could not be removed");
+    expect((reply.result as { providerId?: string }).providerId).toBeUndefined();
   } finally {
-    endpoint.mockRestore();
-    removal.mockRestore();
+    writes.mockRestore();
   }
+  const config = loadShellConfig(configDir);
+  expect(config.providerAccounts ?? {}).toEqual({});
+  expect(config.baseUrls?.["deepseek-2"]).toBeUndefined();
   expect(outbound(h)).not.toContain(KEY);
 });
 
-test("disconnect: a renamed first account whose name record cannot be removed is refused and keeps its key (TST-R2-W1-F-002)", async () => {
-  saveApiKey("DEEPSEEK_API_KEY", FIRST, configDir);
-  const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat")) });
-  expect((await call(h, M.providersRename, { providerId: "deepseek", name: "Main" })).result).toEqual({ ok: true });
-  const removal = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
-    throw new accountLayer.ProviderAccountError("could not remove deepseek: the file kept changing");
-  });
-  try {
-    const reply = await call(h, M.providersDisconnect, { providerId: "deepseek" });
-    expect(reply.error?.code).toBe(-32602);
-    expect(reply.error?.message).toContain("could not remove deepseek: the file kept changing");
-  } finally {
-    removal.mockRestore();
+test.skipIf(!canLockFiles)(
+  "accounts: a new account that cannot be finished, nor removed again, says it was left behind, in the account layer's words (TST-R3-W1-F-001)",
+  async () => {
+    env["DEEPSEEK_API_KEY"] = FIRST;
+    const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat")) });
+    let unlock = () => {};
+    // The endpoint write fails, and so does the removal after it: auth.json is read-only by then.
+    const writes = failWriteNumber(2, () => {
+      unlock = lockAuthJson();
+    });
+    try {
+      const reply = await call(h, M.providersConnect, {
+        providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: "https://gw.example", newAccount: {},
+      });
+      expect(reply.result).toMatchObject({ ok: false });
+      const error = (reply.result as { error: string }).error;
+      expect(error).toContain("The unfinished account deepseek-2 could not be removed: could not remove deepseek-2: ");
+      expect(error).not.toContain(KEY);
+    } finally {
+      writes.mockRestore();
+      unlock();
+    }
+    expect(outbound(h)).not.toContain(KEY);
+  },
+);
+
+test.skipIf(!canLockFiles)(
+  "disconnect: a renamed first account whose name record cannot be removed is refused and keeps its key (TST-R3-W1-F-001)",
+  async () => {
+    saveApiKey("DEEPSEEK_API_KEY", FIRST, configDir);
+    const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat")) });
+    expect((await call(h, M.providersRename, { providerId: "deepseek", name: "Main" })).result).toEqual({ ok: true });
+    const unlock = lockAuthJson();
+    try {
+      const reply = await call(h, M.providersDisconnect, { providerId: "deepseek" });
+      expect(reply.error?.code).toBe(-32602);
+      expect(reply.error?.message).toContain("could not remove deepseek: ");
+    } finally {
+      unlock();
+    }
+    const config = loadShellConfig(configDir);
+    expect(config.apiKeys?.["DEEPSEEK_API_KEY"]).toBe(FIRST);
+    expect(config.providerAccounts?.["deepseek"]).toMatchObject({ name: "Main" });
+    expect(outbound(h)).not.toContain(FIRST);
+  },
+);
+
+async function waitUntil(condition: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error("the condition did not become true in time");
+    await new Promise((resolve) => setTimeout(resolve, 5));
   }
-  const config = loadShellConfig(configDir);
-  expect(config.apiKeys?.["DEEPSEEK_API_KEY"]).toBe(FIRST);
-  expect(config.providerAccounts?.["deepseek"]).toMatchObject({ name: "Main" });
-  expect(outbound(h)).not.toContain(FIRST);
+}
+
+test("accounts: ending the connection during a new account's device login removes the account at once (LOG-R2-W4-F-002)", async () => {
+  const notifications: { method: string; params: unknown }[] = [];
+  const handlers = createProvidersHandlers({
+    configDir,
+    env,
+    oauthFetch: codexPendingDevice(),
+    sleep: () => new Promise((resolve) => setTimeout(resolve, 5)),
+    searchController: () => {
+      throw new Error("no search controller in this test");
+    },
+    requireInitialized: () => {},
+    notify: (method, params) => notifications.push({ method, params }),
+    onProvidersChanged: () => {},
+  });
+  const login = handlers.requests[M.providersLogin]?.({ providerId: "openai-codex", newAccount: { name: "Team" } });
+  await waitUntil(() => notifications.some((n) => n.method === M.providersLoginChallenge));
+  expect(loadShellConfig(configDir).providerAccounts?.["openai-codex-2"]).toMatchObject({ name: "Team" });
+
+  handlers.close();
+  // Nothing awaited: a process that exits right after `close` must not leave the record behind.
+  expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
+  expect(await login).toMatchObject({ outcome: "cancelled" });
+  expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
+});
+
+test("accounts: a failed reconnect of a further account never asks for a base URL it would ignore (LOG-R3-W6-F-001)", async () => {
+  const second = addProviderAccount("deepseek", { name: "Work", apiKey: "sk-second-account-OLD-KEY-5" }, configDir);
+  const h = await start({}, {
+    fetch: modelsFetch(() => {
+      throw new Error("connect ECONNREFUSED");
+    }),
+  });
+  const reply = await call(h, M.providersConnect, { providerId: second, method: "api-key", apiKey: KEY, baseUrl: "https://moved.example/v1" });
+  expect(reply.result).toMatchObject({ ok: false });
+  expect((reply.result as { retry?: string }).retry).toBeUndefined();
+  // The endpoint stays as it was: a key replacement never changes it.
+  expect(loadShellConfig(configDir).baseUrls?.[second]).toBeUndefined();
+  expect(outbound(h)).not.toContain(KEY);
 });
 
 test("accounts: new-account gates answer with their own refusal before anything is saved or fetched", async () => {
