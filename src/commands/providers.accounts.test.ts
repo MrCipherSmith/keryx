@@ -10,10 +10,16 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { loadOAuthGrant, saveOAuthGrant } from "../lib/oauth/grants";
-import { addProviderAccount, listProviderAccounts, providerAccountName } from "../lib/provider-accounts";
+import {
+  addProviderAccount,
+  listProviderAccounts,
+  providerAccountName,
+  renameProviderAccount,
+  validateAccountName,
+} from "../lib/provider-accounts";
 import { loadShellConfig, saveApiKey } from "../lib/shell-config";
 import { authCommand, type AuthCommandDeps } from "./auth";
-import { providersCommand, type ProvidersCommandDeps } from "./providers";
+import { disconnectProvider, providersCommand, type ProvidersCommandDeps } from "./providers";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -152,6 +158,73 @@ describe("keryx providers add (API-key type)", () => {
     expect(listProviderAccounts(dir)).toEqual([]);
     expect(loadShellConfig(dir).apiKeys).toEqual(before.apiKeys);
     expect(JSON.stringify(loadShellConfig(dir))).not.toContain("sk-bad");
+  });
+
+  test("nothing is saved while the live check runs: the key is checked before the account exists", async () => {
+    const dir = configDir();
+    const seenDuringCheck: unknown[] = [];
+    const urls: string[] = [];
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      urls.push(String(input));
+      seenDuringCheck.push(loadShellConfig(dir).providerAccounts);
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer sk-second");
+      return Response.json({ data: [{ id: "deepseek-chat" }] });
+    }) as unknown as typeof globalThis.fetch;
+
+    const result = await capture(() =>
+      providersCommand(["add", "deepseek", "--key-stdin"], { dir, env: {}, fetch, ...keyFromStdin("sk-second") }),
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(seenDuringCheck).toEqual([undefined]);
+    // The type's default endpoint: a new id has no endpoint of its own.
+    expect(urls).toEqual(["https://api.deepseek.com/v1/models"]);
+    expect(loadShellConfig(dir).providerAccounts?.["deepseek-2"]?.apiKey).toBe("sk-second");
+  });
+
+  test("an interrupted live check leaves nothing behind: nothing is on disk while it waits", async () => {
+    const dir = configDir();
+    let checking: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      checking = resolve;
+    });
+    let answer: (response: Response) => void = () => {};
+    const fetch = (async () => {
+      checking();
+      return new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+    }) as unknown as typeof globalThis.fetch;
+
+    const run = capture(() => providersCommand(["add", "deepseek", "--key-stdin"], { dir, env: {}, fetch, ...keyFromStdin("sk-cancelled") }));
+    await started;
+
+    // Ctrl+C (or a kill) here ends the process: what is on disk is what stays.
+    expect(loadShellConfig(dir).providerAccounts).toBeUndefined();
+    expect(JSON.stringify(loadShellConfig(dir))).not.toContain("sk-cancelled");
+
+    answer(new Response("", { status: 401 }));
+    const result = await run;
+    expect(result.exitCode).toBe(1);
+    expect(listProviderAccounts(dir)).toEqual([]);
+  });
+
+  test("a new anthropic account's key is checked against Anthropic before it is saved", async () => {
+    const dir = configDir();
+    const seen: Array<{ url: string; key: string | null; saved: unknown }> = [];
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push({ url: String(input), key: new Headers(init?.headers).get("x-api-key"), saved: loadShellConfig(dir).providerAccounts });
+      return Response.json({ data: [{ id: "claude-sonnet-5" }] });
+    }) as unknown as typeof globalThis.fetch;
+
+    const result = await capture(() =>
+      providersCommand(["add", "anthropic", "--key-stdin"], { dir, env: {}, fetch, ...keyFromStdin("sk-ant-second") }),
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(result.out).toContain("Added anthropic-2 (anthropic-2): ok — 1 model(s).");
+    expect(seen).toEqual([{ url: "https://api.anthropic.com/v1/models?limit=1000", key: "sk-ant-second", saved: undefined }]);
+    expect(loadShellConfig(dir).providerAccounts?.["anthropic-2"]?.apiKey).toBe("sk-ant-second");
   });
 
   test("with no terminal and no --key-stdin it refuses before saving anything", async () => {
@@ -384,6 +457,48 @@ describe("account rows in list, status, test and remove", () => {
     expect(config.apiKeys).toEqual({ DEEPSEEK_API_KEY: "sk-first" });
   });
 
+  test("providers remove of a renamed first account removes its key and its name record (AC8)", async () => {
+    const dir = configDir();
+    saveApiKey("DEEPSEEK_API_KEY", "sk-first", dir);
+    const second = addProviderAccount("deepseek", { name: "Second", apiKey: "sk-second" }, dir);
+    await capture(() => providersCommand(["rename", "deepseek", "Work"], { dir }));
+
+    const result = await capture(() => providersCommand(["remove", "deepseek", "--yes"], { dir, env: {} }));
+
+    expect(result.exitCode).toBe(0);
+    const config = loadShellConfig(dir);
+    expect(config.apiKeys?.DEEPSEEK_API_KEY).toBeUndefined();
+    expect(config.providerAccounts?.deepseek).toBeUndefined();
+    expect(providerAccountName("deepseek", dir)).toBe("deepseek");
+    // The name is free again, and the further account is untouched.
+    expect(validateAccountName("Work", dir).ok).toBe(true);
+    expect(listProviderAccounts(dir).map((account) => account.id)).toEqual([second]);
+    expect(config.providerAccounts?.[second]?.apiKey).toBe("sk-second");
+  });
+
+  test("disconnecting a renamed first account held by an OAuth grant removes its grant and its name record (AC8)", () => {
+    const dir = configDir();
+    saveOAuthGrant("grok", { method: "device-code", access: "first-access", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
+    renameProviderAccount("grok", "Personal", dir);
+
+    const result = disconnectProvider("grok", {}, dir);
+
+    expect(result).toMatchObject({ ok: true, kind: "oauth-grant" });
+    expect(loadOAuthGrant("grok", dir)).toBeUndefined();
+    expect(loadShellConfig(dir).providerAccounts?.grok).toBeUndefined();
+    expect(providerAccountName("grok", dir)).toBe("grok");
+  });
+
+  test("an env-var-only first account is not disconnected, and keeps its name", () => {
+    const dir = configDir();
+    renameProviderAccount("deepseek", "Work", dir);
+
+    const result = disconnectProvider("deepseek", { DEEPSEEK_API_KEY: "sk-exported" }, dir);
+
+    expect(result).toMatchObject({ ok: false, kind: "env-var-only" });
+    expect(providerAccountName("deepseek", dir)).toBe("Work");
+  });
+
   test("providers remove --json carries the removed account", async () => {
     const dir = twoDeepseekAccounts();
     const result = await capture(() => providersCommand(["remove", "deepseek-2", "--yes", "--json"], { dir, env: {} }));
@@ -445,6 +560,49 @@ describe("keryx auth login --new / <accountId>", () => {
     expect(result.exitCode).toBe(1);
     expect(result.err).toContain("keryx providers add deepseek");
     expect(listProviderAccounts(dir)).toEqual([]);
+  });
+
+  test("a misspelt --new or an extra word is refused before any login runs", async () => {
+    const dir = configDir();
+    saveOAuthGrant("openai-codex", { method: "device-code", access: jwt("account-first"), accountId: "account-first", obtainedAt: new Date().toISOString() }, dir);
+    const firstGrant = loadOAuthGrant("openai-codex", dir);
+    let called = 0;
+    const fetch: LoginFetch = async (url) => {
+      called += 1;
+      return codexLoginFetch(jwt("account-other"))(url);
+    };
+
+    for (const args of [
+      ["login", "openai-codex", "-new"],
+      ["login", "openai-codex", "--New"],
+      ["login", "openai-codex", "--new=1"],
+      ["login", "openai-codex", "--news"],
+    ]) {
+      await expect(authCommand(args, loginDeps(dir, fetch))).rejects.toThrow(/keryx auth login/);
+    }
+    const extra = await capture(() => authCommand(["login", "openai-codex", "new"], loginDeps(dir, fetch)));
+    expect(extra.exitCode).toBe(1);
+    expect(extra.err).toContain("Usage: keryx auth login");
+
+    expect(called).toBe(0);
+    expect(loadOAuthGrant("openai-codex", dir)).toEqual(firstGrant);
+    expect(listProviderAccounts(dir)).toEqual([]);
+  });
+
+  test("logout and status refuse an unknown flag or a second provider word", async () => {
+    const dir = configDir();
+    saveOAuthGrant("grok", { method: "device-code", access: "first-access", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
+
+    await expect(authCommand(["logout", "grok", "--all"], { dir })).rejects.toThrow(/keryx auth logout/);
+    await expect(authCommand(["status", "grok", "--verbose"], { dir })).rejects.toThrow(/keryx auth status/);
+    const logout = await capture(() => authCommand(["logout", "grok", "github-copilot"], { dir }));
+    const status = await capture(() => authCommand(["status", "grok", "github-copilot"], { dir }));
+
+    expect(logout.exitCode).toBe(1);
+    expect(logout.err).toContain("Usage: keryx auth logout <provider>");
+    expect(status.exitCode).toBe(1);
+    expect(status.err).toContain("Usage: keryx auth status <provider>");
+    expect(loadOAuthGrant("grok", dir)?.access).toBe("first-access");
   });
 
   test("`auth login <accountId>` signs an existing account in again, under its own id", async () => {

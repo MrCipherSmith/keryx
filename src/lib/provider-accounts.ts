@@ -12,10 +12,25 @@
 // the type's env key when the account has none, so it can never fall back to the
 // first account's key. Every write goes through `updateShellConfig`
 // (read-modify-write at write time), like `saveOAuthGrant`.
-import { OPENAI_COMPAT_PROVIDERS } from "../commands/providers";
-import { loadOAuthGrant } from "./oauth/grants";
+//
+// Layering: this module reads the built-in registry from `./provider-registry`
+// and the read-only record lookups from `./provider-account-records` (a leaf the
+// grant store and the auth catalogue can import without a cycle). It never
+// imports `src/commands/` (review finding ARC-W1-F-005). Every record lookup is
+// by own property, so `constructor` or `__proto__` is never an account.
+import { loadOAuthGrant, oauthEnvKeyFor } from "./oauth/grants";
+import { isFurtherAccount, ownAccountRecord, providerAccountName, providerTypeOf } from "./provider-account-records";
 import { loadCustomCompatProviders } from "./provider-config";
-import { loadShellConfig, shellConfigPath, updateShellConfig, type ProviderAccountRecord } from "./shell-config";
+import { OPENAI_COMPAT_PROVIDERS } from "./provider-registry";
+import {
+  loadShellConfig,
+  shellConfigPath,
+  updateShellConfig,
+  type ProviderAccountRecord,
+  type ShellConfig,
+} from "./shell-config";
+
+export { isFurtherAccount, providerAccountName, providerTypeOf };
 
 /** A refused or failed account operation; `message` is shown to the operator as is. */
 export class ProviderAccountError extends Error {
@@ -40,6 +55,7 @@ export const MAX_ACCOUNT_NAME_LENGTH = 64;
  * `GOOGLE_API_KEY` when `GEMINI_API_KEY` is empty (`makeProvider`), so both are
  * listed: an account must not inherit the first account's key through the
  * fallback. `openai-codex` signs in with a device-code grant and reads no env key.
+ * Read through {@link providerEnvKeys}; never copy this table.
  */
 const NATIVE_ENV_KEYS: Readonly<Record<string, readonly string[]>> = {
   anthropic: ["ANTHROPIC_API_KEY"],
@@ -48,11 +64,10 @@ const NATIVE_ENV_KEYS: Readonly<Record<string, readonly string[]>> = {
   "openai-codex": [],
 };
 
-/** Types whose account credential may be an OAuth access token copied onto the env key. */
-const OAUTH_ACCESS_TYPES: ReadonlySet<string> = new Set(["grok", "github-copilot"]);
-
 /** Built-in providers that have no credential to tell two accounts apart. */
 const KEYLESS_BUILTINS: readonly string[] = ["ollama", "fake"];
+
+const CODEX_TYPE = "openai-codex";
 
 function accountableTypes(): ReadonlySet<string> {
   const keyed = OPENAI_COMPAT_PROVIDERS.filter((p) => p.envKey !== undefined).map((p) => p.name);
@@ -69,12 +84,22 @@ function reservedProviderNames(dir?: string): ReadonlySet<string> {
   ]);
 }
 
-function envKeysForType(type: string): readonly string[] {
+/**
+ * The env keys provider type `type` reads its credential from, primary first,
+ * fallbacks after (gemini: `GEMINI_API_KEY`, then `GOOGLE_API_KEY`): the
+ * registry entry's `envKey` for a registry type, else the native table. Empty
+ * for a type that reads none (`openai-codex`, `ollama`, an unknown type). The
+ * one answer to "which env keys hold this type's credential" (review finding
+ * ARC-W4-F-014): a further account's credential replaces the primary and every
+ * fallback is deleted.
+ */
+export function providerEnvKeys(type: string): readonly string[] {
   const registered = OPENAI_COMPAT_PROVIDERS.find((p) => p.name === type)?.envKey;
-  return registered !== undefined ? [registered] : (NATIVE_ENV_KEYS[type] ?? []);
+  if (registered !== undefined) return [registered];
+  return Object.hasOwn(NATIVE_ENV_KEYS, type) ? (NATIVE_ENV_KEYS[type] ?? []) : [];
 }
 
-function storedAccounts(dir?: string): Record<string, ProviderAccountRecord> {
+function storedAccounts(dir?: string): Readonly<Record<string, ProviderAccountRecord>> {
   return loadShellConfig(dir).providerAccounts ?? {};
 }
 
@@ -105,7 +130,7 @@ function allocateAccountId(
   const names = new Set(Object.values(accounts).map((record) => record.name.toLowerCase()));
   for (let n = 2; ; n += 1) {
     const candidate = `${type}-${n}`;
-    if (accounts[candidate] === undefined && !reserved.has(candidate) && !names.has(candidate.toLowerCase())) {
+    if (ownAccountRecord(accounts, candidate) === undefined && !reserved.has(candidate) && !names.has(candidate.toLowerCase())) {
       return candidate;
     }
   }
@@ -119,6 +144,14 @@ function hasControlCharacter(value: string): boolean {
   return false;
 }
 
+/**
+ * Unicode format characters (`\p{Cf}`): zero-width spaces and joiners, bidi
+ * embeddings, overrides and isolates, the BOM. They render as nothing or
+ * reorder what is around them, so "Work" and "Work" + U+200B would read alike
+ * (review follow-up SEC-W1-F-002). A ZWJ emoji sequence is refused with them.
+ */
+const FORMAT_CHARACTER = /\p{Cf}/u;
+
 /** Pure form of {@link validateAccountName} over an already loaded account map. */
 function checkAccountName(
   name: string,
@@ -131,6 +164,7 @@ function checkAccountName(
     return { ok: false, reason: `account name is longer than ${MAX_ACCOUNT_NAME_LENGTH} characters` };
   }
   if (hasControlCharacter(trimmed)) return { ok: false, reason: "account name contains a control character" };
+  if (FORMAT_CHARACTER.test(trimmed)) return { ok: false, reason: "account name contains an invisible formatting character" };
   const lower = trimmed.toLowerCase();
   for (const [id, record] of Object.entries(accounts)) {
     if (id !== exceptId && record.name.toLowerCase() === lower) {
@@ -148,16 +182,6 @@ function checkAccountName(
   return { ok: true, name: trimmed };
 }
 
-/** The provider type of `id`: its record's type, else `id` itself. */
-export function providerTypeOf(id: string, dir?: string): string {
-  return storedAccounts(dir)[id]?.type ?? id;
-}
-
-/** The display name of `id`: its record's name, else `id` itself. */
-export function providerAccountName(id: string, dir?: string): string {
-  return storedAccounts(dir)[id]?.name ?? id;
-}
-
 /** Every stored account, without its key, sorted by type then index. */
 export function listProviderAccounts(dir?: string): ProviderAccountSummary[] {
   return Object.entries(storedAccounts(dir))
@@ -165,12 +189,19 @@ export function listProviderAccounts(dir?: string): ProviderAccountSummary[] {
     .sort(compareAccounts);
 }
 
+/**
+ * Every further account ({@link isFurtherAccount}), without its key, sorted by
+ * type then index: {@link listProviderAccounts} without the record of a renamed
+ * first account, which every surface already lists as its type's own row.
+ */
+export function listFurtherAccounts(dir?: string): ProviderAccountSummary[] {
+  return listProviderAccounts(dir).filter((account) => account.id !== account.type);
+}
+
 /** The account ids of `type`: the type id first, then its stored accounts by index. */
 export function accountsOfType(type: string, dir?: string): string[] {
-  const further = Object.entries(storedAccounts(dir))
-    .filter(([id, record]) => record.type === type && id !== type)
-    .map(([id]) => ({ id, type }))
-    .sort(compareAccounts)
+  const further = listFurtherAccounts(dir)
+    .filter((account) => account.type === type)
     .map((account) => account.id);
   return [type, ...further];
 }
@@ -194,9 +225,10 @@ export function isAccountableType(type: string, _dir?: string): boolean {
 }
 
 /**
- * Validate a display name: trimmed, 1–64 characters, no control characters,
- * unique among account names case-insensitively, and not another account's
- * id. `exceptId` is the account being named, whose own name and id stay free.
+ * Validate a display name: trimmed, 1–64 characters, no control or Unicode
+ * format characters, unique among account names case-insensitively, and not
+ * another account's id. `exceptId` is the account being named, whose own name
+ * and id stay free.
  */
 export function validateAccountName(name: string, dir?: string, exceptId?: string): AccountNameCheck {
   return checkAccountName(name, storedAccounts(dir), exceptId);
@@ -209,7 +241,10 @@ function failedWrite(action: string, dir?: string): ProviderAccountError {
 /**
  * Add a further account of `type` and return its id. The name defaults to the
  * id; a given name is validated. Refuses a type that cannot have accounts.
- * Throws {@link ProviderAccountError}; nothing is saved on a refusal.
+ * Anything already stored under the new id outside the account map — an
+ * endpoint (`baseUrls`) or a grant (`oauthGrants`) left by a hand edit — is
+ * dropped in the same write, so a new account never adopts it (review follow-up
+ * SEC-W2-F-002). Throws {@link ProviderAccountError}; nothing is saved on a refusal.
  */
 export function addProviderAccount(type: string, options: { name?: string; apiKey?: string }, dir?: string): string {
   if (!isAccountableType(type)) {
@@ -239,11 +274,25 @@ export function addProviderAccount(type: string, options: { name?: string; apiKe
       ...(apiKey !== undefined ? { apiKey } : {}),
       createdAt: new Date().toISOString(),
     };
-    return { ...current, providerAccounts: { ...accounts, [id]: record } };
+    return { ...withoutIdCredentials(current, id), providerAccounts: { ...accounts, [id]: record } };
   }, dir);
   if (refusal !== undefined) throw new ProviderAccountError(refusal);
   if (outcome === "failed" || added === undefined) throw failedWrite(`save the new ${type} account`, dir);
   return added;
+}
+
+/** `config` without `oauthGrants[id]` and `baseUrls[id]` — that id only; a map with no entry for it is kept as is. */
+function withoutIdCredentials(config: ShellConfig, id: string): ShellConfig {
+  let out = config;
+  if (config.oauthGrants !== undefined && Object.hasOwn(config.oauthGrants, id)) {
+    const { [id]: _grant, ...oauthGrants } = config.oauthGrants;
+    out = { ...out, oauthGrants };
+  }
+  if (config.baseUrls !== undefined && Object.hasOwn(config.baseUrls, id)) {
+    const { [id]: _baseUrl, ...baseUrls } = config.baseUrls;
+    out = { ...out, baseUrls };
+  }
+  return out;
 }
 
 /**
@@ -255,7 +304,7 @@ export function renameProviderAccount(id: string, name: string, dir?: string): v
   let refusal: string | undefined;
   const outcome = updateShellConfig((current) => {
     const accounts = current.providerAccounts ?? {};
-    const existing = accounts[id];
+    const existing = ownAccountRecord(accounts, id);
     if (existing === undefined && !isAccountableType(id)) {
       refusal = `${id} is not a provider account`;
       return undefined;
@@ -286,7 +335,7 @@ export function setProviderAccountKey(id: string, apiKey: string, dir?: string):
   if (apiKey.length === 0) throw new ProviderAccountError(`the new API key of ${id} is empty`);
   let refusal: string | undefined;
   const outcome = updateShellConfig((current) => {
-    const record = current.providerAccounts?.[id];
+    const record = ownAccountRecord(current.providerAccounts, id);
     if (record === undefined) {
       refusal = `${id} is not a provider account`;
       return undefined;
@@ -304,6 +353,19 @@ export function setProviderAccountKey(id: string, apiKey: string, dir?: string):
 }
 
 /**
+ * The API key further account `id` carries in its own record, if any. The one
+ * read of where a further account's key lives (review finding ARC-W2-F-010):
+ * `undefined` for the first account of a type (its key is the provider's own,
+ * in `apiKeys` or the env), for an id that is not an account and for an
+ * account signed in with a grant.
+ */
+export function accountApiKey(id: string, dir?: string): string | undefined {
+  const record = ownAccountRecord(storedAccounts(dir), id);
+  if (record === undefined || record.type === id) return undefined;
+  return record.apiKey !== undefined && record.apiKey.length > 0 ? record.apiKey : undefined;
+}
+
+/**
  * Remove account `id`: its record, and for a non-first account also
  * `oauthGrants[id]` and `baseUrls[id]` — that id only. For the first account
  * only the name record goes; the type's credentials are removed by the
@@ -312,7 +374,7 @@ export function setProviderAccountKey(id: string, apiKey: string, dir?: string):
  */
 export function removeProviderAccount(id: string, dir?: string): void {
   const outcome = updateShellConfig((current) => {
-    const record = current.providerAccounts?.[id];
+    const record = ownAccountRecord(current.providerAccounts, id);
     if (record === undefined) return undefined;
     const { [id]: _account, ...accounts } = current.providerAccounts ?? {};
     if (record.type === id) return { ...current, providerAccounts: accounts };
@@ -328,10 +390,15 @@ export function removeProviderAccount(id: string, dir?: string): void {
   if (outcome === "failed") throw failedWrite(`remove ${id}`, dir);
 }
 
-/** The credential a non-first account carries: its own key, else (grok, copilot) its OAuth access token. */
+/**
+ * The credential a non-first account carries: its own key, else its OAuth
+ * access token when the grant store maps its type's grant onto an env key
+ * (`oauthEnvKeyFor`: grok, github-copilot). The grant store owns that list
+ * (review finding ARC-W4-F-015).
+ */
 function accountCredential(id: string, record: ProviderAccountRecord, dir?: string): string | undefined {
   if (record.apiKey !== undefined && record.apiKey.length > 0) return record.apiKey;
-  if (!OAUTH_ACCESS_TYPES.has(record.type)) return undefined;
+  if (oauthEnvKeyFor(record.type) === undefined) return undefined;
   return loadOAuthGrant(id, dir)?.access;
 }
 
@@ -349,13 +416,58 @@ export function accountCredentialEnv(
   dir?: string,
 ): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = { ...env };
-  const record = storedAccounts(dir)[id];
+  const record = ownAccountRecord(storedAccounts(dir), id);
   if (record === undefined || record.type === id) return out;
-  const [primary, ...fallbacks] = envKeysForType(record.type);
+  const [primary, ...fallbacks] = providerEnvKeys(record.type);
   if (primary === undefined) return out;
   for (const key of fallbacks) delete out[key];
   const credential = accountCredential(id, record, dir);
   if (credential === undefined) delete out[primary];
   else out[primary] = credential;
   return out;
+}
+
+/**
+ * The `account` option the ChatGPT subscription helpers take: a further
+ * `openai-codex` account names itself; the first account and every other type
+ * pass nothing, so their calls stay as they were.
+ */
+export function codexAccountOption(id: string, type: string): { account?: string } {
+  return type === CODEX_TYPE && id !== type ? { account: id } : {};
+}
+
+// ---------------------------------------------------------------------------
+// Accounts in provider rows: one presentation for the CLI, ACP and auth
+// commands (moved from src/commands/providers.ts, review finding ARC-W2-F-007).
+// ---------------------------------------------------------------------------
+
+/** An account as listing surfaces name it. Never carries the key. */
+export interface ProviderAccountRef {
+  id: string;
+  name: string;
+  type: string;
+}
+
+/**
+ * `{ id, name, type }` of `id` when its row names an account: a further
+ * account, or a first account renamed away from its id. `undefined` for every
+ * other id, whose row stays exactly as it was before accounts existed.
+ */
+export function providerAccountRef(id: string, dir?: string): ProviderAccountRef | undefined {
+  const type = providerTypeOf(id, dir);
+  const name = providerAccountName(id, dir);
+  return type === id && name === id ? undefined : { id, name, type };
+}
+
+/** A row's subject: `<id>  <name>  (<type>)`, `<id>  (<type>)` while the name is the id, or the bare id for a non-account. */
+export function formatAccountRow(id: string, dir?: string): string {
+  const ref = providerAccountRef(id, dir);
+  if (ref === undefined) return id;
+  return ref.name === ref.id ? `${ref.id}  (${ref.type})` : `${ref.id}  ${ref.name}  (${ref.type})`;
+}
+
+/** `row` with `account: { id, name, type }` added when `id` is an account; `row` itself otherwise (byte-identical JSON). */
+export function withAccountRef<T extends object>(row: T, id: string, dir?: string): T | (T & { account: ProviderAccountRef }) {
+  const account = providerAccountRef(id, dir);
+  return account === undefined ? row : { ...row, account };
 }

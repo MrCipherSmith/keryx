@@ -1,18 +1,21 @@
-import { optionValue } from "../lib/args";
+import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { catalogAllows, catalogRefusal, deviceCodeMethodLabel, PROVIDER_AUTH_CATALOG } from "../lib/oauth/catalog";
 import type { OAuthFetch } from "../lib/oauth/device-code";
 import { applyOAuthAccessToEnv, listOAuthGrantProviders, oauthGrantStatus } from "../lib/oauth/grants";
 import { loginDeviceCode, logoutProvider, type DeviceLoginResult } from "../lib/oauth/login";
 import { openVerificationUrl } from "../lib/oauth/open-url";
+import { positionalArgs } from "../lib/positional-args";
 import {
   addProviderAccount,
+  formatAccountRow,
   isAccountableType,
   ProviderAccountError,
   providerAccountName,
+  providerAccountRef,
   removeProviderAccount,
   validateAccountName,
+  withAccountRef,
 } from "../lib/provider-accounts";
-import { formatAccountRow, positionalArgs, providerAccountRef, withAccountRef } from "./providers";
 
 /** Seams for `keryx auth` tests: production passes none. */
 export interface AuthCommandDeps {
@@ -103,17 +106,28 @@ function runAuthList(args: string[], deps: AuthCommandDeps): void {
   }
 }
 
-/** The provider word of `auth login|logout|status`, with the legacy `openai` spelling mapped (and announced). */
-function providerArgument(args: string[]): string | undefined {
-  const [word] = positionalArgs(args, ["--name"]);
+/**
+ * The one provider word of `auth login|logout|status`, with the legacy `openai`
+ * spelling mapped (and announced); `undefined` when there is none or more than
+ * one. A second word is refused rather than dropped: `login openai-codex new`
+ * would otherwise sign in the FIRST account (review finding LOG-W3-F-010).
+ */
+function providerArgument(args: string[], valueFlags: readonly string[] = []): string | undefined {
+  const [word, extra] = positionalArgs(args, valueFlags);
+  if (extra !== undefined) return undefined;
   if (word === "openai") console.error("The OpenAI subscription login is now openai-codex; openai is API-key only.");
   return word === "openai" ? "openai-codex" : word;
 }
 
+const LOGIN_USAGE = "Usage: keryx auth login <provider> | keryx auth login <type> --new [--name <name>]";
+
 async function runAuthLogin(args: string[], deps: AuthCommandDeps): Promise<void> {
-  const provider = providerArgument(args);
+  // `--new` picks a new account over the type's first one, so a spelling this
+  // does not read (`-new`, `--New`, `--new=1`) is refused, never dropped.
+  rejectUnknownFlags(args, ["--new", "--name"], "auth login", { shortFlags: true, valueFlags: ["--name"] });
+  const provider = providerArgument(args, ["--name"]);
   if (provider === undefined || provider.length === 0) {
-    console.error("Usage: keryx auth login <provider>");
+    console.error(LOGIN_USAGE);
     process.exitCode = 1;
     return;
   }
@@ -227,6 +241,7 @@ async function runDeviceLogin(provider: string, deps: AuthCommandDeps): Promise<
 }
 
 function runAuthLogout(args: string[], deps: AuthCommandDeps): void {
+  rejectUnknownFlags(args, [], "auth logout", { shortFlags: true });
   const provider = providerArgument(args);
   if (provider === undefined || provider.length === 0) {
     console.error("Usage: keryx auth logout <provider>");
@@ -238,6 +253,7 @@ function runAuthLogout(args: string[], deps: AuthCommandDeps): void {
 }
 
 function runAuthStatus(args: string[], deps: AuthCommandDeps): void {
+  rejectUnknownFlags(args, ["--json"], "auth status", { shortFlags: true });
   const provider = providerArgument(args);
   if (provider === undefined || provider.length === 0) {
     console.error("Usage: keryx auth status <provider>");

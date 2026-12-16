@@ -1,12 +1,14 @@
-// OpenAI-Chat-Completions-compatible provider registry (flow 085).
+// OpenAI-Chat-Completions-compatible providers (flow 085): lookup, live model
+// lists, connection tests and the `keryx providers` command.
 //
-// Every entry here is reachable with just a base URL + a Bearer API key, so a
+// Every registry entry is reachable with just a base URL + a Bearer API key, so a
 // single OpenAI-compatible adapter (`OllamaProvider` with an `apiKey`/`baseUrl`
-// grant) serves all of them — see `makeProvider`. The registry is the ONE source
-// of truth consumed by `detectProviders` (which providers to offer), the in-TUI
+// grant) serves all of them — see `makeProvider`. The registry itself
+// (`OPENAI_COMPAT_PROVIDERS`, `OpenAiCompatProvider`) lives in
+// `src/lib/provider-registry.ts` and is re-exported here; it is the ONE source of
+// truth consumed by `detectProviders` (which providers to offer), the in-TUI
 // picker (label / API-key prompt / live model fetch), and `makeProvider`
-// (base URL + env var + chat path). Pure data + a pure fetch helper; no key is
-// ever stored on these shapes or logged.
+// (base URL + env var + chat path). No key is ever stored on these shapes or logged.
 //
 // Base URL = the part BEFORE the chat path. Most gateways answer at
 // `{baseUrl}/v1/chat/completions` + `{baseUrl}/v1/models`; Z.AI's GLM endpoints
@@ -23,27 +25,34 @@ import {
   removeCustomCompatProvider,
 } from "../lib/provider-config";
 import { catalogAllows, extraRequestHeaders } from "../lib/oauth/catalog";
-// Import cycle: provider-accounts imports this module. Its exports are used only
-// inside functions here, never at module top level.
+import { OPENAI_COMPAT_PROVIDERS, type OpenAiCompatProvider } from "../lib/provider-registry";
 import {
   accountCredentialEnv,
   addProviderAccount,
+  codexAccountOption,
+  formatAccountRow,
   isAccountableType,
+  isFurtherAccount,
+  listFurtherAccounts,
   listProviderAccounts,
   ProviderAccountError,
   providerAccountName,
+  providerAccountRef,
+  providerEnvKeys,
   providerTypeOf,
   removeProviderAccount,
   renameProviderAccount,
   validateAccountName,
+  withAccountRef,
 } from "../lib/provider-accounts";
+import { positionalArgs } from "../lib/positional-args";
 import {
   parseModelProfileFieldsFromBody,
   refreshModelProfiles,
   type ProfileRefreshSummary,
 } from "../harness/routing/model-profile";
 import { fetchOpenAiCodexModels, OPENAI_CODEX_PICKER } from "./subscription-models";
-import { ANTHROPIC_MODELS, OPENAI_MODELS } from "./curated-model-lists";
+import { ANTHROPIC_MODELS } from "./curated-model-lists";
 import { envWithOAuthAccess, loadOAuthGrant, oauthEnvKeyFor } from "../lib/oauth/grants";
 import { logoutProvider } from "../lib/oauth/login";
 import { resolveCallerSession } from "../lib/caller-session";
@@ -67,99 +76,12 @@ import {
   type ProviderCatalogEntry,
 } from "../harness/provider-catalog-cache";
 
-/** A hosted OpenAI-compatible provider offered in the picker. */
-export interface OpenAiCompatProvider {
-  /** Stable id used as the provider name (e.g. `deepseek`). */
-  name: string;
-  /** Human label shown in the picker (e.g. `DeepSeek`). */
-  label: string;
-  /** API base URL (before the chat/models path). */
-  baseUrl: string;
-  /** Env var carrying the Bearer key (e.g. `DEEPSEEK_API_KEY`). */
-  envKey?: string;
-  /** False for local/edge OpenAI-compatible services that do not require a key (e.g. local Rapid/MLX). */
-  requiresApiKey?: boolean;
-  /** Optional platform allow-list for providers that are only valid on some OSes. */
-  platforms?: readonly NodeJS.Platform[];
-  /** Optional explicit SSRF-loopback opt-in for local/private endpoints (e.g. 127.0.0.1). */
-  allowLoopback?: boolean;
-  /** Chat path appended to `baseUrl`; defaults to `/v1/chat/completions`. */
-  chatPath?: string;
-  /**
-   * This gateway is known to return usage when asked via `stream_options`.
-   *
-   * Opt-in per provider, and verified per provider, because the flag only helps
-   * where the server honours it and a non-conformant gateway may reject an unknown
-   * top-level field outright — breaking a path that works today. Without it the
-   * stream carries NO usage at all and the session cannot report what it spent, so
-   * every entry here is worth confirming; absent means "not yet checked", never
-   * "unsupported".
-   *
-   * Confirmed: grok (x.ai) — the same request returns zero usage chunks without the
-   * field and `prompt_tokens: 638, cached_tokens: 512` with it.
-   * Unchecked: deepseek, openrouter, cerebras, groq, moonshot, zai, github-copilot.
-   */
-  streamUsage?: boolean;
-  /** Model-list path appended to `baseUrl`; defaults to `/v1/models`. */
-  modelsPath?: string;
-  /** Curated fallback model ids (used when the live `/models` fetch fails). */
-  models: string[];
-  /** Optional in-file Bearer credential (custom file providers) — read directly, never env. */
-  apiKey?: string;
-  /**
-   * Operator opt-in for custom file providers only: re-permits RFC1918
-   * private-LAN egress for a hostname typed into the operator's own config.
-   * Built-ins are never granted this. Metadata/link-local stay denied.
-   */
-  allowPrivateLan?: boolean;
-  /** Short picker note (e.g. `coding plan`). */
-  note?: string;
-  /**
-   * Optional balance-check endpoint (path appended to `baseUrl`) for providers
-   * that expose one. `balanceKind` selects the response parser; absent when the
-   * provider has no public balance API (Z.AI, Cerebras, Groq, Moonshot, Grok…).
-   */
-  balancePath?: string;
-  balanceKind?: "deepseek" | "openrouter";
-  /**
-   * Custom-provider-only override of the main agent turn's output-token
-   * budget (flow 268); mirrors `CustomCompatProvider.maxOutputTokens`
-   * (`src/lib/provider-config.ts`), which is its sole source — a built-in
-   * entry never sets this. Read by `resolveAgentMaxOutputTokens`'s callers
-   * (e.g. `commands/shell.ts`'s `makeAgentDeps`) via
-   * `resolveProviderModelParams`/`resolveProviderModelParamsByName` below —
-   * which also let an operator override it per-provider via
-   * `ShellConfig.modelParams` without editing `llm-providers.json`.
-   */
-  maxOutputTokens?: number;
-  /**
-   * Default sampling temperature for this provider (flow 268). For a custom
-   * provider this is copied straight from its `CustomCompatProvider` record
-   * (`customCompatProviders` below); a built-in has no default of its own —
-   * see `resolveProviderModelParams`'s `ShellConfig.modelParams` override.
-   * Folded into `request.options.temperature` by `commands/agent.ts`'s
-   * `buildRequestOptions` (and by `runShell`'s own chat-mode request).
-   */
-  temperature?: number;
-  /**
-   * Default abort timeout (ms) for the actual chat/completions call to this
-   * provider (flow 268), independent of the `/models` discovery probe's own
-   * timeout. Threaded into `StreamOptions.timeoutMs`.
-   */
-  timeoutMs?: number;
-  /**
-   * Custom-provider-only reasoning configuration; mirrors
-   * `CustomCompatProvider.reasoning` (`src/lib/provider-config.ts`), which is
-   * its sole source — a built-in entry never sets this. Threaded onto
-   * `OpenAiCompatCapabilityGrant.reasoning` by `makeProvider`
-   * (`src/harness/provider/make-provider.ts`).
-   */
-  reasoning?: {
-    format?: "field" | "inline-tags" | "split";
-    requestParams?: Record<string, unknown>;
-    replay?: "none" | "deepseek" | "minimax";
-  };
-}
+// The registry and the account helpers moved to src/lib (flow 542, review
+// findings ARC-W1-F-005, ARC-W2-F-007, ARC-W2-F-008); re-exported so every
+// caller that imports them from here keeps working.
+export { OPENAI_COMPAT_PROVIDERS, type OpenAiCompatProvider };
+export { codexAccountOption, formatAccountRow, positionalArgs, providerAccountRef, withAccountRef };
+export type { ProviderAccountRef } from "../lib/provider-accounts";
 
 /** Normalize a provider registry entry's platform policy.
  * - If `platforms` is absent/empty, provider is treated as cross-platform.
@@ -332,174 +254,31 @@ export function resolveProviderModelParamsByName(
 }
 
 /**
- * The registry, in picker order. All are ALWAYS offered (a key is prompted +
- * persisted in-TUI when absent). Curated `models` are a fallback only — the
- * picker fetches each provider's LIVE `/models` list (filterable by name).
- */
-export const OPENAI_COMPAT_PROVIDERS: readonly OpenAiCompatProvider[] = [
-  { name: "openai", label: "OpenAI API", baseUrl: "https://api.openai.com", envKey: "OPENAI_API_KEY", models: [...OPENAI_MODELS], note: "Platform API key · separate API billing" },
-  {
-    name: "openrouter",
-    label: "OpenRouter",
-    baseUrl: "https://openrouter.ai/api",
-    envKey: "OPENROUTER_API_KEY",
-    models: ["openai/gpt-4o-mini", "google/gemini-2.0-flash-001", "qwen/qwen-2.5-7b-instruct", "meta-llama/llama-3.1-8b-instruct"],
-    note: "hosted · 400+ models",
-    // GET /v1/key -> { data: { limit, limit_remaining, usage, ... } } (limit is
-    // null when the key has no spending cap — see `fetchProviderBalance`'s
-    // fallback to /v1/credits -> { data: { total_credits, total_usage } }).
-    // Verified live against openrouter.ai (2026-09-25) — the PREVIOUS
-    // `/api/v1/credits` path here 404'd against this `baseUrl` (which already
-    // ends in `/api`, same as `DEFAULT_MODELS_PATH` above), and the previous
-    // parser read `body.credits.{total,used,remaining}`, a shape neither live
-    // endpoint returns (flow 309 review, finding 1).
-    balancePath: "/v1/key",
-    balanceKind: "openrouter",
-  },
-  {
-    name: "deepseek",
-    label: "DeepSeek",
-    baseUrl: "https://api.deepseek.com",
-    envKey: "DEEPSEEK_API_KEY",
-    models: ["deepseek-chat", "deepseek-reasoner"],
-    note: "cheap per-token",
-    // Verified live against api.deepseek.com (2026-09-23): a stream carries
-    // usage chunks even WITHOUT this field (one-word reply: input=11,
-    // output=1), and the field itself is accepted rather than rejected
-    // (HTTP 200, same usage). So unlike x.ai — which returns zero usage
-    // chunks without it — DeepSeek does not have to be ASKED for usage.
-    // It is set anyway because this flag is also the registry's only
-    // evidence of "this gateway can be priced", which is what
-    // `providerReportsUsage` (`src/commands/trigger-dispatch.ts`) reads to
-    // decide whether an unattended run may start: without it every schedule
-    // and `flow-next` dispatch refuses with `provider-usage-unknown` before
-    // any model call, whatever the gateway actually does on the wire.
-    streamUsage: true,
-    // GET /user/balance -> { is_available, balance_infos: [{ currency, total_balance, granted_balance, topped_up_balance }] }
-    balancePath: "/user/balance",
-    balanceKind: "deepseek",
-  },
-  {
-    name: "zai",
-    label: "Z.AI (GLM)",
-    baseUrl: "https://api.z.ai/api/paas/v4",
-    envKey: "ZAI_API_KEY",
-    chatPath: "/chat/completions",
-    modelsPath: "/models",
-    // Curated fallback when live GET /models fails (auth missing, offline, …).
-    // Newest first — matches https://docs.z.ai (GLM-5.2 / 5.1 / 5 / 4.7 …).
-    models: [
-      "glm-5.2",
-      "glm-5.1",
-      "glm-5",
-      "glm-5-turbo",
-      "glm-4.7",
-      "glm-4.6",
-      "glm-4.5",
-      "glm-4.5-air",
-    ],
-    note: "GLM API",
-  },
-  {
-    name: "zai-coding",
-    label: "Z.AI GLM Coding Plan",
-    baseUrl: "https://api.z.ai/api/coding/paas/v4",
-    envKey: "ZAI_API_KEY",
-    chatPath: "/chat/completions",
-    modelsPath: "/models",
-    // Coding Plan docs: all plans support GLM-5.2, GLM-5-Turbo, GLM-4.7.
-    // Live /models needs a Bearer key — without it the picker uses this list.
-    models: [
-      "glm-5.2",
-      "glm-5-turbo",
-      "glm-5",
-      "glm-4.7",
-      "glm-4.6",
-      "glm-4.5",
-    ],
-    note: "coding plan (flat rate)",
-  },
-  {
-    name: "cerebras",
-    label: "Cerebras",
-    baseUrl: "https://api.cerebras.ai",
-    envKey: "CEREBRAS_API_KEY",
-    models: ["llama-3.3-70b", "llama-3.1-8b", "gpt-oss-120b", "qwen-3-32b"],
-    note: "Cerebras Code plan · fast",
-  },
-  {
-    name: "groq",
-    label: "Groq",
-    baseUrl: "https://api.groq.com/openai",
-    envKey: "GROQ_API_KEY",
-    models: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "gpt-oss-120b"],
-    note: "free tier · fast",
-  },
-  {
-    name: "rapid-mlx",
-    label: "Rapid-MLX (Local)",
-    baseUrl: "http://127.0.0.1:8010",
-    requiresApiKey: false,
-    allowLoopback: true,
-    platforms: ["darwin"],
-    // Local servers are authoritative for their installed model inventory.
-    // Do not offer a guessed model when `/v1/models` is unavailable.
-    models: [],
-    note: "local · no key",
-  },
-  {
-    name: "moonshot",
-    label: "Moonshot (Kimi)",
-    baseUrl: "https://api.moonshot.ai",
-    envKey: "MOONSHOT_API_KEY",
-    models: ["kimi-k2-turbo-preview", "moonshot-v1-128k", "moonshot-v1-32k"],
-    note: "Kimi",
-  },
-  {
-    name: "grok",
-    label: "xAI (Grok)",
-    baseUrl: "https://api.x.ai",
-    envKey: "XAI_API_KEY",
-    streamUsage: true,
-    models: ["grok-2-latest", "grok-2", "grok-beta"],
-    note: "xAI · OpenAI-compatible",
-  },
-  {
-    name: "github-copilot",
-    label: "GitHub Copilot",
-    baseUrl: "https://api.githubcopilot.com",
-    envKey: "GITHUB_COPILOT_TOKEN",
-    // Copilot is OpenAI-shaped but not versioned under /v1 — GET /v1/models is a
-    // 404 HTML page ("404 page not found"), which the picker then treats as a
-    // bad host. Chat is the same: /chat/completions, not /v1/chat/completions.
-    chatPath: "/chat/completions",
-    modelsPath: "/models",
-    models: ["gpt-4o", "gpt-4.1", "gpt-4o-mini"],
-    note: "Copilot · device login",
-  },
-];
-
-/**
  * Look up a registry provider by its `name`. `dir` scopes the custom-provider
  * lookup, same as {@link allOpenAiCompatProviders}. For a further account of a
  * registry type (`deepseek-2`) it is the TYPE's entry under the account id and
  * the account's display name, with its endpoint resolved: the endpoint saved
  * for the account (`baseUrls[<account id>]`) when there is one, else the type's
  * default under the TYPE's env override (`KERYX_DEEPSEEK_BASE_URL`, read from
- * `process.env` like {@link resolveProviderBaseUrl}'s default) — the endpoint
- * provider construction uses, so every caller agrees. The first account of a
- * type is the registry entry itself, unchanged.
+ * `env`, default `process.env`, like {@link resolveProviderBaseUrl}) — the
+ * endpoint provider construction uses, so every caller agrees; a caller with an
+ * env of its own (the picker's `detectProviders`) passes it. The first account
+ * of a type is the registry entry itself, unchanged.
  */
-export function providerByName(name: string, dir?: string): OpenAiCompatProvider | undefined {
+export function providerByName(
+  name: string,
+  dir?: string,
+  env: Record<string, string | undefined> = process.env,
+): OpenAiCompatProvider | undefined {
   const providers = allOpenAiCompatProviders(dir);
   const direct = providers.find((p) => p.name === name);
   if (direct !== undefined) return direct;
+  if (!isFurtherAccount(name, dir)) return undefined;
   const type = providerTypeOf(name, dir);
-  if (type === name) return undefined;
   const entry = providers.find((p) => p.name === type);
   if (entry === undefined) return undefined;
   const saved = loadShellConfig(dir).baseUrls?.[name];
-  const baseUrl = typeof saved === "string" && saved.length > 0 ? saved : resolveProviderBaseUrl(entry);
+  const baseUrl = typeof saved === "string" && saved.length > 0 ? saved : resolveProviderBaseUrl(entry, env);
   return { ...asAccountEntry(entry, name, dir), baseUrl };
 }
 
@@ -925,15 +704,6 @@ export async function fetchAnthropicModels(
 }
 
 /**
- * The `account` option the ChatGPT subscription helpers take: a further
- * `openai-codex` account names itself; the first account and every other type
- * pass nothing, so their calls stay as they were.
- */
-export function codexAccountOption(id: string, type: string): { account?: string } {
-  return type === "openai-codex" && id !== type ? { account: id } : {};
-}
-
-/**
  * Resolve the model list for a picker entry: registry OpenAI-compat providers
  * ALWAYS hit live `/models` when the network is available (Bearer key from
  * `env` when required); ollama/anthropic/fake keep their already-detected list.
@@ -1300,7 +1070,8 @@ export function classifyProviderConnection(
     return { kind: "oauth-grant", ...(envKey !== undefined ? { envKey } : {}), sharedWith };
   }
   const registry = providerByName(name, dir);
-  const envKey = registry?.envKey ?? (name === "anthropic" ? "ANTHROPIC_API_KEY" : undefined);
+  // Anthropic is the one native type Disconnect manages by its env key.
+  const envKey = registry?.envKey ?? (name === "anthropic" ? providerEnvKeys(name)[0] : undefined);
   if (envKey === undefined) {
     return { kind: "no-credential", sharedWith: [] };
   }
@@ -1313,11 +1084,6 @@ export function classifyProviderConnection(
     return { kind: "env-var-only", envKey, sharedWith };
   }
   return { kind: "no-credential", sharedWith: [] };
-}
-
-/** An account other than the first of its type: it has a stored record whose type is not its id. */
-function isFurtherAccount(name: string, dir?: string): boolean {
-  return providerTypeOf(name, dir) !== name;
 }
 
 /**
@@ -1351,6 +1117,25 @@ function disconnectFurtherAccount(
   return { ok: true, kind: classification.kind, sharedWith: [] };
 }
 
+/**
+ * Remove the name record of the first account `name` (a no-op when it was never
+ * renamed). `undefined` when it is gone; otherwise the failed result, reported
+ * like {@link disconnectFurtherAccount}'s.
+ */
+function removeFirstAccountRecord(
+  name: string,
+  classification: ProviderConnectionClassification,
+  dir?: string,
+): DisconnectProviderResult | undefined {
+  try {
+    removeProviderAccount(name, dir);
+    return undefined;
+  } catch (error) {
+    const reason = error instanceof ProviderAccountError ? error.message : `could not remove the name of ${name}`;
+    return { ok: false, kind: classification.kind, reason, sharedWith: classification.sharedWith };
+  }
+}
+
 export interface DisconnectProviderResult {
   ok: boolean;
   kind: ProviderConnectionKind;
@@ -1382,6 +1167,13 @@ export function disconnectProvider(
   const classification = classifyProviderConnection(name, env, dir);
   if (classification.kind !== "custom" && isFurtherAccount(name, dir)) {
     return disconnectFurtherAccount(name, classification, dir);
+  }
+  if (classification.kind === "oauth-grant" || classification.kind === "saved-api-key") {
+    // A first account renamed away from its id has a name record: it goes with
+    // the credential (AC8), or a later credential would wear the removed name.
+    // Removed first, so a failed write leaves the credential in place too.
+    const refused = removeFirstAccountRecord(name, classification, dir);
+    if (refused !== undefined) return refused;
   }
   switch (classification.kind) {
     case "custom":
@@ -1465,8 +1257,7 @@ export function configuredProviders(
  */
 function configuredFurtherAccounts(dir?: string): Array<{ name: string; models: string[] }> {
   const out: Array<{ name: string; models: string[] }> = [];
-  for (const account of listProviderAccounts(dir)) {
-    if (account.id === account.type) continue;
+  for (const account of listFurtherAccounts(dir)) {
     const entry = account.type === "openai-codex" ? connectionProviderByName(account.id, dir) : providerByName(account.id, dir);
     if (entry === undefined || !isProviderPlatformSupported(entry)) continue;
     const held = account.type === "openai-codex"
@@ -1500,55 +1291,6 @@ export interface ProvidersCommandDeps {
 
 /** Where `keryx providers add` reads an API key from. */
 export type ApiKeySource = "stdin" | "prompt";
-
-// ---------------------------------------------------------------------------
-// Accounts in provider rows (flow 542)
-// ---------------------------------------------------------------------------
-
-/** An account as listing surfaces name it. Never carries the key. */
-export interface ProviderAccountRef {
-  id: string;
-  name: string;
-  type: string;
-}
-
-/**
- * `{ id, name, type }` of `id` when its row names an account: a further
- * account, or a first account renamed away from its id. `undefined` for every
- * other id, whose row stays exactly as it was before accounts existed.
- */
-export function providerAccountRef(id: string, dir?: string): ProviderAccountRef | undefined {
-  const type = providerTypeOf(id, dir);
-  const name = providerAccountName(id, dir);
-  return type === id && name === id ? undefined : { id, name, type };
-}
-
-/** A row's subject: `<id>  <name>  (<type>)`, `<id>  (<type>)` while the name is the id, or the bare id for a non-account. */
-export function formatAccountRow(id: string, dir?: string): string {
-  const ref = providerAccountRef(id, dir);
-  if (ref === undefined) return id;
-  return ref.name === ref.id ? `${ref.id}  (${ref.type})` : `${ref.id}  ${ref.name}  (${ref.type})`;
-}
-
-/** `row` with `account: { id, name, type }` added when `id` is an account; `row` itself otherwise (byte-identical JSON). */
-export function withAccountRef<T extends object>(row: T, id: string, dir?: string): T | (T & { account: ProviderAccountRef }) {
-  const account = providerAccountRef(id, dir);
-  return account === undefined ? row : { ...row, account };
-}
-
-/** Positional words of `args`: flags are dropped, and so is the value that follows a value flag. */
-export function positionalArgs(args: readonly string[], valueFlags: readonly string[] = []): string[] {
-  const words: string[] = [];
-  for (let index = 0; index < args.length; index += 1) {
-    const argument = args[index] as string;
-    if (argument.startsWith("--")) {
-      if (valueFlags.includes(argument)) index += 1;
-      continue;
-    }
-    words.push(argument);
-  }
-  return words;
-}
 
 function failCommand(message: string): void {
   console.error(message);
@@ -1892,9 +1634,9 @@ const KEY_STDIN_DEADLINE_MS = 10_000;
 /**
  * `keryx providers add <type> [--name <name>] [--key-stdin]` (flow 542): add a
  * further account of `type`. An API-key type reads the key from stdin
- * (`--key-stdin`) or a prompt without echo, saves the account with it, and runs
- * the live model-list check with that key; a failed check removes the account
- * again, so nothing is left behind (AC9). A device-code type runs
+ * (`--key-stdin`) or a prompt without echo, runs the live model-list check with
+ * that key, and saves the account with it only when the check passes, so a
+ * failed or interrupted check leaves nothing behind (AC9). A device-code type runs
  * `keryx auth login <type> --new`. Refusals of the account layer
  * ({@link ProviderAccountError}) are printed as worded. The key is never printed.
  */
@@ -1935,6 +1677,17 @@ async function runProvidersAdd(args: string[], deps: ProvidersCommandDeps): Prom
     }
     apiKey = read.key;
   }
+  // The key is checked BEFORE anything is saved: an interrupted check (Ctrl+C,
+  // a kill, a crash) leaves nothing behind, and a rejected key is never written.
+  const probe = apiKey === undefined ? undefined : await probeNewAccountKey(type, apiKey, deps);
+  if (probe !== undefined && probe.source !== "live") {
+    const line = modelsFailureLine(`the new ${type} account`, probe.failure ?? { kind: "empty" });
+    // A vendor's error detail could quote the key back; it is never printed.
+    console.error(apiKey === undefined ? line : line.split(apiKey).join("[key]"));
+    console.error("No account was saved.");
+    process.exitCode = 1;
+    return;
+  }
   let id: string;
   try {
     id = addProviderAccount(type, { ...(name !== undefined ? { name } : {}), ...(apiKey !== undefined ? { apiKey } : {}) }, dir);
@@ -1945,47 +1698,35 @@ async function runProvidersAdd(args: string[], deps: ProvidersCommandDeps): Prom
     }
     throw error;
   }
-  await checkNewAccount(id, type, apiKey, deps);
-}
-
-/** Run the live check of a just-added account; on failure remove it again and say why. */
-async function checkNewAccount(id: string, type: string, apiKey: string | undefined, deps: ProvidersCommandDeps): Promise<void> {
-  const dir = deps.dir;
   const display = `${id} (${providerAccountName(id, dir)})`;
-  const provider = connectionProviderByName(id, dir);
-  if (provider === undefined) {
-    console.log(`Added ${display}. Not checked: keryx has no live model-list probe for ${type}.`);
-    return;
-  }
-  const env = deps.env ?? envWithOAuthAccess(envWithSavedApiKeys(process.env, dir), dir);
-  let result: ModelsResolveResult;
-  try {
-    result = await testProviderConnection(provider, deps.fetch ?? globalThis.fetch, env, dir !== undefined ? { dir } : {});
-  } catch (error) {
-    discardNewAccount(id, dir);
-    throw new Error(`the live check of ${id} failed; the account was not saved`, { cause: error });
-  }
-  if (result.source === "live") {
-    console.log(`Added ${display}: ok — ${result.models.length} model(s).`);
-    return;
-  }
-  const discarded = discardNewAccount(id, dir);
-  const line = modelsFailureLine(display, result.failure ?? { kind: "empty" });
-  // A vendor's error detail could quote the key back; it is never printed.
-  console.error(apiKey === undefined ? line : line.split(apiKey).join("[key]"));
-  console.error(discarded === undefined ? "No account was saved." : discarded);
-  process.exitCode = 1;
+  console.log(
+    probe === undefined
+      ? `Added ${display}. Not checked: keryx has no live model-list probe for ${type}.`
+      : `Added ${display}: ok — ${probe.models.length} model(s).`,
+  );
 }
 
-/** Remove a just-added account; `undefined` when it is gone, else the sentence that says it is not. */
-function discardNewAccount(id: string, dir?: string): string | undefined {
-  try {
-    removeProviderAccount(id, dir);
-    return undefined;
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    return `${id} could not be removed (${reason}). Remove it with \`keryx providers remove ${id} --yes\`.`;
-  }
+/**
+ * The live model-list check of `apiKey` for a new account of `type`, run before
+ * anything is saved (review findings LOG-W3-F-012, SEC-W2-F-001): the type's own
+ * probe, with exactly this key and no other, at the endpoint the new account
+ * will have — the type's default under its env override (`resolveProviderBaseUrl`,
+ * as {@link providerByName} resolves an account with no saved endpoint; a new id
+ * has none, `addProviderAccount` drops any left under it). `undefined` when keryx
+ * has no live probe for the type (gemini). Never throws: both probes report a
+ * failure in their result. The probe refreshes no model profile: the account
+ * does not exist yet, and until its first refresh it sees its type's profiles.
+ */
+async function probeNewAccountKey(type: string, apiKey: string, deps: ProvidersCommandDeps): Promise<ModelsResolveResult | undefined> {
+  const fetchFn = deps.fetch ?? globalThis.fetch;
+  if (type === "anthropic") return fetchAnthropicModels(fetchFn, apiKey, { timeoutMs: MODELS_FETCH_TIMEOUT_MS });
+  const entry = OPENAI_COMPAT_PROVIDERS.find((provider) => provider.name === type);
+  if (entry === undefined) return undefined;
+  const probe = { ...entry, baseUrl: resolveProviderBaseUrl(entry, deps.env ?? process.env) };
+  return fetchOpenAiCompatModelsDetailed(fetchFn, probe, apiKey, {
+    timeoutMs: MODELS_FETCH_TIMEOUT_MS,
+    ...(deps.dir !== undefined ? { configDir: deps.dir } : {}),
+  });
 }
 
 type KeyRead = { ok: true; key: string } | { ok: false; reason: string };

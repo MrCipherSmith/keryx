@@ -13,14 +13,14 @@
 // here without an import — see `ExternalConnectedPredicate` below) without
 // crossing a zone boundary.
 //
-// Flow 542: it also imports `./provider-accounts` (`providerTypeOf`), so a
-// listed provider TYPE blocks every account of that type. That module in turn
-// imports `../commands/providers` (the built-in registry) and the OAuth grant
-// store, so this module's dependency set now reaches the provider registry; the
-// call is made inside functions only, never at module top level (import cycle).
+// Flow 542: it also imports `./provider-account-records` (`providerTypeOf`), so
+// a listed provider TYPE blocks every account of that type. That module is a
+// leaf over `auth.json` (`./shell-config`): it reaches neither the provider
+// registry nor the commands, harness or OAuth layers, so this module still
+// crosses no zone boundary (review follow-up to ARC-W1-F-005).
 import path from "node:path";
 import { ensureKeryxConfigDir, isDefiniteAbsence, keryxConfigDir, readConfigFile, writeOwnerOnlyFileAtomic } from "./config-dir";
-import { providerTypeOf } from "./provider-accounts";
+import { providerTypeOf } from "./provider-account-records";
 
 export interface ExternalProviderEntry {
   /** A keryx provider id (`keryx providers list`) or the synthetic id `"jev"` (Jev/TypeSafe System One — not a `ProviderPort`, see `jev-client.ts`'s own header). Matched case-insensitively. */

@@ -32,6 +32,7 @@ import {
   providerByName,
   resolveProviderBaseUrl,
   resolveModelsForPicker,
+  type OpenAiCompatProvider,
 } from "./providers";
 // Flow 327: the three curated lists moved to `./curated-model-lists.ts` so
 // `src/harness/routing/model-profile.ts`'s curated profile seed table (PRD
@@ -39,8 +40,7 @@ import {
 // file's own `../commands/providers` dependency. Re-imported here under the
 // same names so every other reference in this file is unchanged.
 import { ANTHROPIC_MODELS, GEMINI_MODELS } from "./curated-model-lists";
-import { accountCredentialEnv, listProviderAccounts, providerTypeOf, type ProviderAccountSummary } from "../lib/provider-accounts";
-import { loadShellConfig } from "../lib/shell-config";
+import { accountCredentialEnv, listFurtherAccounts, providerTypeOf, type ProviderAccountSummary } from "../lib/provider-accounts";
 
 type ShellIO = {
   lines: AsyncIterable<string>;
@@ -182,21 +182,11 @@ export async function detectProviders(deps: DetectProvidersDeps): Promise<Detect
     detected.push({ name: "ollama", models: ollamaModels, baseUrl });
   }
 
-  const anthropicKey = deps.env.ANTHROPIC_API_KEY;
-  void anthropicKey;
-  detected.push({
-    name: "anthropic",
-    label: "Anthropic",
-    envKey: "ANTHROPIC_API_KEY",
-    note: "Claude · API key",
-    models: [...ANTHROPIC_MODELS],
-  });
+  detected.push(anthropicRow("anthropic", "Anthropic"));
+  detected.push(codexRow(OPENAI_CODEX_PICKER.name, OPENAI_CODEX_PICKER.label));
 
-  detected.push({ name: OPENAI_CODEX_PICKER.name, label: OPENAI_CODEX_PICKER.label, models: [...OPENAI_CODEX_PICKER.models], note: CODEX_NOTE });
-
-  const geminiKey = deps.env.GEMINI_API_KEY ?? deps.env.GOOGLE_API_KEY;
-  if (typeof geminiKey === "string" && geminiKey.length > 0) {
-    detected.push({ name: "gemini", models: [...GEMINI_MODELS] });
+  if (hasGeminiKey(deps.env)) {
+    detected.push(geminiRow("gemini"));
   }
 
   // Hosted OpenAI-compatible providers (OpenRouter, DeepSeek, Z.AI GLM, Cerebras,
@@ -208,20 +198,10 @@ export async function detectProviders(deps: DetectProvidersDeps): Promise<Detect
     if (!isProviderPlatformSupported(p, platform)) {
       continue;
     }
-    detected.push({
-      name: p.name,
-      models: [...p.models],
-      baseUrl: resolveProviderBaseUrl(p, deps.env),
-      label: p.label,
-      ...(p.chatPath !== undefined ? { chatPath: p.chatPath } : {}),
-      ...(p.modelsPath !== undefined ? { modelsPath: p.modelsPath } : {}),
-      ...(p.note !== undefined ? { note: p.note } : {}),
-      ...(p.envKey !== undefined ? { envKey: p.envKey } : {}),
-    });
+    detected.push(registryRow(p, resolveProviderBaseUrl(p, deps.env)));
   }
 
-  for (const account of listProviderAccounts(deps.configDir)) {
-    if (account.id === account.type) continue;
+  for (const account of listFurtherAccounts(deps.configDir)) {
     const row = accountRow(account, deps, platform);
     if (row !== undefined) detected.push(row);
   }
@@ -232,36 +212,62 @@ export async function detectProviders(deps: DetectProvidersDeps): Promise<Detect
 
 const CODEX_NOTE = "ChatGPT subscription · browser device login";
 
+// One builder per row kind, used for a type's first account and for every
+// further account of it alike, so the two rows differ only in name and label
+// (review finding ARC-W2-F-009).
+
+function anthropicRow(name: string, label: string): DetectedProvider {
+  return { name, label, envKey: "ANTHROPIC_API_KEY", note: "Claude · API key", models: [...ANTHROPIC_MODELS] };
+}
+
+function codexRow(name: string, label: string): DetectedProvider {
+  return { name, label, models: [...OPENAI_CODEX_PICKER.models], note: CODEX_NOTE };
+}
+
+/** The gemini row; `label` only for a further account (the built-in row has none). */
+function geminiRow(name: string, label?: string): DetectedProvider {
+  return { name, ...(label !== undefined ? { label } : {}), models: [...GEMINI_MODELS] };
+}
+
+/** Whether `env` holds a gemini key: `GEMINI_API_KEY`, else `GOOGLE_API_KEY`. */
+function hasGeminiKey(env: Readonly<Record<string, string | undefined>>): boolean {
+  const key = env.GEMINI_API_KEY ?? env.GOOGLE_API_KEY;
+  return typeof key === "string" && key.length > 0;
+}
+
+/** A registry entry's row at `baseUrl`: the entry's own name and label, which for an account are its id and name. */
+function registryRow(p: OpenAiCompatProvider, baseUrl: string): DetectedProvider {
+  return {
+    name: p.name,
+    models: [...p.models],
+    baseUrl,
+    label: p.label,
+    ...(p.chatPath !== undefined ? { chatPath: p.chatPath } : {}),
+    ...(p.modelsPath !== undefined ? { modelsPath: p.modelsPath } : {}),
+    ...(p.note !== undefined ? { note: p.note } : {}),
+    ...(p.envKey !== undefined ? { envKey: p.envKey } : {}),
+  };
+}
+
 /**
- * The picker row of a further account: its type's row (models, paths, env key,
- * note) under the account id and name. A registry type's endpoint is the one
- * saved for the account, else the type's default; gemini is key-gated like its
- * built-in row, on the account's own key. `undefined` for a type with no row
- * here or one unsupported on this platform.
+ * The picker row of a further account: its type's row under the account id and
+ * name. A registry type's row comes from {@link providerByName}, which already
+ * carries the account's name and the endpoint provider construction uses (the
+ * one saved for the account, else the type's default under its env override,
+ * resolved against `deps.env`); gemini is key-gated like its built-in row, on
+ * the account's own key. `undefined` for a type with no row here or one
+ * unsupported on this platform.
  */
 function accountRow(account: ProviderAccountSummary, deps: DetectProvidersDeps, platform: string): DetectedProvider | undefined {
-  const base = { name: account.id, label: account.name };
-  if (account.type === "openai-codex") return { ...base, models: [...OPENAI_CODEX_PICKER.models], note: CODEX_NOTE };
-  if (account.type === "anthropic") {
-    return { ...base, envKey: "ANTHROPIC_API_KEY", note: "Claude · API key", models: [...ANTHROPIC_MODELS] };
-  }
+  if (account.type === "openai-codex") return codexRow(account.id, account.name);
+  if (account.type === "anthropic") return anthropicRow(account.id, account.name);
   if (account.type === "gemini") {
     const own = accountCredentialEnv(account.id, deps.env, deps.configDir);
-    const key = own.GEMINI_API_KEY ?? own.GOOGLE_API_KEY;
-    return typeof key === "string" && key.length > 0 ? { ...base, models: [...GEMINI_MODELS] } : undefined;
+    return hasGeminiKey(own) ? geminiRow(account.id, account.name) : undefined;
   }
-  const type = providerByName(account.type, deps.configDir);
-  if (type === undefined || !isProviderPlatformSupported(type, platform)) return undefined;
-  const saved = loadShellConfig(deps.configDir).baseUrls?.[account.id];
-  return {
-    ...base,
-    models: [...type.models],
-    baseUrl: typeof saved === "string" && saved.length > 0 ? saved : resolveProviderBaseUrl(type, deps.env),
-    ...(type.chatPath !== undefined ? { chatPath: type.chatPath } : {}),
-    ...(type.modelsPath !== undefined ? { modelsPath: type.modelsPath } : {}),
-    ...(type.note !== undefined ? { note: type.note } : {}),
-    ...(type.envKey !== undefined ? { envKey: type.envKey } : {}),
-  };
+  const entry = providerByName(account.id, deps.configDir, deps.env);
+  if (entry === undefined || !isProviderPlatformSupported(entry, platform)) return undefined;
+  return registryRow(entry, entry.baseUrl);
 }
 
 /**

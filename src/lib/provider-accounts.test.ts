@@ -44,6 +44,28 @@ describe("account id allocation", () => {
     expect(addProviderAccount("deepseek", {}, dir)).toBe("deepseek-3");
   });
 
+  test("an id another account carries as its name is skipped, so the next add still succeeds", () => {
+    const dir = tempDir();
+    expect(addProviderAccount("deepseek", { name: "deepseek-3" }, dir)).toBe("deepseek-2");
+    expect(nextAccountId("deepseek", dir)).toBe("deepseek-4");
+    expect(addProviderAccount("deepseek", {}, dir)).toBe("deepseek-4");
+  });
+
+  test("a new id never adopts an endpoint or grant left under it by hand", () => {
+    const dir = tempDir();
+    saveProviderBaseUrl("deepseek-2", "https://stale.example/v1", dir);
+    saveOAuthGrant("deepseek-2", { method: "device-code", access: "stale-access", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
+    saveProviderBaseUrl("deepseek", "https://first.example", dir);
+
+    expect(addProviderAccount("deepseek", { apiKey: SECOND_KEY }, dir)).toBe("deepseek-2");
+
+    const cfg = loadShellConfig(dir);
+    expect(cfg.baseUrls?.["deepseek-2"]).toBeUndefined();
+    expect(cfg.oauthGrants?.["deepseek-2"]).toBeUndefined();
+    // Nothing of any other id is touched.
+    expect(cfg.baseUrls?.deepseek).toBe("https://first.example");
+  });
+
   test("a removed index is reused: the smallest free n >= 2 wins", () => {
     const dir = tempDir();
     addProviderAccount("groq", {}, dir);
@@ -118,6 +140,29 @@ describe("type and name resolution", () => {
       expect(Object.keys(account).sort()).toEqual(["createdAt", "id", "name", "type"]);
     }
     expect(JSON.stringify(listed)).not.toContain(SECOND_KEY);
+  });
+
+  test("accounts sort by numeric index: deepseek-2 comes before deepseek-10", () => {
+    const dir = tempDir();
+    for (let n = 0; n < 10; n += 1) addProviderAccount("deepseek", {}, dir);
+    const ids = listProviderAccounts(dir).map((account) => account.id);
+    expect(ids).toEqual(Array.from({ length: 10 }, (_, index) => `deepseek-${index + 2}`));
+    expect(accountsOfType("deepseek", dir).slice(-3)).toEqual(["deepseek-9", "deepseek-10", "deepseek-11"]);
+  });
+
+  test("ids that name Object.prototype members are not accounts", () => {
+    const dir = tempDir();
+    addProviderAccount("deepseek", { apiKey: SECOND_KEY }, dir);
+    const before = JSON.stringify(loadShellConfig(dir));
+    for (const id of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      expect(providerTypeOf(id, dir)).toBe(id);
+      expect(providerAccountName(id, dir)).toBe(id);
+      expect(accountCredentialEnv(id, { X: "y" }, dir)).toEqual({ X: "y" });
+      expect(() => renameProviderAccount(id, "Odd", dir)).toThrow(/not a provider account/);
+      expect(() => setProviderAccountKey(id, "sk-odd", dir)).toThrow(/not a provider account/);
+      removeProviderAccount(id, dir);
+    }
+    expect(JSON.stringify(loadShellConfig(dir))).toBe(before);
   });
 
   test("accountsOfType lists the type id first, then its stored accounts by index", () => {
@@ -201,11 +246,29 @@ describe("name validation", () => {
     const dir = tempDir();
     addProviderAccount("deepseek", {}, dir);
     addProviderAccount("deepseek", {}, dir);
+    // deepseek-2 no longer carries its id as its name, so only the id rule can refuse it.
+    renameProviderAccount("deepseek-2", "Work", dir);
     const refused = validateAccountName("deepseek-2", dir, "deepseek-3");
-    expect(refused.ok).toBe(false);
-    expect(refused.ok ? "" : refused.reason).toContain("deepseek-2");
+    expect(refused).toEqual({ ok: false, reason: 'account name "deepseek-2" is the id of another account (deepseek-2)' });
     // The first account's id is an account id too.
     expect(validateAccountName("DeepSeek", dir, "deepseek-2").ok).toBe(false);
+  });
+
+  test("refuses the id of a type's first account even when no account is stored", () => {
+    const refused = validateAccountName("Groq", tempDir());
+    expect(refused).toEqual({ ok: false, reason: 'account name "Groq" is the id of another account (groq)' });
+  });
+
+  test("refuses Unicode format characters (zero-width, bidi, BOM), so two names cannot look alike", () => {
+    const dir = tempDir();
+    addProviderAccount("deepseek", { name: "Work" }, dir);
+    // A BOM at either end is trimmed like whitespace; inside a name it is refused.
+    for (const name of ["Work​", "‮Work", "Wo⁦rk", "Wo﻿rk", "Work‍"]) {
+      const result = validateAccountName(name, dir);
+      expect(result).toEqual({ ok: false, reason: "account name contains an invisible formatting character" });
+    }
+    expect(() => addProviderAccount("deepseek", { name: "Work​" }, dir)).toThrow(/invisible formatting character/);
+    expect(listProviderAccounts(dir).map((account) => account.name)).toEqual(["Work"]);
   });
 
   test("an account may keep or re-case its own name and id", () => {
@@ -450,6 +513,10 @@ describe("loadShellConfig keeps providerAccounts and drops malformed entries", (
     const cfg = loadShellConfig(dir);
     expect(cfg.provider).toBe("deepseek");
     expect(Object.keys(cfg.providerAccounts ?? {})).toEqual(["deepseek-2"]);
+    // `__proto__` was dropped, not assigned: assigning it would swap the map's
+    // prototype for the record (no own key, so Object.keys alone cannot tell).
+    expect(Object.getPrototypeOf(cfg.providerAccounts)).toBe(Object.prototype);
+    expect((cfg.providerAccounts as Record<string, unknown>).type).toBeUndefined();
     expect(cfg.providerAccounts?.["deepseek-2"]).toEqual({
       type: "deepseek",
       name: "Work",
