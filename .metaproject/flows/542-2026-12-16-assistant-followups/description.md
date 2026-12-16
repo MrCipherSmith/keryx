@@ -26,6 +26,6 @@ Most fixes carry a regression test that was run red at 765bf4236 and green at th
 ## Left open
 
 - r2 F-008 case (b): when the owner view is showing the chat, the text still goes to the project session behind it; only case (a), a hidden owner view, is brought forward. Whether to switch the view to the session is a UX call nobody has decided. F-008 is therefore only half fixed.
-- The review of this flow (2026-12-16) left open: the rights editor still reads the Desktop catalog once more when the app hands its list down (architecture-w3 F-001); `src/session/organize.ts` keeps a 2 s lock stale time; the chat-model save still blocks the event loop for a bounded wait; `cargo fmt --check` was not run (rustfmt is not installed here).
+- The review of this flow (2026-12-16) left open: `src/session/organize.ts` keeps a 2 s lock stale time; the chat-model save still blocks the event loop for a bounded wait; `cargo fmt --check` was not run (rustfmt is not installed here).
 
 Triage files: scratchpad triage-ui.json, triage-core.json and triage-fu.json, copied into this folder as triage/*.json.

@@ -22,7 +22,7 @@ export type KnownProjects = readonly string[] | "loading" | "failed";
  * The local projects Desktop knows: the ones it opened lately and the ones it saved a configuration for, minus the ones
  * the operator removed; `loading` until the catalog is read. A remote (`ssh:`) project is not here: keryx matches an
  * override by the project's own path. The saved configurations are read once and again on each change, not on every
- * render (review 2026-12-16 architecture-w3 F-001).
+ * render. Used only when the app hands no list down (review 2026-12-16 architecture-w3 F-001).
  */
 function useDesktopProjects(): KnownProjects {
   const catalog = useProjectCatalog();
@@ -63,7 +63,7 @@ function expectedRevisionOf(view: AssistantRightsView): number | undefined {
  * when another editor saved since, and the editor then keeps the operator's edits on top of the newly read file, with
  * the levels saved elsewhere beside them (review r2 F-049).
  */
-export function RightsEditor({ api, desktopProjects, keryxProjects = "loading" }: {
+type RightsEditorProps = {
   api: AssistantSettingsApi;
   /** The projects Desktop knows; the app's own list when absent (tests pass theirs). */
   desktopProjects?: KnownProjects;
@@ -72,10 +72,20 @@ export function RightsEditor({ api, desktopProjects, keryxProjects = "loading" }
    * projects and the live sessions' projects, raw (review 2026-12-16 security-code-w3 F-001).
    */
   keryxProjects?: KnownProjects;
-}) {
+};
+
+export function RightsEditor(props: RightsEditorProps) {
+  // A list handed down is used as is: the catalog is read only when no one passed one (review 2026-12-16 architecture-w3 F-001).
+  return props.desktopProjects === undefined ? <RightsEditorOverCatalog {...props} /> : <RightsEditorBody {...props} desktopProjects={props.desktopProjects} />;
+}
+
+function RightsEditorOverCatalog(props: RightsEditorProps) {
+  return <RightsEditorBody {...props} desktopProjects={useDesktopProjects()} />;
+}
+
+function RightsEditorBody({ api, desktopProjects: desktop, keryxProjects = "loading" }: RightsEditorProps & { desktopProjects: KnownProjects }) {
   const heading = useId();
   const scopeId = useId();
-  const catalogProjects = useDesktopProjects();
   const errorId = useId();
   const [view, setView] = useState<AssistantRightsView | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -141,7 +151,6 @@ export function RightsEditor({ api, desktopProjects, keryxProjects = "loading" }
   const savedLabel = (movedElsewhere: boolean) => (movedElsewhere ? "Saved elsewhere" : "Saved");
   // An unusable file reads as the defaults on both sides, yet the banner offers to replace it: Save stays on (review r1 F-074).
   const dirty = view.outcome !== "ok" || !draftsEqual(draft, saved);
-  const desktop = desktopProjects ?? catalogProjects;
   const known = [...new Set([...listed(desktop), ...listed(keryxProjects)])].sort();
   const addable = known.filter((project) => !(project in draft.projects));
   // A project is called unknown only when both lists were read and neither has it (review 2026-12-16 UX-101).

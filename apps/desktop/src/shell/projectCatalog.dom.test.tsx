@@ -94,9 +94,19 @@ function fakeApi(project: string): AssistantSettingsApi {
   } as unknown as AssistantSettingsApi;
 }
 
-// Open (review architecture-w3 F-001): RightsEditor still calls useDesktopProjects() itself, so the
-// catalog is read once more even when the app hands its list down. Add a test that no catalog read
-// happens with `desktopProjects` passed once RightsEditor stops calling the hook.
+test("the rights editor does not read the catalog again when the app hands its list down", async () => {
+  await React.act(async () => { root.render(<AssistantSettings api={fakeApi("/work/a")} desktopProjects={["/work/a"]} />); });
+  await settle();
+  expect(host.textContent).toContain("/work/a");
+  expect(catalogRead.calls).toBe(0);
+});
+
+test("with no list handed down, the rights editor reads the catalog itself", async () => {
+  await React.act(async () => { root.render(<AssistantSettings api={fakeApi("/work/a")} />); });
+  await settle();
+  expect(catalogRead.calls).toBe(1);
+  expect(host.textContent).not.toContain("(unknown project)");
+});
 
 test("a failed Desktop catalog reaches the rights editor as failed: no project is called unknown", async () => {
   // keryx does not know the project either (status lists none), so only the Desktop list could call it unknown.
