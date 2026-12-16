@@ -16,6 +16,7 @@ import { formatProductHeaderLines, formatProductRowLines } from "../tui/product-
 import { formatSlateDetailLines, formatWorkspaceOverviewLines } from "../tui/workspace-inspector";
 import { readSlate } from "../session/slate";
 import { acRecheck, ciTriage, conformRun, reviewDecide, reviewDoctor, REVIEW_DECIDE_USAGE, REVIEW_DOCTOR_USAGE } from "../commands/shell-subcommands";
+import { reviewDoctorForShell } from "../commands/review-doctor";
 import type { ShellCommandHost, ShellCommandOutcome } from "./shell-command-runners";
 import { action, viewRow, type ShellView, type ShellViewRow } from "./shell-views";
 import { actionOutcome, refusal, viewOutcome } from "./shell-views-outcome";
@@ -136,12 +137,34 @@ async function reviewView(host: ShellCommandHost): Promise<ShellView> {
   return { title: "Review", rows, body: rows.length === 0 ? "Nothing needs review right now." : "Proposals wait for a decision; the other rows name the next step." };
 }
 
+const REPAIR_FLAG = /(^|\s)--repair(?=\s|$)/;
+
+/**
+ * `/review doctor [<pr>] [--repair]`. With `--repair` it first answers the read-only diagnosis and, when something is
+ * repairable, a `confirmAction` whose command is `/review doctor confirmed <same arguments>`; only that applies the
+ * repairs, as the TUI's [y/N] does. Nothing repairable: no question.
+ */
+async function runReviewDoctorCommand(host: ShellCommandHost, args: string): Promise<ShellCommandOutcome> {
+  const trimmed = args.trim();
+  const confirmed = /^confirmed(\s|$)/.test(trimmed);
+  const raw = confirmed ? trimmed.replace(/^confirmed\s*/, "") : trimmed;
+  if (confirmed || !REPAIR_FLAG.test(raw)) return actionOutcome(await reviewDoctor(host.cwd, raw), []);
+  const diagnosis = await reviewDoctorForShell(host.cwd, raw.replace(REPAIR_FLAG, " ").trim());
+  if (!diagnosis.ok) return refusal(diagnosis.text);
+  if (diagnosis.plan.length === 0) return { text: `${diagnosis.text}\nNothing to repair.\n` };
+  const confirm = `Apply the review doctor's safe repairs?\n${diagnosis.plan.map((finding) => `- ${finding.message}`).join("\n")}\nreview.json, packages and GitHub are not touched.`;
+  const command = `/review doctor confirmed ${raw}`;
+  return {
+    text: `${diagnosis.text}\n${confirm}\n\nNothing is repaired yet. To apply, run:\n${command}\n`,
+    confirmAction: { label: "Repair", confirm, command },
+  };
+}
+
 export async function runReview(host: ShellCommandHost, args: string): Promise<ShellCommandOutcome> {
   const [sub, ...rest] = args.trim().split(/\s+/);
   if (args.trim().length === 0) return viewOutcome(await reviewView(host));
   if (sub === "accept" || sub === "accept-ack" || sub === "decline") return actionOutcome(await reviewDecide(host.cwd, sub, rest.join(" ")), []);
-  // `/review doctor [<pr>] [--repair]`: the doctor's report as text; typed in the composer, --repair is the operator's own ask.
-  if (sub === "doctor") return actionOutcome(await reviewDoctor(host.cwd, rest.join(" ")), []);
+  if (sub === "doctor") return runReviewDoctorCommand(host, rest.join(" "));
   return refusal(`Unknown /review argument '${sub}'. ${REVIEW_DECIDE_USAGE} | ${REVIEW_DOCTOR_USAGE.replace(/^Usage: /, "")} | /review layers | parity | readiness`);
 }
 
