@@ -14,6 +14,7 @@ All notable changes to `keryx` are documented here. The format follows
 - Assistant chat: a `send_to_project` answer that reaches keryx after it stopped waiting (its wait ran out, or the turn was stopped) is written into the assistant chat as a system note — the session the text reached, why nothing was sent, or that the outcome is unknown. The note is for the operator; the model does not see it. (#1586)
 - `initialize` from the assistant chat states Desktop's send-to-project bound (`clientCapabilities._meta.keryx.assistantSendToProjectAnswerMs`, 75 s: 30 s to open the project, 45 s for its session); keryx waits that bound plus 5 s. A client that states no bound keeps the 60 s default. (#1586)
 - Guide: `docs/docs/guides/assistant-chat.md` — the assistant chat, sending to a project, its approvals and Settings → Assistant.
+- Guide: "The progress comment on the pull request" in `docs/docs/guides/review-with-a-record.md` — the comment's statuses (`partial` included), the stages a Desktop run and a session review write, the coordinator-retry stage line, when it is skipped, and what it may do on GitHub.
 
 ### Changed
 
