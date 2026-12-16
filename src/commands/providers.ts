@@ -22,16 +22,20 @@ import {
   loadCustomCompatProviders,
   removeCustomCompatProvider,
 } from "../lib/provider-config";
-import { extraRequestHeaders } from "../lib/oauth/catalog";
+import { catalogAllows, extraRequestHeaders } from "../lib/oauth/catalog";
 // Import cycle: provider-accounts imports this module. Its exports are used only
 // inside functions here, never at module top level.
 import {
   accountCredentialEnv,
+  addProviderAccount,
+  isAccountableType,
   listProviderAccounts,
   ProviderAccountError,
   providerAccountName,
   providerTypeOf,
   removeProviderAccount,
+  renameProviderAccount,
+  validateAccountName,
 } from "../lib/provider-accounts";
 import {
   parseModelProfileFieldsFromBody,
@@ -52,8 +56,10 @@ import {
   removeProviderModelParams,
   savedCredentialEnvKeys,
 } from "../lib/shell-config";
-import { optionValue } from "../lib/args";
+import { optionValue, rejectUnknownFlags } from "../lib/args";
+import { readStdinBounded } from "../lib/bounded-stdin";
 import { confirm as ttyConfirm } from "../lib/prompt";
+import type { AuthCommandDeps } from "./auth";
 import {
   classifyModelsStatus,
   formatCatalogAge,
@@ -1481,6 +1487,72 @@ export interface ProvidersCommandDeps {
   readonly dir?: string;
   /** Confirmation prompt for `remove`. Default: a real TTY `y/N` prompt (`../lib/prompt`'s `confirm`). */
   readonly confirm?: (question: string, defaultValue?: boolean) => Promise<boolean>;
+  /** `add`: whether stdin is a terminal. Default `process.stdin.isTTY === true`. */
+  readonly stdinIsTTY?: boolean;
+  /**
+   * `add`: read an API key — piped on stdin (`--key-stdin`) or typed at a prompt
+   * without echo. Default {@link readApiKeyInput}. The key is never printed or logged.
+   */
+  readonly readKey?: (source: ApiKeySource, question: string) => Promise<string>;
+  /** `add` of a device-code type: seams of the delegated `keryx auth login <type> --new`. `dir` defaults to this `dir`. */
+  readonly login?: AuthCommandDeps;
+}
+
+/** Where `keryx providers add` reads an API key from. */
+export type ApiKeySource = "stdin" | "prompt";
+
+// ---------------------------------------------------------------------------
+// Accounts in provider rows (flow 542)
+// ---------------------------------------------------------------------------
+
+/** An account as listing surfaces name it. Never carries the key. */
+export interface ProviderAccountRef {
+  id: string;
+  name: string;
+  type: string;
+}
+
+/**
+ * `{ id, name, type }` of `id` when its row names an account: a further
+ * account, or a first account renamed away from its id. `undefined` for every
+ * other id, whose row stays exactly as it was before accounts existed.
+ */
+export function providerAccountRef(id: string, dir?: string): ProviderAccountRef | undefined {
+  const type = providerTypeOf(id, dir);
+  const name = providerAccountName(id, dir);
+  return type === id && name === id ? undefined : { id, name, type };
+}
+
+/** A row's subject: `<id>  <name>  (<type>)`, `<id>  (<type>)` while the name is the id, or the bare id for a non-account. */
+export function formatAccountRow(id: string, dir?: string): string {
+  const ref = providerAccountRef(id, dir);
+  if (ref === undefined) return id;
+  return ref.name === ref.id ? `${ref.id}  (${ref.type})` : `${ref.id}  ${ref.name}  (${ref.type})`;
+}
+
+/** `row` with `account: { id, name, type }` added when `id` is an account; `row` itself otherwise (byte-identical JSON). */
+export function withAccountRef<T extends object>(row: T, id: string, dir?: string): T | (T & { account: ProviderAccountRef }) {
+  const account = providerAccountRef(id, dir);
+  return account === undefined ? row : { ...row, account };
+}
+
+/** Positional words of `args`: flags are dropped, and so is the value that follows a value flag. */
+export function positionalArgs(args: readonly string[], valueFlags: readonly string[] = []): string[] {
+  const words: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index] as string;
+    if (argument.startsWith("--")) {
+      if (valueFlags.includes(argument)) index += 1;
+      continue;
+    }
+    words.push(argument);
+  }
+  return words;
+}
+
+function failCommand(message: string): void {
+  console.error(message);
+  process.exitCode = 1;
 }
 
 /**
@@ -1505,7 +1577,7 @@ export async function providersCommand(args: string[], deps: ProvidersCommandDep
     return;
   }
   if (command === "list") {
-    runProvidersList(args.slice(1));
+    runProvidersList(args.slice(1), deps);
     return;
   }
   if (command === "status") {
@@ -1522,6 +1594,14 @@ export async function providersCommand(args: string[], deps: ProvidersCommandDep
   }
   if (command === "remove") {
     await runProvidersRemove(args.slice(1), deps);
+    return;
+  }
+  if (command === "add") {
+    await runProvidersAdd(args.slice(1), deps);
+    return;
+  }
+  if (command === "rename") {
+    runProvidersRename(args.slice(1), deps);
     return;
   }
   console.error(`Unknown providers command: ${command}`);
@@ -1556,7 +1636,7 @@ async function runProvidersTest(args: string[], deps: ProvidersCommandDeps): Pro
       profileSummary = s;
     },
   });
-  const label = provider.label ?? provider.name;
+  const label = providerAccountRef(name, dir) !== undefined ? formatAccountRow(name, dir) : provider.label ?? provider.name;
   // Flow 309 (AC3): `providers test`/the `[Test]` row button keep the SAME
   // on-disk catalog cache `/routing`, `/connect` and `providers status` read
   // current for THIS one provider, without a full re-refresh of every other
@@ -1583,13 +1663,17 @@ async function runProvidersTest(args: string[], deps: ProvidersCommandDeps): Pro
   if (args.includes("--json")) {
     console.log(
       JSON.stringify(
-        {
-          provider: name,
-          ok: result.source === "live",
-          models: result.models.length,
-          failure: result.failure ?? null,
-          ...(profileSummary !== undefined ? { profiles: profileSummary } : {}),
-        },
+        withAccountRef(
+          {
+            provider: name,
+            ok: result.source === "live",
+            models: result.models.length,
+            failure: result.failure ?? null,
+            ...(profileSummary !== undefined ? { profiles: profileSummary } : {}),
+          },
+          name,
+          dir,
+        ),
         null,
         2,
       ),
@@ -1628,7 +1712,9 @@ async function runProvidersRemove(args: string[], deps: ProvidersCommandDeps): P
   const json = args.includes("--json");
   // flow 304 review finding #3: an unknown name used to report success and
   // exit 0. Validate the SAME way `test` does, before even asking to confirm.
-  if (connectionProviderByName(name, dir) === undefined) {
+  // A stored further account is known even when its type has no registry entry
+  // (a gemini account), so it can always be removed.
+  if (connectionProviderByName(name, dir) === undefined && providerTypeOf(name, dir) === name) {
     if (json) {
       console.log(JSON.stringify({ provider: name, ok: false, reason: "unknown provider" }, null, 2));
     } else {
@@ -1646,16 +1732,31 @@ async function runProvidersRemove(args: string[], deps: ProvidersCommandDeps): P
   // gap, which re-classifies at confirm time for the same reason).
   const classification = classifyProviderConnection(name, env, dir);
   const warning = sharedCredentialWarning(classification.sharedWith, classification.envKey);
+  // Read before removal: removing a further account deletes the record that names it.
+  const account = providerAccountRef(name, dir);
+  const subject = account === undefined ? `"${name}"` : formatAccountRow(name, dir);
   const yes = args.includes("--yes");
   const confirmFn = deps.confirm ?? ttyConfirm;
   const question =
     warning === undefined
-      ? `Disconnect provider "${name}" and remove its saved credential?`
-      : `Disconnect provider "${name}" and remove its saved credential? Note: ${warning}.`;
+      ? `Disconnect provider ${subject} and remove its saved credential?`
+      : `Disconnect provider ${subject} and remove its saved credential? Note: ${warning}.`;
   const confirmed = yes || (await confirmFn(question, false));
   if (!confirmed) {
     if (json) {
-      console.log(JSON.stringify({ provider: name, ok: false, reason: "not confirmed", sharedWith: classification.sharedWith }, null, 2));
+      console.log(
+        JSON.stringify(
+          {
+            provider: name,
+            ok: false,
+            reason: "not confirmed",
+            sharedWith: classification.sharedWith,
+            ...(account !== undefined ? { account } : {}),
+          },
+          null,
+          2,
+        ),
+      );
     } else {
       console.log("keryx providers remove: not confirmed — nothing was changed.");
     }
@@ -1666,7 +1767,14 @@ async function runProvidersRemove(args: string[], deps: ProvidersCommandDeps): P
   if (json) {
     console.log(
       JSON.stringify(
-        { provider: name, ok: result.ok, kind: result.kind, sharedWith: result.sharedWith, reason: result.reason ?? null },
+        {
+          provider: name,
+          ok: result.ok,
+          kind: result.kind,
+          sharedWith: result.sharedWith,
+          reason: result.reason ?? null,
+          ...(account !== undefined ? { account } : {}),
+        },
         null,
         2,
       ),
@@ -1675,13 +1783,13 @@ async function runProvidersRemove(args: string[], deps: ProvidersCommandDeps): P
     return;
   }
   if (!result.ok) {
-    console.log(`keryx providers remove: "${name}" not removed — ${result.reason}`);
+    console.log(`keryx providers remove: ${subject} not removed — ${result.reason}`);
     process.exitCode = 1;
     return;
   }
   const sharedNote = sharedCredentialWarning(result.sharedWith, classification.envKey);
   console.log(
-    `keryx providers remove: "${name}" disconnected (${result.kind}).${sharedNote !== undefined ? ` Note: ${sharedNote}.` : ""}${result.reason !== undefined ? ` ${result.reason}` : ""}`,
+    `keryx providers remove: ${subject} disconnected (${result.kind}).${sharedNote !== undefined ? ` Note: ${sharedNote}.` : ""}${result.reason !== undefined ? ` ${result.reason}` : ""}`,
   );
 }
 
@@ -1712,7 +1820,8 @@ async function runProvidersStatus(args: string[], deps: ProvidersCommandDeps): P
   const rows = Object.values(catalog.providers).sort((a, b) => a.name.localeCompare(b.name));
 
   if (args.includes("--json")) {
-    console.log(JSON.stringify({ fetchedAt: catalog.fetchedAt, providers: rows }, null, 2));
+    const providers = rows.map((row) => withAccountRef(row, row.name, dir));
+    console.log(JSON.stringify({ fetchedAt: catalog.fetchedAt, providers }, null, 2));
     return;
   }
 
@@ -1734,7 +1843,8 @@ async function runProvidersStatus(args: string[], deps: ProvidersCommandDeps): P
             : "no models";
     const balanceNote =
       row.balance !== undefined ? ` · balance ${formatCatalogBalance(row.balance)}` : "";
-    console.log(`- ${row.name} (${label}): ${row.status} — ${modelsNote}${balanceNote} · fetched ${formatCatalogAge(row.fetchedAt)}`);
+    const subject = providerAccountRef(row.name, dir) !== undefined ? formatAccountRow(row.name, dir) : `${row.name} (${label})`;
+    console.log(`- ${subject}: ${row.status} — ${modelsNote}${balanceNote} · fetched ${formatCatalogAge(row.fetchedAt)}`);
   }
 }
 
@@ -1747,12 +1857,13 @@ function formatCatalogBalance(balance: ProviderCatalogEntry["balance"]): string 
   return `${symbol}${amount.toFixed(2)}`;
 }
 
-function runProvidersList(args: string[]): void {
-  const env = envWithOAuthAccess(envWithSavedApiKeys());
-  const configured = configuredProviders(env).map((provider) => ({
-    provider: provider.name,
-    family: familyOf(provider.name),
-  }));
+function runProvidersList(args: string[], deps: ProvidersCommandDeps = {}): void {
+  const dir = deps.dir;
+  const env = envWithOAuthAccess(envWithSavedApiKeys(deps.env ?? process.env, dir), dir);
+  // An account's family is its type's; for every other id the type is the id itself.
+  const configured = configuredProviders(env, dir).map((provider) =>
+    withAccountRef({ provider: provider.name, family: familyOf(providerTypeOf(provider.name, dir)) }, provider.name, dir),
+  );
 
   if (args.includes("--json")) {
     console.log(JSON.stringify({ configured }, null, 2));
@@ -1767,9 +1878,202 @@ function runProvidersList(args: string[]): void {
   }
   for (const entry of configured) {
     console.log(
-      `- ${entry.provider}: family ${entry.family ?? "not classified (a gateway or local runner fronts many families; its individual models are classified instead)"}`,
+      `- ${formatAccountRow(entry.provider, dir)}: family ${entry.family ?? "not classified (a gateway or local runner fronts many families; its individual models are classified instead)"}`,
     );
   }
+}
+
+const ADD_USAGE = "Usage: keryx providers add <type> [--name <name>] [--key-stdin]";
+/** Longest API key `add` accepts; a real key is well under it. */
+const MAX_API_KEY_LENGTH = 4_096;
+/** How long `--key-stdin` waits for a piped key before giving up. */
+const KEY_STDIN_DEADLINE_MS = 10_000;
+
+/**
+ * `keryx providers add <type> [--name <name>] [--key-stdin]` (flow 542): add a
+ * further account of `type`. An API-key type reads the key from stdin
+ * (`--key-stdin`) or a prompt without echo, saves the account with it, and runs
+ * the live model-list check with that key; a failed check removes the account
+ * again, so nothing is left behind (AC9). A device-code type runs
+ * `keryx auth login <type> --new`. Refusals of the account layer
+ * ({@link ProviderAccountError}) are printed as worded. The key is never printed.
+ */
+async function runProvidersAdd(args: string[], deps: ProvidersCommandDeps): Promise<void> {
+  rejectUnknownFlags(args, ["--name", "--key-stdin"], "providers add", { valueFlags: ["--name"] });
+  const [type, extra] = positionalArgs(args, ["--name"]);
+  if (type === undefined || extra !== undefined) {
+    failCommand(ADD_USAGE);
+    return;
+  }
+  const dir = deps.dir;
+  const name = optionValue(args, "--name");
+  const keyStdin = args.includes("--key-stdin");
+  if (isAccountableType(type, dir) && !catalogAllows(type, "api-key", dir)) {
+    if (keyStdin) {
+      failCommand(`${type} signs in with a device-code login, not an API key. Run \`keryx auth login ${type} --new\` (or this command without --key-stdin).`);
+      return;
+    }
+    const { authLoginNewAccount } = await import("./auth");
+    await authLoginNewAccount(type, name, { ...(dir !== undefined ? { dir } : {}), ...deps.login });
+    return;
+  }
+  if (name !== undefined) {
+    const check = validateAccountName(name, dir);
+    if (!check.ok) {
+      failCommand(check.reason);
+      return;
+    }
+  }
+  // A type that cannot have accounts reads no key: `addProviderAccount` below
+  // refuses it, in the account layer's own words, before writing anything.
+  let apiKey: string | undefined;
+  if (isAccountableType(type, dir)) {
+    const read = await readNewAccountKey(type, keyStdin, deps);
+    if (!read.ok) {
+      failCommand(read.reason);
+      return;
+    }
+    apiKey = read.key;
+  }
+  let id: string;
+  try {
+    id = addProviderAccount(type, { ...(name !== undefined ? { name } : {}), ...(apiKey !== undefined ? { apiKey } : {}) }, dir);
+  } catch (error) {
+    if (error instanceof ProviderAccountError) {
+      failCommand(error.message);
+      return;
+    }
+    throw error;
+  }
+  await checkNewAccount(id, type, apiKey, deps);
+}
+
+/** Run the live check of a just-added account; on failure remove it again and say why. */
+async function checkNewAccount(id: string, type: string, apiKey: string | undefined, deps: ProvidersCommandDeps): Promise<void> {
+  const dir = deps.dir;
+  const display = `${id} (${providerAccountName(id, dir)})`;
+  const provider = connectionProviderByName(id, dir);
+  if (provider === undefined) {
+    console.log(`Added ${display}. Not checked: keryx has no live model-list probe for ${type}.`);
+    return;
+  }
+  const env = deps.env ?? envWithOAuthAccess(envWithSavedApiKeys(process.env, dir), dir);
+  let result: ModelsResolveResult;
+  try {
+    result = await testProviderConnection(provider, deps.fetch ?? globalThis.fetch, env, dir !== undefined ? { dir } : {});
+  } catch (error) {
+    discardNewAccount(id, dir);
+    throw new Error(`the live check of ${id} failed; the account was not saved`, { cause: error });
+  }
+  if (result.source === "live") {
+    console.log(`Added ${display}: ok — ${result.models.length} model(s).`);
+    return;
+  }
+  const discarded = discardNewAccount(id, dir);
+  const line = modelsFailureLine(display, result.failure ?? { kind: "empty" });
+  // A vendor's error detail could quote the key back; it is never printed.
+  console.error(apiKey === undefined ? line : line.split(apiKey).join("[key]"));
+  console.error(discarded === undefined ? "No account was saved." : discarded);
+  process.exitCode = 1;
+}
+
+/** Remove a just-added account; `undefined` when it is gone, else the sentence that says it is not. */
+function discardNewAccount(id: string, dir?: string): string | undefined {
+  try {
+    removeProviderAccount(id, dir);
+    return undefined;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return `${id} could not be removed (${reason}). Remove it with \`keryx providers remove ${id} --yes\`.`;
+  }
+}
+
+type KeyRead = { ok: true; key: string } | { ok: false; reason: string };
+
+/** The new account's API key, from stdin or a prompt; refused without a terminal unless `--key-stdin`. */
+async function readNewAccountKey(type: string, keyStdin: boolean, deps: ProvidersCommandDeps): Promise<KeyRead> {
+  const tty = deps.stdinIsTTY ?? process.stdin.isTTY === true;
+  if (keyStdin && tty) {
+    return { ok: false, reason: "--key-stdin reads a key piped on stdin; on a terminal, run without it to be prompted without echo." };
+  }
+  if (!keyStdin && !tty) {
+    return { ok: false, reason: `No API key: pipe it with \`keryx providers add ${type} --key-stdin\`, or run on a terminal to be prompted.` };
+  }
+  let raw: string;
+  try {
+    raw = await (deps.readKey ?? readApiKeyInput)(keyStdin ? "stdin" : "prompt", `API key for the new ${type} account (input is hidden): `);
+  } catch {
+    // The reader's own error never reaches the output: it could carry what was typed.
+    return { ok: false, reason: "The API key was not read; nothing was saved." };
+  }
+  const key = raw.trim();
+  if (key.length === 0) return { ok: false, reason: "The API key is empty; nothing was saved." };
+  if (key.length > MAX_API_KEY_LENGTH) return { ok: false, reason: `The API key is longer than ${MAX_API_KEY_LENGTH} characters; nothing was saved.` };
+  if (hasSpaceOrControl(key)) {
+    return { ok: false, reason: "The API key contains whitespace or a control character; nothing was saved." };
+  }
+  return { ok: true, key };
+}
+
+function hasSpaceOrControl(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code <= 0x20 || code === 0x7f || /\s/u.test(char)) return true;
+  }
+  return false;
+}
+
+/** Read an API key: a whole piped stdin, or a terminal prompt (on stderr) that does not echo what is typed. */
+export async function readApiKeyInput(source: ApiKeySource, question: string): Promise<string> {
+  if (source === "stdin") {
+    const text = await readStdinBounded(KEY_STDIN_DEADLINE_MS, MAX_API_KEY_LENGTH + 2);
+    if (text === null) throw new Error("stdin could not be read");
+    return text;
+  }
+  const input = process.stdin;
+  process.stderr.write(question);
+  return new Promise<string>((resolve, reject) => {
+    let text = "";
+    const finish = (error?: Error): void => {
+      input.setRawMode(false);
+      input.off("data", onData);
+      input.pause();
+      process.stderr.write("\n");
+      if (error === undefined) resolve(text);
+      else reject(error);
+    };
+    const onData = (chunk: Buffer): void => {
+      for (const char of chunk.toString("utf8")) {
+        if (char === "\r" || char === "\n" || char === "\u0004") return finish();
+        if (char === "\u0003") return finish(new Error("cancelled"));
+        if (char === "\u007f" || char === "\b") text = text.slice(0, -1);
+        else text += char;
+      }
+    };
+    input.setRawMode(true);
+    input.resume();
+    input.on("data", onData);
+  });
+}
+
+/** `keryx providers rename <id> <name>` (flow 542): rename an account, the first one of a type included. */
+function runProvidersRename(args: string[], deps: ProvidersCommandDeps): void {
+  rejectUnknownFlags(args, [], "providers rename");
+  const [id, name, extra] = positionalArgs(args);
+  if (id === undefined || name === undefined || extra !== undefined) {
+    failCommand("Usage: keryx providers rename <id> <name>");
+    return;
+  }
+  try {
+    renameProviderAccount(id, name, deps.dir);
+  } catch (error) {
+    if (error instanceof ProviderAccountError) {
+      failCommand(error.message);
+      return;
+    }
+    throw error;
+  }
+  console.log(`Renamed ${id} to ${providerAccountName(id, deps.dir)}.`);
 }
 
 /**
@@ -1889,6 +2193,8 @@ Usage:
   keryx providers cross-family [--opt-in] [--session-provider <id>] [--session-model <id>] [--from-shell-config] [--json]
   keryx providers test <name> [--json]
   keryx providers remove <name> [--yes] [--json]
+  keryx providers add <type> [--name <name>] [--key-stdin]
+  keryx providers rename <id> <name>
 
 Commands:
   list          Providers this operator has configured, and the family of each
@@ -1914,7 +2220,20 @@ Commands:
                 read ZAI_API_KEY): removing either ALSO disconnects the
                 other, and both the confirmation prompt and the result name
                 every provider this affects — --json lists them under
-                sharedWith
+                sharedWith. Removing a further account (deepseek-2) deletes
+                that account's key, login, endpoint and record only
+  add           Add another account of a built-in provider type. An API-key
+                type reads the key from stdin with --key-stdin, or prompts
+                for it without echo on a terminal, then runs the live
+                model-list check; a rejected key saves nothing. A
+                device-code type (openai-codex, github-copilot) runs
+                \`keryx auth login <type> --new\`. The new account's id is
+                <type>-<n>; its name defaults to the id
+  rename        Rename an account, the first one of a type included
+
+Accounts appear in list, status, test and remove as \`<id>  <name>  (<type>)\`
+(\`<id>  (<type>)\` while the name is the id); --json rows carry
+"account": { "id", "name", "type" }.
 
 cross-family is OPT-IN: without --opt-in it reports what would happen and
 chooses single-family review. Dispatching to another provider spends tokens and
