@@ -15,8 +15,10 @@ export const NOT_VIEWED_LABEL = "Not viewed";
 
 const NONE: ReadonlySet<string> = new Set();
 
-/** The sessions of `project` that carry the "Not viewed" mark in the host's list (which spans all windows). */
-export function notViewedIds(list: readonly NotViewedSession[], project: string): ReadonlySet<string> {
+/** The sessions of `project` that carry the "Not viewed" mark in the host's list (which spans all windows).
+ *  An answer that is not a list (a host without the command, a stub answering null) marks nothing. */
+export function notViewedIds(list: readonly NotViewedSession[] | null | undefined, project: string): ReadonlySet<string> {
+  if (!Array.isArray(list)) return NONE;
   const ids = list.filter(entry => entry.project === project).map(entry => entry.sessionId);
   return ids.length > 0 ? new Set(ids) : NONE;
 }
