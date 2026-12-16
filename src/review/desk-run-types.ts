@@ -113,7 +113,11 @@ export interface CoordinatorEvent {
 }
 export const DESK_REVIEW_ACTIONS = ["complete", "close", "archive", "restore", "delete"] as const;
 export type DeskReviewAction = typeof DESK_REVIEW_ACTIONS[number];
-export type DeskReviewDecision = { action: DeskReviewAction; reason: string; at: string };
+/**
+ * `reviewState`: what a decision on a session attempt did to its review.json round ("abandoned round N of <id>",
+ * "unchanged: …", "failed: …"; desk-run-lifecycle.ts). Absent for worker attempts and older decisions.
+ */
+export type DeskReviewDecision = { action: DeskReviewAction; reason: string; at: string; reviewState?: string };
 export type DeskReviewCheck = { id: string; title: string; evidence: string; canWaive: boolean };
 /**
  * Whether a Desktop review worker ran this attempt, so it has a coordinator transcript, reviewer sessions and can be
@@ -138,6 +142,11 @@ export interface DeskRun extends DeskRevision {
   };
   /** Durable ACP conversation that owns this attempt. Older attempts may have no binding. */
   sessionId?: string;
+  /**
+   * A session attempt's PR round, from its package's round.json: the number shown to the operator. `round` stays the
+   * store's own count, which orders rounds (update-round.ts).
+   */
+  prRound?: number;
   continuation?: { previousId: string; guidance?: string; ruleBudget?: Pick<DeskSchedule, "budgetMinutes" | "budgetTokens"> };
   publication?: import("./desk-publication-types").PublicationOutcome;
   /** The verdict the attempt was published with; present only with `publication: "published"`. */

@@ -6,6 +6,7 @@ import { appendFile, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { isPathInside, toPosix, withFileLock, writeFileAtomic } from "../lib/fs";
 import { readDeskOptionsJson } from "./desk-run-options";
+import { readRoundNumber } from "./round-record";
 import { sessionBudget, sessionRoundDeadline } from "./session-round-budget";
 import { REVIEW_STATE_DIR, REVIEW_STATE_FILE, REVIEW_STATE_JOURNAL, reviewStateId, reviewStateRelativeDir, type ManagedReviewTarget } from "./review-state-id";
 
@@ -15,8 +16,9 @@ export const REVIEW_SCHEMA_VERSION = 1;
 export type Verdict = "approve" | "comment" | "request-changes";
 export type ReviewLifecycle = "draft" | "reviewing" | "ready" | "published" | "stale" | "closed";
 /**
- * `abandoned`: a round the operator replaced by a fresh one on the same head (`state open --fresh`). It is finished and
- * never reused, resumed or live; only `open --fresh` writes it, and nothing leaves it.
+ * `abandoned`: a round the operator replaced by a fresh one on the same head (`state open --fresh`), or ended by closing,
+ * archiving or deleting its Desktop attempt (`abandonReviewRound`). It is finished and never reused, resumed or live;
+ * nothing leaves it.
  */
 export type RoundState = "planning" | "dispatching" | "reconciling" | "ready" | "paused" | "abandoned";
 export type WorkingRoundState = "planning" | "dispatching" | "reconciling";
@@ -46,8 +48,16 @@ export interface ReviewRound {
   state: RoundState;
   /** The working state a round was paused from (an operator Stop), so a continuation can restore it. */
   pausedFrom?: WorkingRoundState;
+  /** Why an `abandoned` round ended, when an operator decision ended it ("closed by the operator"); absent for `--fresh`. */
+  abandonedReason?: string;
   previousRound: number | null;
   package: string | null;
+  /**
+   * The pull request's round number from the round's package (its round.json `round`, detected from the PR's history),
+   * recorded with `state round --package`. `number` counts rounds of this record only; this is the number the package,
+   * its Desktop attempt and `desk-run status` show. Absent until a package with a round.json is recorded.
+   */
+  prRound?: number;
   sessionId: string | null;
   sessions: RoundSession[];
   plan: RoundPlan | null;
@@ -427,6 +437,77 @@ export async function resumeManagedReviewRound(root: string, sessionId: string, 
   }
 }
 
+export interface AbandonRoundInput {
+  repo: string;
+  number: number;
+  /** The GitHub login the Desktop review runs as; a review recorded without a viewer is tried after the viewer's own. */
+  viewer: string | null;
+  baseSha: string;
+  headSha: string;
+  /** Recorded on the round and in the journal ("closed by the operator"). */
+  reason: string;
+}
+
+export type AbandonRoundResult =
+  | { action: "abandoned"; reviewId: string; round: number }
+  | { action: "unchanged"; why: string };
+
+/**
+ * An operator decision (Close, Archive, Delete of a session attempt in Desktop) ends the review.json round it belongs
+ * to: the current round of the pull request's review on the attempt's base and head that is not ready, published or
+ * already abandoned becomes `abandoned` with `reason`. The next `openReviewRound` on that head then opens a new round
+ * instead of reusing the one the operator dismissed. Nothing matching is not an error: the result says why nothing
+ * changed, and nothing is written (no journal line). A review.json this keryx cannot read throws ReviewStateError.
+ */
+export async function abandonReviewRound(projectRoot: string, input: AbandonRoundInput, options?: ReviewStateOptions): Promise<AbandonRoundResult> {
+  const baseSha = fullSha(input.baseSha, "base");
+  const headSha = fullSha(input.headSha, "head");
+  const reason = oneLine(input.reason) || "ended by the operator";
+  const viewer = input.viewer?.trim() || null;
+  const ids = [...new Set([reviewStateId(input.repo, input.number, viewer), reviewStateId(input.repo, input.number, null)])];
+  const why = (review: ReviewRecord): string | undefined => {
+    const round = currentRound(review);
+    if (!round) return `review ${review.id} has no round`;
+    if (round.baseSha !== baseSha || round.headSha !== headSha) {
+      return `the current round ${round.number} of ${review.id} is on ${round.baseSha.slice(0, 12)}..${round.headSha.slice(0, 12)}, not this attempt's range`;
+    }
+    if (round.state === "ready" || round.state === "abandoned") return `round ${round.number} of ${review.id} is already ${round.state}`;
+    if (isPublished(review, round)) return `round ${round.number} of ${review.id} is published`;
+    return undefined;
+  };
+  let first: string | undefined;
+  for (const id of ids) {
+    const found = await readReviewState(projectRoot, id);
+    if (!found) continue;
+    // Another pull request whose id collides, or another account's review, is never touched.
+    const recordViewer = typeof found.viewer === "string" ? found.viewer.toLowerCase() : null;
+    if (String(found.pr.repo).toLowerCase() !== input.repo.toLowerCase() || found.pr.number !== input.number ||
+        (recordViewer !== null && recordViewer !== viewer?.toLowerCase())) continue;
+    const skipped = why(found);
+    if (skipped !== undefined) {
+      first ??= skipped;
+      continue;
+    }
+    try {
+      return await writeReview<AbandonRoundResult>(projectRoot, id, "abandon", options, (current, at) => {
+        const changed = current ? why(current) : `no review ${id}`;
+        if (changed !== undefined || !current) throw new ReviewStateError("refused", changed ?? `no review ${id}`);
+        const round = currentRound(current)!;
+        round.state = "abandoned";
+        delete round.pausedFrom;
+        round.abandonedReason = reason;
+        round.updatedAt = at;
+        return { next: current, summary: `round ${round.number} abandoned: ${reason}`, result: { action: "abandoned", reviewId: id, round: round.number } };
+      });
+    } catch (error) {
+      // Changed between the read and the lock (a session finished the round): nothing to abandon there any more.
+      if (!(error instanceof ReviewStateError) || error.code !== "refused") throw error;
+      first ??= error.message;
+    }
+  }
+  return { action: "unchanged", why: first ??`no review.json for ${input.repo}#${input.number}` };
+}
+
 export interface RoundPatch {
   round?: number;
   state?: RoundState;
@@ -466,10 +547,10 @@ function projectRelativePackage(projectRoot: string, dir: string): string {
   return toPosix(path.relative(path.resolve(projectRoot), absolute));
 }
 
-function describePatch(patch: RoundPatch): string {
+function describePatch(patch: RoundPatch, prRound?: number): string {
   const parts: string[] = [];
   if (patch.state) parts.push(`state ${patch.state}`);
-  if (patch.package) parts.push(`package ${patch.package}`);
+  if (patch.package) parts.push(`package ${patch.package}${prRound === undefined ? "" : ` (PR round ${prRound})`}`);
   if (patch.sessionId) parts.push(`session ${patch.sessionId}`);
   if (patch.plan) parts.push(`plan ${patch.plan.slices},${patch.plan.waves},${patch.plan.assignments.done}/${patch.plan.assignments.total}`);
   for (const reviewer of patch.reviewers ?? []) parts.push(`${reviewer.role}=${reviewer.state}${reviewer.findings === undefined ? "" : `:${reviewer.findings}`}`);
@@ -486,11 +567,13 @@ function describePatch(patch: RoundPatch): string {
  * `keryx review state round`: update one round (the current one by default). A ready round takes only verdict,
  * findings and usage (a repeated `--state ready` is a no-op). The review state follows its current round
  * (ready → ready, otherwise reviewing); stale, closed and published are marks this call leaves alone, and updating an
- * older round never moves the review.
+ * older round never moves the review. `--package` also records the package's round.json number as the round's `prRound`.
  */
 export async function updateReviewRound(projectRoot: string, id: string, patch: RoundPatch, options?: ReviewStateOptions): Promise<{ review: ReviewRecord; round: ReviewRound }> {
   const pkg = patch.package === undefined ? undefined : projectRelativePackage(projectRoot, patch.package);
   const normalized: RoundPatch = { ...patch, ...(pkg !== undefined && { package: pkg }) };
+  // The package's own round number (round.json), read before the lock: the package is not review.json's to guard.
+  const prRound = pkg === undefined ? undefined : readRoundNumber(path.resolve(projectRoot, pkg));
   return writeReview(projectRoot, id, "round", options, (current, at) => {
     if (!current) throw new ReviewStateError("not-found", `no review ${id}`);
     const round = patch.round === undefined ? currentRound(current) : current.rounds.find((r) => r.number === patch.round);
@@ -504,7 +587,7 @@ export async function updateReviewRound(projectRoot: string, id: string, patch: 
       }
     }
     if (round.state === "abandoned") {
-      throw new ReviewStateError("refused", `round ${round.number} of ${id} was abandoned by a fresh round; it takes no further updates`);
+      throw new ReviewStateError("refused", `round ${round.number} of ${id} was abandoned (${round.abandonedReason ?? "replaced by a fresh round"}); it takes no further updates`);
     }
     if (normalized.state && !roundTransitionAllowed(round.state, normalized.state)) {
       throw new ReviewStateError("refused", `round ${round.number} of ${id} cannot go from ${round.state} to ${normalized.state}`);
@@ -512,7 +595,12 @@ export async function updateReviewRound(projectRoot: string, id: string, patch: 
 
     if (normalized.state) round.state = normalized.state;
     if (round.state !== "paused") delete round.pausedFrom;
-    if (normalized.package !== undefined) round.package = normalized.package;
+    if (normalized.package !== undefined) {
+      round.package = normalized.package;
+      // Another package without a round.json leaves no PR round: the earlier one described the earlier package.
+      if (prRound === undefined) delete round.prRound;
+      else round.prRound = prRound;
+    }
     if (normalized.sessionId && normalized.sessionId !== round.sessionId) addSession(round, normalized.sessionId, at);
     if (normalized.plan) round.plan = normalized.plan;
     for (const reviewer of normalized.reviewers ?? []) {
@@ -528,7 +616,7 @@ export async function updateReviewRound(projectRoot: string, id: string, patch: 
     if (round === currentRound(current) && (current.state === "draft" || current.state === "reviewing" || current.state === "ready")) {
       current.state = round.state === "ready" ? "ready" : "reviewing";
     }
-    return { next: current, summary: `round ${round.number} ${describePatch(normalized)}`, result: { review: current, round } };
+    return { next: current, summary: `round ${round.number} ${describePatch(normalized, prRound)}`, result: { review: current, round } };
   });
 }
 

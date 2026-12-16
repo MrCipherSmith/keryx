@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { deskOptionsKey, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
-import { assertReviewLaunch, describeLaunchSettings, REVIEW_SKILL_PATH, reviewContinueTurn, reviewLaunchReceipt, REVIEW_POOLS_RULE, reviewStartTurn, reviewStateOpenCommand } from "./reviewTurn";
+import { assertReviewLaunch, attemptPrRound, describeLaunchSettings, describeRoundLimit, restartRoundLimit, withRoundLimit, REVIEW_SKILL_PATH, reviewContinueTurn, reviewLaunchReceipt, REVIEW_POOLS_RULE, reviewStartTurn, reviewStateOpenCommand } from "./reviewTurn";
 import type { DeskRunSnapshot } from "../../../../src/review/desk-run-types";
 
 const key = { repo: "Org/Project", repositoryId: "RID", viewer: "Me", number: 12 };
@@ -55,7 +55,7 @@ test("AC5 the start turn names the skill, the PR, the reviewed range and the exa
     "This is a Desktop review: keep its state with `keryx review state` as the skill's \"Desktop review state\" section says (a copy of the skill without that section is older than this keryx: follow `keryx review state --help` instead). " + REVIEW_POOLS_RULE,
     `Review this revision: base ${revision.baseSha}, head ${revision.headSha}.`,
     `First run: keryx review state open --pr ${url} --base ${revision.baseSha} --head ${revision.headSha} --viewer Me --session nav-session --settings '${settings}' --source desktop`,
-    "Launch settings: mode auto; adaptive on; max parallel 4; limits 30 min, 200000 tokens; models strong anthropic/opus / light openai/mini; Flow 524.",
+    "Launch settings: mode auto; adaptive on; max parallel 4; round limit 5; limits 30 min, 200000 tokens; models strong anthropic/opus / light openai/mini; Flow 524.",
   ]);
   expect(REVIEW_SKILL_PATH).toBe(".metaproject/skills/gdskills/review/review-orchestrator/SKILL.md");
 });
@@ -80,8 +80,9 @@ test("the generated request shows exact launch facts immediately, including the 
   const team = reviewStartTurn({ key, revision, sessionId: "s1", options, request });
   expect(reviewLaunchReceipt(team)).toEqual({
     pr: "Org/Project #12", ...revision, mode: "Auto", reviewers: "Up to 4 in parallel · total set by the plan",
-    limits: `30 min · ${(200000).toLocaleString()} tokens`, publication: "Automatic publication off", request,
+    limits: `30 min · ${(200000).toLocaleString()} tokens · Round limit 5`, publication: "Automatic publication off", request,
   });
+  expect(reviewLaunchReceipt(reviewStartTurn({ key, revision, sessionId: "s1", options: { ...options, maxRounds: 0 } }))?.limits).toContain("No round limit");
   const solo = reviewStartTurn({ key, revision, sessionId: "s2", options: { ...options, mode: "manual", orchestrator: false } });
   expect(reviewLaunchReceipt(solo)).toMatchObject({ mode: "Manual", reviewers: "1 reviewer" });
   expect(reviewLaunchReceipt(`Review pull request ${url} for me`)).toBeUndefined();
@@ -109,6 +110,31 @@ test("an explicit settings key wins and a quote in it stays one shell word", () 
 test("launch settings describe a single-reviewer run without limits or models", () => {
   expect(describeLaunchSettings({ mode: "manual", orchestrator: false, adaptive: false, autoPublish: true, modelPools: { strong: [], middle: [], light: [] } }))
     .toBe("mode manual; single reviewer; no limits; models: session default; publish automatically; no Flow");
+});
+
+test("launch settings name the round limit: the default 5, a raised one, or none", () => {
+  expect(describeLaunchSettings(options)).toContain("; round limit 5;");
+  expect(describeLaunchSettings({ ...options, maxRounds: 8 })).toContain("; round limit 8;");
+  expect(describeLaunchSettings({ ...options, maxRounds: 0 })).toContain("; no round limit;");
+  expect(describeRoundLimit(undefined)).toBe("round limit 5");
+});
+
+test("Restart starts from the saved round limit, and allows one more round once the PR round has reached it", () => {
+  expect(attemptPrRound({ prRound: 6 })).toBe(6);
+  for (const absent of [{}, { prRound: "6" }, { prRound: 0 }, null, undefined]) expect(attemptPrRound(absent)).toBeUndefined();
+  // No PR round known (an older CLI): the saved limit, for the operator to edit.
+  expect(restartRoundLimit(options, undefined)).toEqual({ saved: 5, initial: 5, reached: false });
+  expect(restartRoundLimit(undefined, 3)).toEqual({ saved: 5, initial: 5, reached: false });
+  // Reached: round + 1, so the restarted round is allowed.
+  expect(restartRoundLimit(options, 5)).toEqual({ saved: 5, initial: 6, reached: true });
+  expect(restartRoundLimit({ ...options, maxRounds: 3 }, 6)).toEqual({ saved: 3, initial: 7, reached: true });
+  // No limit is never reached.
+  expect(restartRoundLimit({ ...options, maxRounds: 0 }, 40)).toEqual({ saved: 0, initial: 0, reached: false });
+  // The default stays out of the settings, so the settings key of an unchanged restart is unchanged.
+  expect(withRoundLimit({ ...options, maxRounds: 8 }, 5)).toEqual(options);
+  expect(deskOptionsKey(withRoundLimit(options, 5))).toBe(deskOptionsKey(options));
+  expect(withRoundLimit(options, 6).maxRounds).toBe(6);
+  expect(withRoundLimit(options, 0).maxRounds).toBe(0);
 });
 
 test("AC7 the continue turn names the review id and state show, with the user's note", () => {

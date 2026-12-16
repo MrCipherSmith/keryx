@@ -225,7 +225,7 @@ const HINTS: Readonly<Record<string, string>> = {
   intake: "status | list | pause | resume | poll",
   channels: "status",
   "remote-control": "name | off | status",
-  review: "layers | parity | readiness",
+  review: "layers | parity | readiness | doctor [<pr url> | <number>] [--repair]",
   setup: "init | refresh | repair",
   "search-connect": "provider id",
   opencomments: "owner/repo pr",

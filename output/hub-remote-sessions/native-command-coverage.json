@@ -13,7 +13,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/ac"
         },
         {
@@ -62,7 +62,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/add-ref"
         },
         {
@@ -103,7 +103,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/approvals"
         },
         {
@@ -147,7 +147,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/assistant"
         },
         {
@@ -197,7 +197,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/autoreview"
         },
         {
@@ -255,7 +255,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/bus"
         },
         {
@@ -305,7 +305,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/channels"
         },
         {
@@ -358,7 +358,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/ci"
         },
         {
@@ -407,7 +407,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/clear"
         },
         {
@@ -462,7 +462,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/compact"
         },
         {
@@ -513,7 +513,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/conform"
         },
         {
@@ -568,7 +568,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/connect"
         },
         {
@@ -612,7 +612,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/contract"
         },
         {
@@ -661,7 +661,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/copy"
         },
         {
@@ -709,7 +709,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/decisions"
         },
         {
@@ -758,7 +758,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/delegate"
         },
         {
@@ -802,7 +802,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/demote"
         },
         {
@@ -851,7 +851,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/diag"
         },
         {
@@ -895,7 +895,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/doctor"
         },
         {
@@ -943,7 +943,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/editguard"
         },
         {
@@ -998,7 +998,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/exit"
         },
         {
@@ -1042,7 +1042,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/expand"
         },
         {
@@ -1088,7 +1088,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/external"
         },
         {
@@ -1144,7 +1144,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/external-agents"
         },
         {
@@ -1199,7 +1199,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/external-diff"
         },
         {
@@ -1246,7 +1246,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/flow"
         },
         {
@@ -1304,7 +1304,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/flows"
         },
         {
@@ -1353,7 +1353,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/game"
         },
         {
@@ -1399,7 +1399,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/goal"
         },
         {
@@ -1447,7 +1447,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/governance"
         },
         {
@@ -1500,7 +1500,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/guard"
         },
         {
@@ -1554,7 +1554,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/help"
         },
         {
@@ -1598,7 +1598,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/history"
         },
         {
@@ -1647,7 +1647,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/intake"
         },
         {
@@ -1696,7 +1696,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/integrate"
         },
         {
@@ -1740,7 +1740,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/interrupt"
         },
         {
@@ -1788,7 +1788,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/jevprofile"
         },
         {
@@ -1837,7 +1837,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/jevrules"
         },
         {
@@ -1892,7 +1892,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/mcp"
         },
         {
@@ -1946,7 +1946,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/mode"
         },
         {
@@ -2001,7 +2001,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/model"
         },
         {
@@ -2045,7 +2045,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/new"
         },
         {
@@ -2099,7 +2099,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/notes"
         },
         {
@@ -2148,7 +2148,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/opencomments"
         },
         {
@@ -2199,7 +2199,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/permissions"
         },
         {
@@ -2256,7 +2256,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/plan"
         },
         {
@@ -2306,7 +2306,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/product"
         },
         {
@@ -2361,7 +2361,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/projectctx"
         },
         {
@@ -2426,7 +2426,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/queue"
         },
         {
@@ -2477,7 +2477,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/reasoning"
         },
         {
@@ -2528,7 +2528,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/ref"
         },
         {
@@ -2567,7 +2567,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/ref-list"
         },
         {
@@ -2606,7 +2606,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/ref-remove"
         },
         {
@@ -2648,7 +2648,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/remote-control"
         },
         {
@@ -2701,7 +2701,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/remote-policy"
         },
         {
@@ -2758,7 +2758,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/rendering"
         },
         {
@@ -2807,7 +2807,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/resume"
         },
         {
@@ -2868,7 +2868,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/review"
         },
         {
@@ -2926,7 +2926,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/reviews"
         },
         {
@@ -2981,7 +2981,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/rewind"
         },
         {
@@ -3030,7 +3030,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/risk"
         },
         {
@@ -3082,7 +3082,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/route"
         },
         {
@@ -3140,7 +3140,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/routing"
         },
         {
@@ -3199,7 +3199,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/scenarios"
         },
         {
@@ -3248,7 +3248,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/schedule"
         },
         {
@@ -3302,7 +3302,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/schedules"
         },
         {
@@ -3352,7 +3352,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/search-connect"
         },
         {
@@ -3398,7 +3398,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/search-provider"
         },
         {
@@ -3445,7 +3445,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/sessions"
         },
         {
@@ -3500,7 +3500,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/settings"
         },
         {
@@ -3565,7 +3565,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/setup"
         },
         {
@@ -3609,7 +3609,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/staledocs"
         },
         {
@@ -3660,7 +3660,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/status"
         },
         {
@@ -3714,7 +3714,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/task"
         },
         {
@@ -3762,7 +3762,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/tasks"
         },
         {
@@ -3811,7 +3811,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/theme"
         },
         {
@@ -3863,7 +3863,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/think"
         },
         {
@@ -3916,7 +3916,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/trail"
         },
         {
@@ -3965,7 +3965,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/triage"
         },
         {
@@ -4018,7 +4018,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/triggers"
         },
         {
@@ -4070,7 +4070,7 @@
       "sources": [
         {
           "path": "src/commands/agent-commands.ts",
-          "sha256": "4efabc1a271a549b1f5bc390d3951f13abf7f42c0806aa377f398215d165912a",
+          "sha256": "02e08994725fa5b25b1fb6a93fedd05d53719ba995399a6541f657ea2e788fdb",
           "anchor": "/workspace"
         },
         {
@@ -13182,7 +13182,7 @@
     "releaseReady": true
   },
   "catalogueSubject": {
-    "digest": "72ac986210284cea21ec879d8bb15f1f77e3e3beed6275e2a24225d4ef509ab8",
+    "digest": "5b6bb48060fc1ad8a151e1e3f544728121f3c1c6abfb8fea2721beb3b02261db",
     "contractDigest": "ffd7be5ab842b58b0fac7c01ea02f704552a3eac4ba1254d4f4153d50c27df31",
     "entryCount": 150
   },
@@ -13199,7 +13199,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "40101cdca6f82cb1ee04c0c0fa9d8180d6133230ecc1800a4f4b5e6170b78fb0"
+      "receiptDigest": "4bce9607e83681edb051f28b8806f260625a49983c6c081941cf7ed06af9e0dd"
     },
     {
       "variantId": "help.default",
@@ -13207,7 +13207,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6a757c1dcb6b5f098c7b17e5b8e7fd4528741f613f8dfe5d9f7753abd438c2a5"
+      "receiptDigest": "19196caf3f570e62a17a31cf07cf3c2930be8777e82312c551d3a66f1cccd75e"
     },
     {
       "variantId": "model.list",
@@ -13215,7 +13215,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "16f8bf267ad07a55fbdfc646b2940f493988a4903fd8072988ef665ebfe67fad"
+      "receiptDigest": "d181b668c93a6da28de105dcfba655ca0e83567f7540bf11c2efe3dac7fa9b0a"
     },
     {
       "variantId": "model.select",
@@ -13223,7 +13223,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "597b78aa7da757d27febcc5dd12cc5bcb96f8e6da69e587065856c77902e820e"
+      "receiptDigest": "e8f34e485d59b4ae5166a99299b257531412118ba694c31b4aa72667dcf1b1af"
     },
     {
       "variantId": "connect.list",
@@ -13231,7 +13231,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "d1c05203fc00ca342667d0d2c95ee88a68c1a9642badbe74c802fc05bc4e40ae"
+      "receiptDigest": "631fadf322a847f06fc4627b1eaa304c9787fa574ecb52aa0e98b8f777c737a0"
     },
     {
       "variantId": "connect.test",
@@ -13239,7 +13239,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "6815378b8ea8c5dc3016ef60ee08e0f793cc2fa771e1617e12f047491bbbffca"
+      "receiptDigest": "d80b951d3e0b3ed7994c4365c93488f9706e497b00996a87d1065a7f872e8da3"
     },
     {
       "variantId": "connect.select",
@@ -13247,7 +13247,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "880cd98368ebcac7049e0276f369967e0116b896ab199e1659d05298f9637c9b"
+      "receiptDigest": "0c0cd1c21da6df81caacefd0a9e0d564ccd6b31a7e3ced3e829d3a00b467e745"
     },
     {
       "variantId": "connect.disconnect",
@@ -13255,7 +13255,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "095972a1ef5aeebcdedac4b98d2b2702bf04ad15d4d91da98ff78af914b7b961"
+      "receiptDigest": "31576a7ce9e6ac1003ab4fdcd774d81a24c03c0b085d89da2908b623f69b5dc6"
     },
     {
       "variantId": "connect.add-key",
@@ -13263,7 +13263,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "77280934b792dc88b3dd7d491e6214cd1bb7c33a4a0c4171e42e00fee2824e19"
+      "receiptDigest": "680bf03808354974e6a53a1ee9a6c4b0b35854538dfee2d5f36af8a79d2e78c2"
     },
     {
       "variantId": "connect.device-login",
@@ -13271,7 +13271,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "bbc1fe816172ecb713d3d32d300eb7575043ef1b04470d1b0de155e385708aa8"
+      "receiptDigest": "caec6e92ff7d5ff8ae2f7a535e080291683d5bde6502d616af4bab0dbee7ca9f"
     },
     {
       "variantId": "search-provider.list",
@@ -13279,7 +13279,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "066ce624f12f52be8fcdc45d536301a5ed5b120ef720b83980c539c377c7af93"
+      "receiptDigest": "e6f59b9af57cf7762fbb50464be33e84a29174d3e5782b2fbe135fa49b65f766"
     },
     {
       "variantId": "search-provider.configure",
@@ -13287,7 +13287,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "7ce45aeb729f7b49a5bbe0f606878bd84994a475b45f0fd544b48d8014f4cd93"
+      "receiptDigest": "48daa9be72812416f11231deb66e633157059c1cc772f90b8eb255effa97eda4"
     },
     {
       "variantId": "search-provider.test-configuration",
@@ -13295,7 +13295,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "7f6205e5c42b70ef1621cd7713502d983964e1d335891b629e7b37ef181f3730"
+      "receiptDigest": "be51d61b243d89a350e5049e3d627160b07ea4f037d1bb56c2f70e3e609bbcfc"
     },
     {
       "variantId": "search-connect.list",
@@ -13303,7 +13303,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "cb430199c9545133dd20e2aaa840a42f71d3cff12f6c646c81b55ac602297c7c"
+      "receiptDigest": "76a78c7ff29af989ca3674e39741f10ae700758de3d5e7b1de447496d8cc135b"
     },
     {
       "variantId": "search-connect.select",
@@ -13311,7 +13311,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "a425c69e05d93008913b40842edfc484c77f4b62999cb2ab75f3cefe067f8b82"
+      "receiptDigest": "20e3a25804391cd364932ed5b8fbbee609533b8e34241238a0728be62c24748d"
     },
     {
       "variantId": "think.auto",
@@ -13319,7 +13319,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "f6c6fddf3367fcde2da10396c6bc18a09618c082fdf4ac78fda9e5b375b3ce28"
+      "receiptDigest": "29adec465f866535b5426cd1821c44a4fbbacfab170d30a3d470614e88d0983c"
     },
     {
       "variantId": "think.expand",
@@ -13327,7 +13327,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "3c53996e6532c1f32289723c52af99a05e4052b0a9c3e21b792039f8440119ed"
+      "receiptDigest": "755a158489e159586779cb455216cd1cbe28365aa8849d1c65b39e208b3c1a32"
     },
     {
       "variantId": "think.hide",
@@ -13335,7 +13335,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "f592506b83b2a0df0e153b3ca12dab1d6c214281281d8ca215a7f7737c12169b"
+      "receiptDigest": "e89b7c0afc3dbe70ae6904d2675327011fea238e1a43ad24bd676e409995f7e2"
     },
     {
       "variantId": "think.collapse",
@@ -13343,7 +13343,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "4537ca00bce227df5da892daa406323358f92aa7df40264be74d8942f65cb93b"
+      "receiptDigest": "4111a2b14051ef30efc9ae14bd5942dc7139f415446e50afa9b1ddaee72cac08"
     },
     {
       "variantId": "expand.default",
@@ -13351,7 +13351,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "2bab9ddf13c01176f32bf285dfd683afda30d773ebb43cdd7eaacb0de79c6b54"
+      "receiptDigest": "1b0f4c000d399c9723c6d6cb283dad76e977930efed0a9f9b9f1fd558a193da8"
     },
     {
       "variantId": "copy.default",
@@ -13359,7 +13359,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "c319b5bec0c8a0d67b18913d4bfe61d315c4c38f92e29d3ad7b6043d0c0594cf"
+      "receiptDigest": "e2c651257f9f6a15371de9835379d78a38be3a1f60eabcaf95fea58938a697a2"
     },
     {
       "variantId": "diag.default",
@@ -13367,7 +13367,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "21b98f383b94e014408ec15efe17f75ee23699cb5dc19189c2069354d8d4c274"
+      "receiptDigest": "eb2208b1f159e0492c367005d9cf3199053a3d8deff1e1a098557f6a5a8ec1aa"
     },
     {
       "variantId": "task.default",
@@ -13375,7 +13375,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "59d27bc7df2d7826a4fee640d97cb70c5bb4c4b1cb06955b4e00565534a832f8"
+      "receiptDigest": "762329ce80eb9a7aced3ee640c63ed472ae1bdfde557f5f2e550c679acbbf69c"
     },
     {
       "variantId": "new.default",
@@ -13383,7 +13383,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "e149d0d5545d5a082d3cea66a43d9c404e81f0858b9c113415487d810f02186a"
+      "receiptDigest": "78be1066eb5fccad9a5b8f1dbe3f7fac3eeab533cacd16dc8f773b55995341c1"
     },
     {
       "variantId": "goal.-workspace",
@@ -13391,7 +13391,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "95cfcf7f5a85712eb4316bc233a899878197f24bd9c7e8337a159b6b4c80450b"
+      "receiptDigest": "5fc4a83c49f651d8ed0f8ae2dd8cb93054cf1303c916e50b73ddec2352f192d6"
     },
     {
       "variantId": "goal.-auto",
@@ -13399,7 +13399,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "173f28bc80b9682c1d752f89aad93228191d364a9d715593c1199881ef6c4120"
+      "receiptDigest": "727a34288e86d3ba9bb02f6c428895fae59abde6d439bd47404337526671c984"
     },
     {
       "variantId": "resume.picker",
@@ -13407,7 +13407,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f7c1fe501a07e374777c6354cf278728ae45e56648a6555cb4b3b3068a9e2cd2"
+      "receiptDigest": "f31068ca7b7578961f967b32f9727115544db814231c30d9395874ffcace6b8e"
     },
     {
       "variantId": "sessions.picker",
@@ -13415,7 +13415,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "76e77ebcf95f02164283bf304f9f666fe1c69809496687df8f42e818193f34c4"
+      "receiptDigest": "5bd69f30a6708f333df86ac31ec1160826c074cb81c8177b01eda318789c946c"
     },
     {
       "variantId": "sessions.open",
@@ -13423,7 +13423,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "1945e0f47b3325480f51d92183b016986948f74067cf1b8f997a9d49349f123b"
+      "receiptDigest": "b00cb81ae48c929086c829fb2d4df5fd404da01835b97d12242c0b123ca1c827"
     },
     {
       "variantId": "sessions.resume",
@@ -13431,7 +13431,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "ba105547a23fd278e67eef04520e49251f8faf5424b49d3baafb3984328ef68a"
+      "receiptDigest": "c4a23b431bca477207bb429dc0e87d524b62e8361b263a9eae51b44c48198517"
     },
     {
       "variantId": "sessions.fork",
@@ -13439,7 +13439,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "820001fbe067e279cef27dacf425b6f06c8ce731f643603db9caa44caf7f859b"
+      "receiptDigest": "0f51901a5346e977fa5918a370a5e009269c2d5fdff5a84cb98eb88ecca607fa"
     },
     {
       "variantId": "status.default",
@@ -13447,7 +13447,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "bf82f8cacb5d9d9e503da797c69ad402b41834fed6146ff443b53f312015c0d1"
+      "receiptDigest": "46bdd34cbe8e740bf2bbb2bedc6308db74bd9ac85a43c63db06cf5e73d00f274"
     },
     {
       "variantId": "flows.list",
@@ -13455,7 +13455,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "90da876eb85237d175ed87aae2763b8389f220442df13c5e0ed20e9162f2a859"
+      "receiptDigest": "bee6b4c3ff1778aeb562f0ea577653233647348aa5931872a25fb0d10fc4ba29"
     },
     {
       "variantId": "flows.detail",
@@ -13463,7 +13463,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "809768a97c93d9001a62b8f8db0691f83fcc2ebcff57610ea98302d11a962b48"
+      "receiptDigest": "6b8f001d03ce0ec51e96fb999095080b396d8e4decc0a9d57320f4f344d13657"
     },
     {
       "variantId": "flows.ac-cached",
@@ -13471,7 +13471,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "4e492f8b36d13a5cab1344eca46407697dadf1b6b900e91a4a5078ed37aca21c"
+      "receiptDigest": "11815dda700a417cccb0b0e8b314be975a4d2295946bbf1c704756c99dee6a34"
     },
     {
       "variantId": "flows.ac-check",
@@ -13479,7 +13479,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "3ae79a1cef8695406349d83411c1ce488988cdbdf667ca777c118a10dd3f7a9a"
+      "receiptDigest": "7ff72fd0a73d3558832625a964caaa2cb4bdfca7dcf9cef8a966347cfe213f5c"
     },
     {
       "variantId": "doctor.report",
@@ -13487,7 +13487,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "95c01cb99bf16595c9b98a6a7561431f18a8df207162f1e5e9a0f14b6e1b7698"
+      "receiptDigest": "0bc521c6807539133dd572081dfe3d3b6afb4b2b4ba6a5f7241cf8eea339e1bf"
     },
     {
       "variantId": "setup.init",
@@ -13495,7 +13495,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6d59c108bb6f6aa08b2a6c9d7bc1c61bd0c237230b64672eeac115ced94a5624"
+      "receiptDigest": "db558829e2c75b3a6beb3a3dcdbeac677935c701b00552d06263497f6586d83d"
     },
     {
       "variantId": "setup.refresh",
@@ -13503,7 +13503,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f5eff11fffb0cc1d605155db18c8533ec68fb9e41f6a763f5ac55387e8a605fb"
+      "receiptDigest": "3c4b0aece1e129512eef1db68d5601661b44e3c3854fbf57ae1c8daaee05af96"
     },
     {
       "variantId": "setup.repair",
@@ -13511,7 +13511,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "1708b576514f176fbd730f2a4d08ec25788155e7dad5d201ce3aec81883250bc"
+      "receiptDigest": "304db5f3f52c8d3bde49105343584bf9a391e1145653c6d4cb187bd136ac8184"
     },
     {
       "variantId": "ac.cached",
@@ -13519,7 +13519,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "7b0a14056a273aea1f202db1ec46ff093737705befb7853b67f4f783395db6f8"
+      "receiptDigest": "cd3c094308ca92811b02d8b4d347eb71ae35bf68357511c277999dfd3c637b1e"
     },
     {
       "variantId": "ac.check",
@@ -13527,7 +13527,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "575a83bc24e0a3b028cbdb62a62b3c32c938bb0f41cd536f3ff1cf6fa25a3c9c"
+      "receiptDigest": "35ebd0cb76e5d3a22b039436c1dd9f77716fbabcc4fea361ced9b9a9ff04750c"
     },
     {
       "variantId": "workspace.overview",
@@ -13535,7 +13535,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "12bfb6716bb07dd0407ecfff4097305654aa60cca9cbad4a882e40024f908620"
+      "receiptDigest": "11c8ab5f2890e2bc50c20d7d206bf3215e85e630fe7ee0d6ca8c7ef0e6b15051"
     },
     {
       "variantId": "workspace.slates",
@@ -13543,7 +13543,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "ab588fcfaa5488c1ae8f2fb10425686d9eaeb3458b734082435d87968dfcf881"
+      "receiptDigest": "ad7826f99ebe83f3638db46e0e0e3dc4febbbfcb279919ad6331d346845b61ba"
     },
     {
       "variantId": "workspace.slate-detail",
@@ -13551,7 +13551,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "d8d1d1eb786e8f5913770ae11ef412d7f1016687ad906c3eb2756066a05b6f60"
+      "receiptDigest": "83e9773519be041ba8e2739c72b0dbf8f55b2da5106456c6a65c40aadb52f47e"
     },
     {
       "variantId": "review.catch-up",
@@ -13559,7 +13559,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "246e85a06ed8b698a33d7eedbd4541898bdd83c9487c24f4b6a288b02c2b8d5d"
+      "receiptDigest": "f8fa85de05e03c53775c1a13674d685935507f15d904ecd1acdfc35c299c7a2d"
     },
     {
       "variantId": "review.layers",
@@ -13567,7 +13567,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "a7ec2c9065780ff76f32cf0e027de5de77e8c583a4725a8467af5f0b382cd443"
+      "receiptDigest": "ad2b0a55ed12a15b6abaf5b8c4149099fbe42afcc9f758bb2525649341761519"
     },
     {
       "variantId": "review.parity",
@@ -13575,7 +13575,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "3be4f22afba917e436fb16344e90d727e4b190840877fd700221ae212ddbb6d5"
+      "receiptDigest": "ab34253bd6919f57d463e420f03bd082186ed4e11ff91dfbc731b6b81bab6eab"
     },
     {
       "variantId": "review.readiness",
@@ -13583,7 +13583,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "451fcc0108b251cd2ce38c0d05ecf9b87a5578645f30f7efecbd32f095ab1e1b"
+      "receiptDigest": "2f947cd3dbe2f8648a41fecead00364fad774b5c7374fd1a8178c29862c9e4be"
     },
     {
       "variantId": "review.proposal.accept",
@@ -13591,7 +13591,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "28967ed79fae988132c27311052813937d527a1a83af0086471c38eb794f2919"
+      "receiptDigest": "c31535d6954bc3e96167f8c7a953eb6d6e036e3970ba2499411c8e590c527bb7"
     },
     {
       "variantId": "review.proposal.accept-acknowledged",
@@ -13599,7 +13599,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "672f7c3f49aa419c2650f4a679c3dd11c15c18fd2898d0aecc07ed908192906c"
+      "receiptDigest": "41cadc7bbc4947133eca78b5c4aefa23bb97a58d9829c3a0f83234ff3c3f214e"
     },
     {
       "variantId": "review.proposal.decline",
@@ -13607,7 +13607,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "8973137859a7cbaebdc1426e5431668f8ed017639bf8448a93741469162aff15"
+      "receiptDigest": "ec0fbec52809a16d9845a2630b6284241faad744eec2d4a9ffd6a0b86d563f17"
     },
     {
       "variantId": "reviews.metrics",
@@ -13615,7 +13615,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "13fc61166d34a7b3d63aff649a97f3e4ad2a080909e4a90c407b9b6d78d9e38c"
+      "receiptDigest": "fed8a248418322c7b570bd1487f12138539c60dca552f8b2d1376f6b91fd3f8c"
     },
     {
       "variantId": "reviews.depth",
@@ -13623,7 +13623,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "619ad47f17c2a2d2e3ddf6ca48f89ead18b3942a355f1272d285a9f8f2d30489"
+      "receiptDigest": "0c8fe6bc970ee9d24b550763038e014760da06795d6862e40a62e41ecdd07393"
     },
     {
       "variantId": "reviews.refresh-layers",
@@ -13631,7 +13631,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "82374480cae87a22af0c1c08447e12a8cc7b075b5f3831ccf5c7f8d58fc25ed8"
+      "receiptDigest": "3d38145e79c7d70bc65ee0dade1c3832545248b3970e6a16b2d8827fe7b354bb"
     },
     {
       "variantId": "reviews.prepare-missing-chunks",
@@ -13639,7 +13639,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "bb034947fbe8a8f0d244fbee607545fd8f58c195cd2e97af50f15890ac30b163"
+      "receiptDigest": "98c9003b981d7718003b87a2ed02e354ef84df3c0d8f119b21883d80ec890911"
     },
     {
       "variantId": "remote-control.name",
@@ -13647,7 +13647,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "19da6b39197d3299cd67c4b6ef1236d19a04c59bb62ea065fc1f1f17c98d9e9f"
+      "receiptDigest": "9bc098c8aaea2d893a5728eb4abd9cfdfb4f991d669e0d93c7f9794bf1d93c6a"
     },
     {
       "variantId": "remote-control.off",
@@ -13655,7 +13655,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "54c34809fe02872a21dff998b30d9cc5e288e0c580ba068597f96a0e59bf5610"
+      "receiptDigest": "29c65e9b9cbd53e5a34d62b7591b5733ba6593f402a6acd9213bc0b9bf7ae986"
     },
     {
       "variantId": "remote-control.status",
@@ -13663,7 +13663,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "08c17cee9c2584396b36aac7a519ef594b1ebe3fb20d4ff1e660004b57d6ee28"
+      "receiptDigest": "ff3a7e46a67057e075d1ecca4b5676db0a71d01e7ad9b8b06b1c05e4aebba678"
     },
     {
       "variantId": "remote-control.on",
@@ -13671,7 +13671,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "d855ed006363174d3e4c095086eb7deb4fc3601ca8a50a6eb8347bad22e04b31"
+      "receiptDigest": "5c2d89efe542f99cfbdf064982dbf15d15fe522df05dc8540e04202b92985991"
     },
     {
       "variantId": "history.N-1-20",
@@ -13679,7 +13679,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "a036582ff3cc4dcfc3f7ec36a0a2c55e7b843d9cc43ae2fd0920743baad93477"
+      "receiptDigest": "cc1d4902db607a7a29bd7a09af29977b4b7bd1baa88d7157f3d8403a80d183bb"
     },
     {
       "variantId": "channels.status",
@@ -13687,7 +13687,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "531f4584cfc9798da782e595555a9618ec3258ea1db5e090b3d082feee4ed05c"
+      "receiptDigest": "c6778af41b84ccfa341bfe799392a15552ee4cd4a60182aa4901e3a76c3103dd"
     },
     {
       "variantId": "intake.status",
@@ -13695,7 +13695,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "bed3f0fd9e395d68158861191339a1015fceee18c957b9acd02a0f2955128b60"
+      "receiptDigest": "4029544b59f681bab7333962fd9f3cfcde68051ae9bb5eca4b81da33b83dc5be"
     },
     {
       "variantId": "intake.list",
@@ -13703,7 +13703,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "679cb41f9f6450b0b184791c40e4110cd75194c147bc9349011e692fd5fb116b"
+      "receiptDigest": "4972cf9e7e0817c5950d4179c7eb7d9bdda9330b5a2ceb2a885153b7bf1c7564"
     },
     {
       "variantId": "intake.pause",
@@ -13711,7 +13711,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "c2104e4580893cff19c867bc4eef7d6090ff9b13a18d5b6e594ccd0b68cd08cb"
+      "receiptDigest": "6408e08ef588411d1e995812d4bd1c72284c39ed9c720c3c5413c7d1bd16fa1c"
     },
     {
       "variantId": "intake.resume",
@@ -13719,7 +13719,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "a27d34a44c879dab81cac42e85071a45a478ccac0d5ee539b6a5d492e8fc0e28"
+      "receiptDigest": "677fb151ad691595decc1a241a58204245e02222930374d1abeee28b11185962"
     },
     {
       "variantId": "intake.poll",
@@ -13727,7 +13727,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "ce2fde6cb383ed0b5673e4149295e98df2497838e228cc7fe6a414e048de292f"
+      "receiptDigest": "741619f96c888117dd8f1596b38289b70bbb1c6828d5c827baf37df438d25c61"
     },
     {
       "variantId": "rendering.auto",
@@ -13735,7 +13735,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "22b1363b5a056affbc57d08118aa0b896a3da4cf1facdbcee9570e7154a17c2b"
+      "receiptDigest": "b6fee1a0c3112d18504a7e26e02ff2b55c0676ba1dd0af9f145acf4fee9b94f6"
     },
     {
       "variantId": "rendering.rich",
@@ -13743,7 +13743,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "c1676de56a775c69e617a17399920c5022e687cb7aaf30cdbf0b64a46e485795"
+      "receiptDigest": "a608a6bbcca3c815f554cab09038eb2e7e9a79466e9f46e8e68c07ccde234490"
     },
     {
       "variantId": "rendering.html",
@@ -13751,7 +13751,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "714bf9e91ccb9d87ed784c5adf9af7e1751499937d9d317d18a7f9ca0fc93efa"
+      "receiptDigest": "7527ac610a0680d07c781d33d39f388ae283325e48f9685b36dd8fa1c5e0034d"
     },
     {
       "variantId": "rendering.plain",
@@ -13759,7 +13759,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "06ee8726774d5ad1515a0bfe158166048560ee2dfe1f958049b5643d73e50555"
+      "receiptDigest": "ecef531ec95222ced8b67c99155674f323f346d732a3bb41e6b5eea194bd0b2f"
     },
     {
       "variantId": "remote-policy.mode-ask",
@@ -13767,7 +13767,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "d46ed8900c3dd166afab360438105320037514a310a3816ee09344b6fd275712"
+      "receiptDigest": "90cedbcaf6e1e5f75c17aabb60f335dc28a485305387219667f6794206bfef06"
     },
     {
       "variantId": "remote-policy.mode-trust",
@@ -13775,7 +13775,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "eeeeada5969d03fe41907c259e477d5a844ad8ba60e970f52fdcb556e0767153"
+      "receiptDigest": "546c80e11f50830105ca1b6bc80d9886d8824b93a922333abc059c53072f0af4"
     },
     {
       "variantId": "remote-policy.limit-none",
@@ -13783,7 +13783,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "25a606205026fd2d8e9b99b0d3b73dc02f10ebf1c4a8ee745a2fb6a10f8cfb71"
+      "receiptDigest": "6f7304230af0a3c1950d9f33b8aa52aed9cd65dc981331088e812a60628bbbf4"
     },
     {
       "variantId": "remote-policy.limit-minutes",
@@ -13791,7 +13791,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "f03fb81141a6a58ab185244fbd6bbd503d989af941aac174de93d39193eb9cff"
+      "receiptDigest": "a615b0c12140875dcd3d90d23960d17af6af9fb10046a7e0ded557e5a43e06d9"
     },
     {
       "variantId": "remote-policy.wait-minutes",
@@ -13799,7 +13799,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "902cb0b0e47af745ad1ad75392f9eca38ff741e731ed7e6cbff89f48bacb7cad"
+      "receiptDigest": "596edef8997055d7394bee24a60f3cc25f5325b96d4728cd76b3fb80190bee14"
     },
     {
       "variantId": "trail.count",
@@ -13807,7 +13807,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "c69e4250b1fed22c7f56a98d73e82ab8a9faf9e55c313491ff19e07491e625db"
+      "receiptDigest": "42f50d4900df72191c676ec9ec6ce742ae2bd02c6546af64c66bc49054f31252"
     },
     {
       "variantId": "trail.tool-NAME",
@@ -13815,7 +13815,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "2c5472a58d7747c100d8d0d166e7e3dd47e010ccdf77f0af6b6c8f3b3dc97b30"
+      "receiptDigest": "f2e802b99d3c8415621b290d199876b9ed71dd23a4e66db0944d1461f776472b"
     },
     {
       "variantId": "trail.file-TEXT",
@@ -13823,7 +13823,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "bed8b5f31e02a018818a77e566d97e90945382091aef61ca4fc1df9511642f5b"
+      "receiptDigest": "a0b27ad3e00d8223f785277b7230340688b38746413fa4f40f80913b275314b1"
     },
     {
       "variantId": "trail.from-STEP",
@@ -13831,7 +13831,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "3d7a2191ea3e5f4a8c485e32e560c4b26cbd963a25f26885a803fc6585fa3fed"
+      "receiptDigest": "bf344f4db979e5f35d1d059d2cbdd60fcda1bb60b3b78a1990d54f616972ac46"
     },
     {
       "variantId": "trail.to-STEP",
@@ -13839,7 +13839,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "b25b4bed61af60fd3185b76086e843ab376871f282af5884a52a81dbc1a0a8d1"
+      "receiptDigest": "dd7c060f47cb32d5819f32ed67aff0ea10588333dac622194b2ba235743e884f"
     },
     {
       "variantId": "notes.key",
@@ -13847,7 +13847,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "0f2cf45311c2a300f20e8519e6f6347e5afa27e7395a1f2453c6a13b30e9ed89"
+      "receiptDigest": "fd88ab102774b45e1ebc062413ae6c4911e8d3e51a662b7749308680d21171c6"
     },
     {
       "variantId": "product.report",
@@ -13855,7 +13855,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "706a62342c3e052b53aaf72e4b0af1a1ab52403fa4258c8f7710bbbb6694a93b"
+      "receiptDigest": "2229cd7763a397a1ce3abbd0a68503573e502e7489fb1f6687995a5863036142"
     },
     {
       "variantId": "governance.inspection",
@@ -13863,7 +13863,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6db74dcd2371f943dea5fde810cc20e14fe799213f453315a74fb6dc6d39223a"
+      "receiptDigest": "faac34c0ea7af1f7491586031bc62bbc1d0b822e97c9a7fbcee56da4d4af15e3"
     },
     {
       "variantId": "governance.check",
@@ -13871,7 +13871,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "2615ebe8f5925e75a1b6d55f47a78d46412ba7d1531be24974e25607ac09c11b"
+      "receiptDigest": "08f1109e5b5a1a82d69d1fe7fd76854180420d6c50cba90a42374f62ba78b31f"
     },
     {
       "variantId": "governance.complete",
@@ -13879,7 +13879,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "6165ff549e0cc12a09cf028562df28dfa2e5ecb0ee2a9595d3bbc6647a5f36a7"
+      "receiptDigest": "7ffed185c317784febec49e396d28160364c485e5dd1bc11f6c72486fc9649d0"
     },
     {
       "variantId": "governance.rerun",
@@ -13887,7 +13887,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "7127afcf4a04bf0f2c6e630533f0405de7f5b4270353ecc7a1f059aaa19dcc19"
+      "receiptDigest": "af7c01f0586236b1898dd3f746b21d97def4d94248ee2e9c18dd31902a895964"
     },
     {
       "variantId": "triggers.list",
@@ -13895,7 +13895,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "64f06c07e1d70706508b8adc16e46897d1ae8046135e04478c576668c37de10f"
+      "receiptDigest": "66ab020977b57aa935bbc1411295302a10a21a845539342092df4138a646022b"
     },
     {
       "variantId": "triggers.detail",
@@ -13903,7 +13903,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "77473643c4f967f2e0a8cbf21e83a798bceae16b63a1205fa89d8c59f7da2301"
+      "receiptDigest": "e67160085b422202ba34f0b13560edd8301d4117067e6697f8cf4bc4d79b82b4"
     },
     {
       "variantId": "triggers.run",
@@ -13911,7 +13911,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "dca3b6d8c883c90fa81c6f3e43977fceb56e34acadaccbe1fcbd40fffb336c62"
+      "receiptDigest": "c78f5ba883b931e8c78619894c6dbc91a94e2c8604b0ea8006ae7838f0b04d3f"
     },
     {
       "variantId": "triggers.confirm-run",
@@ -13919,7 +13919,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "ce1b62fdaec2389e8d582326db8f9bfd626e349f72564d7fdbfd347768aa01cc"
+      "receiptDigest": "59ce36cd4aca929356613c71267c7ea7f7b2f02330602e9e588509eb1f6d87a2"
     },
     {
       "variantId": "routing.inspection",
@@ -13927,7 +13927,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "38e667361229ea21eaa157ff0a6e18d99396c31bd08abf6cf8c3341c79b5a307"
+      "receiptDigest": "35446327dfb3ae9b3f940c719496c73a89802e3db031a603db4943cdfe259ddd"
     },
     {
       "variantId": "routing.configure",
@@ -13935,7 +13935,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "40dfba13b7ece4ac3b4a97ac2ec96d5fd5d24d96357ad2cc8d9b89f385a36d19"
+      "receiptDigest": "df1a6723ccf26a020f5214f4a75b6d3224bedba3e48f2e95bd0dd74d652cdcea"
     },
     {
       "variantId": "routing.trust-project-file",
@@ -13943,7 +13943,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "d7dec5b271021e6f4073defe0c58b2a49b84eb3948bfe16b0e66b2e22cf2de9a"
+      "receiptDigest": "1927ba24bb832a4a84b0f739b1b875627730da184ed0f77e78fa5e2bfe12cee1"
     },
     {
       "variantId": "schedule.add-confirmed",
@@ -13951,7 +13951,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "cc16b743d6afe6bd25eea1221367ee9c05000ff86de64510645f11a3c62591d7"
+      "receiptDigest": "c100e40ceccff5c7983044326b81724881c21e170456a57752ff5017edd41490"
     },
     {
       "variantId": "schedules.list",
@@ -13959,7 +13959,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6d6171e1c489a9d90363d3834da487daf229f306ec85a5e859aa83cf2707153a"
+      "receiptDigest": "6205ce939f0e2d2a0fa5936215fc70c71ac85dea4fdfbd432e960e3cd86dc568"
     },
     {
       "variantId": "schedules.pause",
@@ -13967,7 +13967,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "b8c73258a1c6cbe0eeb871dcacf164f860347b467ab1e8a3966b191d7ae72eff"
+      "receiptDigest": "a6d0aeb8df84ab6890983cecd2be0313e20995000e79da855b9afc9a36d29414"
     },
     {
       "variantId": "schedules.resume",
@@ -13975,7 +13975,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "ac49aa4e97e8aedc8a710ec0db4234117d4b16688d202d66ce6f7a2e4c23b226"
+      "receiptDigest": "f8941e6b974096cf43c792cde453933c547bee91c3fa3880e4723b4004caad52"
     },
     {
       "variantId": "schedules.run",
@@ -13983,7 +13983,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "4ee5ff253f293c0ac5ca0aa1969646401d016107b7a5174574b17af0cde0c12f"
+      "receiptDigest": "894ae8a23f75a971a620b40678fa9d2ed1b86b9313a945953ab393ebce2c2048"
     },
     {
       "variantId": "schedules.delete",
@@ -13991,7 +13991,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "f863433f90ff7faf5d5124855378b4a1c130890c407481c129b0ee5358321487"
+      "receiptDigest": "70bb01b9a1be92b507ccac21072489622b1d7e3ef99542602a9c4efcfb7a496b"
     },
     {
       "variantId": "autoreview.list",
@@ -13999,7 +13999,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "677d317d46a0b0afa672473ac91610fc3086d21f866c3e0fbf32cc751a7449b5"
+      "receiptDigest": "11113d99ae3a1efd3a42814c58d63fb09aa4639a6fbf2a56ee73bdd1b6e02247"
     },
     {
       "variantId": "autoreview.ls",
@@ -14007,7 +14007,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "d41c657cb2d4baa88797e472c3d4a5cabc3d3b765cceb7fc82ff3ef0b5e23c6a"
+      "receiptDigest": "40f32621e122d1a9b0b529bbbc1e6fc74ad9d6d7aeb1873b3a699206923eb2fa"
     },
     {
       "variantId": "autoreview.start-budget-minutes-budget-tokens",
@@ -14015,7 +14015,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "c0ffc0773b69e9c62495d0bbd431bcb696af2302f6a8acf3adcca49baa350e90"
+      "receiptDigest": "b87cc50c45c8175e35c4a3b0d247a333befe9305f87aecd25f3f171755d6670f"
     },
     {
       "variantId": "autoreview.stop",
@@ -14023,7 +14023,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "d2b46d541841cb20ae1f68279d677644641898815d71244b44c9d462fb4c8764"
+      "receiptDigest": "55dbe6384c0c4d0ff1a4947319ad7d0a886266817323dc871387d79ee3b7aaa5"
     },
     {
       "variantId": "autoreview.arbiter",
@@ -14031,7 +14031,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f56f7d88a44a886bde3992588357bf038bb15f8d9de0d288350172530b9a3956"
+      "receiptDigest": "a38e0dc35fb5cc0740350074e902ee73e2d9c33950485150d07c944bf03d32f3"
     },
     {
       "variantId": "autoreview.start",
@@ -14039,7 +14039,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "ccd07dd79db144f700f988428d8d8abfaf0392dbc0c94e1569fe2a9999a0ef23"
+      "receiptDigest": "dad85745bf59d390cb589ffef29a0548b505f702978d9e24ca99d81f4fa0b3f2"
     },
     {
       "variantId": "approvals.list",
@@ -14047,7 +14047,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "97584043b2922bd22c81334abcb0b431eb201d00ba2515455d7b5ab40366802f"
+      "receiptDigest": "31e103d5c7af52756b736aaf255578cc3444b1a4d70d8d26984d12bd7cbe53d7"
     },
     {
       "variantId": "approvals.allow-once",
@@ -14055,7 +14055,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "1633909ae35e83d4c1ea2ff9b30adf843866c523ffe7c2adbaa50d77acfddff1"
+      "receiptDigest": "7e6735be3f58c9310220dee530d8d17ae4a6fc1ac144eb76c9157509dab7c355"
     },
     {
       "variantId": "approvals.deny",
@@ -14063,7 +14063,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "2fbef6d310be85aa092e79c1d0df29815315520febe86f65c60cb851e85e9403"
+      "receiptDigest": "075a5c1e647bca2488c80b1939efcfbe4b14e036a13c4422cd0618c8051cc0d5"
     },
     {
       "variantId": "permissions.list",
@@ -14071,7 +14071,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "178a5dc6aece6329098465ca8651045f5997fc7a4306bf3a672138c0966064bb"
+      "receiptDigest": "7d15285d6224ac5371d1c5dad566ccf82f70e2deb00284e45fde003180acbfa1"
     },
     {
       "variantId": "permissions.remove",
@@ -14079,7 +14079,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "3f0eef8d05eaaad93b4be812f9dc079891d76de5cea94e67470a1f0d529262b0"
+      "receiptDigest": "d2b4144469cadf356d37108fe4a05469bab0be481abde9374b3ce26c7e85925c"
     },
     {
       "variantId": "decisions.show",
@@ -14087,7 +14087,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "91d355bc4cb49892eb72c23e1cfc056251fb6711e2f136e82adb289ae6468057"
+      "receiptDigest": "97ef1c0d3ad677bcbed2409fa3f55ccdcda6d4313a14390a8ff6cba8dd9ba368"
     },
     {
       "variantId": "decisions.arms",
@@ -14095,7 +14095,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "15139d80be892929cb5142b48aef6729baad7953eabbba2298a45f4e87b41580"
+      "receiptDigest": "b77b54da4d33c139ffae2b499d97efb057e53037ddb6ee7d26f2ea5e5a492403"
     },
     {
       "variantId": "decisions.reason",
@@ -14103,7 +14103,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "03c37a0904e758496bc0621a1ed0b0027be94d76f31c3c2f68d0e77584edb8aa"
+      "receiptDigest": "0b2c853f8e588adb9b7f8b87d05c174de6a9175d2e27c5ef0ded00db6fbb3678"
     },
     {
       "variantId": "decisions.change",
@@ -14111,7 +14111,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "80ab7ae31d43a521692e2acf3ae1a8dfe23c4dd84ffd09055b40a00de0fc7e92"
+      "receiptDigest": "4a52ba0b3c0a392a0c65c4d6ea605e222587fd25db513e5befef85d3d4aeab6d"
     },
     {
       "variantId": "integrate.default",
@@ -14119,7 +14119,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "b7463ebfb11b444b3af07a0abdd996c1ed84772449bdbfc787ea8729a7164b74"
+      "receiptDigest": "f9b787567e9e204504e72272a236d97abd8bea7e60de6e957715f622218f18dd"
     },
     {
       "variantId": "ci.list",
@@ -14127,7 +14127,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "1615873f3871e348dfa5f976c542c77c4166196ba2445fb6a118dd849e7ce84c"
+      "receiptDigest": "cb8f18f28090f0e9ea1edebb54ce7cc4eb8e7df260f401e722dc86e10d1336c9"
     },
     {
       "variantId": "ci.detail",
@@ -14135,7 +14135,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "f713275186f43747c494b0c7584530872797f8a2e81087b59bed9d1ba1e9bfa5"
+      "receiptDigest": "ee592f9d5a66b55468fb068853b6c6f44eb04e19655c9b0ae5a53000651e1d65"
     },
     {
       "variantId": "ci.triage",
@@ -14143,7 +14143,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "f5288f81cdd0771c238236c4f1801d6092307342c0938ce0444ddf5114d178fe"
+      "receiptDigest": "3f7822d726d27c84e972332b764e2f78e3f5fdb72c8e2c9e5d9a9b0df2b4406f"
     },
     {
       "variantId": "ci.retry",
@@ -14151,7 +14151,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "28ce09a8923470f24893668470354cfc5288779b9756401202a11e89eb7ac29b"
+      "receiptDigest": "17d618f51a960b13e5bfaba04e814be5cd8823f545a3126ec4e58ac644b8089b"
     },
     {
       "variantId": "conform.setup",
@@ -14159,7 +14159,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "eb5b98bf04a9266c0a89b58964f511818e3c62ee802110684f7e4359420cc84a"
+      "receiptDigest": "98616383ffdebd490c953c48ab38fb001d0ce19a189fb94cea75b518935ba764"
     },
     {
       "variantId": "conform.reference-select",
@@ -14167,7 +14167,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "a6f932873089eb95032cd0c39c21ebbb5b4894f358008ddfb245cc06e91d498a"
+      "receiptDigest": "3c1edb66affadd210a7c48e6dc474147c4e0306d8b563ffeabe16cfacdf589ad"
     },
     {
       "variantId": "conform.target-diff",
@@ -14175,7 +14175,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "33848ca95a9ae57db84ac92a128dddcb0f4b0c5ca2196668ccb33cd4104eb1db"
+      "receiptDigest": "57df967ab37f6774047949c79c24ebd0b130ad9324f47d3e2107e00bf270b3a1"
     },
     {
       "variantId": "conform.target-pr",
@@ -14183,7 +14183,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "fb27cbf403fe1a2ad53ad4a6a6841ec78634497aac319eacda02d8ddf484d7ef"
+      "receiptDigest": "c703eee59201b76ba0573e4677c0a03239439a3abbefc5fc123a14fd12ca40de"
     },
     {
       "variantId": "conform.target-report",
@@ -14191,7 +14191,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "d0f477d8e46cc922f36e6e5c5f81a35ec3f6736e706d7c181be6ec4c974722b2"
+      "receiptDigest": "d9b98878953a57092adcb104534b2f4f84392b53afa54d24e23cfb5c112f5f0f"
     },
     {
       "variantId": "conform.run",
@@ -14199,7 +14199,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "114523b3ff8e5c21f8f2f70b235ecdae72d29fdb8970a7f313b8508b0984e751"
+      "receiptDigest": "2785f6d9b831447b57d8c6fe076b502d1720f2c76ecec06376198abb1bf373d3"
     },
     {
       "variantId": "conform.clause-detail",
@@ -14207,7 +14207,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "9b221fb91a41b3a79de5aa20309dfe9cbd01d013c767bb887347b84dccd66298"
+      "receiptDigest": "888af9b099ea4f6eea79b34ce7af50340606eef4555f620cba560c933d6804d5"
     },
     {
       "variantId": "risk.working-diff",
@@ -14215,7 +14215,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "357d84d6ba839f44ccf5fc29f4273604790b84945cdfe4ded2cf85ab56dd146f"
+      "receiptDigest": "ae3d1ff4992c27ac35ba74334f1d40465282ef69e75b912eef58ebef83d2c9a5"
     },
     {
       "variantId": "scenarios.working-diff",
@@ -14223,7 +14223,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "d3095ecb5abe0d79a1338fb716cfc0f729f4addfac8a2fab96db095a2499e08a"
+      "receiptDigest": "cf5f1ae047fedde147f205c6d796750697b0a4ae1078fc64a5be840116a3f785"
     },
     {
       "variantId": "jevrules.working-diff",
@@ -14231,7 +14231,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "3672091064cb87f0bb8f733c5ff6f10d719d2cfdbe02a97bea8cd92b4f163c8a"
+      "receiptDigest": "19289e844907079902759aa6cf478230a80e92ca922d5ec2ceeb1e8129c6d4cc"
     },
     {
       "variantId": "staledocs.working-diff",
@@ -14239,7 +14239,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "ddff870546b3c62e8a94343d31d4186a95bf9830af5a237d31f5af3352396cd7"
+      "receiptDigest": "7e73bebf96f9a365c0e7c02e46a3c3948c7249aba43432c9ae4c2fde1809def7"
     },
     {
       "variantId": "flow.origin-show",
@@ -14247,7 +14247,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "0ff968a7c2494ad251294e3656542a37dff7a88b014cb7b620aa458bd55f9cc7"
+      "receiptDigest": "709b5a148c778005e0f762873da816a36254e7c3e334b1c1f35cffca7d3b8473"
     },
     {
       "variantId": "flow.origin-set-reason",
@@ -14255,7 +14255,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "0686264eec5ca2311e7c80c7ad9e006e96c15dbccde16291c97495babb5b586b"
+      "receiptDigest": "a8e90e04e0847cb6a45aad4a8b27289262d1275f71cb65e587951da4400d0eaa"
     },
     {
       "variantId": "opencomments.repo-pr",
@@ -14263,7 +14263,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "80974012088b074c76103bbd078017fa753d79fabdaa169c0ed9bf1103118874"
+      "receiptDigest": "6c0537b67c34cfbdd6cc24e8f7cfc2f731ec9eeee011120b27bf6b0411312094"
     },
     {
       "variantId": "contract.working-diff",
@@ -14271,7 +14271,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "4fe08a9320a663e27a777870a180c322d50f439fe713e68237e7d2c48350961c"
+      "receiptDigest": "8fe0e8fec149272acf0c0b54d76a67c7a7adff1538001e9b56ed8fb90d1d29ee"
     },
     {
       "variantId": "triage.latest-review",
@@ -14279,7 +14279,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "e9143e7e8d27afec6178d35b63c8b72ae8bafbad08118566fc149b2ab837b48a"
+      "receiptDigest": "7c29425ffeea55eb25af9c40dddd0a7cde6b8a86c3617a2daf1765cce6818442"
     },
     {
       "variantId": "guard.inspection",
@@ -14287,7 +14287,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "868ad45be30a71c4a4f14ac4ec22a8bece9dd5a248425800f2cbd83f58fab6d1"
+      "receiptDigest": "f8c33b5ffe1a754fc19ed351414b5e8431662d568f6fafca9839182855cd23c8"
     },
     {
       "variantId": "guard.on",
@@ -14295,7 +14295,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "492e12981c1552e296f048ff0877391472fabdd1b06f7fcb179af27a4bf2aa44"
+      "receiptDigest": "7b69f6ac3f13adde4ad99a437277b26421da18ec129d7e545b5d2d1ce89e6bab"
     },
     {
       "variantId": "guard.off",
@@ -14303,7 +14303,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "738a448a78381a8023edd8a702a0b3cf1219e9c7c632ad108c2bbd52f61a8527"
+      "receiptDigest": "73bcec1077bd91dd290855236a7c000312d6500b4f757592b72e502f3b95a4f2"
     },
     {
       "variantId": "route.inspection",
@@ -14311,7 +14311,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "11f7d0678f3194505b33aa786022ce1c610a8f5ce7d8e36a4088928f9a22869f"
+      "receiptDigest": "35aee5e033d587b3afb74ff052dfc8001c61a44ffa4383db1a325aa40644666a"
     },
     {
       "variantId": "route.on",
@@ -14319,7 +14319,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "e2c9b6c6964585871844636fba599cd2da59c96b16066968db33c53dfd8d1533"
+      "receiptDigest": "7a51e8f7c03df984e956b2f3d07197989a8a6e5d51fb138344c5af614ad8a621"
     },
     {
       "variantId": "route.off",
@@ -14327,7 +14327,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "ba581602aba3dc3d09739628b2d2a3aa3e64934711ec30e6b029cec77c6c83ca"
+      "receiptDigest": "908a118c1fcb13297915a38810f980aa9837cb0d0acabd46db23dcd40a3a52eb"
     },
     {
       "variantId": "route.set",
@@ -14335,7 +14335,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "2895a9280143cf1b2cc1c2c832a28647da9a3af0ac0ae53bffb83bc76313809a"
+      "receiptDigest": "e72f66c58d8e4d9c134e39ed41a68dc42741d2220f91d1909a5ef79a8b25bc1a"
     },
     {
       "variantId": "editguard.inspection",
@@ -14343,7 +14343,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "8881f444b2f829f04061fe84abe26e8131705e117b3d1ec2edf87ba5947691f0"
+      "receiptDigest": "39d9ea72ef994249ab2787131ca6687b94782a5a37dd8aa0ada6fcc8e4646fae"
     },
     {
       "variantId": "editguard.on",
@@ -14351,7 +14351,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "7d139aa69527ef09eea274d1f6ea626baff5f78066853bafad2895a65572bea0"
+      "receiptDigest": "8e6e39d3e1c3765c38676ff2939c9325cc05c5b132220837a00d797d3eb9fe8d"
     },
     {
       "variantId": "editguard.off",
@@ -14359,7 +14359,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "8460dc234d4929a3fc29b51b7dbd0d6cbf4331eaa0a3e1acfa9cbff164ab3399"
+      "receiptDigest": "c9e7d65f87cd2c267c0238f2bfd85f0fa1e1fea05577e8f74956261771ce419a"
     },
     {
       "variantId": "projectctx.status",
@@ -14367,7 +14367,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "cfa1ffe5f3ca0cd0c0b0896b4a3c5730d32612d178f802ac618165aebddc76d3"
+      "receiptDigest": "02f6b00c566e9414d8997c58469a3081be257a67e9fc7fcc961b8ba47bbb427d"
     },
     {
       "variantId": "projectctx.refs",
@@ -14375,7 +14375,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "702a62b91bbf35f1dbfd47c80a0d817687abb5bdc1dc2bd9699b926b935a003b"
+      "receiptDigest": "d504791248fd9f131a5155acddc7c030c0fab21187026b17736c37cef1e13420"
     },
     {
       "variantId": "projectctx.warn",
@@ -14383,7 +14383,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "92b1d00d7ae19b00324e9d80b0025de0f8ba438520bfc474d206eb6fa7b61b4d"
+      "receiptDigest": "5729cc0b4de360a3d74e5a1df921b25a2c64b1741b93ce26bb681197d31eb949"
     },
     {
       "variantId": "projectctx.block",
@@ -14391,7 +14391,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "43a365bea0f865b88ddf5eb2dfb2fe26d5a80d80a2e7a53d010e44ceaed07273"
+      "receiptDigest": "b2a77dc3ccd904e7f5acb68a31039c37270b54801d21f8f000bceb76f51f2be2"
     },
     {
       "variantId": "external.status",
@@ -14399,7 +14399,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "c493ebec2d308c2cbaf41eb3f2711ab0d3adef31291e0be25649bf864ad162c4"
+      "receiptDigest": "0d8b9f81677537683af7841ab54edd7f7ef5eb68d0701f38eabfc916848de64e"
     },
     {
       "variantId": "external.on",
@@ -14407,7 +14407,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "709cd299dff2f4c5af58718f4d12ecf6bc1d56ab853cb73293a889e279930e23"
+      "receiptDigest": "f9201059c620de5111e0aa9859285ba34ba0a9a2a3432516d0555e882f5cb31d"
     },
     {
       "variantId": "external.off",
@@ -14415,7 +14415,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "0a3a88bb12ec3131234468b68bdd0da18151c43750875be97ad93b52781673af"
+      "receiptDigest": "34da4283dfee4a56c740525f28a68e1a3efbd3953e343ee65d6f075677c6723f"
     },
     {
       "variantId": "external-agents.status",
@@ -14423,7 +14423,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6477334c78ef9e34f0fa25225004c982b1fe7e91c34d02d83ae838fb8c9c8bc8"
+      "receiptDigest": "5def26a265c0ef512d5a4d6dbb98003802bc4382d64095b3d0beb980a8414e2e"
     },
     {
       "variantId": "external-agents.on",
@@ -14431,7 +14431,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "2b84e8891abd166b9301efb4bb9a815968689b9eb7db0dd319defc07989ee477"
+      "receiptDigest": "e0729d2be44aa4f7811af679222599902f58ba62b54957a1408a30889009201f"
     },
     {
       "variantId": "external-agents.off",
@@ -14439,7 +14439,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "22cfb12c37b26b759b39f75cd1c5cf74e57fa216b545fc527899ba4e413f47f0"
+      "receiptDigest": "94b090a19e5b9ed44620934514ab2a7550b70ac222b75c7299664ad9c7a276bb"
     },
     {
       "variantId": "external-diff.inspection",
@@ -14447,7 +14447,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "1e5cfff5c1317629ff1f03795b9699b85eb5dc3a8ec246a7a999e18b975e2279"
+      "receiptDigest": "375f17d7c4abf1660252a03ff7d02295e237676a1b9b92ee1cf13c40c1e9f57a"
     },
     {
       "variantId": "external-diff.vendor-execution",
@@ -14455,7 +14455,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "84fa52c9fe9690f1acc927df3977eae4813353de039584cfad56ab84bbf51af9"
+      "receiptDigest": "16f5186acc960d02af5a78ac1f9ce62cd69d3f5e1674f50a2ea6594a48dea915"
     },
     {
       "variantId": "jevprofile.inspection",
@@ -14463,7 +14463,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "0b5ba62fc497b1fe3b25de20990c64883708099f30204eb75c0efc3109ca1d6d"
+      "receiptDigest": "2e88a57eeab2cb361b9a67baeb02ce5fdca8e10cc052dba79ea1985afdb8b3ff"
     },
     {
       "variantId": "jevprofile.toggle",
@@ -14471,7 +14471,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "b304b0a541cef0afd60f9b10563c785ba92fc9708f2bf5f14f5edef8068db091"
+      "receiptDigest": "da3eadfcc4142804c7fe7d66973b60faf61154811b1d8a07f935903baaf9f1a1"
     },
     {
       "variantId": "jevprofile.apply-recommended",
@@ -14479,7 +14479,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "8adb02e563392cc96c4898e94d7f049098046af3ccb5537de55dc6b4d1b8a0be"
+      "receiptDigest": "22257e5471d3903d6a5ca3faf68acc52d6ae1f76fcbdf6c0270378ac20dbb803"
     },
     {
       "variantId": "mcp.status",
@@ -14487,7 +14487,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "4ba0d1a8693d73394059f69c7337515f257e98a3f991f110cfde3209d27145b2"
+      "receiptDigest": "e99106f695fb7c114da3868a9dc7626f4c986e5922c05903435c5a088e753cf2"
     },
     {
       "variantId": "mcp.connect",
@@ -14495,7 +14495,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "f701d17d69c738c0c908343b1a325a5ccfae4711234ca57cb84c1dc77ed2d121"
+      "receiptDigest": "bb0aa24f2cdfa6a58ac6aac7219d32cfd47190abe6483d0258d1601a8beb6244"
     },
     {
       "variantId": "mcp.disconnect",
@@ -14503,7 +14503,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "dfc6a0b0deffdbabce8ea92a9100cf70863aa76b9e9f19033e4d8b87fa047a7e"
+      "receiptDigest": "609f869d0a3d7ceb7f03fb7bb238194d0182dbfc79a9451027a7609d6852d859"
     },
     {
       "variantId": "mcp.trust-list",
@@ -14511,7 +14511,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f60f8018b7e24647eb75050f5625e88e6b0db8b7af04331a2a6e78bc7fb698dc"
+      "receiptDigest": "750910e1f3a0837d16217ab9844c961af8636858b0b201ecf66e8ec31e055c30"
     },
     {
       "variantId": "mcp.trust-revoke-fqn",
@@ -14519,7 +14519,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "cd5f475fdcad4cc7a75a5663d1720785296e639fbe5aa7d42b938540ee9f44ae"
+      "receiptDigest": "4eed5a5c75b6258e3f3b845b9ed37606bf806c14198fdd65ba1ecafd1146f444"
     },
     {
       "variantId": "mcp.trust-revoke-all",
@@ -14527,7 +14527,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "897c99f01915584526a277cf00bb4018fae162db05ad2b7ed3fc9a90afafb546"
+      "receiptDigest": "8e74f9f0c16daa70fc151bd9a0d8e11bdff44756961ae67097f8dabc238d97b0"
     },
     {
       "variantId": "compact.focus",
@@ -14535,7 +14535,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "2cfb620a41c77c2af507d04f2b0df7021eda53117e18b8f4d1aee5e36fe54d99"
+      "receiptDigest": "0968f42503465caa80f82b8dc7ae6b56f6be5b4bb378566d781f593d5e19a2bf"
     },
     {
       "variantId": "compact.default",
@@ -14543,7 +14543,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "e872f18c9ca7b9f86c37fea038a382a90195170349ad59d2b0cf1055f1141bf6"
+      "receiptDigest": "b49630cd8091df0c3925ff448e2f97c790a488a8a531870fa734b952f0ffdf11"
     },
     {
       "variantId": "rewind.picker",
@@ -14551,7 +14551,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "2c226d25cbdfb7301350596f164f1844450415e124e1e16c07d0d16d6ae5ef6a"
+      "receiptDigest": "4f0cc6e086e670a11365c90b33cd2aa83e2b8a9e7321d24d502c83a87491fe40"
     },
     {
       "variantId": "rewind.files",
@@ -14559,7 +14559,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "8f00616fa0a0fb3b5d003514b6f155a63c38edad61e4ed5e16f8454c991c825b"
+      "receiptDigest": "dfe74b978eeb106ad31dd2a6336b57fc34e56ecf77631260acf03b54c58f966f"
     },
     {
       "variantId": "rewind.history",
@@ -14567,7 +14567,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "06cf57c943f96c6d9e032c8c6dd1555fc2a9a88443148b6d7feafd1ee82d56ca"
+      "receiptDigest": "a9f0b967f4730ab36046d474aa0931654488f9650d0cbd6388cae4b9d7dba84f"
     },
     {
       "variantId": "rewind.both",
@@ -14575,7 +14575,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "65717d650d2eac318c78c68b9afb63377d19c42d1026ba50425a0f89ac7d265e"
+      "receiptDigest": "5b3fffcb03c9209f1812f421212fdad31a810415c2997377762126a4f69425a1"
     },
     {
       "variantId": "rewind.preview",
@@ -14583,7 +14583,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "5ee71c9fc358ff1d98dfea52668e92ecdc173ad4d4aee2fd0f0869f9e93702eb"
+      "receiptDigest": "a658287a4743b9c808ba9ec908769983f96a14572dc820f60e1dec682a389c7b"
     },
     {
       "variantId": "rewind.apply",
@@ -14591,7 +14591,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "f468bfbc075d8727db2b2babe1b5951b38c06a7ef1301ec910c8a12afcd95be1"
+      "receiptDigest": "b7de4bc97e132d148cc7b33ff500c5d161d496b478782d635542f8e8d43675cf"
     },
     {
       "variantId": "theme.name",
@@ -14599,7 +14599,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "269a1ca8d42f71608e58771a5884d756183af5ba76dc2d8f273ad6aa7478dc10"
+      "receiptDigest": "ab3947bf599061c90a09010fca8aebd3e3f9ff1ad738e31891863e797ad70a81"
     },
     {
       "variantId": "settings.read",
@@ -14607,7 +14607,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "16e28c35ef6164edb913cdc4ddb7cfd24156f76b63aa0dc95574ac938d5f108c"
+      "receiptDigest": "647c67ad0442bb1961443a2aec50c0c47042e147ab2bf419ad7aeaa5d1aa6579"
     },
     {
       "variantId": "game.seconds",
@@ -14615,7 +14615,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "e15e4fc026081699bae64d605769d1e6791a85954977ff8fd481c01494e28bbd"
+      "receiptDigest": "51fa4210306668825f4830054a33533036b32b3d5c24e02940b4af6ddd8672ee"
     },
     {
       "variantId": "mode.show",
@@ -14623,7 +14623,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "4150621b2c74aca5e1da389f72ba11c9506b780fe17844bd0ea4807a1fb970ae"
+      "receiptDigest": "6143436bd913c94dc56985d71c98d7c9220df34b24e2da5a90f0aa6c27d3aec0"
     },
     {
       "variantId": "mode.ask",
@@ -14631,7 +14631,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "bb55c66ac4f00a298fbbd69eceeddb27bd087855cebab80259da2eb8845413ac"
+      "receiptDigest": "f555bcfbef80a005c312f2e83cecaca01379e25d6dbf4e1683e9a483a20a9a4b"
     },
     {
       "variantId": "mode.trust",
@@ -14639,7 +14639,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "d33dd62c183b058428f4604b564ac2c18b89515e86785a82655ffea908eea380"
+      "receiptDigest": "0268ac10f2e2827ffe3a214b86ed01aa898469093846b6e1d24800bf6885b0ba"
     },
     {
       "variantId": "mode.auto",
@@ -14647,7 +14647,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "7a527811905881e0e008df287df7c365d57c51957389759df37a113e61e56195"
+      "receiptDigest": "180f0094d539ab94b564d32374fd20bb112239ade3ed7b8916f4db0982eacee3"
     },
     {
       "variantId": "reasoning.show",
@@ -14655,7 +14655,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "7ee419efe7ae1e168c3a92a4c842335e32c6ce082e333fe79f6de2b5c7f40e5b"
+      "receiptDigest": "3d46d5a9ccfec6a516517684d6963d53241ed544b217a8082468319b09aad142"
     },
     {
       "variantId": "reasoning.off",
@@ -14663,7 +14663,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "e6b51347ad26b6802a479fc1985ded2139272b9a9dcdc5718e94a411d848d280"
+      "receiptDigest": "45c00da2ebf77842b1cfdb19caaa180a8af8a720e8a29bfce075b96a35c62db9"
     },
     {
       "variantId": "reasoning.minimal",
@@ -14671,7 +14671,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "ab2aa4739b8821d4b2034944f26533aa17ac523c34f050808b1fa161fdc46b2e"
+      "receiptDigest": "3e4a63879efa1b197398d3edf0e222f833d57b92313b8e26d13cb5dfbc3b6d48"
     },
     {
       "variantId": "reasoning.low",
@@ -14679,7 +14679,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "ba57fe06faeab8b0d1ead7dcc30a634df86337f838d54dc491250c3226ce761d"
+      "receiptDigest": "cb08d98c530d7949af0243e89bf3fc221675a654f08fd4d3ee0491bbbbfbbd9a"
     },
     {
       "variantId": "reasoning.medium",
@@ -14687,7 +14687,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "7bd36ac8ad86cdb6a92d83c54abe08196927b1e54b6d514a7722f4cf2650a894"
+      "receiptDigest": "ace75bd69342ed90e5a3807da825a5ebec147e1a526198e4941fe214d06047dc"
     },
     {
       "variantId": "reasoning.high",
@@ -14695,7 +14695,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "60505fd3d834d6cc390e815928a3dd1caa1bb367d8695949cf3564d8812e6123"
+      "receiptDigest": "ed2c59ce793796c1385ead8e41df792d22e64a48750ec99c5969bc36f8457a49"
     },
     {
       "variantId": "reasoning.xhigh",
@@ -14703,7 +14703,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "36a54dd62154aaae8279a41fb98276613c55a1b6257d675e6fad7d9e92791ca0"
+      "receiptDigest": "916e09b169ae61e26df43cfcc470f55aabee75f81f3f4bb61f4869b62d207632"
     },
     {
       "variantId": "reasoning.max",
@@ -14711,7 +14711,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "91a83011c915c1ef149f9b179750e388d519c33b6344b6f45de092dfd387cce7"
+      "receiptDigest": "c636db1f7d8abe9c262634dfa33587f94d0489342c3e1da4e63f95226b79e98a"
     },
     {
       "variantId": "plan.show",
@@ -14719,7 +14719,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "dd57825e388d37c46b4a9af9a24060f974dc187b58a7b7428acb0633d6e1d130"
+      "receiptDigest": "d127b69a3c0946c8cfa5d710d6e7e7113b59fece7355880c6ccfbc65da94f6b9"
     },
     {
       "variantId": "plan.on",
@@ -14727,7 +14727,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "88b8f8ad204a24b73fa82f65866780c4b60089fffc3fdbbfc15869f6cc3fe059"
+      "receiptDigest": "f38a94c3a4588e484277336b18e9c87bd77f6ad6414710f491b3180f7b48d8e6"
     },
     {
       "variantId": "plan.off",
@@ -14735,7 +14735,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "d180913b853d3886cc41c0e7da7f3e1ca9b64bc4adcd998655510899febfa5cd"
+      "receiptDigest": "1da89ffce2ccd8e152360715723f8672411f2f2a0f723686ba52176b2b4095cd"
     },
     {
       "variantId": "plan.set",
@@ -14743,7 +14743,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "93e1c6bd843ab983f3f8ba4969df4a33162bbb113456d173f8120ac936940993"
+      "receiptDigest": "627f50ba3364fc4f40e22c1ba5ae9e35f2e44bdce3f239b03f452a1ee0e9a50f"
     },
     {
       "variantId": "clear.default",
@@ -14751,7 +14751,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "68afe1bfd24d5c613bf31cf4a30f566b77f3ed14ac2242081e2a0cd8397473a6"
+      "receiptDigest": "60a929aac48e625a04d57dc046b743ab0388f6af20106d1ceb38dd88a1ef0d8b"
     },
     {
       "variantId": "interrupt.default",
@@ -14759,7 +14759,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "5a0d751ba3e56c8e1d6d89a6d721d2c9e0b03ad73703763d1a54fbbeb4c0e7d6"
+      "receiptDigest": "02f8cf532875eb9bba10c816805262f65edb8ae550066fb20682a1d591e191f7"
     },
     {
       "variantId": "queue.remove-N",
@@ -14767,7 +14767,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "013159528147cc1c2281cdb9d5906ccd1bb2e7f3d08d5a1ebe41fa812fa111e2"
+      "receiptDigest": "3aa85c4fe5c16b5b810ce1a95c4ab9cb4d2d60bb690afb23c056d9417bde3fea"
     },
     {
       "variantId": "queue.edit-N",
@@ -14775,7 +14775,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "e632405fa549275e9c3de215dcb27495d4e01cc1d558d3308cec2e1e4953d3a9"
+      "receiptDigest": "1ae3f7357f5e20bd91d65cdcadc199380190911170180b0eed37fbb92cef155a"
     },
     {
       "variantId": "queue.force-N",
@@ -14783,7 +14783,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "35f3b8a6e4a4f9db9aac30ea7e469c9e003a5e46bdf9c1f3a2a3e418cdfd9020"
+      "receiptDigest": "2ada52168a310c96185a75181d90587cab056bf030cf9e9c58f670315515b638"
     },
     {
       "variantId": "delegate.agent-task",
@@ -14791,7 +14791,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "d3ec20bc3e3c1a13e7ccf05c4b5d36577849d954cc6c6cac88a037d7c2bb3563"
+      "receiptDigest": "8943e73952c4cdf015feedc538c5d50687986eed603acf742f49f7d6f62ef6e5"
     },
     {
       "variantId": "tasks.list",
@@ -14799,7 +14799,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "ce480efa236ac6a20616431a0f5db511142fabae962707ce497a032118bee462"
+      "receiptDigest": "10ed88882758cba6148b2824faed7cbded2bfa342a333748495186de4d74e9c4"
     },
     {
       "variantId": "tasks.output-task-id-cursor",
@@ -14807,7 +14807,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "7c66729564a0f3b84506a7b01a117add8b5d342ff91b5e6ff11322f0abfe63cd"
+      "receiptDigest": "536d8c604b67c014cc629863ec82c405937c329c41bcb10a39faa379460d210a"
     },
     {
       "variantId": "tasks.kill-task-id",
@@ -14815,7 +14815,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "b35c2b8c35b6ae70588973ed1a1b626009d91305b07e24caae940048f4f7df1d"
+      "receiptDigest": "7f46449f9e726057a5844f0201cea934a5ccfbd5935fcbed3d68466874564033"
     },
     {
       "variantId": "tasks.output",
@@ -14823,7 +14823,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "0025e771d1eb2291988495d1693b54d9451b74cfff247987039c4eae92afad77"
+      "receiptDigest": "7fd2e6209eabb1e90e36acc3ae10ed4e308b4e5deeb5575c3ffc3828770451c9"
     },
     {
       "variantId": "tasks.kill",
@@ -14831,7 +14831,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "64c249382d12ba275c2e44fb911263f1b2b3a91efcb1ec365935165e22a8d176"
+      "receiptDigest": "34df74629120e4b7011a0b932869a46ecf199fad8c0bba41e78b163eca9c543b"
     },
     {
       "variantId": "demote.task-id",
@@ -14839,7 +14839,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "168edee3bce67f3843e0c515ec077a5889e22b6b4178c008c850b6734259cad2"
+      "receiptDigest": "02d6d165608d38e4f36cfcdebc70f68165ab89a3f9d5ded638e1cd62ccf3c474"
     },
     {
       "variantId": "bus.modal",
@@ -14847,7 +14847,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "be0ac0f661105f6765841c00cdc3e1ba56edcb21babbcb6912b7f3204937f8a4"
+      "receiptDigest": "91e1a370713cf42fed94c9e591132ca3f6b119e8113f2f0aa635c637a21096bc"
     },
     {
       "variantId": "bus.-name-text",
@@ -14855,7 +14855,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "fe37dfa2b3eeffcd326399f16008cdd5c8b90ce404cfb45721ef8d4466a5ae1f"
+      "receiptDigest": "e2d04599e1c41a9a4d9e1c2fd7ea34ffdb86fd9c628c6ae880a2215598eac16e"
     },
     {
       "variantId": "bus.send",
@@ -14863,7 +14863,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "87d1db820312d06f7ae35e04c543a8a56884dafc34bc3be028998fd1808ad390"
+      "receiptDigest": "a302c0afd0c1615532dc627e10762b847ce5d7b98e4bdf003117e0eb4f00f071"
     },
     {
       "variantId": "bus.ask",
@@ -14871,7 +14871,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "d7644888b12e5346f47e5c4ec7b7a6de6edaa0fb44c57ba2da138e13ac52ef8a"
+      "receiptDigest": "214d00ebbbc2c5b9f819b8568cbd5648d4d01e080a05af11f465efa8ff92c456"
     },
     {
       "variantId": "bus.reply",
@@ -14879,7 +14879,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "f05364add93327047b234bc68f6504a5cd941f8f383f46a0a8c29b74e6354d95"
+      "receiptDigest": "be8f8838f51a8fccc2dd6a2490ebd6dd97c56fe9e407d4990a885c78b73ee73e"
     },
     {
       "variantId": "bus.name",
@@ -14887,7 +14887,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "00612f3152381cdcf471b6bd3b5194df20c4fa9da1bd0c555f97b3686d3a60f9"
+      "receiptDigest": "95a2daa6d5e89a66ee320ad249e776a64b469df158e3371943c5b897a9b284e2"
     },
     {
       "variantId": "bus.pause-scope-ttl",
@@ -14895,7 +14895,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "ebe1baef76d6fe244b2ea089d28031126f06f8b519f16d73950c0d04f831d2e4"
+      "receiptDigest": "2eff46b999a2c3c76fc2886d54fc4d73bb44383096c5c93904a93b102506858e"
     },
     {
       "variantId": "bus.resume",
@@ -14903,7 +14903,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "fee21733340c103b720f0a59be07c83ad805c0bdf26236a4661130117d468102"
+      "receiptDigest": "0a080ad3780bf4ec8ae89d58c27100b3efcd3f496ee2da0735580bebbc1a5fd4"
     },
     {
       "variantId": "bus.override",
@@ -14911,7 +14911,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "76c99a6954131faee4fa564d98b061ebe7d165fb84c7a37071d35227a418da85"
+      "receiptDigest": "ac26d8ad64b3332a49072fc28bf3666b8f66ad6e2dfadb7900c126e413a14aed"
     },
     {
       "variantId": "bus.pause",
@@ -14919,7 +14919,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "e0b1bde7b49032144b7dad5c48193ab11b9a838628b5fa39425a5f8b6480b5c4"
+      "receiptDigest": "d7186a447b7b6c5f599480011f6b373168ca69346cba89d35199ebba78928ff9"
     },
     {
       "variantId": "exit.default",
@@ -14927,7 +14927,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "aae3cc8b67685493a1694e82debf57c5f8e9f57e98f269f7e74bdea3e879889e"
+      "receiptDigest": "9873b0a4cb022795369b4f4fc534e55ddbbc7ffdb62baafdc9cdf4e8cb3e0af5"
     },
     {
       "variantId": "exit.quit-alias",
@@ -14935,7 +14935,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "5c597036be9d5bbe197f2539e4999f09765ebdbf7b16244d229a594bb0eee894"
+      "receiptDigest": "02c93ae7d425e0d0815daf61d5713c69b7a786c03f20b8b612afe072e839703f"
     },
     {
       "variantId": "status.questions-list",
@@ -14943,7 +14943,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "137a35e7b2d4beca6cacf120b6fed554c1efe716ab34cf318c690b61259cd932"
+      "receiptDigest": "fbae5499132217bdf883866a26ecfbbfe965861aebb64b865eb1f032be2d3760"
     },
     {
       "variantId": "status.questions-answer",
@@ -14951,7 +14951,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6bbdd90392fcafd9329af6dccc1e1150cbe9c915ffa12b111cafd229db6b80b2"
+      "receiptDigest": "557237bf572f034a9587b5aed00a88dcc0891f337b16cde498111ddcca86b8cd"
     },
     {
       "variantId": "flow.origin-summary",
@@ -14959,7 +14959,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "0a45117d43c0d27a488a4ffabaec88f444bee47ec45f8e58cde8f5691a79e969"
+      "receiptDigest": "2946812909c55bca65f892e39df789c906588a617d0a0797d3163690aa380e3e"
     },
     {
       "variantId": "flow.origin-set-reason-quote-source",
@@ -14967,7 +14967,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "eef02844a9c3afee37c9c80bf0ba570214931875b60e40ce4535ab03d2cedf15"
+      "receiptDigest": "9767d48e75719f58e940d07e37c94c584cedd7f4819891c39ac1b0e058067bfe"
     },
     {
       "variantId": "setup.execute-init",
@@ -14975,7 +14975,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "737d13e38269562b3c0d1765280da9dec17af2c551e89a88eda55a7324b5fc89"
+      "receiptDigest": "026161900ad71e5e4cc7fb4e020f49f029ee7a19b64106cc29c5258afa6a5ccc"
     },
     {
       "variantId": "setup.execute-refresh",
@@ -14983,7 +14983,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "5663cb1f53ad94f023a12c35561bbcae19306e7b844a8c7e59f3880e29d00652"
+      "receiptDigest": "0058853d50984e7c76d9f19b6368ef142d9f026f40fe841c70f8256c1515b665"
     },
     {
       "variantId": "setup.execute-repair",
@@ -14991,7 +14991,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "a51b394ebfcf041fdcb3ccff20563be20f253c134de16a9807a8f44c42c66131"
+      "receiptDigest": "e59231a4adf11fa3d2c546fcbc211698c9210b7329117a3bcafd464fa75aa45f"
     },
     {
       "variantId": "mode.save",
@@ -14999,7 +14999,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "ddd204dce5538ef5024d7e5339761986ee8f9c955edb07d4a9e482888cf600e3"
+      "receiptDigest": "3751aed5d2491356532003834a5acfb3db0043de5a3acc4fef19497da307855a"
     },
     {
       "variantId": "mode.clear",
@@ -15007,7 +15007,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "1dce75efabb66321646535cb3f148594b8ad268c4dbd702e075e1c733d0d24c3"
+      "receiptDigest": "ab2e6a8a43020b8dd42e5eb2cf8522b6ebbe103999b04442a9cc2c846d053e23"
     },
     {
       "variantId": "goal.auto-rounds",
@@ -15015,7 +15015,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "7072f0b5beca7ec8d609b4bc57a03c8ba445682ddfdde93bb1e0848340e62359"
+      "receiptDigest": "b48a0d02c0f909c1dee4e1a5cca8e67d2602ab68402832ca679c443c33b3f2a4"
     },
     {
       "variantId": "queue.list",
@@ -15023,7 +15023,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "abe299b11ae8c727f9f45cd7108822eb632f52b83dd1251959d15c44529ae9c1"
+      "receiptDigest": "bd97682dc3172513ec8608a0143f5ffd7fcf929f7f5d698733ef5f8f81075b6f"
     },
     {
       "variantId": "queue.edit",
@@ -15031,7 +15031,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "740336a8208e0d5c656dbdbdff31ce89f5294d8ab5b3f52967a6239bd5ca67e0"
+      "receiptDigest": "3f7369c0a551f0eb693c0ed43f46bf258998c41000eebf8796fd312195bc6137"
     },
     {
       "variantId": "queue.remove",
@@ -15039,7 +15039,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f11dcd4b82f84f140515e2f569bce8217822ff07ba27ece69e6da546204b084a"
+      "receiptDigest": "89df8d8c15e955ab6eee7882485cf8f12301127cf4dcbd7e3f2f73c69656cee8"
     },
     {
       "variantId": "queue.force",
@@ -15047,7 +15047,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "5d5894868937062a978a388f58033dbb6fa5f1844f874b5c8d348735817e95ae"
+      "receiptDigest": "dba428ae76ee978187142cb79cf16c0f6ecba9f435ec76c84ef6122047fe4ed9"
     },
     {
       "variantId": "guard.measured-details",
@@ -15055,7 +15055,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "dac34f2df7a6fbe92fb76627b532b09da82e4e2cea29483b30288b2e3e6e96a5"
+      "receiptDigest": "1cba3b4a8426a48f2f13c8142ae9dabf83851b7fbfde1aac5b6410472a9f1cae"
     },
     {
       "variantId": "editguard.threshold-and-recent-flags",
@@ -15063,7 +15063,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "c529eb6598ac1c228d51032f32943be071a014c35925d8e04d7967256d69e548"
+      "receiptDigest": "0842454a332befff3abba13b417789a5f58a81963cf6bf18004aff3d32efb20f"
     },
     {
       "variantId": "projectctx.last-resolve-details",
@@ -15071,7 +15071,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6163adce52ed21e44f0f1e3167147e9a516b3b1026341ac4dbec42579889af16"
+      "receiptDigest": "c72e9c257c971748b00133a79f4c90519c460468efd1c72b6a67c0edcba5c229"
     },
     {
       "variantId": "projectctx.reference-details",
@@ -15079,7 +15079,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "0d37fc71834c9d11f6e270e74a81774f74fd65904c0bb7e5d8fcff620ee0bf60"
+      "receiptDigest": "28f8e320a7e0820434564a05c269d1cabc1a7e54f569337ba00dcd2b9d9ba9f5"
     },
     {
       "variantId": "jevprofile.entries",
@@ -15087,7 +15087,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "0647fd741bce5c50b4963870c2f97c85b19ac0e7aecf19f42a2ad3d3e1e4e954"
+      "receiptDigest": "218cbef68ce50918319debfd60ae8c0711a6965c417315c12200a24b7117904e"
     },
     {
       "variantId": "routing.category-assignments",
@@ -15095,7 +15095,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f7c88ade4e098264f1ccca4ab721afccc80141a7a5b28e318dc59e0accf97b7c"
+      "receiptDigest": "374c4cb3011458ce571b6c1d64579400fb4477adb4020f4409c014212e1180fa"
     },
     {
       "variantId": "flows.navigate",
@@ -15103,7 +15103,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "bb236451de4f63e3c2057a7aadfcf8a1839a31bb88ae8d972516ea7432c80c2b"
+      "receiptDigest": "3e4662ab160b6f3cba65e2f6fb33e1bf3e9a322f6696acd4e8a3b10de9721631"
     },
     {
       "variantId": "ac.navigate",
@@ -15111,7 +15111,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "bdd87f0f9807a2c1de437fac40b0568b7053eaf9ebdad379a0642cf31bd5683f"
+      "receiptDigest": "543539a4835c7cee3d7a5f542bcda06b52866adba84eb8ac83ada1d69663cbe9"
     },
     {
       "variantId": "workspace.navigate",
@@ -15119,7 +15119,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "1852d57093228b95825e81ac5cdc5549f3fdf5938f9fca927be7d3faf2986152"
+      "receiptDigest": "14f3a7f853add1074e73857339ef1dca42e77c4fdcf82be369c52477b6986cc7"
     },
     {
       "variantId": "review.navigate",
@@ -15127,7 +15127,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "5ddad09c8a6eefc886ff7ff0fb74e913062163b26df930f6b582b3bc4fac6181"
+      "receiptDigest": "6de3aa85c0e98aa570e4ad02b63c331779d43b18ac88bbd312d084f2b04fa2cf"
     },
     {
       "variantId": "reviews.navigate",
@@ -15135,7 +15135,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "119eba1a31c6980f989cbe8876aa313f34c13fa30da694674ba95ef43c74aca5"
+      "receiptDigest": "ccd9c21b9958248caa33ed31b8e408423f9471d6b2d900be9e9e5af4a20d22fb"
     },
     {
       "variantId": "product.navigate",
@@ -15143,7 +15143,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "f0592e9480725112485a779b4d3bfebe7b656c95bd7330c2ad080a3a22475ae0"
+      "receiptDigest": "e1dc8c8bc2495cd5297b0f2ad92c50fd694370164453e3dd94fb28f0e35743aa"
     },
     {
       "variantId": "governance.navigate",
@@ -15151,7 +15151,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "575ac17fe24fda00775f776c9c3a413e4dad0fae16fdcdc5d345509468af5f15"
+      "receiptDigest": "b35c5a81d74ceb66d94f68b93230408ae6657771a3c3070759158b2b1583a3a8"
     },
     {
       "variantId": "triggers.navigate",
@@ -15159,7 +15159,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "d9a1df9dbad4efa4836b976d7ede6fc8f6e946c9a86d299d4405e1bcab59e4a4"
+      "receiptDigest": "b353f78dc5577ba056c5c88ef55cd6bbdc2c32dc46e34d9cc66b299062057b8b"
     },
     {
       "variantId": "routing.navigate",
@@ -15167,7 +15167,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "e460d626aeaad25c5d232e38ce522f5990465c3e7ec73c67a8b64ce150f26b66"
+      "receiptDigest": "a81f0f74b7bad4db8fdfb9d95453125ed66fe89842ac41ed21b39e5d994139c3"
     },
     {
       "variantId": "guard.navigate",
@@ -15175,7 +15175,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "fe9155af8c8e08b137c2aa0eb1a8a7db59d1f05a5c7763ca527c0145853fc798"
+      "receiptDigest": "525f26290238d33bc62b30ba994723a42c840576c39d4bb562bf82adbaa1e4ed"
     },
     {
       "variantId": "editguard.navigate",
@@ -15183,7 +15183,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "8e07e5924d0baec96f8da33c9b566adf6368b2c44fd9bf7760c9d0f133dceb73"
+      "receiptDigest": "9a162a898d986d8479eb67f3f2d613c69c62b2af50b7d8ae512aabd7b5147cba"
     },
     {
       "variantId": "projectctx.navigate",
@@ -15191,7 +15191,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "6df3928530b87025e260b36833225750a2d8fd88ba93f0461ada7952cdc18d5d"
+      "receiptDigest": "f243b3e9f8dbb278a1e0e5d3dc5dac454812b491f96964470940e0c77e6ee100"
     },
     {
       "variantId": "jevprofile.navigate",
@@ -15199,7 +15199,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "588bbc4f7b9a7968d12add0b36815e3ece48a7af353c0c4c729170dd00d87039"
+      "receiptDigest": "d244951707da2106ba528b2d69ca6c38453f3b755ab1c9d734dde4ab36b67e54"
     },
     {
       "variantId": "permissions.navigate",
@@ -15207,7 +15207,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "442694d4828f467d522ffb430c399917154e620fbed9d6916d56dac94acfa510"
+      "receiptDigest": "1f3c54648a7c0c5db362f51fd2ef65ce571c4b37d2e41856597b471a9686ad8d"
     },
     {
       "variantId": "ci.navigate",
@@ -15215,7 +15215,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "482ab6efc01ce5b4f8869822e8be63833aaf12bee0e4ed3c3a34611b00ea086c"
+      "receiptDigest": "702429b2abd1b4015a7d830ea9c6f36d35c4f600f0f6bbb88b54c4f2242e4097"
     },
     {
       "variantId": "conform.navigate",
@@ -15223,7 +15223,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "e047456503e24c2f48b37ea18398cd6e51d276c4f6b941b659b9bf5894eec5c8"
+      "receiptDigest": "5f94aa077f4b929cce840dd7851e4988caea865d6dc2000ce120921eb5f014e7"
     },
     {
       "variantId": "rewind.navigate",
@@ -15231,7 +15231,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "d3cb21c20d8c97f71ae63c1a7a3f43daa80bab76d0d6e05bfd2a78aca203bf34"
+      "receiptDigest": "2b97c31d2fe986616477d530d83d44b4a264bc55861284d853aecf86ee691d9d"
     },
     {
       "variantId": "settings.navigate",
@@ -15239,7 +15239,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "729fa390b439871612db46874710449eec2150018aa459f43847829a0c5db460"
+      "receiptDigest": "246a0c7adc1ae915eb4353d691a860f95de5d4b3d6c91fd2281e435e15212959"
     },
     {
       "variantId": "connect.navigate",
@@ -15247,7 +15247,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "de9428b22f768f8885538e130a64ad152e5bb28a499d8ed69376c09cd969763c"
+      "receiptDigest": "fdc2aaed194495db7a257e4b0d71f211678035fa1544b81d8c603db3cf781bc4"
     },
     {
       "variantId": "mcp.navigate",
@@ -15255,7 +15255,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "5e6a0f9bcbd6de5eb1ed933afa0ac34e59cbac5162d255aa85de0cf8bd1b88eb"
+      "receiptDigest": "8d56686974b9e74e9ecd9490ef93ab2fe37b87c9fe2ae34d63d337d39a366377"
     },
     {
       "variantId": "channels.navigate",
@@ -15263,7 +15263,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "c13981739583931c4ab15090bccbffe28d2b3c3da5e4c73d770d2a155e8edc47"
+      "receiptDigest": "5190b8db7f2c2631028e504568489c5ea9904ae86638ecd1cb1cfd61c7af43e7"
     },
     {
       "variantId": "intake.navigate",
@@ -15271,7 +15271,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "98dd6e5f8ce0f614f986f3355756229de0b96356a2e859237c368bb56753d7fa"
+      "receiptDigest": "13c52ec14102de4ea400be122f409f6e7926ea27b5c1a2670a41a5f02c6a9439"
     },
     {
       "variantId": "schedules.navigate",
@@ -15279,7 +15279,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "7904196ab64d2cd3c5d6adadf33c9d12fc06d59539532ba0e227cfee9299dad5"
+      "receiptDigest": "bf13897448865cd1965aa44c60303c7f4eb8c5ffed4df51a5b9f7e3364821c81"
     },
     {
       "variantId": "autoreview.navigate",
@@ -15287,7 +15287,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "6fa49ae3fc92641c5ae85a0ab187bdb41879321a3ae61238acec4e90f07ddee7"
+      "receiptDigest": "552a2db798fd698a0f9eed501302161b808bd2270854f202d49ce4b39becabd7"
     },
     {
       "variantId": "decisions.navigate",
@@ -15295,7 +15295,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "eedf847a0ed0c87fc8639463fadfed48b585d404d729ad585ca2c00e5420dfcf"
+      "receiptDigest": "7ddaa401d0c07fddbac9248c4fe0ffd8c9b407e531fe4bda4931e9bcb5c15bb1"
     },
     {
       "variantId": "setup.navigate",
@@ -15303,7 +15303,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "f3313994e2f70a9215fb54c287f919d3dddf01fc7412265abc38f6f2a1bc03d7"
+      "receiptDigest": "dada286adf511360503b03d9ced2f8ed7e20d68ab0b84d5e1cc7048566df6c09"
     },
     {
       "variantId": "ref.list",
@@ -15311,7 +15311,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "d24c50282037b942bea880ed686edb4cca09f7a858f6c4a403feb09ed08507a1"
+      "receiptDigest": "6d58166138f91f5611343d5a90db2bbb39a63eaf0ddb29d5c2f78b35f88cadcb"
     },
     {
       "variantId": "ref.add",
@@ -15319,7 +15319,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "2eebb3533dfc09acae45b7f06fc462bea756b61aa60c0e772b6f455a5badae7c"
+      "receiptDigest": "bc62e28168b90ad6bf58f680469b369586d0b007fb66c7c72e8e538419bdc697"
     },
     {
       "variantId": "ref.remove",
@@ -15327,7 +15327,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "c06c9a22a8ce927e200f11013568b671469f2acb5681f516d6a28f9e03bb9940"
+      "receiptDigest": "855d67ad4b3a9283d4593f73e560133e3e51746ae1c25f65b737a18b3fb28b2d"
     },
     {
       "variantId": "ref-list.default",
@@ -15335,7 +15335,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "0941fa0697a5702105398a3004238b061c2af3e68f9bc9c37dfdaa56267b0c1b"
+      "receiptDigest": "dff5d5ee50f906998d451a7d1879b449e11b73ad5169fef8ff52ddfe931f45b3"
     },
     {
       "variantId": "add-ref.folder",
@@ -15343,7 +15343,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "a409044e8cfc78c7ea02076126b870787e534feed0d785ec502a9d07bc1b5ab8"
+      "receiptDigest": "42993e86ab6c827b385bb8c3caacd7bec446c2ed782a5799e26e07dee7ae027b"
     },
     {
       "variantId": "ref-remove.name",
@@ -15351,7 +15351,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "0dfe7a580d62798e163746e6b21ce5e08f14fd3e60c09183ee51982eb324b641"
+      "receiptDigest": "34f0e53014bcecbc5fd162dfeb98675a0a6e5279b58540995dd1d0e14abdc0ab"
     }
   ]
 }

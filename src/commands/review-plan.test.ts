@@ -156,6 +156,23 @@ test("--memory-query and --unattended reach `review start` as given (start keeps
   expect(PLAN_FLAGS).toEqual(expect.arrayContaining(["--memory-query", "--unattended"]));
 });
 
+test("--max-rounds reaches `review start`, and start's round-limit refusal stops the plan with its line", async () => {
+  await runPlan(["--target", "https://github.com/o/r/pull/7", "--head", HEAD, "--max-rounds", "8"], deps({ round: deltaRound(), slices: SPLIT }));
+  expect(calls[0]).toEqual(["start", "--target", "pr", "--target-ref", "https://github.com/o/r/pull/7", "--head", HEAD, "--max-rounds", "8"]);
+  expect(PLAN_FLAGS).toContain("--max-rounds");
+  calls = [];
+  // The accepted run above wrote its plan into the shared fixture package; the refused run must be judged on its own.
+  await rm(path.join(pkg, PLAN_FILE), { force: true });
+  const line = "Round limit reached: https://github.com/o/r/pull/7 would get review round 6, over the limit of 5 (the default); no review package was created.";
+  const refused = async (args: string[]): Promise<StepResult> => {
+    calls.push(args);
+    return { stdout: "", stderr: line, exitCode: 1 };
+  };
+  await expect(runPlan(["--target", "https://github.com/o/r/pull/7", "--head", HEAD], { ...deps({}), run: refused })).rejects.toThrow(line);
+  expect(calls.map((call) => call[0])).toEqual(["start"]);
+  expect(existsSync(path.join(pkg, PLAN_FILE))).toBe(false);
+});
+
 test("--target is required, unknown flags are refused, --help prints usage and runs nothing", async () => {
   await expect(runPlan([], deps({}))).rejects.toThrow(/needs --target/);
   await expect(runPlan(["--target", "x", "--bogus"], deps({}))).rejects.toThrow(/Unknown option/);

@@ -163,7 +163,7 @@ export const AGENT_SLASH_COMMANDS: readonly AgentSlashCommand[] = [
   },
   {
     name: "/review",
-    description: "Show project-wide items needing review (proposals, blocked sessions); /review accept|accept-ack|decline <workspace id> <proposal id> decides one",
+    description: "Show project-wide items needing review (proposals, blocked sessions); /review accept|accept-ack|decline <workspace id> <proposal id> decides one; /review doctor [<pr url>|<number>] [--repair] diagnoses review state",
     // TUI-only, same reasoning as /workspace: the sidebar badge, mouse
     // click, and list+detail modal (with its [a]/[y] accept) all need the
     // OpenTUI surface.
