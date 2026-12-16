@@ -3,7 +3,7 @@
 // shares a lock or an in-flight refresh with it, and a Copilot account's GitHub
 // token only ever goes to GitHub. Temp config dirs and a fake fetch only.
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { mergeLiveCodexModels } from "../../commands/live-codex-models";
@@ -12,7 +12,7 @@ import { addProviderAccount, removeProviderAccount } from "../provider-accounts"
 import { loadShellConfig } from "../shell-config";
 import { COPILOT_TOKEN_URL } from "./copilot";
 import type { OAuthFetch } from "./device-code";
-import { envWithOAuthAccess, loadOAuthGrant, saveOAuthGrant, type OAuthGrant } from "./grants";
+import { envWithOAuthAccess, loadOAuthGrant, saveOAuthGrant, saveOAuthGrantIf, type OAuthGrant } from "./grants";
 import { loginDeviceCode, logoutProvider, refreshProviderGrant, refreshSavedGrants } from "./login";
 import { refreshOpenAiCodexGrant } from "./openai-subscription";
 
@@ -344,7 +344,7 @@ describe("an account removed while its token refresh is in flight", () => {
     expect(loadShellConfig(dir).oauthGrants?.[second]).toBeUndefined();
   });
 
-  test("a refresh whose grant was replaced meanwhile keeps the newer login and reports the change", async () => {
+  test("a refresh whose grant was replaced meanwhile by a fresh login adopts it and writes nothing", async () => {
     const dir = configDir();
     saveOAuthGrant("grok", expiredGrant("grok-old", "grok-old-refresh"), dir);
     const newer = expiredGrant("grok-newer", "grok-newer-refresh", { expires: NOW + 3_600_000 });
@@ -361,8 +361,73 @@ describe("an account removed while its token refresh is in flight", () => {
     saveOAuthGrant("grok", newer, dir);
     held.open();
 
-    await expect(pending).rejects.toThrow("login changed during token refresh");
+    expect(await pending).toEqual(newer);
     expect(loadShellConfig(dir).oauthGrants?.grok).toEqual(newer);
+  });
+
+  test("a refresh whose grant was replaced meanwhile by one that is itself expired reports the change", async () => {
+    const dir = configDir();
+    saveOAuthGrant("grok", expiredGrant("grok-old", "grok-old-refresh"), dir);
+    const replaced = expiredGrant("grok-other", "grok-other-refresh");
+    const held = gate();
+    const inFlight = arrival();
+    const { fetch } = recordingFetch(async () => {
+      inFlight.seen();
+      await held.wait;
+      return Response.json({ access_token: "grok-rotated", refresh_token: "grok-next", expires_in: 3600 });
+    });
+
+    const pending = refreshProviderGrant("grok", { fetch, now: () => NOW }, dir);
+    await inFlight.reached;
+    saveOAuthGrant("grok", replaced, dir);
+    held.open();
+
+    await expect(pending).rejects.toThrow("login changed during token refresh");
+    expect(loadShellConfig(dir).oauthGrants?.grok).toEqual(replaced);
+  });
+
+  // Each half of the token compare decides one case: a Copilot refresh token is
+  // the GitHub token, which a refresh never rotates (review finding TST-R2-W2-F-001).
+  test("a Copilot grant replaced meanwhile with the same GitHub token and a new access token is not overwritten", async () => {
+    const dir = configDir();
+    saveOAuthGrant("github-copilot", expiredGrant("copilot-old", "ghu_first"), dir);
+    const replaced = expiredGrant("copilot-other-session", "ghu_first", { expires: NOW + 3_600_000 });
+    const held = gate();
+    const inFlight = arrival();
+    const { fetch } = recordingFetch(async () => {
+      inFlight.seen();
+      await held.wait;
+      return Response.json({ token: "copilot-rotated", refresh_in: 1500 });
+    });
+
+    const pending = refreshProviderGrant("github-copilot", { fetch, now: () => NOW }, dir);
+    await inFlight.reached;
+    saveOAuthGrant("github-copilot", replaced, dir);
+    held.open();
+
+    expect(await pending).toEqual(replaced);
+    expect(loadShellConfig(dir).oauthGrants?.["github-copilot"]).toEqual(replaced);
+  });
+
+  test("a grok grant replaced meanwhile with the same access token and a new refresh token is not overwritten", async () => {
+    const dir = configDir();
+    saveOAuthGrant("grok", expiredGrant("grok-old", "grok-old-refresh"), dir);
+    const replaced = expiredGrant("grok-old", "grok-other-refresh", { expires: NOW + 3_600_000 });
+    const held = gate();
+    const inFlight = arrival();
+    const { fetch } = recordingFetch(async () => {
+      inFlight.seen();
+      await held.wait;
+      return Response.json({ access_token: "grok-rotated", refresh_token: "grok-next", expires_in: 3600 });
+    });
+
+    const pending = refreshProviderGrant("grok", { fetch, now: () => NOW }, dir);
+    await inFlight.reached;
+    saveOAuthGrant("grok", replaced, dir);
+    held.open();
+
+    expect(await pending).toEqual(replaced);
+    expect(loadShellConfig(dir).oauthGrants?.grok).toEqual(replaced);
   });
 
   test("a first account logged out mid-refresh is not signed back in", async () => {
@@ -384,6 +449,202 @@ describe("an account removed while its token refresh is in flight", () => {
     await expect(pending).rejects.toThrow("login changed during token refresh");
     expect(loadShellConfig(dir).oauthGrants?.["github-copilot"]).toBeUndefined();
     expect(loadShellConfig(dir).baseUrls?.["github-copilot"]).toBeUndefined();
+  });
+
+  // Review finding ARC-R2-W2-F-001: the ChatGPT refresh writes through the same
+  // guarded write, and a removed account is answered as grok and Copilot answer it.
+  test("a ChatGPT refresh writes nothing back and does not ask to sign in to the removed id", async () => {
+    const dir = configDir();
+    const second = addProviderAccount("openai-codex", {}, dir);
+    saveOAuthGrant(second, expiredGrant("codex-old", "codex-second-refresh", { accountId: "account-second" }), dir);
+    const held = gate();
+    const inFlight = arrival();
+    const { fetch } = recordingFetch(async () => {
+      inFlight.seen();
+      await held.wait;
+      return Response.json({ access_token: jwt("account-second"), refresh_token: "codex-rotated", expires_in: 3600 });
+    });
+
+    const pending = refreshSavedGrants({ fetch, now: () => NOW }, dir, [second]);
+    await inFlight.reached;
+    removeProviderAccount(second, dir);
+    held.open();
+
+    expect(await pending).toEqual([]);
+    expect(loadShellConfig(dir).oauthGrants?.[second]).toBeUndefined();
+  });
+});
+
+describe("two refreshes of one grant at once", () => {
+  /** Holds every token request until `expected` of them are in flight, then answers each with its own tokens. */
+  function racingEndpoint(expected: number, answer: (n: number) => Response): { fetch: OAuthFetch; seen: Seen[] } {
+    let release: () => void = () => {};
+    const allInFlight = new Promise<void>((resolve) => { release = resolve; });
+    let arrived = 0;
+    return recordingFetch(async () => {
+      arrived += 1;
+      const n = arrived;
+      if (arrived === expected) release();
+      await allInFlight;
+      return answer(n);
+    });
+  }
+
+  test("two grok refreshes both end with the grant the first one stored, and neither throws", async () => {
+    const dir = configDir();
+    saveOAuthGrant("grok", expiredGrant("grok-old", "grok-old-refresh"), dir);
+    const { fetch } = racingEndpoint(2, (n) =>
+      Response.json({ access_token: `grok-rotated-${n}`, refresh_token: `grok-next-${n}`, expires_in: 3600 }));
+
+    const [a, b] = await Promise.all([
+      refreshProviderGrant("grok", { fetch, now: () => NOW }, dir),
+      refreshProviderGrant("grok", { fetch, now: () => NOW }, dir),
+    ]);
+
+    const stored = loadOAuthGrant("grok", dir);
+    expect(stored?.access).toMatch(/^grok-rotated-[12]$/);
+    expect(a).toEqual(stored);
+    expect(b).toEqual(stored);
+  });
+
+  test("two Copilot refreshes of a further account both end with the stored grant and its plan endpoint", async () => {
+    const dir = configDir();
+    const second = addProviderAccount("github-copilot", {}, dir);
+    saveOAuthGrant(second, expiredGrant("copilot-old", "ghu_second"), dir);
+    const { fetch } = racingEndpoint(2, (n) =>
+      Response.json({ token: `copilot-rotated-${n}`, refresh_in: 1500, endpoints: { api: "https://api.business.githubcopilot.com" } }));
+
+    const [a, b] = await Promise.all([
+      refreshProviderGrant(second, { fetch, now: () => NOW }, dir),
+      refreshProviderGrant(second, { fetch, now: () => NOW }, dir),
+    ]);
+
+    const stored = loadOAuthGrant(second, dir);
+    expect(stored?.access).toMatch(/^copilot-rotated-[12]$/);
+    expect(stored?.refresh).toBe("ghu_second");
+    expect(a).toEqual(stored);
+    expect(b).toEqual(stored);
+    expect(loadShellConfig(dir).baseUrls?.[second]).toBe("https://api.business.githubcopilot.com");
+  });
+
+  test("two session starts refreshing the same grok grant report no warning", async () => {
+    const dir = configDir();
+    saveOAuthGrant("grok", expiredGrant("grok-old", "grok-old-refresh"), dir);
+    const { fetch } = racingEndpoint(2, (n) =>
+      Response.json({ access_token: `grok-rotated-${n}`, refresh_token: `grok-next-${n}`, expires_in: 3600 }));
+
+    const warnings = await Promise.all([
+      refreshSavedGrants({ fetch, now: () => NOW }, dir, ["grok"]),
+      refreshSavedGrants({ fetch, now: () => NOW }, dir, ["grok"]),
+    ]);
+
+    expect(warnings).toEqual([[], []]);
+    expect(loadOAuthGrant("grok", dir)?.access).toMatch(/^grok-rotated-[12]$/);
+  });
+
+  test("a grok refresh whose spent refresh token the vendor refuses adopts the grant the winner stored", async () => {
+    const dir = configDir();
+    saveOAuthGrant("grok", expiredGrant("grok-old", "grok-old-refresh"), dir);
+    const loserInFlight = arrival();
+    let winner: Promise<unknown> = Promise.resolve();
+    let calls = 0;
+    const { fetch } = recordingFetch(async () => {
+      calls += 1;
+      if (calls === 1) {
+        await loserInFlight.reached;
+        return Response.json({ access_token: "grok-winner", refresh_token: "grok-winner-refresh", expires_in: 3600 });
+      }
+      loserInFlight.seen();
+      // xAI rotates the refresh token: once the winner has spent it, the loser's request is refused.
+      await winner;
+      return Response.json({ error: "invalid_grant" }, { status: 400 });
+    });
+
+    winner = refreshProviderGrant("grok", { fetch, now: () => NOW }, dir);
+    const loser = refreshProviderGrant("grok", { fetch, now: () => NOW }, dir);
+
+    expect((await winner as OAuthGrant | undefined)?.access).toBe("grok-winner");
+    expect((await loser)?.access).toBe("grok-winner");
+    expect(loadOAuthGrant("grok", dir)?.access).toBe("grok-winner");
+  });
+});
+
+// Review finding LOG-R2-W8-F-001: a write the guarded grant store reports as
+// failed is a failure the operator is told about, never a silent success.
+describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a grant write that cannot reach auth.json", () => {
+  /** `dir/auth.json` is a link to a file in a directory nobody may write: reads work, every write fails. */
+  function unwritableAuthJson(dir: string, seed: () => void): () => void {
+    const locked = path.join(dir, "locked");
+    mkdirSync(locked, { mode: 0o700 });
+    const target = path.join(locked, "auth.json");
+    seed();
+    renameSync(path.join(dir, "auth.json"), target);
+    symlinkSync(target, path.join(dir, "auth.json"));
+    chmodSync(locked, 0o500);
+    return () => chmodSync(locked, 0o700);
+  }
+
+  test("a Copilot sign-in that could not be saved is reported as failed", async () => {
+    const dir = configDir();
+    const restore = unwritableAuthJson(dir, () => saveOAuthGrant("grok", expiredGrant("unrelated", "unrelated-refresh"), dir));
+    try {
+      const { fetch } = recordingFetch((url) => {
+        if (url.includes("/login/device/code")) {
+          return Response.json({ device_code: "dev", user_code: "WXYZ-9", verification_uri: "https://github.com/login/device", interval: 1, expires_in: 60 });
+        }
+        if (url.includes("/login/oauth/access_token")) return Response.json({ access_token: "ghu_first" });
+        if (url === COPILOT_TOKEN_URL) return Response.json({ token: "copilot-first", refresh_in: 1500 });
+        return Response.json({ error: "unexpected" }, { status: 500 });
+      });
+
+      const result = await loginDeviceCode({ provider: "github-copilot", fetch, dir, sleep: async () => {}, onChallenge: () => {} });
+
+      expect(result.ok).toBe(false);
+      expect(result.ok === false ? result.error : "").toContain("could not be written");
+      expect(loadOAuthGrant("github-copilot", dir)).toBeUndefined();
+    } finally {
+      restore();
+    }
+  });
+
+  test("a grok refresh that could not be saved is reported by the session-start refresh", async () => {
+    const dir = configDir();
+    const restore = unwritableAuthJson(dir, () => saveOAuthGrant("grok", expiredGrant("grok-old", "grok-old-refresh"), dir));
+    try {
+      const { fetch } = recordingFetch(() => Response.json({ access_token: "grok-rotated", refresh_token: "grok-next", expires_in: 3600 }));
+
+      const warnings = await refreshSavedGrants({ fetch, now: () => NOW }, dir, ["grok"]);
+
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("could not save the refreshed login");
+      expect(loadOAuthGrant("grok", dir)?.access).toBe("grok-old");
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe("the guarded grant write", () => {
+  // Review findings ARC-R2-W1-F-001 / TST-R2-W2-F-007: the account check is by own property.
+  test("an id that names an Object.prototype member is not an account, so a further-account write is refused", () => {
+    const dir = configDir();
+    addProviderAccount("grok", {}, dir);
+    const grant = expiredGrant("never", "never-refresh");
+
+    expect(saveOAuthGrantIf("toString", grant, { account: true }, dir)).toBe("account-removed");
+    expect(Object.hasOwn(loadShellConfig(dir).oauthGrants ?? {}, "toString")).toBe(false);
+  });
+
+  test("the first ChatGPT account's grant under the legacy openai key is refreshed through the guarded write", async () => {
+    const dir = configDir();
+    saveOAuthGrant("openai", expiredGrant("legacy-access", "legacy-refresh", { accountId: "account-first" }), dir);
+    const { fetch } = recordingFetch(() =>
+      Response.json({ access_token: jwt("account-first"), refresh_token: "legacy-rotated", expires_in: 3600 }));
+
+    const refreshed = await refreshOpenAiCodexGrant({ fetch, now: () => NOW, configDir: dir });
+
+    expect(refreshed.refresh).toBe("legacy-rotated");
+    expect(loadOAuthGrant("openai-codex", dir)?.refresh).toBe("legacy-rotated");
   });
 });
 

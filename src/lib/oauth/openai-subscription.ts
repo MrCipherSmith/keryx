@@ -1,8 +1,9 @@
 import { resolve, join } from "node:path";
 import { keryxConfigDir } from "../config-dir";
 import { withFileLock } from "../fs";
+import { isFurtherAccount } from "../provider-account-records";
 import type { OAuthFetch } from "./device-code";
-import { loadOAuthGrant, saveOAuthGrant, type OAuthGrant } from "./grants";
+import { loadOAuthGrant, saveOAuthGrantIf, type OAuthGrant } from "./grants";
 import { OPENAI_CODEX_CLIENT_ID, OPENAI_CODEX_ISSUER } from "./openai-codex";
 import { codexTokenMetadata } from "./openai-token";
 export interface OpenAiCodexGrantInput {
@@ -20,6 +21,15 @@ const ACCOUNT_ID = /^[a-z0-9][a-z0-9._-]*$/i;
 /** In-flight refreshes, keyed by config dir AND account: two accounts never share one. */
 const refreshes = new Map<string, Promise<OAuthGrant>>();
 class SubscriptionAuthError extends Error {
+}
+/**
+ * A further ChatGPT account was removed while its token refresh was in flight;
+ * nothing was written. It names no login command: the id no longer exists.
+ */
+export class CodexAccountRemovedError extends SubscriptionAuthError {
+  constructor(account: string) {
+    super(`ChatGPT subscription: ${account} was removed during token refresh; nothing was saved.`);
+  }
 }
 function failure(detail: string, account: string = FIRST_ACCOUNT): Error {
   return new SubscriptionAuthError(`ChatGPT subscription: ${detail}. Run \`keryx auth login ${account}\`.`);
@@ -100,6 +110,8 @@ async function refreshWithLock(initial: OAuthGrant, input: OpenAiCodexGrantInput
 }
 async function refreshGrant(grant: OAuthGrant, input: OpenAiCodexGrantInput, account: string): Promise<OAuthGrant> {
   const now = input.now ?? Date.now;
+  // Read before the request: once the account is removed it reads as a first account.
+  const further = isFurtherAccount(account, input.configDir);
   try {
     const response = await input.fetch(`${OPENAI_CODEX_ISSUER}/oauth/token`, {
       method: "POST", signal: AbortSignal.timeout(30000),
@@ -128,11 +140,17 @@ async function refreshGrant(grant: OAuthGrant, input: OpenAiCodexGrantInput, acc
       next.expires = expires;
     else
       delete next.expires;
-    // Do not resurrect a grant after logout or replace a newer login while refresh was in flight.
-    const current = loadOAuthGrant(account, input.configDir);
-    if (current?.access !== grant.access || current.refresh !== grant.refresh)
+    // Do not resurrect a grant after a removal or logout, or replace a newer login,
+    // while the refresh was in flight: checked inside the write (login.ts does the same).
+    const saved = saveOAuthGrantIf(account, next,
+      { account: further, expected: { access: grant.access, ...(grant.refresh !== undefined ? { refresh: grant.refresh } : {}) } },
+      input.configDir);
+    if (saved === "account-removed")
+      throw new CodexAccountRemovedError(account);
+    if (saved === "grant-changed")
       throw failure("login changed during token refresh", account);
-    saveOAuthGrant(account, next, input.configDir);
+    if (saved === "failed")
+      throw failure("could not save refreshed login", account);
     const persisted = loadOAuthGrant(account, input.configDir);
     if (persisted?.access !== next.access || persisted.refresh !== next.refresh)
       throw failure("could not save refreshed login", account);

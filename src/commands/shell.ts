@@ -62,7 +62,7 @@ import { createSessionRoutingCatalogue } from "../harness/routing/session-catalo
 import { loadRankHints } from "../harness/routing/model-profile";
 import { providerByName, resolveProviderModelParamsByName } from "./providers";
 import { makeProvider } from "../harness/provider/make-provider";
-import { accountCredentialEnv, providerTypeOf } from "../lib/provider-accounts";
+import { accountCredentialEnv, isFurtherAccount, providerTypeOf } from "../lib/provider-accounts";
 import type {
   NormalizedMessage,
   NormalizedRequest,
@@ -1482,7 +1482,7 @@ export function realMakeProvider(write: (s: string) => void): ShellDeps["makePro
  * no copy of that rule.
  */
 function oauthCredentialsFor(name: string): { credentials?: Record<string, string | undefined> } {
-  if (name !== providerTypeOf(name)) return {};
+  if (isFurtherAccount(name)) return {};
   // Platform keys and ChatGPT OAuth are distinct authorities. The subscription
   // factory resolves its grant per turn; neither belongs in API-key env slots.
   if (name === "openai" || name === "openai-codex") return {};

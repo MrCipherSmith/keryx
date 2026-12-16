@@ -8,8 +8,8 @@
 // `openai-codex`-type account. `provider-accounts` imports this module back, so
 // its helpers are called inside functions only, never at module top level.
 import { codexTokenMetadata } from "./openai-token";
-import { providerTypeOf } from "../provider-account-records";
-import { loadShellConfig, noteSavedCredentialEnv, updateShellConfig } from "../shell-config";
+import { ownAccountRecord, providerTypeOf } from "../provider-account-records";
+import { loadShellConfig, noteSavedCredentialEnv, updateShellConfig, type ShellConfig } from "../shell-config";
 
 export type OAuthGrantMethod = "device-code" | "oauth-pkce-loopback";
 
@@ -35,17 +35,24 @@ function isFirstCodexAccount(provider: string, dir?: string): boolean {
   return provider === CODEX_TYPE && providerTypeOf(provider, dir) === CODEX_TYPE;
 }
 
+/** `provider`'s stored grant in `config`, the first ChatGPT account's legacy key included; read from `config` alone. */
+function storedGrantIn(config: ShellConfig, provider: string): OAuthGrant | undefined {
+  const grants = config.oauthGrants;
+  if (grants === undefined) return undefined;
+  const own = Object.hasOwn(grants, provider) ? grants[provider] : undefined;
+  if (own !== undefined) return own;
+  const firstCodex = provider === CODEX_TYPE &&
+    (ownAccountRecord(config.providerAccounts, provider)?.type ?? provider) === CODEX_TYPE;
+  return firstCodex ? grants[LEGACY_CODEX_KEY] : undefined;
+}
+
 /** Whether `provider`'s grant is a ChatGPT token whose JWT carries the account id and expiry. */
 function isCodexGrant(provider: string, dir?: string): boolean {
   return provider === LEGACY_CODEX_KEY || providerTypeOf(provider, dir) === CODEX_TYPE;
 }
 
 export function loadOAuthGrant(provider: string, dir?: string): OAuthGrant | undefined {
-  const grants = loadShellConfig(dir).oauthGrants;
-  if (grants === undefined) {
-    return undefined;
-  }
-  const grant = grants[provider] ?? (isFirstCodexAccount(provider, dir) ? grants[LEGACY_CODEX_KEY] : undefined);
+  const grant = storedGrantIn(loadShellConfig(dir), provider);
   if (grant === undefined || typeof grant.access !== "string" || grant.access.length === 0) {
     return undefined;
   }
@@ -96,12 +103,12 @@ export function saveOAuthGrantIf(
   let refused: "account-removed" | "grant-changed" | undefined;
   const outcome = updateShellConfig((current) => {
     refused = undefined;
-    if (guard.account === true && current.providerAccounts?.[provider] === undefined) {
+    if (guard.account === true && ownAccountRecord(current.providerAccounts, provider) === undefined) {
       refused = "account-removed";
       return undefined;
     }
     if (guard.expected !== undefined) {
-      const stored = current.oauthGrants?.[provider];
+      const stored = storedGrantIn(current, provider);
       if (stored?.access !== guard.expected.access || stored.refresh !== guard.expected.refresh) {
         refused = "grant-changed";
         return undefined;

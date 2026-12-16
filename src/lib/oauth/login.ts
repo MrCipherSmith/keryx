@@ -1,4 +1,4 @@
-import { providerTypeOf } from "../provider-account-records";
+import { isFurtherAccount, providerTypeOf } from "../provider-account-records";
 import { catalogRefusal, deviceCodeMethodLabel, GITHUB_COPILOT_DEVICE, XAI_GROK_DEVICE, authCatalogEntry } from "./catalog";
 import { exchangeGithubTokenForCopilot } from "./copilot";
 import {
@@ -20,7 +20,7 @@ import {
   type OAuthGrant,
 } from "./grants";
 import { pollCodexDeviceToken, requestCodexDeviceCode, type CodexTokenSet } from "./openai-codex";
-import { refreshOpenAiCodexGrant } from "./openai-subscription";
+import { CodexAccountRemovedError, refreshOpenAiCodexGrant } from "./openai-subscription";
 
 // Flow 542: `provider` may be an account id (`openai-codex-2`, `github-copilot-2`).
 // Every catalogue check and endpoint choice decides by the account's TYPE; the
@@ -29,9 +29,14 @@ import { refreshOpenAiCodexGrant } from "./openai-subscription";
 // A login or refresh awaits the vendor before it writes, and the account may be
 // removed (or logged out) meanwhile; every write after that await goes through
 // `saveOAuthGrantIf`, which writes nothing once a further account's record is
-// gone or, for a refresh, once the grant it started from was replaced.
+// gone or, for a refresh, once the grant it started from was replaced. Whether
+// the id is a further account is read BEFORE that await: read after it, a
+// removed account would look like a first account and be written back.
 
 const CODEX_TYPE = "openai-codex";
+
+/** What the operator is told when auth.json could not be written (the `failed` outcome). */
+const LOGIN_NOT_SAVED = "Could not save the login: auth.json could not be written. Check the Keryx config directory permissions.";
 
 export interface LoginChallenge {
   userCode: string;
@@ -130,7 +135,7 @@ export async function loginDeviceCode(input: DeviceLoginInput): Promise<DeviceLo
     return { ok: false, error: `${input.provider} does not support device authorization` };
   }
   // A further account has a record; the first account of a type has none to lose.
-  const further = type !== input.provider;
+  const further = isFurtherAccount(input.provider, input.dir);
   try {
     const { tokens, apiBaseUrl } =
       type === CODEX_TYPE
@@ -145,8 +150,8 @@ export async function loginDeviceCode(input: DeviceLoginInput): Promise<DeviceLo
     if (saved === "account-removed") {
       return { ok: false, error: `${input.provider} was removed while signing in; nothing was saved.` };
     }
-    if (type === CODEX_TYPE && loadOAuthGrant(input.provider, input.dir)?.access !== tokens.accessToken) {
-      throw new DeviceCodeError("failed", "Could not save ChatGPT login securely. Check the Keryx config directory permissions.");
+    if (saved === "failed") {
+      return { ok: false, error: LOGIN_NOT_SAVED };
     }
     return { ok: true, provider: input.provider };
   } catch (err) {
@@ -206,7 +211,13 @@ export async function refreshProviderGrant(
   const type = providerTypeOf(account, dir);
   if (type === CODEX_TYPE) {
     if (loadOAuthGrant(account, dir) === undefined) return undefined;
-    return refreshOpenAiCodexGrant({ ...http, account, ...(dir !== undefined ? { configDir: dir } : {}) });
+    try {
+      return await refreshOpenAiCodexGrant({ ...http, account, ...(dir !== undefined ? { configDir: dir } : {}) });
+    } catch (error) {
+      // A removed account has no grant, as if it had never had one (as for grok and Copilot below).
+      if (error instanceof CodexAccountRemovedError) return undefined;
+      throw error;
+    }
   }
   const grant = loadOAuthGrant(provider, dir);
   if (grant === undefined || !grantNeedsRefresh(grant, http.now)) {
@@ -215,38 +226,27 @@ export async function refreshProviderGrant(
   if (grant.refresh === undefined) {
     return grant;
   }
-  const endpoints = deviceEndpointsFor(type);
+  const refresh = grant.refresh;
+  const further = isFurtherAccount(provider, dir);
   let next: OAuthGrant;
   let apiBaseUrl: string | undefined;
-  if (type === "github-copilot") {
-    const copilot = await exchangeGithubTokenForCopilot(grant.refresh, http);
-    apiBaseUrl = copilot.apiBaseUrl;
-    next = grantFromTokens("device-code", {
-      accessToken: copilot.accessToken,
-      refreshToken: grant.refresh,
-      ...(copilot.expiresInSeconds !== undefined ? { expiresInSeconds: copilot.expiresInSeconds } : {}),
-    }, http.now);
-  } else {
-    const tokens = await refreshAccessToken(
-      {
-        tokenEndpoint: endpoints.tokenEndpoint,
-        clientId: endpoints.clientId,
-        refreshToken: grant.refresh,
-        ...(endpoints.headers !== undefined ? { headers: endpoints.headers } : {}),
-      },
-      http,
-    );
-    next = grantFromTokens("device-code", tokens, http.now);
+  try {
+    ({ next, apiBaseUrl } = await requestRefreshedGrant(type, refresh, http));
+  } catch (error) {
+    // Another keryx process may have refreshed this grant first and spent a
+    // rotating refresh token: its grant is then the answer, not a re-login.
+    const adopted = grantStoredMeanwhile(provider, grant, http.now, dir);
+    if (adopted !== undefined) return adopted;
+    throw error;
   }
-  next.lastRefreshedAt = new Date((http.now ?? Date.now)()).toISOString();
   // Written only if the account still exists and still holds the grant this
   // refresh started from: a removal or logout meanwhile is never undone.
   const saved = saveOAuthGrantIf(
     provider,
     next,
     {
-      account: type !== provider,
-      expected: { access: grant.access, refresh: grant.refresh },
+      account: further,
+      expected: { access: grant.access, refresh },
       ...(apiBaseUrl !== undefined ? { baseUrl: apiBaseUrl } : {}),
     },
     dir,
@@ -254,9 +254,67 @@ export async function refreshProviderGrant(
   // A removed account has no grant, as if it had never had one.
   if (saved === "account-removed") return undefined;
   if (saved === "grant-changed") {
+    // Lost a race with another refresh (or a new login): adopt what it stored.
+    // A logout, or a replacement that itself needs a refresh, is reported.
+    const adopted = grantStoredMeanwhile(provider, grant, http.now, dir);
+    if (adopted !== undefined) return adopted;
     throw new DeviceCodeError("failed", "login changed during token refresh");
   }
+  if (saved === "failed") {
+    throw new DeviceCodeError("failed", "could not save the refreshed login; auth.json could not be written");
+  }
   return next;
+}
+
+/** Ask the type's token endpoint for a fresh grant (and, for Copilot, the plan endpoint). */
+async function requestRefreshedGrant(
+  type: string,
+  refresh: string,
+  http: { fetch: import("./device-code").OAuthFetch; signal?: AbortSignal; now?: () => number },
+): Promise<{ next: OAuthGrant; apiBaseUrl: string | undefined }> {
+  const endpoints = deviceEndpointsFor(type);
+  let next: OAuthGrant;
+  let apiBaseUrl: string | undefined;
+  if (type === "github-copilot") {
+    const copilot = await exchangeGithubTokenForCopilot(refresh, http);
+    apiBaseUrl = copilot.apiBaseUrl;
+    next = grantFromTokens("device-code", {
+      accessToken: copilot.accessToken,
+      refreshToken: refresh,
+      ...(copilot.expiresInSeconds !== undefined ? { expiresInSeconds: copilot.expiresInSeconds } : {}),
+    }, http.now);
+  } else {
+    const tokens = await refreshAccessToken(
+      {
+        tokenEndpoint: endpoints.tokenEndpoint,
+        clientId: endpoints.clientId,
+        refreshToken: refresh,
+        ...(endpoints.headers !== undefined ? { headers: endpoints.headers } : {}),
+      },
+      http,
+    );
+    next = grantFromTokens("device-code", tokens, http.now);
+  }
+  next.lastRefreshedAt = new Date((http.now ?? Date.now)()).toISOString();
+  return { next, apiBaseUrl };
+}
+
+/**
+ * The grant stored under `provider` now, when it replaced the one a refresh
+ * started from and is usable as it is: not expired and not itself due for a
+ * refresh. `undefined` for a logout (nothing stored) or a stale replacement.
+ */
+function grantStoredMeanwhile(
+  provider: string,
+  started: OAuthGrant,
+  now: (() => number) | undefined,
+  dir?: string,
+): OAuthGrant | undefined {
+  const stored = loadOAuthGrant(provider, dir);
+  if (stored === undefined) return undefined;
+  if (stored.access === started.access && stored.refresh === started.refresh) return undefined;
+  if (stored.expires !== undefined && stored.expires <= (now ?? Date.now)()) return undefined;
+  return grantNeedsRefresh(stored, now) ? undefined : stored;
 }
 
 /** Provider types whose stored grant a session refreshes before building a provider from it. */
