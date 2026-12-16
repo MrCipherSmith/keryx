@@ -1473,21 +1473,23 @@ export function realMakeProvider(write: (s: string) => void): ShellDeps["makePro
  * into every child process the session later spawns. An explicit environment key
  * still wins: an operator who exported one is making a choice.
  *
- * Flow 542: `name` may be an account id. The env key is the first account's, so
- * for a further account it never wins and is never handed over: that account's
- * own grant is, or nothing (`makeProvider` then fails closed for it).
+ * Flow 542: this hand-off is the first account's only. A further account's
+ * credential (its own key, else its grant for the OAuth-access types) is
+ * resolved by the account layer (`accountCredentialEnv`) inside `makeProvider`,
+ * which never lets the first account's env key stand in for it — the shell keeps
+ * no copy of that rule.
  */
 function oauthCredentialsFor(name: string): { credentials?: Record<string, string | undefined> } {
-  const type = providerTypeOf(name);
+  if (name !== providerTypeOf(name)) return {};
   // Platform keys and ChatGPT OAuth are distinct authorities. The subscription
   // factory resolves its grant per turn; neither belongs in API-key env slots.
-  if (type === "openai" || type === "openai-codex") return {};
-  const definition = providerByName(type);
+  if (name === "openai" || name === "openai-codex") return {};
+  const definition = providerByName(name);
   const envKey = definition?.envKey;
   if (envKey === undefined) return {};
 
   const fromEnv = process.env[envKey];
-  if (name === type && fromEnv !== undefined && fromEnv.length > 0) return {};
+  if (fromEnv !== undefined && fromEnv.length > 0) return {};
 
   const grant = loadOAuthGrant(name);
   if (grant === undefined || grant.access.length === 0) return {};

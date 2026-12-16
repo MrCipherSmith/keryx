@@ -16,9 +16,14 @@
 //                           a provider the harness cannot reason about).
 //
 // Resolution order (first match wins): env override -> explicit -> tier ->
-// inherit(parent). Pure and deterministic: no clock/RNG/network/fs; identical
-// inputs yield deep-equal output. All non-determinism (credential detection, env
-// reading, tier config) is injected via `deps`.
+// inherit(parent). `resolveChildModel` is pure and deterministic: no clock/RNG/
+// network/fs; identical inputs yield deep-equal output. All non-determinism
+// (credential detection, env reading, tier config, and the provider classifier's
+// config read) is injected via `deps`. The classifiers this module exports are the
+// one exception to "no fs": `classifyProvider` is pure, while `providerClassIn(dir)`
+// (and `providerClass`, its user-data-dir binding) reads the custom providers and
+// stored accounts of the dir its wiring passes — flow 542, accounts are classified
+// by their stored type.
 import { OPENAI_COMPAT_PROVIDERS, providerByName } from "../../commands/providers";
 import { providerTypeOf } from "../../lib/provider-accounts";
 import { axesOf } from "../policy/ranks";
@@ -49,7 +54,7 @@ export type ChildModelRequest =
 /** Provider classes the network gate reasons about. */
 export type ProviderClass = "local" | "network" | "unknown";
 
-/** Injected, deterministic inputs for {@link resolveChildModel}. */
+/** Injected inputs for {@link resolveChildModel}; every read of the outside world is behind one of them. */
 export interface ResolveChildModelDeps {
   /**
    * The parent's already-detected, credentialed provider set. A child can never
@@ -65,7 +70,11 @@ export interface ResolveChildModelDeps {
   envOverride?: ModelSelection;
   /** The child's already-resolved policy profile (drives the G2 network gate). */
   policy: PolicyProfile;
-  /** Classifier used by the G2/G3 gates. Injected for testability. */
+  /**
+   * Classifier used by the G2/G3 gates. Injected: the wiring binds the config dir
+   * an account id is resolved in (`providerClassIn(dir)`), or a test passes a stub.
+   * Any I/O happens here, never in `resolveChildModel` itself.
+   */
   providerClass: (id: string) => ProviderClass;
 }
 
@@ -82,28 +91,52 @@ export type ResolveChildModelResult =
  */
 const NATIVE_NETWORK_PROVIDER_IDS: ReadonlySet<string> = new Set<string>(["anthropic", "openai-codex", "gemini"]);
 
+const BUILTIN_COMPAT_PROVIDER_IDS: ReadonlySet<string> = new Set<string>(OPENAI_COMPAT_PROVIDERS.map((p) => p.name));
+
 /**
- * Classify a provider id for the model gates. `ollama` is loopback-local;
- * the native network providers (`anthropic`, `openai-codex`, `gemini`) and every
- * registered OpenAI-compatible provider are network-class;
- * anything else is `unknown` (and thus denied on the orchestrated child path).
- * A further account (`anthropic-2`, `deepseek-2`) is classified by its stored
- * type, read from the default config dir; an id that is neither a provider nor
- * a stored account stays `unknown`.
+ * Classify a provider id whose stored `type` the caller already resolved (the id
+ * itself for a provider that is not an account). `ollama` is loopback-local; the
+ * native network providers (`anthropic`, `openai-codex`, `gemini`) and every
+ * built-in OpenAI-compatible provider are network-class, and so is a further
+ * account of one of them (`anthropic-2`, `deepseek-2`); anything else is
+ * `unknown` (and thus denied on the orchestrated child path). Pure: no I/O.
  */
-export function providerClass(id: string): ProviderClass {
+export function classifyProvider(id: string, type: string): ProviderClass {
   if (id === "ollama") return "local";
-  if (NATIVE_NETWORK_PROVIDER_IDS.has(id)) return "network";
-  if (providerByName(id) !== undefined) return "network";
-  if (NATIVE_NETWORK_PROVIDER_IDS.has(providerTypeOf(id))) return "network";
+  if (NATIVE_NETWORK_PROVIDER_IDS.has(id) || BUILTIN_COMPAT_PROVIDER_IDS.has(id)) return "network";
+  if (NATIVE_NETWORK_PROVIDER_IDS.has(type) || BUILTIN_COMPAT_PROVIDER_IDS.has(type)) return "network";
   return "unknown";
 }
 
-/** The full set of provider ids {@link providerClass} classifies as non-`unknown`. */
+/**
+ * The {@link ResolveChildModelDeps.providerClass} classifier bound to a config
+ * dir. Built-in ids are classified without I/O; any other id is looked up in
+ * `configDir` (the user data dir when omitted): an operator-defined custom
+ * provider (`llm-providers.json`) or a stored account (`auth.json`) is
+ * classified by its type, and an id that is neither stays `unknown`. This is
+ * the one place the classifier reads config — the wiring chooses the dir.
+ */
+export function providerClassIn(configDir?: string): (id: string) => ProviderClass {
+  return (id) => {
+    const builtin = classifyProvider(id, id);
+    if (builtin !== "unknown") return builtin;
+    if (providerByName(id, configDir) !== undefined) return "network";
+    return classifyProvider(id, providerTypeOf(id, configDir));
+  };
+}
+
+/** {@link providerClassIn} over the user data dir — for wirings that have no session config dir of their own. */
+export const providerClass: (id: string) => ProviderClass = providerClassIn();
+
+/**
+ * The built-in provider ids {@link classifyProvider} classifies as non-`unknown`
+ * by id alone. Custom providers and further accounts are classified through the
+ * config dir {@link providerClassIn} is bound to, so they are not listed here.
+ */
 export const KNOWN_PROVIDER_IDS: ReadonlySet<string> = new Set<string>([
   ...NATIVE_NETWORK_PROVIDER_IDS,
   "ollama",
-  ...OPENAI_COMPAT_PROVIDERS.map((p) => p.name),
+  ...BUILTIN_COMPAT_PROVIDER_IDS,
 ]);
 
 /**

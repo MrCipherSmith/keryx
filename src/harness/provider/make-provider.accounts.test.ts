@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { saveOAuthGrant } from "../../lib/oauth/grants";
 import { addProviderAccount } from "../../lib/provider-accounts";
-import { envWithSavedApiKeys, loadShellConfig, saveApiKey } from "../../lib/shell-config";
+import { envWithSavedApiKeys, loadShellConfig, saveApiKey, saveProviderBaseUrl } from "../../lib/shell-config";
 import { AnthropicProvider } from "./anthropic/anthropic-provider";
 import { FakeProvider } from "./fake-provider";
 import { makeProvider, providerDescriptorId } from "./make-provider";
@@ -15,6 +15,8 @@ import type { NormalizedRequest, ProviderPort } from "./types";
 
 const FIRST_KEY = "first-account-key";
 const SECOND_KEY = "second-account-key";
+const SAVED_ENDPOINT = "https://gateway.example.test";
+const EXPLICIT_ENDPOINT = "https://explicit.example.test";
 const textStream = readFileSync(path.join(import.meta.dir, "openai/fixtures/text-stream.SYNTHETIC.sse"), "utf8");
 
 const roots: string[] = [];
@@ -127,6 +129,34 @@ describe("makeProvider — API-key accounts", () => {
     const ungranted = makeProvider(second, "deepseek-chat", { fetch: capturingFetch().fetch, configDir: dir, credentials: {} });
     expect(ungranted).toBeInstanceOf(FakeProvider);
   });
+
+  // review-security-code w3 F-001: callers that pass no baseUrl (review agents, the
+  // external worker, routed unattended runs) must still reach the account's endpoint.
+  test("a further account built without a baseUrl goes to the endpoint saved for it, with its own key", async () => {
+    const dir = configDir();
+    const second = addProviderAccount("deepseek", { apiKey: SECOND_KEY }, dir);
+    saveProviderBaseUrl(second, SAVED_ENDPOINT, dir);
+    const capture = capturingFetch();
+    await drain(
+      makeProvider(second, "deepseek-chat", { fetch: capture.fetch, configDir: dir, credentials: { DEEPSEEK_API_KEY: FIRST_KEY } }),
+      request(second, "deepseek-chat"),
+    );
+    expect(capture.calls).toHaveLength(1);
+    expect(capture.calls[0]!.url.startsWith(`${SAVED_ENDPOINT}/`)).toBe(true);
+    expect(capture.calls[0]!.headers.get("authorization")).toBe(`Bearer ${SECOND_KEY}`);
+  });
+
+  test("an explicit baseUrl still wins over the endpoint saved for the account", async () => {
+    const dir = configDir();
+    const second = addProviderAccount("deepseek", { apiKey: SECOND_KEY }, dir);
+    saveProviderBaseUrl(second, SAVED_ENDPOINT, dir);
+    const capture = capturingFetch();
+    await drain(
+      makeProvider(second, "deepseek-chat", { fetch: capture.fetch, configDir: dir, env: {}, baseUrl: EXPLICIT_ENDPOINT }),
+      request(second, "deepseek-chat"),
+    );
+    expect(capture.calls[0]!.url.startsWith(`${EXPLICIT_ENDPOINT}/`)).toBe(true);
+  });
 });
 
 describe("makeProvider — ChatGPT subscription accounts", () => {
@@ -153,31 +183,92 @@ describe("makeProvider — ChatGPT subscription accounts", () => {
 
 describe("the shell's provider factory", () => {
   // `realMakeProvider` reads the user config dir, `process.env` and `globalThis.fetch`;
-  // all three are pointed at fixtures for this test and restored after it.
-  test("a second grok account gets its own grant even when the first account's key is exported", async () => {
-    const saved = { xdg: process.env.XDG_DATA_HOME, xai: process.env.XAI_API_KEY, fetch: globalThis.fetch };
+  // all three are pointed at fixtures for each test and restored after it.
+  async function withShellFixture(
+    exported: Record<string, string>,
+    body: (dir: string, factory: typeof import("../../commands/shell").realMakeProvider) => Promise<void>,
+  ): Promise<void> {
+    const keys = ["XDG_DATA_HOME", ...Object.keys(exported)];
+    const saved = new Map(keys.map((key) => [key, process.env[key]]));
+    const savedFetch = globalThis.fetch;
     const home = configDir();
-    const dir = path.join(home, "keryx");
-    const capture = capturingFetch();
     try {
       process.env.XDG_DATA_HOME = home;
-      process.env.XAI_API_KEY = "grok-first-exported";
-      globalThis.fetch = capture.fetch;
-      const second = addProviderAccount("grok", {}, dir);
-      saveOAuthGrant(second, { method: "device-code", access: "grok-second-access", obtainedAt: new Date().toISOString() }, dir);
+      for (const [key, value] of Object.entries(exported)) process.env[key] = value;
       const { realMakeProvider } = await import("../../commands/shell");
-      await drain(realMakeProvider(() => {})(second, "grok-4"), request(second, "grok-4"));
-      const unsigned = addProviderAccount("grok", {}, dir);
-      expect(realMakeProvider(() => {})(unsigned, "grok-4")).toBeInstanceOf(FakeProvider);
+      await body(path.join(home, "keryx"), realMakeProvider);
     } finally {
-      for (const [key, value] of [["XDG_DATA_HOME", saved.xdg], ["XAI_API_KEY", saved.xai]] as const) {
+      for (const [key, value] of saved) {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
       }
-      globalThis.fetch = saved.fetch;
+      globalThis.fetch = savedFetch;
     }
+  }
+
+  // End to end through the shell factory: the account's credential is resolved by
+  // `accountCredentialEnv` inside `makeProvider`; the shell keeps no copy of that rule.
+  test("end to end, a second grok account is built with its own grant even when the first account's key is exported", async () => {
+    const capture = capturingFetch();
+    await withShellFixture({ XAI_API_KEY: "grok-first-exported" }, async (dir, realMakeProvider) => {
+      globalThis.fetch = capture.fetch;
+      const second = addProviderAccount("grok", {}, dir);
+      saveOAuthGrant(second, { method: "device-code", access: "grok-second-access", obtainedAt: new Date().toISOString() }, dir);
+      await drain(realMakeProvider(() => {})(second, "grok-4"), request(second, "grok-4"));
+      const unsigned = addProviderAccount("grok", {}, dir);
+      expect(realMakeProvider(() => {})(unsigned, "grok-4")).toBeInstanceOf(FakeProvider);
+    });
     expect(capture.calls).toHaveLength(1);
     expect(capture.calls[0]?.headers.get("authorization")).toBe("Bearer grok-second-access");
+  });
+
+  test("the first grok account still gets its saved grant when no key is exported", async () => {
+    const capture = capturingFetch();
+    await withShellFixture({}, async (dir, realMakeProvider) => {
+      const savedKey = process.env.XAI_API_KEY;
+      delete process.env.XAI_API_KEY;
+      try {
+        globalThis.fetch = capture.fetch;
+        saveOAuthGrant("grok", { method: "device-code", access: "grok-first-access", obtainedAt: new Date().toISOString() }, dir);
+        await drain(realMakeProvider(() => {})("grok", "grok-4"), request("grok", "grok-4"));
+      } finally {
+        if (savedKey !== undefined) process.env.XAI_API_KEY = savedKey;
+      }
+    });
+    expect(capture.calls[0]?.headers.get("authorization")).toBe("Bearer grok-first-access");
+  });
+
+  // review-testing-practices w2 F-003: the note names the account that lacks a
+  // credential, and the first account's exported key does not silence it.
+  test("a key-less second anthropic account is named in the missing-credential note though ANTHROPIC_API_KEY is exported", async () => {
+    await withShellFixture({ ANTHROPIC_API_KEY: FIRST_KEY }, async (dir, realMakeProvider) => {
+      const second = addProviderAccount("anthropic", {}, dir);
+      const written: string[] = [];
+      expect(realMakeProvider((s) => written.push(s))(second, "claude-x")).toBeInstanceOf(FakeProvider);
+      expect(written.join("")).toContain(`the ${second} provider needs a credential`);
+
+      const firstNotes: string[] = [];
+      realMakeProvider((s) => firstNotes.push(s))("anthropic", "claude-x");
+      expect(firstNotes).toEqual([]);
+    });
+  });
+
+  test("a key-less second openrouter account is named in the missing-credential note though OPENROUTER_API_KEY is exported", async () => {
+    await withShellFixture({ OPENROUTER_API_KEY: FIRST_KEY }, async (dir, realMakeProvider) => {
+      const second = addProviderAccount("openrouter", {}, dir);
+      const written: string[] = [];
+      expect(realMakeProvider((s) => written.push(s))(second, "openrouter/auto")).toBeInstanceOf(FakeProvider);
+      expect(written.join("")).toContain(`the ${second} provider needs a credential`);
+    });
+  });
+
+  test("a second anthropic account with its own key gets no missing-credential note", async () => {
+    await withShellFixture({}, async (dir, realMakeProvider) => {
+      const second = addProviderAccount("anthropic", { apiKey: SECOND_KEY }, dir);
+      const written: string[] = [];
+      expect(realMakeProvider((s) => written.push(s))(second, "claude-x")).toBeInstanceOf(AnthropicProvider);
+      expect(written).toEqual([]);
+    });
   });
 });
 

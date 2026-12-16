@@ -6,14 +6,20 @@
 //   - AC4 KERYX_SUBAGENT_MODEL parsing precedence; literal "inherit" == unset
 //   - AC5 providerClass over the real registry + zero new deps (import-only)
 //   - AC6 determinism (identical inputs deep-equal; no clock/RNG)
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { OPENAI_COMPAT_PROVIDERS } from "../../commands/providers";
+import { addProviderAccount } from "../../lib/provider-accounts";
 import type { PolicyProfile, PolicyOutcome, PolicyTrustMode } from "../policy/types";
 import {
+  classifyProvider,
   KNOWN_PROVIDER_IDS,
   parseDispatchModel,
   parseEnvModel,
   providerClass,
+  providerClassIn,
   resolveChildModel,
   type ChildModelRequest,
   type ModelSelection,
@@ -230,6 +236,47 @@ describe("providerClass — AC5 registry coverage", () => {
     }
     expect(KNOWN_PROVIDER_IDS.has("anthropic")).toBe(true);
     expect(KNOWN_PROVIDER_IDS.has("ollama")).toBe(true);
+  });
+});
+
+// Flow 542 (review-architecture w3 F-011): the config read an account id needs is
+// the classifier's explicit input — a config dir bound by the wiring, or a type the
+// caller resolved — not an ambient read of the default auth.json.
+describe("provider classification of accounts — the config dir is an explicit input", () => {
+  const roots: string[] = [];
+  afterEach(() => {
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  });
+  const tempDir = (): string => {
+    const root = mkdtempSync(path.join(tmpdir(), "keryx-child-model-class-"));
+    roots.push(root);
+    return root;
+  };
+
+  test("providerClassIn(dir) classifies the further accounts stored in that dir by type", () => {
+    const dir = tempDir();
+    const claude = addProviderAccount("anthropic", {}, dir);
+    const codex = addProviderAccount("openai-codex", {}, dir);
+    const deepseek = addProviderAccount("deepseek", {}, dir);
+    const classify = providerClassIn(dir);
+    expect(classify(claude)).toBe("network");
+    expect(classify(codex)).toBe("network");
+    expect(classify(deepseek)).toBe("network");
+    expect(classify("ollama")).toBe("local");
+    expect(classify("deepseek-7")).toBe("unknown");
+  });
+
+  test("an account id stored only in another dir stays unknown", () => {
+    const dir = tempDir();
+    const claude = addProviderAccount("anthropic", {}, dir);
+    expect(providerClassIn(tempDir())(claude)).toBe("unknown");
+  });
+
+  test("classifyProvider is pure over (id, type)", () => {
+    expect(classifyProvider("anthropic-2", "anthropic")).toBe("network");
+    expect(classifyProvider("deepseek-2", "deepseek")).toBe("network");
+    expect(classifyProvider("ollama", "ollama")).toBe("local");
+    expect(classifyProvider("mystery-2", "mystery-2")).toBe("unknown");
   });
 });
 

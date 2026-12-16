@@ -31,7 +31,7 @@ import { OPENAI_CODEX_PICKER } from "../commands/subscription-models";
 import { providerReportsUsage } from "../commands/trigger-dispatch";
 import { providerClass } from "../harness/child/model";
 import { defaultModelFor, hasCredential } from "../harness/provider/single-turn";
-import { loadModelProfiles, profileKey, setModelProfileField } from "../harness/routing/model-profile";
+import { loadModelProfiles, profileKey, refreshModelProfiles, setModelProfileField } from "../harness/routing/model-profile";
 import { replaceRoutingLayer, setRoutingCategory } from "../harness/routing/settings";
 import { makeDeskReviewProvider, resolveDeskReviewModel } from "../commands/review-desk-provider";
 import { estimateTaskCostUsd, estimateTurnCostUsd } from "../harness/routing/turn-cost";
@@ -322,7 +322,7 @@ describe("discovery", () => {
     const deepseek = addProviderAccount("deepseek", {}, dir);
     const own = addProviderAccount("deepseek", {}, dir);
     await setModelProfileField("deepseek", "deepseek-chat", { field: "contextLength", value: 64_000 }, dir);
-    await setModelProfileField(own, "deepseek-reasoner", { field: "contextLength", value: 32_000 }, dir);
+    await refreshModelProfiles(own, ["deepseek-reasoner"], {}, { dir });
     const profiles = loadModelProfiles(dir);
     const curated = profiles[profileKey("anthropic", "claude-sonnet-5")]!;
     expect(profiles[profileKey(claude, "claude-sonnet-5")]).toEqual({ ...curated, providerId: claude });

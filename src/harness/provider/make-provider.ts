@@ -24,7 +24,8 @@
 // Flow 542 T6: `name` may be an account id (`deepseek-2`, `openai-codex-2`).
 // Construction branches on the account's TYPE (`providerTypeOf`), takes the
 // credential from `accountCredentialEnv` (the account's own key, or none — never
-// the first account's), and hands a codex account its own grant.
+// the first account's), hands a codex account its own grant, and builds a further
+// compat account against its own endpoint when the caller passes no `baseUrl`.
 import { providerByName, resolveCompatReasoningPreset, resolveProviderBaseUrl } from "../../commands/providers";
 import { extraRequestHeaders } from "../../lib/oauth/catalog";
 import { ensureOpenAiCodexGrant } from "../../lib/oauth/openai-subscription";
@@ -111,7 +112,7 @@ export function makeProvider(name: string, _model: string, opts: MakeProviderOpt
       : undefined);
     return new OpenAiCodexProvider({ fetch: opts.fetch, ...(authorize === undefined ? {} : { authorize }) });
   }
-  return makeKeyedProvider(type, env, opts);
+  return makeKeyedProvider(name, type, env, opts);
 }
 
 /**
@@ -149,7 +150,7 @@ export function providerDescriptorId(name: string, configDir?: string): string {
 const FAKE_PROVIDER_ID = "fake-provider";
 
 /** Every provider type that is built from an API key or the loopback grant (all but `openai-codex`). */
-function makeKeyedProvider(type: string, env: Record<string, string | undefined>, opts: MakeProviderOpts): ProviderPort {
+function makeKeyedProvider(name: string, type: string, env: Record<string, string | undefined>, opts: MakeProviderOpts): ProviderPort {
   if (type === "anthropic") {
     const apiKey = env.ANTHROPIC_API_KEY;
     if (apiKey === undefined || apiKey.length === 0) {
@@ -187,7 +188,12 @@ function makeKeyedProvider(type: string, env: Record<string, string | undefined>
   // with a bearer credential read from its `envKey` when required by the
   // provider definition. Keyless entries (e.g. rapid-mlx) are still accepted.
   // Custom entries live in the caller's config dir (`llm-providers.json`); the default user dir is only the fallback when none is given.
-  // Looked up by TYPE: an account shares its type's registry entry.
+  // Looked up by TYPE: an account shares its type's registry entry (env key, flags,
+  // headers). Its ENDPOINT is the account's own, though: when the caller passes none,
+  // a further account takes the one `providerByName(<account id>)` resolves — the
+  // endpoint saved for the account, else the type's — so a caller that never saw the
+  // account's saved endpoint (review agents, the external worker, a routed unattended
+  // run) still reaches it. The first account keeps the type's resolution below.
   const compat = providerByName(type, opts.configDir);
   if (compat !== undefined) {
     const needsKey = compat.requiresApiKey !== false;
@@ -196,7 +202,8 @@ function makeKeyedProvider(type: string, env: Record<string, string | undefined>
       return new FakeProvider([]);
     }
     const extraHeaders = extraRequestHeaders(type);
-    const resolvedBaseUrl = opts.baseUrl ?? resolveProviderBaseUrl(compat, env);
+    const accountBaseUrl = opts.baseUrl === undefined && name !== type ? providerByName(name, opts.configDir)?.baseUrl : undefined;
+    const resolvedBaseUrl = opts.baseUrl ?? accountBaseUrl ?? resolveProviderBaseUrl(compat, env);
     // MiniMax default preset (flow 268 T24): only when the provider carries
     // no EXPLICIT `reasoning` config of its own — see
     // `resolveCompatReasoningPreset`'s doc comment for why.

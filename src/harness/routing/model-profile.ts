@@ -640,7 +640,8 @@ export function loadModelProfiles(dir?: string, now: () => number = Date.now): R
  * it has a stored profile of its own it sees the TYPE's profiles (stored or
  * curated) under its own id — the same context length and price for tiers and
  * cost estimates. An account with any profile of its own gets no aliases: its
- * refreshes are its catalogue. Never written to disk.
+ * refreshes are its catalogue. Never written here; an operator correction
+ * materializes them first (see {@link aliasesToMaterialize}).
  */
 function withAccountAliases(profiles: Record<string, ModelProfile>, dir?: string): Record<string, ModelProfile> {
   const owners = new Set(Object.values(profiles).map((profile) => profile.providerId));
@@ -652,6 +653,32 @@ function withAccountAliases(profiles: Record<string, ModelProfile>, dir?: string
         out[profileKey(account.id, profile.modelId)] = { ...profile, providerId: account.id };
       }
     }
+  }
+  return out;
+}
+
+/**
+ * Flow 542 (review-logic w4 F-013): the aliases `providerId` still sees in
+ * `aliased` (= `withAccountAliases(unaliased)`), to be stored alongside an
+ * operator correction. The correction is the account's first stored profile
+ * whenever it has aliases at all, and a stored profile ends aliasing for the
+ * account — so without writing them, one `routing profile set` would leave the
+ * account with that single profile and drop every other model's curated price,
+ * context and tier. Materializing on that first write (rather than aliasing per
+ * missing key on every read) keeps the read rule whole: a refreshed account's
+ * catalogue is still exactly its refresh, never padded with its type's models.
+ * The cost: from then on the account's copies are its own and do not follow
+ * later changes to its type's profiles, like any stored profile. Empty for the
+ * first account of a type and for an account that already owns a profile.
+ */
+function aliasesToMaterialize(
+  providerId: string,
+  unaliased: Readonly<Record<string, ModelProfile>>,
+  aliased: Readonly<Record<string, ModelProfile>>,
+): Record<string, ModelProfile> {
+  const out: Record<string, ModelProfile> = {};
+  for (const [key, profile] of Object.entries(aliased)) {
+    if (profile.providerId === providerId && unaliased[key] === undefined) out[key] = profile;
   }
   return out;
 }
@@ -825,8 +852,10 @@ export type ModelProfileFieldValue =
 
 /**
  * Set one field on one profile as an operator correction (AC8). Reads the
- * CURRENT effective profile (curated-merged, under the lock) as the base so
- * an untouched field keeps its prior value/source. The whole read-modify-
+ * CURRENT effective profile (curated-merged and account-aliased, under the
+ * lock) as the base so an untouched field keeps its prior value/source; on a
+ * further account's first stored write its other aliases are stored with it
+ * ({@link aliasesToMaterialize}). The whole read-modify-
  * write runs under `withModelProfilesLock` (AC3 rewrite), the same lock
  * `refreshModelProfiles` uses, so a `routing profile set` racing a live
  * refresh never clobbers the other's write. Best-effort; never throws —
@@ -871,10 +900,11 @@ export async function setModelProfileField(providerId: string, modelId: string, 
   try {
     return await withModelProfilesLock(dir, (store) => {
       const nowIsoSeed = new Date(now()).toISOString();
-      const effective = { ...curatedSeedProfiles(nowIsoSeed), ...store };
+      const unaliased = { ...curatedSeedProfiles(nowIsoSeed), ...store };
+      const effective = withAccountAliases(unaliased, dir);
       const base = effective[key] ?? fallbackBase;
       const next = computeNext(base);
-      const nextStore = { ...store, [key]: next };
+      const nextStore = { ...store, ...aliasesToMaterialize(providerId, unaliased, effective), [key]: next };
       writeModelProfilesFileUnlocked(nextStore, dir);
       return next;
     });
