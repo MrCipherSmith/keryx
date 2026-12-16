@@ -1027,18 +1027,24 @@ test("a session draft is visible while running, releases the worker slot, and re
     expect(store.sessionAttempts(project + "-other", sessionId, key.viewer)).toEqual([]);
     // The review's task remains active despite another task; once it ends, that unrelated task must not keep it running.
     store.recordSession(project, key, store.byId(result.record.attemptId)!.run, undefined, "review-task");
-    store.settleSessionDrafts(project, sessionId, undefined, ["review-task", "unrelated-task"]);
+    expect(store.settleSessionDrafts(project, sessionId, undefined, ["review-task", "unrelated-task"])).toEqual([]);
     expect(store.byId(result.record.attemptId)?.run.state).toBe("running");
     expect(store.history(key).runs.find(entry => entry.id === result.record.attemptId)).not.toHaveProperty("taskToken");
-    store.settleSessionDrafts(project, sessionId, undefined, ["unrelated-task"]);
+    // KER-18: the settled attempts come back, so their PR progress comments can be finalized.
+    const settled = store.settleSessionDrafts(project, sessionId, undefined, ["unrelated-task"]);
+    expect(settled.map(entry => ({ id: entry.run.id, state: entry.run.state, phase: entry.run.phase, repo: entry.key.repo, cwd: entry.cwd }))).toEqual([
+      { id: result.record.attemptId, state: "partial", phase: "Session review paused", repo: key.repo, cwd: project },
+    ]);
     expect(store.byId(result.record.attemptId)?.run.state).toBe("partial");
     store.recordSession(project, key, { ...store.byId(result.record.attemptId)!.run, state: "running" });
     // An absent owner is reconciled without treating the session as a Desktop worker.
     const run = store.byId(result.record.attemptId)!.run;
     store.recordSession(project, key, run, { pid: 99999999, pgid: 99999999, startedAt: "gone" });
     expect(store.history(key).runs.find(entry => entry.id === run.id)).not.toHaveProperty("workerIdentity");
-    await store.reconcile(key, async () => null);
+    const reconciled: string[] = [];
+    await store.reconcile(key, async () => null, undefined, (attempts) => reconciled.push(...attempts.map(entry => entry.run.id)));
     expect(store.byId(result.record.attemptId)?.run.state).toBe("partial");
+    expect(reconciled).toEqual([result.record.attemptId]);
   } finally { store.close(); }
   writeFileSync(path.join(pkg, "report.md"), report);
   const wrongViewer = await registerSessionPackage({ cwd: project, packageDir: pkg, resolveKey: async () => ({ ...key, viewer: "different-account" }) });

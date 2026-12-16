@@ -221,3 +221,39 @@ test("adds confirmed charges once, preserves a reported zero and withholds sums 
   expect(mixed?.total.reportedCosts).toEqual([{ amount: 0, currency: "USD" }, { amount: 2, currency: "EUR" }]);
   expect(mixed?.reviewers[1]?.cost).toEqual({ amount: 2, currency: "EUR" });
 });
+
+describe("recovering (KER-18: a coordinator stuck retrying its provider)", () => {
+  const recovering = (attempt: number, at = "2026-12-16T06:33:16.000Z") => ({ type: "recovering", attempt, delayMs: 2_000, at });
+
+  test("counts retries from the event and keeps when they began", () => {
+    let state = emptyProgress();
+    state = foldEvent(state, recovering(1));
+    state = foldEvent(state, recovering(72, "2026-12-16T07:30:00.000Z"));
+    expect(state.phase).toBe("starting");
+    expect(state.recovering).toEqual({ attempt: 72, since: "2026-12-16T06:33:16.000Z" });
+  });
+
+  test("a tool call, an answer or a turn end settles it", () => {
+    for (const next of [call("bash", { command: "keryx review start x" }), { type: "assistant", text: "ok" }, { type: "turn_end", text: "", toolCalls: 0 }]) {
+      const state = foldEvent(foldEvent(emptyProgress(), recovering(3)), next);
+      expect(state).not.toHaveProperty("recovering");
+    }
+  });
+
+  test("the event tail clears it on a coordinator receipt, not on a reviewer's", () => {
+    const dir = tmp();
+    const file = path.join(dir, "events.ndjson");
+    writeFileSync(file, "");
+    const tail = createEventTail(file);
+    const line = (event: unknown) => appendFileSync(file, `${JSON.stringify(event)}\n`);
+    line({ type: "request_start", participant: "coordinator", provider: "grok", requestId: "a" });
+    line(recovering(1));
+    line({ type: "request_start", participant: "coordinator", provider: "grok", requestId: "b" });
+    line(recovering(2));
+    expect(tail.poll().recovering).toEqual({ attempt: 2, since: "2026-12-16T06:33:16.000Z" });
+    line({ type: "request_usage", participant: "reviewer", reviewer: "review-logic", provider: "grok", requestId: "r", usage: { inputTokens: 1, outputTokens: 1 } });
+    expect(tail.poll().recovering?.attempt).toBe(2);
+    line({ type: "request_usage", participant: "coordinator", provider: "grok", requestId: "c", usage: { inputTokens: 5, outputTokens: 5 } });
+    expect(tail.poll()).not.toHaveProperty("recovering");
+  });
+});

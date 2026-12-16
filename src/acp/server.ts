@@ -806,7 +806,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       created.registry = jobs;
       jobs.onCompletion(() => {
         if (activeTurns.has(sessionId)) return;
-        settleSessionReviews(root, sessionId, jobs?.activeTaskTokens?.());
+        void settleSessionReviews(root, sessionId, jobs?.activeTaskTokens?.());
       });
       sessionJobs.set(sessionId, jobs);
     }
@@ -3523,7 +3523,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           catch (error) { options.logError(`acp: could not mark the session review stopped: ${error instanceof Error ? error.message : String(error)}`); }
         }
         // A session-owned draft is active only while this turn runs. Preserve it as a partial review if abandoned.
-        settleSessionReviews(state.resolvedRoot, sessionId, sessionJobs.get(sessionId)?.activeTaskTokens?.());
+        void settleSessionReviews(state.resolvedRoot, sessionId, sessionJobs.get(sessionId)?.activeTaskTokens?.());
         activeTurns.delete(sessionId);
         if (telegram !== undefined) {
           sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/turn", source: "telegram", phase: "finished", actorId: telegram.actorId, updateId: telegram.updateId, generation: telegram.generation });

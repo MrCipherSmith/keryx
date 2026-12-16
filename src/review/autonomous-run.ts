@@ -101,6 +101,8 @@ export interface RunProgress {
   readonly lastAnswer?: { readonly question: string; readonly answer: string; readonly basis: string };
   readonly exitCode?: number;
   readonly reason?: string;
+  /** The coordinator's provider keeps failing and the shell is retrying: attempts so far, since its last good request. */
+  readonly recovering?: { readonly attempt: number; readonly since: string };
 }
 
 export interface AutonomousRunResult {
@@ -462,6 +464,7 @@ async function runLocked(options: AutonomousRunOptions, target: AutonomousTarget
       pid: process.pid,
       ...(pkg === undefined ? {} : { packageId: pkg.id }),
       ...(last === undefined ? {} : { lastAnswer: { question: last.question, answer: last.answer, basis: last.basis } }),
+      ...(progress.recovering === undefined || stateName !== "running" ? {} : { recovering: progress.recovering }),
       ...extra,
     };
     const json = JSON.stringify(snapshot);

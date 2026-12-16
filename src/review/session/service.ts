@@ -3,7 +3,8 @@ import path from "node:path";
 import { verifyVisiblePullNumbers } from "../board-badge-read";
 import { boardGraphql, projectGithubConnection, verifyGithubBindingUnchanged, type GithubConnection } from "../board-github";
 import { readDeskReviewerProgress } from "../desk-reviewer-progress";
-import { DeskRunStore, deskRunRoot } from "../desk-run-store";
+import { DeskRunStore, deskRunRoot, type Attempt } from "../desk-run-store";
+import { finalizeSettledSessionAttempts } from "../session-progress-comment";
 import type { DeskRun, DeskRunKey } from "../desk-run-types";
 import type { SessionReviewSummary } from "./contract";
 import { listReviewStates, type ReviewRecord } from "../review-state";
@@ -97,14 +98,28 @@ export function reviewBelongsToSession(cwd: string, sessionId: string, attemptId
   }
 }
 
-/** Session teardown must succeed even if its optional review registry is unavailable. */
-export function settleSessionReviews(cwd: string, sessionId: string, activeTokens?: readonly string[]): void {
+/**
+ * Session teardown must succeed even if its optional review registry is unavailable. The PR progress comment of each
+ * draft it settles is finalized in the background (KER-18); the returned promise is for callers and tests that wait.
+ */
+export function settleSessionReviews(cwd: string, sessionId: string, activeTokens?: readonly string[],
+  finalize: SettledSessionFinalizer = finalizeSettledSessionAttempts): Promise<void> {
+  let settled: Attempt[] = [];
+  let directory: (id: string) => string = () => "";
   try {
-    if (!existsSync(path.join(deskRunRoot(), "runs.sqlite"))) return;
+    if (!existsSync(path.join(deskRunRoot(), "runs.sqlite"))) return Promise.resolve();
     const store = new DeskRunStore();
-    try { store.settleSessionDrafts(cwd, sessionId, undefined, activeTokens); } finally { store.close(); }
+    try {
+      settled = store.settleSessionDrafts(cwd, sessionId, undefined, activeTokens);
+      const root = store.root;
+      directory = (id) => path.join(root, "attempts", id);
+    } finally { store.close(); }
   } catch { /* Review tracking is best effort at turn and task completion. */ }
+  if (!settled.length) return Promise.resolve();
+  return finalize(settled, directory).then(() => undefined, () => undefined);
 }
+
+export type SettledSessionFinalizer = (attempts: Attempt[], directory: (attemptId: string) => string) => Promise<unknown>;
 
 export async function readVisibleSessionReviews(cwd: string, sessionId: string, detailed = false,
   connection = () => projectGithubConnection(cwd),

@@ -37,6 +37,8 @@ export type ShellEvent =
   | { readonly type: "tool_call"; readonly name: string; readonly input: string }
   | { readonly type: "tool_result"; readonly name: string; readonly isError: boolean; readonly output: string }
   | { readonly type: "usage"; readonly usage: ShellEventUsage }
+  /** A provider attempt failed and the turn retries after `delayMs` (the `[recovering]` line, structured). */
+  | { readonly type: "recovering"; readonly attempt: number; readonly delayMs: number; readonly at: string }
   | {
       readonly type: "turn_end";
       readonly text: string;
