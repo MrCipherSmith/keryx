@@ -6,6 +6,16 @@
 //! `blame` (`git_blame`) and `fetch` (`git_fetch_pr_head`). The types shared between
 //! them live here. Every command checks `cwd` through `PanelRoots` and, for an SSH
 //! project, goes through `RemoteProject::panel` under its own name, as `git_changes` does.
+//!
+//! Lanes run git only through the Changes tab's bounded runner and use its limits, never their
+//! own copies (all in `crate::gitinfo`, `pub(crate)`):
+//! - `run_git(args, dir, path_env, cap)`: one git child with `GIT_TIMEOUT` and an output cap; a
+//!   timeout comes back as `Err("git timed out")` (blame maps it to `timedOut`);
+//! - `MAX_CHANGES` files per listing (`truncated` beyond it), `DIFF_CAP` bytes per diff (`tooLarge`
+//!   beyond it; pass `DIFF_CAP + 1` as the cap to detect it), `GIT_TIMEOUT`;
+//! - `lexically_safe(path)` and `is_binary(text)` for paths and diff text.
+//!
+//! The PATH for the child comes from `AppState::environment()`, as in `gitinfo::git_changes`.
 
 pub mod bases;
 pub mod blame;

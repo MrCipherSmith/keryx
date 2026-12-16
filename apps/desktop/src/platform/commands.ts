@@ -20,7 +20,8 @@ export interface Settings {
   removedProjects?: string[];
   browserEngine?: BrowserEngineSetting;
   browserProfile?: BrowserProfileSetting;
-  /** The change review's view options; the host fills the defaults for older settings files. */
+  /** The change review's view options; the host fills the defaults for older settings files.
+   *  Saved only by `settingsSetChangesReview`: `settingsSet` keeps the stored value. */
   changesReview?: ChangesReviewSettings;
 }
 
@@ -77,6 +78,9 @@ export const listLocalFolders = (path?: string) =>
 export const acpStop = () => invoke<void>("acp_stop");
 export const settingsGet = () => invoke<Settings>("settings_get");
 export const settingsSet = (settings: Settings) => invoke<Settings>("settings_set", { settings });
+/** Save the change review's view options alone; `settingsSet` keeps the stored ones. */
+export const settingsSetChangesReview = (changesReview: ChangesReviewSettings) =>
+  invoke<Settings>("settings_set_changes_review", { changesReview });
 export const settingsRestoreProject = (project: string) => invoke<Settings>("settings_restore_project", { project });
 export const settingsAddRecent = (project: string) => invoke<Settings>("settings_add_recent", { project });
 export interface TelegramServeStatus {
@@ -432,3 +436,13 @@ export const attentionNext = () => invoke<AttentionTarget | null>("attention_nex
 
 /** This view now shows session `sessionId`: the host clears its "Not viewed" mark. */
 export const sessionShown = (sessionId: string) => invoke<void>("session_shown", { sessionId });
+
+/** A session carrying the "Not viewed" mark. */
+export interface NotViewedSession {
+  /** Native project identity (`ssh:<host>:<path>` for an SSH project). */
+  project: string;
+  sessionId: string;
+}
+
+/** Every "Not viewed" session across all windows, oldest first. Re-read on each `projects://state` broadcast. */
+export const notViewedList = () => invoke<NotViewedSession[]>("not_viewed_list");

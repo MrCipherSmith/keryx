@@ -1142,8 +1142,19 @@ pub struct AttentionTarget {
     pub title: String,
     pub reason: AttentionReason,
     /// `true`: the calling view shows this project and opens the session itself. `false`: the host
-    /// has brought the window holding the project forward and told that view to open the session.
+    /// has brought the window holding the project forward and told that view to open the session
+    /// with the existing `projects://open-session` event (payload: the session id), as the session
+    /// menu does in `open_menu_session`.
     pub here: bool,
+}
+
+/// One session carrying the "Not viewed" mark.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct NotViewedSession {
+    /// Native project identity (`ssh:<host>:<path>` for an SSH project).
+    pub project: String,
+    pub session_id: String,
 }
 
 /// "Next to check" (⌘J, spec R8/AC9) across all windows: waiting sessions first, then "Not viewed"
@@ -1160,6 +1171,15 @@ pub fn attention_next(app: AppHandle, webview: Webview, state: State<'_, Project
 pub fn session_shown(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, session_id: String) -> Result<(), String> {
     let _ = (app, webview, state, session_id);
     Err("not implemented: session_shown".into())
+}
+
+/// Every session with the "Not viewed" mark, across all windows, oldest first: the session list
+/// shows the mark from it. A view reads it when it opens and again on every `projects://state`
+/// broadcast (`STATE_EVENT`), which N1 sends whenever a mark is set or cleared; no other event.
+#[tauri::command]
+pub fn not_viewed_list(state: State<'_, ProjectWindows>) -> Result<Vec<NotViewedSession>, String> {
+    let _ = state;
+    Err("not implemented: not_viewed_list".into())
 }
 
 #[cfg(test)]
