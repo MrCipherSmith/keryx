@@ -642,10 +642,11 @@ differences:
   or 60 s for a client that states none. Past its wait the tool reports that
   whether the text reached a session is unknown and to check `sessions_list`
   before sending again. An answer that arrives after keryx stopped waiting
-  (its wait ran out, or the turn was stopped after the project's view took
-  the text) is never dropped: keryx writes it into the assistant chat as a
-  system note (the session the text reached after all, or why nothing was
-  sent) and logs it to stderr.
+  (its wait ran out, or the turn was stopped, whether or not a view had taken
+  the text; a stop before any view took it gives a late `cancelled`) is not
+  lost: keryx writes it into the assistant chat as a system note (the session
+  the text reached after all, or why nothing was sent) and logs it to stderr.
+  The note is shown to the operator only; the model never sees it.
 - **Model:** the chat starts on `chat.provider`/`chat.model` of the assistant
   config when both are set (flags win), on keryx shell's saved selection
   otherwise; a model picked in the chat is saved to those keys. They are read

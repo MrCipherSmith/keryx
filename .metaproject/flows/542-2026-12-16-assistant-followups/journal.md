@@ -64,6 +64,7 @@
 
 - The previous session ended mid-wave; all 11 running workers were resumed from their own partial edits. The orchestrator's scratch files were lost; the triage survives in triage/.
 - T14: the evidence recorded on the task is 937516e28 (T12's commit). The first T14 commit failed because zsh did not split a file list; T14's real commit is a44a4c15a.
+- Correction (review round on PR #1586): the T14 evidenceRef in flow.json was changed from 937516e28 to a44a4c15a by hand, because no `keryx flow` verb edits the evidence of a finished task. T12 keeps 937516e28.
 - Shared-file overlaps in the boundary commits (content is right, attribution is mixed):
   - a44a4c15a (T14) also holds T9's edits to AssistantSettings.tsx and AssistantSettings.dom.test.tsx, and T5's R2 F-014 tests in the same test file.
   - 7514beaab (T5) moved saveAssistantTelegramConfig; the matching import edits in chat-relay.test.ts and telegram-callbacks.test.ts landed with T7 (bde57594c), so the tree between those two commits does not load those tests.
@@ -72,3 +73,4 @@
 - T21 (added): one docs task for the docs_needed notes of T10 and T13, so parallel lanes did not edit the same docs.
 - r1 F-083 moved from T19 to T18, which owns useAssistantDeliveries.
 - 2026-12-16T15:00:10.120Z - task-done: T18: Delivery readiness and the late send_to_project answer
+- 2026-12-16T15:32:11.037Z - ac-updated: AC1: "Every finding triaged still-valid in scratch triage of flow 541's deferred minors (33 Desktop, 38 core, 1 ledger follow-up) is fixed, and each fix carries a regression test that fails at 765bf4236 and passes at the branch head; findings that only asked for a test get that test. [verify: judged]" -> "Every finding triaged still-valid in scratch triage of flow 541's deferred minors (33 Desktop, 38 core, 1 ledger follow-up) is fixed, and each behavioural fix carries a regression test that fails at 765bf4236 and passes at the branch head; findings that only asked for a test get that test. The exceptions (r1 F-059 no test; r1 F-062, F-050, F-058 red only as a missing export or load error; r1 F-039, F-040 red reasoned, not run; r2 F-007 refactor, passes before and after) are listed in description.md; r2 F-008 case (b) stays open. [verify: judged]" (Review of PR #1586: AC1 overstated failing-first tests for every fix)

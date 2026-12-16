@@ -11,12 +11,12 @@
   "title": "Assistant follow-ups: fix the deferred review findings of flow 541",
   "status": "in-progress",
   "createdAt": "2026-12-16T10:41:11.743Z",
-  "updatedAt": "2026-12-16T15:00:10.120Z",
+  "updatedAt": "2026-12-16T15:32:11.037Z",
   "source": {
     "type": "description",
     "ref": null
   },
-  "acChecksum": "sha256:222aa0d8346b8ec2a9b55ab1826e44282fe1e04f7bb51d978b2254b77056b380",
+  "acChecksum": "sha256:6e49e4c5e954e649da9322d577c4b96111e1d2bc3ae197cce72fd16771956445",
   "acConfirmed": {},
   "pr": {
     "url": null
@@ -368,7 +368,7 @@
         "AC1"
       ],
       "evidenceRefs": [
-        "937516e28"
+        "a44a4c15a"
       ],
       "budget": {},
       "disposition": "completed"
@@ -853,6 +853,11 @@
       "at": "2026-12-16T15:00:10.120Z",
       "event": "task-done",
       "detail": "T18: Delivery readiness and the late send_to_project answer"
+    },
+    {
+      "at": "2026-12-16T15:32:11.037Z",
+      "event": "ac-updated",
+      "detail": "AC1: \"Every finding triaged still-valid in scratch triage of flow 541's deferred minors (33 Desktop, 38 core, 1 ledger follow-up) is fixed, and each fix carries a regression test that fails at 765bf4236 and passes at the branch head; findings that only asked for a test get that test. [verify: judged]\" -> \"Every finding triaged still-valid in scratch triage of flow 541's deferred minors (33 Desktop, 38 core, 1 ledger follow-up) is fixed, and each behavioural fix carries a regression test that fails at 765bf4236 and passes at the branch head; findings that only asked for a test get that test. The exceptions (r1 F-059 no test; r1 F-062, F-050, F-058 red only as a missing export or load error; r1 F-039, F-040 red reasoned, not run; r2 F-007 refactor, passes before and after) are listed in description.md; r2 F-008 case (b) stays open. [verify: judged]\" (Review of PR #1586: AC1 overstated failing-first tests for every fix)"
     }
   ],
   "acKinds": {
