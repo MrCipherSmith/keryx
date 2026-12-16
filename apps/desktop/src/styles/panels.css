@@ -191,3 +191,14 @@
 .review-tree { width: 280px; flex: none; overflow: auto; border-right: 1px solid var(--border); }
 .review-diff { flex: 1; min-width: 0; overflow: auto; }
 .review-affected { width: 300px; flex: none; overflow: auto; border-left: 1px solid var(--border); }
+.review-toolbar { display: flex; align-items: center; gap: var(--sp-2); padding: 4px var(--sp-3); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
+.review-note, .review-position { color: var(--fg-muted); font-size: var(--fs-xs); }
+.review-position { min-width: 6ch; text-align: right; font-variant-numeric: tabular-nums; }
+.review-diverges { color: var(--warn, var(--fg-muted)); font-size: var(--fs-xs); border: 1px solid currentColor; border-radius: var(--r-pill); padding: 0 6px; }
+.review-pr-notice { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
+.review-lines .changes-hunk[data-current-hunk] { box-shadow: inset 3px 0 0 var(--accent); }
+.review-lines.is-wrapped .changes-code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-lines.is-wrapped .changes-line { min-width: 0; }
+.changes-blame { flex: none; width: var(--blame-w, 26ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; color: var(--fg-subtle); font-size: var(--fs-xs); }
+.changes-blame.is-uncommitted { font-style: italic; }
+.changes-blame-notice { margin: 0; padding: 4px var(--sp-3); font-size: var(--fs-xs); color: var(--fg-muted); }

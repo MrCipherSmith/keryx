@@ -53,6 +53,8 @@ export type ReviewAction =
   | { type: "diffFailed"; req: number; path: string; message: string }
   | { type: "setCursor"; cursor: number }
   | { type: "refresh" }
+  /** Read the bases again (after a PR head was fetched); the base in use stays unless it is no longer available. */
+  | { type: "rereadBases" }
   | { type: "turnEnded" };
 
 const IDLE_DIFF: DiffState = { status: "idle", path: null };
@@ -92,8 +94,9 @@ export function baseRefFor(bases: CompareBases, kind: BaseKind): BaseRef | null 
     return bases.branch.available && bases.branch.mergeBase ? { kind, fromRev: bases.branch.mergeBase, toRev: WORKTREE } : null;
   }
   const { pr } = bases;
-  if (!pr.available || pr.headMissingLocally || !pr.baseRef || !pr.headRev) return null;
-  return { kind, fromRev: pr.baseRef, toRev: pr.headRev };
+  // The old side is the merge-base of the PR's base branch and its head, not the moving base branch itself (AC3).
+  if (!pr.available || pr.headMissingLocally || !pr.mergeBase || !pr.headRev) return null;
+  return { kind, fromRev: pr.mergeBase, toRev: pr.headRev };
 }
 
 /** "abc1234" for a commit, "working tree" for WORKTREE; the header shows `fromRev → toRev` with these. */
@@ -199,6 +202,8 @@ export function reviewReducer(s: ReviewState, a: ReviewAction): ReviewState {
       return { ...s, diffReq: 0, diff: { path: a.path, status: "error", error: a.message } };
     case "setCursor":
       return s.open ? { ...s, cursor: Math.max(1, Math.floor(a.cursor)) } : s;
+    case "rereadBases":
+      return s.open ? readBases(s) : s;
     case "turnEnded":
     case "refresh": {
       if (!s.open) return s;

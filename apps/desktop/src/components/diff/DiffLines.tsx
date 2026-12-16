@@ -19,6 +19,8 @@ export interface DiffLinesProps {
   canPick?: boolean;
   /** Content drawn directly under the row at `index` (a comment form, an "Ask" form). */
   renderAfter?: (index: number, line: NumberedDiffLine) => ReactNode;
+  /** A leading cell of the row at `index` (the review view's authors column). Nothing is drawn when absent. */
+  renderMeta?: (index: number, line: NumberedDiffLine) => ReactNode;
   /** Accessible name of the group of rows. */
   ariaLabel: string;
 }
@@ -29,7 +31,7 @@ export function highlightDiffLines(lines: readonly NumberedDiffLine[], language:
 }
 
 /** The rows of a unified diff: two line-number gutters, a highlighted code cell, and a slot under any row. */
-export function DiffLines({ lines, language, html, isSelected, onPickLine, canPick = false, renderAfter, ariaLabel }: DiffLinesProps) {
+export function DiffLines({ lines, language, html, isSelected, onPickLine, canPick = false, renderAfter, renderMeta, ariaLabel }: DiffLinesProps) {
   const computed = useMemo(() => (html ? null : highlightDiffLines(lines, language)), [html, lines, language]);
   const cells = html ?? computed ?? [];
   const pickable = canPick && !!onPickLine;
@@ -39,6 +41,7 @@ export function DiffLines({ lines, language, html, isSelected, onPickLine, canPi
       {lines.map((l, i) => (
         <div key={i} className="changes-row-group">
           <div className={`changes-line changes-${l.kind}${isSelected?.(l) ? " is-selected" : ""}`}>
+            {renderMeta?.(i, l) ?? null}
             <Gutter line={l} side="old" enabled={pickable} onPick={pick} />
             <Gutter line={l} side="new" enabled={pickable} onPick={pick} />
             {cells[i] ? (
