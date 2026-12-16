@@ -4,20 +4,20 @@
 // chrome, the same harness as `connect-modal.test.ts`, with a temp config dir
 // and a fake fetch — never the real home, never the network.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commandsForMode } from "../commands/agent-commands";
 import type { DetectedProvider } from "../commands/select";
-import { makeProvider } from "../harness/provider/make-provider";
 import type { NormalizedRequest } from "../harness/provider/types";
 import { CODEX_VERSION_REGISTRY_URL } from "../lib/oauth/codex-catalog-version";
+import { modelsFailureLine } from "../commands/providers";
 import { saveOAuthGrant } from "../lib/oauth/grants";
 import * as accountLayer from "../lib/provider-accounts";
-import { addProviderAccount, listProviderAccounts, setProviderAccountKey } from "../lib/provider-accounts";
+import { addProviderAccount, listProviderAccounts, ProviderAccountError, setProviderAccountKey } from "../lib/provider-accounts";
 import { customProviderAccountRefusal, withNewProviderAccount } from "../lib/provider-account-rules";
 import { saveCustomCompatProvider } from "../lib/provider-config";
-import { envWithSavedApiKeys, loadShellConfig, saveApiKey, saveProviderBaseUrl } from "../lib/shell-config";
+import { loadShellConfig, saveApiKey, saveProviderBaseUrl } from "../lib/shell-config";
 import {
   accountRowLabel,
   addAccountOfferTypes,
@@ -199,9 +199,9 @@ describe("creating, naming and abandoning an account", () => {
 
 describe("a new account's row", () => {
   test("carries its type's env key even where the type row leaves it out", () => {
-    expect(newAccountRow({ name: "gemini", models: [] }, "gemini-2", "x", configDir).envKey).toBe("GEMINI_API_KEY");
-    expect(newAccountRow({ name: "deepseek", models: [] }, "deepseek-2", "x", configDir).envKey).toBe("DEEPSEEK_API_KEY");
-    expect(newAccountRow(DEEPSEEK, "deepseek-2", "work (DeepSeek)", configDir)).toEqual({ ...DEEPSEEK, name: "deepseek-2", label: "work (DeepSeek)" });
+    expect(newAccountRow({ name: "gemini", models: [] }, "gemini-2", "x").envKey).toBe("GEMINI_API_KEY");
+    expect(newAccountRow({ name: "deepseek", models: [] }, "deepseek-2", "x").envKey).toBe("DEEPSEEK_API_KEY");
+    expect(newAccountRow(DEEPSEEK, "deepseek-2", "work (DeepSeek)")).toEqual({ ...DEEPSEEK, name: "deepseek-2", label: "work (DeepSeek)" });
   });
 });
 
@@ -251,6 +251,17 @@ describe("rows, offers and navigation", () => {
     expect(accountRowLabel(accountRow(id, "work"), "DeepSeek", index)).toBe("work (DeepSeek)");
     renameAccountForConnect("deepseek", "DeepSeek", configDir);
     expect(accountRowLabel(DEEPSEEK, "DeepSeek", loadAccountIndex(configDir))).toBe("DeepSeek");
+  });
+
+  test("a further account named like its type's label still shows the type, so it never reads like the first account's row", () => {
+    const id = addProviderAccount("openai", { name: "OpenAI API" }, configDir);
+    const index = loadAccountIndex(configDir);
+    const further = { ...OPENAI, name: id, label: "OpenAI API" };
+    expect(accountRowLabel(OPENAI, "OpenAI API", index)).toBe("OpenAI API");
+    expect(accountRowLabel(further, "OpenAI API", index)).toBe("OpenAI API (OpenAI API)");
+    // The first account, once renamed to its type's label, still collapses.
+    renameAccountForConnect("openai", "OpenAI API", configDir);
+    expect(accountRowLabel(OPENAI, "OpenAI API", loadAccountIndex(configDir))).toBe("OpenAI API");
   });
 
   test("only a connected accountable type offers another account", () => {
@@ -307,13 +318,30 @@ describe("filterConnectedDetectedProviders checks each account's own credential"
     expect(connected.map((d) => d.name)).toEqual(["anthropic", keyed]);
   });
 
-  test("a further Copilot account's probe carries Copilot's headers", async () => {
-    const id = addProviderAccount("github-copilot", { apiKey: SECOND_KEY }, configDir);
+  const grantOf = (access: string) => ({ method: "device-code" as const, access, obtainedAt: new Date().toISOString() });
+
+  test("a further Copilot account signed in by device login: its grant is the bearer, and the probe carries Copilot's headers", async () => {
+    // GitHub Copilot is device-code only: the account holds a grant, never a key.
+    const id = addProviderAccount("github-copilot", {}, configDir);
+    saveOAuthGrant(id, grantOf(SECOND_KEY), configDir);
     const { fetchFn, headers } = keyedFetch();
     const row: DetectedProvider = { name: id, label: id, models: [], envKey: "GITHUB_COPILOT_TOKEN", baseUrl: "https://api.githubcopilot.com" };
     const connected = await filterConnectedDetectedProviders([row], { fetch: fetchFn, env: {}, configDir });
     expect(connected.map((d) => d.name)).toEqual([id]);
     expect(headers[0]?.get("Copilot-Integration-Id")).toBe("vscode-chat");
+    expect(headers[0]?.get("authorization")).toBe(`Bearer ${SECOND_KEY}`);
+  });
+
+  test("a further grok account is connected by its own grant only", async () => {
+    saveApiKey("XAI_API_KEY", FIRST_KEY, configDir);
+    const without = addProviderAccount("grok", {}, configDir);
+    const withGrant = addProviderAccount("grok", {}, configDir);
+    saveOAuthGrant(withGrant, grantOf(SECOND_KEY), configDir);
+    const { fetchFn, bearers } = keyedFetch();
+    const rows = [GROK, { ...GROK, name: without, label: without }, { ...GROK, name: withGrant, label: withGrant }];
+    const connected = await filterConnectedDetectedProviders(rows, { fetch: fetchFn, env: {}, configDir });
+    expect(connected.map((d) => d.name)).toEqual(["grok", withGrant]);
+    expect(bearers).toEqual([`Bearer ${FIRST_KEY}`, `Bearer ${SECOND_KEY}`]);
   });
 
   test("a further codex account is connected by its own grant, and its model list is fetched with that grant", async () => {
@@ -571,6 +599,9 @@ describe("Add tab — another account of a connected provider", () => {
       h.mockInput.pressEnter();
       const failed = await waitFor(h, (f) => f.includes("Add custom provider") && f.includes("deepseek-2 (DeepSeek)") && !f.includes("API key"));
       expect(failed).not.toContain("connected —");
+      // The reason the live check gave (an empty list), not a generic line.
+      const reason = modelsFailureLine("deepseek-2 (DeepSeek)", { kind: "empty" });
+      expect(failed.replace(/\s+/g, " ")).toContain(reason.replace(/\s+/g, " "));
       expect(loadShellConfig(configDir).providerAccounts).toEqual({});
       expect(loadShellConfig(configDir).baseUrls?.["deepseek-2"]).toBeUndefined();
 
@@ -608,6 +639,120 @@ describe("Add tab — another account of a connected provider", () => {
       expect(await pending).toBeUndefined();
     } finally {
       spy.mockRestore();
+      h.destroy();
+    }
+  });
+
+  /** Run the add flow up to the key step of a new DeepSeek account named `typed` (the suggested id when omitted). */
+  async function reachKeyStep(h: Mounted, typed?: string): Promise<void> {
+    await openAddAnotherAccount(h, "DeepSeek");
+    h.mockInput.pressEnter();
+    await waitFor(h, (f) => f.includes("Name the new DeepSeek account"));
+    if (typed !== undefined) await retype(h, typed);
+    h.mockInput.pressEnter();
+    await keepEndpoint(h, `${typed ?? "deepseek-2"} (DeepSeek)`);
+    await waitFor(h, (f) => f.includes("API key"));
+  }
+
+  otuiTest("a throw while adding, with a removal that fails too, names the account left behind", async () => {
+    const otui = requireOtui();
+    const h = await mountChrome(otui);
+    saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
+    const { fetchFn } = keyedFetch();
+    const keySpy = spyOn(accountLayer, "setProviderAccountKey").mockImplementation(() => {
+      throw new TypeError("unexpected");
+    });
+    const removeSpy = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
+      throw new ProviderAccountError("could not remove deepseek-2: disk full");
+    });
+    try {
+      const pending = selectProviderModelInTui(otui.core, h.chrome, [DEEPSEEK], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
+      await reachKeyStep(h);
+      await h.mockInput.typeText(SECOND_KEY);
+      h.mockInput.pressEnter();
+      const notice = await waitFor(h, (f) => f.includes("disk full"));
+      expect(notice).toContain("deepseek-2 (DeepSeek): could not finish");
+      // The record the removal could not take is still there, and the notice said so.
+      expect(listProviderAccounts(configDir).map((a) => a.id)).toEqual(["deepseek-2"]);
+
+      await pressEscape(h);
+      expect(await pending).toBeUndefined();
+    } finally {
+      removeSpy.mockRestore();
+      keySpy.mockRestore();
+      h.destroy();
+    }
+  });
+
+  otuiTest("backing out of the key step with a removal that fails names the account left behind", async () => {
+    const otui = requireOtui();
+    const h = await mountChrome(otui);
+    saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
+    const { fetchFn } = keyedFetch();
+    const removeSpy = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
+      throw new ProviderAccountError("could not remove deepseek-2: disk full");
+    });
+    try {
+      const pending = selectProviderModelInTui(otui.core, h.chrome, [DEEPSEEK], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
+      await reachKeyStep(h);
+      await pressEscape(h);
+      const notice = await waitFor(h, (f) => f.includes("Add custom provider") && f.includes("disk full"));
+      expect(notice).toContain("deepseek-2 (DeepSeek): not connected, and"); // the leftover wraps after this
+      expect(notice).toContain("disk full");
+
+      await pressEscape(h);
+      expect(await pending).toBeUndefined();
+    } finally {
+      removeSpy.mockRestore();
+      h.destroy();
+    }
+  });
+
+  otuiTest("skipping the key says 'no key entered' and removes the new account", async () => {
+    const otui = requireOtui();
+    const h = await mountChrome(otui);
+    saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
+    const { fetchFn } = keyedFetch();
+    try {
+      const pending = selectProviderModelInTui(otui.core, h.chrome, [DEEPSEEK], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
+      await reachKeyStep(h);
+      h.mockInput.pressEnter(); // an empty key: skipped
+      const notice = await waitFor(h, (f) => f.includes("Add custom provider") && f.includes("no key entered"));
+      expect(notice).toContain("deepseek-2 (DeepSeek): no key entered");
+      expect(loadShellConfig(configDir).providerAccounts).toEqual({});
+
+      await pressEscape(h);
+      expect(await pending).toBeUndefined();
+    } finally {
+      h.destroy();
+    }
+  });
+
+  otuiTest("a refused name keeps what was typed, so the operator edits it instead of retyping", async () => {
+    const otui = requireOtui();
+    const h = await mountChrome(otui);
+    saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
+    const { fetchFn } = keyedFetch();
+    try {
+      const pending = selectProviderModelInTui(otui.core, h.chrome, [DEEPSEEK], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
+      await openAddAnotherAccount(h, "DeepSeek");
+      h.mockInput.pressEnter();
+      await waitFor(h, (f) => f.includes("Name the new DeepSeek account"));
+      await retype(h, "groq");
+      h.mockInput.pressEnter();
+      await waitFor(h, (f) => f.includes("is the id of another account"));
+      // The field still holds "groq": one more character makes it "groqq", which is free.
+      await h.mockInput.typeText("q");
+      h.mockInput.pressEnter();
+      await keepEndpoint(h, "groqq (DeepSeek)");
+      await waitFor(h, (f) => f.includes("API key"));
+      expect(listProviderAccounts(configDir).map((a) => [a.id, a.name])).toEqual([["deepseek-2", "groqq"]]);
+
+      await pressEscape(h);
+      await waitFor(h, (f) => f.includes("Add custom provider") && !f.includes("API key"));
+      await pressEscape(h);
+      expect(await pending).toBeUndefined();
+    } finally {
       h.destroy();
     }
   });
@@ -772,6 +917,31 @@ describe("Connected tab — account rows", () => {
     }
   });
 
+  otuiTest("confirming Rename on the first account's unchanged prefill changes nothing", async () => {
+    const otui = requireOtui();
+    const h = await mountChrome(otui);
+    saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
+    const { fetchFn } = keyedFetch();
+    try {
+      const pending = selectProviderModelInTui(otui.core, h.chrome, [DEEPSEEK], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
+      const frame = await waitFor(h, (f) => f.includes("[Rename]"));
+      const rename = locate(frame, "[Rename]", "[Rename]");
+      await h.mockMouse.click(rename.col, rename.row);
+      await waitFor(h, (f) => f.includes("Rename DeepSeek"));
+      h.mockInput.pressEnter(); // the prefill (the id) accepted as it stands
+      const back = await waitFor(h, (f) => f.includes("[Rename]") && !f.includes("Rename DeepSeek"));
+      expect(back).not.toContain("renamed to");
+      expect(back).toContain("DeepSeek"); // the row keeps its label, not the bare id
+      expect(listProviderAccounts(configDir)).toEqual([]);
+      expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
+
+      await pressEscape(h);
+      expect(await pending).toBeUndefined();
+    } finally {
+      h.destroy();
+    }
+  });
+
   otuiTest("at 80x24 [Rename] moves to the row's second line, keeps the label whole, and still opens the rename step", async () => {
     const otui = requireOtui();
     const h = await mountChrome(otui, { width: 80, height: 24 });
@@ -842,6 +1012,14 @@ describe("Connected tab — account rows", () => {
   otuiTest("picking another account's model asks for nothing and builds the provider for that account", async () => {
     const otui = requireOtui();
     const h = await mountChrome(otui);
+    // The shell's own factory reads the DEFAULT config dir: point it at a temp one for this test.
+    const savedXdg = process.env.XDG_DATA_HOME;
+    const savedFetch = globalThis.fetch;
+    const xdgRoot = mkdtempSync(join(tmpdir(), "keryx-connect-accounts-xdg-"));
+    process.env.XDG_DATA_HOME = xdgRoot;
+    rmSync(configDir, { recursive: true, force: true });
+    configDir = join(xdgRoot, "keryx");
+    mkdirSync(configDir, { recursive: true });
     saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
     const id = addProviderAccount("deepseek", { name: "work", apiKey: SECOND_KEY }, configDir);
     saveProviderBaseUrl(id, "https://second.example", configDir);
@@ -866,15 +1044,17 @@ describe("Connected tab — account rows", () => {
         expect(f).not.toContain("Device login");
       }
 
-      // `switchTo` hands this selection to `makeAgentDeps`, which builds the
-      // provider from it: the request carries the account's key, not the first's.
-      const seen: Headers[] = [];
-      const capture = Object.assign(async (_url: RequestInfo | URL, init?: RequestInit) => {
-        seen.push(new Headers(init?.headers));
+      // `switchTo` hands this selection to the shell's provider factory (`realMakeProvider`),
+      // the one `makeAgentDeps` builds from: the request carries the account's key and goes to
+      // the account's endpoint, not the first account's.
+      const seen: { url: string; headers: Headers }[] = [];
+      globalThis.fetch = Object.assign(async (url: RequestInfo | URL, init?: RequestInit) => {
+        seen.push({ url: String(url), headers: new Headers(init?.headers) });
         return new Response("{}", { status: 401 });
       }, { preconnect: (_input: string | URL) => {} }) as typeof fetch;
+      const { realMakeProvider } = await import("../commands/shell");
       const model = selection?.model ?? "m1";
-      const provider = makeProvider(id, model, { fetch: capture, configDir, env: envWithSavedApiKeys({}, configDir) });
+      const provider = realMakeProvider(() => {})(selection?.provider ?? id, model, selection?.baseUrl);
       const request: NormalizedRequest = {
         providerId: id, modelId: model, systemInstruction: "fixture",
         messages: [{ role: "user", content: "hello" }],
@@ -885,8 +1065,13 @@ describe("Connected tab — account rows", () => {
         // drained only for the request it sends
       }
       expect(seen).toHaveLength(1);
-      expect(seen[0]!.get("authorization")).toBe(`Bearer ${SECOND_KEY}`);
+      expect(seen[0]!.url.startsWith("https://second.example/")).toBe(true);
+      expect(seen[0]!.headers.get("authorization")).toBe(`Bearer ${SECOND_KEY}`);
     } finally {
+      globalThis.fetch = savedFetch;
+      if (savedXdg === undefined) delete process.env.XDG_DATA_HOME;
+      else process.env.XDG_DATA_HOME = savedXdg;
+      rmSync(xdgRoot, { recursive: true, force: true });
       h.destroy();
     }
   });
@@ -1021,9 +1206,9 @@ describe("custom-provider wizard — account names are refused", () => {
     try {
       const pending = selectProviderModelInTui(otui.core, h.chrome, [DEEPSEEK], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
       await submitWizardName(h, "mine");
-      // The name step opens again (empty); the URL step never does.
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      const again = await waitFor(h, (f) => f.includes("Provider name"));
+      // Positive signal: the name step is on screen again with an empty input — the typed
+      // "mine" is gone. The pre-submit frame (name step holding "mine") cannot match.
+      const again = await waitFor(h, (f) => f.includes("Provider name") && !f.includes("mine"));
       expect(again).not.toContain("Base URL");
       await pressEscape(h);
       await pressEscape(h);

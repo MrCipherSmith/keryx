@@ -1,7 +1,7 @@
 // The account side of the TUI `/connect` dialog (flow 542 T10): which rows
-// offer "another account", what a row is labelled, creating, naming and
-// abandoning an account, where a new account's key goes, and which existing
-// credential counts for the connect sequence's "already has one" shortcut.
+// offer "another account", what a row is labelled, the Rename action cycle,
+// the new account's name option and row, and which existing credential counts
+// for the connect sequence's "already has one" shortcut.
 //
 // Kept apart from `tui-shell.ts` so it is tested without a terminal. Every
 // read and write of the account store goes through the account layer
@@ -50,14 +50,15 @@ export function loadAccountIndex(dir?: string): AccountIndex {
 
 /**
  * The label a Connected or Add row shows. A provider with no account record
- * keeps its own label. An account shows its name and, when the name is not
- * already the type's label, the type: `work (DeepSeek)`.
+ * keeps its own label. An account shows its name and the type: `work (DeepSeek)`.
+ * Only the first account of a type drops the suffix when its name is the type's
+ * label, so a further account named like the type never reads like the first.
  */
 export function accountRowLabel(row: DetectedProvider, typeLabel: string | undefined, index: AccountIndex): string {
   const name = index.recordName(row.name);
   if (name === undefined) return row.label ?? row.name;
   const type = typeLabel ?? index.typeOf(row.name);
-  return name.toLowerCase() === type.toLowerCase() ? name : `${name} (${type})`;
+  return index.typeOf(row.name) === row.name && name.toLowerCase() === type.toLowerCase() ? name : `${name} (${type})`;
 }
 
 /**
@@ -148,7 +149,7 @@ export function renameAccountForConnect(id: string, entered: string, dir?: strin
  * always set for a keyed type, so the key step is offered even where the type's
  * own row leaves it out (gemini).
  */
-export function newAccountRow(typeRow: DetectedProvider, id: string, label: string, _dir?: string): DetectedProvider {
+export function newAccountRow(typeRow: DetectedProvider, id: string, label: string): DetectedProvider {
   // The account layer's own table (`providerEnvKeys`), primary key first.
   const envKey = typeRow.envKey ?? providerEnvKeys(typeRow.name)[0];
   return { ...typeRow, name: id, label, ...(envKey !== undefined ? { envKey } : {}) };

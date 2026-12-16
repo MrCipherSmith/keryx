@@ -8,7 +8,7 @@
 import { APPROVAL_CAUSES, approvalCauseLine } from "../commands/approval-cause";
 import { buildMainQueueHelp, buildMainQueueRow } from "./main-queue-view";
 import { QUEUE_FORCE_HELP } from "./main-queue";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -74,6 +74,7 @@ import { executePlanCommand } from "../session/commands/plan";
 import { executeReasoningCommand } from "../session/commands/reasoning";
 import { builtinReadOnlyTools } from "../harness/tool/builtin/interactive-tools";
 import { readTaskCostStore, taskCostKey } from "../harness/routing/task-cost";
+import * as modelProfiles from "../harness/routing/model-profile";
 import { setModelProfileField } from "../harness/routing/model-profile";
 import type { NormalizedEvent, NormalizedMessage, ProviderDescription } from "../harness/provider/types";
 import type { DetectedProvider } from "../commands/select";
@@ -881,6 +882,33 @@ test("recordTurnTaskCostBestEffort: a further openai account of userConfigDir ge
     // Same price as the first account's row above: $1.00, never the full-rate $1.25.
     expect(store[key]![0]!.costUsd).toBeCloseTo(1.0, 6);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// Flow 542 (review ARC-R2-W8-F-001): the recorder prices a turn through the one
+// estimate the busy footer uses, so an unreadable profile store means "price
+// unknown" — the task is still recorded, just without a cost.
+test("recordTurnTaskCostBestEffort: an unreadable profile store records the task without a cost", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "keryx-task-cost-broken-profiles-"));
+  const spy = spyOn(modelProfiles, "loadModelProfiles").mockImplementation(() => {
+    throw new Error("profile store unreadable");
+  });
+  try {
+    await recordTurnTaskCostBestEffort({
+      providerId: "openai",
+      modelId: "gpt-5.6",
+      inputTokens: 100,
+      outputTokens: 20,
+      success: true,
+      userConfigDir: dir,
+    });
+    const records = readTaskCostStore(dir)[taskCostKey("openai", "gpt-5.6", "default")];
+    expect(records).toHaveLength(1);
+    expect(records![0]).toMatchObject({ inputTokens: 100, outputTokens: 20, totalTokens: 120 });
+    expect(records![0]!.costUsd).toBeUndefined();
+  } finally {
+    spy.mockRestore();
     await rm(dir, { recursive: true, force: true });
   }
 });

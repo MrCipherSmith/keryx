@@ -187,9 +187,9 @@ import {
   type RemoteDeviceLogin,
   testProviderForRemote,
 } from "./remote-provider-hooks";
-import { estimateTaskCostUsd, estimateTurnCostUsd } from "../harness/routing/turn-cost";
+import { estimateTurnCostUsd } from "../harness/routing/turn-cost";
 export { estimateTurnCostUsd } from "../harness/routing/turn-cost";
-import { loadModelProfiles, profileKey, type ProfileRefreshSummary } from "../harness/routing/model-profile";
+import type { ProfileRefreshSummary } from "../harness/routing/model-profile";
 import { appendTaskCostRecord } from "../harness/routing/task-cost";
 import { isCiTriageCommand, openCiTriage } from "./ci-triage-inspector";
 import { isConformCommand, openConform } from "./conform-inspector";
@@ -397,7 +397,6 @@ import { saveCustomCompatProvider } from "../lib/provider-config";
 import { codexAccountOption, isFurtherAccount, nextAccountId, providerAccountName, providerTypeOf, setProviderAccountKey } from "../lib/provider-accounts";
 import {
   customProviderAccountRefusal,
-  furtherAccountCredential,
   isEndpointLockedType,
   withNewProviderAccount,
 } from "../lib/provider-account-rules";
@@ -408,6 +407,7 @@ import {
   addAccountRowType,
   canRenameAccount,
   hasConnectCredential,
+  heldApiKey,
   loadAccountIndex,
   newAccountNameOption,
   newAccountRow,
@@ -831,10 +831,7 @@ export async function filterConnectedDetectedProviders(
     // A further account (flow 542) is connected on ITS credential only: never
     // the env or the saved slot, which hold the first account's.
     const type = providerTypeOf(prov.name, options.configDir);
-    const ownKey = (key: string): string | undefined =>
-      isFurtherAccount(prov.name, options.configDir)
-        ? furtherAccountCredential(prov.name, options.configDir)
-        : env[key] ?? loadShellConfig(options.configDir).apiKeys?.[key];
+    const ownKey = (key: string | undefined): string | undefined => heldApiKey(prov.name, key, env, options.configDir);
     if (type === "openai-codex") {
       if (oauthAccessToken(prov.name, options.configDir) === undefined) continue;
       const result = await fetchOpenAiCodexModels(fetchFn, {
@@ -847,8 +844,7 @@ export async function filterConnectedDetectedProviders(
     const registry = providerByName(prov.name, options.configDir);
     if (registry === undefined) {
       if (type === "anthropic") {
-        const have = ownKey(prov.envKey ?? "ANTHROPIC_API_KEY");
-        if (have !== undefined && have.length > 0) connected.push(prov);
+        if (ownKey(prov.envKey ?? "ANTHROPIC_API_KEY") !== undefined) connected.push(prov);
         continue;
       }
       connected.push(prov);
@@ -857,8 +853,8 @@ export async function filterConnectedDetectedProviders(
 
     const requiresApiKey = registry.requiresApiKey ?? true;
     const envKey = prov.envKey ?? registry.envKey;
-    const raw = envKey !== undefined ? ownKey(envKey) : undefined;
-    if (requiresApiKey && (raw === undefined || raw.length === 0)) {
+    const raw = ownKey(envKey);
+    if (requiresApiKey && raw === undefined) {
       continue;
     }
 
@@ -1602,10 +1598,16 @@ export async function recordTurnTaskCostBestEffort(input: {
 }): Promise<void> {
   if (input.inputTokens === 0 && input.outputTokens === 0) return;
   try {
-    const profiles = loadModelProfiles(input.userConfigDir);
-    const profile = profiles[profileKey(input.providerId, input.modelId)];
-    const providerType = providerTypeOf(input.providerId, input.userConfigDir);
-    const costUsd = estimateTaskCostUsd(profile, providerType, input.inputTokens, input.outputTokens, input.cacheReadTokens, input.cacheWriteTokens);
+    // The one estimate the busy footer shows too (an unreadable profile store means "no cost", not "no record").
+    const costUsd = estimateTurnCostUsd({
+      providerId: input.providerId,
+      modelId: input.modelId,
+      inputTokens: input.inputTokens,
+      outputTokens: input.outputTokens,
+      ...(input.cacheReadTokens !== undefined ? { cacheReadTokens: input.cacheReadTokens } : {}),
+      ...(input.cacheWriteTokens !== undefined ? { cacheWriteTokens: input.cacheWriteTokens } : {}),
+      ...(input.userConfigDir !== undefined ? { userConfigDir: input.userConfigDir } : {}),
+    });
     await appendTaskCostRecord(
       {
         providerId: input.providerId,
@@ -4113,7 +4115,7 @@ async function runAddAccountSequence(
       newAccountNameOption(step.value, suggested),
       async (id) => {
         label = accountRowLabel({ name: id, models: [] }, typeLabel, loadAccountIndex(deps.configDir));
-        const result = await runProviderConnectSequence(otui, target, newAccountRow(typeRow, id, label, deps.configDir), deps, true, true);
+        const result = await runProviderConnectSequence(otui, target, newAccountRow(typeRow, id, label), deps, true, true);
         if (result.kind === "ready" && result.models.failure === undefined && result.models.models.length > 0) {
           const row = { ...result.provider, models: result.models.models };
           return { ok: true, value: { kind: "connected", row, label, modelCount: result.models.models.length } };
@@ -4136,9 +4138,12 @@ async function runAddAccountSequence(
       case "removed":
         return run.leftover === undefined ? run.value : { kind: "failed", text: `${label}: not connected, and ${run.leftover}` };
       case "threw":
-        // The dialog reports the error; a removal that failed as well leaves a record
-        // with no credential, which the Connected tab never lists and Disconnect removes.
-        throw run.error;
+        // The dialog reports the error. When the removal failed as well, the account is
+        // still there (possibly with its key, endpoint or grant): say so, as the ACP surface
+        // does. Only `keryx providers remove <id>` clears it — the Connected tab never lists
+        // a credential-less account and the Add tab offers no Disconnect.
+        if (run.leftover === undefined) throw run.error;
+        return { kind: "failed", text: `${label}: could not finish, and ${run.leftover} (keryx providers remove ${run.id} clears it)` };
     }
   }
 }
@@ -4162,6 +4167,9 @@ async function runRenameAccountSequence(
       ...(refusal !== undefined ? { refusal } : {}),
     });
     if (step.kind === "back") return undefined;
+    // The prefill accepted as it stands is no rename: it would write a name record for a
+    // never-renamed first account and change its label.
+    if (step.value.trim() === providerAccountName(provider.name, configDir)) return undefined;
     const renamed = renameAccountForConnect(provider.name, step.value, configDir);
     if (renamed.ok) return { tone: "ok", text: `${label} renamed to ${renamed.value}` };
     refusal = renamed.reason;
