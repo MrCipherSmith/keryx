@@ -40,7 +40,7 @@ interface Calls {
   trash: string[];
 }
 
-async function render(calls: Calls, trashResult = true, extra: { sessions?: SessionInfo[]; marks?: Record<string, SessionMark>; onShowSubagent?: (sid: string, id: string) => void; onOpenArchive?: (sid: string, title: string) => void } = {}) {
+async function render(calls: Calls, trashResult = true, extra: { sessions?: SessionInfo[]; marks?: Record<string, SessionMark>; onShowSubagent?: (sid: string, id: string) => void; onOpenArchive?: (sid: string, title: string) => void; onCollapse?: () => void; onPin?: () => void } = {}) {
   await act(() =>
     root.render(
       createElement(SessionSidebar, {
@@ -54,7 +54,8 @@ async function render(calls: Calls, trashResult = true, extra: { sessions?: Sess
         onOpenArchive: extra.onOpenArchive ?? (() => {}),
         onShowSubagent: extra.onShowSubagent ?? (() => {}),
         onLoad: () => {},
-        onCollapse: () => {},
+        onCollapse: extra.onCollapse ?? (() => {}),
+        onPin: extra.onPin,
         onSetFlags: (id, change) => calls.flags.push([id, change as Record<string, boolean>]),
         onTrash: async (id) => {
           calls.trash.push(id);
@@ -84,6 +85,20 @@ test("active view: Pinned group first, archived left out; the switch shows archi
   await act(async () => buttonByText(host, "Archived").click());
   expect(titles()).toEqual(["Gamma"]);
   await act(async () => buttonByText(host, "Active").click());
+});
+
+test("the floating sidebar offers Pin in place of Hide; the docked one offers Hide", async () => {
+  const clicks: string[] = [];
+  const onCollapse = () => clicks.push("collapse");
+  const button = (label: string) => host.querySelector<HTMLButtonElement>(`.sidebar-head [aria-label="${label}"]`);
+  await render({ flags: [], trash: [] }, true, { onCollapse, onPin: () => clicks.push("pin") });
+  expect(button("Hide sessions")).toBeNull();
+  await act(async () => button("Pin sessions")!.click());
+  expect(clicks).toEqual(["pin"]);
+  await render({ flags: [], trash: [] }, true, { onCollapse });
+  expect(button("Pin sessions")).toBeNull();
+  await act(async () => button("Hide sessions")!.click());
+  expect(clicks).toEqual(["pin", "collapse"]);
 });
 
 test("a row's tooltip is the whole user request (the title without one); the time's tooltip is the date", async () => {

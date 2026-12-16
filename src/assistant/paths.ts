@@ -15,6 +15,7 @@
 //   rights.json     the rights file; the assistant never writes it
 //   assistant.pid   pid of the running process
 //   assistant.lock  exclusive lock, one process per directory
+//   telegram-state.json  the running process's Telegram loop state, read by the relay probe
 
 import path from "node:path";
 import { ensureKeryxSubdir, keryxConfigDir } from "../lib/config-dir";
@@ -71,6 +72,8 @@ export const ASSISTANT_BOT_TOKEN_FILE = "bot-token";
 /** Exclusive lock of the assistant's own getUpdates loop. Never the RemoteHub's `remote/poller.lock`. */
 export const ASSISTANT_TELEGRAM_LOCK_FILE = "telegram-poller.lock";
 export const ASSISTANT_JOURNAL_FILE = "decisions.jsonl";
+/** What the running assistant's Telegram loop is doing now (`{pid, state}`), written by that process only. */
+export const ASSISTANT_TELEGRAM_STATE_FILE = "telegram-state.json";
 
 export function assistantBotTokenPath(dir?: string): string {
   return path.join(assistantDirPath(dir), ASSISTANT_BOT_TOKEN_FILE);
@@ -78,6 +81,10 @@ export function assistantBotTokenPath(dir?: string): string {
 
 export function assistantTelegramLockPath(dir?: string): string {
   return path.join(assistantDirPath(dir), ASSISTANT_TELEGRAM_LOCK_FILE);
+}
+
+export function assistantTelegramStatePath(dir?: string): string {
+  return path.join(assistantDirPath(dir), ASSISTANT_TELEGRAM_STATE_FILE);
 }
 
 export function assistantJournalPath(dir?: string): string {

@@ -1,0 +1,2542 @@
+--- apps/desktop/src/assistant/AssistantChat.dom.test.tsx
+@@ 6,12 @@
+ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+ import type { Root } from "react-dom/client";
+ import { registerDom, unregisterDom } from "../test/dom";
+-import type { AssistantStatusView, AssistantChatListeners, AssistantStartInfo, SendToProjectAnswer } from "../platform/assistant";
++import type { AssistantStatusView, AssistantChatListeners, AssistantStartInfo } from "../platform/assistant";
+ import type { AssistantChatHost } from "./useAssistantChat";
+ 
+ let React: typeof import("react");
+
+--- apps/desktop/src/assistant/AssistantChat.dom.test.tsx
+@@ 63,74 @@
+   /** Every prompt text keryx received, in order. */
+   prompts: string[] = [];
+   cancels = 0;
++  /** Sends the host is running, and those it answered, by request id (assistant_chat.rs `claim_send`). */
++  inFlight = new Set<string>();
++  settled = new Set<string>();
++  /** A send waits for `releaseSends` (the project's session has not taken the text yet). */
++  holdSends = false;
++  private heldSends: Array<() => void> = [];
+   private held: Array<(stopReason: string) => void> = [];
+   private nextRequest = 100;
+ 
+
+--- apps/desktop/src/assistant/AssistantChat.dom.test.tsx
+@@ 86,104 @@
+           if (this.views.get(label) === l) this.views.delete(label);
+         };
+       },
+-      sendToProject: async (project, text, newSession): Promise<SendToProjectAnswer> => {
++      // As the host: the owner hands the request over with its id, the host runs it once and answers keryx itself.
++      sendToProject: async (project, text, newSession, requestId): Promise<boolean> => {
++        if (label !== this.owner) throw new Error("The assistant chat is open in another view; open it here again to continue.");
++        const key = String(requestId);
++        if (this.inFlight.has(key) || this.settled.has(key)) return false;
++        this.inFlight.add(key);
+         this.forwarded.push({ project, text, newSession });
+-        return { opened: true, sessionId: "p-9" };
++        if (this.holdSends) await new Promise<void>((resolve) => this.heldSends.push(resolve));
++        this.inFlight.delete(key);
++        this.settled.add(key);
++        this.pending.delete(key);
++        this.answers.push({ jsonrpc: "2.0", id: requestId, result: { opened: true, sessionId: "p-9" } });
++        return true;
+       },
+       sessions: { read: () => this.storedId, write: (id) => { this.storedId = id; } },
+     };
+
+--- apps/desktop/src/assistant/AssistantChat.dom.test.tsx
+@@ 127,134 @@
+       queueMicrotask(() => l?.onExit({ code: 2, stderrTail: "error: unknown value 'assistant' for option '--profile'" }));
+       return { ...info, attached: false, pendingRequests: [] };
+     }
+-    if (this.running) return { ...info, attached: true, pendingRequests: [...this.pending.values()] };
++    // A send the host is running is not handed over.
++    if (this.running) return { ...info, attached: true, pendingRequests: [...this.pending].filter(([id]) => !this.inFlight.has(id)).map(([, line]) => line) };
+     this.running = true;
+     this.processes += 1;
+     this.pending.clear();
+
+--- apps/desktop/src/assistant/AssistantChat.dom.test.tsx
+@@ 152,161 @@
+     return id;
+   }
+ 
++  releaseSends() {
++    for (const f of this.heldSends.splice(0)) f();
++  }
++
+   finishTurn(stopReason = "end_turn") {
+     for (const f of this.held.splice(0)) f(stopReason);
+   }
+
+--- apps/desktop/src/assistant/AssistantChat.dom.test.tsx
+@@ 382,437 @@
+   expect(fake.answers[0]).toMatchObject({ result: { opened: true, sessionId: "p-9" } });
+ });
+ 
++test("F-006/F-007/F-008/F-009: a send the previous view is running is neither handed to the view that takes the chat nor delivered or answered twice", async () => {
++  const fake = new FakeAssistant();
++  fake.holdSends = true;
++  const a = await mount(fake, "project-1");
++  await waitFor(ready(a));
++  fake.request("_keryx/assistant/send_to_project", { sessionId: "chat-1", project: "/dev/beta", text: "run the tests", newSession: false });
++  await waitFor(() => fake.forwarded.length === 1);
++  // Another view takes the chat while the project's session has not taken the text yet.
++  const b = await mount(fake, "project-2");
++  await waitFor(ready(b));
++  await waitFor(() => text(a.el).includes("open in another window"));
++  fake.releaseSends();
++  await waitFor(() => fake.answers.length >= 1);
++  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
++  expect(fake.forwarded).toEqual([{ project: "/dev/beta", text: "run the tests", newSession: false }]);
++  expect(fake.answers).toEqual([{ jsonrpc: "2.0", id: "100", result: { opened: true, sessionId: "p-9" } }]);
++  expect(fake.pending.size).toBe(0);
++});
++
++test("F-079: New chat starts a fresh session; the history is not replayed, and the next view loads only the new chat", async () => {
++  const fake = new FakeAssistant();
++  const a = await mount(fake, "project-1");
++  await waitFor(ready(a));
++  await type(a.el, "old topic");
++  await waitFor(() => text(a.el).includes("You said: old topic"));
++  await React.act(async () => button(a.el, "New chat")!.click());
++  await waitFor(() => fake.storedId === "chat-2" && !text(a.el).includes("old topic"));
++  expect(fake.news).toBe(2);
++  await type(a.el, "new topic");
++  await waitFor(() => text(a.el).includes("You said: new topic"));
++  // Another window attaches to the same process and loads the new chat only.
++  const b = await mount(fake, "project-2");
++  await waitFor(() => text(b.el).includes("You said: new topic"));
++  expect(text(b.el)).not.toContain("old topic");
++  expect(fake.loads).toEqual(["chat-2"]);
++  expect(fake.processes).toBe(1);
++});
++
++test("F-079: New chat waits while the assistant answers", async () => {
++  const fake = new FakeAssistant();
++  fake.holdPrompts = true;
++  const a = await mount(fake, "project-1");
++  await waitFor(ready(a));
++  await type(a.el, "long job");
++  await waitFor(() => fake.turnRunning && button(a.el, "New chat")!.disabled);
++  fake.finishTurn();
++  await waitFor(() => !button(a.el, "New chat")!.disabled);
++  expect(fake.news).toBe(1);
++});
++
+ test("a turn another view started keeps running: the new view shows it as running and loads the whole chat when it ends", async () => {
+   const fake = new FakeAssistant();
+   fake.holdPrompts = true;
+
+--- apps/desktop/src/assistant/sendToProject.test.ts
+@@ 1,5 @@
+ import { describe, expect, test } from "bun:test";
++import { NO_REPLY } from "../acp/client";
+ import { initialState, pendingQueueSend, reducer, type Action, type WindowState } from "../session/reducer";
+ import {
+   answerSendToProject,
+
+--- apps/desktop/src/assistant/sendToProject.test.ts
+@@ 10,47 @@
+   type DeliverySurface,
+   type Forward,
+ } from "./sendToProject";
++import type { SendToProjectAnswer } from "../platform/assistant";
++
++/** The client's own answer, when it writes one (the host answers every request it took). */
++function own(answer: Awaited<ReturnType<typeof answerSendToProject>>): SendToProjectAnswer {
++  if (answer === NO_REPLY) throw new Error("the client wrote no answer");
++  return answer;
++}
+ 
+ describe("answerSendToProject (the assistant chat's side)", () => {
+-  test("forwards project, text and newSession and returns the host's answer", async () => {
++  // F-006/F-007/F-008/F-009 (flow 541 review r1): the request id goes to the host, which runs the send once per id
++  // and answers keryx itself; the client writes no answer, so a request handed to another view is never answered twice.
++  test("hands project, text, newSession and the request id to the host, which answers keryx itself", async () => {
+     const calls: unknown[][] = [];
+     const forward: Forward = async (...args) => {
+       calls.push(args);
+-      return { opened: true, sessionId: "s-7" };
++      return true;
+     };
+-    const answer = await answerSendToProject({ sessionId: "chat", project: "/work/app", text: "run the tests", newSession: true }, forward);
+-    expect(answer).toEqual({ opened: true, sessionId: "s-7" });
+-    expect(calls).toEqual([["/work/app", "run the tests", true]]);
+-    await answerSendToProject({ sessionId: "chat", project: "/work/app", text: "again" }, forward);
+-    expect(calls[1]).toEqual(["/work/app", "again", false]);
+-  });
+-
+-  test("passes the host's refusal through with its reason", async () => {
+-    const answer = await answerSendToProject({ project: "/gone", text: "x" }, async () => ({ opened: false, reason: "path-missing: /gone is not a folder" }));
+-    expect(answer).toEqual({ opened: false, reason: "path-missing: /gone is not a folder" });
++    const answer = await answerSendToProject({ sessionId: "chat", project: "/work/app", text: "run the tests", newSession: true }, "100", forward);
++    expect(answer).toBe(NO_REPLY);
++    expect(calls).toEqual([["/work/app", "run the tests", true, "100"]]);
++    // A replay the host refuses to run again (it answers, or answered, the request elsewhere) is not answered here either.
++    expect(await answerSendToProject({ sessionId: "chat", project: "/work/app", text: "again" }, 7, async (...args) => {
++      calls.push(args);
++      return false;
++    })).toBe(NO_REPLY);
++    expect(calls[1]).toEqual(["/work/app", "again", false, 7]);
+   });
+ 
+-  test("a host error becomes opened: false naming it, never a rejection", async () => {
+-    const answer = await answerSendToProject({ project: "/work/app", text: "x" }, async () => {
++  test("a host error before it took the request becomes opened: false naming it, never a rejection", async () => {
++    const answer = own(await answerSendToProject({ project: "/work/app", text: "x" }, 1, async () => {
+       throw "The assistant chat is open in another view";
+-    });
++    }));
+     expect(answer.opened).toBe(false);
+     expect(!answer.opened && answer.reason).toBe("open-failed: The assistant chat is open in another view");
+   });
+
+--- apps/desktop/src/assistant/sendToProject.test.ts
+@@ 50,59 @@
+     let forwarded = false;
+     const forward: Forward = async () => {
+       forwarded = true;
+-      return { opened: true };
++      return true;
+     };
+     for (const params of [null, [], { text: "x" }, { project: " ", text: "x" }, { project: "/p", text: "" }, { project: "/p", text: "x", newSession: "yes" }]) {
+-      const answer = await answerSendToProject(params, forward);
++      const answer = own(await answerSendToProject(params, 1, forward));
+       expect(answer.opened).toBe(false);
+       expect(!answer.opened && answer.reason.startsWith("invalid: ")).toBe(true);
+     }
+
+--- apps/desktop/src/assistant/sendToProject.test.ts
+@@ 90,96 @@
+     sent,
+     shownSessionId: () => "shown",
+     newSession: async () => "fresh",
++    canStartTurn: () => true,
+     sendPrompt: (text, sessionId) => {
+       sent.push([text, sessionId]);
+       return true;
+
+--- apps/desktop/src/assistant/sendToProject.test.ts
+@@ 147,153 @@
+   const surface: DeliverySurface = {
+     shownSessionId: () => w.shownId,
+     newSession: async () => null,
++    canStartTurn: (sessionId) => !!w.convs[sessionId]?.held && !w.convs[sessionId]?.busy,
+     sendPrompt: (text, sessionId) => {
+       const conv = w.convs[sessionId];
+       if (!conv?.held || conv.busy) return false;
+
+--- apps/desktop/src/assistant/sendToProject.test.ts
+@@ 216,241 @@
+     expect(queued).toBe(false);
+   });
+ });
++
++// F-021 (flow 541 review r1): a session whose turn slot is taken without a turn of its own (a keryx command such as
++// /compact in flight, or a load holding it for its caller) refuses a prompt with session-busy after it was sent, so a
++// delivery is reported taken only when the slot is free; otherwise the text waits in the queue and the answer says so.
++describe("a text for a session whose turn slot is held", () => {
++  test("is queued, not sent, while a command holds the slot", async () => {
++    let queued: string | null = null;
++    const s = surface({ canStartTurn: () => false, queuePrompt: (text) => ((queued = text), true) });
++    expect(await deliverToSession({ id: 12, text: "run the tests", newSession: false }, s)).toEqual({ sessionId: "shown", queued: true });
++    expect(s.sent).toEqual([]);
++    expect(queued).toBe("run the tests");
++  });
++
++  test("in a new session is queued there too, and fails when it cannot be queued", async () => {
++    const s = surface({ canStartTurn: () => false, queuePrompt: () => true });
++    expect(await deliverToSession({ id: 13, text: "fresh", newSession: true }, s)).toEqual({ sessionId: "fresh", queued: true });
++    expect(s.sent).toEqual([]);
++    const none = surface({ canStartTurn: () => false, queuePrompt: () => false });
++    const failed = await deliverToSession({ id: 14, text: "x", newSession: false }, none);
++    expect("error" in failed && failed.error.startsWith("not-ready:")).toBe(true);
++    expect(none.sent).toEqual([]);
++  });
++});
+
+--- apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx
+@@ 2,8 @@
+ import type { Root } from "react-dom/client";
+ import { registerDom, unregisterDom } from "../../test/dom";
+ import type { AssistantCliOutput, AssistantConfigView, AssistantRightsView } from "../../platform/assistant";
++import type { ReviewLaunchModel } from "../../review/ReviewLaunchDialog";
+ import type { AssistantConfigValues, AssistantSettingsApi, AssistantSettingsStatus } from "./api";
+ 
+ let root: Root;
+
+--- apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx
+@@ 49,55 @@
+     tiers: { triage: "light", judgement: "standard" },
+     breaker: { consecutive: 3, flood: 20 },
+     telegram: { chatId: null, allowedUserIds: [], topicName: null },
++    chat: { provider: null, model: null },
+   };
+ }
+ 
+
+--- apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx
+@@ 79,87 @@
+       schemaVersion: 1 as const, outcome: "ok" as const, path: "/data/assistant/config.json", source: "file" as const, config: structuredClone(state.config),
+     }),
+     configSet: (key, value) => verb("configSet", [key, value], () => {
+-      if (key === "deadlineSeconds") state.config.deadlineSeconds = Number(value);
++      if (key === "chat.provider" || key === "chat.model") {
++        state.config.chat = { provider: null, model: null, ...state.config.chat, [key === "chat.provider" ? "provider" : "model"]: value === "" ? null : value };
++      } else if (key === "deadlineSeconds") state.config.deadlineSeconds = Number(value);
+       else state.config.tiers[key === "tiers.triage" ? "triage" : "judgement"] = value;
+       return ok;
+     }),
+
+--- apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx
+@@ 152,159 @@
+   await React.act(async () => { button(label).click(); });
+   await settle();
+ }
+-async function mount(cli: ReturnType<typeof fakeCli>) {
+-  await React.act(async () => { root.render(<AssistantSettings api={cli.api} />); });
++async function mount(cli: ReturnType<typeof fakeCli>, models: ReviewLaunchModel[] = []) {
++  await React.act(async () => { root.render(<AssistantSettings api={cli.api} models={models} />); });
+   await settle();
+ }
+ 
+
+--- apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx
+@@ 375,382 @@
+   expect(field("Allowed user ids").value).toBe("11, 12");
+   expect(field("Topic name").value).toBe("Ops");
+   expect(button("Save Telegram").disabled).toBe(true);
+-  expect(cli.count("configShow")).toBe(2);
++  // Loaded, re-read before each chat id write (F-011: the refused attempt and the saved one), read back after the save.
++  expect(cli.count("configShow")).toBe(4);
+ });
+ 
+ test("a start failure is shown inline and the stopped state stays; a retry starts once", async () => {
+
+--- apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx
+@@ 392,523 @@
+   expect(text()).toContain("Running (pid 77)");
+   expect(host.querySelector('[data-process-error][role="alert"]')).toBeNull();
+ });
++
++// ---- review r1 F-010: a cleared field is not a change, and the screen never shows a value other than the saved one ----
++
++test("F-010: a cleared topic, chat id, users and deadline keep showing the saved value and say that a blank field keeps it", async () => {
++  const cli = fakeCli({ config: { ...defaultConfig(), deadlineSeconds: 600, telegram: { chatId: -100777, allowedUserIds: [11, 12], topicName: "Ops" } } });
++  await mount(cli);
++  await setValue("Topic name", "");
++  await setValue("Chat id", "");
++  await setValue("Allowed user ids", "");
++  await setValue("Deadline (seconds)", "");
++  const hintOf = (label: string) => document.getElementById(field(label).getAttribute("aria-describedby")!.split(" ")[0]!)?.textContent ?? "";
++  expect(hintOf("Topic name")).toContain("Saved: Ops. A blank field keeps it");
++  expect(hintOf("Chat id")).toContain("Saved: -100777. A blank field keeps it");
++  expect(hintOf("Allowed user ids")).toContain("Saved: 11, 12. A blank field keeps it");
++  expect(hintOf("Deadline (seconds)")).toContain("Saved: 600. A blank field keeps it");
++  expect(hintOf("Topic name")).not.toContain("Blank: the default");
++  expect((field("Topic name") as HTMLInputElement).placeholder).toBe("Ops");
++  expect((field("Chat id") as HTMLInputElement).placeholder).toBe("-100777");
++  expect((field("Deadline (seconds)") as HTMLInputElement).placeholder).toBe("600");
++});
++
++test("F-010: after a save the cleared fields show what keryx still holds, never Default or Not set", async () => {
++  const cli = fakeCli({ config: { ...defaultConfig(), telegram: { chatId: -100777, allowedUserIds: [11, 12], topicName: "Ops" } } });
++  await mount(cli);
++  await setValue("Topic name", "");
++  await setValue("Allowed user ids", "");
++  await setValue("Chat id", "-100222");
++  await click("Save Telegram");
++  // The blank users field keeps the saved list and the topic is not touched.
++  expect(cli.calls.filter(([verb]) => verb === "setChat" || verb === "setTopic" || verb === "setUsers")).toEqual([["setChat", -100222, [11, 12]]]);
++  expect(field("Topic name").value).toBe("Ops");
++  expect(field("Allowed user ids").value).toBe("11, 12");
++  expect(field("Chat id").value).toBe("-100222");
++  expect(cli.state.config.telegram.topicName).toBe("Ops");
++});
++
++// ---- review r1 F-011: a write never overwrites another editor's change ----
++
++test("F-011: rights changed elsewhere since the tab loaded are not overwritten; the conflict is shown and the editor reloads", async () => {
++  const cli = fakeCli({ rights: rightsOk(4, { classes: { "project-write": "never" } }) });
++  await mount(cli);
++  await setValue("project-shell right", "never");
++  // Another window (or the CLI) saves revision 5 after this tab loaded.
++  cli.state.rights = rightsOk(5, { classes: { publish: "never" }, breaker: { consecutive: 9, flood: 99 }, revision: 5 });
++  await click("Save rights");
++  expect(cli.count("rightsSet")).toBe(0);
++  const alert = host.querySelector('[data-rights-error][role="alert"]');
++  expect(alert?.textContent).toContain("changed since this tab loaded");
++  expect(alert?.textContent).toContain("revision 5");
++  expect(text()).toContain("Revision 5");
++  expect(field("publish right").value).toBe("never");
++  expect(field("project-shell right").value).toBe("");
++
++  await setValue("project-shell right", "never");
++  await click("Save rights");
++  expect(cli.count("rightsSet")).toBe(1);
++  const sent = JSON.parse(cli.calls.find(([verb]) => verb === "rightsSet")![1] as string) as { classes: unknown; breaker: unknown };
++  expect(sent.classes).toEqual({ publish: "never", "project-shell": "never" });
++  expect(sent.breaker).toEqual({ consecutive: 9, flood: 99 });
++});
++
++test("F-011: a chat id save does not write back a user list another editor changed; the conflict is shown and the fields reload", async () => {
++  const cli = fakeCli({ config: { ...defaultConfig(), telegram: { chatId: -100777, allowedUserIds: [11, 12], topicName: null } } });
++  await mount(cli);
++  await setValue("Chat id", "-100222");
++  cli.state.config.telegram = { ...cli.state.config.telegram, allowedUserIds: [11] };
++  await click("Save Telegram");
++  expect(cli.count("setChat")).toBe(0);
++  expect(errorOf("Chat id")).toContain("changed elsewhere");
++  expect(field("Allowed user ids").value).toBe("11");
++  expect(field("Chat id").value).toBe("-100777");
++
++  await setValue("Chat id", "-100222");
++  await click("Save Telegram");
++  expect(cli.calls.filter(([verb]) => verb === "setChat")).toEqual([["setChat", -100222, [11]]]);
++  expect(cli.state.config.telegram.allowedUserIds).toEqual([11]);
++});
++
++// ---- review r1 F-064: the assistant chat's own provider and model ----
++
++const MODELS: ReviewLaunchModel[] = [
++  { provider: "anthropic", model: "opus", label: "Opus" },
++  { provider: "anthropic", model: "sonnet", label: "Sonnet" },
++  { provider: "ollama", model: "qwen", label: "Qwen" },
++];
++
++test("F-064: Provider and Model offer the app's model choices and save through chat.provider and chat.model", async () => {
++  const cli = fakeCli();
++  await mount(cli, MODELS);
++  expect(Array.from((field("Chat provider") as HTMLSelectElement).options).map((o) => o.value)).toEqual(["", "anthropic", "ollama"]);
++  expect((field("Chat model") as HTMLSelectElement).disabled).toBe(true);
++  await setValue("Chat provider", "anthropic");
++  expect(Array.from((field("Chat model") as HTMLSelectElement).options).map((o) => o.value)).toEqual(["", "opus", "sonnet"]);
++  await setValue("Chat model", "sonnet");
++  await click("Save chat model");
++  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "chat.provider", "anthropic"], ["configSet", "chat.model", "sonnet"]]);
++  expect(cli.state.config.chat).toEqual({ provider: "anthropic", model: "sonnet" });
++  expect(field("Chat model").value).toBe("sonnet");
++  expect(button("Save chat model").disabled).toBe(true);
++  expect(text()).toContain("next session");
++});
++
++test("F-064: without a model list (the welcome screen) both are typed, a saved choice shows, and clearing it sends an empty value", async () => {
++  const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "ollama", model: "qwen" } } });
++  await mount(cli);
++  expect(field("Chat provider").value).toBe("ollama");
++  expect(field("Chat model").value).toBe("qwen");
++  await setValue("Chat model", "");
++  await setValue("Chat provider", "");
++  await click("Save chat model");
++  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "chat.model", ""], ["configSet", "chat.provider", ""]]);
++  expect(cli.state.config.chat).toEqual({ provider: null, model: null });
++});
++
++test("F-064: a refused chat model names the field and keeps the saved choice; a model without a provider is refused before anything runs", async () => {
++  const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "ollama", model: "qwen" } } });
++  await mount(cli);
++  cli.refuse("configSet", "Not saved: chat.model must be empty or a name of at most 200 characters with no spaces. config.json is unchanged.");
++  await setValue("Chat model", "bad name");
++  await click("Save chat model");
++  expect(errorOf("Chat model")).toContain("chat.model");
++  expect(text()).toContain("Saved: qwen");
++  expect(cli.state.config.chat?.model).toBe("qwen");
++
++  await setValue("Chat provider", "");
++  await click("Save chat model");
++  expect(errorOf("Chat model")).toContain("provider");
++  expect(cli.count("configSet")).toBe(1);
++});
+
+--- apps/desktop/src/assistant/useAssistantDeliveries.dom.test.tsx
+@@ 1,11 @@
++import { expect, test } from "bun:test";
++import { execFileSync } from "node:child_process";
++import { fileURLToPath } from "node:url";
++
++// The fixture drives the real useAcpSession hook over Tauri's IPC mocks in its own process, so its mocks cannot leak
++// into other test files.
++const fixture = fileURLToPath(new URL("../test/terminal-run-delivery.fixture.tsx", import.meta.url));
++
++test("F-021: a text the assistant sends while /compact holds the session's turn slot is queued (and said to be), never sent into keryx's busy refusal, and goes once the command ends", () => {
++  expect(typeof execFileSync(process.execPath, [fixture, "assistant-delivery"], { timeout: 15000, stdio: "pipe" }).toString()).toBe("string");
++});
+
+--- apps/desktop/src/shell/ProjectNavigation.dom.test.tsx
+@@ 168,202 @@
+   expect(host.querySelector("main nav")?.getAttribute("aria-label")).toBe("Project views for alpha");
+ });
+ 
++test("F-005: the rail's Assistant item says an approval waits or a turn runs while the chat is not on screen", async () => {
++  const { railAttention } = await import("../assistant/useAssistantAttention");
++  const noop = () => {};
++  function Window({ view, attention }: { view: View; attention: "idle" | "busy" | "action" }) {
++    return (
++      <AppShell cwd="/dev/alpha" projects={["/dev/alpha"]} view={view} onView={noop} title={view} status={{ tone: "ok", label: "Ready" }}
++        flowsActive={0} activity="idle" assistantAttention={attention} recents={[]} live={[]} onRemoveProject={noop} onOpenFolder={noop}
++        onSwitchProject={noop} onNewWindow={noop} onCloseProject={noop} onPalette={noop}>
++        <span>{view}</span>
++      </AppShell>
++    );
++  }
++  const assistant = () => Array.from(host.querySelectorAll('nav[aria-label="Projects and settings"] button'))
++    .find((b) => b.textContent?.trim() === "Assistant")!;
++  // A send to a project switched the window away from the chat, which waits for an approval.
++  await React.act(() => root.render(<Window view="session" attention={railAttention({ pending: 1, turn: true })} />));
++  expect(assistant().querySelector(".rail-dot-action")).not.toBeNull();
++  expect(assistant().getAttribute("aria-label")).toBe("Assistant, an approval waits for you");
++  await React.act(() => root.render(<Window view="session" attention={railAttention({ pending: 0, turn: true })} />));
++  expect(assistant().querySelector(".rail-dot-busy")).not.toBeNull();
++  // Nothing waits, or the chat is on screen here: no mark.
++  await React.act(() => root.render(<Window view="session" attention={railAttention({ pending: 0, turn: false })} />));
++  expect(assistant().querySelector(".rail-dot")).toBeNull();
++  expect(assistant().hasAttribute("aria-label")).toBe(false);
++  await React.act(() => root.render(<Window view="assistant" attention="action" />));
++  expect(assistant().querySelector(".rail-dot")).toBeNull();
++  expect(railAttention(null)).toBe("idle");
++});
++
+ test("the project navigation can wrap to keep all its destinations in the visible pane", () => {
+   const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+   const rule = css.match(/^\.project-views\s*\{([^}]*)\}/m)?.[1];
+
+--- apps/desktop/src/test/assistant-platform.fixture.tsx
+@@ 19,25 @@
+     case "assistant_acp_start":
+     case "assistant_send_to_project":
+     case "assistant_take_delivery":
++    case "assistant_attention":
+       return next;
+     case "assistant_acp_send":
+     case "assistant_acp_stop":
+
+--- apps/desktop/src/test/assistant-platform.fixture.tsx
+@@ 77,88 @@
+ assert.deepEqual((await platform.assistantChatStart()).pendingRequests, ["{}"]);
+ await platform.assistantChatTransport.send("{\"jsonrpc\":\"2.0\"}");
+ assert.deepEqual(calls.at(-1), { command: "assistant_acp_send", args: { message: "{\"jsonrpc\":\"2.0\"}" } });
+-next = { opened: false, reason: "timeout: the project's session did not take the text within 45 s; nothing was sent" };
+-assert.equal((await platform.assistantSendToProject("/work/app", "hi", true)).opened, false);
+-assert.deepEqual(calls.at(-1)?.args, { project: "/work/app", text: "hi", newSession: true });
++// The send goes with keryx's request id: the host answers keryx itself and says whether this call ran it.
++next = true;
++assert.equal(await platform.assistantSendToProject("/work/app", "hi", true, "100"), true);
++assert.deepEqual(calls.at(-1)?.args, { project: "/work/app", text: "hi", newSession: true, requestId: "100" });
++next = { pending: 1, turn: true };
++assert.deepEqual(await platform.assistantAttention(), { pending: 1, turn: true });
+ await platform.assistantDeliveryResult(4, { sessionId: "s-1" });
+ assert.deepEqual(calls.at(-1)?.args, { id: 4, sessionId: "s-1" });
+ await platform.assistantDeliveryResult(5, { error: "not-ready: no session" });
+
+--- apps/desktop/src/test/terminal-run-delivery.fixture.tsx
+@@ 19,26 @@
+ //                   history, before the reply of the turn keryx resumes for it.
+ //   ssh-review-resume a held session outlives SSH: reconnect and send one managed continuation after the check.
+ //   local-review-resume the local ACP exits: restart and resume the saved round before pending terminal results.
++//   assistant-delivery a text the assistant chat sends (useAssistantDeliveries' surface) while /compact holds the
++//                   session's turn slot: queued and said so, no session/prompt during the command, sent once after it.
+ // Nothing waits on the wall clock: `settle` yields to the event loop with no delay and every wait is for a
+ // state; the store's busy retry runs on the test's own clock (`useTestClock`).
+ import assert from "node:assert/strict";
+
+--- apps/desktop/src/test/terminal-run-delivery.fixture.tsx
+@@ 34,40 @@
+ const { mockIPC, mockWindows, clearMocks } = await import("@tauri-apps/api/mocks");
+ 
+ type Json = Record<string, unknown>;
+-const SCENARIOS = ["delivery", "no-results", "refusals", "load-order", "review-hold", "lost-connection", "ssh-review-resume", "local-review-resume"] as const;
++const SCENARIOS = ["delivery", "no-results", "refusals", "load-order", "review-hold", "lost-connection", "ssh-review-resume", "local-review-resume", "assistant-delivery"] as const;
+ type Scenario = (typeof SCENARIOS)[number];
+ // No argument is `delivery`; a name this fixture does not know fails instead of running `delivery` in its place.
+ const requested = process.argv[2];
+
+--- apps/desktop/src/test/terminal-run-delivery.fixture.tsx
+@@ 74,80 @@
+       liveSessions: true,
+       ...(scenario.endsWith("review-resume") ? { reviewDeadline: true } : {}),
+       ...(takesResultsNow ? { terminalResults: true } : {}),
+-      ...(scenario === "refusals" || scenario === "load-order" ? { extensions: ["_keryx/command"] } : {}),
++      ...(scenario === "refusals" || scenario === "load-order" || scenario === "assistant-delivery" ? { extensions: ["_keryx/command"] } : {}),
+     },
+   },
+ });
+
+--- apps/desktop/src/test/terminal-run-delivery.fixture.tsx
+@@ 853,899 @@
+   none();
+ }
+ 
++/**
++ * F-021 (flow 541 review r1): keryx holds a session's turn slot for /compact, and refuses a prompt sent meanwhile with
++ * session-busy after `sendPrompt` already returned true. A text the assistant sends to the project then must not be
++ * reported as taken: it waits in the session's queue (reported `queued`) and goes, once, when the command ends.
++ */
++async function assistantDelivery(): Promise<void> {
++  const { deliverToSession } = await import("../assistant/sendToProject");
++  const { deliverySurface } = await import("../assistant/useAssistantDeliveries");
++  const ui = { focusSessions() {}, mode() {}, model() {}, openProviders() {} };
++  await inbound({ method: "session/update", params: { sessionId: "s1", update: {
++    sessionUpdate: "available_commands_update",
++    availableCommands: [{ name: "compact", description: "Compact the history", _meta: { keryx: { surface: "text", busy: "refuse" } } }],
++  } } });
++  await waitFor(() => session.state.commands.some((c) => c.name === "compact"), "the compact command");
++  let compacting: Promise<boolean> = Promise.resolve(false);
++  await React.act(async () => { compacting = session.runCommand("/compact", ui); });
++  await waitFor(() => commandsHeld.length === 1, "the /compact request");
++  assert.equal(session.canStartTurn("s1"), false, "a command in flight holds the slot");
++
++  let report: unknown = null;
++  await React.act(async () => { report = await deliverToSession({ id: 1, text: "run the tests", newSession: false }, deliverySurface(() => session)); });
++  assert.deepEqual(report, { sessionId: "s1", queued: true });
++  await waitFor(() => session.state.queue.length === 1, "the delivered text in the queue");
++  await settle();
++  none();
++
++  // The command ends: the queued text goes, once, and the slot is the turn's.
++  await React.act(async () => {
++    await reply(commandsHeld[0]!.id, { text: "Nothing to compact." });
++    await compacting;
++  });
++  const sent = await next("the delivered text once /compact ended");
++  assert.equal(textOf(sent), "run the tests");
++  assert.equal(session.state.queue.length, 0);
++  await reply(sent.id, { stopReason: "end_turn" });
++  await idle("idle after the delivered turn");
++  await settle();
++  none();
++  assert.equal(session.canStartTurn("s1"), true);
++}
++
+ try {
+   await React.act(async () => root.render(<Workspace />));
+   await waitFor(() => session.state.phase === "ready" && session.state.sessionId === "s1", "s1");
+
+--- apps/desktop/src/test/terminal-run-delivery.fixture.tsx
+@@ 907,913 @@
+   else if (scenario === "load-order") await loadOrder();
+   else if (scenario === "review-hold") await reviewHold();
+   else if (scenario === "ssh-review-resume" || scenario === "local-review-resume") await reviewResume(scenario === "ssh-review-resume");
++  else if (scenario === "assistant-delivery") await assistantDelivery();
+   else await lostConnection();
+ } finally {
+   offRuns();
+
+--- docs/docs/cli-reference.md
+@@ 3400,3414 @@
+ |---|---|
+ | `start` | Start the assistant as a detached background process. Says so when one already runs for this machine. |
+ | `stop` | Send `SIGTERM` and wait for the process to exit. It is never killed by force: a process that does not exit is reported, and you decide. |
+-| `status` | Whether it runs (and its pid), whether its Telegram bot is set up, which session sources it covers, the sessions it sees with their pending counts, and the pending requests. |
++| `status` | Whether it runs (and its pid), whether its Telegram bot is set up and the Telegram chat id saved for it, which session sources it covers, the sessions it sees with their pending counts, and the pending requests. |
+ | `pending` | The requests waiting for an answer, oldest first: id, time, class, tool, project and session. |
+ | `revoke <request-id> --reason "<why>"` | Mark a recorded operator answer as revoked in the assistant's own decision journal. The reason is required. The session already acted on the answer; nothing is undone there. A request that was only escalated or dropped has no answer to revoke. |
+ | `telegram set-token` | Store the assistant's bot token in an owner-only file. The token is read from standard input (`printf '%s' "$TOKEN" \| keryx assistant telegram set-token`) or, on a terminal, from a prompt that does not echo it. It is never printed. |
+ | `telegram set-chat <chatId> <allowedUserId,...>` | Save the supergroup (forum) the assistant's topic lives in and the Telegram user ids whose presses and replies count. Nobody else can answer; with no list, nobody can. |
+ | `telegram set-users <allowedUserId,...>` | Replace only the allowed Telegram user ids, keeping the chat. Every id must be a positive whole number. A running assistant uses the new list from its next press or poll. |
+ | `telegram set-topic "<topic name>"` | Name the assistant's forum topic (at most 128 characters). Without it the topic is `<hostname> assistant`. |
+-| `config set <key> <value>` | Change one setting in the assistant's `config.json`: `deadlineSeconds` (1–3600), `tiers.triage` or `tiers.judgement` (`light` or `standard`), `telegram.topicName`. The value is checked by the same rules the assistant applies when it loads the file. An unknown key or a bad value is refused by name, exits 1, and leaves the file as it was. Some settings are read only at start, so restart a running assistant to be sure. |
+-| `config show [--json]` | Print the assistant's settings as it loads `config.json`: the file's path (or that the defaults apply), `deadlineSeconds`, `tiers.triage`, `tiers.judgement`, the breaker, and the Telegram chat id, allowed user ids and topic name (`(not set)` / `(default)` when absent). It never prints the bot token, which is not in `config.json`. A file the assistant would refuse is reported with its reason and exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, config: { deadlineSeconds, tiers, breaker, telegram: { chatId, allowedUserIds, topicName } } }` (`chatId` and `topicName` `null`, `allowedUserIds` `[]` when not set), or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
++| `config set <key> <value>` | Change one setting in the assistant's `config.json`: `deadlineSeconds` (1–3600), `tiers.triage` or `tiers.judgement` (`light` or `standard`), `telegram.topicName`, `chat.provider`, `chat.model`. The value is checked by the same rules the assistant applies when it loads the file. An unknown key or a bad value is refused by name, exits 1, and leaves the file as it was. A running assistant uses the new deadline, tiers and topic name from its next request, press or poll, with no restart. `chat.provider` and `chat.model` choose the provider and model of the assistant's own chat (`keryx acp --profile assistant`), as Settings → Assistant does; each is a name of at most 200 characters with no spaces, and an empty value means not chosen. They never change the model of `keryx shell` or of project sessions, and the request decider keeps resolving its model from the tiers. |
++| `config show [--json]` | Print the assistant's settings as it loads `config.json`: the file's path (or that the defaults apply), `deadlineSeconds`, `tiers.triage`, `tiers.judgement`, the breaker, the Telegram chat id, allowed user ids and topic name (`(not set)` / `(default)` when absent), and `chat.provider` and `chat.model` (`(not chosen)` when absent). It never prints the bot token, which is not in `config.json`. A file the assistant would refuse is reported with its reason and exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, config: { deadlineSeconds, tiers, breaker, telegram: { chatId, allowedUserIds, topicName }, chat: { provider, model } } }` (`chatId`, `topicName`, `provider` and `model` `null`, `allowedUserIds` `[]` when not set), or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
+ | `rights show [--json]` | Print the rights file: its path, `revision`, the default, the per-class and per-project rights, and the floor classes. With no file, every class is `suggest-only`. A file the assistant would refuse (a write bit, invalid content) is reported with exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, revision, rightsVersion, floorClasses, rights }`, or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
+ | `rights set` | Replace the rights file with the JSON document read from standard input (`keryx assistant rights set < rights.json`). The document is checked by the assistant's own loader rules: one that sets a floor class or `"default"` to `"answer"` is refused, naming the class, and nothing is written. An accepted file is written read-only (mode `0444`, replacing the old read-only file in one step) with `revision` one above the previous file's; any `revision` in the input is replaced. The running assistant reads it on its next request; the assistant itself never writes this file. Unparseable input exits 2, a refusal 1. |
+ | `run` | The foreground loop `start` spawns. Not meant to be typed: it stops on `SIGTERM` or `SIGINT`, and removes its lock and pid files on the way out. |
+
+--- docs/docs/cli-reference.md
+@@ 3416,3437 @@
+ 
+ `status --json` prints one object: `running`, `pid`, `telegram` (`"not-configured"`,
+ `"configured"`, or `{ "lastError": { "kind", "host" } }`), `tokenSet` (whether the
+-bot token file holds a usable token: `true` or `false`, never the token), `sourcesCovered`,
++bot token file holds a usable token: `true` or `false`, never the token), `chatId`
++(the Telegram chat id saved in `config.json`, from the moment it is saved and before
++the token too; `null` when none is saved or the file cannot be used), `sourcesCovered`,
+ `sessions` (`sessionId`, `name`, `project`, `source`, `pendingCount`) and
+-`pending`. `pending --json` prints the `pending` array: `id`, `sessionId`,
++`pending`. The plain-text `status` shows the chat id as `Telegram chat: <id>` or
++`Telegram chat: (not set)`. `pending --json` prints the `pending` array: `id`, `sessionId`,
+ `project`, `class`, `kind`, `tool`, `raisedAt`, `status`. Neither carries a
+ token, a Telegram user id or the arguments of a request. `config show` does print
+ the allowed Telegram user ids: it is the operator's own view of `config.json`.
+ 
++The assistant's own chat (`keryx acp --profile assistant`) relays an approval to
++Telegram only while a running assistant reports its Telegram loop active. A
++token or chat saved after `start` is picked up on the next poll, with no restart;
++until then, and while the loop's lock is held elsewhere or Telegram reports a
++conflict, the chat card alone decides.
++
+ In `keryx shell`, `/assistant` prints the same status and `/assistant pending`
+ the same list. Starting, stopping, revoking, the Telegram setup, `config set`
+ and the rights file stay in the CLI.
+
+--- docs/requirements/keryx-operator-assistant/README.md
+@@ 1,5 @@
+ # Keryx Operator Assistant
+-Version: 0.3.0
++Version: 0.3.1
+ 
+ **Status: A0-A1 implemented (flow 540, PR 1529); A3 implemented (flow 541); A2 and A4 future.** Suggest-only operation through Telegram, the read-only Shell surface, the assistant's own journal, the Desktop assistant chat (a full agent above projects) and the Assistant tab in the global Settings with its CLI write verbs are in the code (R17, R18, R20-R26). A3 was reshaped by the operator on 2026-12-15. Automatic answers (A2) and several machines (A4) are `future`. Limits of what shipped are listed in the specification, section "Known gaps after A0-A1".
+ 
+
+--- docs/requirements/keryx-operator-assistant/README.md
+@@ 30,36 @@
+ ## Non-goals
+ 
+ - The decider running tasks or writing code. It answers requests; it does not start work.
+-- The chat agent editing a project's files itself. It acts in a project only by sending a message to that project's session through Desktop, with an approval per send.
++- Confining the chat agent to its workspace. It keeps the full shell roster under the session's permission mode and may act on project files; sending a message to a project's session through Desktop is its way to act through that session, with an approval per send (R21, operator decision in review round 1).
+ - Headless project sessions started without Desktop. Acting in a project works while Desktop is open.
+ - A chat with the assistant agent inside `keryx shell` (R18 states why).
+ - Replacing the permission modes of a session. `ask`, `trust` and `auto` keep their meaning.
+
+--- docs/requirements/keryx-operator-assistant/implementation-plan.md
+@@ 1,5 @@
+ # Keryx Operator Assistant: Implementation Plan
+-Version: 0.3.0
++Version: 0.3.1
+ 
+ Status: A0-A1 implemented (flow 540, PR 1529); A3 reshaped on 2026-12-15 and implemented in flow 541; A2 and A4 future. Each phase ends with a state the operator can use and stop at. A3 does not depend on A2: it adds the chat agent and the settings, not automatic answers.
+ 
+
+--- docs/requirements/keryx-operator-assistant/implementation-plan.md
+@@ 111,117 @@
+ Taken by the operator after reviewing the read-only Desktop view of flow 540. They reshape A3.
+ 
+ 1. The chat is a full agent.
+-2. It runs above projects: its own workspace (`~/.keryx/assistant`), it sees all projects and sessions, and it acts inside a project by starting or messaging that project's session through Desktop, not by editing the project's files itself.
++2. It runs above projects: its own workspace (`~/.keryx/assistant`), it sees all projects and sessions, and it acts inside a project by starting or messaging that project's session through Desktop. Amended in review round 1 (operator decision): it is not barred from editing a project's files itself; it keeps the full shell roster, including the unconfined `shell_exec`, under the permission mode, where `trust` and `auto` lift approval.
+ 3. Two roles, one brand: the chat agent is an ordinary agent session with its own approvals; the decider (R7-R9) stays narrow and never receives the chat.
+ 4. Chat-agent approvals go to the chat card and to Telegram through the assistant's own bot. The assistant process relays them verbatim, without a model proposal; when the process is stopped they stay in the chat card only.
+ 5. Acting in a project goes through Desktop, visible in the UI with an approval per send; it works while Desktop is open.
+
+--- docs/requirements/keryx-operator-assistant/prd.md
+@@ 1,5 @@
+ # Keryx Operator Assistant: PRD
+-Version: 0.3.0
++Version: 0.3.1
+ 
+ Status: A0-A1 implemented (flow 540, PR 1529). A3 reshaped by the operator on 2026-12-15 and implemented in flow 541: R17 and R18 rewritten, R20-R26 added. A2 and A4 future. R3 and R12 are `future`; the other A0-A1 requirements are implemented with the limits named in each Status line and in the specification section "Known gaps after A0-A1".
+ 
+
+--- docs/requirements/keryx-operator-assistant/prd.md
+@@ 126,136 @@
+ 
+ ### Assistant chat agent (A3, flow 541)
+ 
+-**R20.** `keryx acp --profile assistant` starts the assistant chat session. It behaves as the `shell` profile, and its root is pinned to the assistant workspace (`~/.keryx/assistant`, created when missing), also when a parent directory of the workspace is a git repository; shell and file tools are bound to that root. The workspace is separate from the decider's data directory. Desktop always launches the session with its bundled keryx; when that keryx is too old to know the profile, the assistant view says "update keryx" instead of the project fatal error.
++**R20.** `keryx acp --profile assistant` starts the assistant chat session. It behaves as the `shell` profile, and its root is pinned to the assistant workspace (`~/.keryx/assistant`, created when missing), also when a parent directory of the workspace is a git repository; shell and file tools are bound to that root. The workspace is separate from the decider's data directory. The chat has its own model: it starts on `chat.provider` and `chat.model` of the assistant config when both are set and on the shell's current selection otherwise, and a model picked in the chat is saved to those keys, never to the shell's saved provider and model. Desktop always launches the session with its bundled keryx; when that keryx is too old to know the profile, the assistant view says "update keryx" instead of the project fatal error.
+ Status: implemented (flow 541).
+ Verification: exec `bun test src/acp/assistant-profile.test.ts && cd apps/desktop && bun test src/assistant`
+ 
+-**R21.** The assistant session has three tools beyond the shell roster: `projects_list` (rows from the project registry), `sessions_list` (rows from the machine-wide live session feed of R4, with the sources it covers) and `project_session_send {project, text, newSession?}`. `project_session_send` asks for approval under the session's permission mode and only after an allow sends the client request `_keryx/assistant/send_to_project`; Desktop opens or focuses that project's window and submits the text to its session. A denied approval, a client that did not advertise the capability, or a project that cannot be opened sends nothing and returns a tool error naming the cause. The agent never edits a project's files itself. If the target session is running a turn, Desktop puts the text in that session's composer queue and answers opened with `queued`; at most 16 texts wait for one project view (more are refused as `queue-full`) and Desktop gives up after 45 s with `timeout`. The refusal words are `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`, `closed` and `timeout`. A `shell` profile session does not get these tools.
++**R21.** The assistant session has three tools beyond the shell roster: `projects_list` (rows from the project registry), `sessions_list` (rows from the machine-wide live session feed of R4, with the sources it covers) and `project_session_send {project, text, newSession?}`. `project_session_send` asks for approval under the session's permission mode and only after an allow sends the client request `_keryx/assistant/send_to_project`; Desktop opens or focuses that project's window and submits the text to its session. A denied approval, a client that did not advertise the capability, or a project that cannot be opened sends nothing and returns a tool error naming the cause. The chat keeps the full shell roster, including the unconfined `shell_exec`, under the session's permission mode (operator decision in review round 1): it may act outside its workspace and on project files, `ask` asks for each such action, `trust` lifts approval for non-destructive ones and `auto` lifts it for all. `project_session_send` is how the chat acts through a project's own session; it is not the only way the chat can change a project. The tool result tells the model whether the text went to the session now (`sent: true`) or waits in its queue (`sent: false, queued: true`). If the target session is running a turn, Desktop puts the text in that session's composer queue and answers opened with `queued`; at most 16 texts wait for one project view (more are refused as `queue-full`) and Desktop gives up after 45 s with `timeout`. The refusal words are `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`, `closed` and `timeout`. A `shell` profile session does not get these tools.
+ Status: implemented (flow 541).
+ Verification: exec `bun test src/acp/assistant-tools.test.ts && cd apps/desktop/src-tauri && cargo test assistant`
+ 
+
+--- docs/requirements/keryx-operator-assistant/prd.md
+@@ 182,188 @@
+ - Telegram quirks: duplicate callbacks, a deleted topic that still accepts messages, stale cached topic ids. Mitigated by R13 and R14.
+ - Several machines in one group: bots do not see each other's messages, and a request belongs to the topic of its own machine. Answering one machine's request from another machine's topic is an open decision.
+ - The model is wrong and the operator trusts it. Mitigated by the rights floor, the journal and revoke, not by the model.
+-- Prompt injection from project content into the chat agent, which reads session lists and tool output. Mitigated because every send to a project and every mutating tool is approval-gated (R21, R22) and the decider never sees the chat. Not eliminated.
++- Prompt injection from project content into the chat agent, which reads session lists and tool output. Mitigated because, in `ask` mode, every send to a project and every mutating tool is approval-gated (R21, R22), and the decider never sees the chat; `trust` and `auto` lift that approval, and the chat's shell and file tools are not confined to its workspace. Not eliminated.
+ - Two bot token files (the `keryx serve` bot and the assistant bot) confuse the operator. Mitigated by the Settings tab naming the assistant bot explicitly.
+ - The chat agent can act in a project only while Desktop is open. Stated, not mitigated: the operator chose the Desktop path over headless sessions.
+ 
+
+--- docs/requirements/keryx-operator-assistant/specification.md
+@@ 1,5 @@
+ # Keryx Operator Assistant: Specification
+-Version: 0.3.0
++Version: 0.3.1
+ 
+ Status: A0-A1 implemented (flow 540, PR 1529); A3 implemented in flow 541 (chat agent, Settings tab, CLI write verbs, section 6); A2 and A4 future. Parts that belong to A2 and A4 (automatic answers, circuit breaker, spend cap, several machines) are future. Where an existing seam is named, it was found in the code on main at bde606294.
+ 
+
+--- docs/requirements/keryx-operator-assistant/specification.md
+@@ 135,142 @@
+ 
+ - `keryx acp --profile assistant` resolves to the `shell` profile's behaviour plus the assistant roster and a pinned root. It is not a third profile branch through the ACP server.
+ - The root is `~/.keryx/assistant`, created when missing, and stays the root when a parent directory is a git repository. Both the TypeScript root resolution and the Desktop Rust side respect the pin.
+-- The session sees every project and live session but edits no project's files. It acts in a project only through `project_session_send`.
++- The session sees every project and live session and keeps the full shell roster, including the unconfined `shell_exec`, under the session's permission mode (operator decision in review round 1, R21). It may act outside its workspace and on project files: `ask` asks for each such action, `trust` lifts approval for non-destructive ones, `auto` for all. `project_session_send` is how it acts through a project's own session; it is not the only way it can change a project.
++- The chat has its own model: `chat.provider` and `chat.model` of the assistant config when both are set, the shell's current selection otherwise. A model picked in the chat is saved to those keys and never to the shell's saved provider and model.
+ 
+ ### 6.2 Tools
+ 
+
+--- docs/requirements/keryx-operator-assistant/specification.md
+@@ 163,169 @@
+ chat session raises an approval
+   -> chat card (the ACP approval race, as today)
+   -> relay leg: inbox row with asker "assistant-chat"
+-       assistant process running and Telegram configured:
++       assistant process running and reporting its Telegram loop active:
+          class self-request (floor) -> post to the assistant topic verbatim, no model call
+        otherwise:
+          leg resolves "unavailable" at once; only the chat card remains
+
+--- docs/requirements/keryx-operator-assistant/specification.md
+@@ 172,183 @@
+ 
+ The relay waits for an answer in Telegram for at most `deadlineSeconds` from `config.json` (default 120, at most 3600; the same deadline as every other request). When it runs out, the relay leg says nothing and the chat card stays the only place to answer; the assistant closes the row `dropped` with reason `deadline-passed`, journals it, and edits the Telegram message to "Expired" without buttons. A press after the deadline is not an answer. The deadline never allows or denies anything.
+ 
++The running assistant reads `deadlineSeconds` again on every request, press and poll, as a session does when it asks, so `config set deadlineSeconds` holds without a restart. A posted row keeps the deadline it was posted with as an upper bound: a later raise never answers a row whose session already stopped waiting, and a lower value holds at once.
++
++"Running" means the process reports its own Telegram loop `active` in `<assistant dir>/telegram-state.json` (written by that process, keyed by its pid). A token or chat saved after the start is picked up on the next poll with no restart; until then, and while the loop's lock is held elsewhere or Telegram reports a conflict, the relay is unavailable and the chat card alone decides.
++
++When the chat closes a row, the assistant edits the Telegram message into its final state once. Telegram's "message is not modified" counts as done; any other refusal (message, topic or access gone) ends it; a network, server or rate-limit failure is retried with a doubling backoff, at most five times in all across restarts. The outcome is kept on the escalation record (`closedAt`, `closeOutcome`), and a press that closes the message marks it the same way, so no restart edits it again.
++
+ The assistant never answers a relayed request, under any rights file. With the process stopped the assistant records no allow and no deny for it. The chat agent's approvals go only through the assistant's own bot, never the `keryx serve` bot.
+ 
+ ### 6.4 Desktop chat
+
+--- docs/requirements/keryx-operator-assistant/specification.md
+@@ 192,198 @@
+ ### 6.5 Settings, Assistant tab
+ 
+ - Present in both call sites of the Settings view (project window and welcome screen) and loads without a project connection.
+-- Shows: process status with start and stop; the assistant's own Telegram bot (token as set or not set, from `tokenSet` in `status --json`; chat id, allowed users, topic name, the last connection error class: `token-invalid`, `proxy-blocked`, `tls-untrusted`, `network-down`); model tiers and deadline; the rights editor. Fields are prefilled from `keryx assistant config show --json` and `rights show --json`.
++- Shows: process status with start and stop; the assistant's own Telegram bot (token as set or not set, from `tokenSet` in `status --json`; chat id, allowed users, topic name, the last connection error class: `token-invalid`, `proxy-blocked`, `tls-untrusted`, `network-down`); model tiers and deadline; the chat's own provider and model (`chat.provider`, `chat.model`); the rights editor. Fields are prefilled from `keryx assistant config show --json` and `rights show --json`.
+ - Every write goes through a CLI verb of section 6.6, called by a Desktop Rust command that has a `dev/bridge.ts` mirror. The bot token travels on standard input only and is never shown.
+ - After a save the tab re-reads and shows the saved values. A refused save shows an inline error naming the field or class and keeps the previous values on screen.
+ 
+
+--- docs/requirements/keryx-operator-assistant/specification.md
+@@ 200,206 @@
+ 
+ | Verb | Writes | Input | Refuses |
+ |---|---|---|---|
+-| `keryx assistant config set <key> <value>` | `config.json` | key (`deadlineSeconds`, `tiers.triage`, `tiers.judgement`, `telegram.topicName`) and value | an unknown key or an invalid value, with a named error; the file is left unchanged |
++| `keryx assistant config set <key> <value>` | `config.json` | key (`deadlineSeconds`, `tiers.triage`, `tiers.judgement`, `telegram.topicName`, `chat.provider`, `chat.model`) and value | an unknown key or an invalid value, with a named error; the file is left unchanged |
+ | `keryx assistant config show [--json]` | nothing | none | none; a file the loader refuses exits 1, an unreadable one 2 |
+ | `keryx assistant telegram set-token` | the owner-only token file | the token on standard input only, or a prompt without echo; no argument | any argument, without echoing it |
+ | `keryx assistant telegram set-chat <chatId> <allowedUserId,...>` | `config.json`, `telegram.chatId` and `telegram.allowedUserIds` | chat id and comma-separated user ids | a non-integer id, or a user id that is not positive |
+
+--- docs/requirements/keryx-operator-assistant/specification.md
+@@ 209,217 @@
+ | `keryx assistant rights show [--json]` | nothing | none | none; a file the loader refuses exits 1, an unreadable one 2 |
+ | `keryx assistant rights set` | `rights.json` | JSON on standard input (`< rights.json`) | a floor class or the default set to `answer`, naming the class (section 4) |
+ 
+-`config set` validates through the existing config loader. `keryx assistant status --json` also carries `tokenSet` (true when the bot token file holds a usable token; never the token). The exact argument shapes are documented in `docs/docs/cli-reference.md`.
++`config set` validates through the existing config loader. `keryx assistant status --json` also carries `tokenSet` (true when the bot token file holds a usable token; never the token) and `chatId` (the Telegram chat id saved in `config.json`, from the moment it is saved, before the token too; `null` when none is saved), which the plain-text `status` shows as `Telegram chat: <id>`. The exact argument shapes are documented in `docs/docs/cli-reference.md`.
++
++`chat.provider` and `chat.model` hold the provider and model of the assistant's own chat session, chosen in Settings → Assistant: each a name of at most 200 characters with no spaces, an empty value meaning not chosen. `config show --json` prints them as `config.chat: { provider, model }` (`null` when not chosen). They are the operator's choice for the chat session only: a model picked there never becomes the saved model of `keryx shell` or of project sessions, and the request decider still resolves its model from `tiers` (AC2 of flow 540).
+ 
+ ## 7. Data contracts
+ 
+
+--- src/acp/assistant-project-refresh.ts
+@@ 1,76 @@
++// The assistant tools' bounded read of the project registry (flow 541, review r1 F-027).
++//
++// `listProjects` (lib/project-registry.ts) refreshes each entry's state with a synchronous `statSync` of
++// `<path>/.metaproject`. A registered project on a hard-mounted network volume that stopped answering blocks
++// that call until the mount gives up, and on the ACP connection's single event loop that stalls every frame
++// of the assistant session. `serve` and the session feed keep the shared helper (operator decision: uphold,
++// special-case the assistant tools only); the assistant's own tools read the registry file, then check the
++// paths asynchronously under one shared deadline. An entry whose check has not answered by then keeps the
++// state the registry last recorded and is marked `stale`, so the tool still answers and says what it did not
++// confirm. The abandoned check is left to the OS: it holds one libuv thread until the mount answers.
++
++import { stat } from "node:fs/promises";
++import path from "node:path";
++import { loadProjectRegistry, type ProjectEntry } from "../lib/project-registry";
++
++/** How long the assistant tools wait, in all, for the registered paths to answer. */
++export const PROJECT_REFRESH_TIMEOUT_MS = 2_000;
++
++/** A registry row; `stale` is set when its path did not answer in time and `state` is the last recorded one. */
++export type AssistantProjectRow = ProjectEntry & { readonly stale?: true };
++
++export interface ProjectRefreshSeams {
++  /** True when `<projectPath>/.metaproject` is a directory. `fs.promises.stat` otherwise. */
++  readonly initialized?: (projectPath: string) => Promise<boolean>;
++  /** `PROJECT_REFRESH_TIMEOUT_MS` otherwise. */
++  readonly timeoutMs?: number;
++}
++
++async function isInitialized(projectPath: string): Promise<boolean> {
++  try {
++    return (await stat(path.join(projectPath, ".metaproject"))).isDirectory();
++  } catch {
++    return false;
++  }
++}
++
++/** The registry's entries exactly as recorded: one small file read, no check of any project path. */
++export function lastKnownProjects(dir: string | undefined, onWarn: (message: string) => void): readonly ProjectEntry[] {
++  return loadProjectRegistry(dir, onWarn).projects;
++}
++
++/** The registry with each entry's state refreshed, bounded: see the file header. */
++export async function listProjectsBounded(
++  dir: string | undefined,
++  onWarn: (message: string) => void,
++  seams: ProjectRefreshSeams = {},
++): Promise<readonly AssistantProjectRow[]> {
++  const entries = loadProjectRegistry(dir, onWarn).projects;
++  const initialized = seams.initialized ?? isInitialized;
++  const waitMs = seams.timeoutMs ?? PROJECT_REFRESH_TIMEOUT_MS;
++  const TIMED_OUT = Symbol("timed-out");
++  let timer: ReturnType<typeof setTimeout> | undefined;
++  const deadline = new Promise<typeof TIMED_OUT>((resolve) => {
++    timer = setTimeout(() => resolve(TIMED_OUT), waitMs);
++  });
++  try {
++    const rows = await Promise.all(
++      entries.map(async (entry): Promise<AssistantProjectRow> => {
++        // A check that throws is a path that is not there, the same as the shared helper.
++        const answer = await Promise.race([initialized(entry.path).catch(() => false), deadline]);
++        if (answer === TIMED_OUT) return { ...entry, stale: true };
++        return { ...entry, state: answer ? "active" : "missing" };
++      }),
++    );
++    const stale = rows.filter((row) => row.stale === true).length;
++    if (stale > 0) {
++      onWarn(
++        `project registry: ${stale} project path${stale === 1 ? "" : "s"} did not answer within ${Math.round(waitMs / 100) / 10} s; ` +
++          "their state is the last one recorded and is marked stale",
++      );
++    }
++    return rows;
++  } finally {
++    if (timer !== undefined) clearTimeout(timer);
++  }
++}
+
+--- src/acp/assistant-tools.ts
+@@ 19,25 @@
+ import type { SessionFeed } from "../assistant/session-feed";
+ import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
+ import { projectIdentity, sanitizeForDisplay, type ProjectEntry } from "../lib/project-registry";
++import type { AssistantProjectRow } from "./assistant-project-refresh";
+ import type { AcpClientRequestOutcome } from "./client-requests";
+ import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
+ import type { AcpClientCapabilities } from "./protocol";
+
+--- src/acp/assistant-tools.ts
+@@ 51,67 @@
+ 
+ /** The roster seam (`AcpShellRosterInput.assistant`): present only in an assistant-profile session. */
+ export interface AcpAssistantToolsInput {
+-  /** The registry's entries with their state refreshed; `onWarn` receives a degraded read. */
++  /**
++   * The registry's entries as last recorded, read synchronously and without touching any project path: the
++   * pre-approval refusal needs a synchronous answer and a path that does not answer must not stall it.
++   * `onWarn` receives a degraded read.
++   */
+   readonly listProjects: (onWarn: (message: string) => void) => readonly ProjectEntry[];
++  /**
++   * The same rows with each state checked against the filesystem under a deadline; a row whose path did not
++   * answer is `stale` and keeps its last recorded state (review r1 F-027). `listProjects` when absent.
++   */
++  readonly refreshProjects?: (onWarn: (message: string) => void) => Promise<readonly AssistantProjectRow[]>;
+   readonly listSessions: () => Promise<SessionFeed>;
+   /** Present only when the client advertised the capability; absent → `project_session_send` refuses. */
+   readonly sendToProject?: SendToProjectFn;
+
+--- src/acp/assistant-tools.ts
+@@ 126,143 @@
+ }
+ 
+ /** The input checks and the registry lookup, shared by the pre-approval refusal and `invoke`. */
+-function prepareSend(deps: AcpAssistantToolsInput, input: Record<string, unknown>): Parsed<{ entry: ProjectEntry; send: SendInput }> {
++function prepareSend(
++  projects: readonly ProjectEntry[],
++  input: Record<string, unknown>,
++): Parsed<{ entry: ProjectEntry; send: SendInput }> {
+   const parsed = parseSendInput(input);
+   if (!parsed.ok) return parsed;
+   // A registry warning is not a refusal here: the lookup below fails by name when the project is absent.
+-  const resolved = resolveProject(deps.listProjects(() => undefined), parsed.value.project);
++  const resolved = resolveProject(projects, parsed.value.project);
+   return resolved.ok ? { ok: true, value: { entry: resolved.value, send: parsed.value } } : resolved;
+ }
+ 
+-/** The tool result for the client's answer. Only `opened: true` is a success. */
++/** The tool result for the client's answer. Only `opened: true` is a success; `queued: true` marks a text that waits. */
+ function sendResult(outcome: AcpClientRequestOutcome, entry: ProjectEntry, newSession: boolean, timedOut: boolean, waitMs: number): InteractiveToolResult {
+   const where = display(entry.path);
+   if (outcome.kind === "error") {
+
+--- src/acp/assistant-tools.ts
+@@ 159,181 @@
+     return failure(`project_session_send failed: the client's answer for ${where} was not understood; whether the text reached a session is unknown`);
+   }
+   const sessionId = typeof answer["sessionId"] === "string" ? display(answer["sessionId"]) : undefined;
+-  return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...(sessionId !== undefined ? { sessionId } : {}) }), isError: false };
++  const sessionPart = sessionId !== undefined ? { sessionId } : {};
++  // A text the project session queued behind a running turn is not sent yet (review r1 F-004): it waits for
++  // that turn to end, and is lost if the view or session closes first.
++  if (answer["queued"] === true) {
++    return {
++      output: JSON.stringify({
++        sent: false,
++        queued: true,
++        project: entry.path,
++        newSession,
++        ...sessionPart,
++        note: `queued behind the running turn in ${where}; it is sent when that turn ends, and is lost if the session closes first`,
++      }),
++      isError: false,
++    };
++  }
++  return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...sessionPart }), isError: false };
+ }
+ 
+ function projectsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
+
+--- src/acp/assistant-tools.ts
+@@ 185,201 @@
+       description:
+         "List the keryx projects registered on this machine (the project registry). For each: name, path, projectId, " +
+         "state (active, or missing when its path no longer holds a keryx project), registeredAt and lastSeenAt. " +
++        "A project whose path did not answer in time carries `stale: true`: its state is the last one recorded, not checked now. " +
+         "`warnings` says when the registry could not be read whole. Name a project by its path in project_session_send.",
+       inputSchema: { type: "object", properties: {}, additionalProperties: false },
+       risk: "read",
+     },
+     invoke: async () => {
+       const warnings: string[] = [];
+-      const projects = [...deps.listProjects((message) => warnings.push(message))]
++      const rows: readonly AssistantProjectRow[] = await (deps.refreshProjects ?? (async (onWarn) => deps.listProjects(onWarn)))((message) =>
++        warnings.push(message),
++      );
++      const projects = [...rows]
+         .sort((a, b) => a.path.localeCompare(b.path))
+         .map((entry) => ({
+           name: sanitizeForDisplay(entry.displayName),
+
+--- src/acp/assistant-tools.ts
+@@ 204,210 @@
+           state: entry.state,
+           registeredAt: entry.registeredAt,
+           ...(entry.lastSeenAt !== undefined ? { lastSeenAt: entry.lastSeenAt } : {}),
++          ...(entry.stale === true ? { stale: true } : {}),
+         }));
+       return { output: JSON.stringify({ projects, warnings }), isError: false };
+     },
+
+--- src/acp/assistant-tools.ts
+@@ 239,248 @@
+       description:
+         "Send text to a project's keryx session through Keryx Desktop: { project, text, newSession? }. `project` is a path, " +
+         "name or projectId from projects_list. Desktop opens or focuses that project's window (opening it when closed) and " +
+-        "submits the text to its session, or to a new session with newSession: true. The operator approves the send under " +
+-        "this session's permission mode. A project not in the registry is refused; so is every send from a client other " +
++        "submits the text to its session, or to a new session with newSession: true. The result says `sent: true` when the " +
++        "session took the text now, and `sent: false, queued: true` when the session was busy and the text waits in its queue " +
++        "until the running turn ends (it is lost if that session closes first): tell the operator which. " +
++        "The operator approves the send under this session's permission mode. A project not in the registry is refused; so is every send from a client other " +
+         "than Keryx Desktop.",
+       inputSchema: {
+         type: "object",
+
+--- src/acp/assistant-tools.ts
+@@ 258,272 @@
+     },
+     refuseBeforeApproval: (input) => {
+       if (deps.sendToProject === undefined) return failure(NO_CAPABILITY);
+-      const prepared = prepareSend(deps, input);
++      const prepared = prepareSend(deps.listProjects(() => undefined), input);
+       return prepared.ok ? undefined : failure(prepared.error);
+     },
+     invoke: async (input, ctx) => {
+       const send = deps.sendToProject;
+       if (send === undefined) return failure(NO_CAPABILITY);
+       // Looked up again: the registry may have changed while the operator was deciding.
+-      const prepared = prepareSend(deps, input);
++      const projects = deps.refreshProjects !== undefined ? await deps.refreshProjects(() => undefined) : deps.listProjects(() => undefined);
++      const prepared = prepareSend(projects, input);
+       if (!prepared.ok) return failure(prepared.error);
+       const { entry, send: request } = prepared.value;
+       const timeout = AbortSignal.timeout(waitMs);
+
+--- src/acp/server.ts
+@@ 175,181 @@
+ import { ensureAssistantWorkspace } from "./assistant-workspace";
+ import { clientSendsToProject, type AcpAssistantToolsInput, type SendToProjectFn } from "./assistant-tools";
+ import { assistantWorkspaceDir } from "../lib/keryx-home";
+-import { listProjects } from "../lib/project-registry";
++import { lastKnownProjects, listProjectsBounded, type ProjectRefreshSeams } from "./assistant-project-refresh";
+ import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
+ import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, type AcpShellRosterInput } from "./shell-roster";
+ import type { ShellConfirmAction, ShellView } from "./shell-views";
+
+--- src/acp/server.ts
+@@ 332,339 @@
+    * `shellConfigDir`.
+    */
+   readonly assistantSessionFeed?: SessionFeedDeps;
++  /** Assistant profile test seam: how and how long `projects_list` / `project_session_send` check the registered paths. */
++  readonly assistantProjectRefresh?: ProjectRefreshSeams;
+   /** Shell profile: a project's stored default mode. `getProjectPermissionMode` otherwise. */
+   readonly permissionModeDefault?: (projectRoot: string) => PermissionMode | undefined;
+   /**
+
+--- src/acp/server.ts
+@@ 1068,1075 @@
+ 
+   /** The assistant tools' sources for one session; the send only for a client that advertised it. */
+   const assistantToolsFor = (sessionId: string, state: AcpSessionState): AcpAssistantToolsInput => ({
+-    listProjects: (onWarn) => listProjects(options.shellConfigDir, onWarn),
++    listProjects: (onWarn) => lastKnownProjects(options.shellConfigDir, onWarn),
++    refreshProjects: (onWarn) => listProjectsBounded(options.shellConfigDir, onWarn, options.assistantProjectRefresh),
+     listSessions: () =>
+       listLiveSessions({
+         ...(options.shellConfigDir !== undefined ? { dir: options.shellConfigDir } : {}),
+
+--- src/acp/assistant-tools.test.ts
+@@ 24,30 @@
+   type AcpAssistantToolsInput,
+   type SendToProjectRequest,
+ } from "./assistant-tools";
++import { listProjectsBounded, type ProjectRefreshSeams } from "./assistant-project-refresh";
+ import type { AcpClientRequestOutcome } from "./client-requests";
+ import { ACP_PERMISSION_OPTION_IDS } from "./permission";
+ import { KERYX_ACP_EXTENSION_METHODS, keryxAcpProfileMeta } from "./profile";
+
+--- src/acp/assistant-tools.test.ts
+@@ 76,88 @@
+   };
+ }
+ 
+-function assistantHarness(options: { configDir: string; rounds: readonly Round[]; capable?: boolean; profile?: "assistant" | "shell" }): ShellHarness {
++function assistantHarness(options: {
++  configDir: string;
++  rounds: readonly Round[];
++  capable?: boolean;
++  profile?: "assistant" | "shell";
++  projectRefresh?: ProjectRefreshSeams;
++}): ShellHarness {
+   return shellHarness({
+     rounds: options.rounds,
+     clientCapabilities: options.capable === false ? {} : CAPABLE,
+
+--- src/acp/assistant-tools.test.ts
+@@ 91,97 @@
+       assistantWorkspace: path.join(tempDir("keryx-assistant-ws-"), "assistant"),
+       shellConfigDir: options.configDir,
+       assistantSessionFeed: feedSeams(),
++      ...(options.projectRefresh !== undefined ? { assistantProjectRefresh: options.projectRefresh } : {}),
+     },
+   });
+ }
+
+--- src/acp/assistant-tools.test.ts
+@@ 469,562 @@
+     expect(keryxAcpProfileMeta("shell").extensions).not.toContain(SEND);
+   });
+ });
++
++// ---------------------------------------------------------------------------
++// Review r1 regressions (flow 541, T16)
++// ---------------------------------------------------------------------------
++
++describe("F-004 — a text the project session queued is reported as queued, never as sent", () => {
++  test("wire: the client answers queued: true, and the tool result says sent: false, queued: true", async () => {
++    const { configDir, alpha } = machine();
++    const h = assistantHarness({
++      configDir,
++      rounds: [toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("queued")],
++    });
++    try {
++      await h.initialize();
++      const { sessionId } = await h.newSession();
++      await drive(h, sessionId, "tell alpha", () => ACP_PERMISSION_OPTION_IDS.allowOnce, () => ({
++        result: { opened: true, sessionId: "alpha-session-1", queued: true },
++      }));
++      const result = resultOf(h, "project_session_send");
++      expect(result.status).toBe("completed");
++      const body = JSON.parse(result.output) as Record<string, unknown>;
++      expect(body).toMatchObject({ sent: false, queued: true, project: alpha, sessionId: "alpha-session-1" });
++      expect(String(body["note"])).toContain("queued behind the running turn");
++      expect(String(body["note"])).toContain("lost if the session closes first");
++    } finally {
++      await h.end();
++    }
++  }, TIMEOUT_MS);
++
++  test("a text the session took now stays sent: true with no queued flag", async () => {
++    const entry: ProjectEntry = { projectId: "id-a", path: "/work/alpha", displayName: "alpha", state: "active", registeredAt: "2026-12-15T00:00:00.000Z" };
++    const [, , send] = assistantTools({
++      listProjects: () => [entry],
++      listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
++      sendToProject: async () => ({ kind: "result", result: { opened: true, sessionId: "s1" } }),
++    });
++    const body = JSON.parse((await send!.invoke({ project: "alpha", text: "hi" })).output) as Record<string, unknown>;
++    expect(body["sent"]).toBe(true);
++    expect(body["queued"]).toBeUndefined();
++  });
++});
++
++describe("F-027 — the assistant's registry reads are bounded; a path that does not answer is marked stale", () => {
++  const hang = (): Promise<boolean> => new Promise<boolean>(() => {});
++
++  test("listProjectsBounded gives a hanging path its last recorded state, marked stale, within the deadline", async () => {
++    const { configDir, alpha, beta } = machine(true);
++    const started = Date.now();
++    const warnings: string[] = [];
++    const rows = await listProjectsBounded(configDir, (m) => warnings.push(m), {
++      timeoutMs: 50,
++      initialized: (projectPath) => (projectPath === alpha ? hang() : Promise.resolve(true)),
++    });
++    expect(Date.now() - started).toBeLessThan(2_000);
++    expect(rows.find((row) => row.path === alpha)).toMatchObject({ stale: true, state: "active" });
++    expect(rows.find((row) => row.path === beta)?.stale).toBeUndefined();
++    expect(warnings.join(" ")).toContain("did not answer");
++  });
++
++  test("a path that answers 'not a project' is missing, not stale", async () => {
++    const { configDir, alpha } = machine();
++    const rows = await listProjectsBounded(configDir, () => undefined, { timeoutMs: 50, initialized: async () => false });
++    expect(rows.find((row) => row.path === alpha)).toMatchObject({ state: "missing" });
++    expect(rows.find((row) => row.path === alpha)?.stale).toBeUndefined();
++  });
++
++  test("wire: projects_list answers with the hanging project stale; project_session_send still reaches its approval", async () => {
++    const { configDir, alpha } = machine();
++    const h = assistantHarness({
++      configDir,
++      projectRefresh: { timeoutMs: 50, initialized: hang },
++      rounds: [
++        toolRound("c1", "projects_list", {}),
++        toolRound("c2", "project_session_send", { project: "alpha", text: "hello" }),
++        textRound("done"),
++      ],
++    });
++    try {
++      await h.initialize();
++      const { sessionId } = await h.newSession();
++      const { asks, sends } = await drive(h, sessionId, "go", () => ACP_PERMISSION_OPTION_IDS.allowOnce, () => ({ result: { opened: true } }));
++      const listed = JSON.parse(resultOf(h, "projects_list").output) as { projects: { path: string; state: string; stale?: boolean }[]; warnings: string[] };
++      expect(listed.projects).toEqual([expect.objectContaining({ path: alpha, state: "active", stale: true })]);
++      expect(listed.warnings.join(" ")).toContain("did not answer");
++      expect(asks).toHaveLength(1);
++      expect(sends).toHaveLength(1);
++    } finally {
++      await h.end();
++    }
++  }, TIMEOUT_MS);
++});
+
+--- src/assistant/answer-provider.ts
+@@ 23,29 @@
+ 
+ import { isDestructiveCommand, isPublishCommand } from "../lib/command-risk";
+ import { awaitResolution, submitRequest } from "./broker";
+-import { loadAssistantConfig } from "./config";
++import { currentDeadlineMs, loadAssistantConfig } from "./config";
+ import { buildProposalPrompt } from "./input-minimisation";
+ import { proposeWithModel, type ProposeDeps, type ProposeInput, type ProposeResult } from "./model-tier";
+ import { decide, parseProposal, type AssistantSuggestion } from "./rights-policy";
+
+--- src/assistant/answer-provider.ts
+@@ 200,207 @@
+ export async function askViaAssistant(request: AssistantRequest, deps: AskViaAssistantDeps): Promise<AskViaAssistantResult> {
+   if (!deps.optedIn) return { kind: "not-opted-in" };
+   try {
+-    const deadlineMs = deps.deadlineMs ?? (() => {
+-      const config = loadAssistantConfig(deps.dir);
+-      return (config.ok ? config.config.deadlineSeconds : 120) * 1000;
+-    })();
++    // The same live read the running assistant makes on every press and poll (config.ts currentDeadlineMs).
++    const deadlineMs = deps.deadlineMs ?? currentDeadlineMs(deps.dir);
+     const submitted = submitRequest(request, deps.dir);
+     if (!submitted.ok) return { kind: "fall-back-to-human", reason: submitted.reason };
+     const outcome = await awaitResolution(request.id, {
+
+--- src/assistant/callbacks.ts
+@@ 30,42 @@
+ // (answered there, or the card went away) is not waited on for a press: `sweep` edits its message into the
+ // final state on the next poll, "Answered" for an answer given in the chat, and marks the record
+ // `closedAt` so a restart does not edit it again. A later press finds the row closed, is told so, and
+-// changes nothing.
++// changes nothing. That closing edit is settled once (review r1 F-001, F-002): Telegram's "message is not
++// modified" means it already reads so; any other 4xx means it never will (message, topic or access gone);
++// a transient failure is retried with a doubling backoff, at most `MAX_CLOSE_ATTEMPTS` times in all, the
++// count kept on the record so a restart does not reset it. A press that closes such a message marks it too.
++//
++// The deadline is read live (review r1 F-015): `deadlineMs` may be a reader, called on every press and sweep,
++// and a posted row is never judged by a longer deadline than the one recorded when it was posted.
+ //
+ // Nothing here throws for one bad update: a throw would make the poller serve the same update again
+ // forever. Failures are reported through `onEvent` and the update is dropped.
+
+--- src/assistant/callbacks.ts
+@@ 44,51 @@
+ // Limit, stated honestly: a press is verified by sender id and chat id, which is what Telegram's own
+ // delivery gives us. It is not a cryptographic proof that a person pressed it.
+ 
+-import type { BotApi, BotCallbackQuery, BotMessage, BotUpdate } from "../remote/types";
++import { isNotModified } from "../remote/format-html";
++import { isBotApiError, type BotApi, type BotCallbackQuery, type BotMessage, type BotUpdate } from "../remote/types";
+ import { UpdatePoller, type PollerStatus } from "../remote/poller";
+ import { listPending, requestStatus, resolveRequest } from "./broker";
+ import { loadAssistantConfig } from "./config";
+
+--- src/assistant/callbacks.ts
+@@ 62,68 @@
+   requestLine,
+   sessionClosure,
+   writeEscalation,
++  type CloseOutcome,
+   type EscalationRecord,
+   type TelegramEventSink,
+ } from "./escalation";
+
+--- src/assistant/callbacks.ts
+@@ 75,84 @@
+ 
+ export const DEFAULT_OTHER_WAIT_MS = 10 * 60_000;
+ const ANSWER_TEXT_MAX = 2_000;
++/** Transient failures of the edit that closes a settled chat row, in all and across restarts, before it is given up. */
++export const MAX_CLOSE_ATTEMPTS = 5;
++/** Wait after the first transient failure of that edit; it doubles with each further failure. */
++export const CLOSE_RETRY_BASE_MS = 5_000;
+ 
+ /**
+  * The Telegram settings as config.json holds them NOW, or undefined when they are missing or the file
+
+--- src/assistant/callbacks.ts
+@@ 101,111 @@
+   bot: BotApi;
+   telegram: TelegramConfigSource;
+   dir?: string;
+-  /** How long a session waits for the assistant; a press after `raisedAt + deadlineMs` is not an answer. */
+-  deadlineMs: number;
++  /**
++   * How long a session waits for the assistant; a press after `raisedAt + deadlineMs` is not an answer. A reader is
++   * called on every press and sweep (production: config.json read live, as the sessions read it).
++   */
++  deadlineMs: number | (() => number);
+   /** Test seam: the clock, in milliseconds. */
+   now?: () => number;
+   /** How long an `other` prompt waits for the operator's text. */
+
+--- src/assistant/callbacks.ts
+@@ 167,191 @@
+     }
+   };
+ 
+-  const isExpired = (request: AssistantRequest): boolean => Date.parse(request.raisedAt) + deps.deadlineMs <= now();
++  /** The deadline config.json holds now (or the fixed one a test passes). */
++  const liveDeadlineMs = (): number => (typeof deps.deadlineMs === "function" ? deps.deadlineMs() : deps.deadlineMs);
+ 
+-  /** Edit the posted message into its final state. False when the edit failed (the resolution is what matters). */
+-  const editClosed = async (record: EscalationRecord, label: string, closing: string): Promise<boolean> => {
++  /**
++   * Past its deadline: the shorter of the deadline now and the one recorded when the row was posted. Lowered, the
++   * new value holds at once; raised, a row whose session asked under the old value is not answered after that
++   * session stopped waiting.
++   */
++  const isExpired = (request: AssistantRequest, record: Pick<EscalationRecord, "deadlineMs">, deadlineNow: number = liveDeadlineMs()): boolean => {
++    const deadline = record.deadlineMs === undefined ? deadlineNow : Math.min(record.deadlineMs, deadlineNow);
++    return Date.parse(request.raisedAt) + deadline <= now();
++  };
++
++  /**
++   * Edit the posted message into its final state. `unchanged`: Telegram said it already reads so ("message is not
++   * modified", the case src/remote handles the same way); `refused`: any other 4xx, which no retry fixes;
++   * `failed`: network, server or rate limit, which a later attempt may get through. The resolution is what matters.
++   */
++  const editClosed = async (record: EscalationRecord, label: string, closing: string): Promise<"edited" | "unchanged" | "refused" | "failed"> => {
+     try {
+       await deps.bot.editMessageText({
+         chatId: record.chatId,
+
+--- src/assistant/callbacks.ts
+@@ 193,230 @@
+         text: finalText(record, label, closing),
+         parseMode: "HTML",
+       });
+-      return true;
+-    } catch {
+-      // The message may be gone, or already in this state. The resolution is what matters.
++      return "edited";
++    } catch (error) {
++      if (isNotModified(error)) return "unchanged";
+       event("edit-failed", record.requestId);
+-      return false;
++      return isBotApiError(error) && error.kind === "rejected" ? "refused" : "failed";
++    }
++  };
++
++  /** Mark the closing edit of `record` settled, so neither this process nor a restarted one edits it again. */
++  const markClosed = (record: EscalationRecord, outcome: CloseOutcome): void => {
++    try {
++      writeEscalation({ ...record, closedAt: new Date(now()).toISOString(), closeOutcome: outcome }, deps.dir);
++    } catch {
++      // Unmarked, the next sweep edits once more: the same state ("not modified" settles it) or the same refusal.
++      event("record-failed", record.requestId);
+     }
+   };
+ 
+-  /** Rows already judged by `closeSettledInChat`: not a chat row, or already in their final state. In memory only. */
++  /** Rows already judged by `closeSettledInChat`: not a chat row, or their closing edit settled. In memory only. */
+   const settledChecked = new Set<string>();
++  /** When a row whose closing edit failed transiently may be tried again. In memory: a restart retries at once. */
++  const retryAt = new Map<string, number>();
+ 
+   /**
+-   * Edit the message of every assistant-chat row the chat closed into its final state, once. The mark on
+-   * the record (`closedAt`) survives a restart; a failed edit is retried on the next poll.
++   * Edit the message of every assistant-chat row the chat closed into its final state, once. The mark on the
++   * record (`closedAt`, `closeOutcome`) survives a restart. Returns the rows whose message reads its final state now.
+    */
+   const closeSettledInChat = async (): Promise<string[]> => {
+     const closed: string[] = [];
+     for (const id of listEscalatedIds(deps.dir)) {
+       if (settledChecked.has(id)) continue;
++      if ((retryAt.get(id) ?? 0) > now()) continue;
+       const read = readRequest(id, deps.dir);
+       if (!read.ok || !isAssistantChatRequest(read.request)) {
+         settledChecked.add(id);
+
+--- src/assistant/callbacks.ts
+@@ 243,271 @@
+         continue;
+       }
+       const closure = sessionClosure(status.status, status.resolution);
+-      if (!(await editClosed(record, closure.label, closure.closing))) continue;
+-      settledChecked.add(id);
+-      try {
+-        writeEscalation({ ...record, closedAt: new Date(now()).toISOString() }, deps.dir);
+-      } catch {
+-        // Unmarked, a restart edits the message once more into the same state; nothing else depends on it.
+-        event("record-failed", id);
++      const outcome = await editClosed(record, closure.label, closure.closing);
++      if (outcome === "failed") {
++        const attempts = (record.closeAttempts ?? 0) + 1;
++        if (attempts < MAX_CLOSE_ATTEMPTS) {
++          retryAt.set(id, now() + CLOSE_RETRY_BASE_MS * 2 ** (attempts - 1));
++          try {
++            writeEscalation({ ...record, closeAttempts: attempts }, deps.dir);
++          } catch {
++            // The count stays in memory through the backoff; a restart may then try once more than the cap.
++            event("record-failed", id);
++          }
++          continue;
++        }
++        event("edit-gave-up", id);
++        settledChecked.add(id);
++        retryAt.delete(id);
++        markClosed({ ...record, closeAttempts: attempts }, "gave-up");
++        continue;
+       }
+-      closed.push(id);
++      settledChecked.add(id);
++      retryAt.delete(id);
++      markClosed(record, outcome);
++      if (outcome !== "refused") closed.push(id);
+     }
+     return closed;
+   };
+
+--- src/assistant/callbacks.ts
+@@ 343,353 @@
+       const closure = sessionClosure(status.status, status.resolution);
+       await notice(query.id, closure.notice);
+       // A row closed some other way (the session settled elsewhere) leaves live buttons behind; take them away,
+-      // unless the message was already put in its final state.
++      // unless the message was already put in its final state. Settled, the record is marked, so the sweep does
++      // not send the same edit again (review r1 F-001); a transient failure is left to the sweep's bounded retry.
+       if (record !== undefined && record.closedAt === undefined && status.status !== "answered") {
+-        await editClosed(record, closure.label, closure.closing);
++        const outcome = await editClosed(record, closure.label, closure.closing);
++        if (outcome !== "failed") markClosed(record, outcome);
+       }
+       return;
+     }
+
+--- src/assistant/callbacks.ts
+@@ 356,362 @@
+       await notice(query.id, "Unknown request.");
+       return;
+     }
+-    if (isExpired(read.request)) {
++    if (isExpired(read.request, record)) {
+       await closeExpired(read.request, record);
+       await notice(query.id, "This request has expired.");
+       return;
+
+--- src/assistant/callbacks.ts
+@@ 413,419 @@
+     const status = requestStatus(waiting.requestId, deps.dir);
+     const read = readRequest(waiting.requestId, deps.dir);
+     if (!status.ok || status.status !== "pending" || !read.ok) return;
+-    if (isExpired(read.request)) {
++    if (isExpired(read.request, record)) {
+       await closeExpired(read.request, record);
+       return;
+     }
+
+--- src/assistant/callbacks.ts
+@@ 457,468 @@
+         for (const [userId, wait] of awaiting) {
+           if (wait.expiresAt <= now()) awaiting.delete(userId);
+         }
++        const deadlineNow = liveDeadlineMs();
+         for (const request of listPending(deps.dir)) {
+-          if (!isExpired(request)) continue;
+           const record = readEscalation(request.id, deps.dir);
+           // A row that was never posted is the escalation step's to close, not this one's.
+           if (record === undefined) continue;
++          if (!isExpired(request, record, deadlineNow)) continue;
+           if (await closeExpired(request, record)) report.expired.push(request.id);
+         }
+         report.settledInChat = await closeSettledInChat();
+
+--- src/assistant/config-write.ts
+@@ 19,30 @@
+ 
+ export type SaveConfigResult = { ok: true; config: AssistantConfig } | { ok: false; reason: string };
+ 
+-/** The keys `keryx assistant config set` accepts. The Telegram chat and users have verbs of their own. */
+-export const SETTABLE_CONFIG_KEYS = ["deadlineSeconds", "tiers.triage", "tiers.judgement", "telegram.topicName"] as const;
++/**
++ * The keys `keryx assistant config set` accepts. The Telegram chat and users have verbs of their own.
++ * `chat.provider` and `chat.model` are the assistant chat's own model, chosen in Settings → Assistant
++ * (review r1 F-064); an empty value means "not chosen". Desktop and the ACP assistant profile use these names.
++ */
++export const SETTABLE_CONFIG_KEYS = ["deadlineSeconds", "tiers.triage", "tiers.judgement", "telegram.topicName", "chat.provider", "chat.model"] as const;
+ export type SettableConfigKey = (typeof SETTABLE_CONFIG_KEYS)[number];
+ 
+ export function isSettableConfigKey(value: string): value is SettableConfigKey {
+
+--- src/assistant/config.ts
+@@ 8,17 @@
+ //
+ // Unknown keys are rejected for the same reason: a `model` key would be a model id stored in the
+ // assistant directory, which AC2 forbids.
++//
++// The one exception is the `chat` block (flow 541, review r1 F-064): the provider and model the operator
++// chose for the assistant's own chat session in Settings → Assistant. It is the operator's choice for that
++// session only; the request decider never reads it and still resolves its model from `tiers`.
+ 
+ import { isDefiniteAbsence, readConfigFile } from "../lib/config-dir";
+ import { assistantConfigPath } from "./paths";
+
+--- src/assistant/config.ts
+@@ 27,60 @@
+     deadlineSeconds: DEFAULT_DEADLINE_SECONDS,
+     breaker: { consecutive: 3, flood: 20 },
+     tiers: { triage: "light", judgement: "standard" },
++    chat: { provider: null, model: null },
+   };
+ }
+ 
++/**
++ * The session deadline in ms as config.json holds it NOW. Read again on every call, by the sessions when they ask
++ * (answer-provider.ts) and by the running assistant on every press and poll (process.ts), so a `config set
++ * deadlineSeconds` holds for both at once (review r1 F-015). A file that cannot be used gives the default, the
++ * same value on both sides.
++ */
++export function currentDeadlineMs(dir?: string): number {
++  const config = loadAssistantConfig(dir);
++  return (config.ok ? config.config.deadlineSeconds : DEFAULT_DEADLINE_SECONDS) * 1000;
++}
++
++/** Longest `chat.provider` / `chat.model` value. */
++export const CHAT_NAME_MAX = 200;
++
++/** A provider or model name: empty or null is "not chosen"; otherwise no whitespace, no control character. */
++function chatName(value: unknown, where: string): { ok: true; value: string | null } | { ok: false; reason: string } {
++  if (value === null || value === "") return { ok: true, value: null };
++  // eslint-disable-next-line no-control-regex -- a control character is exactly what is refused here
++  if (typeof value !== "string" || value.length > CHAT_NAME_MAX || /[\s\u0000-\u001f\u007f]/.test(value)) {
++    return { ok: false, reason: `${where} must be empty or a name of at most ${CHAT_NAME_MAX} characters with no spaces` };
++  }
++  return { ok: true, value };
++}
++
+ export type LoadConfigResult =
+   | { ok: true; config: AssistantConfig; source: "defaults" | "file" }
+   | { ok: false; reason: string };
+
+--- src/assistant/config.ts
+@@ 85,91 @@
+ export function parseAssistantConfig(raw: unknown): LoadConfigResult {
+   if (!isRecord(raw)) return { ok: false, reason: "config.json must be a JSON object" };
+   const config = defaultAssistantConfig();
+-  const top = unknownKeys(raw, ["telegram", "deadlineSeconds", "breaker", "tiers"], "config.json");
++  const top = unknownKeys(raw, ["telegram", "deadlineSeconds", "breaker", "tiers", "chat"], "config.json");
+   if (top !== undefined) return { ok: false, reason: top };
+ 
+   if (raw.deadlineSeconds !== undefined) {
+
+--- src/assistant/config.ts
+@@ 146,163 @@
+     }
+   }
+ 
++  if (raw.chat !== undefined) {
++    if (!isRecord(raw.chat)) return { ok: false, reason: "chat must be an object" };
++    const extra = unknownKeys(raw.chat, ["provider", "model"], "chat");
++    if (extra !== undefined) return { ok: false, reason: extra };
++    for (const key of ["provider", "model"] as const) {
++      if (raw.chat[key] === undefined) continue;
++      const parsed = chatName(raw.chat[key], `chat.${key}`);
++      if (!parsed.ok) return parsed;
++      config.chat[key] = parsed.value;
++    }
++  }
++
+   return { ok: true, config, source: "file" };
+ }
+ 
+
+--- src/assistant/display.ts
+@@ 3,15 @@
+ // `keryx assistant status --json` prints an `AssistantStatusView` and `keryx assistant pending --json`
+ // prints a `PendingView[]`, exactly. The Shell `/assistant` command builds its text from the same
+ // builders, and the Desktop panel parses the same JSON, so the same state reads the same on every
+-// surface. The shapes carry no secret: no token (only whether one is set), no Telegram user id, no request arguments. The free
++// surface. The shapes carry no secret: no token (only whether one is set), no Telegram user id, no request arguments; the
++// saved chat id is shown (flow 541 AC15), as the operator's own setting. The free
+ // text fields that do come from a session (name, project, tool, kind) are redacted and clipped.
+ 
+ import { redactSensitiveText } from "../security/service";
+ import { listPending } from "./broker";
++import { loadAssistantConfig } from "./config";
+ import { assistantStatus, type AssistantStatusOptions } from "./process";
+ import { loadAssistantBotToken, type TelegramStatus } from "./telegram-config";
+ import type { AssistantRequest } from "./types";
+
+--- src/assistant/display.ts
+@@ 49,59 @@
+    * itself never travels. True before the chat is set too, which `telegram` cannot say (flow 541, T12).
+    */
+   tokenSet: boolean;
++  /**
++   * The Telegram chat id saved in config.json, or null when none is saved or the file cannot be used. Shown from
++   * the moment it is saved, before the token too (flow 541 AC15, review r1 F-017). A chat id, never a user id.
++   */
++  chatId: number | null;
+   sourcesCovered: string[];
+   sessions: SessionView[];
+   pending: PendingView[];
+
+--- src/assistant/display.ts
+@@ 92,103 @@
+   return telegram.state;
+ }
+ 
++/** The chat id config.json holds, or null. A file that cannot be used shows as no chat; `telegram` names that failure. */
++function savedChatId(dir: string | undefined): number | null {
++  const config = loadAssistantConfig(dir);
++  return config.ok ? (config.config.telegram.chatId ?? null) : null;
++}
++
+ /** Read-only snapshot for the Shell and the Desktop: running, Telegram, sources, sessions, pending. */
+ export async function buildStatusView(dir?: string, options: Omit<AssistantStatusOptions, "dir"> = {}): Promise<AssistantStatusView> {
+   const status = await assistantStatus({ ...options, ...(dir === undefined ? {} : { dir }) });
+
+--- src/assistant/display.ts
+@@ 106,112 @@
+     pid: status.pid,
+     telegram: telegramViewOf(status.telegram),
+     tokenSet: loadAssistantBotToken(dir).ok,
++    chatId: savedChatId(dir),
+     sourcesCovered: [...status.sourcesCovered],
+     sessions: status.sessions.map((row) => ({
+       sessionId: clean(row.sessionId),
+
+--- src/assistant/display.ts
+@@ 129,135 @@
+     const error = view.telegram.lastError;
+     lines.push(`Telegram: ${error === undefined ? "configured" : error.kind === "config-invalid" ? `configuration invalid (${error.host})` : `last delivery failed: ${error.kind} (${error.host})`}`);
+   }
++  lines.push(`Telegram chat: ${view.chatId ?? "(not set)"}`);
+   lines.push(`Sources covered: ${view.sourcesCovered.length === 0 ? "none" : view.sourcesCovered.join(", ")}`);
+   lines.push(`Sessions: ${view.sessions.length}`);
+   for (const session of view.sessions) {
+
+--- src/assistant/escalation.ts
+@@ 221,250 @@
+   suggestion?: { verdict: string; reason: string };
+   /** The buttons the message offered. A press of any other verb is refused. Absent: the kind's verbs without Allow. */
+   verbs?: CallbackVerb[];
+-  /** Set once the message was edited into its final state after the session closed the row; it is not edited again. */
++  /**
++   * The session deadline in ms when the message was posted (the session read the same value when it asked). A press
++   * is judged by the shorter of this and the deadline config.json holds now, so a deadline raised later never
++   * answers a row whose session already stopped waiting (review r1 F-015). Absent on records written before it.
++   */
++  deadlineMs?: number;
++  /**
++   * Set once the closing edit after the session closed the row is settled, however it ended (`closeOutcome`); the
++   * message is not edited again, by this process or after a restart.
++   */
+   closedAt?: string;
++  /**
++   * How that closing edit ended: `edited`; `unchanged` (Telegram said "message is not modified": it already read
++   * so); `refused` (any other 4xx: the message, the topic or the bot's access is gone); `gave-up` (transient
++   * failures until the attempt cap, so the message may still show its buttons; a press on it changes nothing).
++   */
++  closeOutcome?: CloseOutcome;
++  /** Failed transient attempts of the closing edit so far, kept so a restart does not reset the cap. */
++  closeAttempts?: number;
+ }
+ 
++export const CLOSE_OUTCOMES = ["edited", "unchanged", "refused", "gave-up"] as const;
++export type CloseOutcome = (typeof CLOSE_OUTCOMES)[number];
++
+ /** The verbs a posted message offers: what was recorded, never more than the kind can use. Fails closed on Allow. */
+ export function offeredVerbs(request: AssistantRequest, record: Pick<EscalationRecord, "verbs">): CallbackVerb[] {
+   const kind = kindVerbs(request);
+
+--- src/assistant/escalation.ts
+@@ 271,279 @@
+     if (typeof value.sentAt !== "string" || typeof value.text !== "string" || typeof value.reason !== "string") return undefined;
+     if (value.verbs !== undefined && (!Array.isArray(value.verbs) || !value.verbs.every((verb) => (CALLBACK_VERBS as readonly unknown[]).includes(verb)))) return undefined;
+     if (value.closedAt !== undefined && typeof value.closedAt !== "string") return undefined;
++    if (value.deadlineMs !== undefined && (typeof value.deadlineMs !== "number" || !Number.isSafeInteger(value.deadlineMs) || value.deadlineMs <= 0)) return undefined;
++    if (value.closeOutcome !== undefined && !(CLOSE_OUTCOMES as readonly unknown[]).includes(value.closeOutcome)) return undefined;
++    if (value.closeAttempts !== undefined && (typeof value.closeAttempts !== "number" || !Number.isSafeInteger(value.closeAttempts) || value.closeAttempts < 0)) return undefined;
+     return value as unknown as EscalationRecord;
+   } catch {
+     return undefined;
+
+--- src/assistant/escalation.ts
+@@ 640,646 @@
+           rightsVersion: base.rightsVersion,
+           ...(suggestion === undefined ? {} : { suggestion: { verdict: suggestion.verdict, reason: suggestion.reason } }),
+           verbs: rendered.verbs,
++          ...(Number.isSafeInteger(deps.deadlineMs) && deps.deadlineMs > 0 ? { deadlineMs: deps.deadlineMs } : {}),
+         },
+         deps.dir,
+       );
+
+--- src/assistant/paths.ts
+@@ 72,79 @@
+ /** Exclusive lock of the assistant's own getUpdates loop. Never the RemoteHub's `remote/poller.lock`. */
+ export const ASSISTANT_TELEGRAM_LOCK_FILE = "telegram-poller.lock";
+ export const ASSISTANT_JOURNAL_FILE = "decisions.jsonl";
++/** What the running assistant's Telegram loop is doing now (`{pid, state}`), written by that process only. */
++export const ASSISTANT_TELEGRAM_STATE_FILE = "telegram-state.json";
+ 
+ export function assistantBotTokenPath(dir?: string): string {
+   return path.join(assistantDirPath(dir), ASSISTANT_BOT_TOKEN_FILE);
+
+--- src/assistant/paths.ts
+@@ 83,92 @@
+   return path.join(assistantDirPath(dir), ASSISTANT_TELEGRAM_LOCK_FILE);
+ }
+ 
++export function assistantTelegramStatePath(dir?: string): string {
++  return path.join(assistantDirPath(dir), ASSISTANT_TELEGRAM_STATE_FILE);
++}
++
+ export function assistantJournalPath(dir?: string): string {
+   return path.join(assistantJournalDir(dir), ASSISTANT_JOURNAL_FILE);
+ }
+
+--- src/assistant/process.ts
+@@ 28,37 @@
+ import { createAssistantProvider, type AnswerProvider } from "./answer-provider";
+ import { listPending, recoverPending } from "./broker";
+ import { readLiveTelegram, startTelegramPoller } from "./callbacks";
+-import { loadAssistantConfig } from "./config";
++import { currentDeadlineMs, loadAssistantConfig } from "./config";
+ import { escalatePending, type EscalationReport } from "./escalation";
+ import { resolveAssistantModel, type AssistantModelDeps, type AssistantModelResolution } from "./model-tier";
+-import { assistantLockPath, assistantPidPath, ensureAssistantDir } from "./paths";
++import { assistantLockPath, assistantPidPath, assistantTelegramStatePath, ensureAssistantDir } from "./paths";
+ import { listLiveSessions, type FeedRow, type FeedSource, type FeedSourceReport, type SessionFeedDeps } from "./session-feed";
+ import { loadAssistantBot, telegramStatus, type TelegramStatus } from "./telegram-config";
+ import type { AssistantRequest } from "./types";
+
+--- src/assistant/process.ts
+@@ 202,235 @@
+   const pollMs = Math.max(1, options.pollMs ?? DEFAULT_POLL_MS);
+   let ticks = 0;
+   let telegram: TelegramRuntime | undefined;
+-  let telegramBase: TelegramTick;
++  let telegramBase: TelegramTick = { state: "not-configured" };
++  let reportedState: TelegramTick["state"] | undefined;
+   try {
+     writeOwnerOnlyFileAtomic(assistantPidPath(options.dir), `${pid}\n`);
+ 
+-    const bot = loadAssistantBot(options.dir, {
+-      ...(options.bot === undefined ? {} : { api: options.bot }),
+-      ...(options.hostname === undefined ? {} : { hostname: options.hostname }),
+-    });
+     // The chat and the allowlist are re-read from config.json on every press and every tick, never held
+     // from start: `keryx assistant telegram set-chat` takes effect in a running assistant at once, and a
+     // config that cannot be read allows no press and posts nothing (fail closed).
+     const liveTelegram = () => readLiveTelegram(options.dir, options.hostname);
+-    if (bot.ok) {
++    // The deadline too, the way every session reads it when it asks (review r1 F-015).
++    const liveDeadlineMs = (): number => currentDeadlineMs(options.dir);
++    /**
++     * Start the Telegram loop, or say why it cannot run now. Tried at start and on every later poll while it is
++     * not running, so a token, chat or poller lock that appears after the start needs no restart (review r1 F-016).
++     */
++    const connectTelegram = (): void => {
++      const bot = loadAssistantBot(options.dir, {
++        ...(options.bot === undefined ? {} : { api: options.bot }),
++        ...(options.hostname === undefined ? {} : { hostname: options.hostname }),
++      });
++      if (!bot.ok) {
++        telegramBase = { state: bot.reason === "invalid" ? "invalid" : "not-configured", detail: bot.detail };
++        return;
++      }
+       const started = startTelegramPoller({
+         bot: bot.bot,
+         telegram: liveTelegram,
+-        deadlineMs: config.config.deadlineSeconds * 1000,
++        deadlineMs: liveDeadlineMs,
+         pid,
+         isAlive,
+         ...(options.dir === undefined ? {} : { dir: options.dir }),
+
+--- src/assistant/process.ts
+@@ 242,269 @@
+       } else {
+         telegramBase = { state: "lock-held", detail: started.reason };
+       }
+-    } else {
+-      telegramBase = { state: bot.reason === "invalid" ? "invalid" : "not-configured", detail: bot.detail };
+-    }
++    };
++    /** Publish the Telegram state for the relay probe when it changes; a write that fails is retried next poll. */
++    const reportTelegramState = (state: TelegramTick["state"]): void => {
++      if (state === reportedState) return;
++      try {
++        writeTelegramRuntime(options.dir, { pid, state });
++        reportedState = state;
++      } catch {
++        options.onTelegramEvent?.("state-write-failed", state);
++      }
++    };
+     const provider = options.provider ?? createAssistantProvider({ ...(options.dir === undefined ? {} : { dir: options.dir }), isStopped: aborted });
+ 
+     while (!aborted()) {
++      if (telegram === undefined) {
++        try {
++          connectTelegram();
++        } catch (error) {
++          // Retried next poll; the loop keeps recovering rows meanwhile.
++          telegramBase = { state: "invalid", detail: `the Telegram loop could not start: ${error instanceof Error ? error.message : String(error)}` };
++        }
++      }
+       const first = ticks === 0;
+       let tick: AssistantTick;
+       try {
+
+--- src/assistant/process.ts
+@@ 282,288 @@
+                   bot: telegram.bot,
+                   telegram: current,
+                   provider,
+-                  deadlineMs: config.config.deadlineSeconds * 1000,
++                  deadlineMs: liveDeadlineMs(),
+                   isStopped: aborted,
+                   ...(options.dir === undefined ? {} : { dir: options.dir }),
+                   ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
+
+--- src/assistant/process.ts
+@@ 302,309 @@
+           tick.error = error instanceof Error ? error.message : String(error);
+         }
+       }
++      // A poll that failed before Telegram ran says nothing about it being live.
++      reportTelegramState(tick.error === undefined ? (tick.telegram?.state ?? "not-configured") : "not-configured");
+       ticks += 1;
+       options.onTick?.(tick);
+       await sleep(pollMs, options.signal);
+
+--- src/assistant/process.ts
+@@ 312,359 @@
+   } finally {
+     // The Telegram loop stops first: it holds its own lock, and no press may land after this process is gone.
+     await telegram?.started.stop();
++    removeTelegramRuntimeIfOwnedBy(options.dir, pid);
+     removeIfOwnedBy(assistantPidPath(options.dir), pid);
+     removeIfOwnedBy(assistantLockPath(options.dir), pid);
+   }
+ }
+ 
++/** What the running assistant's Telegram loop is doing, as that process last wrote it. */
++interface TelegramRuntimeState {
++  pid: number;
++  state: TelegramTick["state"];
++}
++
++const TELEGRAM_TICK_STATES: readonly TelegramTick["state"][] = ["not-configured", "invalid", "lock-held", "active", "conflict"];
++
++function writeTelegramRuntime(dir: string | undefined, runtime: TelegramRuntimeState): void {
++  writeOwnerOnlyFileAtomic(assistantTelegramStatePath(dir), `${JSON.stringify(runtime)}\n`);
++}
++
++/** The state file, or undefined when it is absent or not one this module wrote. */
++function readTelegramRuntime(dir: string | undefined): TelegramRuntimeState | undefined {
++  const read = readConfigFile(assistantTelegramStatePath(dir));
++  if (!read.ok) return undefined;
++  try {
++    const value: unknown = JSON.parse(read.text);
++    if (typeof value !== "object" || value === null || !("pid" in value) || !("state" in value)) return undefined;
++    const { pid, state } = value;
++    if (typeof pid !== "number" || !Number.isInteger(pid) || !(TELEGRAM_TICK_STATES as readonly unknown[]).includes(state)) return undefined;
++    return { pid, state: state as TelegramTick["state"] };
++  } catch {
++    return undefined;
++  }
++}
++
++function removeTelegramRuntimeIfOwnedBy(dir: string | undefined, pid: number): void {
++  if (readTelegramRuntime(dir)?.pid !== pid) return;
++  try {
++    unlinkSync(assistantTelegramStatePath(dir));
++  } catch {
++    // Already gone.
++  }
++}
++
+ interface TelegramRuntime {
+   bot: BotApi;
+   started: Extract<ReturnType<typeof startTelegramPoller>, { ok: true }>;
+
+--- src/assistant/process.ts
+@@ 388,403 @@
+ 
+ /**
+  * Whether a relayed request can reach the operator now (flow 541, R22): the assistant process is running for
+- * this directory and its Telegram is configured. Anything unreadable counts as unavailable, so the chat card
+- * alone decides (R6).
++ * this directory and that process reports its own Telegram loop `active` (review r1 F-016). Configured files
++ * are not enough: a loop that is not running, lost its lock, or ended on a conflict posts nothing. Anything
++ * unreadable counts as unavailable, so the chat card alone decides (R6).
+  */
+ export function assistantRelayAvailable(dir?: string, isAlive: (pid: number) => boolean = processIsAlive): boolean {
+   try {
+-    return runningPid(dir, isAlive) !== null && telegramStatus(dir).state === "configured";
++    const pid = runningPid(dir, isAlive);
++    if (pid === null) return false;
++    const runtime = readTelegramRuntime(dir);
++    return runtime !== undefined && runtime.pid === pid && runtime.state === "active";
+   } catch {
+     // An unreadable pid or config file: nobody is there to post the request, so the relay stays out of the race.
+     return false;
+
+--- src/assistant/types.ts
+@@ 148,160 @@
+     /** Judgement pass on what triage could not settle. */
+     judgement: AssistantTier;
+   };
++  /**
++   * The provider and model of the assistant's own chat session (`keryx acp --profile assistant`), chosen in
++   * Settings → Assistant (flow 541, review r1 F-064). Null: not chosen. Never used by the request decider, whose
++   * model comes from `tiers` on every call (AC2 of flow 540).
++   */
++  chat: {
++    provider: string | null;
++    model: string | null;
++  };
+ }
+
+--- src/assistant/chat-relay.test.ts
+@@ 13,32 @@
+ import { raceProjectedApproval } from "../acp/telegram-approval";
+ import type { ProposeInput, ProposeResult } from "./model-tier";
+ import { FakeBotApi } from "../remote/fake-bot-api";
++import { OWNER_ID, until } from "../remote/remote.test-helpers";
++import { BotApiError } from "../remote/types";
+ import { createAssistantProvider, decidedBeforeModel } from "./answer-provider";
+ import { listPending, requestStatus, resolveRequest, submitRequest } from "./broker";
+-import { createCallbackHandler } from "./callbacks";
++import { CLOSE_RETRY_BASE_MS, createCallbackHandler, MAX_CLOSE_ATTEMPTS } from "./callbacks";
+ import { classifyRequest } from "./classifier";
+ import { escalatePending, readEscalation } from "./escalation";
+ import { listDecisions } from "./journal";
+ import { assistantInboxDir, assistantPidPath, assistantRightsPath, ensureAssistantDir } from "./paths";
+-import { assistantRelayAvailable } from "./process";
++import { assistantRelayAvailable, runAssistant, type AssistantTick } from "./process";
+ import { defaultRights, loadRights, type Rights } from "./rights";
+ import { saveAssistantBotToken, saveAssistantTelegramConfig } from "./telegram-config";
+-import { makeDir, press, request, TELEGRAM } from "./telegram.test-helpers";
++import { acquireTelegramLock } from "./telegram-lock";
++import { makeDir, press, request, stubProvider, TELEGRAM } from "./telegram.test-helpers";
+ import { FLOOR_CLASSES, REQUEST_CLASSES, type AssistantRequest } from "./types";
+ 
+ let dir: string;
+
+--- src/assistant/chat-relay.test.ts
+@@ 260,273 @@
+     expect(listDecisions(dir)).toEqual([]);
+   });
+ 
+-  test("process running but Telegram not configured: unavailable as well", () => {
++  test("process running but its Telegram loop not active: unavailable, whatever the files say (F-016)", () => {
+     ensureAssistantDir(dir);
+     writeFileSync(assistantPidPath(dir), `${process.pid}\n`, { mode: 0o600 });
+     expect(assistantRelayAvailable(dir)).toBe(false);
++    // The files say configured, but no running assistant reported a live Telegram loop: nobody would post.
+     expect(saveAssistantTelegramConfig({ chatId: TELEGRAM.chatId, allowedUserIds: [...TELEGRAM.allowedUserIds] }, dir)).toEqual({ ok: true });
+     expect(saveAssistantBotToken("123456789:fake_test_token_value_only_here", dir)).toEqual({ ok: true });
+-    expect(assistantRelayAvailable(dir)).toBe(true);
++    expect(assistantRelayAvailable(dir)).toBe(false);
+     rmSync(assistantPidPath(dir));
+     expect(assistantRelayAvailable(dir)).toBe(false);
+   });
+
+--- src/assistant/chat-relay.test.ts
+@@ 378,547 @@
+     expect(allowOrDenyRecorded()).toEqual([]);
+   });
+ });
++
++// Review r1 F-001 / F-002: the sweep that closes a settled chat row's message must not resend the same edit
++// forever. A press first, "message is not modified", "message to edit not found" and a lasting network
++// failure each end with the record marked closed, and the mark holds across a restart.
++describe("F-001/F-002: closing a settled chat row's message is bounded", () => {
++  async function chatAnsweredRow(api: FakeBotApi) {
++    const desktop = pendingDesktop();
++    const result = raceApproval(relaySeam(), desktop);
++    const row = await waitFor(() => listPending(dir)[0]);
++    await escalatePending({ bot: api, telegram: TELEGRAM, provider: createAssistantProvider({ dir, propose: proposeSpy().propose }), dir, deadlineMs: DEADLINE_MS });
++    const record = readEscalation(row.id, dir);
++    if (record === undefined) throw new Error("expected a posted escalation");
++    desktop.resolve({ kind: "result", result: allowOnce });
++    await result;
++    await waitFor(() => {
++      const status = requestStatus(row.id, dir);
++      return status.ok && status.status === "dropped" ? status : undefined;
++    });
++    return { row, record };
++  }
++  const editCalls = (api: FakeBotApi): number => api.calls.filter((call) => call.method === "editMessageText").length;
++  const handlerFor = (api: FakeBotApi, now?: () => number) => createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS, ...(now === undefined ? {} : { now }) });
++
++  test("a press before the sweep marks the message closed: no sweep, and no restarted sweep, edits it again", async () => {
++    const api = new FakeBotApi();
++    const { row, record } = await chatAnsweredRow(api);
++    const handler = handlerFor(api);
++    await handler.handle([press(api, "allow", row.id, { messageId: record.messageId })]);
++    expect(api.answeredCallbacks.at(-1)?.text).toBe("Already answered in the chat.");
++    expect(api.message(record.messageId)?.text).toContain("<b>Answered</b>: answered in the assistant chat");
++    expect(readEscalation(row.id, dir)).toMatchObject({ closeOutcome: "edited" });
++    expect(readEscalation(row.id, dir)?.closedAt).toBeDefined();
++    const before = editCalls(api);
++    for (let sweep = 0; sweep < 3; sweep += 1) expect((await handler.sweep()).settledInChat).toEqual([]);
++    expect((await handlerFor(api).sweep()).settledInChat).toEqual([]);
++    expect(editCalls(api)).toBe(before);
++    expect(requestStatus(row.id, dir)).toMatchObject({ status: "dropped", resolution: { reason: "answered-in-chat" } });
++  });
++
++  test("an edit Telegram answers 'message is not modified' counts as done, once", async () => {
++    const api = new FakeBotApi();
++    const { row } = await chatAnsweredRow(api);
++    api.failNext("editMessageText", new BotApiError("rejected", "editMessageText: 400 Bad Request: message is not modified", { status: 400 }));
++    const handler = handlerFor(api);
++    expect((await handler.sweep()).settledInChat).toEqual([row.id]);
++    expect(readEscalation(row.id, dir)).toMatchObject({ closeOutcome: "unchanged" });
++    expect(readEscalation(row.id, dir)?.closedAt).toBeDefined();
++    const before = editCalls(api);
++    expect((await handler.sweep()).settledInChat).toEqual([]);
++    expect((await handlerFor(api).sweep()).settledInChat).toEqual([]);
++    expect(editCalls(api)).toBe(before);
++  });
++
++  test("an edit refused for good ('message to edit not found') closes the row with no retry", async () => {
++    const api = new FakeBotApi();
++    const { row } = await chatAnsweredRow(api);
++    api.failNext("editMessageText", new BotApiError("rejected", "editMessageText: 400 Bad Request: message to edit not found", { status: 400 }));
++    const events: string[] = [];
++    const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS, onEvent: (kind) => events.push(kind) });
++    // Nothing was edited into the final state, so the report does not claim it was.
++    expect((await handler.sweep()).settledInChat).toEqual([]);
++    expect(events).toContain("edit-failed");
++    expect(readEscalation(row.id, dir)).toMatchObject({ closeOutcome: "refused" });
++    expect(readEscalation(row.id, dir)?.closedAt).toBeDefined();
++    const before = editCalls(api);
++    for (let sweep = 0; sweep < 3; sweep += 1) await handler.sweep();
++    await handlerFor(api).sweep();
++    expect(editCalls(api)).toBe(before);
++  });
++
++  test(`a lasting network failure is retried with backoff, at most ${MAX_CLOSE_ATTEMPTS} times in all, across a restart`, async () => {
++    const api = new FakeBotApi();
++    const { row } = await chatAnsweredRow(api);
++    api.failNext("editMessageText", new BotApiError("network", "editMessageText: network unreachable"), 1_000);
++    let clock = Date.now();
++    const now = (): number => clock;
++    const before = editCalls(api);
++
++    let handler = handlerFor(api, now);
++    expect((await handler.sweep()).settledInChat).toEqual([]);
++    // Inside the backoff window: no second call.
++    expect((await handler.sweep()).settledInChat).toEqual([]);
++    expect(editCalls(api) - before).toBe(1);
++    expect(readEscalation(row.id, dir)?.closeAttempts).toBe(1);
++    expect(readEscalation(row.id, dir)?.closedAt).toBeUndefined();
++
++    // A restart keeps the count: the cap is over every process, not per process.
++    handler = handlerFor(api, now);
++    for (let sweep = 0; sweep < 20; sweep += 1) {
++      clock += 60 * 60_000;
++      await handler.sweep();
++    }
++    expect(editCalls(api) - before).toBe(MAX_CLOSE_ATTEMPTS);
++    expect(readEscalation(row.id, dir)).toMatchObject({ closeOutcome: "gave-up", closeAttempts: MAX_CLOSE_ATTEMPTS });
++    expect(readEscalation(row.id, dir)?.closedAt).toBeDefined();
++    clock += 60 * 60_000;
++    await handlerFor(api, now).sweep();
++    expect(editCalls(api) - before).toBe(MAX_CLOSE_ATTEMPTS);
++  });
++
++  test("a transient failure that clears is retried after its backoff and then marks the message answered", async () => {
++    const api = new FakeBotApi();
++    const { row, record } = await chatAnsweredRow(api);
++    api.failNext("editMessageText", new BotApiError("server", "editMessageText: 502 Bad Gateway", { status: 502 }));
++    let clock = Date.now();
++    const handler = handlerFor(api, () => clock);
++    expect((await handler.sweep()).settledInChat).toEqual([]);
++    clock += CLOSE_RETRY_BASE_MS;
++    expect((await handler.sweep()).settledInChat).toEqual([row.id]);
++    expect(readEscalation(row.id, dir)).toMatchObject({ closeOutcome: "edited" });
++    expect(api.message(record.messageId)?.text).toContain("<b>Answered</b>: answered in the assistant chat");
++  });
++});
++
++// Review r1 F-016: the relay probe follows the RUNNING assistant's own Telegram loop, not the files it read
++// at start. A daemon started before Telegram was set up picks it up on a later poll; one whose poller lock is
++// held elsewhere never counts as available.
++describe("F-016: the relay probe and a running assistant agree", () => {
++  function startDaemon(api: FakeBotApi, ticks: AssistantTick[], controller: AbortController) {
++    return runAssistant({ dir, bot: api, provider: stubProvider(), pid: 4242, isAlive: () => true, pollMs: 10, telegramTimeoutSec: 1, signal: controller.signal, onTick: (tick) => ticks.push(tick) });
++  }
++
++  test("a daemon started before Telegram was set up is unavailable, then picks it up and posts the relayed row", async () => {
++    const api = new FakeBotApi();
++    const controller = new AbortController();
++    const ticks: AssistantTick[] = [];
++    const running = startDaemon(api, ticks, controller);
++    try {
++      await until(() => ticks.length >= 1, "the first poll");
++      expect(ticks[0]?.telegram?.state).toBe("not-configured");
++      expect(assistantRelayAvailable(dir, () => true)).toBe(false);
++
++      // `keryx assistant telegram set-chat` and `set-token` after the start: no restart.
++      expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID] }, dir)).toEqual({ ok: true });
++      expect(saveAssistantBotToken("123456789:fake_test_token_value_only_here", dir)).toEqual({ ok: true });
++      await until(() => assistantRelayAvailable(dir, () => true), "the running assistant to start its Telegram loop");
++      expect(ticks.at(-1)?.telegram?.state).toBe("active");
++
++      expect(submitRequest(request("relay1", { asker: "assistant-chat", class: "self-request", kind: "execute", tool: "shell_exec", args: "bun test", raisedAt: new Date().toISOString() }), dir)).toEqual({ ok: true });
++      await until(() => api.sent.length === 1, "the relayed row posted");
++      expect(readEscalation("relay1", dir)).toMatchObject({ reason: "assistant-chat" });
++    } finally {
++      controller.abort();
++      await running;
++    }
++    // Stopped: nothing is there to post.
++    expect(assistantRelayAvailable(dir, () => true)).toBe(false);
++  });
++
++  test("a daemon whose Telegram poller lock is held elsewhere is unavailable", async () => {
++    const api = new FakeBotApi();
++    expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID] }, dir)).toEqual({ ok: true });
++    expect(saveAssistantBotToken("123456789:fake_test_token_value_only_here", dir)).toEqual({ ok: true });
++    expect(acquireTelegramLock({ dir, pid: 999, isAlive: () => true }).ok).toBe(true);
++    const controller = new AbortController();
++    const ticks: AssistantTick[] = [];
++    const running = startDaemon(api, ticks, controller);
++    try {
++      await until(() => ticks.length >= 3, "three polls");
++      expect(ticks.at(-1)?.telegram?.state).toBe("lock-held");
++      expect(assistantRelayAvailable(dir, () => true)).toBe(false);
++    } finally {
++      controller.abort();
++      await running;
++    }
++  });
++});
+
+--- src/assistant/display.test.ts
+@@ 31,37 @@
+ });
+ 
+ describe("renderStatusText", () => {
+-  const base: AssistantStatusView = { running: true, pid: 7, telegram: "configured", tokenSet: true, sourcesCovered: [], sessions: [], pending: [] };
++  const base: AssistantStatusView = { running: true, pid: 7, telegram: "configured", tokenSet: true, chatId: -100123, sourcesCovered: [], sessions: [], pending: [] };
+ 
+   test("a configured status with a classified failure names the failure and the host", () => {
+     const text = renderStatusText({ ...base, telegram: { lastError: { kind: "tls-untrusted", host: "api.telegram.org" } } });
+
+--- src/assistant/telegram-live-fake.test.ts
+@@ 9,23 @@
+ import { FakeBotApi } from "../remote/fake-bot-api";
+ import { OWNER_ID, until } from "../remote/remote.test-helpers";
+ import { listPending, requestStatus, submitRequest } from "./broker";
+-import { callbackData } from "./escalation";
++import { createCallbackHandler } from "./callbacks";
++import { setAssistantConfigValue } from "./config-write";
++import { callbackData, readEscalation } from "./escalation";
+ import { listDecisions } from "./journal";
+ import { assistantLockPath, assistantPidPath, assistantTelegramLockPath } from "./paths";
+ import { assistantStatus, runAssistant, type AssistantTick } from "./process";
+ import { acquireTelegramLock } from "./telegram-lock";
+ import { saveAssistantTelegramConfig } from "./telegram-config";
+-import { makeDir, request, stubProvider } from "./telegram.test-helpers";
++import { DEADLINE_MS, makeDir, post, press, request, stubProvider, T0, TELEGRAM } from "./telegram.test-helpers";
+ 
+ let dir: string;
+ let api: FakeBotApi;
+
+--- src/assistant/telegram-live-fake.test.ts
+@@ 146,206 @@
+   });
+ });
+ 
++// Review r1 F-015: the running assistant reads `deadlineSeconds` the way a session does, on every use, so
++// `keryx assistant config set deadlineSeconds` (or the Desktop Settings tab) holds both ways without a restart.
++describe("F-015: the deadline is read live", () => {
++  test("lowered while the assistant runs: a press past the new deadline is not recorded as an answer", async () => {
++    expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID] }, dir)).toEqual({ ok: true });
++    expect(setAssistantConfigValue("deadlineSeconds", "600", dir)).toMatchObject({ ok: true });
++    const ticks: AssistantTick[] = [];
++    const running = start(ticks);
++    await until(() => ticks.length >= 1, "the first poll");
++    expect(submitRequest(request("late1", { raisedAt: new Date(Date.now() - 300_000).toISOString() }), dir)).toEqual({ ok: true });
++    await until(() => api.sent.length === 1, "the escalation message");
++
++    // A session asking now waits 60 s; the 300 s old row is past that.
++    expect(setAssistantConfigValue("deadlineSeconds", "60", dir)).toMatchObject({ ok: true });
++    api.pushCallback({ fromId: OWNER_ID, data: callbackData("deny", "late1"), messageId: api.sent[0]?.messageId ?? 0 });
++    await until(() => api.answeredCallbacks.length >= 1, "the press handled");
++    controller.abort();
++    await running;
++
++    expect(requestStatus("late1", dir)).toMatchObject({ ok: true, status: "dropped", resolution: { reason: "deadline-passed" } });
++    expect(listDecisions(dir).filter((entry) => entry.decidedBy === "operator")).toEqual([]);
++  });
++
++  test("raised while the assistant runs: a request older than the old deadline is still posted and answerable", async () => {
++    expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID] }, dir)).toEqual({ ok: true });
++    expect(setAssistantConfigValue("deadlineSeconds", "60", dir)).toMatchObject({ ok: true });
++    const ticks: AssistantTick[] = [];
++    const running = start(ticks);
++    await until(() => ticks.length >= 1, "the first poll");
++
++    // A session asking now waits 600 s; a row raised 120 s ago is well inside that.
++    expect(setAssistantConfigValue("deadlineSeconds", "600", dir)).toMatchObject({ ok: true });
++    expect(submitRequest(request("long1", { raisedAt: new Date(Date.now() - 120_000).toISOString() }), dir)).toEqual({ ok: true });
++    await until(() => api.sent.length === 1, "the escalation message");
++    api.pushCallback({ fromId: OWNER_ID, data: callbackData("allow", "long1"), messageId: api.sent[0]?.messageId ?? 0 });
++    await until(() => api.answeredCallbacks.length >= 1, "the press handled");
++    controller.abort();
++    await running;
++
++    expect(api.answeredCallbacks[0]?.text).toBe("Allowed.");
++    expect(requestStatus("long1", dir)).toMatchObject({ ok: true, status: "answered", resolution: { decidedBy: "operator" } });
++  });
++
++  test("a row posted before a raise keeps the deadline it was posted with: the session that asked stops waiting then", async () => {
++    // The session read 120 s when it asked; the escalation records the same deadline.
++    const posted = await post(api, dir, "r1");
++    expect(readEscalation("r1", dir)?.deadlineMs).toBe(DEADLINE_MS);
++    // config.json now says 600 s, but this row's session gave up at 120 s.
++    const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: () => 600_000, now: () => T0 + 200_000 });
++    await handler.handle([press(api, "allow", "r1", { messageId: posted.messageId })]);
++    expect(api.answeredCallbacks.at(-1)?.text).toBe("This request has expired.");
++    expect(requestStatus("r1", dir)).toMatchObject({ ok: true, status: "dropped", resolution: { reason: "deadline-passed" } });
++  });
++});
++
+ describe("when Telegram is not set up", () => {
+   test("the assistant stays idle on Telegram, calls the bot never, and says so in status", async () => {
+     submitRequest(request("r1"), dir);
+
+--- src/cli-registry.ts
+@@ 455,461 @@
+                                                Mark a recorded operator answer as revoked in the assistant's journal
+   keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>
+                                                Set the assistant's own bot token, its chat, allowed users and topic
+-  keryx assistant config set <key> <value>     Change one assistant setting (deadline, tiers, topic name), validated
++  keryx assistant config set <key> <value>     Change one assistant setting (deadline, tiers, topic name, chat model), validated
+   keryx assistant config show [--json]         Print the assistant settings as it loads them (never the bot token)
+   keryx assistant rights show [--json]|set     Show the rights file, or replace it from JSON on stdin (floor checked)
+   keryx decisions open|answer|reason|report [--json|--line]|import <file.jsonl> [--dry-run] [--json]
+
+--- src/cli.test.ts
+@@ 290,303 @@
+     "                                               hands the requests of opted-in sessions to you in its own Telegram topic\n",
+     '  keryx assistant revoke <request-id> --reason "<why>"\n',
+     "                                               Mark a recorded operator answer as revoked in the assistant's journal\n",
+-    "  keryx assistant telegram set-token|set-chat <chatId> <userId,...>\n",
+-    "                                               Set the assistant's own bot token and its chat and allowed users\n",
+-    "  assistant The operator assistant: start, stop, status, pending requests, revoke an answer, its Telegram setup\n",
++    // Flow 541: set-users and set-topic join the telegram line; config set/show and rights are new lines; the
++    // chat's own provider and model (review r1 F-064) are among the config set keys.
++    "  keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>\n",
++    "                                               Set the assistant's own bot token, its chat, allowed users and topic\n",
++    "  keryx assistant config set <key> <value>     Change one assistant setting (deadline, tiers, topic name, chat model), validated\n",
++    "  keryx assistant config show [--json]         Print the assistant settings as it loads them (never the bot token)\n",
++    "  keryx assistant rights show [--json]|set     Show the rights file, or replace it from JSON on stdin (floor checked)\n",
++    "  assistant The operator assistant: start, stop, status, pending requests, revoke an answer, its Telegram setup, config and rights\n",
+   ];
+ 
+   // R700-09: lines the pre-flow fixture already had, whose TEXT changed
+
+--- src/commands/acp.test.ts
+@@ 20,28 @@
+ import { resetSessionSyncStatusFeed, subscribeSessionSyncStatus } from "../session/sync/status";
+ import {
+   parseAcpArgs,
++  readAssistantChatSelection,
+   rememberAcpModel,
++  rememberModelFor,
+   resolveAcpProvider,
+   serveWithSessionSync,
+   shellGrantRefresh,
+
+--- src/commands/acp.test.ts
+@@ 417,472 @@
+   });
+ });
+ 
++describe("F-064 — the assistant chat has its own model, apart from keryx shell's saved selection", () => {
++  const assistantConfig = (dir: string): Record<string, unknown> =>
++    JSON.parse(readFileSync(path.join(dir, "assistant", "config.json"), "utf8")) as Record<string, unknown>;
++
++  test("a model picked in the assistant chat is saved to chat.provider/chat.model, and the shell's selection is untouched", () => {
++    const dir = configDir({ provider: "ollama", model: "shell-model" });
++    rememberModelFor("assistant", { shellConfigDir: dir, assistantDir: dir })(acpModelChoice("deepseek", "deepseek-chat"));
++    expect(assistantConfig(dir)["chat"]).toEqual({ provider: "deepseek", model: "deepseek-chat" });
++    const shell = JSON.parse(readFileSync(path.join(dir, "auth.json"), "utf8")) as Record<string, unknown>;
++    expect([shell["provider"], shell["model"]]).toEqual(["ollama", "shell-model"]);
++    expect(readAssistantChatSelection(dir)).toEqual({ provider: "deepseek", model: "deepseek-chat" });
++  });
++
++  test("the shell and editor profiles still save to keryx shell's selection", () => {
++    for (const profile of ["shell", "editor"] as const) {
++      const dir = configDir({ provider: "ollama", model: "shell-model" });
++      rememberModelFor(profile, { shellConfigDir: dir, assistantDir: dir })(acpModelChoice("deepseek", "deepseek-chat"));
++      const shell = JSON.parse(readFileSync(path.join(dir, "auth.json"), "utf8")) as Record<string, unknown>;
++      expect([shell["provider"], shell["model"]]).toEqual(["deepseek", "deepseek-chat"]);
++      expect(() => assistantConfig(dir)).toThrow();
++    }
++  });
++
++  test("with the keys unset the chat has no selection of its own and nothing is written", () => {
++    const dir = configDir({ provider: "ollama", model: "shell-model" });
++    expect(readAssistantChatSelection(dir)).toBeUndefined();
++    expect(() => assistantConfig(dir)).toThrow();
++  });
++
++  test("a session starts on chat.provider/chat.model when set; flags win; unset falls back to the shell's saved selection", async () => {
++    const dir = configDir({ provider: "ollama", model: "shell-model" });
++    const chat = { provider: "deepseek", model: "deepseek-chat" };
++    const viaChat = recordingFactory();
++    const started = await resolveAcpProvider({}, { configDir: dir, assistantChat: chat, makeProvider: viaChat.make, loadFixture: neverFixture });
++    expect(started).toMatchObject({ kind: "ready", providerId: "deepseek", modelId: "deepseek-chat", source: "assistant-config" });
++    expect(viaChat.calls.map((call) => call.name)).toEqual(["deepseek"]);
++
++    const viaFlags = recordingFactory();
++    const flagged = await resolveAcpProvider(
++      { provider: "ollama", model: "llama" },
++      { configDir: dir, assistantChat: chat, makeProvider: viaFlags.make, loadFixture: neverFixture },
++    );
++    expect(flagged).toMatchObject({ providerId: "ollama", modelId: "llama", source: "flags" });
++
++    const viaShell = recordingFactory();
++    const fallback = await resolveAcpProvider({}, { configDir: dir, makeProvider: viaShell.make, loadFixture: neverFixture });
++    expect(fallback).toMatchObject({ providerId: "ollama", modelId: "shell-model", source: "shell-config" });
++  });
++});
++
+ describe("session sync of the agent server process", () => {
+   /** A sender that only records, in `order`, what the command asked of it, and keeps the options it was started with. */
+   function recordingSender(order: string[]): { start: typeof startSessionSyncSender; options: () => SessionSyncSenderOptions | undefined } {
+
+--- src/commands/assistant.test.ts
+@@ 64,70 @@
+   return out.join("\n");
+ }
+ 
+-const STATUS_KEYS = ["pending", "pid", "running", "sessions", "sourcesCovered", "telegram", "tokenSet"];
++const STATUS_KEYS = ["chatId", "pending", "pid", "running", "sessions", "sourcesCovered", "telegram", "tokenSet"];
+ const PENDING_KEYS = ["class", "id", "kind", "project", "raisedAt", "sessionId", "status", "tool"];
+ 
+ describe("help and usage errors", () => {
+
+--- src/commands/assistant.test.ts
+@@ 89,97 @@
+       expect(text).toContain(`keryx assistant ${verb}`);
+     }
+     expect(text).not.toContain("reset-breaker");
++    // The settable keys are named in the help, the chat's own provider and model included (F-064).
++    expect(text).toContain("chat.provider");
++    expect(text).toContain("chat.model");
+     expect(process.exitCode ?? 0).toBe(0);
+   });
+ 
+
+--- src/commands/assistant.test.ts
+@@ 122,128 @@
+     expect(view.pid).toBeNull();
+     expect(view.telegram).toBe("not-configured");
+     expect(view.tokenSet).toBe(false);
++    expect(view.chatId).toBeNull();
+     expect(Array.isArray(view.sourcesCovered)).toBe(true);
+     expect(Array.isArray(view.sessions)).toBe(true);
+     expect(view.pending.map((row) => row.id)).toEqual(["r1"]);
+
+--- src/commands/assistant.test.ts
+@@ 136,179 @@
+     await assistantCommand(["status", "--dir", dir]);
+     expect(printed()).toContain("Assistant: not running");
+     expect(printed()).toContain("Telegram: not-configured");
++    expect(printed()).toContain("Telegram chat: (not set)");
+     expect(printed()).toContain("Pending requests: 1");
+     expect(printed()).toContain("r1");
+   });
++
++  // Review r1 F-017 (operator: uphold AC15 as written): status reports the saved Telegram chat id, from the
++  // moment it is saved, token or no token. The token itself never travels; tokenSet stays a yes or no.
++  test("--json and plain text report the saved chat id, before and after the token is set", async () => {
++    await assistantCommand(["telegram", "set-chat", "-1003908750902", "4242,4343", "--dir", dir]);
++    out.length = 0;
++    await assistantCommand(["status", "--json", "--dir", dir]);
++    let view = JSON.parse(printed()) as AssistantStatusView;
++    expect(view.chatId).toBe(-1003908750902);
++    expect(view.telegram).toBe("not-configured");
++    expect(view.tokenSet).toBe(false);
++
++    await assistantCommand(["telegram", "set-token", "--dir", dir], { readSecret: async () => FAKE_TOKEN });
++    out.length = 0;
++    await assistantCommand(["status", "--json", "--dir", dir]);
++    view = JSON.parse(printed()) as AssistantStatusView;
++    expect(view.chatId).toBe(-1003908750902);
++    expect(view.telegram).toBe("configured");
++    expect(view.tokenSet).toBe(true);
++    expect(printed()).not.toContain(FAKE_TOKEN);
++    expect(printed()).not.toContain("4343");
++
++    out.length = 0;
++    await assistantCommand(["status", "--dir", dir]);
++    expect(printed()).toContain("Telegram chat: -1003908750902");
++    expect(printed()).not.toContain(FAKE_TOKEN);
++  });
++
++  test("an unreadable config.json reports no chat id rather than failing", async () => {
++    ensureAssistantDir(dir);
++    writeFileSync(assistantConfigPath(dir), "{ not json\n", { mode: 0o600 });
++    await assistantCommand(["status", "--json", "--dir", dir]);
++    expect((JSON.parse(printed()) as AssistantStatusView).chatId).toBeNull();
++  });
+ });
+ 
+ describe("pending", () => {
+
+--- src/commands/assistant.test.ts
+@@ 373,430 @@
+     if (process.platform !== "win32") expect(statSync(assistantConfigPath(dir)).mode & 0o077).toBe(0);
+   });
+ 
++  // Review r1 F-064 (operator: the assistant chat gets its own provider and model, chosen in Settings →
++  // Assistant). `chat.provider` and `chat.model` go through the same validated write; empty means not chosen.
++  test("chat.provider and chat.model are written, shown by config show --json, and cleared by an empty value", async () => {
++    const before = seedConfig();
++    await assistantCommand(["config", "set", "chat.provider", "anthropic", "--dir", dir]);
++    await assistantCommand(["config", "set", "chat.model", "claude-opus-5-5", "--dir", dir]);
++    expect(process.exitCode ?? 0).toBe(0);
++    expect(printed()).toContain("Saved chat.model in config.json.");
++    const doc = readConfig() as ConfigDoc & { chat?: Record<string, unknown> };
++    expect(doc.chat).toEqual({ provider: "anthropic", model: "claude-opus-5-5" });
++    // The other keys keep their values.
++    expect(doc.telegram).toEqual({ chatId: -100123, allowedUserIds: [4242] });
++    expect(doc.deadlineSeconds).toBe(90);
++    expect(loadAssistantConfig(dir)).toMatchObject({ ok: true, config: { chat: { provider: "anthropic", model: "claude-opus-5-5" } } });
++
++    out.length = 0;
++    await assistantCommand(["config", "show", "--json", "--dir", dir]);
++    expect((JSON.parse(printed()) as { config: { chat: unknown } }).config.chat).toEqual({ provider: "anthropic", model: "claude-opus-5-5" });
++    out.length = 0;
++    await assistantCommand(["config", "show", "--dir", dir]);
++    expect(printed()).toContain("chat.provider: anthropic");
++    expect(printed()).toContain("chat.model: claude-opus-5-5");
++
++    // Empty: not chosen.
++    await assistantCommand(["config", "set", "chat.model", "", "--dir", dir]);
++    expect(process.exitCode ?? 0).toBe(0);
++    out.length = 0;
++    await assistantCommand(["config", "show", "--json", "--dir", dir]);
++    expect((JSON.parse(printed()) as { config: { chat: unknown } }).config.chat).toEqual({ provider: "anthropic", model: null });
++    expect(before).not.toBe(snapshot());
++  });
++
++  test("chat.provider and chat.model refuse a value with spaces or over 200 characters, by name, and leave the file", async () => {
++    const before = seedConfig();
++    for (const [key, value] of [
++      ["chat.provider", "anthropic api"],
++      ["chat.model", " claude"],
++      ["chat.model", "a\nb"],
++      ["chat.model", "m".repeat(201)],
++    ] as const) {
++      err.length = 0;
++      process.exitCode = 0;
++      await assistantCommand(["config", "set", key, value, "--dir", dir]);
++      expect({ key, exit: process.exitCode }).toEqual({ key, exit: 1 });
++      expect(err.join("\n")).toContain(`${key} must be empty or a name of at most 200 characters with no spaces`);
++      expect(snapshot()).toBe(before);
++    }
++  });
++
+   test("an unknown key is refused by name, exits 1, and the file is left byte for byte", async () => {
+     const before = seedConfig();
+-    for (const key of ["model", "breaker.flood", "telegram.chatId", "telegram.allowedUserIds", "tiers", "deadlineseconds"]) {
++    for (const key of ["model", "breaker.flood", "telegram.chatId", "telegram.allowedUserIds", "tiers", "deadlineseconds", "chat", "chat.temperature"]) {
+       err.length = 0;
+       process.exitCode = 0;
+       await assistantCommand(["config", "set", key, "1", "--dir", dir]);
+
+--- src/commands/assistant.test.ts
+@@ 579,585 @@
+       tiers: { triage: string; judgement: string };
+       breaker: { consecutive: number; flood: number };
+       telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
++      chat: { provider: string | null; model: string | null };
+     };
+   }
+ 
+
+--- src/commands/assistant.test.ts
+@@ 596,602 @@
+         tiers: { triage: "light", judgement: "standard" },
+         breaker: { consecutive: 3, flood: 20 },
+         telegram: { chatId: null, allowedUserIds: [], topicName: null },
++        chat: { provider: null, model: null },
+       },
+     });
+     expect(process.exitCode ?? 0).toBe(0);
+
+--- src/commands/assistant.test.ts
+@@ 617,623 @@
+       tiers: { triage: "standard", judgement: "standard" },
+       breaker: { consecutive: 3, flood: 20 },
+       telegram: { chatId: -100123, allowedUserIds: [4242, 4343], topicName: "Studio assistant" },
++      chat: { provider: null, model: null },
+     });
+     expect(printed()).not.toContain(FAKE_TOKEN);
+     expect(printed()).not.toContain("FAKE_TEST_VALUE");
+
+--- src/commands/assistant.test.ts
+@@ 635,642 @@
+     expect(text).toContain("telegram.chatId: (not set)");
+     expect(text).toContain("telegram.allowedUserIds: (not set)");
+     expect(text).toContain("telegram.topicName: (default)");
++    expect(text).toContain("chat.provider: (not chosen)");
++    expect(text).toContain("chat.model: (not chosen)");
+     expect(text).not.toContain(FAKE_TOKEN);
+     expect(process.exitCode ?? 0).toBe(0);
+   });

@@ -23,13 +23,13 @@
 
 import { isDestructiveCommand, isPublishCommand } from "../lib/command-risk";
 import { awaitResolution, submitRequest } from "./broker";
-import { loadAssistantConfig } from "./config";
+import { currentDeadlineMs, loadAssistantConfig } from "./config";
 import { buildProposalPrompt } from "./input-minimisation";
 import { proposeWithModel, type ProposeDeps, type ProposeInput, type ProposeResult } from "./model-tier";
 import { decide, parseProposal, type AssistantSuggestion } from "./rights-policy";
 import { loadRights, type LoadRightsResult } from "./rights";
 import { dropIfStale } from "./stale";
-import { isFloorClass, isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantTier, type RequestClass } from "./types";
+import { isAssistantChatRequest, isFloorClass, isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantTier, type RequestClass } from "./types";
 
 export type AnswerOutcome =
   | { kind: "escalate"; reason: string; suggestion?: AssistantSuggestion; model?: string }
@@ -71,8 +71,12 @@ function commandOf(args: unknown): string | undefined {
   return undefined;
 }
 
-/** The class to judge: the session's, unless the stored command is evidence of a stricter one. */
+/**
+ * The class to judge: the session's, unless the stored command is evidence of a stricter one. A row the
+ * assistant's own chat raised is `self-request` (the R8 floor) whatever class it was stored with (R22).
+ */
 export function effectiveClass(request: AssistantRequest): RequestClass {
+  if (isAssistantChatRequest(request)) return "self-request";
   if (!isRequestClass(request.class)) return "unknown";
   if (isFloorClass(request.class)) return request.class;
   const command = commandOf(request.args);
@@ -196,11 +200,12 @@ export const DEFAULT_POLL_MS = 500;
 export async function askViaAssistant(request: AssistantRequest, deps: AskViaAssistantDeps): Promise<AskViaAssistantResult> {
   if (!deps.optedIn) return { kind: "not-opted-in" };
   try {
-    const deadlineMs = deps.deadlineMs ?? (() => {
-      const config = loadAssistantConfig(deps.dir);
-      return (config.ok ? config.config.deadlineSeconds : 120) * 1000;
-    })();
-    const submitted = submitRequest(request, deps.dir);
+    // The same live read the running assistant makes on every press and poll (config.ts currentDeadlineMs).
+    const deadlineMs = deps.deadlineMs ?? currentDeadlineMs(deps.dir);
+    // The row carries the deadline this session waits with, so the assistant never answers it after the session
+    // gave up, whatever config.json says by the time the row is posted (review r2 F-020).
+    const stamped: AssistantRequest = Number.isSafeInteger(deadlineMs) && deadlineMs > 0 ? { ...request, deadlineMs } : request;
+    const submitted = submitRequest(stamped, deps.dir);
     if (!submitted.ok) return { kind: "fall-back-to-human", reason: submitted.reason };
     const outcome = await awaitResolution(request.id, {
       deadlineMs,

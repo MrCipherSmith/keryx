@@ -1,0 +1,75 @@
+{
+  "task_id": "task-17",
+  "task_name": "Fix review r1: Desktop assistant chat — send_to_project exactly once across takeover, claimed deliveries, cancel, busy sessions, own-project reuse, rail attention, New chat",
+  "task_type": "fix",
+  "status": "success",
+  "description": "Fixed review r1 findings F-006/F-007/F-008/F-009, F-018, F-020, F-021, F-019, F-005 and F-079 in apps/desktop. F-006..F-009: the host now owns every `_keryx/assistant/send_to_project`: the driving view hands it over with keryx's request id (assistant_send_to_project(project, text, newSession, requestId) -> bool), the host claims it by id under the chat lock (in-flight map + a 256-entry settled ring, per-process generation), runs it once and writes the JSON-RPC answer to keryx itself; the JS client returns a NO_REPLY sentinel so it never answers; a claimed id is excluded from the pending snapshot handed to a view that takes the chat, and a replayed id returns false and runs nothing; an answer for a process that has since been replaced is dropped. F-018: assistant_take_delivery marks the delivery taken (a taken front is never handed out again); the 45 s wait drops only an untaken text ('timeout ... nothing was sent'); a taken one waits up to 120 s more for the real report, and with none (or a view closed after take) keryx gets a JSON-RPC error -32000 saying whether it was sent is unknown, never 'nothing was sent'. F-020: `$/cancel_request` for a send drops its untaken delivery and answers 'cancelled: ... nothing was sent'; a taken one is answered from its real report; a send withdrawn before it was queued is refused as cancelled. F-021: useAcpSession exposes canStartTurn(sessionId) (held, no turn, no keryx command such as /compact in flight, no load hold); deliverToSession sends only when it is true and otherwise queues (reported queued: true) or refuses with 'not-ready: ... nothing was sent'; a command's end now re-runs the arbiter so the queued text goes once. F-019: show_project_for_assistant returns the calling owner view's own label when it already shows that project, instead of opening a second view. F-005: the host reports Attention {pending approvals/questions (send_to_project excluded), turn running} on 'assistant://attention' and assistant_attention; useAssistantAttention feeds AppShell's new assistantAttention prop; the rail's Assistant item shows a rail-dot (action / busy) with an aria-label while the chat is not the current view. F-079: AssistantView has a New chat button (useAssistantChat.newChat: session/new on the same process, drops the old session's dialogs and transcript, stores the new id so later views load only it; disabled while a turn runs or the chat is busy; the host singleton/takeover rules are unchanged). dev/bridge.ts mirrors every host change (requestId claim, in-flight exclusion from the handover snapshot, bridge-written answers, taken flag, two-stage timeout, cancel, close, attention events and the assistant_attention command).",
+  "files_modified": [
+    "apps/desktop/src-tauri/src/assistant_chat.rs",
+    "apps/desktop/src-tauri/src/projects.rs",
+    "apps/desktop/src-tauri/src/lib.rs",
+    "apps/desktop/dev/bridge.ts",
+    "apps/desktop/src/acp/client.ts",
+    "apps/desktop/src/platform/assistant.ts",
+    "apps/desktop/src/assistant/sendToProject.ts",
+    "apps/desktop/src/assistant/useAssistantDeliveries.ts",
+    "apps/desktop/src/assistant/useAssistantChat.ts",
+    "apps/desktop/src/assistant/AssistantView.tsx",
+    "apps/desktop/src/session/useAcpSession.ts",
+    "apps/desktop/src/shell/AppShell.tsx",
+    "apps/desktop/src/App.tsx",
+    "apps/desktop/src/styles.css",
+    "apps/desktop/src/assistant/sendToProject.test.ts",
+    "apps/desktop/src/assistant/AssistantChat.dom.test.tsx",
+    "apps/desktop/src/shell/ProjectNavigation.dom.test.tsx",
+    "apps/desktop/src/test/assistant-platform.fixture.tsx",
+    "apps/desktop/src/test/terminal-run-delivery.fixture.tsx"
+  ],
+  "files_created": [
+    "apps/desktop/src/assistant/useAssistantAttention.ts",
+    "apps/desktop/src/assistant/useAssistantDeliveries.dom.test.tsx",
+    ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T17.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass (cd apps/desktop/src-tauri && cargo clippy --all-targets -- -D warnings: exit 0, no warnings); no separate eslint run for apps/desktop",
+  "type_check_result": "pass (cd apps/desktop && bunx tsc --noEmit -p .: exit 0; also inside bun run build)",
+  "test_result": "cd apps/desktop && bun test src: 2195 passed, 0 failed, 17068 expect() calls across 170 files. Targeted (AC9 scope + touched files) bun test src/shell/ProjectNavigation.dom.test.tsx src/assistant src/platform/assistant.test.ts src/session/terminalRunDelivery.dom.test.tsx: 94 passed, 0 failed. src/assistant/sendToProject.test.ts 14/14; src/assistant/AssistantChat.dom.test.tsx 16/16. Fixture scenarios run directly: assistant-delivery exit 0, refusals exit 0. cd apps/desktop/src-tauri && cargo test assistant: 27 passed, 0 failed (lib), 0 in the other targets. cd apps/desktop && bun run build: tsc + vite build green (only the existing dynamic-import and chunk-size warnings). RED evidence: not executed against the pre-fix code; each regression test asserts behaviour or API the old code did not have (the Rust tests call the new claim/take/withdraw/attention APIs and would not compile on the old module; the F-019 test drives show_project_for_assistant, which on the old code always went through project_transition and opened a second view; the TS tests assert NO_REPLY, the request id, canStartTurn queueing, the rail dot and the New chat button, none of which existed).",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "AC9 (bun test src/assistant src/shell green) and AC12 (cargo test assistant green; the new command assistant_attention and the changed assistant_send_to_project / assistant_take_delivery have their dev/bridge.ts mirror). Live Desktop click-through not run.",
+  "skill_drift": "none",
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "followed" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "followed" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "followed" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "followed" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "read" },
+    { "path": ".metaproject/rules/core/async-patterns.mdc", "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa", "how": "followed" },
+    { "path": ".metaproject/rules/core/concurrency-patterns.mdc", "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa", "how": "followed" }
+  ],
+  "noticed_not_touched": [
+    { "what": "keryx (src/acp/assistant-tools.ts) renders a JSON-RPC error to send_to_project as 'the client refused the request'; the host's -32000 'whether it was sent is unknown' answer reads through that wording. A dedicated 'unknown' outcome in the keryx schema would say it more plainly.", "where": "src/acp/assistant-tools.ts (owned by T15/T16)" },
+    { "what": "The rail attention dot only counts requests the host saw on the wire (session/request_permission and other agent requests, minus send_to_project); a question the chat answers in-process without a request is not counted.", "where": "apps/desktop/src-tauri/src/assistant_chat.rs operator_requests" }
+  ],
+  "assumptions": [
+    "F-006..F-009: chose 'host claims by request id and answers keryx itself' over idempotent-by-id replay in the view, so a view that dies mid-send can never leave the request unanswered or answered twice.",
+    "F-018: an outcome that is truly unknown (taken, no report) is sent as JSON-RPC error -32000 rather than a result, because keryx appends '; nothing was sent' to every opened:false reason.",
+    "F-021: a new session that cannot start a turn yet still gets the text queued (queued: true) rather than refused, matching the existing queue semantics for shown sessions.",
+    "F-079: New chat leaves the old session in keryx (no delete); it is only no longer attached or replayed."
+  ],
+  "behavior_changes": [
+    { "description": "A text the assistant sends to a project whose session is busy with a keryx command (/compact, /rewind) or a load is queued in that session and reported 'queued' instead of being sent and refused.", "user_visible": true, "needs_operator": false, "alternatives": ["refuse with not-ready and let the assistant retry"] },
+    { "description": "A send whose text a project took but whose report never came (or whose view closed after taking it) is answered to the assistant as an error saying whether it was sent is unknown, after up to 165 s, instead of 'timeout ... nothing was sent' at 45 s.", "user_visible": true, "needs_operator": false, "alternatives": ["answer at 45 s with unknown"] },
+    { "description": "The rail's Assistant item shows a warning dot (approval waiting) or busy dot (turn running) while the Assistant view is not shown.", "user_visible": true, "needs_operator": false, "alternatives": ["a toast", "a window badge"] },
+    { "description": "The Assistant view header has a New chat button; it is disabled while the assistant answers.", "user_visible": true, "needs_operator": false, "alternatives": ["a /new chat command only"] },
+    { "description": "send_to_project for the project the chat view itself shows reuses that view instead of opening another window.", "user_visible": true, "needs_operator": false, "alternatives": [] }
+  ],
+  "not_touched": [
+    { "path": "apps/desktop/src/assistant/settings/**", "reason": "owned by T18" },
+    { "path": "src/**", "reason": "owned by T15/T16" }
+  ],
+  "notes": "Finding -> regression test. F-006/F-007/F-008/F-009: src-tauri assistant_chat.rs tests assistant_send_to_project_is_claimed_so_a_takeover_never_delivers_twice and assistant_send_claimed_under_an_older_process_is_not_answered_to_a_new_one; src/assistant/AssistantChat.dom.test.tsx 'F-006/F-007/F-008/F-009: a send the previous view is running is neither handed to the view that takes the chat nor delivered or answered twice'; src/assistant/sendToProject.test.ts 'hands project, text, newSession and the request id to the host, which answers keryx itself'. F-018: assistant_taken_delivery_is_answered_from_the_real_report_after_the_first_wait and assistant_taken_delivery_without_a_report_is_never_answered_as_nothing_sent. F-020: assistant_withdrawn_send_drops_its_untaken_delivery_and_reports_a_taken_one_truthfully. F-021: src/assistant/useAssistantDeliveries.dom.test.tsx (runs the real useAcpSession in src/test/terminal-run-delivery.fixture.tsx scenario 'assistant-delivery': /compact in flight -> queued, no session/prompt, sent once after the command) and sendToProject.test.ts describe 'a text for a session whose turn slot is held'. F-019: src-tauri projects.rs assistant_send_to_the_chat_views_own_project_reuses_that_view. F-005: assistant_attention_counts_waiting_approvals_and_running_turns and src/shell/ProjectNavigation.dom.test.tsx 'F-005: the rail's Assistant item says an approval waits or a turn runs while the chat is not on screen'. F-079: AssistantChat.dom.test.tsx 'F-079: New chat starts a fresh session; ...' and 'F-079: New chat waits while the assistant answers'. The result schema has no changed_files key, so changed paths are in files_modified/files_created. Not run: RED runs against the pre-fix code, live Desktop/Tauri click-through, the dev bridge in a browser. dev/bridge.ts is outside apps/desktop/tsconfig.json's include; a standalone strict tsc over it reports 0 errors in dev/bridge.ts (its one error, ../../src/review/board-badges.ts TS2698, is the same on the pre-change bridge and outside this task). No commit, no git add, no stash."
+}

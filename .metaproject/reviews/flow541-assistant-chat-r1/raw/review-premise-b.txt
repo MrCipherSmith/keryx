@@ -1,0 +1,143 @@
+STATUS: DONE
+
+Judge: review-premise (clean context), flow 541 round 1, input research-evidence/premise-input-b.json (48 findings, all >= minor; none below minor, none external). Worktree /Users/Goodea/goodea/keryx-wt/assistant-chat-agent at head 170188e4238f, base 2fb767a16c6c. Read-only: files, `keryx ctx rg`, `git log` / `git show` against base. Nothing run, nothing edited besides this file.
+
+```json keryx:premises
+{
+  "judge": "review-premise",
+  "model": "claude-opus-5-5",
+  "premises": [
+    {
+      "finding_id": "F-003",
+      "verdict": "downgraded",
+      "severity": "minor",
+      "intent_signals": [
+        { "ref": "src/assistant/rights.ts:186-189", "says": "\"`answer` maps to `suggest-only` in this phase; anything that is not exactly `never` is `suggest-only` too\": the policy acts only on never vs suggest-only. The same mapping is at base 2fb767a16 (rights.ts:30-31, EffectiveRight = never | suggest-only), so it predates the branch" },
+        { "ref": "apps/desktop/src/assistant/settings/RightsEditor.tsx:124", "says": "the editor itself tells the operator that in this release `answer` is recorded and the assistant still asks before anything is answered" }
+      ],
+      "reasoning": "The fact stands: a free-typed project key is stored verbatim and matched exactly, so a trailing slash or ~ makes the override match nothing and nothing says so. But in this phase every effective right is never or suggest-only and every answer still goes to the operator, so a missed override can only change whether the assistant proposes or stays silent; it cannot widen what is done without the operator. A real UX defect with a bounded outcome: minor."
+    },
+    {
+      "finding_id": "F-005",
+      "verdict": "owner-decision",
+      "intent_signals": [
+        { "ref": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md:84", "says": "operator answer on the T10 behavior_change: \"A closed target project opens in the same window: keep.\"" },
+        { "ref": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md:85", "says": "operator answer: \"The last view takes over the chat: keep.\"" },
+        { "ref": "docs/requirements/keryx-operator-assistant/prd.md:133", "says": "R21: Desktop opens or focuses that project's window and submits the text to its session" }
+      ],
+      "reasoning": "The operator explicitly kept the same-window open, which is what hides the chat view; the finding's main fix (keep the chat in front, open the target in the background or its own window) reverses that decision. Its second half (an attention state on the rail Assistant item while a card or turn is pending in a hidden chat) does not conflict with the decision and is the part the code cannot settle without the owner choosing between them.",
+      "question": "send_to_project switches the chat's own window to the target project, as you decided, so the chat and its next approval card are hidden. Keep the same-window switch and only add an attention mark on the rail Assistant item, or keep the chat in front and open the target elsewhere?",
+      "options": [
+        "uphold (narrowed) — keep the same-window switch; add an attention state to the rail Assistant item while the hidden chat has a pending card or running turn",
+        "uphold (as written) — keep the chat in front: open the target in the background or in a window of its own",
+        "dismiss — the same-window switch was decided; the operator returns to Assistant by hand"
+      ]
+    },
+    { "finding_id": "F-006", "verdict": "upheld", "reasoning": "Takeover is intended (journal.md:85, :105), a duplicate submission of one approved send is not. The host keeps an in-flight send_to_project in the pending snapshot and queue_delivery has no request-id key, so a replay queues a second delivery. Host-side exactly-once per JSON-RPC id is the sound fix." },
+    { "finding_id": "F-007", "verdict": "upheld", "reasoning": "Same defect seen from the client: connect replays start.pendingRequests and onRequest routes send_to_project straight to answerSendToProject with no in-flight check. No intent signal for re-executing a forwarded send; the operator approved one send." },
+    { "finding_id": "F-008", "verdict": "upheld", "reasoning": "Security-code finding on the same replay path: one approval, two submissions to the project session. No signal of intent; held findings of this reviewer cannot be downgraded and the premise stands." },
+    { "finding_id": "F-009", "verdict": "upheld", "reasoning": "Same replay defect; every other replayed request goes through a dialog and is idempotent, send_to_project is not. The fix (pass the request id already given to onRequest through to the host) is sound." },
+    { "finding_id": "F-010", "verdict": "upheld", "reasoning": "The blank-means-no-change rule is a known limit (journal.md:126, TelegramSection.tsx:83) and the finding accepts it; what it contests is that the screen then shows 'Default'/'Not set' and the generic help while keryx still holds the old value. Nothing intends that display, and AC11 asks that saved values stay on screen." },
+    { "finding_id": "F-011", "verdict": "upheld", "reasoning": "Whole-document writes from a stale load, with the loaded revision in hand but never sent: a lost update between two Settings tabs or tab plus CLI, including re-adding a removed Telegram user. Conditional writes on a known revision are the accepted practice for replace-the-document saves; no signal says last-writer-wins was chosen." },
+    {
+      "finding_id": "F-012",
+      "verdict": "downgraded",
+      "severity": "minor",
+      "intent_signals": [
+        { "ref": "apps/desktop/src/session/sessionRegistry.ts:197-205", "says": "pre-existing rule: a permission or ask_user request the window cannot attribute to a held session with a turn is answered \"cancelled\" (fail closed)" },
+        { "ref": "apps/desktop/src/session/agentRequests.ts:33-41", "says": "the shared answerAgentRequest answers an unadmitted request with outcome cancelled, by design" }
+      ],
+      "reasoning": "The race is real: until initialize answers, l.sessionId is unset and admit refuses a request for the chat's own session. But the failure is the codebase's deliberate fail-closed answer, not an action taken without approval; it needs an attach in the middle of a running turn and a request inside one initialize round trip, and the agent sees a cancellation it can re-ask. A real defect, smaller than major."
+    },
+    { "finding_id": "F-018", "verdict": "upheld", "reasoning": "The operator kept the 45 s timeout (journal.md:87); the finding does not contest it. It contests answering 'nothing was sent' for a delivery the view has already taken and will submit, which keryx relays to the model as a failure inviting a resend. Marking a delivery taken is a sound fix." },
+    { "finding_id": "F-019", "verdict": "upheld", "reasoning": "label_of excludes the calling view, which suits a rail switch but not a send whose owner view already shows the target: add_view opens a second view and keryx of the same folder. No signal that duplicating the owner's project was intended; returning the owner's label is a sound fix." },
+    { "finding_id": "F-020", "verdict": "upheld", "reasoning": "keryx documents that an aborted send withdraws the request and tells the client (src/acp/server.ts:1042-1058); Desktop drops dialogs on $/cancel_request but has no path to withdraw an untaken delivery, so a stopped send still runs. The counterpart contract supports the premise." },
+    { "finding_id": "F-021", "verdict": "upheld", "reasoning": "The delivery reports success on sendPrompt's synchronous true, while the sibling turn starter sendTerminalResults (useAcpSession.ts:561-562) also checks commands and heldForCaller, which hold keryx's turn slot. Using the sibling's gate makes the system more consistent; no signal against it." },
+    { "finding_id": "F-023", "verdict": "upheld", "reasoning": "The precheck tests for \"method\" while its comment says it skips lines without a top-level id, so it skips almost nothing; the parse runs under the mutex a sync command takes. Minor, and classifying outside the lock is the idiomatic fix." },
+    { "finding_id": "F-024", "verdict": "upheld", "reasoning": "R21 (prd.md:133) says only that Desktop submits the text to the session; it neither requires nor forbids marking the sender, so no signal shows the unmarked bubble was chosen. Attribution of relayed instructions in an approval-gated flow is a reasonable minor." },
+    { "finding_id": "F-025", "verdict": "upheld", "reasoning": "Same taken-then-timed-out path as F-018 from the highload side; the false 'nothing was sent' stands regardless of the kept 45 s value." },
+    { "finding_id": "F-026", "verdict": "upheld", "reasoning": "Ownership is ordered by attach, launch by begin_start epochs, and START_SUPERSEDED is a project-view rule applied to an app-wide channel. Recoverable, but no intent signal; minor stands." },
+    { "finding_id": "F-028", "verdict": "upheld", "reasoning": "Every other field on the tab goes through SettingsField with a visible label; this one relies on a placeholder. WCAG 3.3.2 practice and sibling consistency both support it." },
+    { "finding_id": "F-029", "verdict": "upheld", "reasoning": "The sibling rows keep the visible text in the name ('publish' / 'publish right', 'Default' / 'Default right'); 'Projects' vs 'Rights scope' breaks that pattern and WCAG 2.5.3. Consistent fix." },
+    {
+      "finding_id": "F-035",
+      "verdict": "challenged",
+      "intent_signals": [
+        { "ref": "apps/desktop/src/project/TelegramServeSettings.tsx:108", "says": "existing Integrations → Telegram section renders its Start service button as variant=\"primary\"" },
+        { "ref": "apps/desktop/src/project/TelegramBotSettings.tsx:211", "says": "the bot section rendered inside it (App.tsx:1071) has its own primary 'Connect bot' / 'Change bot token'" },
+        { "ref": "apps/desktop/src/project/GitHubSettings.tsx:176", "says": "GitHub settings also carry section-level primaries (connect at :176, save at :252)" }
+      ],
+      "practice_sources": [
+        { "name": "apps/desktop/DESIGN.md:62 — How many primaries", "says": "one primary per dialog or panel; read with the existing Settings tabs, a settings section has been treated as the panel" }
+      ],
+      "reasoning": "The Assistant tab follows the per-section save pattern the existing Settings tabs already use: Integrations → Telegram shows a primary Start beside a primary Connect bot, all predating this branch. Demoting only this tab's saves would make it differ from its siblings; if the rule is to be read per tab, that is a Settings-wide change, not this tab's defect.",
+      "question": "The Assistant tab has one primary per section, as Integrations → Telegram and GitHub settings already do. Keep the per-section primaries, or demote them here (and later in the sibling tabs) to one primary per tab?",
+      "options": [
+        "dismiss — per-section primaries, as the sibling Settings tabs",
+        "uphold — one primary per tab here; the sibling tabs follow separately"
+      ]
+    },
+    { "finding_id": "F-036", "verdict": "upheld", "reasoning": "Deriving Debug on types that carry the bot token contradicts the type's own promise that the token never reaches a log; redacting Debug for secrets (secrecy-style newtypes) is the Rust norm. Hardening minor stands." },
+    { "finding_id": "F-037", "verdict": "upheld", "reasoning": "The branch moves every other Assistant entry to the Keryx mark (rail, palette, welcome, view title); the Settings tab keeping the sparkle is the inconsistent site, so the fix makes the system more consistent." },
+    { "finding_id": "F-038", "verdict": "upheld", "reasoning": "A rejected status read leaves the section spinning with aria-busy forever while only the Process section shows the error. No intent signal; an error state rendered as loading is a defect." },
+    { "finding_id": "F-039", "verdict": "upheld", "reasoning": "Plan.md:14 chose to show process, sessions and pending beside the chat and the finding accepts that; it targets the label that reads as the chat's own state and the dropped explanatory line. Nothing intends the ambiguity." },
+    { "finding_id": "F-040", "verdict": "upheld", "reasoning": "Settings-row flex rules reused in a 320px column force every badge onto its own line; the fix is scoped to the side column and leaves Settings unchanged. Cosmetic minor stands." },
+    { "finding_id": "F-046", "verdict": "upheld", "reasoning": "The sibling pattern (ProvidersDialog) keeps hint and error inside the field grid; SettingsField puts them outside it with no display rule, so spacing and the error run-together differ from siblings. Consistent fix." },
+    { "finding_id": "F-049", "verdict": "upheld", "reasoning": "bridge.rs, the shared process host, now calls into a feature module and carries its launch policy; the reverse import makes a cycle. Rated minor as structural coupling, which is what it is; no signal that the callback direction was chosen over a sink." },
+    { "finding_id": "F-050", "verdict": "upheld", "reasoning": "AC12 asks for a dev/bridge.ts mirror of each command; the mirror already lacks the 256 KiB cap and uses looser control-character and length rules than Rust. Dev-only minor stands." },
+    { "finding_id": "F-051", "verdict": "upheld", "reasoning": "Desktop already imports its other ACP extension contracts from root src (side-question-contract, session-reviews-contract); hand-copying this feature's method, capability, classes and profile rule is the inconsistent choice. The T12 worker raised the class copy as a concern for review (journal.md:104), not as a decision; the runtime floorClasses keep it minor." },
+    { "finding_id": "F-058", "verdict": "upheld", "reasoning": "Same missing text cap in the dev mirror as F-050, a concrete instance; dev-only minor." },
+    { "finding_id": "F-059", "verdict": "upheld", "reasoning": "The dev bridge already imports from ../../../src/lib, so re-deriving assistantWorkspaceDir by hand is avoidable duplication; minor." },
+    { "finding_id": "F-060", "verdict": "upheld", "reasoning": "The separate hook is justified in its header, but the header also says the shared parts are reused as is, and these four rules are copied instead (including a clientInfo version already stale in both). Minor drift risk stands." },
+    { "finding_id": "F-061", "verdict": "upheld", "reasoning": "No test ties the Desktop mirrors to keryx's lists; the drift-test half of the fix is sound. Note for the fixer: its alternative 'accept any profile other than editor' conflicts with F-077, which argues only `assistant` should pass; keryx's ACP_PROFILES is a closed list today (src/acp/profile.ts:18-20), so the drift test is the fix that does not contradict F-077." },
+    { "finding_id": "F-067", "verdict": "upheld", "reasoning": "attach before snapshot lets a request reach the new owner live and again in pendingRequests; the client does not dedupe by id. Narrow window, minor stands." },
+    { "finding_id": "F-068", "verdict": "upheld", "reasoning": "The owner view is hidden by the switch and over_cap does not count the chat's turn as work, so in a rare state it can be evicted mid-request. Minor stands; exempting the owner is a sound fix." },
+    { "finding_id": "F-069", "verdict": "upheld", "reasoning": "Same start race as F-026 from the logic side; recoverable, minor stands." },
+    { "finding_id": "F-070", "verdict": "upheld", "reasoning": "The operator chose queue-until-the-turn-ends (journal.md:86); a paused queue does not drain at the turn's end, so 'queued' misdescribes it. The fix keeps the operator's pause, which matches the Stop-pauses-queue rule." },
+    { "finding_id": "F-071", "verdict": "upheld", "reasoning": "`leased` is a per-session dialog while the window's keryx works; treating every fatal as 'could not start' refuses a send that would succeed with a false cause. Minor stands." },
+    { "finding_id": "F-072", "verdict": "upheld", "reasoning": "The comment says the stop failure is 'said, not hidden', and connect's clearBanners removes it before it renders: the code contradicts its own stated intent." },
+    { "finding_id": "F-073", "verdict": "upheld", "reasoning": "Key-order-sensitive JSON comparison makes a reverted edit or an empty added project dirty, and saving rewrites the file with a new revision and a 'saved' notice. Minor stands." },
+    { "finding_id": "F-074", "verdict": "upheld", "reasoning": "The banner promises 'Saving here replaces it' while Save stays disabled on an unchanged default draft; the code contradicts its own on-screen instruction." },
+    { "finding_id": "F-075", "verdict": "upheld", "reasoning": "The fake counts refused loads and the streamed chunk satisfies the text check, so the test cannot fail for the regression it names. Test-gap minor stands." },
+    { "finding_id": "F-076", "verdict": "upheld", "reasoning": "The fake throws for a non-owner before recording, so the 'no cancelled from the old view' assertion is vacuous; the drop ordering it claims to guard stays unguarded. Minor." },
+    { "finding_id": "F-077", "verdict": "upheld", "reasoning": "The Desktop comment (assistantChatModel.ts:36-38) shows `shell` was accepted on purpose, but the finding shows the reason wrong: a shell-profile keryx has neither the assistant tools nor the pinned root (AC1, AC2), and keryx reports the profile it was launched with. The branch is dead today; minor stands." },
+    { "finding_id": "F-078", "verdict": "upheld", "reasoning": "Same parse-under-lock and mislabelled precheck as F-023 from the performance side; unmeasured, minor." },
+    {
+      "finding_id": "F-079",
+      "verdict": "owner-decision",
+      "intent_signals": [
+        { "ref": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md:13", "says": "the operator-approved plan makes the assistant chat a singleton for the app" },
+        { "ref": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md:19", "says": "AC9 asks that switching projects keeps the same assistant session id and transcript; no criterion or plan line names the chat's lifetime" }
+      ],
+      "reasoning": "The growth is by construction: one stored session id, loaded forever, with no New chat. Whether the assistant is one perpetual conversation or offers new ones (or rotates after a bound) is a product choice the spec leaves open; the suggested fix is a new user-facing action, not a correction of code that contradicts a requirement.",
+      "question": "The assistant chat is one conversation for the life of the install, replayed in full on every attach. Add a New chat action (or a rotation bound), or keep one perpetual conversation for now?",
+      "options": [
+        "uphold — add a New chat action (or a stated rotation bound) in this flow",
+        "dismiss — one perpetual conversation is intended for this phase; revisit when the transcript size is measured"
+      ]
+    },
+    { "finding_id": "F-083", "verdict": "upheld", "reasoning": "The delivery hook and production queuePrompt are untested; the test-local surface gates differently from production. No intent signal; test-gap minor stands." },
+    { "finding_id": "F-084", "verdict": "upheld", "reasoning": "The project's testing rule forbids fixed real delays; the reviewer already lowered it to minor because the delays gate only absence checks. The premise stands." }
+  ]
+}
+```
+
+## Summary
+
+48 findings judged (none below minor): upheld 43, downgraded 2, challenged 1, owner-decision 2.
+
+Downgraded:
+- F-003 major → minor: in this phase the rights policy acts only on never vs suggest-only and every answer still goes to the operator (src/assistant/rights.ts:186-189, present at base; RightsEditor.tsx:124), so a mis-keyed override cannot widen anything.
+- F-012 major → minor: the refusal is the codebase's deliberate fail-closed answer for unadmitted requests (sessionRegistry.ts:197-205, agentRequests.ts:33-41), inside one initialize round trip during a takeover.
+
+Held for the operator:
+- F-005 (owner-decision). Question: send_to_project switches the chat's own window to the target project, as you decided, so the chat and its next approval card are hidden. Keep the same-window switch and only add an attention mark on the rail Assistant item, or keep the chat in front and open the target elsewhere? Signals: journal.md:84 ("A closed target project opens in the same window: keep"), journal.md:85 (takeover kept), prd.md:133 (R21).
+- F-035 (challenged). Question: the Assistant tab has one primary per section, as Integrations → Telegram and GitHub settings already do. Keep the per-section primaries, or demote them to one primary per tab? Signals: TelegramServeSettings.tsx:108 and TelegramBotSettings.tsx:211 (two primaries in one existing tab, App.tsx:1071), GitHubSettings.tsx:176/:252; DESIGN.md:62.
+- F-079 (owner-decision). Question: the assistant chat is one conversation for the life of the install, replayed in full on every attach. Add a New chat action (or a rotation bound), or keep one perpetual conversation for now? Signals: plan.md:13 (singleton), acceptance-criteria AC9 (same session id across switches); no lifetime is specified.
+
+Notes for the fixer:
+- F-006, F-007, F-008, F-009 and F-067 are the same takeover-replay defect; the operator kept takeover (journal.md:85, :105), not the duplicate send.
+- F-018/F-025 and F-023/F-078 are pairs on the same sites. The kept 45 s timeout (journal.md:87) is not contested by F-018/F-025.
+- F-061's alternative fix (accept any non-editor profile) contradicts F-077 (accept only `assistant`). The drift test in F-061 is compatible with both.
+
+Not done: nothing was executed (read-only judge). F-005's native path was not seen rendered (the verifier marked it unverifiable); my judgement rests on the code and the journaled decisions.

@@ -1,0 +1,232 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-ui-ux",
+  "summary": "Slice-04 (AssistantView shell, the chat model/hook, sendToProject + deliveries, Settings -> Assistant: Process, Telegram, Model and timing, Rights; rail/palette/welcome entry points; assistant.css) reviewed in code mode with the t14 screenshots (Desktop dev:browser, 800x600, dark; t14-8 is Settings -> Assistant) as live evidence. Context: product Keryx Desktop; audience the machine's operator; primary task of the slice: configure the background assistant (Telegram, tiers, deadline, rights) and reach the assistant chat; surface type app screen (DESIGN.md governs; Behavioral, Components & surfaces and Motion rows of ui-anti-slop apply). Three majors: (1) a text Desktop reports as `queued` behind a running project turn reaches the chat as `sent: true` because keryx drops the flag, so the operator is told it went out when it waits (or is later dropped); (2) a cleared settings field (topic, chat id, users, deadline) is silently not a change, while the field shows the 'Default'/'Not set' placeholder and the generic help instead of 'Saved: X', so the screen says the value is gone or default while keryx keeps the old one; (3) project overrides in the rights editor are keyed by a free-typed path that nothing checks, so a typo or a trailing slash saves an override that never applies. Five minors: the Telegram section spins forever when the status read fails, four primary buttons in one settings panel (DESIGN.md: one per panel), the Settings tab uses the `sparkle` icon while every other Assistant entry uses the Keryx mark, the add-project input uses its placeholder as its only visible label, and the scope select's visible label ('Projects') is not in its accessible name ('Rights scope'). Three info. Slop score 7 (T1 1, T2 2; template-leaning band). Wave-1 findings (chat hidden by send_to_project, side panel daemon 'Process: Stopped', delivered text rendered as operator-typed, tooOld/restart copy, NOT_OWNER copy) not refiled. tests-to-run output not yet available (research-evidence/verify-tests-to-run-1.txt absent when read).",
+  "slices": ["slice-04"],
+  "findings": [
+    {
+      "id": "UX-101",
+      "severity": "major",
+      "file": "src/acp/assistant-tools.ts",
+      "line": null,
+      "quote": "  return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...(sessionId !== undefined ? { sessionId } : {}) }), isError: false };",
+      "problem": "Desktop distinguishes a text the project session took now from one it put in its queue behind a running turn (`deliverToSession` returns `{ sessionId, queued: true }`; assistant_chat.rs forwards `queued: Some(true)` in the send_to_project answer). The keryx tool result that the model relays to the operator ignores `queued` and always reports `sent: true`. A queued text is not sent: it waits for the turn to end, stays put while the project's queue is paused (reducer `queueAdd` does not unpause, `pendingQueueSend` returns null while `queuePaused`), and is dropped without a further report if the view or session closes first (sendToProject.ts: 'The answer is final').",
+      "impact": "Trigger: the operator asks the assistant to send to a project whose shown session is running a turn (common: the reason to relay is often that the project is busy), or whose queue is paused after a Stop. Outcome: the chat says the message was sent; the project shows it only as a queued row, and in the paused or closed cases it never goes out while the operator believes it did. Nielsen #1 (visibility of system status) on an approval-gated action.",
+      "suggested_fix": "Carry the flag through: in sendResult return `{ sent: false, queued: true, ... }` or `{ delivered: \"queued\" }` with a sentence such as 'queued behind the running turn in <project>; it is sent when that turn ends, or is lost if the session closes first', and describe both outcomes in the tool description so the model words them differently. On the Desktop side, refuse the delivery (or unpause with a notice) when the target queue is paused, instead of queueing into a queue that will not drain.",
+      "evidence": "assistant-tools.ts:140-149 reads only `opened`/`reason`/`sessionId`; `keryx ctx rg queued` over src/acp and src/assistant finds no handling of the answer's `queued`. Desktop side: sendToProject.ts deliverToSession `if (surface.queuePrompt(delivery.text, sessionId)) return { sessionId, queued: true };`; platform/assistant.ts SendToProjectAnswer `{ opened: true; sessionId?: string; queued?: true }`; assistant_chat.rs:178-179 `fn opened(session_id, queued)` sets `queued: queued.then_some(true)`. reducer.ts:711-712 pendingQueueSend returns null when `conv.queuePaused`; reducer.ts queueAdd leaves `queuePaused` as is. Counterpart pair named in the brief (assistant-tools.ts <-> Desktop's answer to send_to_project). Not rendered: t14-6 shows the idle-session path only.",
+      "confidence": "high",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-send-queued-reported-as-sent",
+      "class_scope": {
+        "sites": [
+          "src/acp/assistant-tools.ts:149 (sendResult: `sent: true` whatever `queued` says)",
+          "apps/desktop/src/assistant/sendToProject.ts:111 (deliverToSession returns queued: true)",
+          "apps/desktop/src-tauri/src/assistant_chat.rs:178-179 (answer carries queued)",
+          "apps/desktop/src/session/reducer.ts queueAdd (does not unpause a paused queue)"
+        ],
+        "enumeration_method": "keryx ctx rg `queued` over src/acp, src/assistant and apps/desktop/src-tauri/src/assistant_chat.rs (77 matches, none in assistant-tools.ts); then every producer of the answer (sendToProject.ts deliverToSession, assistant_chat.rs SendOutcome::opened) and its one consumer (assistant-tools.ts sendResult)."
+      }
+    },
+    {
+      "id": "UX-102",
+      "severity": "major",
+      "file": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+      "line": null,
+      "quote": "  const changed = (field: Field) => normal(field, draft[field]) !== \"\" && normal(field, draft[field]) !== normal(field, saved[field]);",
+      "problem": "A blank field is deliberately not a change (the verbs cannot clear a value), but the screen does not say so. Once cleared, `changed()` is false, so the hint falls back to the generic help instead of 'Saved: X', and the input shows its placeholder: Topic name shows 'Default' under the help 'Blank: the default, <hostname> assistant.'; Chat id and Allowed user ids show 'Not set'; Deadline shows empty under 'Default: 120'. Save stays disabled when nothing else changed, with no reason given; when another field changed, Save runs and the cleared field keeps its blank draft after the read-back (only `done` fields are refreshed).",
+      "impact": "Trigger: the operator clears the saved topic 'Ops' to return to the default, as the hint invites, and saves together with a new chat id. Outcome: the screen shows Topic name blank with 'Default' and the help 'Blank: the default'; keryx still has 'Ops' and the assistant keeps writing there. Same with a cleared chat id ('Not set' shown, still set) or deadline (help says 120, saved 600). Nielsen #1 (status), #5 (error prevention); AC11's 'keeps the previously saved values on screen' fails for this path.",
+      "suggested_fix": "Treat blank as 'keep saved' visibly: when the draft is blank and a saved value exists, show the hint 'Saved: Ops. A blank field keeps it.' and put the saved value in the placeholder, or restore the saved value on blur. For the topic either add an unset path (`config set telegram.topicName` with an empty value meaning unset, validated in the CLI) or reword the help to 'Not set: the default, <hostname> assistant' so it does not promise that blanking resets it.",
+      "evidence": "TelegramSection.tsx:84 `changed` excludes blank; `hint = (field, help) => (config && changed(field) ? `Saved: ...` : help)`; Topic hint text 'The forum topic the assistant writes in. Blank: the default, <hostname> assistant.'; placeholders 'Default' / 'Not set'; save() refreshes only `done` steps. ModelTimingSection.tsx `const changed = (key: AssistantConfigKey) => draft[key].trim() !== \"\" && draft[key].trim() !== saved[key];` with deadline help 'Default: 120, at most 3600.' CLI src/commands/assistant.ts:257-264 set-topic requires one positional and has no unset form. Screenshot t14-8: Topic name field blank with 'Default' placeholder and the 'Blank: the default' help (the state a cleared field would also show).",
+      "confidence": "high",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-settings-blank-field-reads-as-unset",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src/assistant/settings/TelegramSection.tsx:84 (chat, users, topic via changed/hint)",
+          "apps/desktop/src/assistant/settings/ModelTimingSection.tsx changed/hint (deadlineSeconds; the tier selects cannot be blank)"
+        ],
+        "enumeration_method": "Every editable field in apps/desktop/src/assistant/settings: the SettingsField children in TelegramSection.tsx (token, chat, users, topic) and ModelTimingSection.tsx (triage, judgement, deadline), plus RightsEditor selects. Token is write-only (blank means no change and the UI says 'Enter a new token to replace the saved one'); the tier selects and rights selects have no blank value except the explicit inherit option; the four text/number fields above share the defect."
+      }
+    },
+    {
+      "id": "UX-103",
+      "severity": "major",
+      "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+      "line": null,
+      "quote": "    const path = newProject.trim();",
+      "problem": "A per-project override is keyed by whatever path is typed. Nothing checks it against the projects Desktop or keryx knows, nothing normalizes it (trailing slash, `~`, symlinked path), and keryx's loader stores the key verbatim (rights.ts:106-111) and looks it up by exact match (rights.ts:176 `rights.projects[project]?.[cls]`).",
+      "impact": "Trigger: the operator adds '/Users/me/work/api/' (trailing slash) or '~/work/api', or mistypes the path, sets project-shell to never and saves. Outcome: 'Rights saved.' appears and the override is listed under that key, but requests from /Users/me/work/api get the all-projects level; nothing on screen says the override matches no project. Nielsen #5 (error prevention) and #6 (recognition over recall: the registered projects are known, the operator must recall a path).",
+      "suggested_fix": "Offer the registered projects (the rail's list / `keryx projects` registry) as the choices, with free entry as a fallback that is normalized (resolve `~`, strip a trailing slash) and marked 'not a registered project' when it matches none; show each override's project name next to its path in the scope select.",
+      "evidence": "RightsEditor.tsx addProject: `const path = newProject.trim(); if (!path) return; ... setScope(path)` with the input `placeholder=\"/path/to/project\"`; rightsDocument writes the key as is. src/assistant/rights.ts:106-111 copies project keys without checks; :176 exact lookup. Not rendered in the t14 screenshots (t14-8 stops above the Rights section).",
+      "confidence": "medium",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-rights-free-text-project-key",
+      "class_scope": {
+        "sites": ["apps/desktop/src/assistant/settings/RightsEditor.tsx:106 (addProject)"],
+        "enumeration_method": "keryx ctx rg for path entry in apps/desktop/src/assistant (placeholder=\"/path, newProject): the rights editor's add-project input is the only free-typed project path in the slice; the chat's send_to_project takes its project from projects_list, not from typing."
+      }
+    },
+    {
+      "id": "UX-104",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+      "line": null,
+      "quote": "<div className=\"loading-row\" role=\"status\" aria-busy=\"true\"><Spinner /> Checking the Telegram status…</div>",
+      "problem": "The section shows the loading row whenever `status` is null. When `api.status()` rejects, AssistantSettings keeps `status` null and sets `statusError`, so the Telegram section spins with aria-busy indefinitely; only the Process section above carries the error and Retry.",
+      "impact": "With no bundled keryx or a timed-out status read, the Telegram block reads 'Checking the Telegram status…' forever and screen readers hear a busy region that never settles. State: error shown as loading (ui-anti-slop: missing error state, secondary view).",
+      "suggested_fix": "Pass `statusError` to TelegramSection and render 'Telegram status unavailable (see Process above)' instead of the spinner when it is set; keep the editable fields usable.",
+      "evidence": "AssistantSettings.tsx readStatus catch sets statusError only; TelegramSection receives `status` but not `statusError` and branches `{!status ? (<loading row>) : (...)}`.",
+      "confidence": "high",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-settings-telegram-status-spins-on-error"
+    },
+    {
+      "id": "UX-105",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/settings/AssistantSettings.tsx",
+      "line": null,
+      "quote": "<Button variant=\"primary\" type=\"button\" disabled={busy !== null} onClick={() => void run(\"start\")}>{busy === \"start\" ? \"Starting…\" : \"Start\"}</Button>",
+      "problem": "The Assistant tab carries four primary buttons in one panel: Start, Save Telegram, Save model and timing, Save rights. DESIGN.md 'How many primaries. One per dialog or panel: the action the surface exists for. Everything beside it is default or ghost.' Other Settings tabs keep one (RoutingSettings, VoiceIntegration, the Desktop Save: one `variant=\"primary\"` each).",
+      "impact": "The squint test finds no single focal action; in t14-8 'Save Telegram' (disabled, filled) competes with the section headings, and the later sections repeat it. Hierarchy competition, DESIGN.md drift.",
+      "suggested_fix": "Make the section saves `default` and keep one primary (or none: each save is section-scoped and appears only when dirty), or promote a section's save to primary only while that section is dirty.",
+      "evidence": "AssistantSettings.tsx ProcessSection Start, TelegramSection 'Save Telegram', ModelTimingSection 'Save model and timing', RightsEditor 'Save rights', all `variant=\"primary\"`; keryx ctx rg -c 'variant=\"primary\"' in apps/desktop/src/shell: RoutingSettings 1, VoiceIntegration 1. Screenshot t14-8 (800x600, right column): filled 'Save Telegram' under the Topic field.",
+      "confidence": "high",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-settings-four-primaries"
+    },
+    {
+      "id": "UX-106",
+      "severity": "minor",
+      "file": "apps/desktop/src/shell/SettingsView.tsx",
+      "line": null,
+      "quote": "{ id: \"assistant\", label: \"Assistant\", icon: \"sparkle\" },",
+      "problem": "The Settings tab for the assistant uses the generic `sparkle` glyph, while this change gives every other Assistant entry the Keryx mark (rail item per AC9, palette, welcome footer, the view title). `sparkles` is one of the usual five default icons (ui-anti-slop Components & surfaces, T2).",
+      "impact": "One concept, two symbols: the operator looking for the rail's mark in Settings finds a sparkle (Nielsen #4), and the sparkle reads as the generic 'AI' badge.",
+      "suggested_fix": "Let the settings tab render the BrandMark (as CommandPalette does with its `keryx` icon value), or pick a set glyph used nowhere else for the assistant and drop the sparkle.",
+      "evidence": "SettingsView.tsx:48; AppShell.tsx:364 `<BrandMark className=\"rail-mark\" />`; CommandPalette.tsx `it.icon === \"keryx\" ? <BrandMark className=\"inline-mark\" />`; Welcome.tsx `<BrandMark className=\"inline-mark\" /> Assistant`; AssistantView.tsx title mark. t14-8: the Settings tab list shows the sparkle beside 'Assistant' while the rail at bottom-left shows the mark.",
+      "confidence": "high",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-settings-tab-sparkle-icon"
+    },
+    {
+      "id": "UX-107",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+      "line": null,
+      "quote": "<input className=\"mono\" aria-label=\"Project path\" placeholder=\"/path/to/project\" value={newProject} disabled={saving}",
+      "problem": "The add-project input has no visible label; its placeholder is the only visible description and disappears as soon as the operator types. Every other field on the tab uses SettingsField with a visible label and hint.",
+      "impact": "Placeholder-as-label (WCAG 3.3.2; ui-anti-slop Behavioral T2): while typing, nothing says what the field is or what format it wants (absolute path, no trailing slash: see UX-103).",
+      "suggested_fix": "Wrap it in SettingsField with label 'Add a project override' and a hint naming the expected form ('the project's folder, as the rail shows it'); keep the placeholder as an example only.",
+      "evidence": "RightsEditor.tsx:137; compare TelegramSection/ModelTimingSection fields rendered through SettingsField (label + hint + error tied by aria-describedby).",
+      "confidence": "high",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-rights-project-path-placeholder-label"
+    },
+    {
+      "id": "UX-108",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+      "line": null,
+      "quote": "<select className=\"select-compact\" aria-label=\"Rights scope\" value={scope} disabled={saving} onChange={(event) => setScope(event.currentTarget.value)}>",
+      "problem": "The select's visible label is the row title 'Projects' (an unassociated div), its accessible name is 'Rights scope'. The visible text is not part of the name.",
+      "impact": "WCAG 2.5.3 Label in Name (A): a voice-control user saying 'click Projects' does not reach the control; a screen-reader user hears a name that is not on screen.",
+      "suggested_fix": "Label it with what it shows and does, e.g. visible row title 'Rights for' and `aria-label` dropped in favour of `aria-labelledby` pointing at that title (or a `<label>`).",
+      "evidence": "RightsEditor.tsx:127-133: `<div className=\"settings-row-title\">Projects</div>` beside the select with aria-label 'Rights scope'. The class rows pass (visible 'publish', name 'publish right').",
+      "confidence": "high",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-rights-scope-label-in-name"
+    },
+    {
+      "id": "UX-109",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+      "line": null,
+      "quote": "{cls} {floor.includes(cls) ? <Badge tone=\"neutral\">Floor</Badge> : null} {isRefused ? <Badge tone=\"danger\">Refused</Badge> : null}",
+      "problem": "The rights rows show raw identifiers (`escalated-by-permission-layer`, `agent-launch-unbounded`, `question-clarify`, `self-request`, `unknown`) and raw levels (`never`, `suggest-only`, `answer`) with no description of what each class covers, while the Model and timing section on the same tab maps its ids to words ('Light', 'Standard').",
+      "impact": "The operator has to know the spec's class table to decide a right (Nielsen #2 match with the real world, #10 help). Deliberately the CLI's vocabulary, so info.",
+      "suggested_fix": "Keep the id (it is what the CLI and the file use) and add a one-line description per class under the row title, from the spec table; title-case the levels in the options as the tiers are.",
+      "evidence": "RightsEditor.tsx row title renders `{cls}`; options render `{option}`; ModelTimingSection TIER_LABEL. Not rendered in the supplied screenshots.",
+      "confidence": "medium",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-rights-raw-class-ids"
+    },
+    {
+      "id": "UX-110",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+      "line": null,
+      "quote": "<input {...control} className=\"mono\" inputMode=\"numeric\" placeholder=\"Not set\" value={draft.chat} disabled={saving}",
+      "problem": "When `config show` fails (config null, loaded true), the Chat id and Allowed user ids fields render empty with the 'Not set' placeholder and stay editable, while the tier selects on the same tab say 'Not read' for the same condition.",
+      "impact": "Field-level text says 'Not set' for a value that was not read; the top banner states the read failed, so the page as a whole is honest. Consistency (Nielsen #4).",
+      "suggested_fix": "Use 'Not read' as the placeholder when `config` is null after loading, as the selects do.",
+      "evidence": "TelegramSection.tsx placeholders 'Not set'; ModelTimingSection.tsx `{draft[key] === \"\" ? <option value=\"\">Not read</option> : null}`; AssistantSettings readConfig catch sets configProblem and leaves config as is (null on first load).",
+      "confidence": "medium",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-settings-not-set-vs-not-read"
+    },
+    {
+      "id": "UX-111",
+      "severity": "info",
+      "file": "apps/desktop/src/shell/AppShell.tsx",
+      "line": null,
+      "quote": "<BrandMark className=\"rail-mark\" />",
+      "problem": "The mark on the rail is AC9's explicit choice (exempt). Its execution: a full-colour 256px raster tile (dark navy rounded square) at 18px does not follow the rail's hover/active colours (`.rail-btn.is-active { color: var(--accent-text) }` act on currentColor glyphs only), and on the dark rail it reads as a dark blob in t14-8 (bottom-left).",
+      "impact": "Active/hover state of the Assistant rail item is carried by the button background alone; mark legibility at 18px on the dark canvas is unmeasured.",
+      "suggested_fix": "A monochrome (currentColor) SVG of the mark for the rail and inline uses, keeping the raster for the app icon and the welcome hero.",
+      "evidence": "components/BrandMark.tsx renders `<img src={keryx-mark.png}>` (256x256, sips); styles.css rail-btn state rules use `color`. Screenshot t14-8 rail item above 'Assistant' label; contrast not measured (JPEG).",
+      "confidence": "low",
+      "reviewer": "review-ui-ux",
+      "dedupe_key": "assistant-rail-mark-raster"
+    }
+  ],
+  "follow_ups": [
+    "UX-101's keryx-side fix lands in src/acp/assistant-tools.ts (slice-07 if it holds that file); the reviewer of that slice should not refile it.",
+    "RightsEditor 'Rights saved. The assistant uses them from its next request.' stays on screen after the operator edits again (notice cleared only on the next save); polish, not filed separately."
+  ],
+  "stats": { "blocker": 0, "major": 3, "minor": 5, "info": 3 }
+}
+```
+
+## Verdict
+DONE_WITH_CONCERNS: three majors (queued delivery reported as sent; a cleared setting reads as unset/default while keryx keeps the old value; free-typed rights project keys that can match nothing), five minors, three info.
+
+## Context
+- Product: Keryx Desktop. Audience: the operator of this machine.
+- Primary task (slice-04): configure the background assistant in Settings -> Assistant (process, Telegram, tiers, deadline, rights) and reach the assistant chat from the rail, palette and welcome screen.
+- Surface type: app screen; DESIGN.md (apps/desktop/DESIGN.md) governs. Job context exemptions read: AC9 (rail item shows BrandMark), plan.md "Sidebar: the bottom Assistant item uses BrandMark ... the palette entry follows. The welcome screen gets an entry point."
+- Mode: code (slice-04 read in full; head files opened for TelegramSection, RightsEditor, SettingsView, AppShell, assistant-tools.ts, rights.ts, reducer.ts, src/commands/assistant.ts) + screenshots t14-1..t14-8 (800x600, dark, dev:browser).
+
+## Scores
+- Slop score 7 (template-leaning band 4–8), on Behavioral, Components & surfaces, Motion:
+  - T1 x1: missing error state (Telegram status spins on a failed read, UX-104; rated by its own row).
+  - T2 x2: `sparkle` default icon (UX-106); placeholder-as-label (UX-107).
+  - Not counted: dirty-gated Save buttons (conventional settings behaviour, same as the existing Settings Save); BrandMark on the rail/palette/welcome (exempt, AC9 and plan.md); assistant.css literal 18/15/320px (each line says why, DESIGN.md rule 3).
+- WCAG 2.2 AA floor: fails 2.5.3 Label in Name (UX-108) and 3.3.2 via placeholder-as-label (UX-107). No `outline: none`, no `transition: all`, no new motion. Contrast and targets not measured.
+- Viewports: 800x600 only (supplied); 1440/768/390 not run.
+
+## Top 3 changes
+1. Pass `queued` through to the tool result and say it in the chat; do not queue into a paused queue (UX-101).
+2. Make a blank field visibly 'keeps the saved value' (Saved: X), and fix or reword the topic's 'Blank: the default' (UX-102).
+3. Choose rights project overrides from the registered projects, normalized, instead of a free-typed key (UX-103).
+
+## What works (keep)
+- Every settings write is per field with inline, field-named errors (fieldErrorText) and 'Saved: X' beside an edited field: AC11's shape.
+- The token is write-only with a clear replace placeholder and 'never shown again'.
+- 'Telegram: the assistant's own bot' plus the line naming the other bot removes the obvious confusion with Integrations -> Telegram.
+- Rights editor: floor rows locked to never/suggest-only with a 'Floor' badge, refused classes marked 'Refused' and tied to the error by aria-describedby, a warn banner before replacing an unusable rights file.
+- send_to_project reasons start with a stable word and end with 'nothing was sent'.
+
+## Restraint
+Remove the primary styling from three of the four section buttons (UX-105); the tab needs no more than one filled button.
+
+## Checks not run
+- Keyboard tab-through of Settings -> Assistant and the rights editor (no URL supplied).
+- Contrast of help text, badges, the disabled primary and the rail mark (JPEG screenshots only; no token pair computed).
+- Light theme, reduced motion, zoom (no render supplied).
+- 1440/768/390 viewports (only 800x600 supplied); the <900px stacked assistant layout is review-layout's.
+- Rights section, Process section and the failure states (status read failure, config unusable, refused saves) were not in the screenshots; read from code.
+- Tests: tests-to-run output not yet available.

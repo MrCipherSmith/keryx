@@ -1,0 +1,40 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "Wave 3, slice-03 (src/commands/acp.ts and src/commands/assistant.ts; HEAD 77c422b46). No new code-level vulnerability. Round-1 F-064 (the assistant chat's model switch overwrote keryx shell's saved selection) is closed: rememberModelFor('assistant') saves through rememberAssistantChatModel -> editAssistantConfigFile, which validates the whole document with parseAssistantConfig (chat names: no whitespace or control character, at most 200 chars) before an owner-only atomic write, and never touches auth.json; other profiles keep rememberAcpModel. The saved chat.provider/chat.model are used only as the provider/model names handed to resolveTuiStartup when no flag is given (a name, not a base URL or command; flags still win), so a value in config.json cannot point the chat at an arbitrary endpoint. The config set message and help text changes print no secret; config show adds only the chat provider/model.",
+  "findings": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 },
+  "slices": [
+    { "id": "slice-03", "status": "DONE", "coverage": "read in full (221 lines); head checked: src/assistant/config-write.ts editAssistantConfigFile validates via parseAssistantConfig and writes with writeOwnerOnlyFileAtomic" }
+  ],
+  "prior_dispositions": [
+    { "id": "F-064", "disposition": "closed" }
+  ],
+  "inputs_unreadable": [],
+  "needs_context": [],
+  "follow_ups": []
+}
+```
+
+## Security Review — wave 3 (slice-03)
+
+### Scope
+- Branch: `feat/assistant-chat-agent`, fix delta 170188e4238f..77c422b46
+- Scope mode: explicit-hash-range (supplied slice)
+- Changed files reviewed: 2 (slice-03)
+
+### Summary
+- Blockers: 0
+- Major: 0
+- Minor: 0
+- Info: 0
+
+### Round-1 closures checked
+- F-064: closed (the chat's model goes to `chat.provider`/`chat.model` of the assistant config through the validated, owner-only write; keryx shell's `auth.json` is untouched for the assistant profile).
+
+### Clean areas
+Injection (no shell, names validated), secrets (no token in any new output), config write integrity (validate-then-atomic owner-only write), privilege (the chat's stored choice selects a provider by name only; flags take precedence).

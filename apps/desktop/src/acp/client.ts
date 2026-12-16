@@ -26,7 +26,12 @@ interface Pending {
 }
 
 export type NotificationHandler = (method: string, params: unknown) => void;
-/** Return the result, or throw an RpcError to answer with an error response. */
+/**
+ * A request handler's result when someone else answers keryx (the assistant chat's host answers
+ * `send_to_project` itself): the client writes no response.
+ */
+export const NO_REPLY: unique symbol = Symbol("no reply");
+/** Return the result (or `NO_REPLY`), or throw an RpcError to answer with an error response. */
 export type RequestHandler = (method: string, params: unknown, id: Id) => Promise<unknown>;
 
 export class AcpClient {
@@ -41,15 +46,21 @@ export class AcpClient {
   /** A reply to one of keryx's requests could not be sent even after retrying. */
   onReplyFailed: (method: string, error: string) => void = () => {};
 
-  /** Pauses between attempts to send a reply keryx is waiting for (about 6 s in all). */
+  /**
+   * `replyBackoffMs`: pauses between attempts to send a reply keryx is waiting for (about 6 s in all).
+   * `idPrefix`: request ids become `<prefix><n>` strings, for a client that takes over a connection another client
+   * used (the assistant chat), so a late reply to the other client's request never resolves one of this client's.
+   */
   constructor(
     private transport: Transport,
     private readonly replyBackoffMs: readonly number[] = [50, 100, 200, 400, 800, 1600, 3000],
+    private readonly idPrefix?: string,
   ) {}
 
   request<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
     if (this.closed) return Promise.reject(new Error("keryx is not running"));
-    const id = this.nextId++;
+    const n = this.nextId++;
+    const id: Id = this.idPrefix === undefined ? n : `${this.idPrefix}${n}`;
     return new Promise<T>((resolve, reject) => {
       const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
         this.pending.delete(id);
@@ -115,6 +126,7 @@ export class AcpClient {
     let frame: Record<string, unknown>;
     try {
       const result = await this.onRequest(method, params, id);
+      if (result === NO_REPLY) return;
       frame = { jsonrpc: "2.0", id, result: result ?? null };
     } catch (e) {
       const err =

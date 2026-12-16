@@ -21,8 +21,9 @@ import { createHttpBotApi, type HttpBotApiOptions } from "../remote/bot-api-http
 import { createAssistantFetch, createLastErrorRecorder, readTelegramLastError, type TelegramLastError } from "./telegram-proxy";
 import { isBotTokenShape } from "../remote/config";
 import type { BotApi } from "../remote/types";
-import { loadAssistantConfig, parseAssistantConfig } from "./config";
-import { assistantBotTokenPath, assistantConfigPath, ensureAssistantDir } from "./paths";
+import { loadAssistantConfig } from "./config";
+import { editAssistantConfigFile, type ConfigPrecondition } from "./config-write";
+import { assistantBotTokenPath, ensureAssistantDir } from "./paths";
 import type { AssistantConfig } from "./types";
 
 /** Telegram caps a forum topic name at 128 characters. */
@@ -162,7 +163,8 @@ export function telegramStatus(dir?: string, hostname: () => string = osHostname
   };
 }
 
-export type SaveResult = { ok: true } | { ok: false; reason: string };
+/** `stale`: a precondition found the file changed since the caller read it, so nothing was written. */
+export type SaveResult = { ok: true } | { ok: false; reason: string; stale?: true };
 
 /** Store the assistant's bot token owner-only. The reason never contains the token. */
 export function saveAssistantBotToken(token: string, dir?: string): SaveResult {
@@ -187,34 +189,15 @@ export interface AssistantTelegramInput {
 /**
  * Write the `telegram` block of `config.json`. The file is edited as it is: the other keys keep their
  * place, and the result goes through the same closed schema as a load, so a bad value is refused and
- * the file is not touched.
+ * the file is not touched (config-write.ts, under the same lock as every other config write). `precondition`, when
+ * given, is checked under that lock first: a reason refuses the write as `stale` (review r1 F-011).
  */
-export function saveAssistantTelegramConfig(input: AssistantTelegramInput, dir?: string): SaveResult {
-  const file = assistantConfigPath(dir);
-  let doc: Record<string, unknown> = {};
-  const read = readConfigFile(file);
-  if (read.ok) {
-    try {
-      const parsed: unknown = JSON.parse(read.text);
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false, reason: "config.json must be a JSON object" };
-      doc = { ...(parsed as Record<string, unknown>) };
-    } catch {
-      return { ok: false, reason: "config.json is not valid JSON" };
-    }
-  } else if (!isDefiniteAbsence(read.reason)) {
-    return { ok: false, reason: `config.json cannot be read (${read.reason})` };
-  }
-  const previous = typeof doc.telegram === "object" && doc.telegram !== null && !Array.isArray(doc.telegram) ? (doc.telegram as Record<string, unknown>) : {};
-  const telegram: Record<string, unknown> = { ...previous, chatId: input.chatId, allowedUserIds: input.allowedUserIds };
-  if (input.topicName !== undefined) telegram.topicName = input.topicName;
-  doc.telegram = telegram;
-  const checked = parseAssistantConfig(doc);
-  if (!checked.ok) return { ok: false, reason: checked.reason };
-  try {
-    ensureAssistantDir(dir);
-    writeOwnerOnlyFileAtomic(file, `${JSON.stringify(doc, null, 2)}\n`);
-    return { ok: true };
-  } catch {
-    return { ok: false, reason: `${file} could not be written` };
-  }
+export function saveAssistantTelegramConfig(input: AssistantTelegramInput, dir?: string, precondition?: ConfigPrecondition): SaveResult {
+  const saved = editAssistantConfigFile((doc) => {
+    const previous = typeof doc.telegram === "object" && doc.telegram !== null && !Array.isArray(doc.telegram) ? (doc.telegram as Record<string, unknown>) : {};
+    const telegram: Record<string, unknown> = { ...previous, chatId: input.chatId, allowedUserIds: input.allowedUserIds };
+    if (input.topicName !== undefined) telegram.topicName = input.topicName;
+    return { ...doc, telegram };
+  }, dir, precondition);
+  return saved.ok ? { ok: true } : saved;
 }

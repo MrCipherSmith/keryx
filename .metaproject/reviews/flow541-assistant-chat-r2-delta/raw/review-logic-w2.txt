@@ -1,0 +1,106 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "summary": "Wave 2 (slice-02: keryx ACP tools, assistant daemon, config, docs, tests). The settle-edit is bounded and classified (F-001/F-002), the deadline is read live with the posted value as an upper bound (F-015), the relay probe follows the running process's own Telegram loop and the loop is retried each poll (F-016), status carries the chat id (F-017), the registry reads are bounded (F-027), and the cli.test pins match the registry text (F-013/F-014). F-004 is only half closed: the queued result tells the model the text goes out when the running turn ends, which is false for a project whose queue is paused (the exact case round-1 F-004 named). Three minors: the posted deadline recorded is the daemon's read at post time, not the session's; the close-attempt cap silently fails open when the record write keeps failing, contrary to its comment; the PRD R21 refusal list and timeout sentence no longer match Desktop.",
+  "slices": [
+    { "id": "slice-02", "status": "DONE", "coverage": "read in full (2542 lines); head files opened: assistant-tools.ts sendResult/invoke, process.ts run loop, callbacks.ts sweep/closeExpired, poller.ts states, reducer.ts queuePaused, useAcpSession.ts queuePrompt" }
+  ],
+  "inputs_unreadable": [],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/acp/assistant-tools.ts",
+      "line": null,
+      "quote": "note: `queued behind the running turn in ${where}; it is sent when that turn ends, and is lost if the session closes first`,",
+      "problem": "A `queued: true` answer is now reported as `sent: false, queued: true`, but the note and the tool description tell the model the text 'is sent when that turn ends'. Desktop answers `queued` whenever it could put the text in the session's composer queue (`deliverToSession` -> `queuePrompt`, which only checks `held`), including when that queue is paused. A paused queue is not drained when the turn ends: `pendingQueueSend` returns null while `conv.queuePaused` (reducer.ts:712), and `queueAdd` keeps the pause while the queue is non-empty (reducer.ts:1022). The text waits until the operator resumes the queue by hand. It is also queued when no turn runs at all (a /compact in flight, a caller hold), where 'behind the running turn' is wrong.",
+      "impact": "Project session with a paused queue (the operator pressed Stop with a message queued, then started another turn): the assistant sends to it, Desktop answers queued, keryx tells the model, and the model tells the operator, that the text goes out when the turn ends. It does not; it sits paused with no further report. Round-1 F-004 named this paused-queue case; the fix changed only the `sent` flag.",
+      "suggested_fix": "Have Desktop say why it queued: add `paused: true` to the answer when the target conversation's queue is paused (or refuse with `not-ready: the project's queue is paused; nothing was sent`, or unpause it explicitly), and word keryx's note from that: 'waits in the session's queue; sent when the session is free' / 'waits in a paused queue until the operator resumes it'. Update the tool description and PRD R21 to match.",
+      "evidence": "Round-1 F-004 still reproduces for a paused queue: F-004's text says the queued text 'stays put while the project's queue is paused (reducer `queueAdd` does not unpause, `pendingQueueSend` returns null while `queuePaused`)'. Head: sendToProject.ts deliverToSession queues whenever `canStartTurn` is false; useAcpSession.ts:1593 queuePrompt checks only text/held/conv; reducer.ts:712 and :1022 as quoted above; assistant-tools.ts note and description ('waits in its queue until the running turn ends').",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "class_scope": {
+        "sites": [
+          "src/acp/assistant-tools.ts:sendResult (queued note)",
+          "src/acp/assistant-tools.ts:projectSessionSendTool description ('waits in its queue until the running turn ends')",
+          "apps/desktop/src/assistant/sendToProject.ts:deliverToSession (queue branch, no pause check)",
+          "apps/desktop/src/session/useAcpSession.ts:1593 (queuePrompt)",
+          "docs/requirements/keryx-operator-assistant/prd.md:R21 ('waits in its queue (`sent: false, queued: true`)')"
+        ],
+        "enumeration_method": "The one producer of a `queued` answer (deliverToSession -> surface.queuePrompt -> useAcpSession queuePrompt) and every text that says when a queued text goes out: grep 'queued' in src/acp/assistant-tools.ts and the requirements package; reducer queuePaused reads (grep `queuePaused` in reducer.ts) for the drain condition."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/assistant/escalation.ts",
+      "line": null,
+      "quote": "...(Number.isSafeInteger(deps.deadlineMs) && deps.deadlineMs > 0 ? { deadlineMs: deps.deadlineMs } : {}),",
+      "problem": "The record's `deadlineMs` is documented as 'the session deadline when the message was posted (the session read the same value when it asked)', and isExpired uses it as the upper bound. It is the daemon's live read at post time (`deadlineMs: liveDeadlineMs()` per tick), not the session's read at ask time; the request itself carries no deadline. A `config set deadlineSeconds` raise between a session's ask and the next poll records the raised value, so a press after that session stopped waiting can still be recorded as an answer.",
+      "impact": "Narrow window (one poll between submit and post), so the cost is mostly the false invariant the comment states; the outcome when hit is the original F-015 outcome (an answer recorded for a session that already fell back).",
+      "suggested_fix": "Write the session's deadline into the request at submitRequest (e.g. `deadlineAt` or `deadlineMs` on AssistantRequest) and judge expiry by it; or correct the record comment to say it is the daemon's read at post time.",
+      "evidence": "process.ts run loop passes `deadlineMs: liveDeadlineMs()` to escalatePending on every tick; answer-provider.ts reads `currentDeadlineMs(deps.dir)` at ask time; types.ts/broker.ts carry no per-request deadline (keryx ctx rg 'deadline' over types.ts/broker.ts).",
+      "confidence": "medium",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/assistant/callbacks.ts",
+      "line": null,
+      "quote": "// The count stays in memory through the backoff; a restart may then try once more than the cap.",
+      "problem": "The attempt count is not kept in memory: each sweep recomputes it from the record on disk (`(record.closeAttempts ?? 0) + 1`). When `writeEscalation` keeps failing, the count never advances, `attempts < MAX_CLOSE_ATTEMPTS` stays true, and the edit is retried every 5 s for as long as the process runs, which is the unbounded retry F-001/F-002 removed.",
+      "impact": "Only under a persistent record-write failure; the comment misleads the next editor about the bound.",
+      "suggested_fix": "Keep a per-id in-memory attempt count beside `retryAt` and use `max(memory, record.closeAttempts)`; or correct the comment.",
+      "evidence": "callbacks.ts closeSettledInChat at head: `const record = readEscalation(id, deps.dir)` each pass, `attempts = (record.closeAttempts ?? 0) + 1`, catch block only emits `record-failed`.",
+      "confidence": "high",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "line": null,
+      "quote": "The refusal words are `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`, `closed` and `timeout`.",
+      "problem": "R21 (amended in this round) still lists the refusal words without `cancelled`, which Desktop now answers when keryx withdraws a send, and still says Desktop 'gives up after 45 s with `timeout`'. A text the project view took is now waited for 120 s more and answered with a JSON-RPC error saying the outcome is unknown, not a `timeout` refusal.",
+      "impact": "Requirements and code disagree on the answer contract of `_keryx/assistant/send_to_project`; the next change written against R21 misses two outcomes.",
+      "suggested_fix": "Add `cancelled` to the word list and describe the taken-but-unreported path (an error whose message says whether it was sent is unknown) next to the 45 s timeout.",
+      "evidence": "assistant_chat.rs module doc and platform/assistant.ts SendToProjectAnswer list `cancelled`; assistant_chat.rs TAKEN_REPORT_TIMEOUT (120 s) and SendAnswer::Unknown.",
+      "confidence": "high",
+      "reviewer": "review-logic"
+    }
+  ],
+  "prior_dispositions": [
+    { "id": "F-001", "disposition": "closed" },
+    { "id": "F-002", "disposition": "closed" },
+    { "id": "F-004", "disposition": "partial" },
+    { "id": "F-013", "disposition": "closed" },
+    { "id": "F-014", "disposition": "closed" },
+    { "id": "F-015", "disposition": "closed" },
+    { "id": "F-016", "disposition": "closed" },
+    { "id": "F-017", "disposition": "closed" },
+    { "id": "F-027", "disposition": "closed" }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 3, "info": 0 }
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Scope mode: explicit-hash-range 170188e4238f..77c422b46 (slice-02 as supplied)
+- Spec compliance gate: skipped (round-1 closures checked instead)
+
+### Summary
+Daemon-side fixes hold: bounded, classified close edits that persist across restarts; live deadline with the posted value as a ceiling; relay probe reading the process's own Telegram state; bounded registry reads; chat id in status. F-004 is half closed for paused queues. Minors: a deadline-record invariant that is not quite true, a cap that fails open on write failure, and R21 doc drift.
+
+### Stats
+- blocker: 0  |  major: 1  |  minor: 3  |  info: 0
+
+### Round-1 closures checked
+F-001, F-002, F-013, F-014, F-015, F-016, F-017, F-027 closed; F-004 partial (see F-001).

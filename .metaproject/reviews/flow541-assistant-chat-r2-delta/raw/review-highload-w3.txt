@@ -1,0 +1,38 @@
+STATUS: DONE
+
+REVIEW_RESULT:
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-highload",
+  "summary": "Wave 3 (slice-03: src/commands/acp.ts, src/commands/assistant.ts). The assistant chat's model choice is saved with one locked read-modify-write of config.json (both keys together), so concurrent writers lose no update. The only highload observation: the long-running ACP assistant process now writes config.json through a synchronous file lock on its event loop. The config-write header still says only operator commands write the file. Info only. Load profile: not provided; trigger considered: a model switch in the chat while another config.json writer holds the lock.",
+  "slices": [{ "id": "slice-03", "status": "DONE", "coverage": "read in full; head config-write.ts, file-lock.ts timings and server.ts rememberModel call site opened" }],
+  "findings": [
+    {
+      "id": "HL-W3-001",
+      "severity": "info",
+      "reviewer": "review-highload",
+      "file": "src/commands/acp.ts",
+      "line": null,
+      "quote": "  const saved = editAssistantConfigFile((doc) => {",
+      "problem": "A model switch in the assistant chat now writes config.json from the long-running ACP server. `editAssistantConfigFile` takes `withFileLock`, which waits synchronously (Bun.sleepSync, 15 ms steps) for up to CONFIG_LOCK_TIMEOUT_MS = 5 s. server.ts:1983 calls `options.rememberModel?.(choice)` synchronously, so that wait runs on the ACP event loop. Normal contention (a CLI `config set` holding the lock for milliseconds) costs nothing. A lock left by a writer that crashed less than LOCK_STALE_MS (10 s) ago blocks every frame of the chat for 5 s and then fails the save. The config-write.ts header ('Only operator commands write here ...') no longer lists every writer.",
+      "evidence": "src/assistant/config-write.ts:18 `const CONFIG_LOCK_TIMEOUT_MS = 5_000;` and :76 `withFileLock(..., { timeoutMs: CONFIG_LOCK_TIMEOUT_MS })`; src/lib/file-lock.ts:23 `LOCK_STALE_MS = 10_000`, :34 `sleepSync`; src/acp/server.ts:1983.",
+      "impact": "Rare: needs a crashed config writer within 10 s of a model switch. No outcome beyond a 5 s stall and a failed save was shown.",
+      "suggested_fix": "Pass a short lock timeout (for example 250 ms) from `rememberAssistantChatModel`, and report a contended save as not saved instead of waiting. Update the config-write.ts header to name the ACP assistant chat as a writer.",
+      "confidence": "high",
+      "publication": "question",
+      "dedupe_key": "assistant-chat-model-save-sync-lock-on-acp-loop"
+    }
+  ],
+  "prior_dispositions": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 1 }
+}
+```
+
+## High-Load Review
+Scope: branch feat/assistant-chat-agent, fix delta 170188e4238f..77c422b46, slice-03 (diff mode); load profile not provided.
+Summary: The chat model is saved through the locked config editor in one edit, so there is no lost update. One info about a synchronous lock wait now running on the ACP loop. Stats: 0 blocker | 0 major | 0 minor | 1 info.
+
+Findings
+- Lock Contention: HL-W3-001 (info).
+- CLI / Multi-Session, Concurrency & Races, Resources, Caching, Async / Queues, Retry / Timeout, Idempotency: none detected. `config set` now says the value applies at the next request, press or poll, which matches the daemon's live reads in process.ts (accepted behaviour per the brief).

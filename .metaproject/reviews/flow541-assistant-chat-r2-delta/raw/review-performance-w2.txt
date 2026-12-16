@@ -1,0 +1,62 @@
+STATUS: DONE
+
+## Performance Review (flow 541 round 2, slice-02)
+
+Scope: src/acp (assistant-project-refresh, assistant-tools, server), src/assistant (callbacks, process, config, display, escalation, answer-provider), cli files, tests and docs. Source files read in full; the Desktop test files, fixtures and requirements docs at the head of the slice (diff lines 1-835) were skimmed for anything touching cost, not read line by line.
+
+Round-1 closures in this slice:
+- F-027 (bounded project refresh): the event-loop stall is closed. Sync `lastKnownProjects` serves the pre-approval refusal with no stat, `listProjectsBounded` stats async under one 2 s shared deadline and clears its timer. Half-closed: see F-003 (abandoned stats pile up across calls).
+- F-015 (deadline read live): closed for the cost angle. The deadline is read once per sweep and once per press or request; a config.json read is cheap.
+- F-016 (relay probe): closed. The probe reads one small state file; the daemon rewrites it only when the state changes.
+
+Checked and clean: `settledChecked`/`retryAt` stay bounded by the escalated row count and are cleared on settle; close retries are capped at 5 with doubling backoff, so no resend loop remains; `assistantRelayAvailable` is one pid read plus one state-file read per relayed request; `savedChatId` adds one config read per status call.
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "slices": [{"id": "slice-02", "status": "DONE"}],
+  "summary": "Three low-weight findings: abandoned stat calls accumulate across projects_list calls (F-027 only half-closed on the thread side), the sweep now reads every pending row's escalation file each second before the expiry check, and the daemon retries the Telegram connect every poll while idle.",
+  "findings": [
+    {
+      "id": "F-001",
+      "reviewer": "review-performance",
+      "severity": "minor",
+      "file": "src/assistant/callbacks.ts",
+      "line": 462,
+      "quote": "const record = readEscalation(request.id, deps.dir);",
+      "problem": "In sweep, `readEscalation` (a sync file read and JSON parse) was moved ahead of the expiry test, because isExpired now needs the record's recorded deadline. Before, `if (!isExpired(request)) continue;` skipped every unexpired row without touching its escalation file. Now every pending row costs a file read on every sweep, whether or not it can be expired.",
+      "impact": "The poll loop runs every DEFAULT_POLL_MS = 1 s and sweeps all `listPending` rows; listPending already reads each request file, so this roughly doubles the per-poll file reads for pending rows. Pending rows are normally a handful, so the cost is small and does not scale beyond that.",
+      "suggested_fix": "Keep a cheap pre-filter: skip when raisedAt + max(live deadline, any plausible recorded deadline) is still in the future. A lower bound is enough, because the effective deadline is min(record, live) and so never exceeds the live one. Test `Date.parse(request.raisedAt) + deadlineNow > now()` first and continue, then read the record only for rows past the live deadline. The recorded deadline can only shorten the window, so also skip the read when the row is under the shortest deadline the config allows.",
+      "evidence": "src/assistant/callbacks.ts sweep loop at head: `const record = readEscalation(...)` precedes `if (!isExpired(request, record, deadlineNow)) continue;`. process.ts DEFAULT_POLL_MS = 1_000.",
+      "confidence": 0.6
+    },
+    {
+      "id": "F-002",
+      "reviewer": "review-performance",
+      "severity": "minor",
+      "file": "src/acp/assistant-project-refresh.ts",
+      "line": 60,
+      "quote": "const answer = await Promise.race([initialized(entry.path).catch(() => false), deadline]);",
+      "problem": "round-1 F-027 is half-closed. The event loop no longer blocks, but a check that loses the race is abandoned, not cancelled, and nothing remembers that the path did not answer. Every later projects_list call, and every project_session_send invoke, issues a fresh stat for each unreachable path. Each one parks a worker thread in the fs pool until the mount answers.",
+      "impact": "With a hard-mounted volume that stopped answering, each tool call adds one parked worker per unreachable path. Under Node's default 4-thread libuv pool, four such calls would starve every other async fs call, DNS lookup and crypto job in the ACP process until the mount returns, a stall of the whole connection again, and now accumulating. Bun's work pool is larger, so the exposure depends on the runtime. The trigger is environmental (a dead network mount), the same reason round 1 rated it minor.",
+      "suggested_fix": "Keep a module-level map path -> in-flight check promise: while a check for a path is still pending, reuse it (race the same promise against the new deadline) instead of starting another stat, and report the row stale at once. This bounds parked workers to one per unreachable path.",
+      "evidence": "assistant-project-refresh.ts: `listProjectsBounded` builds a new `initialized(entry.path)` call per entry per invocation; the file header says 'The abandoned check is left to the OS: it holds one libuv thread until the mount answers.' invoke in assistant-tools.ts calls refreshProjects on every send and on every projects_list. Round-1 F-027 (review-highload).",
+      "confidence": 0.5
+    },
+    {
+      "id": "F-003",
+      "reviewer": "review-performance",
+      "severity": "info",
+      "file": "src/assistant/process.ts",
+      "line": 261,
+      "quote": "connectTelegram();",
+      "problem": "While `telegram` is undefined (Telegram not set up, token missing, or lock held elsewhere), every poll calls connectTelegram: loadAssistantBot (config.json plus token file, sync), a bot client build, and for lock-held a lock attempt. The same state was previously settled once at start.",
+      "impact": "One to a few small sync file reads per second for as long as the assistant idles unconfigured. It is the price of picking up a late token or chat without a restart (round-1 F-016) and each read is microseconds, so this is a note, not a defect.",
+      "suggested_fix": "None needed. If it ever matters, retry on a slower cadence (every N ticks) or stat the config and token mtimes before re-reading.",
+      "evidence": "process.ts loop: `if (telegram === undefined) { connectTelegram(); }` at the top of each iteration; DEFAULT_POLL_MS = 1_000.",
+      "confidence": 0.7
+    }
+  ],
+  "stats": {"blocker": 0, "major": 0, "minor": 2, "info": 1}
+}

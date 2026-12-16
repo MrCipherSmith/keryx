@@ -1,0 +1,155 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "slices": ["slice-05"],
+  "summary": "Slice 05 is the Desktop test layer for flow 541: the AcpClient id prefix, the assistant chat over a fake host (AC9, AC16, the queue), the status side section, the chat model, send_to_project on both sides, Settings -> Assistant (AC10, AC11), the rights draft, the platform fixture and the shell/palette/welcome/settings fixtures. The fakes match their counterparts on the points I checked: the Rust host's ownership, its pending-request handoff and NOT_OWNER refusal; keryx's session-busy and -32002 refusals, re-initialize and string JSON-RPC ids; the CLI's floor-class wording; the delivery_result argument names. One major defect sits on the counterpart boundary these tests cover. A send_to_project still in flight when another view takes the chat is handed to the new owner and forwarded a second time, so the project session gets the text twice. The approval-only handoff test cannot see this. Three tests have assertions that cannot fail for the behaviour they name, and one test pins a lenient profile check.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "reviewer": "review-logic",
+      "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+      "line": null,
+      "quote": "for (const line of start.pendingRequests) client.handleLine(line);",
+      "problem": "A `_keryx/assistant/send_to_project` request that the old owner is still forwarding is handed to the new owner, which forwards it again. The project session then gets the same text twice. The host keeps every agent->client request in `PendingRequests` until a client response with the same id passes through `assistant_acp_send` (assistant_chat.rs `note_agent_line` / `note_client_line`). The old owner's forward (`answerSendToProject` -> `assistant_send_to_project`) waits up to 45 s for the project view's session to take the text, so for all that time the request stays pending. When another view calls `assistant_acp_start`, it gets the request in `pendingRequests`. `connect` replays that request into its new client, and `client.onRequest` sends SEND_TO_PROJECT_METHOD straight to `answerSendToProject(params, host.sendToProject)`. Nothing checks whether the request is already being handled. `queue_delivery` (assistant_chat.rs) does not deduplicate either, so a second delivery is queued for the same project view. The old owner's forward still completes: its delivery goes out, and only its reply is dropped (`AcpClient.reply` returns when `closed`). The AssistantChat.dom.test.tsx handoff test covers only a `session/request_permission` card, which the old view displays but does not act on, so it cannot see this.",
+      "impact": "Silent wrong result: the project's agent runs the instruction twice. The second copy is queued behind the first turn (`deliverToSession` -> `queuePrompt`, answered `queued: true`), for example running the tests twice, or committing or pushing twice. keryx sees one successful answer, from the new owner, so neither the operator nor the assistant learns that a duplicate went out. Repro: (1) In project window P1, the assistant chat runs `project_session_send` to project /dev/beta, which is closed; the operator approves. (2) Desktop opens /dev/beta's window (project-2) and brings it forward while its keryx starts. (3) In that window the operator clicks the Assistant rail item, which mounts AssistantView -> `connect` -> `assistant_acp_start`. project-2 becomes the owner, and the start answer carries the unanswered send_to_project line. (4) project-2's client forwards it again, and a second delivery is queued for project-2's own session. (5) When the session is ready, `useAssistantDeliveries` takes the first delivery and then the second: the text is submitted twice.",
+      "suggested_fix": "Never hand over a request whose answer is already in progress. Option A, in Rust: pass the JSON-RPC request id to `assistant_send_to_project`. Record it as claimed in `ChatInner` and leave claimed ids out of `pending.snapshot()`. When the forward completes, have Rust write the response line to keryx itself, so the answer is not lost if the caller is no longer the owner (and it frees the id). Option B, the smaller change: deduplicate in `queue_delivery` by the agent request id, so the second forward attaches to the first delivery's waiter instead of queuing a new one. Add a test to AssistantChat.dom.test.tsx: fake.request(send_to_project) with `sendToProject` held, mount a second view, release the hold, and assert `fake.forwarded` has length 1 and keryx got exactly one answer.",
+      "evidence": "Read at head: apps/desktop/src-tauri/src/assistant_chat.rs:96-130 (a request is kept until a client response with the same id; only $/cancel_request or a response removes it), :376-378 (an attach returns `pending.snapshot()`), :236-248 (`queue_delivery`, no dedup), :421-444 (the owner is checked only on entry; it waits `DELIVERY_TIMEOUT` = 45 s). apps/desktop/src/assistant/useAssistantChat.ts:228-230 (send_to_project goes straight to `answerSendToProject`) and :308 (pending lines are replayed). apps/desktop/src/assistant/sendToProject.ts:52-53 (awaits the host forward). apps/desktop/src/acp/client.ts:143 (`if (this.closed) return;`: after `drop`, the old owner's reply is discarded, but its forward has already been made). apps/desktop/src/session/agentRequests.ts:24,33,38: the only other requests the chat answers are prepare_review (not passed here), request_permission and ask_user, which raise dialogs and act on nothing until the operator answers. Test gap: AssistantChat.dom.test.tsx 'AC9: an approval card shows in the chat ... handed to the next view' hands over only a permission request.",
+      "confidence": "high",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": ["apps/desktop/src/assistant/useAssistantChat.ts:228", "apps/desktop/src/assistant/useAssistantChat.ts:308", "apps/desktop/src-tauri/src/assistant_chat.rs:378"],
+        "enumeration_method": "Listed every agent->client method the chat client answers (useAssistantChat.ts onRequest -> SEND_TO_PROJECT_METHOD, or answerAgentRequest, whose branches are agentRequests.ts:24/33/38). Only send_to_project has a side effect before an operator answer. Then listed every path that gives a pending request line to a client: the attach branch of assistant_acp_start is the only reader of pending.snapshot(), and connect line 308 is its only consumer."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "reviewer": "review-logic",
+      "file": "apps/desktop/src/assistant/AssistantChat.dom.test.tsx",
+      "line": null,
+      "quote": "await waitFor(() => text(b.el).includes(\"You said: long job\") && fake.loads.filter((id) => id === \"chat-1\").length >= 2);\n  expect(text(b.el)).toContain(\"long job\");",
+      "problem": "The test 'a turn another view started keeps running: ... loads the whole chat when it ends' cannot fail if the reload after the turn never happens. The fake pushes every `session/load` into `loads` before it refuses a busy one, so with `busyRetryMs: 5` the refused retries alone reach `>= 2` before `finishTurn`. `done()` streams the final `agent_message_chunk` 'You said: long job' live to the current owner b, so the first half of the condition holds without any load. The last assertion `toContain(\"long job\")` is a substring of that streamed chunk, so it never proves that the replayed user message arrived.",
+      "impact": "Coverage gap: a regression in which `scheduleReload` stops after the first busy refusal, or the successful reload is never applied, would still pass. b would then show only the streamed tail, not 'the whole chat' the test names.",
+      "suggested_fix": "Record successful loads separately in the fake (for example `loaded.push(sessionId)` after the turnRunning check), take a count before `finishTurn()`, and wait for it to grow. Assert on the user bubble itself, for example a transcript user item whose text is exactly 'long job', not a substring of the agent text.",
+      "evidence": "AssistantChat.dom.test.tsx: the fake's session/load does `this.loads.push(sessionId)` before `if (this.turnRunning) return ... session-busy`, and `done` emits `agent_message_chunk` with `You said: ${text}` to the owner. mount passes `chatOptions={{ busyRetryMs: 5 }}`. useAssistantChat.ts busy path: `created` plus streaming updates are shown before any successful load.",
+      "confidence": "high",
+      "degradation_class": "blind-test"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "reviewer": "review-logic",
+      "file": "apps/desktop/src/assistant/AssistantChat.dom.test.tsx",
+      "line": null,
+      "quote": "  // Another view takes the chat before the operator answers: this view answers nothing (no \"cancelled\" goes out).\n  const b = await mount(fake, \"project-2\");\n  await waitFor(ready(b));\n  expect(fake.answers).toHaveLength(0);",
+      "problem": "This assertion cannot fail for the regression it names. The old view's client could only answer 'cancelled' after `onDetached`, which the fake fires synchronously in `start` once `owner` has already moved to project-2. The fake's `receive` throws for any label that is not the owner before it records anything (`if (label !== this.owner) throw ...`), so a 'cancelled' from project-1 never reaches `fake.answers`.",
+      "impact": "Coverage gap: if `drop` closed the client after `dialogs.dropAll()` instead of before it, the old view would send 'cancelled'. The test would still pass. (The real host refuses non-owner sends too, so production would also drop such a frame. The ordering rule the comment in `drop` relies on is still unguarded.)",
+      "suggested_fix": "Have the fake record refused sends (for example `refused.push({ label, line })` before throwing) and assert that none came from project-1. Alternatively, assert on the old client's onReplyFailed or banner.",
+      "evidence": "AssistantChat.dom.test.tsx FakeAssistant.receive: the first statement throws for a non-owner. FakeAssistant.start sets `this.owner = label` and then calls `onDetached` synchronously. useAssistantChat.ts drop: `client?.close(...)` comes before `dialogs.dropAll()`.",
+      "confidence": "high",
+      "degradation_class": "blind-test"
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "reviewer": "review-logic",
+      "file": "apps/desktop/src/assistant/assistantChatModel.test.ts",
+      "line": null,
+      "quote": "expect(servesAssistantChat({ protocolVersion: 1, _meta: { keryx: { profile: \"shell\" } } })).toBe(true);",
+      "problem": "The test pins `servesAssistantChat` to accept `profile: \"shell\"` as a keryx that serves the assistant chat. No keryx started with `--profile assistant` reports `shell`. `keryxAcpProfileMeta` reports the profile it was given (`assistant`), and a keryx older than flow 541 refuses the flag with a usage error, which AC16 maps to tooOld. If some keryx did answer `shell`, the profile would be a plain shell without `projects_list`/`sessions_list` or the assistant workspace root. The chat would treat it as ready and send it the literal `cwd: \"~/.keryx/assistant\"` instead of showing 'Update keryx'.",
+      "impact": "The branch is dead for every producer in this repository. For any producer that does take it, the result is a chat that looks ready but cannot do assistant work, where AC16 asks for the update message.",
+      "suggested_fix": "Accept only `assistant` in `servesAssistantChat` (any other profile reads as tooOld with its version), and change this test to expect `false` for `shell`.",
+      "evidence": "src/acp/profile.ts:267-269 (`keryxAcpProfileMeta` returns `profile` unchanged); src/acp/server.ts:2218 (`_meta.keryx` is built from `keryxAcpProfileMeta(profile, ...)`); apps/desktop/src/assistant/assistantChatModel.ts SHELL_BEHAVIOUR_PROFILES = {assistant, shell}; ASSISTANT_CWD = \"~/.keryx/assistant\".",
+      "confidence": "medium"
+    },
+    {
+      "id": "F-005",
+      "severity": "info",
+      "reviewer": "review-logic",
+      "file": "apps/desktop/src/assistant/AssistantChat.dom.test.tsx",
+      "line": null,
+      "quote": "expect(text(a.el)).not.toContain(\"has no shell profile\");",
+      "problem": "AssistantChat/AssistantView never render the project window's noShell fatal, so this negative check cannot fail. It is the AC16 'instead of the project noShell fatal' clause, so the positive checks before it ('Update keryx', '--profile assistant') carry the criterion. Also, the fake answers `initialize` even after the usage-error exit. The test therefore exercises only the order exit-then-send, not the real host's other order: the send is refused with 'The assistant chat is not running.' and the exit arrives afterwards. Production handles that order (`onExit` is read by generation only), but no test covers it.",
+      "impact": "None at runtime; the AC16 test proves less than its wording says.",
+      "suggested_fix": "Optional: make the fake's transport throw 'The assistant chat is not running.' while `usageError` is set, and deliver the exit after one microtask hop, so the send-fails-first order is the one tested.",
+      "evidence": "AssistantChat.tsx StatusBanner has no noShell case. FakeAssistant.start (usageError) queues onExit but leaves `receive` answering. assistant_chat.rs:395 refuses a send to a process that is not running.",
+      "confidence": "high",
+      "publication": "finding"
+    },
+    {
+      "id": "F-006",
+      "severity": "info",
+      "reviewer": "review-logic",
+      "file": "apps/desktop/src/assistant/AssistantStatus.dom.test.tsx",
+      "line": null,
+      "quote": "await waitFor(() => calls === hidden + 1);",
+      "problem": "'showing it again reads once' is checked with `waitFor`, which passes the first time `calls` equals hidden+1. A second read straight after it (for example from both the visibility effect and a re-run of the mount effect) would not be caught.",
+      "impact": "Coverage gap only.",
+      "suggested_fix": "After the waitFor, `await pause(30)` and `expect(calls).toBe(hidden + 1)`.",
+      "evidence": "AssistantStatus.tsx: the mount effect refreshes unconditionally, and the visible effect refreshes on false->true. The test has no check after the wait.",
+      "confidence": "high"
+    },
+    {
+      "id": "F-007",
+      "severity": "info",
+      "reviewer": "review-logic",
+      "file": "apps/desktop/src/test/settings-view.fixture.tsx",
+      "line": null,
+      "quote": "await check(\"The Assistant tab is in both windows' Settings and loads from the bundled keryx alone, with no project\", async () => {",
+      "problem": "The scenario builds both 'window shapes' by hand around `SettingsView` with `assistant={<AssistantSettings />}`. It shows that SettingsView renders an Assistant tab when given the prop, not that the welcome screen and the project window pass it. AC10's 'in both the project window and the welcome screen' holds today only because App.tsx passes the prop at both sites (lines 159 and 1069), and no test reads them.",
+      "impact": "No defect today; dropping the prop at either App site would not fail this test, and the tab would then show 'not available in this window'.",
+      "suggested_fix": "Optional: assert the tab's content (not the fallback paragraph) through App in one of the App fixtures, or pull the prop into a shared constant used at both sites.",
+      "evidence": "App.tsx:159 and :1069 both pass `assistant={<AssistantSettings />}`; SettingsView.tsx falls back to 'The assistant settings are not available in this window.'",
+      "confidence": "high"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 3, "info": 3 }
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Parent ref: `main`
+- Merge-base: `2fb767a16c6c571836fd94727429693900f66730` (head 170188e4238fa16bfd3d4846eac451d056da0d2f)
+- Scope mode: slice text supplied (slice-05.diff, read in full); production counterparts opened at head for context
+- Spec compliance gate: ran against the ACs this slice tests (AC9, AC10, AC11, AC16): each has a test in the slice. No unimplemented criterion found in this slice.
+
+### Summary
+The tests and their fakes are mostly faithful to the Rust host and to keryx. One cross-boundary defect: a send_to_project still being answered is handed over on takeover and forwarded twice (F-001, major). Three test assertions cannot fail for the behaviour they name, and one test pins a lenient profile check (minor and info).
+
+### Stats
+- blocker: 0  |  major: 1  |  minor: 3  |  info: 3
+
+### Spec Gaps (blocker)
+None detected.
+
+### Logic Bugs
+- F-004 (minor): servesAssistantChat accepts `shell`, a value no keryx started with `--profile assistant` emits; the test pins it.
+
+### Async & Concurrency
+- F-001 (major): send_to_project in flight during a takeover is forwarded twice, and the project session gets the text twice.
+
+### Error Handling
+None detected.
+
+### Null / Undefined Safety
+None detected.
+
+### Type Contract Violations
+None detected. Checked: the `assistant_delivery_result` args (id, sessionId, queued, error) match the Rust command; string JSON-RPC ids are accepted by keryx (JsonRpcId); -32002 = resourceNotFound; the session-busy `data.condition` matches server.ts refuseIfBusy.
+
+### Edge Cases / Test strength
+- F-002 (minor), F-003 (minor): assertions that cannot fail.
+- F-005, F-006, F-007 (info): weaker-than-named checks.
+
+### Notes
+- Test evidence: research-evidence/verify-tests-to-run-1.txt exists, but it is the root `bun test` blast radius (the known ~git-template noise). The Desktop suites in this slice are not in it, and I did not run tests (read-only).
+- History (git log/blame) was not read; no finding depends on it.
+- Routing audit: graph_used: no (not-relevant: the slice is tests and the counterparts were named in the brief); wiki_used: no (not-relevant: the requirements were read from the flow's acceptance-criteria.md); ctx_used: yes (keryx ctx rg/read); raw_rg_used: no.

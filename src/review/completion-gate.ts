@@ -1027,7 +1027,8 @@ export async function sessionBinding(roots: readonly string[], sessionIds: reado
     for (const review of listing?.reviews ?? []) {
       if (review.state === "closed") continue;
       const round = review.rounds[review.rounds.length - 1];
-      if (round === undefined) continue;
+      // A round replaced by `state open --fresh` is finished: it binds nothing.
+      if (round === undefined || round.state === "abandoned") continue;
       if (!((round.sessionId !== null && ids.has(round.sessionId)) || round.sessions.some((session) => ids.has(session.id)))) continue;
       const parsed = Date.parse(round.updatedAt);
       const at = Number.isNaN(parsed) ? 0 : parsed;
@@ -1058,7 +1059,7 @@ async function boundReviewGateState(binding: SessionBinding, options: { signal?:
       reviewId: label,
       packageDir: "",
       blockers: [
-        `round ${binding.round} of review ${label} has no package bound: no package is chosen for it from the project; bind the one this round reviews with \`keryx review state round --review ${label} --package <dir>\``,
+        `round ${binding.round} of review ${label} has no package bound: no package is chosen for it from the project; bind the one this round reviews with \`keryx review state round --review ${label} --package <dir>\`, or, when this round will not be reviewed, let it go with \`keryx review release ${binding.stateId}\``,
       ],
       signature: `unbound#${binding.stateId}#${binding.round}`,
       binding: mark,
@@ -1118,6 +1119,9 @@ export async function findReviewGateState(
   const sessionIds = (options.sessionIds ?? []).filter((id) => id !== "");
   const strict = sessionIds.length > 0;
   const binding = strict ? await sessionBinding(roots, sessionIds) : undefined;
+  // `keryx review release <review-state-id>` lets go of the Desktop round itself, the one way out of a round that never
+  // got a package (its blocker named only `state round --package`).
+  if (binding !== undefined && await isReleasedPackage(binding.stateId, binding.stateId, named, sessionIds, roots)) return null;
   // Respect an open binding. A completed binding must not hide another open
   // package explicitly named in this session; never fall back to foreign packages.
   const bound = binding !== undefined && binding.packageDir !== null
@@ -1267,11 +1271,65 @@ export type ReviewGateInput = {
    */
   childPoolSpent?: string | undefined;
   /**
+   * keryx's refusal of this session's writes to the open package ({@link lastWriteRefusal}), when the session got one and
+   * a check now still refuses. No retry, flag or `--help` changes it, so the gate stops and tells the operator instead of
+   * telling the model "a command that is refused is not a blocker".
+   */
+  writeRefusal?: string | undefined;
+  /**
    * @deprecated Ignored. Tool calls that do not change completion refusals are not progress; passing this used to
    * reset stalls and keep the gate continuing forever (review-gate token burn).
    */
   progress?: boolean | undefined;
 };
+
+/**
+ * The command that unbinds this session from `open` without closing it: the package path, else the Desktop review's id
+ * (a round with no package is released by that id), else the package's id. Always with its argument — the bare
+ * `keryx review release` the reminders used to print is a usage error.
+ */
+function releaseCommand(open: OpenManagedReview): string {
+  const ref = open.packageDir !== "" ? open.packageDir : open.binding?.stateId ?? open.reviewId;
+  return `keryx review release ${shellWord(ref)}`;
+}
+
+/** What keryx prints when it refuses a session's package write (package-write-auth.ts). */
+export const WRITE_REFUSAL_MARK = "is not authorized to mutate";
+
+/**
+ * The last line of a tool result in `history` in which keryx refused this session's writes to `packageDir`, or undefined
+ * when there is none. Evidence that a refusal happened; the caller checks it still holds before stopping on it.
+ */
+export function lastWriteRefusal(history: ReadonlyArray<HistoryMessage>, packageDir: string): string | undefined {
+  if (packageDir === "") return undefined;
+  const target = `${WRITE_REFUSAL_MARK} ${path.resolve(packageDir)}`;
+  for (let at = history.length - 1; at >= 0; at -= 1) {
+    const message = history[at]!;
+    if (message.role !== "tool" || typeof message.content !== "string" || !message.content.includes(target)) continue;
+    return message.content.split("\n").find((line) => line.includes(target))?.trim();
+  }
+  return undefined;
+}
+
+/**
+ * The refusal line to stop the gate on: this session got one for `open`'s package ({@link lastWriteRefusal}) and the
+ * same check, run now for the session, still refuses. A refusal that has since cleared (the binding was restored, a
+ * caller token exported) is not a reason to stop.
+ */
+export async function ownershipRefusal(
+  open: OpenManagedReview,
+  history: ReadonlyArray<HistoryMessage>,
+  sessionIds: readonly string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string | undefined> {
+  const line = lastWriteRefusal(history, open.packageDir);
+  const sessionId = sessionIds.find((id) => id !== "");
+  if (line === undefined || sessionId === undefined) return undefined;
+  const { authorizePackageWrite } = await import("./package-write-auth");
+  const now = await authorizePackageWrite(open.packageDir, { ...env, KERYX_REVIEW_SESSION_ID: sessionId }, { cwd });
+  return now.allowed ? undefined : line;
+}
 
 export type ReviewGateDecision =
   | { action: "accept" }
@@ -1354,6 +1412,17 @@ export function decideReviewGate(input: ReviewGateInput): ReviewGateDecision {
         `${card ? "The review_complete card" : "`keryx review complete`"} would still be refused on:\n${describeBlockers(open, card)}`,
     };
   }
+  const release = releaseCommand(open);
+  if (input.writeRefusal !== undefined) {
+    return {
+      action: "stop",
+      report:
+        `Review ${open.reviewId} cannot go on in this session: keryx refuses this session's writes to its package, and retrying does not change that.\n` +
+        `${input.writeRefusal}\n` +
+        "This is an ownership refusal, not a flag error. Start the review again from Desktop (a new launch opens its own package), " +
+        `or stop the reminders without closing the package: \`${release}\`.`,
+    };
+  }
   const refusalKey = reviewGateRefusalKey(open);
   // Stall on the same completion refusals — not the package tree hash, and not "a tool call ran".
   const stalls = input.lastSignature === refusalKey ? input.stalls + 1 : 0;
@@ -1367,11 +1436,11 @@ export function decideReviewGate(input: ReviewGateInput): ReviewGateDecision {
         `${stalls >= MAX_REVIEW_GATE_STALLS ? stalled : ""}. ` +
         `${card ? "The review_complete card" : "`keryx review complete`"} would still be refused on:\n${describeBlockers(open, card)}` +
         `${computed === undefined ? "" : `\nThe missing step is ${computed.step}; run: ${computed.command}`}` +
-        `\nTo stop the gate without closing the package: \`keryx review release ${open.packageDir === "" ? open.reviewId : open.packageDir}\`.`,
+        `\nTo stop the gate without closing the package: \`${release}\`.`,
     };
   }
   const escalated = stalls >= MAX_REVIEW_GATE_STALLS - 1 && stalls > 0;
-  const closing = `Stop only after ${card ? "the `review_complete` card has" : "`keryx review complete` has"} closed the package, or report the one real blocker with its evidence. To unbind without completing: \`keryx review release\`.`;
+  const closing = `Stop only after ${card ? "the `review_complete` card has" : "`keryx review complete` has"} closed the package, or report the one real blocker with its evidence. To unbind without completing: \`${release}\`.`;
   if (escalated) {
     return {
       action: "continue",
@@ -1396,7 +1465,8 @@ export function decideReviewGate(input: ReviewGateInput): ReviewGateDecision {
       `It still refuses on:\n${describeBlockers(open, card)}\n` +
       `${nextStep(open, card)}\n` +
       "Do the next missing step now. Step 1 (Build Review Context Pack) has no CLI command; it is a prose step, so mark it done and move on. " +
-      "A command that is refused is not a blocker: run `keryx review --help` for the accepted usage and retry with the right flags. " +
+      "A command refused for its usage or flags is not a blocker: run `keryx review --help` for the accepted usage and retry with the right flags. " +
+      "A refusal that says this session is not authorized to mutate the package is different: no retry changes it, so report it with its line and stop. " +
       "A routing refusal is the exception: when `keryx review tier` reports `dispatchable: false`, the operator's routing configuration refuses the reviewer model and no retry changes that, so report it as the one real blocker with the `routing:` lines it printed. " +
       "A plan item you marked blocked for such a reason is not blocked: mark it in_progress. " +
       "A tool loop guard or an empty child result is not a reason to ask the operator to resend the request or to continue: change the arguments, retry the failed pass on a smaller slice, and keep going. " +

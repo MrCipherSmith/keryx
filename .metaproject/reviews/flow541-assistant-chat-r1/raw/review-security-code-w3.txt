@@ -1,0 +1,126 @@
+STATUS: DONE_WITH_CONCERNS
+
+## Security Review
+
+### Scope
+- Branch: `feat/assistant-chat-agent`
+- Merge-base: `2fb767a16c6c571836fd94727429693900f66730`, head `170188e4238fa16bfd3d4846eac451d056da0d2f`
+- Scope mode: diff (supplied slice; the diff was not rebuilt)
+- Slice read in full: slice-04 (2757 lines). It covers AssistantView.tsx, assistantChatModel.ts, sendToProject.ts, settings/{AssistantSettings,ModelTimingSection,RightsEditor,SettingsField,TelegramSection}.tsx, settings/{api,rightsDraft}.ts, useAssistantChat.ts, useAssistantDeliveries.ts, main.tsx, platform/assistant.ts, the useAcpSession.ts `queuePrompt` hunk, AppShell.tsx, CommandPalette.tsx, SettingsView.tsx, Welcome.tsx, paletteNav.ts, styles.css and styles/assistant.css
+- Counterparts I read at head to settle claims: apps/desktop/src-tauri/src/assistant_chat.rs (whole file), apps/desktop/src-tauri/src/assistant.rs (`settings_call`, `word`), src/acp/assistant-tools.ts (whole file), apps/desktop/src/session/agentRequests.ts
+- I ran no tests (exec_budget_s 0). `research-evidence/verify-tests-to-run-1.txt` is present. I did not need it for any finding below.
+
+### Summary
+- Blockers: 0
+- Major: 1
+- Minor: 0
+- Info: 1
+
+### Findings
+
+### [SEC-W3-001] The TS client re-runs an in-flight `send_to_project` handed over to it, so one approved send reaches the project twice
+- **Severity**: major. It names a trigger and a wrong outcome. There is no attacker, so it is not shape 3.
+- **File**: apps/desktop/src/assistant/useAssistantChat.ts:308. Routing is at :228.
+- **Relation**: this is the consumer side of SEC-001 in `review-security-code-w2.txt` (slice-03, the Rust host and the dev bridge). It is the same defect, so it carries the same `dedupe_key`. I report it here because the replay site and the request routing are in this slice, and a fix to the host alone leaves this half to be checked.
+- **Trigger**: the operator approves a `project_session_send` (assistant-tools.ts: `risk: "write"`). The owning view A answers through `answerSendToProject`, which calls `assistant_send_to_project`. The host checks ownership only at entry (assistant_chat.rs:422), queues delivery d1 and waits up to 45 s for the target's session. Meanwhile the operator opens the Assistant view in another webview. Two things make this likely:
+  - `show_project_for_assistant` has just switched the window to the target project, so its rail Assistant item is the natural way back to the chat.
+  - `AssistantView`'s effect calls `attach()` as soon as a detached view becomes visible.
+
+  That view's `connect()` gets `start.pendingRequests`, which still holds the send request: A can no longer answer it, because `assistant_acp_send` refuses a non-owner. The new view runs `for (const line of start.pendingRequests) client.handleLine(line);`. `onRequest` sends `SEND_TO_PROJECT_METHOD` straight to `answerSendToProject(params, host.sendToProject)` with no dialog and no request-id check, so a second `assistant_send_to_project` queues d2 with the same text. `useAssistantDeliveries` takes d1 and then d2 in FIFO order without deduping.
+- **Outcome**: one operator approval submits the text to the project session twice, by `sendPrompt` or `queuePrompt`. The second copy runs with no approval: a "run the migration" or "deploy" prompt runs twice. keryx sees only the second answer and reports a single send.
+- **Why only this request**: every other request this client answers goes through `answerAgentRequest`, which either raises a dialog or answers `cancelled` or method-not-found. The detached view answered nothing, so replaying those is idempotent. `send_to_project` is the only handed-over request that Desktop acts on before it answers.
+- **Fix**: key the work by the agent's JSON-RPC request id. `onRequest` already receives `id`. Pass it through `answerSendToProject` → `Forward` → `assistantSendToProject` → `assistant_send_to_project`. The host keeps an in-flight map from request id to a shared outcome: a replay joins the first call's wait instead of queueing a new delivery. A simpler alternative is to exclude in-flight `send_to_project` lines from the `pendingRequests` snapshot and have the host answer keryx itself when the delivery reports. Add a hook-level test: a fake host whose `start()` returns a pending `send_to_project` line already in flight must lead to exactly one `sendToProject` call per request id. Mirror the change in dev/bridge.ts (:613).
+- **Confidence**: medium. The path is traced in code end to end. The timing window, the target session's start-up, was not measured.
+
+### [SEC-W3-002] A delivered text enters the project session as the operator's own prompt, with no mark that the assistant wrote it
+- **Severity**: info
+- **File**: apps/desktop/src/assistant/sendToProject.ts (`deliverToSession`)
+- **Observation**: `deliverToSession` submits `delivery.text` through `surface.sendPrompt(text, sessionId)` or `queuePrompt`. Both are the same calls the operator's composer uses (useAssistantDeliveries.ts, the useAcpSession.ts `queuePrompt` hunk). The project's transcript and its agent therefore see an ordinary user prompt.
+- **Why it is only info**: the gate is on the keryx side. assistant-tools.ts says that under `trust`/`auto`, `project_session_send` runs "unless the turn holds untrusted content", and under `ask` the operator approves the text. I could not show a path where untrusted content reaches a send without that gate, so no attacker vector is stated.
+- **What would settle it**: two checks.
+  1. A test or trace showing whether text the assistant read from Telegram or session transcripts marks the turn untrusted before `project_session_send` runs under `trust`/`auto`.
+  2. A decision on whether the project transcript should label assistant-originated prompts, for audit and so the project agent does not treat them as operator-typed.
+- **Confidence**: medium
+
+### Clean Areas
+- **XSS / React**: every keryx-, CLI- and config-supplied string in this slice is rendered as JSX text. That covers the rights file `detail` and `path`, CLI stderr in `fieldErrorText`, Telegram failure kind and host, session names and pending rows. There is no `dangerouslySetInnerHTML`, `eval`, `new Function` or `postMessage` handler.
+- **Secrets**:
+  - The bot token is an `<input type="password" autoComplete="off">`, held only in component state and cleared on success.
+  - It goes to `assistant_settings` as `telegramSetToken`. The host sends it on stdin only, never in argv, and redacts it from stdout and stderr (assistant.rs `settings_call`, `redact`).
+  - The UI only shows `tokenSet`, never the token. The token is not in `config show` and not in `localStorage`.
+  - The only `localStorage` value is the chat's session id. It is not a secret, and the app's webviews share one origin.
+- **Command / argv injection**:
+  - Settings verbs are a closed action union. The host builds argv from a fixed table and refuses `--`-prefixed or control-character words (assistant.rs `word`).
+  - Chat and user ids are validated as safe integers on the client (`chatIdOf`, `userIdsOf`) and again in the host (`user_list`).
+  - The rights document goes on stdin.
+- **Regex**: `classesNamedIn` escapes every class name before it builds a `RegExp`. `isProfileUsageError` is a fixed alternation with no catastrophic backtracking.
+- **Authorization**:
+  - The rights editor offers only `never` or `suggest-only` for floor classes (`levelsFor`). keryx's `rights set` re-validates every save, so Desktop is not the enforcement point.
+  - The chat's permission and `ask_user` cards are admitted only for the chat's own session id (`admit`).
+  - Chat send, stop and send_to_project are bound to the owning webview label in the host. The label cannot be forged from page script.
+  - Deliveries are taken and answered only by the target view's own label.
+- **send_to_project input**:
+  - Client side, `parseSendToProject` type-checks params.
+  - The host requires an absolute existing directory and caps the text at 256 KiB.
+  - keryx refuses unregistered or missing projects before approval and again in `invoke`. Desktop not re-checking the registry is defence in depth only, so it is not a finding.
+- **Rights file replacement**: when the rights file is unusable, saving replaces it with the draft. This is deliberate and disclosed in the UI ("Saving here replaces it."), so it is not a finding.
+- **Crypto, CSRF, open redirect, SQL, path traversal**: none present in this slice. The ids are `crypto.randomUUID()` request-id prefixes, not security tokens.
+
+### Routing audit
+graph_used: no (not relevant: the counterparts are named in the brief and were read directly). wiki_used: no (not relevant: the requirements are in the brief and plan). ctx_used: yes (`keryx ctx rg`). raw_rg_used: no.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-security-code",
+  "summary": "slice-04 read in full (Desktop assistant chat client, send_to_project consumer and delivery hook, Settings → Assistant tab, platform/assistant.ts bindings, shell wiring). One major: the TS client replays an in-flight send_to_project handed over in pendingRequests and calls assistant_send_to_project again, so one approved send reaches the project session twice. This is the consumer side of w2 SEC-001, with the same dedupe_key. One info: delivered texts enter the project session as plain operator prompts, with no assistant provenance. XSS, secret handling, argv construction, regex construction, rights floor, owner/label authorization and send_to_project input checks were checked and are clean.",
+  "slices": ["slice-04"],
+  "findings": [
+    {
+      "id": "SEC-W3-001",
+      "severity": "major",
+      "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+      "line": null,
+      "quote": "for (const line of start.pendingRequests) client.handleLine(line);",
+      "problem": "On attach, the new owner replays every pending agent request from the host's snapshot. That snapshot still holds a `_keryx/assistant/send_to_project` the previous owner is still executing: its host call passed the owner check at entry and keeps waiting on delivery d1, and the detached view can never send its answer. `client.onRequest` routes SEND_TO_PROJECT_METHOD straight to `answerSendToProject(params, host.sendToProject)`. There is no dialog and no request-id dedupe, so a second `assistant_send_to_project` queues delivery d2 with the same text, and `useAssistantDeliveries` takes both in FIFO order.",
+      "impact": "Trigger: while an approved project_session_send waits for the target's session (up to 45 s, typically the target project's keryx start-up), the operator opens the Assistant view in another webview. That webview is often the target project itself, which show_project_for_assistant has just brought forward. AssistantView auto-attaches a visible detached view. Outcome: the project session receives the prompt twice. The second submission runs with no operator approval, and keryx reports one send.",
+      "suggested_fix": "Pass the JSON-RPC request id (already the third onRequest argument) through answerSendToProject → Forward → assistantSendToProject → assistant_send_to_project. The host then keeps an in-flight map from request id to a shared outcome, so a replay joins the first wait and queues no new delivery. Alternatively, drop in-flight send_to_project lines from pendingRequests and have the host answer keryx itself when the delivery reports. Add a hook test: a fake host whose start() returns an in-flight send_to_project line must produce exactly one sendToProject call per request id. Mirror the fix in dev/bridge.ts.",
+      "evidence": "Head 170188e42. useAssistantChat.ts:228 routes SEND_TO_PROJECT_METHOD to answerSendToProject with no admit or dialog step. useAssistantChat.ts:308 replays start.pendingRequests. AssistantView.tsx calls attach() when a detached view becomes visible. assistant_chat.rs:378 returns pending.snapshot() to the new owner. assistant_chat.rs:392 refuses sends from a non-owner, so the old answer never reaches keryx and the line stays pending. assistant_chat.rs:422 checks ownership once, at entry. assistant_chat.rs:432 queue_delivery mints a new delivery id with no request-id key. Every other handed-over request goes through agentRequests.ts answerAgentRequest, which raises a dialog or answers cancelled or method-not-found, so replaying it is idempotent. This is the same defect as review-security-code-w2 SEC-001.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "assistant-send-to-project-replayed-on-ownership-handover",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src/assistant/useAssistantChat.ts:308",
+          "apps/desktop/src/assistant/useAssistantChat.ts:228",
+          "apps/desktop/src-tauri/src/assistant_chat.rs:378",
+          "apps/desktop/src-tauri/src/assistant_chat.rs:432",
+          "apps/desktop/dev/bridge.ts:613"
+        ],
+        "enumeration_method": "keryx ctx rg 'SEND_TO_PROJECT_METHOD|handleLine|pendingRequests' over useAssistantChat.ts and dev/bridge.ts, plus a full read of assistant_chat.rs. Two producers hand pending requests to a new owner: the Rust snapshot at :378 and the dev bridge at :613. There is one consumer replay at useAssistantChat.ts:308. Of the two onRequest branches at :228, only send_to_project has a side effect before it answers. answerAgentRequest's branches (prepare_review is not wired here, request_permission and ask_user raise dialogs) are idempotent on replay."
+      }
+    },
+    {
+      "id": "SEC-W3-002",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/sendToProject.ts",
+      "line": null,
+      "quote": "if (surface.sendPrompt(delivery.text, sessionId)) return { sessionId };",
+      "problem": "A delivered text is submitted through the same sendPrompt and queuePrompt the operator's composer uses, so the project session and its transcript record it as an ordinary operator prompt. Nothing marks it as assistant-authored.",
+      "impact": "No reachable attacker path was shown. keryx gates project_session_send as write-risk and, under trust/auto, does not auto-run it when the turn holds untrusted content (assistant-tools.ts header). The observation is about provenance and audit: the project agent and a later reader cannot tell an assistant-sent prompt from one the operator typed.",
+      "suggested_fix": "Two steps would settle it. First, a test or trace confirming that content the assistant read from Telegram or session transcripts marks the turn untrusted before project_session_send runs under trust/auto. Second, a decision on whether delivered prompts should carry an origin marker (for example a `_meta` on session/prompt, or a transcript badge) in the project session.",
+      "evidence": "sendToProject.ts deliverToSession calls surface.sendPrompt and surface.queuePrompt with delivery.text unchanged. useAssistantDeliveries.ts binds these to useAcpSession sendPrompt and queuePrompt. keryx ctx rg 'fromAssistant|origin.*assistant' over apps/desktop/src finds no provenance marker. assistant-tools.ts lines 9-13 describe the keryx-side gate.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "assistant-delivered-prompt-has-no-provenance",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "publication": "question"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 0, "info": 1 }
+}
+```

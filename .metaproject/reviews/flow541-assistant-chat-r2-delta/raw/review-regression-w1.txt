@@ -1,0 +1,32 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "Wave 1, slice-01 (Desktop: dev bridge, src-tauri assistant_chat.rs / assistant.rs / projects.rs / lib.rs, AcpClient NO_REPLY, sendToProject, useAssistantDeliveries, useAssistantAttention, useAssistantChat New chat, Settings sections, useAcpSession arbitrate/canStartTurn, AppShell rail). Question asked: does the fix delta break a behaviour that already worked in the code that depends on these files? No break at major or above was found. Walked: (1) useAcpSession: `arbitrate` now skips a session with a keryx command in flight and the command's end calls `arbitrate(convs, target)` instead of `terminalRuns.flush(target)`. `arbitrate` still runs `terminalRuns.flush(only)` (useAcpSession.ts:650), `sendTerminalResults` already refused a command session (useAcpSession.ts:561-562), and every caller of `arbitrate` (668 releaseHold, 1257 convs effect, 1424 command end) keeps working; the only behaviour that moved is that a queued prompt now waits for the command's end instead of being sent into keryx's busy refusal. `canStartTurn` (1584) is read only by the delivery surface; `heldForCaller` is set only by loads (711), never by `newSession`, so a newSession delivery is not parked behind a hold. (2) AcpClient.answer: `NO_REPLY` returns before writing; every other RequestHandler result is unchanged (client.ts:125-139). (3) `assistant_take_delivery` now claims the front delivery; the only consumer (useAssistantDeliveries.ts:70) takes once per run and reports; a run that fails before reporting no longer re-takes the same text (which could have sent it twice) and is answered `unknown` after the host's 45+120 s wait instead. (4) `answerSendToProject` / `Forward` / `assistantSendToProject` signature and return type: the only producer is useAssistantChat.ts:228-229 and the platform wrapper; the test fakes and the assistant-platform fixture were updated in the same delta. (5) Host handover now leaves claimed sends out (`handover`); the attach path of useAssistantChat replays what it is handed, so a claimed send is answered by the host (`answer_keryx` via `AcpProcess::send_response`, process.rs:357) and an unclaimed one is still handed over. (6) projects.rs `show_project_for_assistant` returns the owner's own label when that view already shows the project; the switch path is unchanged for every other target. (7) `.rail-btn .rail-dot` only matches the Assistant/Settings buttons; project rail items are `.rail-project` (AppShell.tsx:307), so their dot position is unchanged. (8) Settings: the Telegram pre-save `readConfig()` updates the shared `config` the other sections read, which only moves their `Saved:` hints to the fresh value; RightsEditor re-reads before `rights set` and reloads on a revision mismatch. Claimed round-1 closures in this slice, checked at head from this lens: F-005, F-006, F-007, F-008, F-009, F-010, F-011 (minus the accepted re-read/`rights set` race), F-018, F-019, F-020, F-021, F-079: closed. Coverage limits: the blast-radius set holds 40 files and the cap dropped 14 (8 Desktop fixtures via App.tsx/useAcpSession.ts/AssistantSettings.tsx: app-work-row, hub-share, issue-permission-resume, issue-question-resume, reviews-account-error, settings-view, ssh-project, window-title; and src/commands/shell.ts, src/tui/tui-shell.ts, src/cli.ts, src/acp/shell-command-runners.ts, scripts/verify-native-coverage.ts, src/commands/help.ts). The four Rust files are not graph nodes (recorded unresolved), so the radius could not answer for them; I read their counterparts by hand (assistant_chat.rs <-> useAssistantChat.ts / sendToProject.ts / useAssistantDeliveries.ts, dev/bridge.ts parity, platform/assistant.ts invoke names and args, lib.rs registration). The Tauri command/event names, the dev-bridge op switch and the stdin answer path are runtime edges the code graph does not carry; they were checked by reading, not by the computed set. Not run: no test, build or live Desktop click-through (read-only lane).",
+  "slices": [
+    { "id": "slice-01", "status": "DONE", "coverage": "read in full (2531 lines); changed files opened at head where the regression path needed it" }
+  ],
+  "findings": [],
+  "prior_dispositions": [
+    { "id": "F-005", "disposition": "closed" },
+    { "id": "F-006", "disposition": "closed" },
+    { "id": "F-007", "disposition": "closed" },
+    { "id": "F-008", "disposition": "closed" },
+    { "id": "F-009", "disposition": "closed" },
+    { "id": "F-010", "disposition": "closed" },
+    { "id": "F-011", "disposition": "closed" },
+    { "id": "F-018", "disposition": "closed" },
+    { "id": "F-019", "disposition": "closed" },
+    { "id": "F-020", "disposition": "closed" },
+    { "id": "F-021", "disposition": "closed" },
+    { "id": "F-079", "disposition": "closed" }
+  ],
+  "inputs_unreadable": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```
+
+Summary: no regression at major or above in slice-01. The cap dropped 14 files from the blast radius, and the Rust files are outside the code graph; both were covered by reading the counterparts named above, not by the computed set. Dispositions are given only for the round-1 majors whose fixes fall in this slice; the other attached prior findings are outside this lens.

@@ -1,0 +1,104 @@
+STATUS: DONE
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Parent ref: `main`
+- Merge-base: `2fb767a16c6c571836fd94727429693900f66730` (head 170188e4238fa16bfd3d4846eac451d056da0d2f)
+- Scope mode: `explicit-hash-range` (the supplied slice-07.diff, with files opened at head for context)
+- Spec compliance gate: ran against flow 541 AC1-AC4 for this slice (the assistant profile, its workspace, and the three tools). Covered by the code and by `src/acp/assistant-profile.test.ts` and `src/acp/assistant-tools.test.ts`, which pass: research-evidence/verify-new-assistant-suites-1.txt shows 35 pass and 0 fail.
+
+### Summary
+Slice 07 is the agent side of the assistant chat in src/acp: the `assistant` profile, the pinned workspace, the relay seam (`asker`, `DESKTOP_ANSWERED`), and `projects_list`, `sessions_list` and `project_session_send`. I traced the race, abort-reason and withdraw paths against `client-requests.ts`, `escalation.ts askAllowTarget`, `session/paths.ts resolveProjectRoot` and `session/store.ts listSessions`, and they hold. Apart from the items already filed, I found three minor edge-case defects. All three are in how a workspace path or project path is made the same as a stored one. There are no blockers and no majors.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 3  |  info: 0
+
+### Spec Gaps (blocker)
+None detected.
+
+### Logic Bugs
+- F-001 (minor): `storeCwd` leans on a root pin that only `session/new` and `session/load` create. A `session/list`, `_keryx/session_flags` or `_keryx/session_trash` that comes before them resolves to an ancestor project.
+- F-002 (minor): the pinned `resolvedRoot` is the workspace path exactly as configured and is never resolved. A relative `KERYX_HOME` then makes `loadHeldSession` refuse the chat's own held session.
+- F-003 (minor): `projects_list` and `sessions_list` return sanitized paths and names, but `project_session_send` matches only the raw registry values. A path or name with a control character cannot be addressed by the value the list gave.
+
+### Async & Concurrency
+None detected. Checked: `raceWithAssistant` aborts with `settledBy`, and a DOMException is the reason when that is undefined, so `closeWhenSettledElsewhere` reads `settled-by-session`. `sendToProjectFor` covers an already-aborted signal, removes its listener in `finally`, and `withdraw` settles the pending request locally (`client-requests.ts:133-147`). `ensureAssistantWorkspace` handles two connections racing through EEXIST on mkdir and the `wx` flag on the pin.
+
+### Error Handling
+None detected beyond the filed items. `relayUnavailable` fails closed (it returns true on a throw, so the leg stays silent). `sendResult` treats only `opened: true` as success.
+
+### Null / Undefined Safety
+None detected.
+
+### Type Contract Violations
+None detected.
+
+### Edge Cases
+See F-001 to F-003.
+
+```json
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "Slice 07 (assistant ACP profile, pinned workspace, relay seam, assistant tools) is logically sound for the paths it targets; three minor edge-case defects where a workspace or project path is normalised in one place and compared raw in another. The already-filed items (full shell roster, takeover double delivery, $/cancel_request still delivered, queued flag dropped, desktopAnswered on a declined question, takeover answers cancelled) are not refiled.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/acp/server.ts",
+      "line": 488,
+      "quote": "return assistantWorkspace ?? requested;",
+      "problem": "`storeCwd` routes `session/list`, `_keryx/session_flags` and `_keryx/session_trash` (through `organiseTarget`) to the assistant workspace path, but it never creates the workspace or its `.keryx-root` pin. Only `registry.create`/`registry.load` do that, through `pinnedRoot()` -> `ensureAssistantWorkspace`. `listSessions` and `trashSession` run `resolveProjectRoot(workspace)` (session/store.ts:919, session/paths.ts:28-43). Without the pin, that walks up from `~/.keryx/assistant` to the nearest `.git`. On a home directory that is a git work tree, which is the case the pin exists for (assistant-profile.test.ts gitHome), the root is `~`.",
+      "impact": "Trigger: a fresh machine, so `~/.keryx/assistant` does not exist yet, with `~` a git work tree such as a dotfiles repo. A `--profile assistant` client sends `session/list` before its first `session/new`. The reply lists the sessions keyed at `~` (keryx shell sessions started in the home directory) as the assistant's own. A `session/load` of one of them then answers 'Unknown ACP session', because load pins first. A `_keryx/session_trash` with such an id would trash a session of the home project. Keryx Desktop's chat does not send `session/list` or the organise requests (apps/desktop/src/assistant has none), so no in-repo client reaches this. It is minor for that reason.",
+      "suggested_fix": "Make the pinned lookup go through the pin: `function storeCwd(requested) { return assistantWorkspace !== undefined ? ensureAssistantWorkspace(assistantWorkspace) : requested; }`. Alternatively, answer `session/list` with `[]` and refuse the organise requests while the workspace has no pin. Add a test to assistant-profile.test.ts that calls `session/list` before `session/new` under a git home.",
+      "evidence": "src/acp/server.ts:487-489 (storeCwd), 3717 (session/list), 3750 (organiseTarget, used by handleSessionFlags at 3794 and handleSessionTrash at 3831); src/acp/session.ts rootFor -> pinnedRoot only on create/load; src/session/paths.ts:28-43 walks up to `.git` or the pin; src/session/store.ts:918-940. The test `--profile assistant binds every session to the workspace` calls session/new before session/list, so the order is not covered. Related but distinct: review-architecture w4 filed storeCwd not being applied at `_keryx/routing/set` and `_keryx/hub_session_pull`. This finding is about the sites it is applied at, before the pin exists.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "assistant-storecwd-before-pin",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/acp/server.ts",
+      "line": 483,
+      "quote": "...(assistantWorkspace !== undefined ? { pinnedRoot: () => ensureAssistantWorkspace(assistantWorkspace) } : {}),",
+      "problem": "`ensureAssistantWorkspace` returns `dir` exactly as it was given, and `AcpSessionRegistry.create` stores that as `state.resolvedRoot`. `assistantWorkspaceDir()` joins `KERYX_HOME` without resolving it. If `KERYX_HOME` is relative, for example a literal `~/kx` set by a launcher that does not expand it, `resolvedRoot` is relative. `loadHeldSession` compares `resolveProjectRoot(storeCwd(cwd))` against it, and that is always absolute (`path.resolve`), so the comparison fails.",
+      "impact": "With a relative KERYX_HOME, a `session/load` of the chat's own held session is refused as 'Unknown ACP session: <id>'. That is the path Desktop's chat takes when a view re-attaches to a running process (assistant_chat.rs:350, 'initialize again and session/load the chat's session'). The session's roster `root` is also relative, so it moves with the process cwd.",
+      "suggested_fix": "Resolve the path once: `const assistantWorkspace = profile === \"assistant\" ? path.resolve(options.assistantWorkspace ?? assistantWorkspaceDir()) : undefined;`. Or have `ensureAssistantWorkspace` return `path.resolve(dir)`.",
+      "evidence": "src/acp/server.ts:476, 483, 4111 (`if (resolveProjectRoot(storeCwd(cwd)) !== state.resolvedRoot)`); src/acp/assistant-workspace.ts returns `dir` as given; src/lib/keryx-home.ts:16-20, 40-41 (no path.resolve); src/session/paths.ts:29 (`path.resolve(cwd)`).",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "dedupe_key": "assistant-workspace-unresolved-root",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "src/acp/assistant-tools.ts",
+      "line": 100,
+      "quote": "const byAddress = projects.filter((entry) => entry.path === requested || entry.path === identity || entry.projectId === requested);",
+      "problem": "`projects_list` returns `name: sanitizeForDisplay(entry.displayName)` and `path: sanitizeForDisplay(entry.path)` (line 169), and `sessions_list` returns a sanitized `project` (line 194). `resolveProject` matches only the raw `entry.path` and `entry.displayName`. A registered path or name that holds a control character is therefore shown to the model in a form `project_session_send` cannot match.",
+      "impact": "Trigger: a registered project whose directory name contains a control character. This is the case the sanitizing was added for (project-registry.ts:628-634). The model copies the path from `projects_list`, as the tool description tells it to, and gets '\"…\" is not in the project registry'. If the name is also shared, the ambiguity error tells it to 'pass the project's path', which fails in the same way. Only the projectId still works.",
+      "suggested_fix": "Also match `sanitizeForDisplay(entry.path) === requested` and `sanitizeForDisplay(entry.displayName).toLowerCase() === wanted`, keeping the ambiguity check. Or tell the model to use `projectId` and make the ambiguity error name the projectIds rather than the paths.",
+      "evidence": "src/acp/assistant-tools.ts:98-114 (resolveProject), 169, 194; src/lib/project-registry.ts:635 (sanitizeForDisplay strips C0/C1 controls).",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "assistant-sanitized-path-unaddressable",
+      "location_class": "in-diff"
+    }
+  ],
+  "slices": [
+    { "id": "slice-07", "status": "DONE", "coverage": "read in full (2507 lines); context read at head: server.ts session/new, session/load, organise handlers; client-requests.ts withdraw/cancel; session/paths.ts; session/store.ts listSessions; escalation.ts askAllowTarget; project-registry.ts projectIdentity/listProjects/sanitizeForDisplay; keryx-home.ts" }
+  ],
+  "follow_ups": [
+    "src/commands/acp.ts:566 still gates the Telegram session preview on `profile === \"shell\"` (outside this slice); confirm with the slice owner that excluding the assistant profile is intended."
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 3, "info": 0 }
+}
+```
+
+Routing audit: graph_used: no (not-relevant: the slice was supplied, and callers were found with keryx ctx rg); wiki_used: no (not-relevant: the flow's acceptance criteria and the code comments were enough); ctx_used: yes (keryx ctx rg/read); raw_rg_used: no.

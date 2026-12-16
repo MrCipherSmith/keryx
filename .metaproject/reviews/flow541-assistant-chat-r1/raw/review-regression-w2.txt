@@ -1,0 +1,92 @@
+STATUS: DONE_WITH_CONCERNS
+
+review-regression, flow 541, round 1, wave 2 of 6 (scope B). Slice read in full: slice-03.
+
+## Summary
+
+Slice-03 holds the Desktop host side of the assistant chat:
+- apps/desktop/dev/bridge.ts
+- src-tauri/src/assistant.rs, assistant_chat.rs (new), bridge.rs, lib.rs, projects.rs
+- apps/desktop/src/App.tsx, acp/client.ts
+- assistant/AssistantChat.tsx (new) and assistant/AssistantStatus.tsx (new; the old AssistantView body moved here)
+
+No regression found. Findings: 0.
+
+### What the radius could and could not answer for this slice
+
+Only some of this slice's dependents are in the computed set. I checked each of them, and none imports a slice-03 file:
+- src/tui/modal-host.ts, src/tui/shell-chrome.ts, src/tui/ask-user-bridge.ts, src/tui/composer-choice.ts and src/harness/tool/builtin/ask-user-tool.ts have the edge "-> AssistantChat.tsx".
+- apps/desktop/src/project/GitHubSettings.tsx has the edge "-> AssistantStatus.tsx".
+- apps/desktop/src/session/Transcript.tsx has the edge "-> AssistantView.tsx".
+
+`keryx ctx rg` for "assistant/AssistantChat|assistant/AssistantStatus|assistant/AssistantView|AssistantStatus" over these files and Approvals.tsx returned no matches. The edges look like name collisions in the graph, not real imports, so the set did not reach this slice's real consumers.
+
+The Rust files and dev/bridge.ts look like some of the 34 changed files that are not in the code graph. For them the radius is unknown, not empty. I replaced the graph with a manual walk over the callers of every changed signature or behaviour in this slice.
+
+### Manual caller walk
+
+**bridge.rs: `spawn_bridge` now takes a `Route` instead of `label: &str`.** It has three callers (bridge.rs:441, :482, :538), found with `keryx ctx rg "spawn_bridge\("`:
+- `launch_local` and `launch_ssh` pass `Route::View(label)`. Their events are the same as on base: acp://message, acp://error and acp://exit go to the same label.
+- `launch_assistant` is new.
+
+**bridge.rs: visibility changes.** `session` is now pub(crate), `ExitPayload` is pub(crate) and `StartInfo` derives Debug. No behaviour changes. `acp_send` still looks the session up by the webview label. The `"assistant"` key cannot be taken by any view label (views are project-N, main and window-N).
+
+**projects.rs: `switch_project_view` now returns `(bool, String)`.** It has two callers: `switch_project` (:1001, which destructures `(changed, _)`) and the new `show_project_for_assistant`.
+- `switch_project` keeps base behaviour. The restore-to-catalog step is moved into `restore_to_catalog` without change.
+- All `return` arms of `switch_project_view` keep the base `changed` values: `false` for the already-in-front case, `true` otherwise.
+
+**projects.rs: `release()` now also calls `AssistantChat::view_closed`.** It has two callers (:674 and :858).
+- `AssistantChat` is registered with `.manage(...)` in lib.rs, so `app.state::<AssistantChat>()` cannot panic.
+- Lock order is safe. `release` takes ChatInner on its own, and no ChatInner holder takes the ProjectWindows lock:
+  - `assistant_send_to_project` drops `owner()` before `show_project_for_assistant`.
+  - `open_identity` drops the ProjectWindows guard at the end of its `collect` statement.
+
+**client.ts: new optional `idPrefix` argument on the `AcpClient` constructor.** When it is left out, ids are the same numbers as on base. The `Id` type was already `number | string`, so response matching (`pending.get(msg.id)`) is unchanged for existing clients.
+
+**App.tsx: `useAssistantDeliveries(s)` now runs in every ProjectWindow.**
+- Once the session leaves "wait", it calls `assistant_take_delivery`, and it subscribes to assistant://delivery.
+- Invoke errors are swallowed inside the hook.
+- The App-rendering fixtures under src/test answer `assistant_take_delivery` with null. These are app-navigation, app-work-row, app-fix-findings, window-title, ssh-project and reviews-account-error.
+- The `Welcome.onAssistant` prop is optional (Welcome.tsx:19), and so is `SettingsView.assistant` (SettingsView.tsx:93). The settings-view and telegram-serve-settings fixtures that render SettingsView without it still type-check.
+
+**App.tsx: the Assistant view is now a `RetainedView`, not a conditional mount.**
+- `RetainedView` (App.tsx:222) mounts only on the first visit, so a project window does not start the assistant chat until the user opens it.
+- The hidden chat raises no `PermissionDialog` or `AskUserDialog` while hidden (AssistantChat.tsx guards both with `visible`). So it does not register an overlay layer that would turn off the window shortcuts (`overlayOpen()` in App.tsx:583 and AppShell.tsx:137).
+- `AssistantStatus` does not poll while hidden.
+
+**AssistantView's `load` and `pollMs` props.** They are kept on the new `AssistantView` signature (AssistantView.tsx:23). The old AssistantView.dom.test.tsx was renamed to AssistantStatus.dom.test.tsx in the change, so no unchanged consumer is left behind.
+
+**dev/bridge.ts.** The new `open(ws)` handler and the additions to `close(ws)` only add work. The existing project process stop, watcher removal and attachment cleanup run as before.
+
+### Coverage
+
+- The set is capped: 120 of 427 candidate files were dropped (blast_radius_max_files=40) and are listed in chunks.json. This wave does not cover them.
+- 34 changed files are not in the code graph. Their radius is unknown, not empty.
+- The other hop-1 entries in the set lead to src/session/paths.ts, src/commands/agent.ts, src/acp/server.ts, src/assistant/* and useAcpSession.ts. Those files are in other slices and other waves.
+
+### Tests
+
+The tests-to-run output was not yet available: research-evidence/verify-tests-to-run-1.txt was missing when I looked. I ran no tests.
+
+### Routing audit
+
+- graph_used: no. I used the computed blast-radius set given in the brief.
+- wiki_used: not-relevant.
+- ctx_used: yes (`keryx ctx rg` and `keryx ctx read`).
+- raw_rg_used: no.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-regression",
+  "summary": "Scope B, slice-03 (Desktop host side of the assistant chat). 0 findings. The changed Rust signatures were walked by hand over every caller, because the Rust files and dev/bridge.ts appear to be among the 34 changed files missing from the code graph: spawn_bridge(label -> Route) has 3 callers, switch_project_view(bool -> (bool, String)) has 2, and release() now calls AssistantChat::view_closed (2 callers; the state is managed and the lock order is safe). Also walked: AcpClient idPrefix (default unchanged), App.tsx useAssistantDeliveries in every ProjectWindow (errors swallowed; fixtures answer null), the Assistant view as a RetainedView (mounts on first visit; hidden chat raises no overlay), and the optional Welcome.onAssistant and SettingsView.assistant props. None breaks existing behaviour. Concerns: (1) the set's edges into slice-03 (src/tui/* -> AssistantChat.tsx, GitHubSettings -> AssistantStatus, Transcript -> AssistantView) are spurious: none of those files imports a slice-03 file. (2) 120 of 427 candidates were dropped by the cap, and 34 changed files are unresolved. (3) The tests-to-run output was not yet available; no tests were run.",
+  "findings": [],
+  "slices": ["slice-03"],
+  "inputs_unreadable": [],
+  "follow_ups": [
+    "The blast-radius graph links src/tui/modal-host.ts, shell-chrome.ts, ask-user-bridge.ts, composer-choice.ts, src/harness/tool/builtin/ask-user-tool.ts, apps/desktop/src/project/GitHubSettings.tsx and apps/desktop/src/session/Transcript.tsx to slice-03 files that none of them imports. The real consumers of the Rust host changes (apps/desktop/src-tauri/src/*) and dev/bridge.ts are outside the graph. This wave covered them by a manual caller walk only."
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```

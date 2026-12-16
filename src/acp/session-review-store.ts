@@ -20,17 +20,33 @@ export function reviewLaunchOptions(value: unknown): DeskReviewOptions | undefin
   return value === undefined ? undefined : parseDeskReviewOptions(value);
 }
 
-/** The review a session runs, as its host started it: `options` when the host sent launch settings with it. */
-export interface HostedSessionReview { readonly options?: DeskReviewOptions }
+/**
+ * The review a session runs, as its host started it: `options` when the host sent launch settings with it, and the
+ * review's id (`managedReview.reviewId`) so a later turn of the same review can be told apart from another review's.
+ */
+export interface HostedSessionReview { readonly options?: DeskReviewOptions; readonly reviewId?: string }
 
 const FILE = "review-launch.json";
+const REVIEW_ID = /^[a-z0-9][a-z0-9-]*$/;
+
+/**
+ * What a managed review turn leaves the session holding. A turn with launch settings replaces them. A turn without
+ * them (a Continue, a Resume) keeps the settings the session holds for the SAME review, so a continued round still
+ * dispatches its reviewers on the operator's model pools; for another review, or a record that names no review, it
+ * holds none, so an earlier review's pools never route a later review's reviewers.
+ */
+export function hostedReviewForTurn(reviewId: string, options: DeskReviewOptions | undefined, held: HostedSessionReview | undefined): HostedSessionReview {
+  if (options) return { options, reviewId };
+  if (held?.reviewId === reviewId && held.options) return { options: held.options, reviewId };
+  return { reviewId };
+}
 
 /** Record the review the host started in the session stored at `dir`. Returns false when it could not be written. */
 export function writeHostedSessionReview(dir: string, review: HostedSessionReview): boolean {
   const file = path.join(dir, FILE);
   const temp = `${file}.${process.pid}.tmp`;
   try {
-    writeFileSync(temp, `${JSON.stringify({ version: 1, ...(review.options && { options: review.options }) })}\n`, { mode: 0o600 });
+    writeFileSync(temp, `${JSON.stringify({ version: 1, ...(review.reviewId && { reviewId: review.reviewId }), ...(review.options && { options: review.options }) })}\n`, { mode: 0o600 });
     renameSync(temp, file);
     return true;
   } catch {
@@ -48,7 +64,9 @@ export function readHostedSessionReview(dir: string): HostedSessionReview | unde
     const raw: unknown = JSON.parse(readFileSync(path.join(dir, FILE), "utf8"));
     if (!raw || typeof raw !== "object" || Reflect.get(raw, "version") !== 1) return undefined;
     const options: unknown = Reflect.get(raw, "options");
-    return options === undefined ? {} : { options: parseDeskReviewOptions(options) };
+    const id: unknown = Reflect.get(raw, "reviewId");
+    const reviewId = typeof id === "string" && REVIEW_ID.test(id) ? { reviewId: id } : {};
+    return options === undefined ? reviewId : { options: parseDeskReviewOptions(options), ...reviewId };
   } catch {
     return undefined;
   }

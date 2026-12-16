@@ -28,6 +28,25 @@ test("launch rechecks access-verified state and the exact GitHub range", () => {
   expect(() => assertReviewLaunch(withBadge({ active: false, ready: false, outdated: { headSha: revision.headSha, state: "completed" } }), revision, false)).not.toThrow();
 });
 
+test("a fresh restart is not refused for an interrupted round or an existing result, but still is while a review runs", () => {
+  const review = { ...revision, number: key.number, open: true };
+  const withBadge = (localReview: NonNullable<DeskRunSnapshot["review"]>["localReview"]): DeskRunSnapshot => ({
+    version: 1, runs: [], review: { ...review, localReview },
+  });
+  expect(() => assertReviewLaunch(withBadge({ active: false, ready: false, runState: "interrupted" }), revision, true, true)).not.toThrow();
+  expect(() => assertReviewLaunch(withBadge({ active: false, ready: true, source: "session" }), revision, false, true)).not.toThrow();
+  expect(() => assertReviewLaunch(withBadge({ active: true, ready: false }), revision, true, true)).toThrow("already running");
+  expect(() => assertReviewLaunch({ version: 1, runs: [], review: { ...review, headSha: "c".repeat(40) } }, revision, true, true)).toThrow("stale:");
+});
+
+test("a restart's state open command carries --fresh; other starts do not", () => {
+  expect(reviewStateOpenCommand({ key, revision, sessionId: "s1", fresh: true })).toMatch(/ --source desktop --fresh$/);
+  expect(reviewStartTurn({ key, revision, sessionId: "s1", fresh: true })).toContain("--fresh");
+  expect(reviewStateOpenCommand({ key, revision, sessionId: "s1" })).not.toContain("--fresh");
+  // The transcript receipt still reads a restart's turn.
+  expect(reviewLaunchReceipt(reviewStartTurn({ key, revision, sessionId: "s1", options, fresh: true }))?.headSha).toBe(revision.headSha);
+});
+
 test("AC5 the start turn names the skill, the PR, the reviewed range and the exact state open command", () => {
   const text = reviewStartTurn({ key, revision, sessionId: "nav-session", options });
   const settings = deskOptionsKey(options);

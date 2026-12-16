@@ -1,0 +1,82 @@
+STATUS: DONE_WITH_CONCERNS
+
+Reviewer review-testing-practices, flow 541, round 1, wave 4 of 4, slice-09 read in full. Read-only: allowed_tools read-only, exec_budget_s 0, so no mutation was run. The mutation pass was skipped; mutant_candidates below list what would run. Mutants run: 0 of 7 listed (7 not reached, by budget). No mutation result is claimed anywhere in this report. The tests-to-run and new-assistant-suites evidence (35 pass) shows green, which says nothing about whether the added gates can fail.
+
+Method: for each gate the slice added or changed I looked for the nearest suite with `keryx ctx rg` over test files. Findings 1 to 4 rest on that search, not on an executed mutation, so they are minor/info as the contract requires.
+
+REVIEW_RESULT
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-testing-practices",
+  "slices": ["slice-09"],
+  "findings": [
+    {
+      "id": "F-001",
+      "path": "src/commands/acp.ts",
+      "line": 475,
+      "quote": "if (!isShellBehaviourProfile(run.profile)) {",
+      "severity": "minor",
+      "evidence": "Changed from `run.profile !== \"shell\"` so the assistant profile gets the session sync sender. The only serveWithSessionSync calls in tests are src/commands/acp.test.ts:440 and :461 (profile \"shell\") and :468 (profile \"editor\"); a search for `assistant` in acp.test.ts returns nothing, and src/acp/assistant-profile.test.ts has no serveWithSessionSync call. No fixture passes profile \"assistant\", so the input that separates this gate from the old `!== \"shell\"` condition is never built. Reverting to `run.profile !== \"shell\"` should leave the suite green. This is read from the test files; no mutation was run.",
+      "impact": "An assistant chat server would silently stop uploading its recorded turns, and the suite would not notice. The next edit of this gate is unprotected.",
+      "suggested_fix": "Add a serveWithSessionSync case with profile \"assistant\" beside acp.test.ts:440 asserting the sender starts, flushes and stops, and keep the \"editor\" case asserting it does not.",
+      "confidence": 0.8
+    },
+    {
+      "id": "F-002",
+      "path": "src/commands/acp.ts",
+      "line": 567,
+      "quote": "...(isShellBehaviourProfile(profile) && resolution.kind === \"ready\" && resolution.source !== \"fixture\" ? {",
+      "severity": "minor",
+      "evidence": "Changed from `profile === \"shell\"`. A search for `routingProviders` across the src/acp test files returns no match (exit 1), so no test pins that the assistant profile receives the routing catalogue loader through this spread. The spread sits inside acpCommand's server options, which the unit suites do not drive. Unverified by execution.",
+      "impact": "If the assistant profile loses routingProviders, review tier planning inside the assistant chat would degrade with no failing test.",
+      "suggested_fix": "Extract the options builder, or assert through a process-level test that an assistant-profile server answers a tier lookup. Otherwise accept the gap and say so.",
+      "confidence": 0.6
+    },
+    {
+      "id": "F-003",
+      "path": "src/commands/agent.ts",
+      "line": 6752,
+      "quote": "const refusedWriteBeforeApproval = tool.refuseBeforeApproval?.(input);",
+      "severity": "info",
+      "evidence": "The new block refuses a write-risk call before the operator is asked. src/acp/assistant-tools.test.ts:419 calls `byName[\"project_session_send\"].refuseBeforeApproval` directly on the tool, so the tool's refusal logic is pinned. No test among the src/commands agent*.test.ts files mentions refuseBeforeApproval or project_session_send, so the driver wiring is not shown to be pinned: deleting this block would leave a tool whose refusal is never consulted before approval. Another suite may cover it through the ACP server (not read: outside the slice); the existing delegate-path wiring at agent.ts:6674 is a separate branch. Predicted, not run: info at best.",
+      "impact": "If the block is lost or moved after the approval request, the operator is asked to approve a send that cannot run, which is the behaviour this change set out to remove.",
+      "suggested_fix": "Add a driver-level test with a write-risk tool whose refuseBeforeApproval returns a refusal and a requestApproval spy; assert the spy is never called, the result is the refusal, and confirmationDeclined ran for a card token.",
+      "confidence": 0.5
+    },
+    {
+      "id": "F-004",
+      "path": "src/commands/assistant.ts",
+      "line": 384,
+      "quote": "if (input.isTTY === true) throw new Error(\"standard input is a terminal\");",
+      "severity": "info",
+      "evidence": "readPipedStdin is exported and is the default reader for `rights set`. Every test injects `readInput`; a search finds only two matches of readPipedStdin in src, both in assistant.ts. The terminal refusal and the exit code 2 it leads to (runRightsSet catch) are therefore reached only with a stub that throws. Nothing reads real stdin in a test. Read from the test files; not run.",
+      "impact": "A change that makes a `rights set` typed at a prompt hang instead of failing would pass the suite.",
+      "suggested_fix": "Unit-test readPipedStdin with a fake stdin (isTTY true throws; a Readable of two chunks returns their concatenation), or run the CLI as a child with stdin closed.",
+      "confidence": 0.5
+    }
+  ],
+  "mutant_candidates": [
+    { "id": "M1", "file": "src/commands/acp.ts", "anchor": "if (!isShellBehaviourProfile(run.profile)) {", "replacement": "if (run.profile !== \"shell\") {", "kind": "behavior", "suite": "src/commands/acp.test.ts" },
+    { "id": "M2", "file": "src/commands/acp.ts", "anchor": "...(isShellBehaviourProfile(profile) && resolution.kind === \"ready\"", "replacement": "...(profile === \"shell\" && resolution.kind === \"ready\"", "kind": "behavior", "suite": "src/acp/assistant-profile.test.ts" },
+    { "id": "M3", "file": "src/commands/agent.ts", "anchor": "if (refusedWriteBeforeApproval !== undefined) {", "replacement": "if (refusedWriteBeforeApproval === undefined && false) {", "kind": "behavior", "suite": "src/acp/assistant-tools.test.ts" },
+    { "id": "M4", "file": "src/commands/assistant.ts", "anchor": "if (input.isTTY === true) throw new Error(\"standard input is a terminal\");", "replacement": "if (input.isTTY === false) throw new Error(\"standard input is a terminal\");", "kind": "behavior", "suite": "src/commands/assistant.test.ts" },
+    { "id": "M5", "file": "src/commands/assistant.ts", "anchor": "const outcome = loaded.reason.startsWith(\"config.json cannot be read\") ? \"unreadable\" : \"invalid\";", "replacement": "const outcome = loaded.reason.startsWith(\"config.json cannot be read\") ? \"invalid\" : \"unreadable\";", "kind": "behavior", "suite": "src/commands/assistant.test.ts" },
+    { "id": "M6", "file": "src/commands/assistant.ts", "anchor": "if (positionals(rest, [HIDDEN_DIR_FLAG]).length > 0 || rest.some((word) => word.startsWith(\"--\") && word !== HIDDEN_DIR_FLAG)) {", "replacement": "if (positionals(rest, [HIDDEN_DIR_FLAG]).length > 0) {", "kind": "behavior", "suite": "src/commands/assistant.test.ts" },
+    { "id": "M7", "file": "src/session/paths.ts", "anchor": " || existsSync(path.join(dir, PROJECT_ROOT_PIN_FILE))", "replacement": "", "kind": "behavior", "suite": "src/acp/assistant-profile.test.ts" }
+  ],
+  "mutants_run": 0,
+  "mutants_not_reached": 7,
+  "notes": "M4 to M7 are expected to be killed on reading (M5: the unreadable test in config show; M6: the `--token=` and `--token <value>` argv cases; M7: assistant-profile.test.ts:108-114), so they are listed for the table, not as suspected survivors. M1 to M3 are the suspected survivors. Nothing was executed."
+}
+
+Summary
+
+Test-practice quality of the slice is good. The new config set, set-users, set-topic, config show and set-token tests assert behaviour: exit code, stderr naming the key and the loader's own message, and the file left byte for byte after a refusal. Each loop puts the failing case in the assertion payload. Fixtures use a seeded config, the injected `readSecret` and `readInput` seams and a temp dir, with no real network, no real clock and no sleeps. The token-never-printed tests check both stdout and stderr, and the argv test also asserts the secret reader was never asked.
+
+Notes (not findings):
+- The negative-only assertions in the refusal loops sit beside positive tests (each settable key writes), so they pass the "path ran" check.
+- The chmod 0o644 half of the tokenSet test is guarded by `process.platform !== "win32"`, so Windows runs only the positive half: acceptable, and stated in the test.
+- The pin-file branch of resolveProjectRoot is covered by assistant-profile.test.ts lines 108 to 114.
+- About 67 `src/acp` child-channel failures from the local git-templates hook are environmental and not counted against this change.
+
+Counts: blocker 0, major 0, minor 2, info 2.

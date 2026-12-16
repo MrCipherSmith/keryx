@@ -1,0 +1,80 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "541",
+  "dispatch_id": "541-T21",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Fix review-frontend findings: stale config writes in Model and timing and Telegram topic, chat-model conflict, restart after unmount, rights scope reset, rights read cap",
+    "description": "Review findings to fix are in two packages. Look each one up by `id` in that package's findings.json and read its problem, impact, evidence, suggested_fix and any class_scope. Round 1 (.metaproject/reviews/flow541-assistant-chat-r1/findings.json): F-175, F-176, F-177, F-178. Round 2 (.metaproject/reviews/flow541-assistant-chat-r2-delta/findings.json): F-049. The raw reviewer replies are in each package's raw/review-frontend-w*.txt. Every fix needs a regression test that fails at HEAD 887118989 and passes after the fix; say in the result how you saw it fail. Keep the operator decisions and accepted behaviours of earlier tasks. The chat model is a pair written together; T18/T19/T20 already refuse 'changed elsewhere' writes in RightsEditor, Telegram (chat id/users) and ChatModelSection. Reuse that same re-read-and-refuse pattern and its wording, and do not invent a new one.\n\nFindings:\nF-175 (major), plus the same defect at TelegramSection's topic field (merged W2-F1): ModelTimingSection and the Telegram topic compare a draft taken at load with the live config, then write back values they never re-read. A deadline or tier changed in the CLI or another window is silently reverted. Fix: re-read the config before writing and refuse with the existing 'changed elsewhere, reloaded' message when any key this section would write differs from what it loaded. Write only the keys the operator actually changed.\nF-049 (r2, minor): on a refused save, ChatModelSection's conflict path overwrites the operator's picked pair (setDraft(now)) and files the section-wide 'changed elsewhere' / 'could not be re-read' message as an error on the Chat provider field. Fix it the way the other sections handle a conflict: keep or reload consistently with TelegramSection/RightsEditor after T18, and show section-level messages at section level.\nF-176 (minor): useAssistantChat restart awaits host.stop() and then calls connect() without checking that the view is still mounted or the generation unchanged. Fix: capture the generation and return if it changed or the view unmounted.\nF-177 (minor): after the RightsEditor 'rights changed since this tab loaded' reload, a selected scope that is no longer in the file stays selected. Fix: reset the scope to a valid one (default) after a reload when it is gone.\nF-178 (minor): `rights set` accepts up to 256 KiB, but `rights show` reads are capped at 64 KiB in apps/desktop/src-tauri/src/assistant.rs and apps/desktop/dev/bridge.ts. Make the read cap at least the write cap, using one shared constant per side, and test it.\n\nRun `cd apps/desktop && bun test src`, `bun run build`, and in apps/desktop/src-tauri `cargo test assistant` and `cargo clippy --all-targets -- -D warnings`. Do not run any cargo build that writes outside apps/desktop/src-tauri/target. Disk space is limited.",
+    "intent": "Fix review-frontend's stale-write major and five minors in Desktop, each with a red-then-green regression test"
+  },
+  "acceptance_criteria": [
+    "AC10: Settings has an Assistant tab in both the project window and the welcome screen that loads without a project connection and shows process status with start/stop, Telegram (token set or not set, chat id, allowed users, topic, connection error class), tiers, deadline and the rights editor. [verify: exec `cd apps/desktop && bun test src/shell/SettingsView.dom.test.tsx src/assistant`]",
+    "AC11: Failure scenario: in the Assistant tab a save the CLI refuses (invalid config value, floor class set to `answer`, invalid token, start failure) shows an inline error naming the field or class, keeps the previously saved values on screen, and a retry after correction saves once. [verify: exec `cd apps/desktop && bun test src/assistant`]",
+    "AC12: The Rust side launches the assistant ACP process apart from project sessions without registering it as a project, forwards `send_to_project` to the target project's window (opening it when closed), and exposes the settings commands; each new command has its `dev/bridge.ts` mirror. [verify: exec `cd apps/desktop/src-tauri && cargo test assistant`]",
+    "AC16: Failure scenario: when the assistant launch fails with a `--profile assistant` usage error the assistant view shows an \"update keryx\" message instead of the project noShell fatal, and when the assistant agent process exits the view offers a restart that starts exactly one new process. [verify: exec `cd apps/desktop && bun test src/assistant`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T21.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "apps/desktop/src/assistant/settings/ModelTimingSection.tsx",
+    "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+    "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+    "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+    "apps/desktop/src/assistant/settings/api.ts",
+    "apps/desktop/src/assistant/useAssistantChat.ts",
+    "apps/desktop/src/platform/assistant.ts",
+    "apps/desktop/src-tauri/src/assistant.rs",
+    "apps/desktop/dev/bridge.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T21.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
+    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`.",
+    "Touch only apps/desktop/** files this task needs. Do not touch src/** or docs/**."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-16T07:38:01Z",
+    "created_by": "flow-orchestrator"
+  }
+}

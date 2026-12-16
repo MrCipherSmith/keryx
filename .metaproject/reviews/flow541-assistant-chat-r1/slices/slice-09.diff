@@ -1,0 +1,1522 @@
+--- src/commands/acp.ts
+@@ 1,58 @@
+ // `keryx acp` — Agent Client Protocol agent server over stdio (flow 285).
+ //
+ // Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout (`../acp/framing.ts`)
+ // and answers `initialize`, `session/new`, `session/prompt`, `session/cancel`,
+ // `session/list`, `session/load` and `session/set_config_option`
+ // (`../acp/server.ts`); every other agent
+ // method ACP defines is refused with `-32601` (`../acp/protocol.ts`'s
+ // `ACP_REFUSED_AGENT_METHODS`). Nothing but protocol frames may ever reach
+ // stdout — every diagnostic below goes to stderr, matching the transport's
+ // own MUST NOT ("a stray console.log corrupts the stream", `context.md` §0).
+ 
+ import { randomUUID } from "node:crypto";
+-import { ACP_PROFILES, DEFAULT_ACP_PROFILE, isAcpProfile, type AcpProfile } from "../acp/profile";
++import { ACP_PROFILES, DEFAULT_ACP_PROFILE, isAcpProfile, isShellBehaviourProfile, type AcpProfile } from "../acp/profile";
+ import { MAX_HELD_SESSIONS, runAcpServer } from "../acp/server";
+ import { loadAcpFixture } from "../acp/fixture-provider";
+ import { acpModelChoice, type AcpModelChoice, type AcpModelSource, type AcpTurnSettings } from "../acp/models";
+ import { loadRoutingProviders } from "./routing-providers";
+ import { FakeProvider } from "../harness/provider/fake-provider";
+ import type { ProviderPort } from "../harness/provider/types";
+ import { envWithSavedApiKeys, loadShellConfig, shellConfigPath, updateShellConfig, withSavedBaseUrls } from "../lib/shell-config";
+ import { sessionSyncExitFlush, startSessionSyncSender } from "../session/sync/sender";
+ import { sessionSyncOutcomeObserver } from "../session/sync/status";
+ import { resolveAgentMaxOutputTokens, resolveReasoningEffort } from "./agent";
+ import { resolveModelsForPicker, resolveProviderModelParamsByName } from "./providers";
+ import { detectProviders, type DetectedProvider } from "./select";
+ import { GRANT_REFRESH_TIMEOUT_MS, realMakeProvider, resolveTuiStartup } from "./shell";
+ import packageJson from "../../package.json" with { type: "json" };
+ 
+ export interface ParsedAcpArgs {
+   /** `undefined` = no flag: resolved the way `keryx shell` resolves it (see `resolveAcpProvider`). */
+   provider?: string;
+   model?: string;
+   baseUrl?: string;
+   /** Test-only: a deterministic scripted provider (`../acp/fixture-provider.ts`), never used in production. */
+   fixture?: string;
+   dataDir?: string;
+   /**
+-   * `--profile <editor|shell>` exactly as given (validated by `resolveAcpProfile`).
++   * `--profile <editor|shell|assistant>` exactly as given (validated by `resolveAcpProfile`).
+    * `""` when the flag had no value.
+    */
+   profile?: string;
+ }
+ 
+ /** The profile `--profile` selects, or the usage error to exit 2 with. */
+ export function resolveAcpProfile(parsed: ParsedAcpArgs): { ok: true; profile: AcpProfile } | { ok: false; message: string } {
+   if (parsed.profile === undefined) return { ok: true, profile: DEFAULT_ACP_PROFILE };
+   if (isAcpProfile(parsed.profile)) return { ok: true, profile: parsed.profile };
+   const given = parsed.profile.length === 0 ? "--profile needs a value" : `unknown --profile "${parsed.profile}"`;
+   return { ok: false, message: `keryx acp: ${given}; choose one of: ${ACP_PROFILES.join(", ")}` };
+ }
+ 
+ export function parseAcpArgs(args: readonly string[]): ParsedAcpArgs {
+   const parsed: ParsedAcpArgs = {};
+   for (let i = 0; i < args.length; i += 1) {
+     const arg = args[i];
+     const value = args[i + 1];
+     if (arg === "--provider") {
+       if (value !== undefined) parsed.provider = value;
+
+--- src/commands/acp.ts
+@@ 446,495 @@
+ /**
+  * Save an explicitly chosen model as `keryx shell`'s saved provider/model (the
+  * keys its `/model` writes), so the terminal and the desktop start new sessions
+  * on the same one. A choice without a base URL clears a stale saved one.
+  */
+ export function rememberAcpModel(choice: AcpModelChoice, configDir?: string): void {
+   updateShellConfig(({ baseUrl: _dropped, ...rest }) => ({
+     ...rest,
+     provider: choice.providerId,
+     model: choice.modelId,
+     ...(choice.baseUrl !== undefined ? { baseUrl: choice.baseUrl } : {}),
+   }), configDir);
+ }
+ 
+ /**
+  * Runs the agent server with the session sync sender of this process beside it (hub-session-sync 5.2): one sender,
+  * on the data directory the sessions are stored under. Every upload outcome and every change of a session's outbox
+  * record goes to the status feed the server sends `_keryx/session_sync` updates from. When the server settled, having
+  * finalized its sessions, the sender gets one bounded flush and is stopped; the flush never rejects.
+  *
+- * Only the `shell` profile gets a sender: it is the one whose turns are recorded. An `editor` profile server records
++ * Only the shell-behaviour profiles (`shell`, `assistant`) get a sender: theirs are the turns that are recorded. An `editor` profile server records
+  * nothing, so it sends nothing and its exit does not wait on the network. The process knows no checkout at start;
+  * each recorded turn names its own.
+  */
+ export async function serveWithSessionSync(
+   run: { profile: AcpProfile; dataDir: string | undefined },
+   serve: () => Promise<void>,
+   start: typeof startSessionSyncSender = startSessionSyncSender,
+ ): Promise<void> {
+-  if (run.profile !== "shell") {
++  if (!isShellBehaviourProfile(run.profile)) {
+     await serve();
+     return;
+   }
+   const note = sessionSyncOutcomeObserver(run.dataDir);
+   const sessionSync = start({
+     ...(run.dataDir !== undefined ? { dataDir: run.dataDir } : {}),
+     onOutcome: note,
+     onRecorded: note,
+   });
+   try {
+     await serve();
+   } finally {
+     await sessionSyncExitFlush(() => sessionSync)();
+     sessionSync.stop();
+   }
+ }
+ 
+ export async function acpCommand(args: string[]): Promise<void> {
+   if (args[0] === "help" || args.includes("--help") || args.includes("-h")) {
+     printHelp();
+
+--- src/commands/acp.ts
+@@ 547,587 @@
+       shutdown: shutdown.signal,
+       input: process.stdin,
+       write: (chunk) => {
+         process.stdout.write(chunk);
+       },
+       logError,
+       ...(resolution.kind === "ready"
+         ? {
+             provider: resolution.provider,
+             providerId: resolution.providerId,
+             modelId: resolution.modelId,
+             turnSettings: resolution.turnSettings,
+             ...(resolution.models !== undefined ? { models: resolution.models } : {}),
+       // An explicit model switch is keryx shell's saved selection too (the keys its /model saves).
+       rememberModel: (choice) => rememberAcpModel(choice),
+           }
+         : { providerUnavailable: resolution.message, providerId: "", modelId: "" }),
+       agentInfo: { name: "keryx", version: packageJson.version },
+       profile,
+       ...(profile === "shell" && process.env.KERYX_DESKTOP_TELEGRAM_PREVIEW === "1" ? { telegramSessionEnabled: true } : {}),
+-      ...(profile === "shell" && resolution.kind === "ready" && resolution.source !== "fixture" ? {
++      ...(isShellBehaviourProfile(profile) && resolution.kind === "ready" && resolution.source !== "fixture" ? {
+         // The same loader `keryx review tier` reads from inside a session, so a plan and its dispatch see one catalogue.
+         routingProviders: (force: boolean) => loadRoutingProviders(force, { baseUrl: parsed.baseUrl }),
+       } : {}),
+       // The shell profile's `spawn_subagent` builds a child's provider the way `keryx shell` does.
+       makeProvider: realMakeProvider(() => {}),
+       ...(parsed.dataDir !== undefined ? { dataDir: parsed.dataDir } : {}),
+       idSeq: () => randomUUID(),
+     }));
+   } finally {
+     process.off("SIGTERM", onSignal);
+     process.off("SIGINT", onSignal);
+   }
+   if (signalled !== undefined) {
+     // stdin is still being read by nothing that will return; exit explicitly.
+     process.exit(signalled === "SIGINT" ? 130 : 143);
+   }
+ }
+ 
+ function printHelp(): void {
+   console.log(`keryx acp
+
+--- src/commands/acp.ts
+@@ 622,653 @@
+ is no fs/write_text_file or terminal/* call in this release. Nothing but
+ protocol frames is ever written to stdout; every diagnostic goes to stderr.
+ 
+ Profiles (--profile, default editor): everything above is the editor
+ profile. --profile shell is what the keryx desktop app launches: keryx
+ shell's tool roster (web_fetch/web_search, keryx's own MCP servers merged
+ with the client's, background shell tasks, plan tools, spawn_subagent with
+ native children only, ask_user when the client advertises
+ clientCapabilities._meta.keryx.askUser) minus the bus, scheduling and
+ operator-confirm tools; permission modes ask, trust and auto
+ (session/set_mode, /mode, starting from the project's saved default);
+ and plan, usage_update and session_info_update session updates. Sessions
+ stay live: opening or loading one releases none, and turns and shell tasks
+ keep running in the others; past ${MAX_HELD_SESSIONS} held sessions the least recently used
+ idle one is released and the client gets _keryx/session_released. The client
+ tells keryx which held session it is showing with the notification
+ _keryx/session_shown, which counts as use. _keryx/session_flags archives or
+ pins a stored session, links it to a flow package, or binds it to a GitHub
+ pull request or issue (subject); _keryx/session_trash moves one to the system
+ trash.
++--profile assistant is the keryx desktop app's assistant chat: the shell
++profile, with every session bound to the assistant workspace (~/.keryx/assistant,
++created owner-only when missing) whatever cwd the client sends, also when a
++parent directory is a git repository.
+ initialize reports the profile in _meta.keryx, and _keryx/info answers
+ the version, profile and extensions in either profile. An unknown profile
+ exits with status 2.
+ 
+ Usage:
+-  keryx acp [--profile editor|shell] [--provider <p> --model <m>] [--base-url <url>] [--data-dir <dir>]
++  keryx acp [--profile editor|shell|assistant] [--provider <p> --model <m>] [--base-url <url>] [--data-dir <dir>]
+ `);
+ }
+
+--- src/commands/agent.ts
+@@ 6730,6776 @@
+       confirmationToken = confirmation.token;
+     }
+     const rawDecision = resolveApprovalDecision({
+       mode,
+       risk,
+       destructive,
+       credentials: credentials || card !== undefined,
+       sacReviewConfirmation: false,
+       readOnly: isReadOnly,
+     });
+     const gated = composeWithHook(call.name, rawDecision, hookResult, hookInteractive);
+     if (gated.decision === "deny" && confirmationToken !== undefined) tool.confirmationDeclined?.(confirmationToken);
+     if (gated.decision === "deny") {
+       return {
+         output: gated.hookTightened
+           ? gated.denyMessage!
+           : `tool "${call.name}" is not permitted while read-only mode (/plan) is on`,
+         isError: true,
+       };
+     }
++    // As for `delegate`: a call the tool already knows it will refuse (the assistant's `project_session_send` to a
++    // project the registry does not hold) is refused here, so the operator is not asked to approve it.
++    const refusedWriteBeforeApproval = tool.refuseBeforeApproval?.(input);
++    if (refusedWriteBeforeApproval !== undefined) {
++      if (confirmationToken !== undefined) tool.confirmationDeclined?.(confirmationToken);
++      return refusedWriteBeforeApproval;
++    }
+     const reviewScoped =
+       review !== undefined &&
+       call.name === "apply_patch" &&
+       gated.decision === "ask" &&
+       !destructive &&
+       !credentials &&
+       card === undefined &&
+       !isReadOnly &&
+       !untrustedOrigin &&
+       !gated.hookAsked &&
+       review.approvesPatchTargets(extractFilePathsFromToolInput(input));
+     // Auto mode answers a card whose effect stays in local review state (`autoModeGrant`): the operator chose Auto so the
+     // review decides these itself. It holds after untrusted content too: the card is built from the real state, not the
+     // model's words, and every GitHub write keeps its own card. A hook's ask still asks.
+     const autoModeCard = card !== undefined && mode === "auto" && tool.autoModeGrant === true && !gated.hookAsked;
+     if (autoModeCard) {
+       review?.record("automatic", call.name, "card answered by Auto mode");
+       onAutoApproved?.(call.name, call.input, { destructive, credentials });
+       confirmationVia = "auto";
+     } else if (reviewScoped || (gated.decision === "auto" && !untrustedOrigin)) {
+
+--- src/commands/assistant.ts
+@@ 1,71 @@
+ // `keryx assistant` — the operator assistant's command line (flow 540, task T8, AC1, AC13, AC14, R17).
+ //
+ // The assistant is one background process per machine (src/assistant/process.ts). This file is only
+ // the thin verb layer over it:
+ //
+ //   start | stop | status [--json] | pending [--json] | revoke <id> --reason <why>
+ //   telegram set-token | telegram set-chat <chatId> <userId,...>
++//   telegram set-users <userId,...> | telegram set-topic <name>
++//   config set <key> <value> | config show [--json]
++//   rights show [--json] | rights set (JSON on stdin)
+ //   run (hidden, foreground loop the detached child executes)
+ //
+ // `status --json` and `pending --json` print the view shapes of src/assistant/display.ts exactly, the
+ // same shapes the Shell `/assistant` command and the Desktop panel render. Nothing here prints a bot
+ // token: `set-token` reads it from stdin or a prompt without echo and hands it to the owner-only
+-// token file, and every message it prints is built from fixed words.
++// token file, and every message it prints is built from fixed words. `set-token` takes no argument
++// at all, so a token typed on the command line is refused without being echoed.
++//
++// The write verbs (flow 541, task T9, AC7, AC8) go through the same validators the loaders use:
++// config.json through config-write.ts, rights.json through rights-write.ts (the operator-side writer;
++// the assistant process never imports it).
+ //
+ // There is no `reset-breaker` verb: the breaker is phase A2.
+ 
+ import { optionValue, rejectUnknownFlags } from "../lib/args";
+ import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
++import { setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
+ import { revokeDecision } from "../assistant/journal";
++import { loadAssistantConfig } from "../assistant/config";
++import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
++import { loadRights, type Rights } from "../assistant/rights";
++import { replaceRightsFile } from "../assistant/rights-write";
++import { FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
+ import { runAssistant, startAssistant, stopAssistant, type RunAssistantOptions, type RunAssistantResult } from "../assistant/process";
+ import { saveAssistantBotToken, saveAssistantTelegramConfig } from "../assistant/telegram-config";
+ 
+ const HIDDEN_DIR_FLAG = "--dir";
+ const JSON_FLAGS = ["--json", HIDDEN_DIR_FLAG] as const;
+ const START_READY_MS = 5_000;
+ 
+ export interface SignalTarget {
+   once(signal: "SIGTERM" | "SIGINT", listener: () => void): unknown;
+   off(signal: "SIGTERM" | "SIGINT", listener: () => void): unknown;
+ }
+ 
+ /** Seams. The registry passes none; tests inject each of them. */
+ export interface AssistantCommandDeps {
+   /** Reads the bot token from stdin or a prompt without echo. */
+   readSecret?: () => Promise<string>;
++  /** Reads a whole piped document from stdin (`rights set`). */
++  readInput?: () => Promise<string>;
+   run?: (options: RunAssistantOptions) => Promise<RunAssistantResult>;
+   /** The process that receives SIGTERM and SIGINT for `run`. Default: the real process. */
+   signalTarget?: SignalTarget;
+ }
+ 
+ function fail(message: string): void {
+   console.error(message);
+   process.exitCode = 1;
+ }
+ 
+ /** Positional words of `args`: flags are dropped, and so is the value that follows a value flag. */
+ function positionals(args: readonly string[], valueFlags: readonly string[]): string[] {
+   const words: string[] = [];
+   for (let index = 0; index < args.length; index += 1) {
+     const argument = args[index] as string;
+     if (argument.startsWith("--")) {
+       if (valueFlags.includes(argument)) index += 1;
+       continue;
+     }
+     words.push(argument);
+
+--- src/commands/assistant.ts
+@@ 173,577 @@
+       else reject(error);
+     };
+     const onData = (chunk: Buffer): void => {
+       for (const char of chunk.toString("utf8")) {
+         if (char === "\r" || char === "\n") return finish();
+         if (char === "\u0003") return finish(new Error("cancelled"));
+         if (char === "\u007f" || char === "\b") text = text.slice(0, -1);
+         else text += char;
+       }
+     };
+     input.setRawMode(true);
+     input.resume();
+     input.on("data", onData);
+   });
+ }
+ 
+ async function runTelegram(args: string[], deps: AssistantCommandDeps): Promise<void> {
+   const sub = args[0];
+   const rest = args.slice(1);
+   if (sub === "set-token") {
+-    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant telegram set-token", { valueFlags: [HIDDEN_DIR_FLAG] });
++    // Checked before the flag refusal, which would echo an unknown `--token=<value>` back.
++    if (positionals(rest, [HIDDEN_DIR_FLAG]).length > 0 || rest.some((word) => word.startsWith("--") && word !== HIDDEN_DIR_FLAG)) {
++      fail(
++        "telegram set-token takes no arguments: the token is read from standard input only, so it never lands in shell history or a process list. " +
++          "Pipe it (printf '%s' \"$TOKEN\" | keryx assistant telegram set-token) or run it on a terminal to be asked without echo. Nothing was saved.",
++      );
++      return;
++    }
+     let token: string;
+     try {
+       token = await (deps.readSecret ?? readSecretFromStdin)();
+     } catch {
+       fail("The token was not read.");
+       return;
+     }
+     const dir = dirOf(rest);
+     const saved = saveAssistantBotToken(token, dir);
+     if (saved.ok) console.log("Bot token saved (owner-only file). It is not shown again.");
+     else fail(saved.reason);
+     return;
+   }
+   if (sub === "set-chat") {
+     rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant telegram set-chat", { valueFlags: [HIDDEN_DIR_FLAG] });
+     const [chat, users] = positionals(rest, [HIDDEN_DIR_FLAG]);
+     const usage = "Usage: keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...>";
+     if (chat === undefined || users === undefined) {
+       fail(usage);
+       return;
+     }
+     const chatId = Number(chat);
+     const userIds = users.split(",").map((part) => part.trim());
+     const parsed = userIds.map(Number);
+     if (!Number.isSafeInteger(chatId) || chatId === 0 || parsed.length === 0 || parsed.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
+       fail(`The chat id and every user id must be whole numbers (user ids positive). ${usage}`);
+       return;
+     }
+     const dir = dirOf(rest);
+     const saved = saveAssistantTelegramConfig({ chatId, allowedUserIds: parsed }, dir);
+     if (saved.ok) {
+       console.log(`Telegram chat set to ${chatId} with ${parsed.length} allowed user${parsed.length === 1 ? "" : "s"}.`);
+       // The running assistant re-reads the chat and the allowlist on every press and poll (callbacks.ts readLiveTelegram).
+       console.log("This applies immediately: a running assistant uses the new chat and allowlist from its next press or poll; no restart is needed.");
+     }
+     else fail(saved.reason);
+     return;
+   }
+-  fail(`Unknown assistant telegram subcommand: ${sub ?? "(none)"}. Use set-token or set-chat.`);
++  if (sub === "set-users") {
++    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant telegram set-users", { valueFlags: [HIDDEN_DIR_FLAG] });
++    const words = positionals(rest, [HIDDEN_DIR_FLAG]);
++    if (words.length !== 1) {
++      fail("Usage: keryx assistant telegram set-users <allowedUserId,allowedUserId,...>");
++      return;
++    }
++    const ids = (words[0] as string).split(",");
++    const saved = setAssistantTelegramUsers(ids, dirOf(rest));
++    if (!saved.ok) {
++      fail(`Not saved: ${saved.reason}. config.json is unchanged.`);
++      return;
++    }
++    const count = saved.config.telegram.allowedUserIds?.length ?? 0;
++    console.log(`Telegram allowed users set: ${count} user${count === 1 ? "" : "s"}.`);
++    console.log("This applies immediately: a running assistant uses the new allowlist from its next press or poll; no restart is needed.");
++    return;
++  }
++  if (sub === "set-topic") {
++    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant telegram set-topic", { valueFlags: [HIDDEN_DIR_FLAG] });
++    const words = positionals(rest, [HIDDEN_DIR_FLAG]);
++    if (words.length !== 1) {
++      fail('Usage: keryx assistant telegram set-topic "<topic name>" (quote a name with spaces)');
++      return;
++    }
++    reportConfigSet("telegram.topicName", setAssistantConfigValue("telegram.topicName", words[0] as string, dirOf(rest)));
++    return;
++  }
++  fail(`Unknown assistant telegram subcommand: ${sub ?? "(none)"}. Use set-token, set-chat, set-users or set-topic.`);
++}
++
++function reportConfigSet(key: string, saved: ReturnType<typeof setAssistantConfigValue>): void {
++  if (!saved.ok) {
++    fail(`Not saved: ${saved.reason}. config.json is unchanged.`);
++    return;
++  }
++  console.log(`Saved ${key} in config.json.`);
++  console.log("A running assistant reads some settings only when it starts: restart it (keryx assistant stop, then start) to be sure it uses the new value.");
++}
++
++const CONFIG_SET_USAGE = `Usage: keryx assistant config set <key> <value>   (keys: ${SETTABLE_CONFIG_KEYS.join(", ")})`;
++const CONFIG_SHOW_USAGE = "Usage: keryx assistant config show [--json]";
++
++/** `config show --json` shape, schemaVersion 1. Settings only: config.json never holds the bot token. */
++export type ConfigShowView =
++  | {
++      schemaVersion: 1;
++      outcome: "ok";
++      path: string;
++      source: "defaults" | "file";
++      config: {
++        deadlineSeconds: number;
++        tiers: AssistantConfig["tiers"];
++        breaker: AssistantConfig["breaker"];
++        /** `null` / `[]`: not set. A `null` topic means the default `<hostname> assistant`. */
++        telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
++      };
++    }
++  | { schemaVersion: 1; outcome: "invalid" | "unreadable"; path: string; detail: string };
++
++function configShowView(dir: string | undefined): ConfigShowView {
++  const path = assistantConfigPath(dir);
++  const loaded = loadAssistantConfig(dir);
++  if (!loaded.ok) {
++    // loadAssistantConfig (config.ts) words a file it could not read as "config.json cannot be read (...)";
++    // every other reason is content it refused.
++    const outcome = loaded.reason.startsWith("config.json cannot be read") ? "unreadable" : "invalid";
++    return { schemaVersion: 1, outcome, path, detail: loaded.reason };
++  }
++  const { config } = loaded;
++  return {
++    schemaVersion: 1,
++    outcome: "ok",
++    path,
++    source: loaded.source,
++    config: {
++      deadlineSeconds: config.deadlineSeconds,
++      tiers: { ...config.tiers },
++      breaker: { ...config.breaker },
++      telegram: {
++        chatId: config.telegram.chatId ?? null,
++        allowedUserIds: [...(config.telegram.allowedUserIds ?? [])],
++        topicName: config.telegram.topicName ?? null,
++      },
++    },
++  };
++}
++
++function renderConfigText(view: Extract<ConfigShowView, { outcome: "ok" }>): string {
++  const { config } = view;
++  const ids = config.telegram.allowedUserIds;
++  return [
++    view.source === "file" ? `Config file: ${view.path}` : `Config file: none at ${view.path}; the defaults apply.`,
++    `deadlineSeconds: ${config.deadlineSeconds}`,
++    `tiers.triage: ${config.tiers.triage}`,
++    `tiers.judgement: ${config.tiers.judgement}`,
++    `breaker: consecutive ${config.breaker.consecutive}, flood ${config.breaker.flood}`,
++    `telegram.chatId: ${config.telegram.chatId ?? "(not set)"}`,
++    `telegram.allowedUserIds: ${ids.length === 0 ? "(not set)" : ids.join(", ")}`,
++    `telegram.topicName: ${config.telegram.topicName ?? "(default)"}`,
++  ].join("\n");
++}
++
++function runConfigShow(args: string[]): void {
++  rejectUnknownFlags(args, JSON_FLAGS, "assistant config show", { valueFlags: [HIDDEN_DIR_FLAG] });
++  if (positionals(args, [HIDDEN_DIR_FLAG]).length > 0) {
++    fail(CONFIG_SHOW_USAGE);
++    return;
++  }
++  const view = configShowView(dirOf(args));
++  const json = args.includes("--json");
++  if (json) console.log(JSON.stringify(view, null, 2));
++  if (view.outcome !== "ok") {
++    if (!json) console.error(`The assistant config cannot be used (${view.outcome}): ${view.detail}`);
++    // A file that is there and refused is a finding (1); one that cannot be read at all is "cannot tell" (2).
++    process.exitCode = view.outcome === "unreadable" ? 2 : 1;
++    return;
++  }
++  if (!json) console.log(renderConfigText(view));
++}
++
++function runConfig(args: string[]): void {
++  const sub = args[0];
++  const rest = args.slice(1);
++  if (sub === "show") {
++    runConfigShow(rest);
++    return;
++  }
++  if (sub !== "set") {
++    fail(`Unknown assistant config subcommand: ${sub ?? "(none)"}. ${CONFIG_SET_USAGE}, or ${CONFIG_SHOW_USAGE}`);
++    return;
++  }
++  rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant config set", { valueFlags: [HIDDEN_DIR_FLAG] });
++  const words = positionals(rest, [HIDDEN_DIR_FLAG]);
++  if (words.length !== 2) {
++    fail(CONFIG_SET_USAGE);
++    return;
++  }
++  const [key, value] = words as [string, string];
++  reportConfigSet(key, setAssistantConfigValue(key, value, dirOf(rest)));
++}
++
++/** Read a whole piped stdin. A terminal is refused: the document is piped, never typed at a prompt. */
++export async function readPipedStdin(): Promise<string> {
++  const input = process.stdin;
++  if (input.isTTY === true) throw new Error("standard input is a terminal");
++  const chunks: Buffer[] = [];
++  for await (const chunk of input) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
++  return Buffer.concat(chunks).toString("utf8");
++}
++
++/** `rights show --json` shape, schemaVersion 1. */
++export type RightsShowView =
++  | {
++      schemaVersion: 1;
++      outcome: "ok";
++      path: string;
++      source: "defaults" | "file";
++      revision: number | null;
++      rightsVersion: number;
++      floorClasses: string[];
++      rights: Rights;
++    }
++  | { schemaVersion: 1; outcome: "writable" | "invalid" | "unreadable"; path: string; detail: string };
++
++function classLines(entries: Record<string, string>, indent: string): string[] {
++  const keys = Object.keys(entries).sort();
++  return keys.length === 0 ? [`${indent}(none)`] : keys.map((key) => `${indent}${key}: ${entries[key]}`);
++}
++
++function renderRightsText(view: Extract<RightsShowView, { outcome: "ok" }>): string {
++  const lines = [
++    view.source === "file" ? `Rights file: ${view.path} (revision ${view.revision ?? "none"})` : `Rights file: none at ${view.path}; every class is suggest-only.`,
++    `default: ${view.rights.default}`,
++    "classes:",
++    ...classLines(view.rights.classes, "  "),
++    "projects:",
++  ];
++  const projects = Object.keys(view.rights.projects).sort();
++  if (projects.length === 0) lines.push("  (none)");
++  for (const project of projects) lines.push(`  ${project}:`, ...classLines(view.rights.projects[project] ?? {}, "    "));
++  lines.push(`Floor classes (never "answer"): ${view.floorClasses.join(", ")}`);
++  return lines.join("\n");
++}
++
++function runRightsShow(args: string[]): void {
++  rejectUnknownFlags(args, JSON_FLAGS, "assistant rights show", { valueFlags: [HIDDEN_DIR_FLAG] });
++  const dir = dirOf(args);
++  const path = assistantRightsPath(dir);
++  const loaded = loadRights(dir);
++  const json = args.includes("--json");
++  if (!loaded.ok) {
++    const view: RightsShowView = { schemaVersion: 1, outcome: loaded.reason, path, detail: loaded.detail };
++    if (json) console.log(JSON.stringify(view, null, 2));
++    else console.error(`The rights file cannot be used (${loaded.reason}): ${loaded.detail}`);
++    // A file that is there and refused is a finding (1); one that cannot be read at all is "cannot tell" (2).
++    process.exitCode = loaded.reason === "unreadable" ? 2 : 1;
++    return;
++  }
++  const view: RightsShowView = {
++    schemaVersion: 1,
++    outcome: "ok",
++    path,
++    source: loaded.source,
++    revision: loaded.rights.revision ?? null,
++    rightsVersion: loaded.rightsVersion,
++    floorClasses: [...FLOOR_CLASSES],
++    rights: loaded.rights,
++  };
++  console.log(json ? JSON.stringify(view, null, 2) : renderRightsText(view));
++}
++
++async function runRightsSet(args: string[], deps: AssistantCommandDeps): Promise<void> {
++  rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant rights set", { valueFlags: [HIDDEN_DIR_FLAG] });
++  if (positionals(args, [HIDDEN_DIR_FLAG]).length > 0) {
++    fail("rights set takes no arguments: pipe the rights JSON on standard input (keryx assistant rights set < rights.json).");
++    return;
++  }
++  let text: string;
++  try {
++    text = await (deps.readInput ?? readPipedStdin)();
++  } catch {
++    fail("Pipe the rights JSON on standard input: keryx assistant rights set < rights.json. Nothing was written.");
++    process.exitCode = 2;
++    return;
++  }
++  const result = replaceRightsFile(text, dirOf(args));
++  if (result.ok) {
++    console.log(`Rights saved to ${result.path} at revision ${result.revision} (read-only, mode 0444). The assistant uses them from its next request.`);
++    return;
++  }
++  fail(`Rights not saved: ${result.detail}. Nothing was written.`);
++  // Input that cannot be parsed or a file that cannot be read is "cannot tell" (2); a refusal is 1.
++  if (result.reason === "invalid-json" || result.reason === "unreadable") process.exitCode = 2;
++}
++
++async function runRights(args: string[], deps: AssistantCommandDeps): Promise<void> {
++  const sub = args[0];
++  const rest = args.slice(1);
++  if (sub === "show") return runRightsShow(rest);
++  if (sub === "set") return runRightsSet(rest, deps);
++  fail(`Unknown assistant rights subcommand: ${sub ?? "(none)"}. Use show or set.`);
+ }
+ 
+ /** The hidden foreground loop. SIGTERM and SIGINT abort it, which is what `keryx assistant stop` sends. */
+ async function runForeground(args: string[], deps: AssistantCommandDeps): Promise<void> {
+   rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant run", { valueFlags: [HIDDEN_DIR_FLAG] });
+   const dir = dirOf(args);
+   const controller = new AbortController();
+   const target = deps.signalTarget ?? process;
+   const abort = (): void => controller.abort();
+   target.once("SIGTERM", abort);
+   target.once("SIGINT", abort);
+   try {
+     const result = await (deps.run ?? runAssistant)({ ...(dir === undefined ? {} : { dir }), signal: controller.signal });
+     if (result.ok) return;
+     if (result.reason === "already-running") fail(`Assistant is already running (pid ${result.pid}).`);
+     else if (result.reason === "invalid-config") fail(`The assistant config is invalid: ${result.detail}`);
+     else fail("The assistant could not take its lock.");
+   } finally {
+     target.off("SIGTERM", abort);
+     target.off("SIGINT", abort);
+   }
+ }
+ 
+ export async function assistantCommand(args: string[] = [], deps: AssistantCommandDeps = {}): Promise<void> {
+   const command = args[0];
+   if (!command || command === "--help" || command === "-h") {
+     printHelp();
+     return;
+   }
+   const rest = args.slice(1);
+   if (command === "start") return runStart(rest);
+   if (command === "stop") return runStop(rest);
+   if (command === "status") return runStatus(rest);
+   if (command === "pending") return runPending(rest);
+   if (command === "revoke") return runRevoke(rest);
+   if (command === "telegram") return runTelegram(rest, deps);
++  if (command === "config") return runConfig(rest);
++  if (command === "rights") return runRights(rest, deps);
+   if (command === "run") return runForeground(rest, deps);
+   console.error(`Unknown assistant subcommand: ${command}`);
+   printHelp();
+   process.exitCode = 1;
+ }
+ 
+ /** The single source of truth for `keryx assistant`'s own help (the registry calls it too). */
+ export function printAssistantHelp(): void {
+   printHelp();
+ }
+ 
+ function printHelp(): void {
+   console.log(`keryx assistant — the operator assistant, a per-machine background process
+ 
+ Usage:
+   keryx assistant start
+   keryx assistant stop
+   keryx assistant status [--json]
+   keryx assistant pending [--json]
+   keryx assistant revoke <request-id> --reason "<why>"
+   keryx assistant telegram set-token
+   keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...>
++  keryx assistant telegram set-users <allowedUserId,allowedUserId,...>
++  keryx assistant telegram set-topic "<topic name>"
++  keryx assistant config set <key> <value>
++  keryx assistant config show [--json]
++  keryx assistant rights show [--json]
++  keryx assistant rights set < rights.json
+ 
+ The assistant watches the requests that opted-in sessions hand it (set KERYX_ASSISTANT=1 for
+ the session). It never answers on its own in this release: every request goes to you in its
+ own Telegram topic with a suggested answer, and a session whose request is not answered in time
+ falls back to its usual prompts.
+ 
+ start runs it as a detached background process; stop sends SIGTERM and waits, and never kills
+ by force. status shows whether it runs, whether its Telegram bot is set up, which session
+ sources it covers, the sessions it sees and what is pending. pending lists the requests
+ waiting for an answer. --json prints exactly what the Shell /assistant command and the
+ Desktop panel read.
+ 
+ revoke marks a recorded operator answer as revoked in the assistant's own journal. It does
+ not undo what the session already did with that answer.
+ 
+ telegram set-token reads the bot token from standard input (pipe it) or asks for it without
+ echo, and stores it in an owner-only file. The token is never printed. telegram set-chat saves
+ the supergroup id and the Telegram user ids whose button presses count; nobody else can answer.
++telegram set-users replaces only the user ids; telegram set-topic names the assistant's topic.
++
++config set changes one setting of config.json: ${SETTABLE_CONFIG_KEYS.join(", ")}. The value is
++checked exactly as the assistant checks the file; an unknown key or a bad value is refused by name
++and the file is left as it was. config show prints the settings as the assistant loads them
++(--json: the same, for a program); config.json never holds the bot token.
++
++rights show prints the rights file (--json: the same, for a program). rights set reads a whole rights
++document on standard input, refuses one that sets a floor class or the default to "answer" (naming
++it), and writes the file read-only with its revision one above the previous file. The running
++assistant reads it on its next request.
+ `);
+ }
+
+--- src/commands/assistant.test.ts
+@@ 1,34 @@
+ // `keryx assistant` (flow 540, task T8): the verbs, the JSON shapes both surfaces render, the revoke
+ // path, the usage errors, and the promise that no token is ever printed.
+ 
+ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+ import { EventEmitter } from "node:events";
+-import { readFileSync, rmSync, statSync } from "node:fs";
++import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+ import { mkdtempSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import path from "node:path";
+ import { submitRequest } from "../assistant/broker";
+ import { buildPendingView, buildStatusView, type AssistantStatusView, type PendingView } from "../assistant/display";
+ import { journalOperatorAnswer, listDecisions } from "../assistant/journal";
+-import { assistantBotTokenPath, assistantConfigPath } from "../assistant/paths";
++import { loadAssistantConfig } from "../assistant/config";
++import { assistantBotTokenPath, assistantConfigPath, ensureAssistantDir } from "../assistant/paths";
+ import type { RunAssistantOptions, RunAssistantResult } from "../assistant/process";
+ import type { AssistantRequest } from "../assistant/types";
+ import { assistantCommand } from "./assistant";
+ 
+ let dir: string;
+ let out: string[];
+ let err: string[];
+ const realLog = console.log;
+ const realError = console.error;
+ 
+ beforeEach(() => {
+   dir = mkdtempSync(path.join(tmpdir(), "keryx-assistant-cli-"));
+   out = [];
+   err = [];
+   console.log = (...parts: unknown[]): void => {
+     out.push(parts.map(String).join(" "));
+   };
+   console.error = (...parts: unknown[]): void => {
+     err.push(parts.map(String).join(" "));
+   };
+
+--- src/commands/assistant.test.ts
+@@ 47,141 @@
+ function request(id: string, over: Partial<AssistantRequest> = {}): AssistantRequest {
+   return {
+     id,
+     sessionId: "s1",
+     project: "/work/demo",
+     class: "read-only-tool",
+     kind: "permission",
+     tool: "read_file",
+     args: { path: "src/a.ts" },
+     reason: "read a source file",
+     raisedAt: "2026-12-14T10:00:00.000Z",
+     sessionStateRef: "t1",
+     ...over,
+   };
+ }
+ 
+ function printed(): string {
+   return out.join("\n");
+ }
+ 
+-const STATUS_KEYS = ["pending", "pid", "running", "sessions", "sourcesCovered", "telegram"];
++const STATUS_KEYS = ["pending", "pid", "running", "sessions", "sourcesCovered", "telegram", "tokenSet"];
+ const PENDING_KEYS = ["class", "id", "kind", "project", "raisedAt", "sessionId", "status", "tool"];
+ 
+ describe("help and usage errors", () => {
+   test("no argument prints the help, names every verb and offers no reset-breaker", async () => {
+     await assistantCommand([]);
+     const text = printed();
+-    for (const verb of ["start", "stop", "status", "pending", "revoke", "telegram set-token", "telegram set-chat"]) {
++    for (const verb of [
++      "start",
++      "stop",
++      "status",
++      "pending",
++      "revoke",
++      "telegram set-token",
++      "telegram set-chat",
++      "telegram set-users",
++      "telegram set-topic",
++      "config set",
++      "config show",
++      "rights show",
++      "rights set",
++    ]) {
+       expect(text).toContain(`keryx assistant ${verb}`);
+     }
+     expect(text).not.toContain("reset-breaker");
+     expect(process.exitCode ?? 0).toBe(0);
+   });
+ 
+   test("an unknown subcommand exits 1 and says so on stderr", async () => {
+     await assistantCommand(["frobnicate"]);
+     expect(err.join("\n")).toContain("Unknown assistant subcommand: frobnicate");
+     expect(process.exitCode).toBe(1);
+   });
+ 
+   test("an unknown flag is refused with the accepted list", async () => {
+     await expect(assistantCommand(["status", "--bogus"])).rejects.toThrow("Unknown option for `keryx assistant status`: --bogus");
+     await expect(assistantCommand(["pending", "--bogus"])).rejects.toThrow("--bogus");
+   });
+ 
+   test("reset-breaker is not a verb in this flow", async () => {
+     await assistantCommand(["reset-breaker"]);
+     expect(process.exitCode).toBe(1);
+   });
+ });
+ 
+ describe("status", () => {
+   test("--json prints exactly the AssistantStatusView keys and equals the builder", async () => {
+     submitRequest(request("r1"), dir);
+     await assistantCommand(["status", "--json", "--dir", dir]);
+     const view = JSON.parse(printed()) as AssistantStatusView;
+     expect(Object.keys(view).sort()).toEqual(STATUS_KEYS);
+     expect(view.running).toBe(false);
+     expect(view.pid).toBeNull();
+     expect(view.telegram).toBe("not-configured");
++    expect(view.tokenSet).toBe(false);
+     expect(Array.isArray(view.sourcesCovered)).toBe(true);
+     expect(Array.isArray(view.sessions)).toBe(true);
+     expect(view.pending.map((row) => row.id)).toEqual(["r1"]);
+     expect(Object.keys(view.pending[0] as PendingView).sort()).toEqual(PENDING_KEYS);
+     const direct = await buildStatusView(dir);
+     expect(view).toEqual(JSON.parse(JSON.stringify(direct)) as AssistantStatusView);
+   });
+ 
+   test("plain text names the process state, Telegram and the pending count", async () => {
+     submitRequest(request("r1"), dir);
+     await assistantCommand(["status", "--dir", dir]);
+     expect(printed()).toContain("Assistant: not running");
+     expect(printed()).toContain("Telegram: not-configured");
+     expect(printed()).toContain("Pending requests: 1");
+     expect(printed()).toContain("r1");
+   });
+ });
+ 
+ describe("pending", () => {
+   test("--json prints the PendingView array, oldest first, with no arguments", async () => {
+
+--- src/commands/assistant.test.ts
+@@ 232,599 @@
+     expect(`${printed()}${err.join("")}`).not.toContain(wrong);
+   });
+ 
+   test("a failing prompt reports that the token was not read", async () => {
+     await assistantCommand(["telegram", "set-token", "--dir", dir], {
+       readSecret: async () => {
+         throw new Error(`cancelled ${FAKE_TOKEN}`);
+       },
+     });
+     expect(process.exitCode).toBe(1);
+     expect(`${printed()}${err.join("")}`).not.toContain(FAKE_TOKEN);
+   });
+ 
+   test("status never shows the token or the user ids once Telegram is set up", async () => {
+     await assistantCommand(["telegram", "set-token", "--dir", dir], { readSecret: async () => FAKE_TOKEN });
+     await assistantCommand(["telegram", "set-chat", "-1003908750902", "4242,4343", "--dir", dir]);
+     out.length = 0;
+     await assistantCommand(["status", "--json", "--dir", dir]);
+     const view = JSON.parse(printed()) as AssistantStatusView;
+     expect(view.telegram).toBe("configured");
++    expect(view.tokenSet).toBe(true);
+     expect(printed()).not.toContain(FAKE_TOKEN);
+     expect(printed()).not.toContain("4242");
+   });
+ 
++  test("status says the token is set before the chat is, and not set for a file others can read", async () => {
++    await assistantCommand(["telegram", "set-token", "--dir", dir], { readSecret: async () => FAKE_TOKEN });
++    out.length = 0;
++    await assistantCommand(["status", "--json", "--dir", dir]);
++    const view = JSON.parse(printed()) as AssistantStatusView;
++    expect(view.telegram).toBe("not-configured");
++    expect(view.tokenSet).toBe(true);
++    expect(printed()).not.toContain(FAKE_TOKEN);
++    if (process.platform !== "win32") {
++      chmodSync(assistantBotTokenPath(dir), 0o644);
++      out.length = 0;
++      await assistantCommand(["status", "--json", "--dir", dir]);
++      expect((JSON.parse(printed()) as AssistantStatusView).tokenSet).toBe(false);
++    }
++  });
++
+   test("set-chat writes the chat and the allowed users into config.json", async () => {
+     await assistantCommand(["telegram", "set-chat", "-1003908750902", "4242, 4343", "--dir", dir]);
+     expect(printed()).toContain("2 allowed users");
+     expect(printed()).toContain("applies immediately");
+     const config = JSON.parse(readFileSync(assistantConfigPath(dir), "utf8")) as { telegram: { chatId: number; allowedUserIds: number[] } };
+     expect(config.telegram.chatId).toBe(-1003908750902);
+     expect(config.telegram.allowedUserIds).toEqual([4242, 4343]);
+   });
+ 
+   test("set-chat refuses a missing list and non-numeric ids", async () => {
+     await assistantCommand(["telegram", "set-chat", "-100123", "--dir", dir]);
+     expect(err.join("\n")).toContain("Usage: keryx assistant telegram set-chat");
+     expect(process.exitCode).toBe(1);
+     err.length = 0;
+     await assistantCommand(["telegram", "set-chat", "-100123", "abc", "--dir", dir]);
+     expect(err.join("\n")).toContain("whole numbers");
+     err.length = 0;
+     await assistantCommand(["telegram", "set-chat", "-100123", "42,-5", "--dir", dir]);
+     expect(err.join("\n")).toContain("whole numbers");
+   });
+ 
+   test("an unknown telegram subcommand is refused", async () => {
+     await assistantCommand(["telegram", "reset", "--dir", dir]);
+     expect(err.join("\n")).toContain("Unknown assistant telegram subcommand: reset");
+     expect(process.exitCode).toBe(1);
+   });
+ });
+ 
++// AC7 (flow 541, task T9): config.json is written only through the loader's own validator; a refused
++// key or value is named and leaves the file exactly as it was; the bot token is read on stdin only.
++describe("config set and telegram set-users|set-topic (AC7)", () => {
++  type ConfigDoc = { deadlineSeconds?: number; tiers?: Record<string, string>; telegram?: Record<string, unknown> };
++  const readConfig = (): ConfigDoc => JSON.parse(readFileSync(assistantConfigPath(dir), "utf8")) as ConfigDoc;
++  const snapshot = (): string | null => (existsSync(assistantConfigPath(dir)) ? readFileSync(assistantConfigPath(dir), "utf8") : null);
++
++  /** A config.json with every section filled, so a refused write has something to leave alone. */
++  function seedConfig(): string {
++    ensureAssistantDir(dir);
++    const text = `${JSON.stringify({ telegram: { chatId: -100123, allowedUserIds: [4242] }, deadlineSeconds: 90, breaker: { consecutive: 3, flood: 20 } }, null, 2)}\n`;
++    writeFileSync(assistantConfigPath(dir), text, { mode: 0o600 });
++    return text;
++  }
++
++  test("each settable key is written, validated by the loader, and the other keys keep their values", async () => {
++    seedConfig();
++    for (const [key, value] of [
++      ["deadlineSeconds", "60"],
++      ["tiers.triage", "standard"],
++      ["tiers.judgement", "light"],
++      ["telegram.topicName", "Studio Mac assistant"],
++    ] as const) {
++      await assistantCommand(["config", "set", key, value, "--dir", dir]);
++      expect({ key, exit: process.exitCode ?? 0 }).toEqual({ key, exit: 0 });
++    }
++    expect(printed()).toContain("Saved deadlineSeconds in config.json.");
++    const doc = readConfig();
++    expect(doc.deadlineSeconds).toBe(60);
++    expect(doc.tiers).toEqual({ triage: "standard", judgement: "light" });
++    expect(doc.telegram).toEqual({ chatId: -100123, allowedUserIds: [4242], topicName: "Studio Mac assistant" });
++    const loaded = loadAssistantConfig(dir);
++    expect(loaded).toMatchObject({ ok: true, config: { deadlineSeconds: 60, breaker: { consecutive: 3, flood: 20 } } });
++    if (process.platform !== "win32") expect(statSync(assistantConfigPath(dir)).mode & 0o077).toBe(0);
++  });
++
++  test("an unknown key is refused by name, exits 1, and the file is left byte for byte", async () => {
++    const before = seedConfig();
++    for (const key of ["model", "breaker.flood", "telegram.chatId", "telegram.allowedUserIds", "tiers", "deadlineseconds"]) {
++      err.length = 0;
++      process.exitCode = 0;
++      await assistantCommand(["config", "set", key, "1", "--dir", dir]);
++      expect({ key, exit: process.exitCode }).toEqual({ key, exit: 1 });
++      expect(err.join("\n")).toContain(`unknown config key "${key}"`);
++      expect(snapshot()).toBe(before);
++    }
++  });
++
++  test("an unknown key with no config.json yet creates no file", async () => {
++    await assistantCommand(["config", "set", "model", "gpt", "--dir", dir]);
++    expect(process.exitCode).toBe(1);
++    expect(snapshot()).toBeNull();
++  });
++
++  test("an invalid value is refused with the loader's named error and the file is unchanged", async () => {
++    const before = seedConfig();
++    const cases: ReadonlyArray<readonly [string, string, string]> = [
++      ["deadlineSeconds", "0", "deadlineSeconds must be a whole number from 1 to 3600"],
++      ["deadlineSeconds", "3601", "deadlineSeconds must be a whole number from 1 to 3600"],
++      ["deadlineSeconds", "abc", "deadlineSeconds must be a whole number"],
++      ["deadlineSeconds", "0x10", "deadlineSeconds must be a whole number"],
++      ["deadlineSeconds", "1.5", "deadlineSeconds must be a whole number"],
++      ["tiers.triage", "gpt-5", 'tiers.triage must be "light" or "standard"'],
++      ["tiers.judgement", "", 'tiers.judgement must be "light" or "standard"'],
++      ["telegram.topicName", "   ", "telegram.topicName must be a non-empty string"],
++      ["telegram.topicName", "t".repeat(129), "telegram.topicName must be a non-empty string of at most 128 characters"],
++    ];
++    for (const [key, value, named] of cases) {
++      err.length = 0;
++      process.exitCode = 0;
++      await assistantCommand(["config", "set", key, value, "--dir", dir]);
++      expect({ key, value, exit: process.exitCode }).toEqual({ key, value, exit: 1 });
++      expect(err.join("\n")).toContain(named);
++      expect(err.join("\n")).toContain("config.json is unchanged");
++      expect(snapshot()).toBe(before);
++    }
++  });
++
++  test("a config.json that is already invalid is not overwritten by a valid set", async () => {
++    ensureAssistantDir(dir);
++    writeFileSync(assistantConfigPath(dir), '{ "model": "x" }\n', { mode: 0o600 });
++    await assistantCommand(["config", "set", "deadlineSeconds", "60", "--dir", dir]);
++    expect(process.exitCode).toBe(1);
++    expect(err.join("\n")).toContain('unknown key "model"');
++    expect(snapshot()).toBe('{ "model": "x" }\n');
++  });
++
++  test("config set refuses a missing value, an extra word and an unknown subcommand", async () => {
++    await assistantCommand(["config", "set", "deadlineSeconds", "--dir", dir]);
++    expect(err.join("\n")).toContain("Usage: keryx assistant config set <key> <value>");
++    expect(process.exitCode).toBe(1);
++    err.length = 0;
++    await assistantCommand(["config", "set", "deadlineSeconds", "60", "70", "--dir", dir]);
++    expect(err.join("\n")).toContain("Usage: keryx assistant config set");
++    err.length = 0;
++    await assistantCommand(["config", "get", "deadlineSeconds", "--dir", dir]);
++    expect(err.join("\n")).toContain("Unknown assistant config subcommand: get");
++    expect(snapshot()).toBeNull();
++    await expect(assistantCommand(["config", "set", "deadlineSeconds", "60", "--force"])).rejects.toThrow("--force");
++  });
++
++  test("set-users replaces the allowed users and keeps the chat", async () => {
++    seedConfig();
++    await assistantCommand(["telegram", "set-users", "5151, 6161", "--dir", dir]);
++    expect(process.exitCode ?? 0).toBe(0);
++    expect(printed()).toContain("2 users");
++    expect(readConfig().telegram).toEqual({ chatId: -100123, allowedUserIds: [5151, 6161] });
++    // Ids are counted, never printed.
++    expect(printed()).not.toContain("5151");
++  });
++
++  test("set-users refuses a non-numeric, zero, negative or hex id and leaves the file", async () => {
++    const before = seedConfig();
++    for (const list of ["4242,abc", "0", "4242,-5", "0x10", "4242,,4343"]) {
++      err.length = 0;
++      process.exitCode = 0;
++      await assistantCommand(["telegram", "set-users", list, "--dir", dir]);
++      expect({ list, exit: process.exitCode }).toEqual({ list, exit: 1 });
++      expect(err.join("\n")).toContain("telegram.allowedUserIds must be a non-empty list of positive whole numbers");
++      expect(snapshot()).toBe(before);
++    }
++    err.length = 0;
++    await assistantCommand(["telegram", "set-users", "--dir", dir]);
++    expect(err.join("\n")).toContain("Usage: keryx assistant telegram set-users");
++  });
++
++  test("set-topic writes telegram.topicName through the same validator", async () => {
++    seedConfig();
++    await assistantCommand(["telegram", "set-topic", "Studio assistant", "--dir", dir]);
++    expect(process.exitCode ?? 0).toBe(0);
++    expect(readConfig().telegram).toMatchObject({ chatId: -100123, topicName: "Studio assistant" });
++    const before = snapshot();
++    err.length = 0;
++    await assistantCommand(["telegram", "set-topic", "x".repeat(129), "--dir", dir]);
++    expect(process.exitCode).toBe(1);
++    expect(err.join("\n")).toContain("telegram.topicName");
++    expect(snapshot()).toBe(before);
++    err.length = 0;
++    await assistantCommand(["telegram", "set-topic", "Studio", "assistant", "--dir", dir]);
++    expect(err.join("\n")).toContain("quote a name with spaces");
++    expect(snapshot()).toBe(before);
++  });
++
++  test("set-chat still validates and keeps a topic set earlier", async () => {
++    await assistantCommand(["telegram", "set-topic", "Studio assistant", "--dir", dir]);
++    await assistantCommand(["telegram", "set-chat", "-100777", "4242", "--dir", dir]);
++    expect(readConfig().telegram).toEqual({ topicName: "Studio assistant", chatId: -100777, allowedUserIds: [4242] });
++  });
++
++  test("set-token takes the token on stdin only: a token in argv is refused unread and never echoed", async () => {
++    let asked = false;
++    const readSecret = async (): Promise<string> => {
++      asked = true;
++      return FAKE_TOKEN;
++    };
++    for (const argv of [[FAKE_TOKEN], [`--token=${FAKE_TOKEN}`], ["--token", FAKE_TOKEN]]) {
++      out.length = 0;
++      err.length = 0;
++      process.exitCode = 0;
++      await assistantCommand(["telegram", "set-token", ...argv, "--dir", dir], { readSecret });
++      expect(process.exitCode).toBe(1);
++      expect(err.join("\n")).toContain("standard input only");
++      expect(`${printed()}${err.join("")}`).not.toContain(FAKE_TOKEN);
++      expect(`${printed()}${err.join("")}`).not.toContain("FAKE_TEST_VALUE");
++    }
++    expect(asked).toBe(false);
++    expect(existsSync(assistantBotTokenPath(dir))).toBe(false);
++  });
++
++  test("no write verb prints the token or writes it into config.json", async () => {
++    await assistantCommand(["telegram", "set-token", "--dir", dir], { readSecret: async () => FAKE_TOKEN });
++    await assistantCommand(["telegram", "set-chat", "-100123", "4242", "--dir", dir]);
++    await assistantCommand(["telegram", "set-users", "4242,4343", "--dir", dir]);
++    await assistantCommand(["telegram", "set-topic", "T", "--dir", dir]);
++    await assistantCommand(["config", "set", "deadlineSeconds", "30", "--dir", dir]);
++    expect(`${printed()}${err.join("")}`).not.toContain(FAKE_TOKEN);
++    expect(readFileSync(assistantConfigPath(dir), "utf8")).not.toContain(FAKE_TOKEN);
++  });
++});
++
++// Flow 541, task T12: `config show` reads config.json back through the loader, for the Desktop
++// Settings → Assistant tab. It prints settings only: config.json never holds the token.
++describe("config show", () => {
++  interface ConfigShowOk {
++    schemaVersion: 1;
++    outcome: "ok";
++    path: string;
++    source: "defaults" | "file";
++    config: {
++      deadlineSeconds: number;
++      tiers: { triage: string; judgement: string };
++      breaker: { consecutive: number; flood: number };
++      telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
++    };
++  }
++
++  test("--json with no file prints the defaults, source defaults, exit 0", async () => {
++    await assistantCommand(["config", "show", "--json", "--dir", dir]);
++    const view = JSON.parse(printed()) as ConfigShowOk;
++    expect(view).toEqual({
++      schemaVersion: 1,
++      outcome: "ok",
++      path: assistantConfigPath(dir),
++      source: "defaults",
++      config: {
++        deadlineSeconds: 120,
++        tiers: { triage: "light", judgement: "standard" },
++        breaker: { consecutive: 3, flood: 20 },
++        telegram: { chatId: null, allowedUserIds: [], topicName: null },
++      },
++    });
++    expect(process.exitCode ?? 0).toBe(0);
++  });
++
++  test("--json shows what the write verbs saved, and never the token", async () => {
++    await assistantCommand(["telegram", "set-token", "--dir", dir], { readSecret: async () => FAKE_TOKEN });
++    await assistantCommand(["telegram", "set-chat", "-100123", "4242,4343", "--dir", dir]);
++    await assistantCommand(["telegram", "set-topic", "Studio assistant", "--dir", dir]);
++    await assistantCommand(["config", "set", "deadlineSeconds", "300", "--dir", dir]);
++    await assistantCommand(["config", "set", "tiers.triage", "standard", "--dir", dir]);
++    out.length = 0;
++    await assistantCommand(["config", "show", "--json", "--dir", dir]);
++    const view = JSON.parse(printed()) as ConfigShowOk;
++    expect(view.source).toBe("file");
++    expect(view.config).toEqual({
++      deadlineSeconds: 300,
++      tiers: { triage: "standard", judgement: "standard" },
++      breaker: { consecutive: 3, flood: 20 },
++      telegram: { chatId: -100123, allowedUserIds: [4242, 4343], topicName: "Studio assistant" },
++    });
++    expect(printed()).not.toContain(FAKE_TOKEN);
++    expect(printed()).not.toContain("FAKE_TEST_VALUE");
++  });
++
++  test("plain text names every setting, says what is not set, and never prints the token", async () => {
++    await assistantCommand(["telegram", "set-token", "--dir", dir], { readSecret: async () => FAKE_TOKEN });
++    out.length = 0;
++    await assistantCommand(["config", "show", "--dir", dir]);
++    const text = printed();
++    expect(text).toContain(`Config file: none at ${assistantConfigPath(dir)}; the defaults apply.`);
++    expect(text).toContain("deadlineSeconds: 120");
++    expect(text).toContain("tiers.triage: light");
++    expect(text).toContain("tiers.judgement: standard");
++    expect(text).toContain("telegram.chatId: (not set)");
++    expect(text).toContain("telegram.allowedUserIds: (not set)");
++    expect(text).toContain("telegram.topicName: (default)");
++    expect(text).not.toContain(FAKE_TOKEN);
++    expect(process.exitCode ?? 0).toBe(0);
++  });
++
++  test("an invalid config.json is reported with its reason: exit 1, and --json prints the failure view", async () => {
++    ensureAssistantDir(dir);
++    writeFileSync(assistantConfigPath(dir), '{ "model": "x" }\n', { mode: 0o600 });
++    await assistantCommand(["config", "show", "--dir", dir]);
++    expect(err.join("\n")).toContain('unknown key "model"');
++    expect(process.exitCode).toBe(1);
++    process.exitCode = 0;
++    await assistantCommand(["config", "show", "--json", "--dir", dir]);
++    expect(JSON.parse(printed())).toEqual({ schemaVersion: 1, outcome: "invalid", path: assistantConfigPath(dir), detail: 'config.json: unknown key "model"' });
++    expect(process.exitCode).toBe(1);
++  });
++
++  test("a config.json that cannot be read is exit 2 (cannot tell)", async () => {
++    ensureAssistantDir(dir);
++    // A directory where the file should be: present, and not readable as a file.
++    mkdirSync(assistantConfigPath(dir));
++    await assistantCommand(["config", "show", "--json", "--dir", dir]);
++    expect((JSON.parse(printed()) as { outcome: string }).outcome).toBe("unreadable");
++    expect(process.exitCode).toBe(2);
++  });
++
++  test("config show takes no other words and refuses unknown flags", async () => {
++    await assistantCommand(["config", "show", "deadlineSeconds", "--dir", dir]);
++    expect(err.join("\n")).toContain("Usage: keryx assistant config show [--json]");
++    expect(process.exitCode).toBe(1);
++    await expect(assistantCommand(["config", "show", "--bogus"])).rejects.toThrow("--bogus");
++  });
++});
++
+ describe("run (hidden)", () => {
+   test("passes the hidden --dir through and aborts the signal on SIGTERM", async () => {
+     const target = new EventEmitter();
+     let received: RunAssistantOptions | undefined;
+     const run = (options: RunAssistantOptions): Promise<RunAssistantResult> => {
+       received = options;
+       return new Promise((resolve) => {
+         options.signal?.addEventListener("abort", () => resolve({ ok: true, ticks: 1 }), { once: true });
+       });
+     };
+     const finished = assistantCommand(["run", "--dir", dir], { run, signalTarget: target });
+     await new Promise((resolve) => setTimeout(resolve, 5));
+     expect(received?.dir).toBe(dir);
+     expect(received?.signal?.aborted).toBe(false);
+     target.emit("SIGTERM");
+     await finished;
+     expect(received?.signal?.aborted).toBe(true);
+     expect(target.listenerCount("SIGTERM")).toBe(0);
+     expect(target.listenerCount("SIGINT")).toBe(0);
+   });
+
+--- src/harness/tool/builtin/interactive-tools.ts
+@@ 115,156 @@
+     | {
+         readonly card: readonly string[];
+         readonly token?: string;
+         /** Flow 456: the question the dialog asks (`ApprovalMeta.cardTitle`). Absent: the schedule wording. */
+         readonly title?: string;
+       }
+     | { readonly error: string }
+   >;
+   /** Flow 295 (F8): called with the confirmation's token when the operator declined, so the tool drops its draft. */
+   confirmationDeclined?: (token: string) => void;
+   /**
+    * The session's `auto` permission mode answers this tool's card itself (`confirmationVia: "auto"`): the operator chose
+    * Auto for decisions of this kind. Only a card whose effect stays inside local review state carries it; a GitHub write
+    * never does. A hook's ask still asks.
+    */
+   autoModeGrant?: boolean;
+   /**
+    * A refusal the tool can state from the call's input and the session's state alone, before anyone is asked to
+    * approve the call: the driver returns it as the call's result and does not ask. Undefined when the call may go
+    * on to its approval. Read only for a `delegate`-risk tool (`spawn_subagent`'s managed start in `ask` mode,
+-   * keryx-external-child-channel D-11); synchronous, with no side effect.
++   * keryx-external-child-channel D-11) and a `write`-risk tool (the assistant's `project_session_send` to a
++   * project the registry does not hold, flow 541); synchronous, with no side effect.
+    */
+   refuseBeforeApproval?: (input: Record<string, unknown>) => InteractiveToolResult | undefined;
+ }
+ 
+ /** Read-file output cap so a tool result stays modest. */
+ const MAX_READ_BYTES = 20_000;
+ 
+ interface ReadPart {
+   text: string;
+   nextLine?: number;
+   pastEnd: boolean;
+   lines: number;
+ }
+ 
+ /**
+  * Read up to `cap` characters of `stream` starting at 1-based `startLine`.
+  *
+  * `read_file` used to return the first 20 KB of a file and nothing else — no
+  * offset, no range — so content past the head was unreachable however the model
+  * asked. The arena's one gold file keryx did name was clipped exactly there.
+
+--- src/lib/config-dir.ts
+@@ 459,528 @@
+  * rename failure.
+  */
+ export function writeOwnerOnlyFileAtomic(file: string, body: string): void {
+   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+   try {
+     writeFileSync(temporary, body, { encoding: "utf8", mode: 0o600 });
+     if (process.platform !== "win32") {
+       chmodSync(temporary, 0o600);
+     }
+     renameSync(temporary, file);
+   } catch (cause) {
+     try {
+       unlinkSync(temporary);
+     } catch {
+       // The rename may already have consumed the temporary path.
+     }
+     throw cause;
+   }
+ }
+ 
++/**
++ * Atomically replace a user-global file with contents that carry NO write bit
++ * (mode 0444), for a file whose reader refuses it while any write bit is set
++ * (the assistant's `rights.json`).
++ *
++ * The mode is set on the temporary file BEFORE the rename, so the destination
++ * is never visible with a write bit, not even between the rename and a later
++ * chmod. Replacing a destination that itself has no write bit works because
++ * `rename` needs write permission on the directory, not on the file it
++ * replaces. Same error contract as {@link writeOwnerOnlyFileAtomic}: an
++ * unrenamed temporary file is removed and the failure rethrown.
++ */
++export function writeReadOnlyFileAtomic(file: string, body: string): void {
++  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
++  try {
++    writeFileSync(temporary, body, { encoding: "utf8", mode: 0o600 });
++    if (process.platform !== "win32") {
++      chmodSync(temporary, 0o444);
++    }
++    renameSync(temporary, file);
++  } catch (cause) {
++    try {
++      unlinkSync(temporary);
++    } catch {
++      // The rename may already have consumed the temporary path.
++    }
++    throw cause;
++  }
++}
++
+ /**
+  * Resolve the config directory, create it if absent, and force it owner-only.
+  *
+  * Every writer of a file in this directory must call this instead of
+  * `mkdirSync`, and the reason is that `mkdirSync`'s `mode` applies at CREATION
+  * only. `saveShellConfig` historically passed no mode at all, so on a host with
+  * the common `umask 002` the directory already exists as 0775 by the time
+  * anything else runs, and each later writer's `{ mode: 0o700 }` is a silent
+  * no-op. Group write on the directory is sufficient on its own: an attacker
+  * unlinks and replaces `serve-credentials.json` with the salt and hash of a
+  * token they chose — setting 0600 on it themselves, so a fail-closed check that
+  * inspects only the file mode never fires — and authenticates as the operator.
+  * The same handle replaces `auth.json` and its plaintext provider API keys.
+  *
+  * A first fix tightened only the writer the finding named, and a second missed
+  * `createSession`. The class is pinned instead by
+  * `config-dir.permissions.test.ts`, which drives every writer under `umask 002`
+  * against a directory that already exists group-writable.
+  *
+  * Best-effort: a directory that cannot be created or chmodded (a read-only
+
+--- src/lib/group-subcommands.ts
+@@ 259,299 @@
+       "dismiss-candidate",
+       "handoff",
+       "collaboration",
+       "policy-readiness",
+       "catch-up",
+       "list-proposals",
+       "help",
+     ],
+   ],
+   // commands/retention.ts:90-93
+   ["retention", ["status", "sweep"]],
+   // commands/forgetting.ts:41-45
+   ["forgetting", ["trail", "lookup"]],
+   // commands/trigger.ts:116-128
+   ["trigger", ["run", "install", "uninstall", "list", "status", "schedule", "resolve"]],
+   // commands/schedule.ts:173-189
+   ["schedule", ["add", "list", "show", "pause", "resume", "run", "remove"]],
+   // commands/governance.ts:86-90
+   ["governance", ["report", "show"]],
+   // commands/assistant.ts (assistantCommand dispatch; `run` is the hidden foreground loop)
+-  ["assistant", ["start", "stop", "status", "pending", "revoke", "telegram", "run"]],
++  ["assistant", ["start", "stop", "status", "pending", "revoke", "telegram", "config", "rights", "run"]],
+   // commands/decisions.ts (decisionsCommand dispatch)
+   ["decisions", ["open", "answer", "reason", "report", "import", "rate", "export"]],
+   // commands/intake.ts (intakeCommand dispatch)
+   ["intake", ["status", "list", "pause", "resume", "poll", "report"]],
+   // commands/research-sync.ts (researchCommand dispatch)
+   ["research", ["sync"]],
+   // commands/product.ts (productCommand dispatch)
+   ["product", ["index", "open"]],
+   // commands/hooks.ts:1247-1271 (excludes the unrelated hook-event-name switch earlier in the same file)
+   ["hooks", ["list", "validate", "test", "enable", "disable", "trust", "untrust"]],
+   // commands/bundle.ts:52-68
+   ["bundle", ["export", "import", "inspect", "verify", "uninstall"]],
+   // commands/learn.ts:684-693
+   ["learn", ["observe", "extract", "list", "review", "accept", "reject", "apply", "promote", "graduate", "prune"]],
+   // commands/sessions.ts:18-155; "session" (singular) routes to the SAME handler
+   ["sessions", ["list", "fork", "export", "path", "sync", "pull", "share", "forget", "help"]],
+   ["session", ["list", "fork", "export", "path", "sync", "pull", "share", "forget", "help"]],
+   // commands/serve.ts:159-167 (top level only — "token"/"config" have their own nested subcommands this file does not check)
+   ["serve", ["status", "token", "config"]],
+   // commands/bus.ts:72-116
+
+--- src/lib/keryx-home.ts
+@@ 13,63 @@
+  *
+  * Exact same semantics as `resolveHookHomeDir` in `src/harness/hooks/config.ts`.
+  */
+ export function resolveKeryxHomeDir(env: NodeJS.ProcessEnv, homeDir?: string): string {
+   if (homeDir !== undefined) return homeDir;
+   const fromEnv = env.KERYX_HOME;
+   return fromEnv !== undefined && fromEnv.length > 0 ? fromEnv : os.homedir();
+ }
+ 
+ export const USER_STORE_DIRNAME = ".keryx";
+ 
+ /**
+  * Resolves the root of the user store, typically `~/.keryx`.
+  * Never creates directories.
+  */
+ export function userStoreRoot(env: NodeJS.ProcessEnv = process.env, homeDir?: string): string {
+   const home = resolveKeryxHomeDir(env, homeDir);
+   return path.join(home, USER_STORE_DIRNAME);
+ }
+ 
++/**
++ * Flow 541: the operator assistant chat's workspace, `~/.keryx/assistant`. Every
++ * `keryx acp --profile assistant` session is bound to it (`acp/assistant-workspace.ts`
++ * creates it). Not the decider's data directory (`keryxConfigDir()/assistant`, which
++ * holds its bot token and rights): this one is the agent's working directory.
++ * Never creates directories.
++ */
++export function assistantWorkspaceDir(env: NodeJS.ProcessEnv = process.env, homeDir?: string): string {
++  return path.join(userStoreRoot(env, homeDir), "assistant");
++}
++
+ export interface UserStorePaths {
+   root: string;
+   skills: string;
+   agents: string;
+   memory: string;
+   learning: string;
+   learningPatterns: string;
+   bundles: string;
+   appliedState: string;
+   hooksJson: string;
+   externalSkillImports: string;
+   /**
+    * Flow 313 (W4) review round 2 fix (R2-F2, part of L2's "trust in
+    * attacker-writable state" class): a reserved tree no bundle can ever
+    * target (see `src/bundle/paths.ts`'s reserved-path list) for secrets and
+    * other Keryx-internal state that must not live inside a bundle-writable
+    * directory such as `skills/`.
+    */
+   state: string;
+   /**
+
+--- src/session/paths.ts
+@@ 1,53 @@
+ // Paths for per-project interactive sessions (MVP).
+ //
+ // Layout:
+ //   <dataDir>/sessions/<project-key>/<session-id>/{summary.json,transcript.jsonl}
+ //
+ // dataDir defaults to the same XDG-style home as shell auth
+ // (`~/.local/share/keryx` on Unix). Project key is derived from the git root
+ // when available, else absolute cwd — sessions never cross projects.
+ 
+ import { existsSync } from "node:fs";
+ import { keryxDataDir } from "../lib/config-dir";
+ export { keryxDataDir } from "../lib/config-dir";
+ import path from "node:path";
+ 
+ /**
+- * Resolve the project root for session scoping: git toplevel if this cwd is
+- * inside a work tree, otherwise the absolute cwd.
++ * A file that makes its directory a project root even inside a git work tree
++ * above it. Flow 541: the assistant workspace (`~/.keryx/assistant`) holds one,
++ * so a home directory that is a git repository never captures the assistant's
++ * sessions, hooks or store key. Nothing else writes it.
++ */
++export const PROJECT_ROOT_PIN_FILE = ".keryx-root";
++
++/**
++ * Resolve the project root for session scoping: the nearest directory at or
++ * above this cwd that is a git toplevel or holds {@link PROJECT_ROOT_PIN_FILE},
++ * otherwise the absolute cwd.
+  */
+ export function resolveProjectRoot(cwd: string): string {
+   const abs = path.resolve(cwd);
+-  // Walk up looking for .git (dir or file — worktrees use a gitfile).
++  // Walk up looking for .git (dir or file — worktrees use a gitfile) or the root pin.
+   let dir = abs;
+   for (;;) {
+-    const gitPath = path.join(dir, ".git");
+-    if (existsSync(gitPath)) {
++    if (existsSync(path.join(dir, ".git")) || existsSync(path.join(dir, PROJECT_ROOT_PIN_FILE))) {
+       return dir;
+     }
+     const parent = path.dirname(dir);
+     if (parent === dir) {
+       break;
+     }
+     dir = parent;
+   }
+   return abs;
+ }
+ 
+ /**
+  * Stable filesystem-safe key for a project path.
+  * Prefer URL-encoding (readable); fall back to hash-style if too long.
+  */
+ export function projectKeyFromPath(projectPath: string): string {
+   const abs = path.resolve(projectPath);
+   // Encode path separators and specials; keep alnum readable via encodeURIComponent.
+   const encoded = encodeURIComponent(abs);
+   if (encoded.length <= 200) {

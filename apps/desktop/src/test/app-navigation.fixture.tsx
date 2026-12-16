@@ -250,6 +250,8 @@ mockIPC(async (cmd, args) => {
       const viewer = { host: "github.com", login, nodeId: "U_" + login };
       return action === "list" ? { viewer, items: [], nextCursor: null, incomplete: false } : { viewer };
     }
+    // No text from the assistant chat waits for this project view (flow 541).
+    case "assistant_take_delivery": return null;
     default: return null;
   }
 }, { shouldMockEvents:true });

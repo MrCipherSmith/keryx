@@ -1,0 +1,143 @@
+range: 2fb767a16c6c...170188e4238f (base from flag)
+recompute: yes — no previous blast radius on this flow: the first round always computes one
+SCOPE: degradation
+
+QUESTION: after this change, is the code worse than on the base branch: in behaviour, in defaults, in speed or in
+structure, and can that be shown? Scope is the diff plus the consumers below. The consumer list is the code
+graph's, not yours: trace those, and say so when you traced fewer.
+
+CHANGED SHARED EXPORTS (83):
+  - apps/desktop/dev/bridge.ts  (every export)
+  - apps/desktop/src/App.tsx  (every export)
+  - apps/desktop/src/acp/client.test.ts  (every export)
+  - apps/desktop/src/acp/client.ts  AcpClient
+  - apps/desktop/src/assistant/AssistantChat.dom.test.tsx  (every export)
+  - apps/desktop/src/assistant/AssistantChat.tsx  (every export)
+  - apps/desktop/src/assistant/AssistantStatus.dom.test.tsx  (every export)
+  - apps/desktop/src/assistant/AssistantStatus.tsx  (every export)
+  - apps/desktop/src/assistant/AssistantView.tsx  (every export)
+  - apps/desktop/src/assistant/assistantChatModel.test.ts  (every export)
+  - apps/desktop/src/assistant/assistantChatModel.ts  ASSISTANT_CWD, ASSISTANT_DRAFT_IDENTITY, CHAT_SESSION_KEY, ChatSessionStore, ChatStatus, assistantInitializeParams, composerBlock, exitStatus, isProfileUsageError, localChatSessionStore, servesAssistantChat
+  - apps/desktop/src/assistant/sendToProject.test.ts  (every export)
+  - apps/desktop/src/assistant/sendToProject.ts  ASSISTANT_CLIENT_META, DeliveryReadiness, DeliveryState, DeliverySurface, Forward, SEND_TO_PROJECT_METHOD, SendToProjectParams, answerSendToProject, deliverToSession, deliveryReadiness, parseSendToProject
+  - apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx  (every export)
+  - apps/desktop/src/assistant/settings/AssistantSettings.tsx  (every export)
+  - apps/desktop/src/assistant/settings/ModelTimingSection.tsx  (every export)
+  - apps/desktop/src/assistant/settings/RightsEditor.tsx  (every export)
+  - apps/desktop/src/assistant/settings/SettingsField.tsx  (every export)
+  - apps/desktop/src/assistant/settings/TelegramSection.tsx  TelegramSection
+  - apps/desktop/src/assistant/settings/api.ts  AssistantConfigKey, AssistantConfigValues, AssistantSettingsApi, AssistantSettingsStatus, platformAssistantSettingsApi
+  - apps/desktop/src/assistant/settings/rightsDraft.test.ts  (every export)
+  - apps/desktop/src/assistant/settings/rightsDraft.ts  ClassLevels, DefaultLevel, FLOOR_CLASSES, REQUEST_CLASSES, RightLevel, RightsDraft, classOrder, classesNamedIn, draftOf, levelsFor, rightsDocument, withLevel
+  - apps/desktop/src/assistant/useAssistantChat.ts  AssistantChat, AssistantChatHost, AssistantChatOptions, platformChatHost, useAssistantChat
+  - apps/desktop/src/assistant/useAssistantDeliveries.ts  DeliveryHost, useAssistantDeliveries
+  - apps/desktop/src/main.tsx  (every export)
+  - apps/desktop/src/platform/assistant.test.ts  (every export)
+  - apps/desktop/src/platform/assistant.ts  AssistantChatListeners, AssistantCliError, AssistantCliOutput, AssistantConfigView, AssistantDelivery, AssistantDeliveryReport, AssistantRightsView, AssistantSettingsAction, AssistantStartInfo, SendToProjectAnswer, assistantChatStart, assistantChatStop, assistantChatTransport, assistantConfigSet, assistantConfigShow, assistantDeliveryResult, assistantRightsSet, assistantRightsShow, assistantSendToProject, assistantSettings, assistantStart, assistantStatus, assistantStop, assistantTakeDelivery, assistantTelegramSetChat, assistantTelegramSetToken, assistantTelegramSetTopic, assistantTelegramSetUsers, listenAssistantChat, onAssistantDelivery
+  - apps/desktop/src/session/useAcpSession.ts  useAcpSession
+  - apps/desktop/src/shell/AppShell.tsx  (every export)
+  - apps/desktop/src/shell/CommandPalette.dom.test.tsx  (every export)
+  - apps/desktop/src/shell/CommandPalette.tsx  (every export)
+  - apps/desktop/src/shell/ProjectNavigation.dom.test.tsx  (every export)
+  - apps/desktop/src/shell/SettingsView.dom.test.tsx  (every export)
+  - apps/desktop/src/shell/SettingsView.tsx  (every export)
+  - apps/desktop/src/shell/Welcome.tsx  (every export)
+  - apps/desktop/src/shell/paletteNav.test.ts  (every export)
+  - apps/desktop/src/shell/paletteNav.ts  navigationPaletteItems
+  - apps/desktop/src/styles.css  (every export)
+  - apps/desktop/src/styles/assistant.css  (every export)
+  - apps/desktop/src/test/app-fix-findings.fixture.tsx  (every export)
+  - apps/desktop/src/test/app-navigation.fixture.tsx  (every export)
+  - apps/desktop/src/test/app-work-row.fixture.tsx  (every export)
+  - apps/desktop/src/test/assistant-platform.fixture.tsx  (every export)
+  - apps/desktop/src/test/reviews-account-error.fixture.tsx  (every export)
+  - apps/desktop/src/test/settings-view.fixture.tsx  (every export)
+  - apps/desktop/src/test/ssh-project.fixture.tsx  (every export)
+  - apps/desktop/src/test/welcome.fixture.tsx  (every export)
+  - apps/desktop/src/test/window-title.fixture.tsx  (every export)
+  - src/acp/agent-io.ts  createAcpAgentIo, toolKindFor
+  - src/acp/assistant-leg.ts  AcpAssistantOptions, DESKTOP_ANSWERED, assistantSeamOptionsFor, createAssistantSeam, raceWithAssistant
+  - src/acp/assistant-profile.test.ts  (every export)
+  - src/acp/assistant-tools.test.ts  (every export)
+  - src/acp/assistant-tools.ts  ASSISTANT_SEND_TO_PROJECT_CAPABILITY, ASSISTANT_SEND_TO_PROJECT_METHOD, AcpAssistantToolsInput, SEND_TO_PROJECT_TIMEOUT_MS, SendToProjectFn, SendToProjectRequest, assistantTools, clientSendsToProject
+  - src/acp/assistant-workspace.ts  ensureAssistantWorkspace
+  - src/acp/profile.ts  ACP_PROFILES, AcpProfile, CHILD_CHANNEL_EXTENSIONS, DEFAULT_ACP_PROFILE, KERYX_ACP_EXTENSION_METHODS, KeryxAcpInfo, KeryxAcpProfileMeta, acpProfileExtensions, isAcpProfile, isShellBehaviourProfile, keryxAcpInfo, keryxAcpProfileMeta
+  - src/acp/server.ts  AcpServerOptions, runAcpServer
+  - src/acp/session.ts  AcpSessionRegistry, AcpSessionRegistryOptions
+  - src/acp/shell-profile.test.ts  (every export)
+  - src/acp/shell-roster.ts  AcpShellRosterInput, buildAcpShellSessionTools
+  - src/acp/telegram-approval.ts  raceProjectedApproval
+  - src/assistant/answer-provider.ts  AnswerOutcome, AnswerProvider, AskViaAssistantResult, AssistantProviderDeps, askViaAssistant, createAssistantProvider, decidedBeforeModel, effectiveClass
+  - src/assistant/callbacks.ts  CallbackDeps, CallbackHandler, StartedTelegramPoller, SweepReport, TelegramPollerOptions, createCallbackHandler, startTelegramPoller
+  - src/assistant/chat-relay.test.ts  (every export)
+  - src/assistant/classifier.ts  ClassifyInput, classifyRequest
+  - src/assistant/config-write.ts  SETTABLE_CONFIG_KEYS, SaveConfigResult, SettableConfigKey, editAssistantConfigFile, isSettableConfigKey, setAssistantConfigValue, setAssistantTelegramUsers
+  - src/assistant/display.test.ts  (every export)
+  - src/assistant/display.ts  AssistantStatusView, buildStatusView, renderStatusText, telegramViewOf
+  - src/assistant/escalation.ts  ASSISTANT_CHAT_REASON, EscalationRecord, SessionClosure, askAllowTarget, askArgsOf, escalatePending, escalationReasonText, finalText, isAskRow, kindVerbs, listEscalatedIds, offeredVerbs, readEscalation, renderEscalation, requestHasHiddenChars, requestLine, sessionClosure, writeEscalation
+  - src/assistant/process.ts  assistantRelayAvailable
+  - src/assistant/rights-write.test.ts  (every export)
+  - src/assistant/rights-write.ts  ReplaceRightsFailure, ReplaceRightsResult, replaceRightsFile
+  - src/assistant/rights.ts  LoadRightsResult, ParseRightsResult, Rights, defaultRights, effectiveRight, grantedAnswer, loadRights, parseRights
+  - src/assistant/store.ts  ReadRequestResult, ResolutionState, readRequest, readResolution, requestProblems, resolutionProblems, writeRequest, writeResolution
+  - src/assistant/telegram-config.ts  loadAssistantBot, loadAssistantBotToken, saveAssistantBotToken, saveAssistantTelegramConfig, telegramStatus
+  - src/assistant/types.ts  ANSWERED_IN_CHAT_REASON, ASSISTANT_ASKERS, ASSISTANT_CHAT_ASKER, AssistantAsker, AssistantRequest, SETTLED_BY_SESSION_REASON, isAssistantAsker, isAssistantChatRequest
+  - src/commands/acp.ts  acpCommand, resolveAcpProfile, serveWithSessionSync
+  - src/commands/agent.ts  runAgentTurn
+  - src/commands/assistant.test.ts  (every export)
+  - src/commands/assistant.ts  AssistantCommandDeps, ConfigShowView, RightsShowView, assistantCommand, printAssistantHelp, readPipedStdin
+  - src/lib/config-dir.ts  writeReadOnlyFileAtomic
+  - src/lib/group-subcommands.ts  GROUP_SUBCOMMANDS
+  - src/lib/keryx-home.ts  assistantWorkspaceDir
+  - src/session/paths.ts  PROJECT_ROOT_PIN_FILE, projectSessionsDir, resolveOneShotWrapUpSessionDir, resolveProjectRoot, sessionDir
+
+CONSUMERS (40 of 399; the files that import the module holding each changed export, or a barrel re-exporting it; most imported first, cap 40):
+  - src/lib/shell-config.ts  imports src/lib/config-dir.ts  [fan-in 99]
+  - src/session/store.ts  imports src/lib/config-dir.ts  [fan-in 86]
+  - src/tui/theme.ts  imports src/lib/config-dir.ts  [fan-in 79]
+  - apps/desktop/src/platform/commands.ts  imports apps/desktop/src/acp/client.ts  [fan-in 66]
+  - src/commands/review.ts  imports src/session/index.ts  [fan-in 59]
+  - src/session/lease.ts  imports src/session/paths.ts  [fan-in 47]
+  - src/commands/agent.test-helpers.ts  imports src/commands/agent.ts  [fan-in 44]
+  - src/trigger/config.ts  imports src/lib/config-dir.ts  [fan-in 42]
+  - src/harness/routing/model-profile.ts  imports src/lib/config-dir.ts  [fan-in 41]
+  - src/acp/shell-profile.test-helpers.ts  imports src/acp/server.ts  [fan-in 40]
+  - src/mcp-servers/config.ts  imports src/lib/config-dir.ts  [fan-in 37]
+  - src/harness/tool/builtin/spawn-subagent-tool.ts  imports src/commands/agent.ts  [fan-in 35]
+  - src/session/sync/state.ts  imports src/lib/config-dir.ts  [fan-in 35]
+  - src/commands/shell.ts  imports src/commands/agent.ts  [fan-in 33]
+  - src/remote/config.ts  imports src/lib/config-dir.ts  [fan-in 33]
+  - src/bus/client.ts  imports src/session/paths.ts  [fan-in 30]
+  - src/memory/store.ts  imports src/lib/keryx-home.ts  [fan-in 30]
+  - src/remote/paths.ts  imports src/lib/config-dir.ts  [fan-in 30]
+  - src/session/slate-lifecycle.ts  imports src/session/paths.ts  [fan-in 30]
+  - src/acp/server-harness.test-helpers.ts  imports src/acp/server.ts  [fan-in 29]
+  - src/assistant/paths.ts  imports src/lib/config-dir.ts  [fan-in 28]
+  - src/lib/serve-config.ts  imports src/lib/config-dir.ts  [fan-in 28]
+  - src/bus/paths.ts  imports src/session/paths.ts  [fan-in 27]
+  - src/lib/project-registry.ts  imports src/lib/config-dir.ts  [fan-in 27]
+  - src/tui/tui-shell.ts  imports src/commands/agent.ts  [fan-in 26]
+  - src/review/desk-run-store.ts  imports src/lib/config-dir.ts  [fan-in 25]
+  - src/assistant/broker.ts  imports src/assistant/store.ts  [fan-in 24]
+  - src/lib/serve-credential.ts  imports src/lib/config-dir.ts  [fan-in 24]
+  - src/tui/inspector-sources.ts  imports src/session/index.ts  [fan-in 21]
+  - src/acp/permission.ts  imports src/commands/agent.ts  [fan-in 19]
+  - src/lib/serve-approvals-store.ts  imports src/lib/config-dir.ts  [fan-in 19]
+  - src/remote/channels-client.ts  imports src/lib/config-dir.ts  [fan-in 19]
+  - src/review/review-system.ts  imports src/commands/agent.ts  [fan-in 19]
+  - src/lib/shell-permissions.ts  imports src/lib/config-dir.ts  [fan-in 18]
+  - src/session/native-runtime.ts  imports src/commands/agent.ts  [fan-in 18]
+  - src/session/sync/restore.ts  imports src/session/paths.ts  [fan-in 18]
+  - src/session/sync/uploader.ts  imports src/lib/config-dir.ts  [fan-in 18]
+  - src/lib/external-providers.ts  imports src/lib/config-dir.ts  [fan-in 17]
+  - src/session/sync/outbox.ts  imports src/lib/config-dir.ts  [fan-in 17]
+  - apps/desktop/src/review/prWork.ts  imports apps/desktop/src/session/useAcpSession.ts  [fan-in 16]
+
+CAP: the cap of 40 dropped 359 of 399 consumers; the first 20 dropped ones are listed, the rest are counted, and none were traced. The cap is one budget shared by all changed exports, not one per export.
+NOT TRACED (359): src/commands/trigger-dispatch.ts, src/remote/shell-token.ts, src/session/sync/upload-serializer.ts, src/mcp-servers/credentials.ts, src/commands/interactive-agent-tools.ts, src/assistant/journal.ts, src/lib/provider-config.ts, src/session/preservation.ts, src/tui/debug-log.ts, src/acp/models.ts, src/mcp/tools.ts, src/remote/channel-record.ts, src/session/host-types.ts, src/commands/trigger-agent-task.ts, src/harness/external/write-run.ts, src/lib/call-diagnostics.ts, src/lib/version-check.ts, src/review/watcher-db.ts, src/assistant/config.ts, src/lib/serve-turn-store.ts, and 339 more
+
+omitted with a reason: 258 unrelated-symbol, 93 hub-damped, 527 text-hub, 267 test-consumer. They are context, not owed a chunk pass.
+353 tests exercise the changed code — run them: `bun test apps/desktop/src/App.dom.test.tsx apps/desktop/src/components/Markdown.dom.test.tsx apps/desktop/src/panels/RunButton.dom.test.tsx apps/desktop/src/panels/SideTabs.dom.test.tsx apps/desktop/src/session/ChildPanel.dom.test.tsx apps/desktop/src/session/Composer.dom.test.tsx apps/desktop/src/session/ProvidersDialog.dom.test.tsx apps/desktop/src/session/SessionInfoPanel.dom.test.tsx apps/desktop/src/session/sessionFlagsWrite.test.ts apps/desktop/src/session/sessionSync.test.ts apps/desktop/src/shell/Welcome.dom.test.ts scripts/benchmark/long-runner-turn.test.ts src/acp/agent-io.test.ts src/acp/assistant-leg.test.ts src/acp/child-channel-hub-share.test.ts src/acp/child-channel-review.test.ts src/acp/child-channel-server.test.ts src/acp/child-channel-tools.test.ts src/acp/child-channel-wake.test.ts src/acp/child-channel-wiring.test.ts src/acp/delegate-history-replay.test.ts src/acp/editor-profile-golden.test.ts src/acp/hook-notices.test.ts src/acp/hub-sessions-cancel.server.test.ts src/acp/hub-sessions.test.ts src/acp/hub-share-stored-copy.network.test.ts src/acp/hub-share.network.test.ts src/acp/hub-share.test.ts src/acp/mcp-servers.process.test.ts src/acp/operator-cards.test.ts src/acp/plan-staleness.test.ts src/acp/prepare-review.test.ts src/acp/restore-origin-note-nonce.server.test.ts src/acp/restore-origin-note-rewind.server.test.ts src/acp/restore-origin-note.server.test.ts src/acp/restored-system-line.server.test.ts src/acp/roster.test.ts src/acp/server-archive.test.ts src/acp/server-mcp.test.ts src/acp/server-models.test.ts src/acp/server-remember-model.test.ts src/acp/server-side.test.ts src/acp/server-turn-mark.test.ts src/acp/session-lease.test.ts src/acp/session-mcp.test.ts src/acp/session-review-store.test.ts src/acp/session-reviews.test.ts src/acp/session-sync-status.test.ts src/acp/session.test.ts src/acp/shell-command-views.test.ts src/acp/shell-commands.test.ts src/acp/shell-delegate-model.test.ts src/acp/shell-delegate-terminal.test.ts src/acp/shell-goal-delegate.test.ts src/acp/shell-profile-modes.test.ts src/acp/shell-providers.test.ts src/acp/shell-routing.test.ts src/acp/shell-session-organize.test.ts src/acp/shell-session-switch.test.ts src/acp/shell-subagents.test.ts src/acp/shell-tasks.test.ts src/acp/shell-voice-recap.test.ts src/acp/telegram-approval.test.ts src/acp/telegram-eligibility.test.ts src/acp/telegram-hub-link.network.test.ts src/acp/telegram-session.server.test.ts src/acp/telegram-session.test.ts src/acp/terminal-result-hub-share.test.ts src/acp/terminal-result.server.test.ts src/agents/compile.spawn-subagent.test.ts src/assistant/answer-provider.test.ts src/assistant/audit-journal.test.ts src/assistant/classifier.test.ts src/assistant/fail-open-to-human.test.ts src/assistant/never-auto-floor.test.ts src/assistant/process.test.ts src/assistant/restart-recovery.test.ts src/assistant/rights-file.test.ts src/assistant/rights-policy.test.ts src/assistant/session-feed.test.ts src/assistant/stale-answer.test.ts src/assistant/telegram-callbacks.test.ts src/assistant/telegram-config.test.ts src/assistant/telegram-escalation.test.ts src/assistant/telegram-live-fake.test.ts src/assistant/telegram-proxy.test.ts src/bus/ac10-child-env.test.ts src/bus/client-ack.test.ts src/bus/client.test.ts src/bus/delivery.integration.test.ts src/bus/log.process.test.ts src/bus/paths.test.ts src/capability/stale-snapshot-writers.test.ts src/cli-registry.test.ts src/cli.test.ts src/commands/acp.process.test.ts src/commands/acp.test.ts src/commands/agent-action-boundary.test.ts src/commands/agent-approval-binding.test.ts src/commands/agent-approval-context-p0.test.ts src/commands/agent-approval-context.test.ts src/commands/agent-bus-notification.test.ts src/commands/agent-commands.confusable.test.ts src/commands/agent-commands.test.ts src/commands/agent-destructive-gate.test.ts src/commands/agent-fewer-prompts.test.ts src/commands/agent-granted-json.test.ts src/commands/agent-hooks.test.ts src/commands/agent-instruction-roster.test.ts src/commands/agent-lifecycle-hooks.test.ts src/commands/agent-orchestrator-log.test.ts src/commands/agent-output-limit.test.ts src/commands/agent-permission-mode.test.ts src/commands/agent-plan-staleness.test.ts src/commands/agent-question-axis.test.ts src/commands/agent-review-gate.test.ts src/commands/agent-rewind-seam.test.ts src/commands/agent-task-notification.test.ts src/commands/agent-tool-call-budget.test.ts src/commands/agent-trust-orchestration.test.ts src/commands/agent-untrusted-batch.test.ts src/commands/agent.context-guard.test.ts src/commands/agent.error-hint.test.ts src/commands/agent.host-contracts.test.ts src/commands/agent.overflow-retry.test.ts src/commands/agent.recovery.test.ts src/commands/agent.repeat-guard-prune.test.ts src/commands/agent.restore-note.test.ts src/commands/agent.restored-history.test.ts src/commands/agent.slate-trail.test.ts src/commands/agent.test.ts src/commands/agent.working-memory.test.ts src/commands/agents-catalog-commands.test.ts src/commands/agents-external-antigravity.test.ts src/commands/agents-external-run.test.ts src/commands/agents-external-write.test.ts src/commands/agents-external.test.ts src/commands/agents.monitor.test.ts src/commands/approvals.test.ts src/commands/bus.test.ts src/commands/goal-command.test.ts src/commands/harness-exec-budget.test.ts src/commands/harness-exec-extension-wave.test.ts src/commands/harness-exec-restricted.smoke.test.ts src/commands/harness-exec.smoke.test.ts src/commands/harness-namespace-pin.test.ts src/commands/harness.replay.test.ts src/commands/harness.test.ts src/commands/help-grouped.test.ts src/commands/import-only.test.ts src/commands/interactive-agent-questions.test.ts src/commands/interactive-agent-tools.test.ts src/commands/mcp-tool-surface.test.ts src/commands/mcp-untrusted.test.ts src/commands/operator-confirm-other-tools.test.ts src/commands/operator-confirm-rosters.test.ts src/commands/operator-confirm-tools.test.ts src/commands/permissions-command.test.ts src/commands/review-ac-check-cli.test.ts src/commands/review-agents-serve.test.ts src/commands/review-agents.test.ts src/commands/review-ci-triage-cli.test.ts src/commands/review-comments-cli.test.ts src/commands/review-complete-host-question.test.ts src/commands/review-conform-cli.test.ts src/commands/review-degradation-ingest.test.ts src/commands/review-floor-cli.test.ts src/commands/review-help.test.ts src/commands/review-jev-comments-cli.test.ts src/commands/review-jev-contract-cli.test.ts src/commands/review-jev-docs-cli.test.ts src/commands/review-jev-profile-cli.test.ts src/commands/review-jev-risk-cli.test.ts src/commands/review-jev-rules-cli.test.ts src/commands/review-jev-scenarios-cli.test.ts src/commands/review-jev-select-cli.test.ts src/commands/review-jev-triage-cli.test.ts src/commands/review-layers.test.ts src/commands/review-learn-cli.test.ts src/commands/review-learn-reviewer-cli.test.ts src/commands/review-next.test.ts src/commands/review-parity-cli.test.ts src/commands/review-plan.e2e.test.ts src/commands/review-plan.test.ts src/commands/review-pr-base.test.ts src/commands/review-premises-cli.test.ts src/commands/review-ref-alias.test.ts src/commands/review-required-package.test.ts src/commands/review-reviews.test.ts src/commands/review-slice-head.test.ts src/commands/review-slice-paths.test.ts src/commands/review-slice.test.ts src/commands/review-state.test.ts src/commands/review-tty-refusal.test.ts src/commands/review.test.ts src/commands/rewindable-turn.test.ts src/commands/schedule-security.test.ts src/commands/schedule-tools.test.ts src/commands/select.test.ts src/commands/sessions-hub.test.ts src/commands/sessions-sync.turn-open.test.ts src/commands/sessions.fork.test.ts src/commands/sessions.list.test.ts src/commands/sessions.sync.test.ts src/commands/shell-agent-repl.test.ts src/commands/shell-bus.process.test.ts src/commands/shell-bus.test.ts src/commands/shell-chat-preservation.test.ts src/commands/shell-chat-session-sync.test.ts src/commands/shell-cli-validation.test.ts src/commands/shell-hub-sessions.test.ts src/commands/shell-initial-prompt.test.ts src/commands/shell-launch.test.ts src/commands/shell-lease.test.ts src/commands/shell-pause.process.test.ts src/commands/shell-preservation-signal.test.ts src/commands/shell-pty-launch.smoke.test.ts src/commands/shell-restored-session.test.ts src/commands/shell-restored-system-line.test.ts src/commands/shell-session-sync.test.ts src/commands/shell-starting-line.test.ts src/commands/shell-subscription-selection.test.ts src/commands/shell-task-tools.test.ts src/commands/shell.test.ts src/commands/skills-references.test.ts src/commands/skills-remove.test.ts src/commands/trigger-agent-task.test.ts src/commands/trigger-unattended.test.ts src/decisions/backfill.test.ts src/flow/renumber-reviews.e2e.test.ts src/flow/review-gate.e2e.test.ts src/harness/external/acp-client.process.test.ts src/harness/external/acp-interop.process.test.ts src/harness/external/write-land.test.ts src/harness/external/write-run.test.ts src/harness/probe/native-turn.test.ts src/harness/tool/builtin/interactive-tools.test.ts src/harness/tool/builtin/review-remediation-architecture.test.ts src/harness/tool/builtin/shell-exec-spill.test.ts src/harness/tool/builtin/slate-tool.test.ts src/harness/tool/builtin/spawn-subagent-backstop.test.ts src/harness/tool/builtin/spawn-subagent-child-slate.test.ts src/harness/tool/builtin/spawn-subagent-childtools.test.ts src/harness/tool/builtin/spawn-subagent-cwd.test.ts src/harness/tool/builtin/spawn-subagent-external-seam.test.ts src/harness/tool/builtin/spawn-subagent-isolation.test.ts src/harness/tool/builtin/spawn-subagent-lifecycle.test.ts src/harness/tool/builtin/spawn-subagent-linked.test.ts src/harness/tool/builtin/spawn-subagent-native-budget.e2e.test.ts src/harness/tool/builtin/spawn-subagent-parallel-hang.test.ts src/harness/tool/builtin/spawn-subagent-pool-hint.test.ts src/harness/tool/builtin/spawn-subagent-pools.test.ts src/harness/tool/builtin/spawn-subagent-routing.test.ts src/harness/tool/builtin/spawn-subagent-tool.hooks.test.ts src/harness/tool/builtin/spawn-subagent-tool.reasoning-guard.test.ts src/harness/tool/builtin/spawn-subagent-tool.test.ts src/harness/tool/builtin/workspace-lifecycle-tool.test.ts src/hub/client-command.test.ts src/integrations/issues-board.test.ts src/integrations/issues-launch.test.ts src/lib/config-dir.ast.test.ts src/lib/config-dir.copy.test.ts src/lib/config-dir.permissions.test.ts src/lib/config-dir.readers.test.ts src/lib/config-dir.test.ts src/lib/config-dir.writers.test.ts src/lib/group-subcommands-flow.test.ts src/lib/hub-machine/bridge.control.network.test.ts src/lib/hub-machine/bridge.network.test.ts src/lib/hub-machine/context-native.test.ts src/lib/hub-machine/production.test.ts src/lib/keryx-home.test.ts src/lib/project-sandbox-policy.test.ts src/mcp/sac-tools.test.ts src/product/bulk-budget.test.ts src/remote/desktop-telegram-loopback.test.ts src/remote/telegram-permission.test.ts src/review/active-review.test.ts src/review/agents/keryx-general-worker.test.ts src/review/agents/native-adapter.test.ts src/review/clean-context.test.ts src/review/cost-cli.test.ts src/review/cross-family.test.ts src/review/estimate.test.ts src/review/filter-stats.test.ts src/review/harness-robustness.test.ts src/review/loop-real-path.test.ts src/review/managed.test.ts src/review/mutate.test.ts src/review/pr-comments.test.ts src/review/prior-round.test.ts src/review/publish.test.ts src/review/readiness.test.ts src/review/review-next.test.ts src/review/review-notes.test.ts src/review/round-split.test.ts src/review/second-look.test.ts src/review/wave-events.test.ts src/sac/catch-up.test.ts src/sac/session-wrap-up.test.ts src/security/web-taint-durable-boundary.test.ts src/session/commands/catalogue-owners.test.ts src/session/commands/handlers.test.ts src/session/commands/project-inspection.test.ts src/session/commands/reasoning.test.ts src/session/commands/tasks-integrations.test.ts src/session/execution-plan.test.ts src/session/external-run-sessions.test.ts src/session/host-context.test.ts src/session/host.rewind.test.ts src/session/host.test.ts src/session/issues/issue-session.test.ts src/session/lease.test.ts src/session/model-identity.test.ts src/session/native-runtime.analysis.test.ts src/session/native-runtime.approval.test.ts src/session/native-runtime.cancel.test.ts src/session/native-runtime.production.test.ts src/session/native-runtime.routing.test.ts src/session/native-services-production.test.ts src/session/organize.test.ts src/session/prune-spill-safety.test.ts src/session/restored-history.test.ts src/session/slate-lifecycle.test.ts src/session/store.callers.test.ts src/session/store.test.ts src/session/sync/emit-points.test.ts src/session/sync/hub-library.test.ts src/session/sync/hub-picker.test.ts src/session/sync/restore-id.test.ts src/session/sync/restore-integration.test.ts src/session/sync/restore-note.test.ts src/session/sync/restore.test.ts src/session/sync/signal.test.ts src/session/sync/state.test.ts src/session/sync/status.test.ts src/session/sync/sync-integration.test.ts src/session/sync/upload-serializer.test.ts src/session/sync/uploader.test.ts src/tui/ask-user-bridge.test.ts src/tui/assistant-command.test.ts src/tui/chat-shell.test.ts src/tui/external-antigravity-surfaces.test.ts src/tui/external-operator.test.ts src/tui/help-first-run.test.ts src/tui/hub-session-switch.test.ts src/tui/inspector-sources.test.ts src/tui/review-readiness.test.ts src/tui/session-switch.test.ts src/tui/session-sync-notices.test.ts src/tui/tui-session-lease.test.ts src/tui/tui-shell.test.ts src/wiki/deep-enrich.test.ts`
+tests to run: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent/.metaproject/reviews/flow541-assistant-chat-r1/tests-to-run.json
+cap: 120 of 427 candidate files were NOT reviewed (blast_radius_max_files=40). They are listed in the record. Cut blast radius: run the waves — keryx review chunks plan --package .metaproject/reviews/flow541-assistant-chat-r1
+unresolved: 34 changed file(s) are absent from the code graph; their blast radius is unknown, not empty.

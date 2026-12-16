@@ -1,0 +1,121 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "slice-03 adds the Desktop host for the assistant chat. This covers the Rust assistant_chat.rs (ownership, pending requests, deliveries), the assistant_settings verb table in assistant.rs, the assistant launch and the Route split in bridge.rs, show_project_for_assistant in projects.rs, the matching dev/bridge.ts mirror, and the React wiring (App.tsx, AssistantChat.tsx, AssistantStatus.tsx, AcpClient idPrefix). The structure follows the plan. The chat is a bridge channel apart from project registration. Settings are written only through fixed CLI argv, and the token and rights travel on stdin. The project switch reuses the rail path. AssistantStatus.tsx is code moved out of AssistantView.tsx (git diff --stat shows AssistantView -177 and the test renamed), so its polling-in-component shape is pre-existing and not filed. I found no blocker or major. Two minor findings: (1) bridge.rs, the generic process host, now calls back into the assistant_chat feature module and holds the assistant's launch spec, which creates a bridge <-> assistant_chat cycle. (2) dev/bridge.ts re-implements the Rust host's input checks with no parity guard and has already drifted: it lacks the 256 KiB send_to_project text bound, and its control-character class is narrower. One info finding: a new projects <-> assistant_chat edge pair. Test evidence: tests-to-run output not yet available (research-evidence/verify-tests-to-run-1.txt was absent when read).",
+  "slices": ["slice-03"],
+  "inputs_unreadable": [],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/desktop/src-tauri/src/bridge.rs",
+      "line": 604,
+      "quote": "Route::Assistant => crate::assistant_chat::agent_line(&emit_app, line),",
+      "problem": "Inverted dependency and a new module cycle. bridge.rs is the shared host that spawns and routes every keryx process. Before this change, spawn_bridge knew only a webview label. It now names a feature module. The Route::Assistant arms call crate::assistant_chat::agent_line, agent_error and agent_exited (bridge.rs:604, :612, :619). bridge.rs also carries the assistant feature's launch spec: ASSISTANT_ACP_ARGS (:492), AssistantLaunch, assistant_launch (:509), launch_assistant (:530) and create_private_dir. assistant_chat.rs imports bridge back (assistant_chat.rs:38 `use crate::bridge::{self, AppState, ExitPayload, StartInfo};`) and calls bridge::launch_assistant. The change widened visibility only so the feature could reach in: session became pub(crate) (:285) and ExitPayload became pub(crate) (:311). StartInfo's fields stay private, which is why the assistant launch could not live in assistant_chat.rs.",
+      "impact": "No defect today; Rust compiles intra-crate cycles. The cost is structural. Each further app-wide channel would add a Route variant and another feature callback inside spawn_bridge. Assistant launch policy (bundled-only, workspace, PATH) would also be edited in the process host instead of the feature. Rated minor under clean-architecture.mdc Review severities: cross-module coupling or a circular import with no named runtime defect.",
+      "suggested_fix": "Give spawn_bridge a feature-neutral sink so bridge never names assistant_chat. For example, use `enum Route { View(String), Sink(Arc<dyn Fn(&AppHandle, &Arc<AcpProcess>, ProcessEvent) + Send + Sync>) }`, or expose `pub(crate) fn spawn_with_sink(...)`. Add a `StartInfo::bundled(program, log_path)` constructor. Then move ASSISTANT_ACP_ARGS, AssistantLaunch, assistant_launch, launch_assistant and create_private_dir into assistant_chat.rs, which passes its own agent_line/agent_error/agent_exited as the sink. The dependency then runs one way, assistant_chat -> bridge. The existing bridge.rs tests for assistant_launch move with it unchanged.",
+      "evidence": "keryx ctx rg 'crate::' apps/desktop/src-tauri/src/bridge.rs lists 12 references. The only references to a feature module that receives callbacks are the three assistant_chat lines (604, 612, 619). The other references are to helpers bridge uses: fs, locator, process, projects, settings, shellenv, version, ssh, ssh_workspace. keryx ctx rg 'crate::bridge' in assistant_chat.rs gives :38. The bridge <-> projects cycle was already there (bridge.rs:12 `use crate::projects;` with projects.rs:540/551/648 calling bridge::AppState), so this is not the crate's first cycle. It is the first callback from the process router into a feature.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src-tauri/src/bridge.rs:604",
+          "apps/desktop/src-tauri/src/bridge.rs:612",
+          "apps/desktop/src-tauri/src/bridge.rs:619",
+          "apps/desktop/src-tauri/src/bridge.rs:492",
+          "apps/desktop/src-tauri/src/bridge.rs:509",
+          "apps/desktop/src-tauri/src/bridge.rs:530",
+          "apps/desktop/src-tauri/src/assistant_chat.rs:38"
+        ],
+        "enumeration_method": "keryx ctx rg 'crate::' over bridge.rs (12 hits, 3 into assistant_chat), plus keryx ctx rg for the assistant launch symbols in bridge.rs and for 'crate::bridge' in assistant_chat.rs"
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "apps/desktop/dev/bridge.ts",
+      "line": 711,
+      "quote": "if (!text.trim()) return { opened: false, reason: \"invalid: the text is empty\" };",
+      "problem": "This change copies into dev/bridge.ts the Rust host's input contract for the assistant: check_send in assistant_chat.rs, and settings_call/word/user_list/redact in assistant.rs. The copy has no test or shared fixture tying it to the Rust side, and it has already drifted. Surfaces x checks: send_to_project text size: Rust refuses over 256 KiB (assistant_chat.rs:210 `if text.len() > MAX_SEND_TEXT_BYTES {`); dev bridge = missing. Settings word and token control characters: Rust `char::is_control` (C0, DEL and C1 U+0080-U+009F); dev bridge `/[\\u0000-\\u001f\\u007f]/` (bridge.ts:763 and the token check) = looser. Length caps: Rust counts UTF-8 bytes (`len()`), the dev bridge counts UTF-16 units (`.length`) = looser for non-ASCII. Absolute path, empty text, `--` prefix, user/chat id checks: same. Nothing downstream bounds the text either. src/acp/assistant-tools.ts:88 checks only for a non-empty string, and apps/desktop/src/assistant/sendToProject.ts has no size check, so the Rust host is the only bound.",
+      "impact": "Trigger: in browser dev mode, the assistant sends a text larger than 256 KiB, or a settings value with a C1 control character. Outcome: the dev bridge delivers or runs what the native app refuses with `invalid:`. A behaviour or UI test run against the dev bridge then passes where the shipped app fails. The next change to either table will drift again without notice. Dev-only, so minor.",
+      "suggested_fix": "Add the bound to assistantSendToProject (`if (new TextEncoder().encode(text).length > 256 * 1024) return { opened: false, reason: \"invalid: the text is larger than 256 KiB\" };`). Widen the dev control class to `/[\\u0000-\\u001f\\u007f-\\u009f]/`. To stop further drift, move the limits and the argv table into one small shared TS module (for example apps/desktop/dev/assistantContract.ts) with a test that asserts the same argv and refusal cases the Rust tests assert (assistant_settings_actions_build_fixed_argv, assistant_settings_refuse_flags_and_bad_ids_before_running, assistant_send_checks_the_project_path_and_text_before_opening_anything).",
+      "evidence": "keryx ctx rg for MAX_SEND_TEXT|256 * 1024|assistantSettingsCall|redactAssistantOutput over apps/desktop and src/acp: 256 * 1024 appears in bridge.ts only for the rights document (:796) and never for the send text. assistantSettingsCall and redactAssistantOutput have no test referencing them; ls apps/desktop/dev shows only chatAttachments.test.ts. The surface x check matrix comes from reading assistant.rs settings_call/word/user_list and assistant_chat.rs check_send against bridge.ts:706-805.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "apps/desktop/src-tauri/src/projects.rs",
+      "line": 650,
+      "quote": "app.state::<crate::assistant_chat::AssistantChat>().view_closed(label);",
+      "problem": "This change adds a projects <-> assistant_chat edge pair. assistant_chat.rs calls crate::projects::show_project_for_assistant, and projects::release calls AssistantChat::view_closed. The release edge follows the established fan-out of release(), which already notifies images, flows, pty, panels, chromium, browser and panel_mcp. show_project_for_assistant is a thin wrapper over switch_project_view that returns the label, though its name points at its one consumer.",
+      "impact": "None today. If a second caller needs 'show this project from view X and tell me its label', the assistant-specific name invites a copy instead of reuse.",
+      "suggested_fix": "Optional: rename to a consumer-neutral name (for example show_project_from_view) and keep the assistant explanation in the doc comment.",
+      "evidence": "keryx ctx rg 'assistant_chat|projects::|crate::bridge' over assistant_chat.rs and projects.rs: assistant_chat.rs:428 calls projects; projects.rs:650 calls assistant_chat; projects.rs:1021 defines show_project_for_assistant.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    }
+  ],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 1 }
+}
+```
+
+## Architecture Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Parent ref: `main`
+- Merge-base: `2fb767a16c6c571836fd94727429693900f66730` (head 170188e4238fa16bfd3d4846eac451d056da0d2f)
+- Scope mode: explicit-hash-range, slice-03 only (read in full, 2989 lines)
+- Stack detected: fullstack. Rust Tauri host, Bun dev bridge, React (hooks, no MobX in this slice).
+
+### Summary
+The assistant chat is a second bridge channel (`assistant_chat::CHANNEL`), kept apart from project registration. Ownership moves to the view that last started the chat, unanswered agent requests are handed to the new owner, and send_to_project deliveries are queued per target view. Settings go through a fixed argv table with secrets on stdin. These choices fit the plan and the existing machinery. The structural costs are both minor. First, the generic process host now calls into the feature and holds its launch spec (F-001). Second, the dev bridge mirror of the Rust input contract has no parity guard and has already drifted (F-002).
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 2  |  info: 1
+
+### Layer Violations
+F-001 (minor): assistant launch policy (ASSISTANT_ACP_ARGS, assistant_launch, launch_assistant, create_private_dir) lives in bridge.rs, the process host, rather than in assistant_chat.rs.
+
+### Dependency Direction
+F-001 (minor): bridge.rs spawn_bridge calls assistant_chat::agent_line/agent_error/agent_exited (bridge.rs:604/612/619), and assistant_chat.rs imports bridge (:38). That makes a bridge <-> assistant_chat cycle.
+F-003 (info): a new projects <-> assistant_chat edge pair. The release() edge follows the established fan-out.
+
+### Module Boundary Violations
+F-002 (minor): dev/bridge.ts duplicates the Rust host's settings argv table, redaction and send checks with no shared contract or test. It lacks the 256 KiB send-text bound, and its control-character class is narrower.
+
+### Design Pattern Misuse
+None detected. The project switch reuses switch_project_view, now returning the label. start_or_attach reuses the start lock and the epoch machinery.
+
+### Dependency Inversion
+None detected beyond F-001. run_cli takes the program path and env as parameters, which makes it testable with /bin/sh.
+
+### Framework-Specific (NestJS / React+MobX)
+N/A for NestJS and MobX. The React wiring composes: AssistantSettings is passed into SettingsView as a slot, and useAssistantDeliveries(s) consumes the project session hook. AssistantStatus's polling-in-component is moved code (AssistantView.tsx -177 lines), so it is pre-existing and not filed. The AcpClient idPrefix option is generic and keeps a feature concern out of the client.
+
+### Suggested Patches
+```diff
+--- apps/desktop/dev/bridge.ts
+   if (!text.trim()) return { opened: false, reason: "invalid: the text is empty" };
++  if (new TextEncoder().encode(text).length > 256 * 1024) return { opened: false, reason: "invalid: the text is larger than 256 KiB" };
+```
+
+### Notes
+- Test evidence: tests-to-run output not yet available.
+- Counterparts checked: assistant.rs SettingsAction <-> dev/bridge.ts assistantSettingsCall (matrix in F-002), and assistant_chat.rs check_send/ownership/deliveries <-> dev/bridge.ts. The ownership, pending-request tracking, delivery queue (16 per view, 45 s timeout) and close behaviour match. platform/assistant.ts and useAssistantChat.ts/sendToProject.ts are outside this slice and were not reviewed in full.
+
+### Routing audit
+graph_used: no (not-relevant). The module edges were settled by direct `crate::` and import searches.
+wiki_used: no (not-relevant). The assistant_chat.rs module doc and the flow plan are the design record.
+ctx_used: yes (keryx ctx rg/read).
+raw_rg_used: no. I used two raw shell calls with escape markers: one awk/sed extraction of a known doc section, and single-line sed reads to copy the quotes exactly.

@@ -1,0 +1,120 @@
+STATUS: DONE
+
+REVIEW_RESULT:
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-highload",
+  "summary": "Wave 1 (slice-01: Desktop host assistant_chat.rs, dev bridge, project view delivery, Settings). The claim-by-request-id design closes the takeover double delivery (F-006..F-009), the taken-text timeout (F-018) and the cancel_request withdrawal (F-020) for a live process. One major remains in the F-020 class: a stopped, crashed or restarted chat process withdraws nothing, so a text it asked for is still submitted to the project after the requester is gone. Minors: a taken delivery whose report is lost blocks that view's queue for up to 165 s; the generation check and the process lookup in answer_keryx are not atomic with the relaunch; the chat provider/model pair is saved by two separate CLI writes. Info: the Telegram re-read-then-write has the same window as the deferred rights one. Load profile: not provided; triggers are concurrent views of one chat, process stop/restart and sends to one project view.",
+  "slices": [{ "id": "slice-01", "status": "DONE", "coverage": "read in full; head files assistant_chat.rs (330-345, 455-504, 575-801), useAssistantDeliveries.ts, bridge.ts stop/exit sites opened" }],
+  "findings": [
+    {
+      "id": "HL-W1-001",
+      "severity": "major",
+      "reviewer": "review-highload",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "    fn ended(&mut self) {\n        self.pending.clear();\n        self.turns.clear();\n    }",
+      "problem": "A send_to_project outlives the chat process that asked for it. `ended()` (agent_exited, assistant_acp_stop) clears only `pending` and `turns`; `launched()` clears `in_flight` but leaves `deliveries` alone. The claimed send keeps running in its spawn_blocking wait (45 s untaken, 120 s more once taken), the project view still takes the queued text and submits it to its session, and `finish_send` then discards the answer because the generation moved or no process runs. The fix withdraws a queued text only on keryx's `$/cancel_request`, which a stopped or crashed process never sends. The dev bridge has the same gap: `assistantChatStop` and the exit handler leave `inFlight` and `deliveries` running, and the launch path clears `inFlight` without finishing its deliveries.",
+      "evidence": "round-1 F-020 (the text is still submitted after the requester withdrew) still reproduces when the requester is the process itself. Trace: assistant_send_to_project claims under generation g -> send_claimed queues delivery d for project-3 (view still starting its session) -> operator presses Stop/Restart -> assistant_acp_stop calls inner.ended() (pending/turns only) -> deliveries[project-3] still holds d -> useAssistantDeliveries takes d once the session is ready and deliverToSession sends the prompt -> answer_keryx: finish_send(key, g) returns None (launched bumped generation, or session(CHANNEL) is None) -> nothing is reported anywhere. The module doc at assistant_chat.rs says the `$/cancel_request` of \"a stopped turn\" drops an untaken text; a stopped process is the same intent with no cancel line.",
+      "impact": "Trigger: Stop or restart of the assistant chat, or keryx exiting, while an approved send still waits for a project view (the view the send just opened is still starting its keryx, or its slot is held; up to 45 s). Outcome: the project's session runs a turn the operator meant to abort by stopping the chat, and neither the old nor the new chat hears about it.",
+      "suggested_fix": "Before clearing, withdraw every in-flight send: in `ended()` and at the top of `launched()` call `self.withdraw(key)` for each key of `in_flight` (an untaken delivery is removed and its waiter answered `cancelled`; a taken one is left to its real report, which is then dropped by the generation check). Mirror it in bridge.ts: call `withdrawSend(key)` for every `assistantChat.inFlight` key in `assistantChatStop`, in the proc exit handler, and before `inFlight.clear()` at launch. Add a host test: claim, queue, `ended()`, then `take_delivery` returns None and the waiter reads `cancelled:`.",
+      "confidence": "high",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src-tauri/src/assistant_chat.rs:342 (ended, called from agent_exited and assistant_acp_stop)",
+          "apps/desktop/src-tauri/src/assistant_chat.rs:333 (launched, clears in_flight, keeps deliveries)",
+          "apps/desktop/dev/bridge.ts:754 (assistantChatStop)",
+          "apps/desktop/dev/bridge.ts:719 (proc exit handler)",
+          "apps/desktop/dev/bridge.ts:684 (launch clears inFlight without finishing deliveries)"
+        ],
+        "enumeration_method": "keryx ctx rg 'fn ended|fn launched|function assistantChatStop|assistantChat.proc = null;|inFlight.clear' over assistant_chat.rs and dev/bridge.ts: every place the chat's process ends or is replaced; none touches deliveries"
+      },
+      "dedupe_key": "assistant-send-outlives-chat-process"
+    },
+    {
+      "id": "HL-W1-002",
+      "severity": "minor",
+      "reviewer": "review-highload",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "        let front = self.deliveries.get_mut(label)?.front_mut()?;\n        if front.taken {\n            return None;\n        }",
+      "problem": "A taken delivery whose report never comes blocks every later delivery for that view for up to 165 s (DELIVERY_TIMEOUT + TAKEN_REPORT_TIMEOUT). `take_delivery` returns None while the front is taken, so each send queued behind it is never taken and times out at 45 s. The report is lost when `assistantDeliveryResult` rejects (useAssistantDeliveries swallows it in its catch) or when the project webview reloads between take and report (same label, so `view_closed` never runs). The bridge's `assistant_take_delivery` gates the same way.",
+      "evidence": "useAssistantDeliveries.ts: `await assistantDeliveryResult(delivery.id, report);` inside `try { ... } catch { /* The host could not be reached: it times the delivery out ... */ }`. Before the fix the front could be taken again (the F-018 double delivery); the claim traded that for a head-of-line stall with no bound below 165 s.",
+      "impact": "Trigger: one lost report (IPC failure or view reload mid-delivery). Outcome: for about two minutes every other send to that project is refused as `timeout: ... nothing was sent`. The reason is true, so nothing is mis-reported; the cost is a stalled project queue.",
+      "suggested_fix": "On the view, retry a failed `assistantDeliveryResult` a few times before giving up. On the host, let a freshly mounted delivery hook declare earlier takes lost, for example an `assistant_take_delivery` carrying a mount nonce that settles a taken front from another nonce as `Unknown` and moves on.",
+      "confidence": "medium",
+      "dedupe_key": "assistant-taken-delivery-head-of-line"
+    },
+    {
+      "id": "HL-W1-003",
+      "severity": "minor",
+      "reviewer": "review-highload",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "    let id = app.state::<AssistantChat>().inner.lock().unwrap().finish_send(key, generation);\n    let Some(id) = id else { return };\n    let Some(proc) = app.state::<AppState>().session(CHANNEL) else { return };",
+      "problem": "The generation is checked under the chat lock, but the process is looked up afterwards. `assistant_acp_start` registers the new process in AppState inside `start_or_attach` and bumps the generation only later, in `inner.launched()` under a fresh chat lock. A send claimed by the old process whose report lands in that gap passes `finish_send` (generation not bumped yet) and `session(CHANNEL)` returns the new process, which receives the old request's answer.",
+      "evidence": "assistant_chat.rs:653 `start_or_attach(CHANNEL, start, || bridge::launch_assistant(&app))?` then :654-657 `let mut inner = chat.inner.lock().unwrap(); ... inner.launched();`. Sends wait up to 165 s regardless of the process, so a report can arrive during a restart. The InFlight doc says \"an answer is written only to that process\".",
+      "impact": "Trigger: restart of the chat while a send claimed by the old process gets its report. Outcome: the new keryx gets an unsolicited JSON-RPC response (logged by src/acp/server.ts:4316 as an unexpected response); it would settle the wrong request only if its own outstanding request reused that id.",
+      "suggested_fix": "Keep the process in the claim: store the `Arc<AcpProcess>` (or a process identity) in `InFlight` at `claim_send` and write the answer to it only if it is still the running one. Or bump the generation in the same critical section that registers the process.",
+      "confidence": "medium",
+      "dedupe_key": "assistant-answer-keryx-generation-gap"
+    },
+    {
+      "id": "HL-W1-004",
+      "severity": "minor",
+      "reviewer": "review-highload",
+      "file": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+      "line": null,
+      "quote": "    const order: ChatConfigKey[] = provider === \"\" ? [\"chat.model\", \"chat.provider\"] : [\"chat.provider\", \"chat.model\"];",
+      "problem": "The chat's provider and model are one choice but are saved by two separate `keryx assistant config set` processes. `readAssistantChatSelection` (src/commands/acp.ts) reads both when the chat starts a session. If a session starts between the two writes, or the second write fails (5 s config lock timeout, CLI failure, refusal), the chat runs on a pair nobody chose: the new provider with the previous provider's model. The comment \"a model is never saved under a provider that was refused\" covers only the other failure order.",
+      "evidence": "The picker clears the model draft when the provider changes (`edit(\"chat.model\", \"\")`), so a provider switch is saved as provider=X, then model=\"\". Between the two, config.json holds X with the old model. The ACP side already writes both keys in one locked edit (`rememberAssistantChatModel`).",
+      "impact": "Trigger: the second write fails, or New chat or an attach starts a session during the save. Outcome: the chat session starts on a mismatched provider/model (a provider error or the wrong model) until the operator saves again.",
+      "suggested_fix": "Write the pair in one locked edit: a verb that takes both (for example `config set-chat-model <provider> <model>`) backed by `editAssistantConfigFile`, as `rememberAssistantChatModel` does.",
+      "confidence": "medium",
+      "dedupe_key": "assistant-chat-model-pair-non-atomic"
+    },
+    {
+      "id": "HL-W1-005",
+      "severity": "info",
+      "reviewer": "review-highload",
+      "file": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+      "line": null,
+      "quote": "      const current = await readConfig();",
+      "problem": "The Telegram chat-id save re-reads the config and then calls `set-chat` in a separate CLI process. A users list another editor writes between the re-read and `set-chat` is still overwritten. This is the window the brief records as known and deferred for the T18 rights save; the Telegram path is a second site of that class.",
+      "evidence": "TelegramSection.tsx:144 re-read, then the `saveChatAndUsers` step writes chat id and users together through `telegram set-chat`.",
+      "impact": "No new outcome beyond the deferred rights window; recorded so the deferral names both sites.",
+      "suggested_fix": "When the deferred item is taken up, give `telegram set-chat` an expected-current guard (compare-and-set under the config lock), as for rights.",
+      "confidence": "high",
+      "publication": "question",
+      "dedupe_key": "assistant-settings-reread-then-write-window"
+    }
+  ],
+  "prior_dispositions": [
+    { "id": "F-005", "disposition": "closed" },
+    { "id": "F-006", "disposition": "closed" },
+    { "id": "F-007", "disposition": "closed" },
+    { "id": "F-008", "disposition": "closed" },
+    { "id": "F-009", "disposition": "closed" },
+    { "id": "F-018", "disposition": "closed" },
+    { "id": "F-019", "disposition": "closed" },
+    { "id": "F-020", "disposition": "partial" },
+    { "id": "F-021", "disposition": "closed" }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 3, "info": 1 }
+}
+```
+
+## High-Load Review
+Scope: branch feat/assistant-chat-agent, fix delta 170188e4238f..77c422b46, slice-01 (diff mode); load profile not provided; triggers used: several views attaching to one chat process, chat Stop/restart, sends queued for one project view.
+Summary: Request-id claiming closes the takeover double delivery and the taken-text timeout for a live process. One major remains in the F-020 class: a stopped or restarted process withdraws nothing. Stats: 0 blocker | 1 major | 3 minor | 1 info.
+
+Findings
+- CLI / Multi-Session: HL-W1-001 (major) a send outlives its chat process; HL-W1-003 (minor) answer written to a relaunched process in the gap.
+- Concurrency & Races: HL-W1-004 (minor) provider/model saved as two writes; HL-W1-005 (info) Telegram re-read-then-write window, same as the deferred rights one.
+- Async / Queues: HL-W1-002 (minor) a taken delivery with a lost report blocks the view's queue for up to 165 s.
+- Resources, Caching, Lock Contention, Retry / Timeout, Idempotency: none detected beyond the above.
+
+Prior closures checked (slice-01): F-006..F-009 closed (claim_send, handover without in_flight, bridge mirror); F-018 closed (taken flag, await_report, Unknown answer); F-020 partial (cancel_request closed; process stop open, see HL-W1-001); F-005, F-019, F-021 closed.
+
+Clean areas: attention emission (bounded state changes, lock held across send_line and note_client_line, so a turn's answer cannot overtake its prompt); settled and pending sets are bounded (256); withdraw and queue_send are serialised under the chat lock; the late-report race in await_report is guarded by try_recv under the lock.

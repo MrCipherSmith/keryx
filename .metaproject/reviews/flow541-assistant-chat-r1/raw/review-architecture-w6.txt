@@ -1,0 +1,125 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "Slice 09 (src/commands/acp.ts, agent.ts, assistant.ts + test, interactive-tools.ts, lib/config-dir.ts, lib/group-subcommands.ts, lib/keryx-home.ts, session/paths.ts) wires the assistant ACP profile through the shell-behaviour switch, adds a pre-approval refusal for write-risk tools in the generic driver, adds the operator CLI verbs config set|show, rights show|set and telegram set-users|set-topic over the config/rights writers, a read-only atomic writer, the assistant workspace path, and a project-root pin file honoured by the session resolver. Dependency direction is sound: acp/assistant-workspace imports the pin constant from session/paths (inward), the CLI verb layer imports the writers (rights-write's single importer is pinned by its own test), the generic driver gains only a tool-side hook, not a feature import. No blocker or major. Two minor structural costs: the root pin is honoured by only one of the repository's two project-root resolvers while the workspace module claims every tool agrees, and config show classifies the loader's failure by matching its prose because LoadConfigResult has no typed reason (its sibling LoadRightsResult does). Two info notes. Not refiled (already filed): hand-copied keryx-Desktop contract, writeReadOnlyFileAtomic duplicating writeOwnerOnlyFileAtomic, rememberAcpModel writing keryx shell's saved provider/model.",
+  "slices": [{ "id": "slice-09", "coverage": "full", "status": "DONE" }],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "reviewer": "review-architecture",
+      "file": "src/session/paths.ts",
+      "line": 33,
+      "quote": "if (existsSync(path.join(dir, \".git\")) || existsSync(path.join(dir, PROJECT_ROOT_PIN_FILE))) {",
+      "problem": "Module boundary / parallel resolver: the repository has two project-root resolvers, src/session/paths.ts:28 resolveProjectRoot (git toplevel walk) and src/lib/contained-path.ts:39 resolveProjectRoot (nearest .metaproject or .git). The diff teaches the pin file (.keryx-root) to the session one only. src/acp/assistant-workspace.ts:5-7 states the pin makes 'the session store, the lease, hooks and every tool then agree on the workspace as the root', but every caller of the contained-path resolver, and every `git rev-parse --show-toplevel` caller, still walks past the pin to a git home directory, which is exactly the case the pin was added for.",
+      "evidence": "keryx ctx rg 'from \"(../)+lib/contained-path\"' src: 37 importers, among them code reachable from an assistant-profile session: src/harness/tool/builtin/spawn-subagent-tool.ts:1562 `readLinkedProjects(resolveProjectRoot(deps.cwd))` and :1595 `checkoutWithoutMetaproject(... resolveProjectRoot(deps.cwd) ...)`; src/mcp/tools.ts:799 `const projectRoot = resolveProjectRoot(cwd);` (security.scan containment root); src/commands/agent-hooks.ts:63-64 resolveHooksProjectRoot (the `keryx hooks` CLI side, whose doc says it must match what a live session resolves). Hooks in the ACP path itself are fine: src/acp/server.ts:1405-1406 passes the pinned resolvedRoot to buildShellHookRuntime directly. The journal's T6 concern (a) accepted the pin to keep 'store key, lease, hooks and slate' on the workspace; it does not cover the second resolver.",
+      "impact": "Under a git home directory the assistant session's store root is ~/.keryx/assistant while spawn_subagent's linked-project lookup and metaproject check, and keryx MCP security.scan's containment boundary, use ~ (the whole home repository). No concrete defect demonstrated beyond that disagreement; the cost is that 'the project root' now means three different things depending on which helper a future tool imports, and the workspace module's guarantee is untrue.",
+      "suggested_fix": "Put the boundary test in one place: export a single `isProjectBoundary(dir)` (or the pin constant) from src/lib/contained-path.ts and have both resolvers use it, so the pin is honoured by every resolver; or, if the pin must stay session-only, narrow the comment in src/acp/assistant-workspace.ts:5-7 and src/session/paths.ts:15-20 to name what honours it and pass the workspace explicitly to spawn_subagent deps.",
+      "confidence": "medium",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/session/paths.ts:33",
+          "src/lib/contained-path.ts:42",
+          "src/harness/tool/builtin/spawn-subagent-tool.ts:1562",
+          "src/harness/tool/builtin/spawn-subagent-tool.ts:1595",
+          "src/mcp/tools.ts:799",
+          "src/commands/agent-hooks.ts:64"
+        ],
+        "enumeration_method": "keryx ctx rg 'export function resolveProjectRoot|show-toplevel' src (2 resolver definitions, 13 git rev-parse sites) and keryx ctx rg over importers of lib/contained-path (37 files); listed are the resolvers and the importers reachable from an ACP shell/assistant session or tied to session hook resolution."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "reviewer": "review-architecture",
+      "file": "src/commands/assistant.ts",
+      "line": 305,
+      "quote": "const outcome = loaded.reason.startsWith(\"config.json cannot be read\") ? \"unreadable\" : \"invalid\";",
+      "problem": "Cross-module coupling through message text: the CLI verb layer derives the config show outcome (and the exit code 1 vs 2 that Desktop's Settings tab reads) by prefix-matching the prose of src/assistant/config.ts, whose LoadConfigResult is `{ ok: false; reason: string }` with no discriminant. The sibling loader in the same change, src/assistant/rights.ts:132-134 LoadRightsResult, carries a typed `reason: \"writable\" | \"invalid\" | \"unreadable\"` plus `detail`, and runRightsShow uses it directly. The same wording is produced in two modules (config.ts:129 and config-write.ts:47).",
+      "evidence": "src/assistant/config.ts:29-31 LoadConfigResult; config.ts:129 `: { ok: false, reason: `config.json cannot be read (${read.reason})` };`; src/commands/assistant.ts:303-305 comment and prefix match; apps/desktop/src/platform/assistant.ts:224 consumes `outcome: \"invalid\" | \"unreadable\"`. Test src/commands/assistant.test.ts 'a config.json that cannot be read is exit 2' pins the current wording.",
+      "impact": "Rewording the loader's message silently turns 'unreadable' (exit 2, cannot tell) into 'invalid' (exit 1, a finding) for the CLI and the Desktop tab; the config and rights loaders expose two different failure contracts for the same three-way question.",
+      "suggested_fix": "Give LoadConfigResult the rights loader's shape: `{ ok: false; reason: \"invalid\" | \"unreadable\"; detail: string }` (config.ts:129 returns reason \"unreadable\"), and map `loaded.reason` / `loaded.detail` in configShowView without string matching.",
+      "confidence": "high",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "reviewer": "review-architecture",
+      "file": "src/commands/assistant.ts",
+      "line": 283,
+      "quote": "export type ConfigShowView =",
+      "problem": "Placement: the file header (assistant.ts:3-4) says it is 'only the thin verb layer', and the status/pending view shapes that Desktop also renders live in src/assistant/display.ts. The new ConfigShowView/RightsShowView types, their builders (configShowView) and text renderers (renderConfigText, renderRightsText) are defined in the command module instead, although Desktop consumes the same JSON (apps/desktop/src/platform/assistant.ts:165-224).",
+      "evidence": "src/commands/assistant.ts:283-345 and :391-450; src/assistant/display.ts holds buildStatusView/buildPendingView used by the same command.",
+      "impact": "Defensible today since the CLI is the only producer, but the assistant's view contracts now live in two layers; a Shell /assistant config view would have to import from commands/. Distinct from the already-filed hand-copied contract finding, which is about the Desktop copies.",
+      "suggested_fix": "Optional: move the two view types and builders into src/assistant/display.ts next to the status/pending views and keep only argument parsing and printing in commands/assistant.ts.",
+      "confidence": "medium",
+      "location_class": "in-diff",
+      "publication": "finding"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "reviewer": "review-architecture",
+      "file": "src/commands/acp.ts",
+      "line": 97,
+      "quote": "if (!isShellBehaviourProfile(run.profile)) {",
+      "problem": "isShellBehaviourProfile (src/acp/profile.ts:40-41) is defined negatively as `profile !== \"editor\"`, and this slice routes two more capabilities through it: the Hub session-sync sender (acp.ts:97) and the routing-providers loader (acp.ts:142). Any profile added later inherits session upload, routing and every shell extension by default instead of opting in; the assistant profile itself now starts a session-sync sender, which the plan does not mention (plan.md has no Hub/sync line).",
+      "evidence": "src/acp/profile.ts:40-41; src/commands/acp.ts:97 and :142; acp.ts:140 keeps `profile === \"shell\"` for the Telegram preview by design (journal T6 concern c). The sender only uploads checkouts with a Hub binding (src/session/sync/sender.ts:77), so the workspace is unlikely to upload anything today.",
+      "impact": "No defect now; the cost is that the shell-behaviour switch fails open for new profiles.",
+      "suggested_fix": "Optional: define it positively (`profile === \"shell\" || profile === \"assistant\"`) so a new profile opts in.",
+      "confidence": "medium",
+      "location_class": "in-diff",
+      "publication": "question"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 2 },
+  "inputs_unreadable": []
+}
+```
+
+## Architecture Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Parent ref: `main`
+- Merge-base: `2fb767a16c6c571836fd94727429693900f66730` (head 170188e4238fa16bfd3d4846eac451d056da0d2f)
+- Scope mode: explicit-hash-range, slice-09 only (supplied text)
+- Stack detected: generic-ts (Bun CLI + ACP server)
+
+### Summary
+Slice 09 extends the ACP command for the assistant profile, adds operator write/show verbs to `keryx assistant`, a pre-approval refusal hook for write-risk tools, a read-only atomic writer, the workspace path helper and a project-root pin. Dependency direction is inward throughout; the rights writer's single importer is guarded by a test. No blocker or major.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 2  |  info: 2
+
+### Layer Violations
+- [F-003] info: config/rights view contracts and builders live in the CLI verb layer rather than beside the status/pending views in src/assistant/display.ts.
+
+### Dependency Direction
+None detected. acp/assistant-workspace -> session/paths (pin constant), commands/assistant -> assistant/* writers and loaders, commands/agent gains only an optional tool hook.
+
+### Module Boundary Violations
+- [F-001] minor: the .keryx-root pin is honoured by src/session/paths.ts resolveProjectRoot only; src/lib/contained-path.ts resolveProjectRoot (spawn_subagent, MCP security.scan, keryx hooks CLI) still walks past it to a git home.
+- [F-002] minor: config show classifies loader failures by prefix-matching prose; LoadConfigResult lacks the typed reason LoadRightsResult has.
+
+### Design Pattern Misuse
+None detected.
+
+### Dependency Inversion
+None detected.
+
+### Framework-Specific (NestJS / React+MobX)
+N/A — not detected in stack.
+
+- [F-004] info (question): isShellBehaviourProfile is a negative test, so new profiles inherit session sync and routing by default.
+
+### Notes
+- Already filed, not refiled: Desktop contract copied by hand; writeReadOnlyFileAtomic duplicating writeOwnerOnlyFileAtomic; rememberAcpModel writing keryx shell's saved provider/model.
+- Test evidence (research-evidence/verify-tests-to-run-1.txt) is present; not needed for these structural findings and not run.
+- Routing audit: graph_used: no (gdgraph flagged unreliable on this repo in project memory; targeted keryx ctx rg sufficed), wiki_used: not-relevant (flow journal/plan read instead), ctx_used: yes (keryx ctx rg/read), raw_rg_used: no.

@@ -1,0 +1,79 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "541",
+  "dispatch_id": "541-T17",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Fix review r1: Desktop assistant chat \u2014 takeover replay, delivery outcomes, same-view send, rail attention, New chat",
+    "description": "Review round 1 findings to fix live in .metaproject/reviews/flow541-assistant-chat-r1/findings.json (look each up by `id`; read problem, evidence, suggested_fix and the `verification` block). The verifiers' reproductions are in .metaproject/reviews/flow541-assistant-chat-r1/research-evidence/verifier-a-summary.md (keryx side) and verifier-b-summary.md (Desktop side); scratch reproduction scripts are under /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/ and /private/tmp/claude-502/s/906515792823/scratchpad/verifier-b/ \u2014 reuse them as the basis for regression tests. Every fixed finding gets a regression test in the project's suites that fails on the current head and passes after the fix (say in your result which test pins which finding id). Do not fix minors or infos that are not listed. Findings, Desktop chat side (Rust host in apps/desktop/src-tauri/src/assistant_chat.rs and projects.rs, and the view in apps/desktop/src/assistant/):\n- F-006, F-007, F-008, F-009 (one defect): on takeover, a `_keryx/assistant/send_to_project` request the previous owner is still forwarding stays in the pending-request snapshot. The new owner replays and forwards it again, so the project gets the text twice. Mark it as in flight (owned) in the host and exclude it from the replay snapshot, or make delivery idempotent by request id. A takeover must never deliver twice.\n- F-018: assistant_take_delivery hands the view a copy of the oldest delivery without claiming it. On the 45 s timeout (or the view closing) after the view took it, keryx is told \"nothing was sent\" although the text was delivered. Claim on take, and answer the request from the real outcome.\n- F-020: keryx withdraws send_to_project with $/cancel_request (Stop, or its 60 s wait), but the queued or taken delivery is still delivered. Honour the cancel: drop a not-yet-taken delivery, and report a taken one truthfully.\n- F-021: deliverToSession (apps/desktop/src/assistant/sendToProject.ts) reports a delivery as taken once sendPrompt has merely sent the request. A target session with a keryx command in flight (/compact, /rewind) or a load hold refuses the turn, yet the assistant is told the text went out. Report taken only once the session accepted the turn; otherwise queue it or report the refusal.\n- F-019: send_to_project to the project shown in the chat's own view opens a second view and a second keryx, because label_of excludes the calling view. Reuse the calling view's project when it matches.\n- F-005 (operator decision: uphold, narrowed): keep the same-window switch, and add an attention state to the rail (sidebar) Assistant item while the hidden chat has a pending approval card or a running turn.\n- F-079 (operator decision: uphold): add a New chat action to the assistant chat. It starts a fresh assistant session, so the transcript is no longer one perpetual conversation replayed in full on every attach. The old session is no longer attached; keep the host's singleton and takeover rules intact.\nRun `cd apps/desktop && bun test src` and `cd apps/desktop/src-tauri && cargo test assistant` (plus clippy -D warnings on what you touch).",
+    "intent": "fix review round 1 findings"
+  },
+  "acceptance_criteria": [
+    "AC9: In Desktop the bottom sidebar Assistant item shows the Keryx mark (`BrandMark`), opens the assistant chat (transcript, composer, approval cards, side section with process, sessions and pending), and switching projects and back keeps the same assistant session id and transcript with no second assistant process started. [verify: exec `cd apps/desktop && bun test src/assistant src/shell`]",
+    "AC12: The Rust side launches the assistant ACP process apart from project sessions without registering it as a project, forwards `send_to_project` to the target project's window (opening it when closed), and exposes the settings commands; each new command has its `dev/bridge.ts` mirror. [verify: exec `cd apps/desktop/src-tauri && cargo test assistant`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T17.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "apps/desktop/src-tauri/src/assistant_chat.rs",
+    "apps/desktop/src-tauri/src/projects.rs",
+    "apps/desktop/src-tauri/src/bridge.rs",
+    "apps/desktop/src/assistant/useAssistantChat.ts",
+    "apps/desktop/src/assistant/useAssistantDeliveries.ts",
+    "apps/desktop/src/assistant/sendToProject.ts",
+    "apps/desktop/src/assistant/sendToProject.test.ts",
+    "apps/desktop/src/assistant/AssistantChat.tsx",
+    "apps/desktop/src/assistant/AssistantView.tsx",
+    "apps/desktop/src/assistant/assistantChatModel.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T17.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
+    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`.",
+    "Do not touch apps/desktop/src/assistant/settings/** (T18), src/** (T15/T16)."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-16T05:13:57Z",
+    "created_by": "flow-orchestrator"
+  }
+}

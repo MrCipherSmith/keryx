@@ -1,0 +1,2204 @@
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T10.json
+@@ 1,82 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "541",
++  "dispatch_id": "541-T10",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "task-implementer",
++  "task": {
++    "title": "Desktop Rust: assistant ACP process, send_to_project forwarding, settings commands, bridge mirror",
++    "description": "Core is done: `keryx acp --profile assistant` (T6, commit 6e1669438) pins every session to ~/.keryx/assistant and reports `_meta.keryx.profile: \"assistant\"` in initialize (so never check `profile === \"shell\"` for it; treat shell and assistant as shell behaviour). T7 (commit 6e3a88bce; server wiring arrives with T8) adds tools and the agent->client request `_keryx/assistant/send_to_project` {sessionId, project (registry path), text, newSession}; the client must answer {opened: true, sessionId?} or {opened: false, reason}, and it is only sent to a client that sets `_meta.keryx.assistantSendToProject: true` in initialize. T9 (commit 75c6a4e01) adds CLI verbs: `keryx assistant config set <key> <value>` (deadlineSeconds, tiers.triage, tiers.judgement, telegram.topicName), `telegram set-token` (stdin only, refuses argv), `telegram set-chat`, `telegram set-users <ids>`, `telegram set-topic <name>`, `rights show --json`, `rights set` (JSON on stdin), plus existing `start`, `stop`, `status --json`. Read src/commands/assistant.ts for exact shapes and exit codes.\n\nYour task (plumbing only; T11 builds the chat UI and T12 the Settings tab on top of what you expose):\n1. Run the assistant chat ACP process apart from project sessions: one singleton for the app, launched with the BUNDLED keryx (never the project's) as `acp --profile assistant`, not registered as a project and not shown in the projects rail. Choose the smaller of (a) a dedicated non-project child webview labelled e.g. `assistant`, or (b) a channel key on the bridge (acp_start/acp_send/events keyed by channel) \u2014 read bridge.rs 335-432, projects.rs 525-569, and record the choice and why in your summary. The assistant view must work from a project window and from the welcome screen (App.tsx 153-160).\n2. Expose TS platform functions (apps/desktop/src/platform/assistant.ts) the UI can call: start/stop/send for the assistant session, plus settings calls: status, config set, telegram set-token (token passed to the child on stdin only; never in argv, logs or error text), set-chat, set-users, set-topic, rights show, rights set (stdin), start, stop. Every CLI failure returns its exit code and stderr message (redacted of the token) so the UI can show it inline.\n3. Implement the client side of `_keryx/assistant/send_to_project`: the assistant session advertises `assistantSendToProject: true`; on the request, Desktop opens the target project (or focuses its window if open, via the existing projects.rs open/switch path), waits until that project's ACP session is ready, submits the text as a user prompt to it (newSession: true starts a new session there first), and answers {opened: true, sessionId} or {opened: false, reason} (project path missing, open failed, timeout). Put the request handling in a small TS module (e.g. apps/desktop/src/assistant/sendToProject.ts) with a unit test, and the cross-window forwarding in Rust.\n4. Mirror every new Tauri command in apps/desktop/dev/bridge.ts (see apps/desktop/README.md 93-102) and add it to the fixtures that fake invoke (apps/desktop/src/test/*.fixture.tsx) so existing Desktop tests still pass.\n5. Rust tests: `cargo test assistant` in apps/desktop/src-tauri must cover the launch args (`acp --profile assistant`, bundled binary, not a project), the settings commands building argv without the token and piping it on stdin, and the forwarding command's error mapping.\nDo not build the chat panel or the Settings tab UI (T11/T12).",
++    "intent": "implement"
++  },
++  "acceptance_criteria": [
++    "AC12: The Rust side launches the assistant ACP process apart from project sessions without registering it as a project, forwards `send_to_project` to the target project's window (opening it when closed), and exposes the settings commands; each new command has its `dev/bridge.ts` mirror. [verify: exec `cd apps/desktop/src-tauri && cargo test assistant`]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T10.implement.json",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "apps/desktop/src-tauri/src/bridge.rs",
++    "apps/desktop/src-tauri/src/assistant.rs",
++    "apps/desktop/src-tauri/src/projects.rs",
++    "apps/desktop/src-tauri/src/lib.rs",
++    "apps/desktop/dev/bridge.ts",
++    "apps/desktop/README.md",
++    "apps/desktop/src/platform/assistant.ts",
++    "apps/desktop/src/platform/commands.ts",
++    "apps/desktop/src/session/useAcpSession.ts",
++    "apps/desktop/src/App.tsx",
++    "apps/desktop/src/assistant/AssistantView.tsx",
++    "src/commands/assistant.ts",
++    "src/acp/assistant-tools.ts"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T10.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
++    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`.",
++    "Another worker (T8) edits src/acp/server.ts, src/acp/assistant-leg.ts and src/assistant/* at the same time; you work only under apps/desktop/ and must not touch src/.",
++    "Desktop tests: `cd apps/desktop && bun test src`; type build: `cd apps/desktop && bun run build`; Rust: `cd apps/desktop/src-tauri && cargo test`. Run them through `keryx ctx run --`."
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-15T20:37:48Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T11.json
+@@ 1,82 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "541",
++  "dispatch_id": "541-T11",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "task-implementer",
++  "task": {
++    "title": "Desktop UI: assistant chat panel, sidebar mark, welcome entry, version gate",
++    "description": "Read first: the flow's plan.md (state \u00d7 event matrices), and the T10 plumbing (commit af9f72e01): apps/desktop/src/platform/assistant.ts (chat start/stop/send/listen, settings verbs throwing AssistantCliError {exitCode, message}), apps/desktop/src-tauri/src/assistant_chat.rs module doc, apps/desktop/src/assistant/sendToProject.ts (ASSISTANT_CLIENT_META, answerSendToProject), apps/desktop/README.md assistant section. Follow the Desktop design-system and styling rules the resolved context names (apps/desktop STYLING/THEMING docs if present).\n\nBuild the assistant chat surface that replaces the read-only AssistantView content as the main panel when view === 'assistant':\n- A chat client over the T10 channel: initialize with `_meta.keryx.assistantSendToProject: true` (ASSISTANT_CLIENT_META) plus the capabilities project sessions send (askUser, operatorCards, etc. \u2014 read useAcpSession.ts 964-983) so approval cards and ask_user work; answer `_keryx/assistant/send_to_project` with answerSendToProject. Treat initialize profile 'assistant' as shell behaviour (never check profile === 'shell'). Prefer reusing useAcpSession's logic through a small adapter or a thin assistant hook over copying it; record the choice.\n- Reuse Transcript, Composer and the Approvals components (PermissionDialog, AskUserDialog), not SessionView.\n- Singleton: switching projects and back keeps the same assistant session id and transcript and starts no second process (the T10 host owns one process; keep the session id, e.g. localStorage, and session/load it on attach; replay pendingRequests from assistant_acp_start). When another window takes the chat (assistant://detached), show an inline notice with a 'Use here' action that re-attaches.\n- Side section beside the chat: the former AssistantView content (process status, sessions with sources covered, pending requests), refreshed as today.\n- Sidebar bottom item 'Assistant' uses BrandMark (keryx-mark.png) instead of Icon bell (AppShell.tsx ~361-365); the command palette entry follows (paletteNav.ts:59, update paletteNav.test.ts:77). Add an entry point on the welcome screen (App.tsx 153-160) that opens the assistant chat there.\n- Version gate (AC16): a launch failing with a `--profile` usage error shows an 'update keryx' message in the assistant view (never the project noShell fatal); when the assistant agent process exits, show an inline error with a Restart action that starts exactly one new process.\n- States per the chat-panel matrix in plan.md (connecting, idle, turn running, approval pending, too old, exited).\nTests under apps/desktop/src/assistant/ (dom tests like the existing AssistantView.dom.test.tsx) and src/shell for the sidebar/palette. Remove or rewrite the 'Read-only. Chat, settings and rights editing arrive in a later phase.' line.",
++    "intent": "implement"
++  },
++  "acceptance_criteria": [
++    "AC9: In Desktop the bottom sidebar Assistant item shows the Keryx mark (`BrandMark`), opens the assistant chat (transcript, composer, approval cards, side section with process, sessions and pending), and switching projects and back keeps the same assistant session id and transcript with no second assistant process started. [verify: exec `cd apps/desktop && bun test src/assistant src/shell`]",
++    "AC16: Failure scenario: when the assistant launch fails with a `--profile assistant` usage error the assistant view shows an \"update keryx\" message instead of the project noShell fatal, and when the assistant agent process exits the view offers a restart that starts exactly one new process. [verify: exec `cd apps/desktop && bun test src/assistant`]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T11.implement.json",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "apps/desktop/src/assistant/AssistantView.tsx",
++    "apps/desktop/src/assistant/AssistantView.dom.test.tsx",
++    "apps/desktop/src/shell/AppShell.tsx",
++    "apps/desktop/src/shell/paletteNav.ts",
++    "apps/desktop/src/shell/paletteNav.test.ts",
++    "apps/desktop/src/App.tsx",
++    "apps/desktop/src/session/useAcpSession.ts",
++    "apps/desktop/src/session/SessionView.tsx",
++    "apps/desktop/src/session/Approvals.tsx",
++    "apps/desktop/src/components/BrandMark.tsx",
++    "apps/desktop/src/platform/assistant.ts",
++    "apps/desktop/src/assistant/sendToProject.ts"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T11.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
++    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`.",
++    "Another worker (T12) builds the Settings \u2192 Assistant tab at the same time: it owns apps/desktop/src/shell/SettingsView.tsx and a new apps/desktop/src/assistant/settings/ folder, and edits App.tsx only at the two <SettingsView> call sites (~156 and ~1055). Do not touch those; keep your App.tsx edits to the assistant view mount and the welcome entry.",
++    "Desktop checks: `cd apps/desktop && bun test src` and `bun run build`, via `keryx ctx run --`."
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-15T21:10:26Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T12.json
+@@ 1,80 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "541",
++  "dispatch_id": "541-T12",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "task-implementer",
++  "task": {
++    "title": "Desktop UI: Settings Assistant tab with Telegram, config and rights editor",
++    "description": "Read first: the flow's plan.md (state \u00d7 event matrices), and the T10 plumbing (commit af9f72e01): apps/desktop/src/platform/assistant.ts (chat start/stop/send/listen, settings verbs throwing AssistantCliError {exitCode, message}), apps/desktop/src-tauri/src/assistant_chat.rs module doc, apps/desktop/src/assistant/sendToProject.ts (ASSISTANT_CLIENT_META, answerSendToProject), apps/desktop/README.md assistant section. Follow the Desktop design-system and styling rules the resolved context names (apps/desktop STYLING/THEMING docs if present).\n\nAdd an 'Assistant' tab to the global Settings (apps/desktop/src/shell/SettingsView.tsx: SETTINGS_TABS 42-49, a prop, a panel('assistant')) and pass it from BOTH call sites in App.tsx (~156 welcome screen, ~1055 project window). It must load without a project connection (no project rpc; use only the T10 platform settings verbs and assistant status). Put the tab's components in a new folder apps/desktop/src/assistant/settings/. Sections:\n- Process: status from `assistant status --json`, Start/Stop.\n- Telegram (the assistant's own bot \u2014 label it so, distinct from the keryx serve bot settings): bot token as a password field whose saved value is never shown (only 'set'/'not set'; it is sent through the stdin path), chat id, allowed user ids, topic name, and the connection error class from status (token-invalid, proxy-blocked, tls-untrusted, network-down) when present.\n- Model and timing: tiers.triage, tiers.judgement, deadlineSeconds.\n- Rights editor: load `rights show --json`, edit per request class and per project answer / suggest-only / never (floor classes shown but locked to never/suggest-only as the loader allows; read src/assistant/rights.ts and rights-write.ts for the schema and floor list), save via `rights set` (stdin JSON). Show the file revision.\nState per the Settings-tab matrix in plan.md: skeleton while loading; save disables while running, re-reads after success and shows saved values; a refused save (AssistantCliError) shows an inline error naming the field or class from the CLI message and keeps previously saved values on screen; a retry after correction saves once (AC11).\nTests: extend apps/desktop/src/shell/SettingsView.dom.test.tsx (tab present in both call-site shapes, loads with no project) and add dom tests under apps/desktop/src/assistant/settings/ for the AC11 failure cases (invalid config value, floor class set to answer, invalid token, start failure) and the retry. Update settings-view fixtures if they fake invoke.",
++    "intent": "implement"
++  },
++  "acceptance_criteria": [
++    "AC10: Settings has an Assistant tab in both the project window and the welcome screen that loads without a project connection and shows process status with start/stop, Telegram (token set or not set, chat id, allowed users, topic, connection error class), tiers, deadline and the rights editor. [verify: exec `cd apps/desktop && bun test src/shell/SettingsView.dom.test.tsx src/assistant`]",
++    "AC11: Failure scenario: in the Assistant tab a save the CLI refuses (invalid config value, floor class set to `answer`, invalid token, start failure) shows an inline error naming the field or class, keeps the previously saved values on screen, and a retry after correction saves once. [verify: exec `cd apps/desktop && bun test src/assistant`]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T12.implement.json",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "apps/desktop/src/shell/SettingsView.tsx",
++    "apps/desktop/src/shell/SettingsView.dom.test.tsx",
++    "apps/desktop/src/test/settings-view.fixture.tsx",
++    "apps/desktop/src/App.tsx",
++    "apps/desktop/src/platform/assistant.ts",
++    "apps/desktop/src/project/TelegramBotSettings.tsx",
++    "src/assistant/rights.ts",
++    "src/assistant/rights-write.ts",
++    "src/assistant/config.ts",
++    "src/commands/assistant.ts"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T12.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
++    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`.",
++    "Another worker (T11) builds the assistant chat panel at the same time: it owns apps/desktop/src/assistant/AssistantView*, AppShell.tsx, paletteNav*, and the assistant view mount and welcome entry in App.tsx. Keep your App.tsx edits to the two <SettingsView> call sites.",
++    "Desktop checks: `cd apps/desktop && bun test src` and `bun run build`, via `keryx ctx run --`."
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-15T21:10:26Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T5.json
+@@ 1,67 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "541",
++  "dispatch_id": "541-T5",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "prd-creator",
++  "task": {
++    "title": "Requirements package v0.3.0: R20-R26, R17/R18, A3 reshaped",
++    "description": "Update docs/requirements/keryx-operator-assistant/ (README.md, prd.md, specification.md, implementation-plan.md) in place to Version 0.3.0 per .metaproject/rules/process/requirements-package-standard.mdc. Add R20-R26 exactly as plan.md names them (assistant chat session; assistant tools; chat-agent approval relay; Desktop chat surface; Settings Assistant tab; rights editor; CLI write verbs), each with a Status line ('planned (flow 541)') and a Verification line pointing at the test path the flow's acceptance criteria use. Rewrite R17 (chat moves to the assistant chat surface, settings to the global Settings tab) and R18 (Shell keeps the read-only /assistant view; state why the chat is Desktop-only). In implementation-plan.md reshape A3 into the flow-541 scope (A3.1 chat agent, A3.2 settings tab incl. rights editor, A3.3 Shell read-only stays, A3.4 parity) and record the operator decisions of 2026-12-15 listed in the flow's description.md. Do NOT touch docs/docs/cli-reference.md (another worker owns it). Keep the existing writing style: plain, short sentences, no marketing.",
++    "intent": "docs"
++  },
++  "acceptance_criteria": [
++    "AC13: The requirements package `docs/requirements/keryx-operator-assistant/` is at Version 0.3.0 with R20-R26 each carrying a Status and Verification line, R17/R18 and the implementation plan's A3 updated, and every new CLI verb documented in `docs/docs/cli-reference.md`. [verify: exec `bun run docs:check`]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "docs/requirements/keryx-operator-assistant/README.md",
++    "docs/requirements/keryx-operator-assistant/prd.md",
++    "docs/requirements/keryx-operator-assistant/specification.md",
++    "docs/requirements/keryx-operator-assistant/implementation-plan.md",
++    ".metaproject/rules/process/requirements-package-standard.mdc",
++    ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/description.md"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
++    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`."
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-15T20:07:08Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T6.json
+@@ 1,74 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "541",
++  "dispatch_id": "541-T6",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "task-implementer",
++  "task": {
++    "title": "ACP profile assistant: shell behaviour alias, pinned workspace root",
++    "description": "Add ACP profile `assistant` (acp/profile.ts AcpProfile, commands/acp.ts resolution). It must behave as the shell profile (the server's shellProfile boolean is true for it; do not add a third branch at the shellProfile sites) and carry a profile marker the roster builder can read (T7 adds tools; expose a seam such as an `assistant` flag on the server options or session state, no tools yet). The session root is pinned to the assistant workspace: the W4 user store dir from lib/keryx-home.ts joined with 'assistant' (~/.keryx/assistant), created on demand with owner-only permissions, and NOT resolved upward via resolveProjectRoot even when a parent is a git repo (session/new must not walk up). Keep it separate from keryxConfigDir()/assistant (decider data). Add src/acp/assistant-profile.test.ts covering: profile accepted, root equals workspace, workspace created when missing, git parent does not capture the root, shell profile unchanged. Update CLI usage/help text for --profile and docs/docs/cli-reference.md only if the --profile values are listed there (one-line change).",
++    "intent": "implement"
++  },
++  "acceptance_criteria": [
++    "AC1: `keryx acp --profile assistant` starts a session with shell-profile behaviour whose root is the assistant workspace (`~/.keryx/assistant`, created when missing), also when a parent directory of the workspace is a git repository; `shell_exec` and file tools are bound to that root. [verify: exec `bun test src/acp/assistant-profile.test.ts`]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T6.implement.json",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "src/acp/profile.ts",
++    "src/commands/acp.ts",
++    "src/acp/session.ts",
++    "src/session/paths.ts",
++    "src/acp/server.ts",
++    "src/lib/keryx-home.ts",
++    "src/acp/shell-roster.ts"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T6.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
++    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`."
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-15T20:07:08Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T7.json
+@@ 1,77 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "541",
++  "dispatch_id": "541-T7",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "task-implementer",
++  "task": {
++    "title": "Assistant tools: projects_list, sessions_list, project_session_send",
++    "description": "T6 added the ACP profile `assistant` (commit 6e1669438): `isShellBehaviourProfile`, a pinned workspace, and the roster seam `AcpShellRosterInput.assistant?: true` in src/acp/shell-roster.ts. Add three tools to the roster only when `assistant` is set: `projects_list` (rows from lib/project-registry.ts: name, path, any status the registry holds); `sessions_list` (rows from assistant/session-feed.ts listLiveSessions plus the sources it covers); `project_session_send {project, text, newSession?}` \u2014 a mutating tool (risk so the permission modes ask/trust/auto apply exactly as for other mutating tools) that, only after the approval is allowed, sends the agent->client request `_keryx/assistant/send_to_project` with {project (registry path), text, newSession} and returns the client's answer. Gate it on a client capability advertised in initialize `_meta.keryx` (name it `assistantSendToProject`; record it next to the existing capabilities parsing in server.ts). Without the capability, or when the client replies with an error/`opened: false` reason, return a tool error naming the cause and send nothing (AC4). Unknown project (not in the registry) is refused before any approval. Document the new request and capability where the other `_keryx/*` agent->client requests are documented (acp/profile.ts extension metadata if that is where they live). A `shell` profile session must not get these tools. Also change docs/docs/cli-reference.md line ~467 `keryx acp [--profile editor|shell]` to include `assistant` (T6 could not). Tests: src/acp/assistant-tools.test.ts covering AC2-AC4, including allowed/denied approval and no-capability.",
++    "intent": "implement"
++  },
++  "acceptance_criteria": [
++    "AC2: The assistant session's tool roster contains `projects_list` (rows from the project registry) and `sessions_list` (rows from the machine-wide live session feed, with the sources it covers), and a `shell` profile session does not get these tools. [verify: exec `bun test src/acp/assistant-tools.test.ts`]",
++    "AC3: `project_session_send` asks for approval under the session's permission mode and sends the client request `_keryx/assistant/send_to_project` with project and text only after the approval is allowed; a denied approval sends nothing. [verify: exec `bun test src/acp/assistant-tools.test.ts`]",
++    "AC4: Failure scenario: when the client did not advertise the send-to-project capability, or the client reports the project cannot be opened, `project_session_send` returns a tool error that names the cause and nothing is sent to any session. [verify: exec `bun test src/acp/assistant-tools.test.ts`]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T7.implement.json",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "src/acp/shell-roster.ts",
++    "src/acp/server.ts",
++    "src/acp/profile.ts",
++    "src/acp/assistant-profile.test.ts",
++    "src/assistant/session-feed.ts",
++    "src/lib/project-registry.ts",
++    "docs/docs/cli-reference.md"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T7.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
++    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`.",
++    "Another worker (T8) edits src/acp/assistant-leg.ts, src/assistant/* and possibly the approval-race part of src/acp/server.ts at the same time. Keep your server.ts edits to capability parsing and the tool's client-request plumbing; do not touch approval racing code."
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-15T20:21:40Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T8.json
+@@ 1,80 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "541",
++  "dispatch_id": "541-T8",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "task-implementer",
++  "task": {
++    "title": "Chat-agent approval relay through the assistant inbox and bot",
++    "description": "T6 added the ACP profile `assistant` (commit 6e1669438, `isShellBehaviourProfile`, pinned workspace). For sessions of that profile, approvals (tool approvals and ask_user questions) must race the chat card (existing client path) with a relay leg into the assistant's inbox (existing broker, acp/assistant-leg.ts / createAssistantSeam), enabled for the assistant profile without KERYX_ASSISTANT=1 and without the per-session opt-in. The request carries asker `assistant-chat` (add the field to the request type; keep R9 input minimisation: no reasoning, request fields only). In the assistant process (assistant/process.ts and the escalation path), a request with asker `assistant-chat` skips the model proposal step entirely (no model call) and is posted to the Telegram topic verbatim as an escalation without a suggested answer; it is classed under the R8 floor (asker is the assistant itself) so it is never answered automatically under any rights file. Failure paths (AC6): process stopped / Telegram not configured \u2192 the leg resolves unavailable immediately and only the chat card decides, with no allow or deny recorded by the assistant; with it running, an answer given in the chat writes the resolution once (existing O_EXCL) and marks the Telegram message answered; a later button press is ignored and the message shows the answered state. Tests: src/assistant/chat-relay.test.ts with the FakeBotApi (no network), including a permissive rights file that says answer everywhere, and a check that the model propose seam is never called for assistant-chat.",
++    "intent": "implement"
++  },
++  "acceptance_criteria": [
++    "AC5: An approval raised by the assistant chat session is written to the assistant inbox with asker `assistant-chat` and posted by the assistant process to its Telegram topic without a model call, and it is escalated, never answered, under a rights file that says `answer` for every class. [verify: exec `bun test src/assistant/chat-relay.test.ts` \u00b7 sensitive: failure-scenario]",
++    "AC6: Failure scenario: with the assistant process stopped, a chat-session approval resolves through the chat card alone with no allow or deny recorded by the assistant; with it running, an answer given in the chat marks the Telegram message answered and a later button press is ignored. [verify: exec `bun test src/assistant/chat-relay.test.ts`]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T8.implement.json",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "src/acp/assistant-leg.ts",
++    "src/acp/server.ts",
++    "src/assistant/process.ts",
++    "src/assistant/broker.ts",
++    "src/assistant/escalation.ts",
++    "src/assistant/answer-provider.ts",
++    "src/assistant/callbacks.ts",
++    "src/assistant/classifier.ts",
++    "src/assistant/rights-policy.ts",
++    "src/assistant/types.ts",
++    "src/assistant/input-minimisation.ts"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T8.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
++    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`.",
++    "Another worker (T7) edits src/acp/shell-roster.ts, the capability parsing in src/acp/server.ts and docs/docs/cli-reference.md at the same time. Keep your server.ts edits to the approval race / assistant seam; do not touch roster or capability code."
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-15T20:21:40Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T9.json
+@@ 1,78 @@
++{
++  "contract_version": "1.0.0",
++  "run_id": "541",
++  "dispatch_id": "541-T9",
++  "orchestrator": "flow-orchestrator",
++  "target_skill": "task-implementer",
++  "task": {
++    "title": "CLI write verbs: config set, telegram set-users/set-topic, rights show/set",
++    "description": "Extend `keryx assistant` (src/commands/assistant.ts): `config set <key> <value>` for deadlineSeconds, tiers.triage, tiers.judgement, telegram.topicName (validated through the existing config.ts loader; unknown key or invalid value refused with a named error and the file left unchanged); `telegram set-users <id,...>` (allowedUserIds) and `telegram set-topic <name>`; `rights show [--json]` and `rights set` reading a JSON rights document on stdin, validated with the same rules the rights loader uses (floor classes and the default can never be `answer`; name the refusing class), written as the operator owner-only with no write bit (0444 after write; replace atomically even though the old file has no write bit) and a version higher than the previous one; the running decider must load the new file (it re-reads; verify through its loader). Bot token stays stdin-only (existing set-token), never in argv or output. Respect config-dir guards (readConfigFile / writeOwnerOnlyFile* helpers; test:guards config-dir readers and writers must pass). Register the verbs in cli-registry.ts, lib/group-subcommands.ts and docs/docs/cli-reference.md so `bun run docs:check` passes. Tests: src/commands/assistant.test.ts (AC7) and new src/assistant/rights-write.test.ts (AC8, include a case that would fail if floor validation were removed).",
++    "intent": "implement"
++  },
++  "acceptance_criteria": [
++    "AC7: `keryx assistant config set` and `keryx assistant telegram set-users|set-topic` write `config.json` through the existing validator, refuse an unknown key or invalid value with a named error and leave the file unchanged; the bot token is accepted on stdin only and never appears in argv or output. [verify: exec `bun test src/commands/assistant.test.ts`]",
++    "AC8: `keryx assistant rights set` (JSON on stdin) refuses a rights file that sets a floor class or the default to `answer`, naming the class, and writes nothing; an accepted file is written with no write bit and a version higher than the previous one, and the decider loads it. [verify: exec `bun test src/assistant/rights-write.test.ts` \u00b7 sensitive: mutation]"
++  ],
++  "context_refs": [
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
++      "kind": "context",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
++      "kind": "plan",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
++      "kind": "custom",
++      "exists": true
++    },
++    {
++      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T9.implement.json",
++      "kind": "custom",
++      "exists": true
++    }
++  ],
++  "files_to_read": [
++    "src/commands/assistant.ts",
++    "src/assistant/config.ts",
++    "src/assistant/rights.ts",
++    "src/assistant/rights-policy.ts",
++    "src/assistant/telegram-config.ts",
++    "src/assistant/paths.ts",
++    "src/cli-registry.ts",
++    "src/lib/group-subcommands.ts",
++    "docs/docs/cli-reference.md",
++    "src/lib/config-dir.ts"
++  ],
++  "constraints": [
++    "Never edit flow.json.",
++    "Never edit frozen acceptance criteria.",
++    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T9.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
++    "Return a subagent-result; first line must be STATUS:.",
++    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
++    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
++    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
++    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
++    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`."
++  ],
++  "allowed_actions": [
++    "read",
++    "write",
++    "run-command",
++    "git"
++  ],
++  "output_contract": {
++    "schema": "subagent-result",
++    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
++  },
++  "budget": {
++    "max_output_tokens": null
++  },
++  "provenance": {
++    "created_at": "2026-12-15T20:07:08Z",
++    "created_by": "flow-orchestrator"
++  }
++}
+
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/flow.json
+@@ 1,554 @@
++{
++  "schemaVersion": 2,
++  "gates": {
++    "tasks": true,
++    "review": true,
++    "owner": true,
++    "folderCommitted": true
++  },
++  "id": "541",
++  "slug": "assistant-chat-agent-full-agent-above-pr",
++  "title": "Assistant chat agent: full agent above projects in Desktop, assistant settings tab",
++  "status": "in-progress",
++  "createdAt": "2026-12-15T19:37:54.172Z",
++  "updatedAt": "2026-12-15T23:26:06.337Z",
++  "source": {
++    "type": "description",
++    "ref": null
++  },
++  "acChecksum": "sha256:5ab650996fea4f3809c19a4c543e922902c0f7a47518b6f9fe552c815c0f381b",
++  "acConfirmed": {},
++  "pr": {
++    "url": null
++  },
++  "baseBranch": "main",
++  "outcomeAuthor": "agent",
++  "tasks": [
++    {
++      "id": "T1",
++      "title": "Collect remaining context",
++      "kind": "context",
++      "origin": "scaffold",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed",
++      "dispositionReason": "context map collected by Explore subagent, folded into context.md"
++    },
++    {
++      "id": "T2",
++      "title": "Implement per plan",
++      "kind": "implement",
++      "origin": "scaffold",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "skipped",
++      "dispositionReason": "superseded by T5-T12 split per layer"
++    },
++    {
++      "id": "T3",
++      "title": "Add/adjust tests and make them pass",
++      "kind": "test",
++      "origin": "scaffold",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "skipped",
++      "dispositionReason": "tests land with each implement task (TDD in task-implementer)"
++    },
++    {
++      "id": "T4",
++      "title": "Self-review and prepare draft PR",
++      "kind": "review",
++      "origin": "scaffold",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "skipped",
++      "dispositionReason": "review runs as Phase 3 review-orchestrator on the PR"
++    },
++    {
++      "id": "T5",
++      "title": "Requirements package v0.3.0: R20-R26, R17/R18, A3 reshaped, cli-reference",
++      "kind": "docs",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-15T20:07:14.633Z",
++            "outcome": "started",
++            "detail": "541-T5"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T6",
++      "title": "ACP profile assistant: pinned workspace root, shell behaviour alias",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-15T20:07:14.983Z",
++            "outcome": "started",
++            "detail": "541-T6"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T7",
++      "title": "Assistant tools: projects_list, sessions_list, project_session_send",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [
++        "T6"
++      ],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-15T20:21:41.824Z",
++            "outcome": "started",
++            "detail": "541-T7"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T8",
++      "title": "Chat-agent approval relay through assistant inbox and bot",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [
++        "T6"
++      ],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-15T20:21:42.594Z",
++            "outcome": "started",
++            "detail": "541-T8"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T9",
++      "title": "CLI write verbs: config set, telegram set-users/set-topic, rights show/set",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-15T20:07:15.382Z",
++            "outcome": "started",
++            "detail": "541-T9"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T10",
++      "title": "Desktop Rust: assistant ACP channel, send_to_project forwarding, settings commands, bridge mirror",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [
++        "T7",
++        "T9"
++      ],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-15T20:37:49.213Z",
++            "outcome": "started",
++            "detail": "541-T10"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T11",
++      "title": "Desktop UI: assistant chat panel, sidebar mark, welcome entry, version gate",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [
++        "T10"
++      ],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-15T21:10:26.985Z",
++            "outcome": "started",
++            "detail": "541-T11"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T12",
++      "title": "Desktop UI: Settings Assistant tab with Telegram, config and rights editor",
++      "kind": "implement",
++      "status": "done",
++      "dependsOn": [
++        "T10"
++      ],
++      "attempts": {
++        "count": 1,
++        "log": [
++          {
++            "at": "2026-12-15T21:10:27.606Z",
++            "outcome": "started",
++            "detail": "541-T12"
++          }
++        ]
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T13",
++      "title": "Verify: check:static, docs:check and Desktop build",
++      "kind": "verify",
++      "status": "done",
++      "dependsOn": [
++        "T5",
++        "T8",
++        "T11",
++        "T12"
++      ],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    },
++    {
++      "id": "T14",
++      "title": "Verify: live Desktop run of chat, project send and settings (AC15)",
++      "kind": "verify",
++      "status": "done",
++      "dependsOn": [
++        "T13"
++      ],
++      "attempts": {
++        "count": 0,
++        "log": []
++      },
++      "acRefs": [],
++      "evidenceRefs": [],
++      "budget": {},
++      "disposition": "completed"
++    }
++  ],
++  "history": [
++    {
++      "at": "2026-12-15T19:37:54.172Z",
++      "event": "created"
++    },
++    {
++      "at": "2026-12-15T20:00:59.696Z",
++      "event": "task-done",
++      "detail": "T1: Collect remaining context"
++    },
++    {
++      "at": "2026-12-15T20:01:00.152Z",
++      "event": "task-done",
++      "detail": "T2: Implement per plan"
++    },
++    {
++      "at": "2026-12-15T20:01:00.564Z",
++      "event": "task-done",
++      "detail": "T3: Add/adjust tests and make them pass"
++    },
++    {
++      "at": "2026-12-15T20:01:00.919Z",
++      "event": "task-done",
++      "detail": "T4: Self-review and prepare draft PR"
++    },
++    {
++      "at": "2026-12-15T20:01:01.347Z",
++      "event": "task-added",
++      "detail": "T5: Requirements package v0.3.0: R20-R26, R17/R18, A3 reshaped, cli-reference"
++    },
++    {
++      "at": "2026-12-15T20:01:01.816Z",
++      "event": "task-added",
++      "detail": "T6: ACP profile assistant: pinned workspace root, shell behaviour alias"
++    },
++    {
++      "at": "2026-12-15T20:01:02.232Z",
++      "event": "task-added",
++      "detail": "T7: Assistant tools: projects_list, sessions_list, project_session_send"
++    },
++    {
++      "at": "2026-12-15T20:01:02.689Z",
++      "event": "task-added",
++      "detail": "T8: Chat-agent approval relay through assistant inbox and bot"
++    },
++    {
++      "at": "2026-12-15T20:01:03.205Z",
++      "event": "task-added",
++      "detail": "T9: CLI write verbs: config set, telegram set-users/set-topic, rights show/set"
++    },
++    {
++      "at": "2026-12-15T20:01:03.719Z",
++      "event": "task-added",
++      "detail": "T10: Desktop Rust: assistant ACP channel, send_to_project forwarding, settings commands, bridge mirror"
++    },
++    {
++      "at": "2026-12-15T20:01:04.252Z",
++      "event": "task-added",
++      "detail": "T11: Desktop UI: assistant chat panel, sidebar mark, welcome entry, version gate"
++    },
++    {
++      "at": "2026-12-15T20:01:04.638Z",
++      "event": "task-added",
++      "detail": "T12: Desktop UI: Settings Assistant tab with Telegram, config and rights editor"
++    },
++    {
++      "at": "2026-12-15T20:01:05.019Z",
++      "event": "task-added",
++      "detail": "T13: Verify: check:static, docs:check and Desktop build"
++    },
++    {
++      "at": "2026-12-15T20:01:05.383Z",
++      "event": "task-added",
++      "detail": "T14: Verify: live Desktop run of chat, project send and settings (AC15)"
++    },
++    {
++      "at": "2026-12-15T20:06:08.027Z",
++      "event": "frozen",
++      "detail": "16 criteria; checksum recorded"
++    },
++    {
++      "at": "2026-12-15T20:06:08.339Z",
++      "event": "started"
++    },
++    {
++      "at": "2026-12-15T20:07:14.633Z",
++      "event": "task-attempt",
++      "detail": "T5: started (attempt 1) — 541-T5"
++    },
++    {
++      "at": "2026-12-15T20:07:14.983Z",
++      "event": "task-attempt",
++      "detail": "T6: started (attempt 1) — 541-T6"
++    },
++    {
++      "at": "2026-12-15T20:07:15.382Z",
++      "event": "task-attempt",
++      "detail": "T9: started (attempt 1) — 541-T9"
++    },
++    {
++      "at": "2026-12-15T20:11:34.334Z",
++      "event": "task-done",
++      "detail": "T5: Requirements package v0.3.0: R20-R26, R17/R18, A3 reshaped, cli-reference"
++    },
++    {
++      "at": "2026-12-15T20:20:12.091Z",
++      "event": "task-done",
++      "detail": "T9: CLI write verbs: config set, telegram set-users/set-topic, rights show/set"
++    },
++    {
++      "at": "2026-12-15T20:21:21.334Z",
++      "event": "task-done",
++      "detail": "T6: ACP profile assistant: pinned workspace root, shell behaviour alias"
++    },
++    {
++      "at": "2026-12-15T20:21:41.824Z",
++      "event": "task-attempt",
++      "detail": "T7: started (attempt 1) — 541-T7"
++    },
++    {
++      "at": "2026-12-15T20:21:42.594Z",
++      "event": "task-attempt",
++      "detail": "T8: started (attempt 1) — 541-T8"
++    },
++    {
++      "at": "2026-12-15T20:37:23.284Z",
++      "event": "task-done",
++      "detail": "T7: Assistant tools: projects_list, sessions_list, project_session_send"
++    },
++    {
++      "at": "2026-12-15T20:37:49.213Z",
++      "event": "task-attempt",
++      "detail": "T10: started (attempt 1) — 541-T10"
++    },
++    {
++      "at": "2026-12-15T20:38:39.475Z",
++      "event": "task-done",
++      "detail": "T8: Chat-agent approval relay through assistant inbox and bot"
++    },
++    {
++      "at": "2026-12-15T21:09:55.042Z",
++      "event": "task-done",
++      "detail": "T10: Desktop Rust: assistant ACP channel, send_to_project forwarding, settings commands, bridge mirror"
++    },
++    {
++      "at": "2026-12-15T21:10:26.985Z",
++      "event": "task-attempt",
++      "detail": "T11: started (attempt 1) — 541-T11"
++    },
++    {
++      "at": "2026-12-15T21:10:27.606Z",
++      "event": "task-attempt",
++      "detail": "T12: started (attempt 1) — 541-T12"
++    },
++    {
++      "at": "2026-12-15T21:37:20.292Z",
++      "event": "task-done",
++      "detail": "T12: Desktop UI: Settings Assistant tab with Telegram, config and rights editor"
++    },
++    {
++      "at": "2026-12-15T23:16:55.337Z",
++      "event": "task-done",
++      "detail": "T11: Desktop UI: assistant chat panel, sidebar mark, welcome entry, version gate"
++    },
++    {
++      "at": "2026-12-15T23:26:05.970Z",
++      "event": "task-done",
++      "detail": "T13: Verify: check:static, docs:check and Desktop build"
++    },
++    {
++      "at": "2026-12-15T23:26:06.337Z",
++      "event": "task-done",
++      "detail": "T14: Verify: live Desktop run of chat, project send and settings (AC15)"
++    }
++  ],
++  "acKinds": {
++    "AC1": {
++      "kind": "exec",
++      "check": "bun test src/acp/assistant-profile.test.ts"
++    },
++    "AC2": {
++      "kind": "exec",
++      "check": "bun test src/acp/assistant-tools.test.ts"
++    },
++    "AC3": {
++      "kind": "exec",
++      "check": "bun test src/acp/assistant-tools.test.ts"
++    },
++    "AC4": {
++      "kind": "exec",
++      "check": "bun test src/acp/assistant-tools.test.ts"
++    },
++    "AC5": {
++      "kind": "exec",
++      "check": "bun test src/assistant/chat-relay.test.ts",
++      "sensitivity": "failure-scenario"
++    },
++    "AC6": {
++      "kind": "exec",
++      "check": "bun test src/assistant/chat-relay.test.ts"
++    },
++    "AC7": {
++      "kind": "exec",
++      "check": "bun test src/commands/assistant.test.ts"
++    },
++    "AC8": {
++      "kind": "exec",
++      "check": "bun test src/assistant/rights-write.test.ts",
++      "sensitivity": "mutation"
++    },
++    "AC9": {
++      "kind": "exec",
++      "check": "cd apps/desktop && bun test src/assistant src/shell"
++    },
++    "AC10": {
++      "kind": "exec",
++      "check": "cd apps/desktop && bun test src/shell/SettingsView.dom.test.tsx src/assistant"
++    },
++    "AC11": {
++      "kind": "exec",
++      "check": "cd apps/desktop && bun test src/assistant"
++    },
++    "AC12": {
++      "kind": "exec",
++      "check": "cd apps/desktop/src-tauri && cargo test assistant"
++    },
++    "AC13": {
++      "kind": "exec",
++      "check": "bun run docs:check"
++    },
++    "AC14": {
++      "kind": "exec",
++      "check": "bun run check:static && cd apps/desktop && bun run build"
++    },
++    "AC15": {
++      "kind": "judged"
++    },
++    "AC16": {
++      "kind": "exec",
++      "check": "cd apps/desktop && bun test src/assistant"
++    }
++  }
++}
+
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T10.implement.json
+@@ 1,135 @@
++{
++  "schema": 1,
++  "for": "implement",
++  "files": [
++    "apps/desktop/dev/bridge.ts",
++    "apps/desktop/src-tauri/src/assistant.rs",
++    "apps/desktop/src-tauri/src/bridge.rs",
++    "apps/desktop/src-tauri/src/lib.rs",
++    "apps/desktop/src-tauri/src/projects.rs",
++    "apps/desktop/src/platform/assistant.ts",
++    "apps/desktop/src/platform/commands.ts",
++    "apps/desktop/src/session/useAcpSession.ts"
++  ],
++  "entries": [
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/activity/implement.mdc",
++      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
++      "bytes": 2654,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
++      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
++      "bytes": 4676,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
++      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
++      "bytes": 4910,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
++      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
++      "bytes": 3389,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
++      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
++      "bytes": 2938,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/tdd-workflow.mdc",
++      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
++      "bytes": 3734,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/error-handling.mdc",
++      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
++      "bytes": 5462,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/solid-principles.mdc",
++      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
++      "bytes": 7159,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/security-baseline.mdc",
++      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
++      "bytes": 2523,
++      "reason": "task-text:token",
++      "tier": "must_read",
++      "description": "Security baseline standard shared by code writers and reviewers, with the severities reviewers use: no secrets in code, fail-fast env validation, parameterized queries, input validation at boundaries, dependency hygiene. Use when writing or reviewing code that handles user input, credentials, or external data."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/async-patterns.mdc",
++      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
++      "bytes": 2701,
++      "reason": "content:apps/desktop/dev/bridge.ts",
++      "tier": "must_read",
++      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
++      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
++      "bytes": 3223,
++      "reason": "content:apps/desktop/dev/bridge.ts",
++      "tier": "must_read",
++      "description": "Concurrency standard for the CLI and for several sessions sharing one checkout, shared by code writers and reviewers, with the severities reviewers use: a lock file is taken by exclusive create, files are written via temp file and rename, one write per JSONL record, child-process fan-out is bounded, child output is capped. Use when writing or reviewing code that touches shared state files, lock files, JSONL logs or spawned child processes."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/cli-interface-design.mdc",
++      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
++      "bytes": 5195,
++      "reason": "task-text:cli",
++      "tier": "must_read",
++      "description": "keryx CLI decisions: exit codes (0 clean, 1 found something, 2 cannot tell), machine-readable output on stdout and diagnostics on stderr, versioned --json shapes, unknown flags refused, and flags renamed by alias with one notice or removed by refusing them by name. Use when adding, changing, or retiring a command, subcommand, flag, or --json payload that people already run."
++    }
++  ],
++  "budget": {
++    "limitBytes": 131072,
++    "usedBytes": 0,
++    "exceeded": false,
++    "limitSource": "default"
++  },
++  "warnings": []
++}
+
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T11.implement.json
+@@ 1,134 @@
++{
++  "schema": 1,
++  "for": "implement",
++  "files": [
++    "apps/desktop/src/App.tsx",
++    "apps/desktop/src/assistant/AssistantView.tsx",
++    "apps/desktop/src/components/BrandMark.tsx",
++    "apps/desktop/src/session/Approvals.tsx",
++    "apps/desktop/src/session/SessionView.tsx",
++    "apps/desktop/src/shell/AppShell.tsx",
++    "apps/desktop/src/shell/paletteNav.ts"
++  ],
++  "entries": [
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/activity/implement.mdc",
++      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
++      "bytes": 2654,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
++      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
++      "bytes": 4676,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
++      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
++      "bytes": 4910,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
++      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
++      "bytes": 3389,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
++      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
++      "bytes": 2938,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/tdd-workflow.mdc",
++      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
++      "bytes": 3734,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/error-handling.mdc",
++      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
++      "bytes": 5462,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/solid-principles.mdc",
++      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
++      "bytes": 7159,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/security-baseline.mdc",
++      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
++      "bytes": 2523,
++      "reason": "file:apps/desktop/src/session/Approvals.tsx",
++      "tier": "must_read",
++      "description": "Security baseline standard shared by code writers and reviewers, with the severities reviewers use: no secrets in code, fail-fast env validation, parameterized queries, input validation at boundaries, dependency hygiene. Use when writing or reviewing code that handles user input, credentials, or external data."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/async-patterns.mdc",
++      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
++      "bytes": 2701,
++      "reason": "content:apps/desktop/src/App.tsx",
++      "tier": "must_read",
++      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
++      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
++      "bytes": 3223,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Concurrency standard for the CLI and for several sessions sharing one checkout, shared by code writers and reviewers, with the severities reviewers use: a lock file is taken by exclusive create, files are written via temp file and rename, one write per JSONL record, child-process fan-out is bounded, child output is capped. Use when writing or reviewing code that touches shared state files, lock files, JSONL logs or spawned child processes."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/cli-interface-design.mdc",
++      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
++      "bytes": 5195,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "keryx CLI decisions: exit codes (0 clean, 1 found something, 2 cannot tell), machine-readable output on stdout and diagnostics on stderr, versioned --json shapes, unknown flags refused, and flags renamed by alias with one notice or removed by refusing them by name. Use when adding, changing, or retiring a command, subcommand, flag, or --json payload that people already run."
++    }
++  ],
++  "budget": {
++    "limitBytes": 131072,
++    "usedBytes": 0,
++    "exceeded": false,
++    "limitSource": "default"
++  },
++  "warnings": []
++}
+
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T12.implement.json
+@@ 1,131 @@
++{
++  "schema": 1,
++  "for": "implement",
++  "files": [
++    "apps/desktop/src/App.tsx",
++    "apps/desktop/src/platform/assistant.ts",
++    "apps/desktop/src/shell/SettingsView.dom.test.tsx",
++    "apps/desktop/src/shell/SettingsView.tsx"
++  ],
++  "entries": [
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/activity/implement.mdc",
++      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
++      "bytes": 2654,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
++      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
++      "bytes": 4676,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
++      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
++      "bytes": 4910,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
++      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
++      "bytes": 3389,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
++      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
++      "bytes": 2938,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/tdd-workflow.mdc",
++      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
++      "bytes": 3734,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/error-handling.mdc",
++      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
++      "bytes": 5462,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/solid-principles.mdc",
++      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
++      "bytes": 7159,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/security-baseline.mdc",
++      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
++      "bytes": 2523,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Security baseline standard shared by code writers and reviewers, with the severities reviewers use: no secrets in code, fail-fast env validation, parameterized queries, input validation at boundaries, dependency hygiene. Use when writing or reviewing code that handles user input, credentials, or external data."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/async-patterns.mdc",
++      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
++      "bytes": 2701,
++      "reason": "content:apps/desktop/src/App.tsx",
++      "tier": "must_read",
++      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
++      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
++      "bytes": 3223,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Concurrency standard for the CLI and for several sessions sharing one checkout, shared by code writers and reviewers, with the severities reviewers use: a lock file is taken by exclusive create, files are written via temp file and rename, one write per JSONL record, child-process fan-out is bounded, child output is capped. Use when writing or reviewing code that touches shared state files, lock files, JSONL logs or spawned child processes."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/cli-interface-design.mdc",
++      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
++      "bytes": 5195,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "keryx CLI decisions: exit codes (0 clean, 1 found something, 2 cannot tell), machine-readable output on stdout and diagnostics on stderr, versioned --json shapes, unknown flags refused, and flags renamed by alias with one notice or removed by refusing them by name. Use when adding, changing, or retiring a command, subcommand, flag, or --json payload that people already run."
++    }
++  ],
++  "budget": {
++    "limitBytes": 131072,
++    "usedBytes": 0,
++    "exceeded": false,
++    "limitSource": "default"
++  },
++  "warnings": []
++}
+
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T6.implement.json
+@@ 1,132 @@
++{
++  "schema": 1,
++  "for": "implement",
++  "files": [
++    "src/acp/profile.ts",
++    "src/acp/server.ts",
++    "src/acp/session.ts",
++    "src/commands/acp.ts",
++    "src/session/paths.ts"
++  ],
++  "entries": [
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/activity/implement.mdc",
++      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
++      "bytes": 2654,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
++      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
++      "bytes": 4676,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
++      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
++      "bytes": 4910,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
++      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
++      "bytes": 3389,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
++      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
++      "bytes": 2938,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/tdd-workflow.mdc",
++      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
++      "bytes": 3734,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/error-handling.mdc",
++      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
++      "bytes": 5462,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/solid-principles.mdc",
++      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
++      "bytes": 7159,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/security-baseline.mdc",
++      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
++      "bytes": 2523,
++      "reason": "file:src/acp/session.ts",
++      "tier": "must_read",
++      "description": "Security baseline standard shared by code writers and reviewers, with the severities reviewers use: no secrets in code, fail-fast env validation, parameterized queries, input validation at boundaries, dependency hygiene. Use when writing or reviewing code that handles user input, credentials, or external data."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/async-patterns.mdc",
++      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
++      "bytes": 2701,
++      "reason": "content:src/acp/server.ts",
++      "tier": "must_read",
++      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
++      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
++      "bytes": 3223,
++      "reason": "content:src/session/paths.ts",
++      "tier": "must_read",
++      "description": "Concurrency standard for the CLI and for several sessions sharing one checkout, shared by code writers and reviewers, with the severities reviewers use: a lock file is taken by exclusive create, files are written via temp file and rename, one write per JSONL record, child-process fan-out is bounded, child output is capped. Use when writing or reviewing code that touches shared state files, lock files, JSONL logs or spawned child processes."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/cli-interface-design.mdc",
++      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
++      "bytes": 5195,
++      "reason": "file:src/commands/acp.ts",
++      "tier": "must_read",
++      "description": "keryx CLI decisions: exit codes (0 clean, 1 found something, 2 cannot tell), machine-readable output on stdout and diagnostics on stderr, versioned --json shapes, unknown flags refused, and flags renamed by alias with one notice or removed by refusing them by name. Use when adding, changing, or retiring a command, subcommand, flag, or --json payload that people already run."
++    }
++  ],
++  "budget": {
++    "limitBytes": 131072,
++    "usedBytes": 0,
++    "exceeded": false,
++    "limitSource": "default"
++  },
++  "warnings": []
++}
+
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T7.implement.json
+@@ 1,132 @@
++{
++  "schema": 1,
++  "for": "implement",
++  "files": [
++    "src/acp/profile.ts",
++    "src/acp/server.ts",
++    "src/acp/shell-roster.ts",
++    "src/assistant/session-feed.ts",
++    "src/lib/project-registry.ts"
++  ],
++  "entries": [
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/activity/implement.mdc",
++      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
++      "bytes": 2654,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
++      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
++      "bytes": 4676,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
++      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
++      "bytes": 4910,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
++      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
++      "bytes": 3389,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
++      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
++      "bytes": 2938,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/tdd-workflow.mdc",
++      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
++      "bytes": 3734,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/error-handling.mdc",
++      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
++      "bytes": 5462,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/solid-principles.mdc",
++      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
++      "bytes": 7159,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/security-baseline.mdc",
++      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
++      "bytes": 2523,
++      "reason": "file:src/assistant/session-feed.ts",
++      "tier": "must_read",
++      "description": "Security baseline standard shared by code writers and reviewers, with the severities reviewers use: no secrets in code, fail-fast env validation, parameterized queries, input validation at boundaries, dependency hygiene. Use when writing or reviewing code that handles user input, credentials, or external data."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/async-patterns.mdc",
++      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
++      "bytes": 2701,
++      "reason": "content:src/acp/server.ts",
++      "tier": "must_read",
++      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
++      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
++      "bytes": 3223,
++      "reason": "content:src/lib/project-registry.ts",
++      "tier": "must_read",
++      "description": "Concurrency standard for the CLI and for several sessions sharing one checkout, shared by code writers and reviewers, with the severities reviewers use: a lock file is taken by exclusive create, files are written via temp file and rename, one write per JSONL record, child-process fan-out is bounded, child output is capped. Use when writing or reviewing code that touches shared state files, lock files, JSONL logs or spawned child processes."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/cli-interface-design.mdc",
++      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
++      "bytes": 5195,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "keryx CLI decisions: exit codes (0 clean, 1 found something, 2 cannot tell), machine-readable output on stdout and diagnostics on stderr, versioned --json shapes, unknown flags refused, and flags renamed by alias with one notice or removed by refusing them by name. Use when adding, changing, or retiring a command, subcommand, flag, or --json payload that people already run."
++    }
++  ],
++  "budget": {
++    "limitBytes": 131072,
++    "usedBytes": 0,
++    "exceeded": false,
++    "limitSource": "default"
++  },
++  "warnings": []
++}
+
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T8.implement.json
+@@ 1,134 @@
++{
++  "schema": 1,
++  "for": "implement",
++  "files": [
++    "src/acp/assistant-leg.ts",
++    "src/acp/server.ts",
++    "src/assistant/answer-provider.ts",
++    "src/assistant/broker.ts",
++    "src/assistant/callbacks.ts",
++    "src/assistant/escalation.ts",
++    "src/assistant/process.ts"
++  ],
++  "entries": [
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/activity/implement.mdc",
++      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
++      "bytes": 2654,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
++      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
++      "bytes": 4676,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
++      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
++      "bytes": 4910,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
++      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
++      "bytes": 3389,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
++      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
++      "bytes": 2938,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/tdd-workflow.mdc",
++      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
++      "bytes": 3734,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/error-handling.mdc",
++      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
++      "bytes": 5462,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/solid-principles.mdc",
++      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
++      "bytes": 7159,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/security-baseline.mdc",
++      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
++      "bytes": 2523,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Security baseline standard shared by code writers and reviewers, with the severities reviewers use: no secrets in code, fail-fast env validation, parameterized queries, input validation at boundaries, dependency hygiene. Use when writing or reviewing code that handles user input, credentials, or external data."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/async-patterns.mdc",
++      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
++      "bytes": 2701,
++      "reason": "content:src/acp/assistant-leg.ts",
++      "tier": "must_read",
++      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
++      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
++      "bytes": 3223,
++      "reason": "content:src/assistant/process.ts",
++      "tier": "must_read",
++      "description": "Concurrency standard for the CLI and for several sessions sharing one checkout, shared by code writers and reviewers, with the severities reviewers use: a lock file is taken by exclusive create, files are written via temp file and rename, one write per JSONL record, child-process fan-out is bounded, child output is capped. Use when writing or reviewing code that touches shared state files, lock files, JSONL logs or spawned child processes."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/cli-interface-design.mdc",
++      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
++      "bytes": 5195,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "keryx CLI decisions: exit codes (0 clean, 1 found something, 2 cannot tell), machine-readable output on stdout and diagnostics on stderr, versioned --json shapes, unknown flags refused, and flags renamed by alias with one notice or removed by refusing them by name. Use when adding, changing, or retiring a command, subcommand, flag, or --json payload that people already run."
++    }
++  ],
++  "budget": {
++    "limitBytes": 131072,
++    "usedBytes": 0,
++    "exceeded": false,
++    "limitSource": "default"
++  },
++  "warnings": []
++}
+
+--- .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T9.implement.json
+@@ 1,134 @@
++{
++  "schema": 1,
++  "for": "implement",
++  "files": [
++    "docs/docs/cli-reference.md",
++    "src/assistant/config.ts",
++    "src/assistant/rights.ts",
++    "src/assistant/telegram-config.ts",
++    "src/cli-registry.ts",
++    "src/commands/assistant.ts",
++    "src/lib/group-subcommands.ts"
++  ],
++  "entries": [
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/activity/implement.mdc",
++      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
++      "bytes": 2654,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
++      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
++      "bytes": 4676,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
++      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
++      "bytes": 4910,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
++      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
++      "bytes": 3389,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
++      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
++      "bytes": 2938,
++      "reason": "glob:**/*.ts",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/tdd-workflow.mdc",
++      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
++      "bytes": 3734,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/error-handling.mdc",
++      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
++      "bytes": 5462,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/solid-principles.mdc",
++      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
++      "bytes": 7159,
++      "reason": "bundled-default",
++      "tier": "must_read"
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/security-baseline.mdc",
++      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
++      "bytes": 2523,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Security baseline standard shared by code writers and reviewers, with the severities reviewers use: no secrets in code, fail-fast env validation, parameterized queries, input validation at boundaries, dependency hygiene. Use when writing or reviewing code that handles user input, credentials, or external data."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/async-patterns.mdc",
++      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
++      "bytes": 2701,
++      "reason": "content:src/cli-registry.ts",
++      "tier": "must_read",
++      "description": "Async patterns standard shared by code writers and reviewers, with the severities reviewers use: independent awaits run in parallel, a timeout on every external call, bounded fan-out, no blocking of the thread that serves requests. Use when writing or reviewing async/await code, parallel operations, or queue consumers."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
++      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
++      "bytes": 3223,
++      "reason": "when-relevant",
++      "tier": "on_demand",
++      "description": "Concurrency standard for the CLI and for several sessions sharing one checkout, shared by code writers and reviewers, with the severities reviewers use: a lock file is taken by exclusive create, files are written via temp file and rename, one write per JSONL record, child-process fan-out is bounded, child output is capped. Use when writing or reviewing code that touches shared state files, lock files, JSONL logs or spawned child processes."
++    },
++    {
++      "kind": "rule",
++      "source": "bundled",
++      "path": ".metaproject/rules/core/cli-interface-design.mdc",
++      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
++      "bytes": 5195,
++      "reason": "task-text:cli",
++      "tier": "must_read",
++      "description": "keryx CLI decisions: exit codes (0 clean, 1 found something, 2 cannot tell), machine-readable output on stdout and diagnostics on stderr, versioned --json shapes, unknown flags refused, and flags renamed by alias with one notice or removed by refusing them by name. Use when adding, changing, or retiring a command, subcommand, flag, or --json payload that people already run."
++    }
++  ],
++  "budget": {
++    "limitBytes": 131072,
++    "usedBytes": 0,
++    "exceeded": false,
++    "limitSource": "default"
++  },
++  "warnings": []
++}
+
+--- apps/desktop/README.md
+@@ 84,131 @@
+ cd apps/desktop
+ bun install
+ bun run dev:browser      # dev bridge on ws://127.0.0.1:1421 + Vite on http://localhost:1420
+ ```
+ 
+ Open http://localhost:1420. The welcome screen lists this repository as a
+ recent project (override with `KERYX_DEV_PROJECT=/path`); "Open Folder…" asks
+ for a path in-app, since a browser has no folder picker.
+ 
+ `dev/bridge.ts` is a Bun stand-in for chat, temporary attachments, settings,
+ Git status and flows. Native browser panels and multi-window commands are
+ Tauri-only. The bridge implements the corresponding chat and flow commands
+ and events (`acp://message`, `acp://exit`, `flows://changed`, polled every
+ 2 s), answers `fs/read_text_file` itself inside the project folder, and
+ spawns keryx as:
+ 
+ ```sh
+ $KERYX_DEV_CMD acp --profile shell     # default: bun --no-env-file --config=/dev/null <repo>/src/cli.ts
+ ```
+ 
++The assistant chat (`assistant_acp_*`, `assistant://*` events) is one
++`$KERYX_DEV_CMD acp --profile assistant` for the whole bridge, in
++`~/.keryx/assistant`, driven by the tab that last opened it; the native app
++runs the bundled keryx instead. `assistant_settings` runs the same fixed
++`keryx assistant` verbs as the Rust core (token and rights on stdin).
++`assistant_send_to_project` reaches only a project already open in another
++tab: the bridge cannot open windows.
++
+ Settings are kept in `~/.keryx-desktop-dev/settings.json`. The bridge listens
+ on loopback and checks the Vite browser origin (not authentication against
+ other local processes). The web view picks its host at
+ runtime: Tauri when `window.__TAURI_INTERNALS__` exists, else (only in a Vite
+ dev build) the bridge. Production builds do not contain the bridge client;
+ `bun run build && grep -r 1421 dist` finds nothing.
+ 
+ `bun run dev:bridge` runs the bridge alone (for example next to `bun run dev`).
+ 
+ ## Chat smoke test
+ 
+ 1. Open a project and paste a screenshot into the message box with `⌘V`.
+    Check that a thumbnail appears and can be removed before sending.
+ 2. Paste it again and send it, with or without a caption. Check that the
+    thumbnail appears in the transcript. The agent receives a local file path,
+    not a native image input for the model. Attachments are stored unencrypted
+    in a private temporary folder. Sent previews are project-scoped and files
+    are retained until the app or dev bridge exits normally; after a crash,
+    files may remain in the system temporary folder. At quota, new saves are
+    refused rather than deleting files already sent. Remove drafts to free

@@ -1,0 +1,434 @@
+{
+  "schemaVersion": 1,
+  "reviewer": "review-regression",
+  "tier": "middle",
+  "source": "blast-radius.json",
+  "maxFiles": 40,
+  "maxBytes": 150000,
+  "dropped": 120,
+  "droppedKey": "8a30a06d72b41f81",
+  "fileBytes": {
+    ".metaproject/flows/376-2026-10-01-remote-control/flow.json": 42917,
+    ".metaproject/flows/376-2026-10-01-remote-control/journal.md": 11565,
+    ".metaproject/flows/441-2026-10-13-deferred-majors-of-pr-940-and-pr-975/reviews/2026-10-13-pr-999-round3-e11b8eb5/research-evidence/verify/shell-base.ts": 474443,
+    ".metaproject/flows/441-2026-10-13-deferred-majors-of-pr-940-and-pr-975/reviews/2026-10-13-pr-999-round3-e11b8eb5/research-evidence/verify/shell-r2.ts": 474443,
+    ".metaproject/flows/540-2026-12-14-operator-assistant/context.md": 31946,
+    ".metaproject/reviews/2026-10-13-pr-992-round3-d20089aa/scope.json": 398294,
+    ".metaproject/reviews/2026-11-23-review-flow-branch-r02/blast-radius.json": 285901,
+    ".metaproject/reviews/2026-11-23-review-flow-branch-r02/research-evidence/blast-radius-brief.txt": 164485,
+    ".metaproject/reviews/2026-11-23-review-flow-branch/blast-radius.json": 272802,
+    ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/scope.json": 461727,
+    ".metaproject/reviews/2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396/scope.json": 1231536,
+    ".metaproject/reviews/2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396/slices/slice-03.diff": 131455,
+    ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/raw/review-frontend-w1.txt": 13440,
+    ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/raw/review-logic-w1.txt": 6960,
+    ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/raw/review-logic-w5.txt": 13260,
+    ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/raw/review-security-code-w3.txt": 11495,
+    ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/raw/review-testing-practices-w4.txt": 9045,
+    ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/scope.json": 694461,
+    ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-01.diff": 116493,
+    ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-02.diff": 126291,
+    ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-03.diff": 144102,
+    ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-05.diff": 145864,
+    ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-06.diff": 113120,
+    ".metaproject/wiki/components/apps-desktop-src-test.md": 5008,
+    "apps/desktop/src/project/LinkedProjects.tsx": 4796,
+    "apps/desktop/src/project/TelegramBotSettings.tsx": 17273,
+    "apps/desktop/src/project/TelegramServeSettings.tsx": 6866,
+    "apps/desktop/src/project/WikiEnrichDialog.tsx": 7560,
+    "apps/desktop/src/session/HubShareControl.tsx": 2909,
+    "apps/desktop/src/session/ProvidersDialog.tsx": 27134,
+    "apps/desktop/src/session/SessionSyncStatus.tsx": 2922,
+    "apps/desktop/src/session/SessionView.tsx": 38711,
+    "apps/desktop/src/session/hubSessionsHook.fixture.tsx": 12085,
+    "apps/desktop/src/session/panelScope.fixture.tsx": 8680,
+    "apps/desktop/src/session/sessionFlagsWrite.ts": 1895,
+    "apps/desktop/src/shell/ProjectsSettings.tsx": 7781,
+    "apps/desktop/src/shell/RoutingSettings.tsx": 12032,
+    "apps/desktop/src/shell/VoiceIntegration.tsx": 9084,
+    "apps/desktop/src/styles/themes.css": 14093,
+    "apps/desktop/src/test/hub-share.fixture.tsx": 30337,
+    "apps/desktop/src/test/issue-permission-resume.fixture.tsx": 7411,
+    "apps/desktop/src/test/issue-question-resume.fixture.tsx": 3936,
+    "apps/desktop/src/test/telegram-serve-settings.fixture.tsx": 7204,
+    "apps/desktop/src/test/terminal-run-delivery.fixture.tsx": 48081,
+    "fixtures/routing-shell-pty.ts": 4860,
+    "scripts/benchmark/long-runner-shared.ts": 16742,
+    "scripts/benchmark/run-ablation-long.ts": 17715,
+    "scripts/benchmark/run-ablation-mutating.ts": 16269,
+    "scripts/benchmark/run-ablation-raw.ts": 7892,
+    "scripts/benchmark/run-ablation.ts": 12764,
+    "scripts/benchmark/run-containment.ts": 29628,
+    "scripts/benchmark/run-safety.ts": 24632,
+    "scripts/native-lifecycle-parity.ts": 24401,
+    "scripts/smoke/keryx-native-machine.ts": 7656,
+    "scripts/stress/keryx-shell-stress.ts": 38974,
+    "scripts/verify-native-coverage.ts": 78005,
+    "src/acp/hub-sessions.ts": 21530,
+    "src/acp/providers.ts": 33512,
+    "src/acp/shell-command-runners.ts": 28952,
+    "src/acp/shell-routing.ts": 4641,
+    "src/acp/shell-tasks.ts": 5250,
+    "src/acp/shell-views-review.ts": 13557,
+    "src/acp/shell-voice-recap.ts": 5647,
+    "src/assistant/rights-policy.ts": 5186,
+    "src/assistant/session-feed.ts": 9830,
+    "src/assistant/stale.ts": 2290,
+    "src/assistant/telegram-topic.ts": 5307,
+    "src/cli.ts": 10793,
+    "src/commands/agents-external.ts": 42118,
+    "src/commands/bus.ts": 17317,
+    "src/commands/help.ts": 2179,
+    "src/commands/init.ts": 71853,
+    "src/commands/issue-workspace.ts": 2602,
+    "src/commands/issues.ts": 3823,
+    "src/commands/learn-probe.ts": 6431,
+    "src/commands/operator-confirm-other.ts": 37004,
+    "src/commands/pr-repair-agent.ts": 3682,
+    "src/commands/report.ts": 7198,
+    "src/commands/review-agents-runtime/host.ts": 46103,
+    "src/commands/review-agents-runtime/keryx-general-worker-entry.ts": 4960,
+    "src/commands/review-agents-runtime/keryx-general-worker.ts": 9140,
+    "src/commands/review-agents-runtime/native-adapter.ts": 19103,
+    "src/commands/review-desk-run.ts": 7915,
+    "src/commands/review-session-lease.ts": 632,
+    "src/commands/review-watch.ts": 7533,
+    "src/commands/sessions-hub.ts": 27210,
+    "src/commands/sessions-sync.ts": 15458,
+    "src/commands/sessions.ts": 14135,
+    "src/commands/shell-hub-sessions.ts": 8915,
+    "src/commands/shell-types.ts": 4712,
+    "src/commands/trigger.ts": 43932,
+    "src/commands/workspace.ts": 30564,
+    "src/harness/external/acp-run.ts": 15537,
+    "src/harness/probe/native-turn.ts": 6355,
+    "src/harness/process/sandbox/mask-resolve.ts": 13899,
+    "src/lib/hub-machine/bridge.test-support.ts": 18767,
+    "src/lib/hub-machine/bridge.ts": 140780,
+    "src/lib/hub-machine/production.ts": 6282,
+    "src/lib/project-sandbox-policy.ts": 5532,
+    "src/sac/preservation-replay.ts": 10293,
+    "src/sac/propose-from-session.ts": 3649,
+    "src/sac/session-wrap-up.ts": 10514,
+    "src/session/commands/handlers.ts": 11302,
+    "src/session/commands/project-inspection.ts": 10039,
+    "src/session/host-types.ts": 12802,
+    "src/session/host.production.test-support.ts": 10994,
+    "src/session/issues/issue-origin.ts": 1741,
+    "src/session/issues/issue-shell.ts": 1987,
+    "src/session/issues/issue-turn.ts": 9073,
+    "src/session/issues/issues-launch.ts": 11075,
+    "src/session/native-services-production.ts": 22401,
+    "src/session/sync/fixture.test-support.ts": 16948,
+    "src/session/sync/restored-system-line.test-support.ts": 4965,
+    "src/session/sync/sender.test-support.ts": 14180,
+    "src/tui/assistant-command.ts": 1413,
+    "src/tui/external-diff-text.ts": 4690,
+    "src/tui/hub-session-switch.ts": 5866,
+    "src/tui/tui-session-lease.ts": 7675,
+    "src/wiki/deep-enrich.ts": 20340,
+    "src/wiki/enrich.ts": 81788
+  },
+  "chunks": [
+    {
+      "id": "chunk-001",
+      "files": [
+        "src/commands/sessions-sync.ts",
+        "src/commands/sessions.ts",
+        "src/tui/assistant-command.ts",
+        "apps/desktop/src/session/SessionView.tsx",
+        "src/assistant/telegram-topic.ts",
+        "src/lib/project-sandbox-policy.ts",
+        "src/session/issues/issues-launch.ts",
+        "apps/desktop/src/project/LinkedProjects.tsx",
+        "apps/desktop/src/project/TelegramBotSettings.tsx",
+        "apps/desktop/src/project/TelegramServeSettings.tsx",
+        "apps/desktop/src/project/WikiEnrichDialog.tsx",
+        "apps/desktop/src/session/HubShareControl.tsx"
+      ],
+      "bytes": 131035
+    },
+    {
+      "id": "chunk-002",
+      "files": [
+        "apps/desktop/src/session/ProvidersDialog.tsx",
+        "apps/desktop/src/session/SessionSyncStatus.tsx",
+        "apps/desktop/src/session/sessionFlagsWrite.ts",
+        "apps/desktop/src/shell/RoutingSettings.tsx",
+        "apps/desktop/src/shell/VoiceIntegration.tsx",
+        "scripts/benchmark/run-containment.ts",
+        "scripts/benchmark/run-safety.ts"
+      ],
+      "bytes": 107327
+    },
+    {
+      "id": "chunk-003",
+      "files": [
+        "scripts/verify-native-coverage.ts",
+        "src/acp/hub-sessions.ts",
+        "src/acp/shell-routing.ts",
+        "src/acp/shell-tasks.ts",
+        "src/acp/shell-voice-recap.ts",
+        "src/assistant/rights-policy.ts",
+        "src/assistant/stale.ts",
+        "src/commands/review-agents-runtime/keryx-general-worker.ts"
+      ],
+      "bytes": 131689
+    },
+    {
+      "id": "chunk-004",
+      "files": [
+        "src/commands/review-agents-runtime/native-adapter.ts",
+        "src/commands/sessions-hub.ts",
+        "src/harness/probe/native-turn.ts",
+        "src/sac/preservation-replay.ts",
+        "src/session/issues/issue-origin.ts",
+        "src/wiki/deep-enrich.ts",
+        "apps/desktop/src/shell/ProjectsSettings.tsx",
+        "apps/desktop/src/styles/themes.css",
+        "scripts/benchmark/run-ablation-mutating.ts",
+        "scripts/benchmark/run-ablation-raw.ts",
+        "scripts/benchmark/run-ablation.ts"
+      ],
+      "bytes": 143841
+    },
+    {
+      "id": "chunk-005",
+      "files": [
+        "src/acp/providers.ts",
+        "src/commands/pr-repair-agent.ts",
+        "src/commands/review-desk-run.ts",
+        "src/session/issues/issue-shell.ts",
+        ".metaproject/flows/376-2026-10-01-remote-control/flow.json",
+        ".metaproject/flows/376-2026-10-01-remote-control/journal.md"
+      ],
+      "bytes": 101578
+    },
+    {
+      "id": "chunk-006",
+      "files": [
+        ".metaproject/flows/441-2026-10-13-deferred-majors-of-pr-940-and-pr-975/reviews/2026-10-13-pr-999-round3-e11b8eb5/research-evidence/verify/shell-base.ts"
+      ],
+      "bytes": 474443
+    },
+    {
+      "id": "chunk-007",
+      "files": [
+        ".metaproject/flows/441-2026-10-13-deferred-majors-of-pr-940-and-pr-975/reviews/2026-10-13-pr-999-round3-e11b8eb5/research-evidence/verify/shell-r2.ts"
+      ],
+      "bytes": 474443
+    },
+    {
+      "id": "chunk-008",
+      "files": [
+        ".metaproject/flows/540-2026-12-14-operator-assistant/context.md"
+      ],
+      "bytes": 31946
+    },
+    {
+      "id": "chunk-009",
+      "files": [
+        ".metaproject/reviews/2026-10-13-pr-992-round3-d20089aa/scope.json"
+      ],
+      "bytes": 398294
+    },
+    {
+      "id": "chunk-010",
+      "files": [
+        ".metaproject/reviews/2026-11-23-review-flow-branch-r02/blast-radius.json"
+      ],
+      "bytes": 285901
+    },
+    {
+      "id": "chunk-011",
+      "files": [
+        ".metaproject/reviews/2026-11-23-review-flow-branch-r02/research-evidence/blast-radius-brief.txt"
+      ],
+      "bytes": 164485
+    },
+    {
+      "id": "chunk-012",
+      "files": [
+        ".metaproject/reviews/2026-11-23-review-flow-branch/blast-radius.json"
+      ],
+      "bytes": 272802
+    },
+    {
+      "id": "chunk-013",
+      "files": [
+        ".metaproject/reviews/2026-12-06-review-flow-origin-docs-hub-session-sync/scope.json"
+      ],
+      "bytes": 461727
+    },
+    {
+      "id": "chunk-014",
+      "files": [
+        ".metaproject/reviews/2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396/scope.json"
+      ],
+      "bytes": 1231536
+    },
+    {
+      "id": "chunk-015",
+      "files": [
+        ".metaproject/reviews/2026-12-07-review-flow-github-com-mrciphersmith-keryx-pull-1396/slices/slice-03.diff",
+        ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/raw/review-frontend-w1.txt"
+      ],
+      "bytes": 144895
+    },
+    {
+      "id": "chunk-016",
+      "files": [
+        ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/raw/review-logic-w1.txt",
+        ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/raw/review-logic-w5.txt",
+        ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/raw/review-security-code-w3.txt",
+        ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/raw/review-testing-practices-w4.txt"
+      ],
+      "bytes": 40760
+    },
+    {
+      "id": "chunk-017",
+      "files": [
+        ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/scope.json"
+      ],
+      "bytes": 694461
+    },
+    {
+      "id": "chunk-018",
+      "files": [
+        ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-01.diff"
+      ],
+      "bytes": 116493
+    },
+    {
+      "id": "chunk-019",
+      "files": [
+        ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-02.diff"
+      ],
+      "bytes": 126291
+    },
+    {
+      "id": "chunk-020",
+      "files": [
+        ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-03.diff"
+      ],
+      "bytes": 144102
+    },
+    {
+      "id": "chunk-021",
+      "files": [
+        ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-05.diff"
+      ],
+      "bytes": 145864
+    },
+    {
+      "id": "chunk-022",
+      "files": [
+        ".metaproject/reviews/2026-12-14-review-flow-mrciphersmith-keryx-pr-1529/slices/slice-06.diff",
+        ".metaproject/wiki/components/apps-desktop-src-test.md",
+        "apps/desktop/src/session/hubSessionsHook.fixture.tsx",
+        "apps/desktop/src/session/panelScope.fixture.tsx"
+      ],
+      "bytes": 138893
+    },
+    {
+      "id": "chunk-023",
+      "files": [
+        "apps/desktop/src/test/hub-share.fixture.tsx",
+        "apps/desktop/src/test/issue-permission-resume.fixture.tsx",
+        "apps/desktop/src/test/issue-question-resume.fixture.tsx",
+        "apps/desktop/src/test/telegram-serve-settings.fixture.tsx",
+        "apps/desktop/src/test/terminal-run-delivery.fixture.tsx",
+        "scripts/benchmark/run-ablation-long.ts"
+      ],
+      "bytes": 114684
+    },
+    {
+      "id": "chunk-024",
+      "files": [
+        "scripts/stress/keryx-shell-stress.ts",
+        "src/session/commands/handlers.ts",
+        "src/commands/init.ts",
+        "src/session/sync/sender.test-support.ts"
+      ],
+      "bytes": 136309
+    },
+    {
+      "id": "chunk-025",
+      "files": [
+        "src/commands/trigger.ts",
+        "src/cli.ts",
+        "src/session/host-types.ts",
+        "src/wiki/enrich.ts"
+      ],
+      "bytes": 149315
+    },
+    {
+      "id": "chunk-026",
+      "files": [
+        "src/lib/hub-machine/bridge.test-support.ts",
+        "src/acp/shell-command-runners.ts",
+        "src/commands/shell-types.ts",
+        "src/commands/review-agents-runtime/host.ts",
+        "src/session/sync/fixture.test-support.ts"
+      ],
+      "bytes": 115482
+    },
+    {
+      "id": "chunk-027",
+      "files": [
+        "src/commands/agents-external.ts",
+        "src/lib/hub-machine/production.ts",
+        "src/session/native-services-production.ts",
+        "scripts/benchmark/long-runner-shared.ts",
+        "src/assistant/session-feed.ts",
+        "src/harness/process/sandbox/mask-resolve.ts"
+      ],
+      "bytes": 111272
+    },
+    {
+      "id": "chunk-028",
+      "files": [
+        "src/lib/hub-machine/bridge.ts"
+      ],
+      "bytes": 140780
+    },
+    {
+      "id": "chunk-029",
+      "files": [
+        "src/sac/session-wrap-up.ts",
+        "src/commands/learn-probe.ts",
+        "src/commands/review-session-lease.ts",
+        "src/harness/external/acp-run.ts",
+        "src/session/issues/issue-turn.ts",
+        "src/commands/review-agents-runtime/keryx-general-worker-entry.ts",
+        "src/sac/propose-from-session.ts",
+        "src/session/commands/project-inspection.ts",
+        "src/tui/tui-session-lease.ts",
+        "src/commands/bus.ts",
+        "src/commands/help.ts",
+        "src/commands/issues.ts",
+        "src/commands/operator-confirm-other.ts",
+        "src/commands/report.ts",
+        "src/commands/review-watch.ts"
+      ],
+      "bytes": 143564
+    },
+    {
+      "id": "chunk-030",
+      "files": [
+        "src/commands/shell-hub-sessions.ts",
+        "src/session/sync/restored-system-line.test-support.ts",
+        "src/tui/external-diff-text.ts",
+        "src/tui/hub-session-switch.ts",
+        "scripts/native-lifecycle-parity.ts",
+        "src/acp/shell-views-review.ts",
+        "src/commands/issue-workspace.ts",
+        "src/commands/workspace.ts",
+        "src/session/host.production.test-support.ts",
+        "fixtures/routing-shell-pty.ts",
+        "scripts/smoke/keryx-native-machine.ts"
+      ],
+      "bytes": 119070
+    }
+  ]
+}

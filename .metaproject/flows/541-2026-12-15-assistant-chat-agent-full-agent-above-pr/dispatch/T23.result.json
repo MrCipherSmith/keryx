@@ -1,0 +1,110 @@
+{
+  "task_id": "task-23",
+  "task_name": "Make the Telegram and Model-and-timing writes conditional (rest of review F-011)",
+  "task_type": "fix",
+  "status": "success",
+  "description": "F-011 Telegram half: `keryx assistant telegram set-chat <chatId> <users> [--expected-chat <id> --expected-users <list>]` (both or neither), `telegram set-users <users> [--expected-users <list>]` and `telegram set-topic <name> [--expected-topic <name>]` take the values the caller read. The new config-write.ts expectSettings(expected) builds a ConfigPrecondition that runs inside the existing config write lock (editAssistantConfigFile): it loads the stored document through parseAssistantConfig and compares each expected setting with settingText(config, setting), the words `config show` prints (\"\" for not set, user ids joined by \",\" in stored order, defaults included when the file does not set a key). A moved value is refused as `Not saved (stale): <setting> is now X, not Y as expected: it changed since it was read. config.json is unchanged.`, exit 1, nothing written; a document that no longer loads is reported as changed since it was read. An empty value (`--flag=`) means not set. A flag with no value or a value it cannot read (a chat id that is not a non-zero whole number, a user list with a non-positive or non-numeric id) is refused before anything is written, exit 1, `... Nothing was written.`; one of --expected-chat/--expected-users without the other is refused the same way. Without the flags behaviour is unchanged. saveAssistantTelegramConfig takes an optional precondition and its SaveResult carries `stale`. Model and timing: `keryx assistant config set <key> <value> [--expected <value>]` uses the same guard for any settable key (a deadline is compared as a whole number). The CLI's local positionals() no longer takes a following `--flag` as a value flag's value (as optionValue already did), so `--expected-users --dir <dir>` is refused instead of reading the dir as a positional. Desktop: platform/assistant.ts actions telegramSetChat {expectedChatId: number|null, expectedUserIds}, telegramSetUsers {expectedUserIds}, telegramSetTopic {expectedTopic} (required) and configSet {expected?}; api.ts setChat/setUsers/setTopic/configSet take what the tab read; Tauri SettingsAction gains the same fields and settings_call appends `--expected-chat=`, `--expected-users=`, `--expected-topic=`, `--expected=` (the `=` spelling keeps an empty value one argument); dev/bridge.ts mirrors it. TelegramSection and ModelTimingSection no longer re-read before writing: each write passes the section's baseline, and a stale refusal (isStaleRefusal) goes through T22's keep-the-draft path: the settings are re-read, the operator's unsaved edits stay, untouched and saved fields take the newly read values, the old baseline becomes `before` so an edited field whose saved value moved shows 'Saved elsewhere: X', and the section alert says the values changed elsewhere and nothing was overwritten (or that they could not be re-read). A second Save writes over the newly read values. Docs: cli-reference.md synopsis and table rows for set-chat, set-users, set-topic and config set; specification.md 6.5 and 6.6 (marked added in 0.3.3, version kept at 0.3.3) and prd.md R26.",
+  "files_modified": [
+    "src/assistant/config-write.ts",
+    "src/assistant/telegram-config.ts",
+    "src/commands/assistant.ts",
+    "src/commands/assistant.test.ts",
+    "apps/desktop/src/platform/assistant.ts",
+    "apps/desktop/src/assistant/settings/api.ts",
+    "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+    "apps/desktop/src/assistant/settings/ModelTimingSection.tsx",
+    "apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx",
+    "apps/desktop/src/test/assistant-platform.fixture.tsx",
+    "apps/desktop/src-tauri/src/assistant.rs",
+    "apps/desktop/dev/bridge.ts",
+    "docs/docs/cli-reference.md",
+    "docs/requirements/keryx-operator-assistant/specification.md",
+    "docs/requirements/keryx-operator-assistant/prd.md"
+  ],
+  "files_created": [
+    ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T23.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass: bun run check:static (eslint . + tsc --noEmit + tsc scripts) exit 0; cargo clippy --all-targets -- -D warnings clean; dev/bridge.ts checked ad hoc with tsc --strict: the only error is the pre-existing src/review/board-badges.ts(62,5) TS2698, not touched",
+  "type_check_result": "pass (root tsc in check:static; apps/desktop tsc --noEmit in bun run build; Rust compiles in cargo test/clippy)",
+  "test_result": "Root: bun test src/assistant src/commands/assistant.test.ts src/cli.test.ts 468 pass, 0 fail; bun run docs:check pass (67 tests, 0 broken links). apps/desktop: bun test src 2234 pass, 0 fail (171 files); bun run build exit 0. apps/desktop/src-tauri: cargo test assistant 36 passed, 0 failed; clippy clean. RED at HEAD 2cab5641 (tests written first and run against the unmodified sources): CLI 6 failing (Unknown option --expected-chat / --expected for set-chat, set-users, set-topic, config set; help lacks the flags); Desktop AssistantSettings.dom.test.tsx 14 failing, among them the ported race 'F-011: a Telegram save racing another editor's users change ...', where HEAD wrote chat -100222 with users [11,12] over the other editor's [11]; Rust assistant_settings_telegram_and_config_set_carry_what_was_read failed with argv [assistant, telegram, set-chat, -100222, 11,12] lacking the flags. New regression tests - CLI (src/commands/assistant.test.ts, describe 'config set and telegram set-users|set-topic (AC7)'): 'F-011: set-chat with the chat and users it read is refused (stale) when another editor changed the users since' (port of t22: set-chat -100111 11,12, set-users 11, then set-chat -100222 11,12 --expected-chat -100111 --expected-users 11,12 -> exit 1, file byte-identical, users [11]); 'F-011: set-chat expecting no chat (an empty value) is refused once a chat is set, and written while none is'; 'F-011: set-users and set-topic with the value they read are refused (stale) when it moved, and write when it did not'; 'F-011: config set with the value it read (--expected) is refused (stale) when the key moved; the defaults count as read'; 'F-011: an expected flag with no value or an unreadable value, or one expected half of set-chat, is refused before anything is written'; 'F-011: the help names the expected-value flags of the Telegram verbs and of config set'. Desktop DOM: 'F-011: a Telegram save racing another editor's users change is refused where it writes; the edit stays and Save again writes over the users now saved'; 'F-011: a users-only save and a topic save carry the list and the name this tab read'; 'F-011: a Model and timing save racing another editor's write is refused where it writes; the edit stays and Save again writes it'. Rust: assistant_settings_telegram_and_config_set_carry_what_was_read. Platform fixture (src/platform/assistant.test.ts): telegramSetChat/Users/Topic and configSet actions carry the expected fields, and a stale Telegram refusal is isStaleRefusal (not run red separately). Adjusted existing tests (the client re-read is gone, so a changed-elsewhere case now makes one refused write instead of none, and every call carries what was read): configShow counts 3->2 and 4->2; configSet/setChat/setTopic call assertions gain the expected argument; 'F-011: a chat id save does not write back a user list ...', 'R2 F-049: a Telegram topic ...', 'R2 F-049: a deadline ...', 'F-175: a deadline changed elsewhere since the tab loaded ...' and 'F-175 (W2-F1): a topic changed elsewhere since the tab loaded ...' now assert the refused call and the unchanged stored value instead of zero calls. Replaced: 'F-175: Model and timing writes nothing when the settings cannot be re-read' (it pinned the removed pre-read) by 'F-175: a Model and timing conflict whose re-read then fails writes nothing, says so at section level and keeps the edit'. Rust assistant_settings_actions_build_fixed_argv and assistant_settings_refuse_flags_and_bad_ids_before_running now give the Telegram actions their expected fields. Extra, outside the repo: the t22 scenario ported against the REAL CLI (scratchpad/t23/t23-cli.dom.test.ts, 2 pass): Settings sent `telegram set-chat -100222 11,12 --expected-chat=-100111 --expected-users=11,12`, the other editor's set-users 11 had landed, stored stays chat -100111 users [11], fields show -100222 / 11, alert 'changed elsewhere'; Save again wrote chat -100222 users [11]. Timing: `config set deadlineSeconds 600 --expected=300` refused after another editor's 900; stored 900, field keeps 600.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all",
+  "skill_drift": "none",
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "read" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "read" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "read" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "read" },
+    { "path": ".metaproject/rules/core/security-baseline.mdc", "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee", "how": "n/a" },
+    { "path": ".metaproject/rules/core/async-patterns.mdc", "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa", "how": "read" },
+    { "path": ".metaproject/rules/core/concurrency-patterns.mdc", "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa", "how": "read" },
+    { "path": ".metaproject/rules/core/cli-interface-design.mdc", "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043", "how": "read" }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "`config set chat.provider|chat.model` (single key) is still accepted, so a script can still write half a pair; it now also takes --expected, but Desktop uses set-chat-model (as T22 left it).",
+      "where": "src/commands/assistant.ts runConfig"
+    },
+    {
+      "what": "The token write (`telegram set-token`) stays unconditional: it is a secret Desktop never reads back, so there is no read value to expect.",
+      "where": "src/commands/assistant.ts runTelegram set-token"
+    },
+    {
+      "what": "dev/bridge.ts assistantSettingsCall has no test of its own (module-private); its new branches were checked only by an ad hoc tsc --strict run, as in T22.",
+      "where": "apps/desktop/dev/bridge.ts"
+    },
+    {
+      "what": "Pre-existing ad hoc tsc error outside this task when type-checking dev/bridge.ts standalone: src/review/board-badges.ts(62,5) TS2698.",
+      "where": "src/review/board-badges.ts"
+    }
+  ],
+  "assumptions": [
+    "Flag forms: --expected-chat and --expected-users for set-chat (both or neither, mirroring --expected-provider/--expected-model), --expected-users for set-users, --expected-topic for set-topic, and a single --expected for config set (the key is already the positional). 'Not set' is an empty value given as `--flag=` (or `--flag \"\"`).",
+    "Expected values are compared with the settings as the assistant loads them (parseAssistantConfig, defaults included), not with raw file keys, because that is what `config show` gave the caller: a deadline read as 120 from a file with no deadlineSeconds matches; user ids are compared in stored order after the loader's de-duplication.",
+    "A set-users write checks only the users it replaces, and set-topic only the topic; set-chat writes the chat and the users, so it checks both.",
+    "In the Tauri action the Telegram expected fields are required (a Telegram write without them does not deserialize); a missing expectedChatId reads as null (serde's Option default), i.e. 'expect no chat', which still refuses rather than writing unconditionally. The dev bridge mirrors that. configSet's expected is optional (absent: no flag), so its older argv stays valid.",
+    "Requirements package version kept at 0.3.3; the additions are marked 'added in 0.3.3' in specification.md as T22 did."
+  ],
+  "behavior_changes": [
+    {
+      "description": "New CLI flags: `telegram set-chat ... [--expected-chat <id> --expected-users <list>]`, `telegram set-users ... [--expected-users <list>]`, `telegram set-topic ... [--expected-topic <name>]`, `config set <key> <value> [--expected <value>]`. A moved value is refused 'Not saved (stale): ...', exit 1, nothing written. Without the flags nothing changes.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "Settings -> Assistant Telegram and Model and timing: the client-side re-read before writing is removed; each write carries what the section read and keryx checks it inside its write lock, so a write racing another editor (the t22 scenario) is refused instead of overwriting it, with T22's keep-the-draft conflict display.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "`keryx assistant` positional parsing no longer takes a following `--flag` as the value of a value flag (matching optionValue), so a value flag given without a value is refused by name instead of shifting the next flag's value into the positionals.",
+      "user_visible": false,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [
+    {
+      "path": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+      "reason": "read; its conflict path from T22 is the model the Telegram and timing sections now follow"
+    },
+    {
+      "path": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+      "reason": "already conditional since T22"
+    },
+    {
+      "path": "docs/requirements/keryx-operator-assistant/README.md",
+      "reason": "version unchanged at 0.3.3; nothing in it names the per-verb flags"
+    },
+    {
+      "path": "docs/requirements/keryx-operator-assistant/implementation-plan.md",
+      "reason": "version unchanged at 0.3.3; A3 does not list flags"
+    }
+  ],
+  "notes": "Dispatch constraints kept: no flow.json or acceptance-criteria edits, no git add/stash/commit. keryx ctx wrote raw logs under .metaproject/data/gdctx/. Only cargo test/clippy ran in apps/desktop/src-tauri (writes under its target/). The real-CLI scenario test and its temp dirs live in the session scratchpad (/private/tmp/claude-502/s/906515792823/scratchpad/t23/), not in the repo. The live Desktop app and the native Tauri window were not run; UI behaviour is covered by DOM tests (fake CLI) and the scratch DOM test against the real CLI, and the Tauri argv by Rust unit tests."
+}

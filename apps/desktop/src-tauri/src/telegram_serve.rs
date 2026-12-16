@@ -245,16 +245,33 @@ mod tests {
         assert_eq!(serde_json::to_value(status).unwrap()["activeSessions"], 2);
     }
 
+    const FIXTURE_ENV: &str = "KERYX_TEST_OWNED_CHILD_FIXTURE";
+    const FIXTURE_LIFETIME: Duration = Duration::from_secs(30);
+
+    // Re-runs this test binary as a long-lived child. The fixture only stalls when the
+    // spawning test asks for it, and exits on its own after FIXTURE_LIFETIME, so a child
+    // orphaned by a killed or panicking parent cannot outlive the test run.
     #[test]
     #[ignore]
-    fn owned_child_fixture() { loop { thread::sleep(Duration::from_secs(1)); } }
+    fn owned_child_fixture() {
+        if std::env::var_os(FIXTURE_ENV).is_none() { return; }
+        let until = Instant::now() + FIXTURE_LIFETIME;
+        while Instant::now() < until { thread::sleep(Duration::from_millis(200)); }
+    }
+
+    fn fixture_command() -> Command {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", "telegram_serve::tests::owned_child_fixture", "--ignored"]).env(FIXTURE_ENV, "1");
+        command
+    }
+
+    fn spawn_fixture() -> Child {
+        fixture_command().stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+    }
 
     #[test]
     fn stop_reaps_only_the_held_child_and_is_idempotent() {
-        let process = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "telegram_serve::tests::owned_child_fixture", "--ignored"])
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-        let mut child = Some(process);
+        let mut child = Some(spawn_fixture());
         assert_eq!(TelegramServe::stop_locked(&mut child).state, "stopped");
         assert!(child.is_none());
         assert_eq!(TelegramServe::stop_locked(&mut child).state, "stopped");
@@ -262,11 +279,12 @@ mod tests {
 
     #[test]
     fn failed_readiness_keeps_owned_child_stoppable() {
-        let process = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "telegram_serve::tests::owned_child_fixture", "--ignored"])
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-        let mut child = Some(process);
-        let result = TelegramServe::status_locked(&mut child, &std::env::current_exe().unwrap(), Instant::now() + Duration::from_secs(1));
+        let mut child = Some(spawn_fixture());
+        // The probe executable must never be this test binary: `<exe> serve desktop-control status`
+        // would run every test matching "serve"/"status", this one included, and each killed
+        // probe would orphan its own fixtures. A missing executable fails the probe deterministically.
+        let missing = std::env::temp_dir().join("keryx-telegram-serve-test-missing").join("keryx");
+        let result = TelegramServe::status_locked(&mut child, &missing, Instant::now() + Duration::from_secs(1));
         assert_eq!(result.state, "failed");
         assert_eq!(result.ownership, Some("desktop"));
         assert_eq!(TelegramServe::stop_locked(&mut child).state, "stopped");
@@ -274,8 +292,7 @@ mod tests {
 
     #[test]
     fn a_stalled_probe_obeys_the_shared_deadline() {
-        let mut command = Command::new(std::env::current_exe().unwrap());
-        command.args(["--exact", "telegram_serve::tests::owned_child_fixture", "--ignored"]);
+        let command = fixture_command();
         let started = Instant::now();
         let result = run_control(command, started + Duration::from_millis(150));
         assert!(result.is_err());

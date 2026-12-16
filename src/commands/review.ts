@@ -57,7 +57,7 @@ import { type CheckSummary, collectPrContext, parseGhChecks } from "../review/co
 import { unjudgedMutants, runMutation, parseMutantSpec, renderMutationTable, writeMutationEvidence, MUTANTS_SPEC, EVIDENCE_DIR, BaselineError, SCRATCH_MODES, type ScratchMode } from "../review/mutate";
 import { compareReference, loadPackageEvidence, parseReferenceReport, renderComparison } from "../review/compare-reference";
 import { installedRosterRoles } from "../review/roster";
-import { DEPTH_REQUESTS, ROUND_DEPTH_FILE, decideRoundDepth, packageChangedLines, packageDepthBasis, packageHasBlastRadius, packageHasPrContext, packageScopeFiles, requiredReviewers, type DepthRequest } from "../review/coverage";
+import { DEPTH_REQUESTS, ROUND_DEPTH_FILE, decideRoundDepth, packageChangedLines, packageDepthBasis, packageHasBlastRadius, packageHasPrContext, packageScopeFiles, projectRootOfPackage, requiredReviewers, type DepthRequest } from "../review/coverage";
 import { optInRolesFromArgs, optionalRolesLine, packageEnabledRoles, recordEnabledRoles } from "../review/role-switches";
 import { packageEstimateLine } from "../review/estimate-actual";
 import { CONFIRM_PLAN_TOOL, estimatePackage, planConfirmationFor, planConfirmed, renderEstimate, writePlanConfirmation } from "../review/estimate";
@@ -84,6 +84,7 @@ import { printConsolidateHelp, runConsolidate } from "./review-consolidate";
 import { resolveProjectRoot } from "../lib/contained-path";
 import { guardReviewPaths } from "../lib/review-path-flags";
 import { ENV_REVIEW_CALLER_TOKEN, startOrchestratorLog } from "../review/orchestrator-log";
+import { reviewIdProblem, strayMetaprojectDirs, strayMetaprojectWarning } from "../review/package-location";
 import { parseReviewHost, REVIEW_HOSTS } from "../review/host-profile";
 import { defaultBundledReviewRoot, renderSkillDrift, reviewSkillDrift } from "../review/skill-drift";
 import { buildRunProfile, unattendedStartRefusal, writeRunProfile } from "../review/run-profile";
@@ -131,6 +132,7 @@ import type { CrossFamilyReviewDecision } from "../lib/provider-config";
 import { githubAdapter, githubPrFiles } from "../flow/tracker/github";
 import { githubFindPublished, githubPostPullReview, githubReviewedHeadInPull } from "../review/session-publish-github";
 import { laterRoundOf, registerSessionPackageForProject, sessionProjectRoot, sessionPublication, type SessionRegistrar } from "../review/session-attempt";
+import { mirrorSessionPackageProgress } from "../review/session-progress-comment";
 import { recordRadiusAndPlan } from "../review/chunks";
 import { READINESS_ITEMS, computeReadiness, readinessDepthLines, recountRefusal, readinessLine, renderReadiness } from "../review/readiness";
 import { publishReview, reviewEvent, type HeadInPull, type PostResult, type ReviewEvent } from "../review/publish";
@@ -889,6 +891,7 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     }
     if (command === "dispatch-check") {
       await runDispatchCheck(args.slice(1), SLICE_DEPS);
+      await tickSessionReviewStage(command, args.slice(1));
       return;
     }
     if (command === "retry-plan") {
@@ -897,6 +900,7 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     }
     if (command === "next") {
       await runNext(args.slice(1), SLICE_DEPS);
+      await tickSessionReviewStage(command, args.slice(1));
       return;
     }
     if (command === "ledger") {
@@ -905,10 +909,12 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     }
     if (command === "consolidate") {
       await runConsolidate(args.slice(1), SLICE_DEPS);
+      await tickSessionReviewStage(command, args.slice(1));
       return;
     }
     if (command === "readiness") {
       await runReadiness(args.slice(1), seams);
+      await tickSessionReviewStage(command, args.slice(1));
       return;
     }
     if (command === "publish") {
@@ -1235,6 +1241,29 @@ export function resolveTargetRef(args: readonly string[]): string | undefined {
   return optionValue(args as string[], "--ref") ?? optionValue(args as string[], "--target-ref");
 }
 
+/** KER-18: the stage a review command moves a session review to, on its PR progress comment. */
+const SESSION_REVIEW_STAGES: Readonly<Record<string, string>> = {
+  "dispatch-check": "Dispatching reviewers",
+  next: "Collecting reviewer results",
+  consolidate: "Consolidating findings",
+  readiness: "Checking readiness",
+};
+
+/**
+ * After a review command in an agent session's shell: tick the session review's PR progress comment with the stage the
+ * command reached. A session review has no desk worker to do it. Best effort and quiet: the command already succeeded.
+ */
+async function tickSessionReviewStage(command: string, args: string[]): Promise<void> {
+  const stage = SESSION_REVIEW_STAGES[command];
+  if (stage === undefined || !process.env.KERYX_REVIEW_SESSION_ID || process.env.KERYX_DESK_REVIEW_SHELL === "1") return;
+  const ref = optionValue(args, "--package") ?? args.find((argument) => !argument.startsWith("-"));
+  if (ref === undefined) return;
+  try {
+    const progress = await mirrorSessionPackageProgress(await resolveReviewPackagePath(process.cwd(), ref), stage);
+    if (progress.ok) console.error(`progress comment: ${progress.url ?? `#${progress.commentId}`} (${stage})`);
+  } catch { /* The comment is an observation of the review, never a reason to fail it. */ }
+}
+
 async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: ReviewCommandSeams = {}): Promise<void> {
   rejectReviewFlags(args, CREATE_FLAGS, mode === "ingest" ? "ingest" : mode === "review-flow" ? "start" : "attach");
   if (mode !== "review-flow" && (args.includes("--style") || flagTokens(args).some((token) => token.name === "--with-role"))) {
@@ -1262,6 +1291,9 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   }
   const cwd = process.cwd();
   const reviewId = optionValue(args, "--review-id");
+  // Refused before any lookup: a path given as the id once made a nested `.metaproject` tree under the reviews root.
+  const reviewIdRefusal = reviewId === undefined ? undefined : reviewIdProblem(reviewId);
+  if (reviewIdRefusal !== undefined) throw new Error(`--review-id: ${reviewIdRefusal}`);
   const namedPrIngest = mode === "ingest" && targetKind === "pr" && reviewId !== undefined;
   const head = namedPrIngest && optionValue(args, "--head") === undefined
     ? undefined : await resolveCreateHead(args, targetKind, targetRef, cwd);
@@ -1324,12 +1356,14 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   console.log(`status: ${result.manifest.status}`);
   console.log(`path: ${result.path}`);
   console.log(`flow: ${result.manifest.flow?.id ?? "none"}`);
+  for (const stray of await strayMetaprojectDirs(cwd)) console.error(strayMetaprojectWarning(stray, cwd));
   if (result.premisesCarriedForward === true) console.log("premise claims: carried forward, the holds from this package's previous findings.json (no --premises given; the held findings are unchanged)");
   // KER-18: one PR progress comment at start (status=started). Soft-skips when gh/token/permission is missing.
   // Stage ticks (in_progress) and terminal statuses land from desk-run-service / review complete.
   if (mode === "review-flow" && targetKind === "pr") {
     const progress = await ensureStartedProgressCommentForReview({
-      cwd,
+      // In an agent session the comment state lives in the session's project, where its Attempt is recorded and settled.
+      cwd: await sessionProjectRoot(cwd) ?? cwd,
       targetRef,
       reviewId: result.reviewId,
       ...(result.manifest.target.head === undefined ? {} : { headSha: result.manifest.target.head }),
@@ -1415,6 +1449,9 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
         await (await import("../review/session-attempt")).readSessionAttempt(result.path)) {
       try { await registerSessionPackageForProject(await sessionProjectRoot(cwd) ?? cwd, result.path); }
       catch (error) { console.error(`warning: review not registered in Desktop (${error instanceof Error ? error.message : String(error)})`); }
+      // KER-18: ingest moves a running session review on, or (with its report) ends it; the PR comment follows.
+      const progress = await mirrorSessionPackageProgress(result.path, "Recording reviewer findings");
+      if (progress.ok) console.log(`progress comment: ${progress.url ?? `#${progress.commentId}`}`);
     }
   }
   await refreshCreatedPackageLayers(result.path, result.manifest.target.head, cwd, { timeoutSeconds: graphTimeout });
@@ -5339,7 +5376,7 @@ async function runComplete(args: string[], seams?: ReviewCommandSeams): Promise<
   // KER-18: terminal progress comment → completed (PR targets only). Soft-skips; never blocks complete.
   if (manifest.target.kind === "pr") {
     const progress = await finalizeProgressCommentForReview({
-      cwd: process.cwd(),
+      cwd: await sessionProjectRoot(process.cwd()) ?? process.cwd(),
       targetRef: manifest.target.ref,
       reviewId: manifest.reviewId,
       status: "completed",
@@ -5755,39 +5792,82 @@ neighbouring raw replies. The line is replaced, never repeated, by a later close
 last raw reply, and it says "actual not shown" when the raw files' times cannot be the round's (copied or restored).`);
 }
 
-function printReleaseHelp(): void {
-  console.log(`keryx review release <review-id-or-path>
+const RELEASE_USAGE = "Usage: keryx review release <review-id-or-path|desktop-review-id> [--session <session-id>]";
 
-Unbinds this session from an unfinished managed review so the shell completion gate stops holding the turn.
+function printReleaseHelp(): void {
+  console.log(`keryx review release <review-id-or-path|desktop-review-id> [--session <session-id>]
+
+Unbinds a session from an unfinished managed review so the shell completion gate stops holding its turn.
 Does not close or delete the package (it stays draft). Use when \`review complete\` still refuses and you need to
-stop the gate without finishing the round. With KERYX_REVIEW_SESSION_ID set (Desktop / ACP shell), the release is
-recorded for that session; otherwise only the project active-review pointer is cleared.`);
+stop the gate without finishing the round.
+
+The review is a package (its id or path) or a Desktop review (the review.json id \`keryx review state list\` prints,
+such as <owner>-<repo>-<pr>-<viewer>); a Desktop round that never got a package is released by that id.
+
+The session is --session, else KERYX_REVIEW_SESSION_ID (a Desktop / ACP shell sets it), else — at the operator's
+terminal — every session bound to the review: the ones whose binding names the package, and the sessions of the
+Desktop review's current round.`);
+}
+
+/** The Desktop review (review.json) `ref` names, or undefined when it names none. */
+async function desktopReviewNamed(projectRoot: string, ref: string): Promise<import("../review/review-state").ReviewRecord | undefined> {
+  if (!/^[A-Za-z0-9._-]{1,200}$/.test(ref)) return undefined;
+  const { listReviewStates } = await import("../review/review-state");
+  const listing = await listReviewStates(projectRoot).catch(() => undefined);
+  return listing?.reviews.find((review) => review.id === ref);
 }
 
 async function runRelease(args: string[]): Promise<void> {
-  rejectReviewFlags(args, [], "release <review-id-or-path>");
-  const ref = args[0];
-  if (!ref) throw new Error("Usage: keryx review release <review-id-or-path>");
-  const packageDir = await resolveReviewPackagePath(process.cwd(), ref);
-  const manifest = JSON.parse(await readFile(path.join(packageDir, "manifest.json"), "utf8")) as { reviewId?: unknown; status?: unknown };
-  if (typeof manifest.reviewId !== "string" || manifest.reviewId.trim() === "") {
-    throw new Error(`package at ${packageDir} has no reviewId in manifest.json`);
+  rejectReviewFlags(args, ["--session"], "release <review-id-or-path|desktop-review-id> [--session <session-id>]");
+  const sessionFlag = optionValue(args, "--session");
+  const ref = args.find((arg, at) => !arg.startsWith("--") && args[at - 1] !== "--session");
+  if (!ref) throw new Error(RELEASE_USAGE);
+  if (sessionFlag !== undefined && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionFlag)) {
+    throw new Error(`--session takes a session id (a UUID), got "${sessionFlag}". ${RELEASE_USAGE}`);
   }
-  if (manifest.status === "closed") {
-    console.log(`# managed review released: ${manifest.reviewId}`);
-    console.log("status: already closed");
-    return;
+  const cwd = process.cwd();
+  const projectRoot = resolveProjectRoot(cwd);
+  // A Desktop review id first: a package of the same name does not shadow it, and its round may have no package.
+  const desktop = await desktopReviewNamed(projectRoot, ref);
+  const round = desktop?.rounds[desktop.rounds.length - 1];
+  const packageRef = desktop === undefined ? ref : round?.package ?? undefined;
+  // A Desktop round whose package was deleted is still released by its id; a package id that names nothing is an error.
+  const packageDir = packageRef === undefined ? undefined : desktop === undefined
+    ? await resolveReviewPackagePath(cwd, packageRef)
+    : await resolveReviewPackagePath(projectRoot, packageRef).catch(() => undefined);
+  let packageId: string | undefined;
+  if (packageDir !== undefined) {
+    const manifest = JSON.parse(await readFile(path.join(packageDir, "manifest.json"), "utf8")) as { reviewId?: unknown; status?: unknown };
+    if (typeof manifest.reviewId !== "string" || manifest.reviewId.trim() === "") {
+      throw new Error(`package at ${packageDir} has no reviewId in manifest.json`);
+    }
+    if (manifest.status === "closed" && desktop === undefined) {
+      console.log(`# managed review released: ${manifest.reviewId}`);
+      console.log("status: already closed");
+      return;
+    }
+    packageId = manifest.reviewId;
   }
-  const sessionId = process.env.KERYX_REVIEW_SESSION_ID;
-  const ok = await releaseSessionReview(
-    process.cwd(),
-    { id: manifest.reviewId, dir: packageDir },
-    typeof sessionId === "string" && sessionId !== "" ? sessionId : undefined,
-  );
-  if (!ok) throw new Error(`could not release review ${manifest.reviewId}`);
-  console.log(`# managed review released: ${manifest.reviewId}`);
-  console.log(`path: ${packageDir}`);
-  console.log("status: draft (unbound; package not closed)");
+  const id = packageId ?? desktop!.id;
+  const root = packageDir === undefined ? projectRoot : projectRootOfPackage(packageDir);
+  const envSession = process.env.KERYX_REVIEW_SESSION_ID?.trim() || undefined;
+  const { sessionsBoundTo } = await import("../review/active-review");
+  // At the operator's terminal no session is known: release every session holding this review, which is what the
+  // reminders of those sessions wait on. Before, only the project pointer was cleared and the gate kept going.
+  const sessions = sessionFlag !== undefined ? [sessionFlag] : envSession !== undefined ? [envSession] : [...new Set([
+    ...(packageId === undefined ? [] : await sessionsBoundTo(root, { id: packageId, dir: packageDir })),
+    ...(round === undefined ? [] : [round.sessionId, ...round.sessions.map((session) => session.id)].filter((value): value is string => value !== null)),
+  ])];
+  const review = { id, dir: packageDir, aliases: desktop === undefined ? [] : [desktop.id] };
+  const results = sessions.length === 0
+    ? [await releaseSessionReview(root, review)]
+    : await Promise.all(sessions.map((session) => releaseSessionReview(root, review, session)));
+  if (results.some((ok) => !ok)) throw new Error(`could not release review ${id}`);
+  console.log(`# managed review released: ${id}`);
+  if (desktop !== undefined) console.log(`desktop review: ${desktop.id}${round === undefined ? "" : ` (round ${round.number})`}`);
+  if (packageDir !== undefined) console.log(`path: ${packageDir}`);
+  console.log(`sessions: ${sessions.length === 0 ? "none bound (project pointer cleared)" : sessions.join(", ")}`);
+  console.log(packageDir === undefined ? "status: the round has no package; nothing was closed" : "status: draft (unbound; package not closed)");
 }
 
 function printStatusHelp(): void {

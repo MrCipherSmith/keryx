@@ -1,0 +1,97 @@
+{
+ "status": "complete",
+ "verifier": "flow541-final-recheck",
+ "head": "01b6efbfb19e335701e2d2397d80f0492d549e5f",
+ "verifications": [
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-001",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd apps/desktop && bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f001b.dom.test.ts (real AssistantSettings + real keryx config writers on a temp dir) -> 2 pass, 0 fail. Repro (chat's rememberAssistantChatModel switches to ollama/qwen after the tab loaded, then Settings changes only Chat model=sonnet and saves): writes=[] stored={provider:ollama,model:qwen}, no mixed pair (at 77c422b46 it wrote only chat.model -> ollama/sonnet). Control: writes chat.provider and chat.model together. Repo tests: cd apps/desktop && bun test src/assistant/settings/AssistantSettings.dom.test.tsx -t 'R2 F-0(01|18|49)' -> 4 pass 0 fail. ChatModelSection.save re-reads config, refuses when either key differs from its baseline, and writes both keys."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-006",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f006b.test.ts (ACP harness with newSessionModel: () => readAssistantChatChoice(), the option src/commands/acp.ts:634 now passes for --profile assistant) -> 1 pass: session 1 test/x; after setAssistantConfigValue chat.model=y, 'session 2 (New chat after save) model: test/y'; in-chat pick z carries to session 3; a later save of y wins in session 4 (test/y). Repo tests: bun test src/acp/server-remember-model.test.ts -t 'newSessionModel|a save made while the process runs|an in-chat pick carries over' -> 5 pass 0 fail. The selection is now read per session/new, so 'Saving takes effect on the chat's next session' holds."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-015",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd apps/desktop/src-tauri && cargo test --offline assistant -> 34 passed, 0 failed, incl. assistant_ended_process_withdraws_its_untaken_sends, assistant_relaunch_withdraws_the_last_process_untaken_sends, assistant_send_still_opening_when_the_process_ends_queues_nothing, assistant_taken_delivery_is_dropped_with_the_process_that_asked (each asserts the outcome that was wrong before: after ended()/relaunch take_delivery is None and the waiter is answered 'cancelled:'; a taken delivery is no longer wanted). Desktop: bun test src/assistant -> 93 pass 0 fail (sendToProject.test.ts F-015 delivery_wanted case). Dev bridge mirror checked by inspection: dev/bridge.ts endAssistantSends() withdraws every inFlight send and finishes every delivery, called in assistantChatStop (776), the proc exit handler (737) and before inFlight.clear() at launch (698); not executed."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-020",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f020.test.ts (original repro, unchanged assertions) -> control passes, repro fails on its defect assertion: request on disk now carries ['deadlineMs']; escalatePending({deadlineMs:600000}) -> 'posted: [] expired: [\"r1\"]', so a row whose session fell back at its asked 300 ms is not posted after a raise (at 77c422b46 it was posted and a press was accepted). Repo tests: bun test src/assistant/telegram-live-fake.test.ts src/assistant/chat-relay.test.ts -t F-020 -> 5 pass 0 fail; full bun test src/assistant src/commands/acp.test.ts src/acp/assistant-tools.test.ts src/acp/server-remember-model.test.ts -> 363 tests, 0 fail. escalation.ts:582 uses rowDeadlineMs(row, live) = min(request.deadlineMs, live)."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-021",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f021.test.ts (original part-A repro, unchanged) -> fails on its defect assertion: 'checks started for the 2 hung paths over 5 calls: 2 still in flight: 2' (expected 10 for the defect, received 2); rows still [a,b active; c stale] so the tool keeps answering. Repo tests: bun test src/acp/assistant-tools.test.ts -t 'no second check|fresh state|last recorded state' -> 3 pass 0 fail. assistant-project-refresh.ts remembers the in-flight check per path and its header now says a non-answering path holds at most one worker. Per-call concurrency cap/cooldown (optional parts of the suggestion) not added; the accumulation the finding describes is gone."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-027",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd apps/desktop && bun test src/assistant/AssistantChat.dom.test.tsx -t F-027 -> 2 pass 0 fail ('R2 F-027: while New chat waits for session/new the composer is held and says so; the next message goes to the new chat' and 'R2 F-027: a queue resumed while New chat waits for session/new sends nothing into the old session'); bun test src/assistant -> 93 pass 0 fail. These hold session/new and send, the finding's reported steps; nothing reaches the old session."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-028",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f028b.test.ts -> 1 pass: Desktop answers {sessionId:s1,queued:true,paused:true}; keryx tool result to the model is sent:false, queued:true, paused:true with note 'waits in the paused queue ... not sent until the operator resumes that project's queue'; the unpaused note now says it waits 'until that session is free (its running turn or command ends)', not 'behind the running turn'. Repo tests: bun test src/acp/assistant-tools.test.ts -t 'paused queue|paused queue means|stays sent: true' -> 3 pass; cargo test assistant_text_queued_into_a_paused_queue_is_answered_paused passes. The paused queue still does not drain at turn end (control in f028b), but the model is no longer told it is sent when the turn ends, which was the defect; the suggested fix allowed reporting it."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-037",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f037.test.ts (original repro, unchanged) -> both defect assertions fail: after rememberModelFor('assistant') + restart, make calls [{name:deepseek,model:deepseek-chat,baseUrl:https://deepseek.internal.example}] (undefined at 77c422b46); same-provider case also passes the saved baseUrl. Repo tests: bun test src/commands/acp.test.ts -t 'restarts on that endpoint|runs on the shell's saved endpoint|another provider's saved endpoint|readAssistantChatChoice gives' -> 4 pass 0 fail. savedEndpointFor (acp.ts:135) resolves baseUrls[provider] ?? saved baseUrl for the same provider; --base-url still wins; readAssistantChatChoice carries it per session."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-005",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: python3 research-evidence/check_docs.py <worktree> -> PASS for F-005 (exit 0); control: the same script over the texts at 77c422b46 (git show into a scratch tree) -> FAIL for F-005 (exit 1). The script asserts the contract words the finding said were missing or wrong in prd.md R21, specification.md 6.2, cli-reference.md and the assistant-tools.ts note. Reading confirms: Read docs/requirements/keryx-operator-assistant/prd.md line 133 (R21) and specification.md lines 157-160 (6.2). Both now say the host answers keryx once per request id, list `cancelled` among the refusal words, and describe the taken-but-unreported text answered after a further 120 s with a JSON-RPC error (code -32000) saying whether it was sent is unknown; spec no longer says 'The client answers'. The quoted seven-word list is gone (keryx ctx rg 'queue-full|cancelled|-32000|120 s' over both files)."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-010",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: python3 research-evidence/check_docs.py <worktree> -> PASS for F-010 (exit 0); control: the same script over the texts at 77c422b46 (git show into a scratch tree) -> FAIL for F-010 (exit 1). The script asserts the contract words the finding said were missing or wrong in prd.md R21, specification.md 6.2, cli-reference.md and the assistant-tools.ts note. Reading confirms: keryx ctx rg -n 'queue-full|cancelled|-32000|120 s|45 s|queued behind|paused' over spec, prd, docs/docs/cli-reference.md and src/acp/assistant-tools.ts, then read the hits: spec 6.2 (157-160), PRD R21 and cli-reference 607-622 carry `cancelled`, the -32000 unknown-outcome error, the 45 s + 120 s wait, and queueing whenever the turn slot is held (a turn, /compact, or a load). assistant-tools.ts sendResult note is now 'waits in the queue ... until that session is free (its running turn or command ends)'; 'queued behind the running turn' no longer appears."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-018",
+   "verdict": "confirmed",
+   "method": "execution",
+   "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd apps/desktop && bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f018.dom.test.ts (real AssistantSettings + real keryx config writers; after each configSet it calls readAssistantChatChoice, the reader acp.ts now runs on every session/new) -> 2 pass. Saving anthropic/opus -> ollama/qwen: midSave after the chat.provider write = 'ollama/opus', a pair nobody chose, so a New chat or attach in that window starts on it. Settings still writes the pair as two separate `config set` calls (ChatModelSection.writePair) and there is no pair-write verb (keryx ctx rg 'set-chat|chat-model' found none). Fixed part: when the second write is refused the first key is put back (stored stays anthropic/opus in the second scenario; repo test 'R2 F-018: a model refused after a new provider was saved puts the saved provider back' passes). Remaining: the window between the two writes, now read on every session/new, and a failed put-back."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-029",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f020.test.ts -> the request written at ask time carries deadlineMs ('request on disk has a deadline field: [\"deadlineMs\"]') and escalatePending with a raised live deadline expires the row instead of posting it; bun test src/assistant/telegram-live-fake.test.ts src/assistant/chat-relay.test.ts -t F-020 -> 5 pass. The record comment (escalation.ts:225-228) now says the value is the deadline the session stamped when it asked, or the post-time config value when shorter or when the row has none; callbacks isExpired takes the shorter of this and the live value (callbacks.ts:178-179). The false invariant and the window are gone."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-031",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: python3 research-evidence/check_docs.py <worktree> -> PASS for F-031 (exit 0); control: the same script over the texts at 77c422b46 (git show into a scratch tree) -> FAIL for F-031 (exit 1). The script asserts the contract words the finding said were missing or wrong in prd.md R21, specification.md 6.2, cli-reference.md and the assistant-tools.ts note. Reading confirms: Read docs/requirements/keryx-operator-assistant/prd.md line 133 (R21): the refusal words now are `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`, `cancelled` (keryx withdrew the send before a session took the text), `closed` and `timeout`, and it says a text taken but not reported on within a further 120 s is answered with a JSON-RPC error (code -32000) whose message says whether it was sent is unknown, never that nothing was sent."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-035",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f021.test.ts -> 5 calls x 2 hung paths start only 2 checks (2 in flight), down from 10, so parked workers are bounded to one per unreachable path; bun test src/acp/assistant-tools.test.ts -t 'no second check|fresh state|last recorded state' -> 3 pass 0 fail ('a path whose check is still in flight gets no second check, however many calls arrive'). Implemented as the suggested module-level in-flight map in src/acp/assistant-project-refresh.ts."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-049",
+   "verdict": "confirmed",
+   "method": "execution",
+   "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd apps/desktop && bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f001b.dom.test.ts -> in the conflict scenario the operator picked Chat model=sonnet (shownBefore [anthropic,opus]), the save was refused, and the fields show [ollama,qwen] afterwards: the pick is replaced. ChatModelSection.tsx:119-121 still does setDraft(now) on a conflict. Part (2) is fixed: bun test src/assistant/settings/AssistantSettings.dom.test.tsx -t 'R2 F-0(01|18|49)' -> 4 pass, incl. 'R2 F-049: a chat model conflict and a failed re-read are section alerts, never an error of the Chat provider field' (SectionError under Save). Remaining: part (1), keep the operator's draft on a conflict. T21.result.json noticed_not_touched and journal.md:296 record it as not done."
+  }
+ ]
+}

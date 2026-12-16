@@ -124,6 +124,8 @@ button { font: inherit; }
 }
 .rail-dot-busy { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
 .rail-dot-action { background: var(--warn); }
+/* The Assistant item: the chat waits for an approval, or answers, while it is not on screen. */
+.rail-btn .rail-dot { top: 3px; right: 9px; }
 .app-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg-surface); position: relative; }
 /* The split panel can narrow the project column even in a wide window. Keep every view within reach. */
 .project-views {
@@ -733,6 +735,7 @@ button { font: inherit; }
 .recents-empty { margin: 0; padding: var(--sp-4); color: var(--fg-muted); text-align: center; background: var(--bg-surface); border: 1px dashed var(--border-strong); border-radius: var(--r-lg); }
 .recents-empty[role="alert"] { margin-bottom: var(--sp-2); }
 .welcome-foot { display: flex; align-items: center; justify-content: space-between; }
+.welcome-foot-actions { display: flex; align-items: center; gap: var(--sp-1); }
 
 .settings-view {
   height: 100%; min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr);

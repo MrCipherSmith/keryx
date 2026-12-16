@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { requestDeskRun } from "./desk-run-service";
+import { deskProgressStage, requestDeskRun } from "./desk-run-service";
 import { DESK_RUN_SCOPE, type DeskResult, type DeskRun } from "./desk-run-types";
 import { earlierRoundAttempts, previousRoundAttempts, previousRunInputs } from "./update-round";
 
@@ -125,4 +125,14 @@ test("a session-linked review requires the adapter to resolve the exact owning c
     return undefined;
   })).rejects.toThrow("The selected conversation is unavailable");
   expect(rejected).toEqual([[cwd, sessionId]]);
+});
+
+describe("KER-18 desk progress stage", () => {
+  test("a run whose coordinator keeps retrying says so on the PR comment; the attempt count stays out of the throttle key", () => {
+    expect(deskProgressStage("starting")).toEqual({ stageLabel: "starting" });
+    expect(deskProgressStage("starting", { attempt: 72, since: "2026-12-16T06:33:16.000Z" })).toEqual({
+      stageLabel: "starting — coordinator provider failing, retrying",
+      stageDetail: "attempt 72, since 06:33 UTC",
+    });
+  });
 });

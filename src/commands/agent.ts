@@ -3,7 +3,7 @@ import { DEFAULT_REVIEW_PARALLEL } from "../review/wave-limits";
 import { deskReviewOptions } from "../review/autonomous-profile";
 import { isTransportFailure } from "../harness/provider/provider-port";
 import { rememberArbiterSession } from "../review/arbiter-session";
-import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, reviewGateRefusalKey, reviewGateSession, sessionReviewNames, sessionStartedAt, spentSubagentPool } from "../review/completion-gate";
+import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, ownershipRefusal,reviewGateRefusalKey, reviewGateSession, sessionReviewNames, sessionStartedAt, spentSubagentPool } from "../review/completion-gate";
 import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
 import { REFUSED_EARLIER, asksForReviewAuto, noteOperatorRefusal, operatorDenied, recordOperatorDenial, refusalFingerprint, reviewAutoActive, reviewAutoGrants, setReviewSystem } from "../review/review-system";
 import { classifyApprovalCause } from "./approval-cause";
@@ -437,6 +437,8 @@ export interface AgentIO {
   onReasoningEnd?: (info: { text: string; redacted: boolean; durationMs?: number; tokens?: number }) => void;
   /** An unsuccessful provisional stream was discarded; reset live output/preview. */
   onAttemptInterrupted?: () => void;
+  /** A failed provider attempt will be retried after `delayMs`: the `[recovering]` line, for machine readers. */
+  onRecovering?: (info: { attempt: number; delayMs: number }) => void;
   /** Provider-reported token usage for this run (forwarded from `usage_update`). */
   onUsage?: (usage: NormalizedUsage) => void;
   /** A model tool call is about to run (raw JSON input string). */
@@ -3940,9 +3942,12 @@ async function runAgentTurnCore(
     if (runSeen && await options.hasReadySoloReview?.()) return false;
     if (isAborted()) return false;
     const toolCalls = toolCallRounds();
+    const writeRefusal = open === null ? undefined
+      : await ownershipRefusal(open, history, gateSessionIds(), deps.cwd ?? process.cwd()).catch(() => undefined);
     const gate = decideReviewGate({
       open,
       runSeen,
+      writeRefusal,
       continues: reviewGateContinues,
       stalls: gateSession.stalls,
       lastSignature: gateSession.lastSignature,
@@ -4382,6 +4387,7 @@ async function runAgentTurnCore(
             recoveryAttempt += 1;
             const delay = recoveryDelayMs(recoveryAttempt, attemptError?.retryAfterMs, recovery.random ?? Math.random);
             system(`\n[recovering] Attempt ${recoveryAttempt} interrupted. Next probe in ${(delay / 1_000).toFixed(1)}s; cancel to stop.\n`);
+            io.onRecovering?.({ attempt: recoveryAttempt, delayMs: delay });
             try {
               await (recovery.wait ?? waitForRecovery)(delay, signal);
             } catch {
@@ -6746,6 +6752,13 @@ async function executeCallUnbounded(
           : `tool "${call.name}" is not permitted while read-only mode (/plan) is on`,
         isError: true,
       };
+    }
+    // As for `delegate`: a call the tool already knows it will refuse (the assistant's `project_session_send` to a
+    // project the registry does not hold) is refused here, so the operator is not asked to approve it.
+    const refusedWriteBeforeApproval = tool.refuseBeforeApproval?.(input);
+    if (refusedWriteBeforeApproval !== undefined) {
+      if (confirmationToken !== undefined) tool.confirmationDeclined?.(confirmationToken);
+      return refusedWriteBeforeApproval;
     }
     const reviewScoped =
       review !== undefined &&

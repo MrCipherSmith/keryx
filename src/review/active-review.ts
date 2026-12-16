@@ -7,7 +7,7 @@
 // `sessions/<sessionId>.json`. A concurrent session in the same checkout must not record into, or
 // adopt, another session's package via the legacy project-wide `active-review.json` pointer.
 
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export const ACTIVE_REVIEW_DIR = path.join(".metaproject", "data", "review-active");
@@ -154,7 +154,7 @@ function sessionReleasedPath(projectRoot: string, sessionId: string): string {
  */
 export async function releaseSessionReview(
   projectRoot: string,
-  review: { id: string; dir?: string | undefined },
+  review: { id: string; dir?: string | undefined; aliases?: readonly string[] | undefined },
   sessionId?: string,
 ): Promise<boolean> {
   try {
@@ -173,9 +173,11 @@ export async function releaseSessionReview(
       } catch {
         ids = [];
       }
-      if (!ids.includes(review.id)) ids.push(review.id);
       const dirName = review.dir !== undefined ? path.basename(path.resolve(review.dir)) : undefined;
-      if (dirName !== undefined && dirName !== review.id && !ids.includes(dirName)) ids.push(dirName);
+      // A Desktop review's id (review.json) beside the package's: the gate holds a session on the Desktop round too.
+      for (const id of [review.id, dirName, ...(review.aliases ?? [])]) {
+        if (id !== undefined && id !== "" && !ids.includes(id)) ids.push(id);
+      }
       await writeFile(file, `${JSON.stringify({ ids, releasedAt: new Date().toISOString() })}\n`, { mode: 0o600 });
     }
     await clearActiveReview(projectRoot, review.id);
@@ -183,6 +185,30 @@ export async function releaseSessionReview(
   } catch {
     return false;
   }
+}
+
+/**
+ * The sessions whose own binding (`sessions/<id>.json`) names the review `reviewId` or the package `dir`. A release run
+ * at the operator's terminal carries no session id; these are the sessions it releases.
+ */
+export async function sessionsBoundTo(projectRoot: string, review: { id: string; dir?: string | undefined }): Promise<string[]> {
+  const dir = path.join(projectRoot, ACTIVE_REVIEW_DIR, SESSIONS_DIR);
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return [];
+  }
+  const target = review.dir === undefined ? undefined : path.resolve(review.dir);
+  const bound: string[] = [];
+  for (const name of names.sort()) {
+    const sessionId = name.endsWith(".json") && !name.endsWith(".released.json") ? name.slice(0, -".json".length) : undefined;
+    if (sessionId === undefined || !SESSION_ID.test(sessionId)) continue;
+    const pointer = await readPointerFile(path.join(dir, name));
+    if (pointer === undefined) continue;
+    if (pointer.id === review.id || (target !== undefined && path.resolve(projectRoot, pointer.dir) === target)) bound.push(sessionId);
+  }
+  return bound;
 }
 
 /** Review ids this session released; empty when the session has no release stamp. */

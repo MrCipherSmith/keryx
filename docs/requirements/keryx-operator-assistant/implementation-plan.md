@@ -1,7 +1,7 @@
 # Keryx Operator Assistant: Implementation Plan
-Version: 0.2.0
+Version: 0.3.3
 
-Status: A0-A1 implemented (flow 540, PR 1529); A2-A4 future. Each phase ends with a state the operator can use and stop at.
+Status: A0-A1 implemented (flow 540, PR 1529); A3 reshaped on 2026-12-15 and implemented in flow 541; A2 and A4 future. Each phase ends with a state the operator can use and stop at. A3 does not depend on A2: it adds the chat agent and the settings, not automatic answers.
 
 ## Phases
 
@@ -38,12 +38,16 @@ Exit: every request of an opted-in session reaches the operator in Telegram with
 
 Entry condition: one week of suggest-only data and the operator's decision on which classes to open (outcome criterion 1).
 
-### A3 Desktop and Shell surfaces
+### A3 Assistant chat agent and settings (flow 541)
 
-- A3.1 Desktop global panel: chat, session list, pending view. Covers R17.
-- A3.2 Desktop settings: tier, rights editor that writes the rights file as the operator, cap, Telegram.
-- A3.3 Shell `/assistant` command and `keryx assistant` subcommands. Covers R17.
-- A3.4 Parity check: same pending list in both surfaces. Covers R18.
+Reshaped by the operator on 2026-12-15 (decisions below). Implemented in flow 541 (A3.1 to A3.4). The live Desktop run of release criterion 7 in the PRD is a separate check.
+
+- A3.1 Chat agent. The ACP profile `assistant`: `shell` behaviour, root pinned to `~/.keryx/assistant`, and the tools `projects_list`, `sessions_list` and `project_session_send` (through Desktop, approval per send). The approval relay of chat-session approvals to the assistant's own Telegram topic, verbatim and never answered. The Desktop chat: sidebar item with the Keryx mark, one session per app in its own ACP process, welcome-screen entry, the former status as a side section, the "Update keryx" / "Check again" gate, the "Use here" takeover of the singleton chat, a composer queue that comes back paused after a re-attach, and a single-process Restart. The Rust side forwards `send_to_project` to the target project's window. Covers R17 (chat), R20, R21, R22, R23.
+- A3.2 Settings tab with the rights editor. An Assistant tab in the global Settings, in the project window and on the welcome screen, without a project connection: process start and stop, Telegram (token on standard input), tiers, deadline, and the rights editor. The CLI write verbs it calls: `keryx assistant config set|show`, `telegram set-users|set-topic`, `rights show|set`, documented in `docs/docs/cli-reference.md`. Covers R17 (settings), R24, R25, R26.
+- A3.3 Shell read-only stays. Shell keeps the read-only `/assistant` view; no chat in `keryx shell`. The CLI verbs of A3.2 are the Shell side of every setting. Covers R18.
+- A3.4 Parity. The capability table of R18 is checked against both surfaces, and Desktop and `keryx assistant pending` show the same pending list for the same state. Covers R18.
+
+Exit: the operator talks to the assistant in Desktop, it lists the machine's projects and sends a message to a project session after an approval in the chat, and every assistant setting can be saved from the Settings tab and from the CLI.
 
 ### A4 Several machines
 
@@ -78,9 +82,16 @@ Entry condition: one week of suggest-only data and the operator's decision on wh
 | R14 | A1.5 |
 | R15 | A0.2 |
 | R16 | A1.6 |
-| R17 | A1.8 (read-only slice), A3.1, A3.3 |
-| R18 | A3.4 |
+| R17 | A1.8 (read-only slice), A3.1, A3.2 |
+| R18 | A3.3, A3.4 |
 | R19 | A1.9 |
+| R20 | A3.1 |
+| R21 | A3.1 |
+| R22 | A3.1 |
+| R23 | A3.1 |
+| R24 | A3.2 |
+| R25 | A3.2 |
+| R26 | A3.2 |
 
 ## Decisions from context collection (flow 540, T1)
 
@@ -94,3 +105,25 @@ Code facts found on main that change the plan; each is a decision of the impleme
 6. **Rights file writes (A1.3).** The config-dir guards require `readConfigFile` and `writeOwnerOnlyFile*`, which conflicts with a `0444` file. The assistant reads with `readConfigFile` and `statSync`; the operator-side writer arrives with A3.2.
 7. **Telegram (A1.5).** A second bot cannot reuse `RemoteHub` (one token, one config, one poller lock). The assistant owns its token file, its poller and its lock, and reuses `BotApi`, `createHttpBotApi`, `FakeBotApi`, `ServiceTopics({dir})` and the outbound queue. `BotApi` has no topic probe; `sendChatAction` is the candidate.
 8. **Surface cost (A1.8).** A new CLI verb needs rows in the CLI registry, usage and group help, `docs/docs/cli-reference.md` and import zones; a Shell slash command needs six edits; the Desktop panel needs a Rust command, a mirror in `dev/bridge.ts` and a view in `AppShell`. Desktop is checked separately (`cd apps/desktop && bun test src`).
+
+## Operator decisions of 2026-12-15 (flow 541)
+
+Taken by the operator after reviewing the read-only Desktop view of flow 540. They reshape A3.
+
+1. The chat is a full agent.
+2. It runs above projects: its own workspace (`~/.keryx/assistant`), it sees all projects and sessions, and it acts inside a project by starting or messaging that project's session through Desktop. Amended in review round 1 (operator decision): it is not barred from editing a project's files itself; it keeps the full shell roster, including the unconfined `shell_exec`, under the permission mode, where `trust` and `auto` lift approval.
+3. Two roles, one brand: the chat agent is an ordinary agent session with its own approvals; the decider (R7-R9) stays narrow and never receives the chat.
+4. Chat-agent approvals go to the chat card and to Telegram through the assistant's own bot. The assistant process relays them verbatim, without a model proposal; when the process is stopped they stay in the chat card only.
+5. Acting in a project goes through Desktop, visible in the UI with an approval per send; it works while Desktop is open.
+6. The Settings tab includes process, Telegram, config and the rights editor.
+7. Sidebar icon: the existing `keryx-mark` asset for now, one asset that can be swapped for a mascot later.
+
+Out of A3 by the same decision: A2 (automatic answers, circuit breaker, spend cap, child-agent path), A4, headless project sessions started without Desktop, a drawn mascot asset, mirroring the assistant journal into `src/decisions`, and a chat inside `keryx shell`.
+
+Rejected for A3, with the reason:
+
+- A third ACP profile branch through the server: about 51 `shellProfile` checks to touch. The profile is an alias of `shell` with a roster and a pinned root instead.
+- Messaging other sessions over the agent bus: the bus is per project and absent from ACP, and session leases block a second driver. Desktop forwards the message instead.
+- Background project sessions through `keryx trigger run`: headless and invisible in the project window.
+- Reusing the project-bound session view for the chat: it is bound to project location, checkout, GitHub and flows.
+- The `keryx serve` bot for chat-agent approvals: one bot per machine, the assistant's.

@@ -1,0 +1,62 @@
+{
+  "status": "DONE",
+  "verifier": "review-verifier",
+  "summary": "9 findings (keryx side, batch a), 9 executed: 9 confirmed, 0 refuted, 0 unverifiable. Head 170188e4238fa16bfd3d4846eac451d056da0d2f. Scratch scripts under /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/; nothing in the worktree was edited, staged or stashed.",
+  "verifications": [
+    {
+      "finding": "flow541-assistant-chat-r1#F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/press-then-sweep.test.ts -t 'press-then-sweep' (cwd worktree) -> 1 pass. Scenario: relay row escalated to FakeBotApi, chat answers (row dropped answered-in-chat), operator presses Allow BEFORE any sweep (handleCallback edits the message, closedAt stays undefined), then 5 sweeps on the same handler. Printed: 'sweep settledInChat reports: [[],[],[],[],[]]', 'editMessageText calls over 5 sweeps: 5 | successful edits added: 0', 'events: [\"edit-failed\" x5]', 'closedAt after sweeps: undefined', and a fresh handler (restart) issued a 6th failing edit. FakeBotApi throws 400 'message is not modified' for the identical text (fake-bot-api.ts:713-714). Control: the shipped suite bun test src/assistant/chat-relay.test.ts -> 13 pass, 0 fail (sweep-first order marks once, which is why it does not see this). No live Telegram call was made."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-002",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Same execution as F-001 (one defect): bun test /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/press-then-sweep.test.ts -t 'press-then-sweep' -> 1 pass; press-before-sweep leaves closedAt undefined after handleCallback's edit (callbacks.ts:290-291), and each of 5 sweeps issues one editMessageText that fails 'message is not modified' (5 calls, 0 successful edits, 5 'edit-failed' events, settledInChat empty every time); a restarted handler retries again. The retry is per sweep with no cap or classification. The finding's 429 follow-on effect on new posts was not exercised (external Telegram rate-limit behaviour)."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-004",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "bun /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/queued-send.ts invokes project_session_send (assistantTools from src/acp/assistant-tools.ts) with a stub sendToProject answering {opened:true,sessionId:'s1',queued:true} and then {opened:true,sessionId:'s1'}. Both print the identical tool result {\"sent\":true,\"project\":\"/tmp/proj-a\",\"newSession\":false,\"sessionId\":\"s1\"}, isError false: the queued flag is dropped and a queued delivery is reported as sent. Producer site-check (keryx ctx rg queued): apps/desktop/src/assistant/sendToProject.ts:112 returns { sessionId, queued: true }; apps/desktop/src/platform/assistant.ts:84 SendToProjectAnswer carries queued?: true; assistant_chat.rs:32/144 documents and forwards queued. The paused-queue/never-drains consequence on the Desktop side was not executed."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-013",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Independent run at head: bun test src/cli.test.ts -> 110 pass, 1 fail, 552 expect() calls, 111 tests. The failure is '(fail) flow 303 AC5 (amended): flat usage and the four rich helps, pinned against their pre-flow output > the flat --help block is the pre-flow fixture plus exactly those lines, nothing else' at src/cli.test.ts:332, 'Expected to contain: \"  keryx assistant telegram set-token|set-chat <chatId> <userId,...>\\n\"'; head --help prints '... |set-users <userId,...>|set-topic <name>' plus the new config set / config show / rights lines. git diff --stat 2fb767a16c..HEAD -- src/cli.test.ts is empty; base src/cli-registry.ts:456 prints exactly the pinned string (src/cli.test.ts:293). Base suite itself was not re-run by this verifier."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-014",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "bun test src/cli.test.ts at head 170188e4 -> 110 pass, 1 fail; the one failure is the flat --help pin at src/cli.test.ts:332 expecting the base line '  keryx assistant telegram set-token|set-chat <chatId> <userId,...>\\n' (NEW_LINES src/cli.test.ts:293-295 still hold the base usage, description and summary row). Head output carries the rewritten usage line, 'Set the assistant's own bot token, its chat, allowed users and topic', the three new config set / config show / rights lines and the summary row ending 'its Telegram setup, config and rights'. src/cli.test.ts is unchanged between base 2fb767a16 and head (git diff --stat empty)."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-015",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/daemon-start-state.test.ts -> pass. Live runAssistant against FakeBotApi with deadlineSeconds 600 at start; a row raised 300 s ago is escalated; setAssistantConfigValue('deadlineSeconds','60') while running (loadAssistantConfig now returns 60, the value askViaAssistant would use per request); after several ticks the operator presses Deny. Printed: 'press notice: Denied. | row: {\"status\":\"answered\",\"resolution\":{\"answer\":{\"decision\":\"deny\"},\"decidedBy\":\"operator\",\"reason\":\"telegram\"}}' — the daemon judged the row by the start-time 600 s. Control (-t control): same 300 s-old row with 60 s already in config at daemon start -> 'dropped', reason 'deadline-passed-before-send', nothing sent. The raise direction was not exercised."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-016",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/daemon-start-state.test.ts -t 'F-016' -> pass. runAssistant (FakeBotApi, pid 4242, isAlive true) started with no Telegram config: first tick telegram state 'not-configured', assistantRelayAvailable false. Then saveAssistantTelegramConfig + saveAssistantBotToken: assistantRelayAvailable(dir) -> true. An assistant-chat row submitted afterwards: over 30 further ticks api.sent.length stayed 0, the last tick still reported {\"state\":\"not-configured\",...}, and the row stayed pending ('relay1'). The probe reports available while the running daemon never posts."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-017",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "With XDG_DATA_HOME=/private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/xdg: 'bun src/cli.ts assistant telegram set-chat -1001234567890 111222333' -> saved; 'bun src/cli.ts assistant status --json' -> telegram \"not-configured\", keys [running,pid,telegram,tokenSet,sourcesCovered,sessions,pending], no chat id. After 'assistant telegram set-token' (fake test token): status --json -> telegram \"configured\", tokenSet true, and the output does not contain the chat id anywhere. 'assistant config show --json' does report telegram.chatId -1001234567890. AC15 (acceptance-criteria.md:30 in the current file; the finding cites :32) says status --json reports the saved chat id; journal.md:147-148 records the deviation."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-022",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/assistant-roster.test.ts -> 1 pass. buildAcpShellSessionTools with an `assistant` input (as the assistant profile builds it) returns the full shell roster plus projects_list/sessions_list/project_session_send, including shell_exec, shell_job_*, shell_task_*, apply_patch, spawn_subagent and use_tool. shell_exec (risk 'shell') invoked with `printf 'edited by assistant' > <other-project>/src.ts` exits 0 and the file outside the session root is written. isDestructiveCommand(that command) -> false; resolveApprovalDecision -> 'auto' for both mode trust and mode auto. No path confinement and no assistant-profile denial was hit."
+    }
+  ],
+  "stats": { "confirmed": 9, "refuted": 0, "unverifiable": 0, "not_checked": 0 }
+}

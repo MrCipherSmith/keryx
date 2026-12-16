@@ -1,0 +1,108 @@
+STATUS: DONE_WITH_CONCERNS
+
+## Security Review — review-security-code, flow 541 round 1, wave 2
+
+### Scope
+- Branch: `feat/assistant-chat-agent`
+- Merge-base: `2fb767a16c6c571836fd94727429693900f66730`, head `170188e4238fa16bfd3d4846eac451d056da0d2f` (worktree at head, verified with `git rev-parse HEAD`)
+- Scope mode: supplied slice (diff mode). Slice read in full: `slice-03` (2990 lines: apps/desktop/dev/bridge.ts, src-tauri/src/assistant.rs, assistant_chat.rs, bridge.rs, lib.rs, projects.rs, src/App.tsx, src/acp/client.ts, src/assistant/AssistantChat.tsx, AssistantStatus.tsx).
+- Context read at head (not in the slice): src-tauri/capabilities/default.json, src-tauri/build.rs, src-tauri/src/fs.rs (`confine`, `read_text_file`), src-tauri/src/browser.rs (tab webview creation), src/acp/assistant-tools.ts, src/commands/assistant.ts (flag handling), apps/desktop/src/assistant/useAssistantChat.ts, useAssistantDeliveries.ts, sendToProject.ts.
+- Test evidence: tests-to-run output not yet available (`research-evidence/verify-tests-to-run-1.txt` absent when looked). No tests were run (exec_budget_s 0).
+
+### Summary
+- Blockers: 0
+- Major: 1
+- Minor: 1
+- Info: 0
+
+### Findings
+
+### [SEC-001] An approved `project_session_send` is delivered twice when another view takes the chat while the send is in flight
+- **Severity**: major (named trigger and wrong outcome; no attacker, so not shape 3)
+- **File**: apps/desktop/src-tauri/src/assistant_chat.rs (`assistant_send_to_project`), with the same shape in apps/desktop/dev/bridge.ts
+- **Trigger**: the operator approves a `project_session_send`. The owner view A calls `assistant_send_to_project`; Rust opens the target project T *in A's window* (`show_project_for_assistant` switches the owner's window to T), queues delivery d1 for T and waits up to 45 s for T's session to become ready. While T's keryx is still starting, the operator clicks Assistant in T (the natural way back to the chat, since the window now shows T), or opens the assistant in any other window. That view calls `assistant_acp_start`, becomes the owner, and gets `pending_requests: inner.pending.snapshot()` (assistant_chat.rs:378). The `_keryx/assistant/send_to_project` request is still in that snapshot because A has not answered it yet, and after the detach A can never answer it (`assistant_acp_send` refuses a non-owner). useAssistantChat.ts:308 replays it with `client.handleLine(line)`, `onRequest` sends it straight to `answerSendToProject`, and the new owner calls `assistant_send_to_project` again. That call passes the owner check and `queue_delivery` queues d2, with a new id and the same text. Nothing dedupes by the agent request id. A's original call made its owner check once, at entry, so it carries on: T takes d1, then d2 (`useAssistantDeliveries` takes FIFO and does not dedupe), and the text is submitted twice. The second copy starts a turn or is queued behind the first (`queued: true`).
+- **Outcome**: the operator approved one write-risk send (assistant-tools.ts gates `project_session_send` as `risk: "write"`), but the project session gets the prompt twice. A command like "run the migration" or "deploy" runs twice with no second approval. keryx only sees the new owner's answer and reports one send. Permission requests handed over the same way are safe, because the detached view cannot answer them. `send_to_project` is the only handed-over request that Desktop acts on before answering.
+- **Problem**: the hand-over treats an agent request as unanswered when it is really unanswered *and not already being worked on*. Desktop keeps no record of a `send_to_project` that is already in flight under an earlier owner.
+- **Fix**: key the delivery by the agent's JSON-RPC request id. Pass the id from `client.onRequest(method, params, id)` through `answerSendToProject` and `assistantSendToProject` to the command. In `ChatInner`, keep `in_flight: HashMap<rpc_id, Arc<shared outcome>>`. A second `assistant_send_to_project` for an id that is already in flight waits on the first call's outcome and queues nothing new. Drop the entry when the outcome is delivered. Mirror this in bridge.ts (`assistantSendToProject` keyed by the request id). Another option is to have Rust answer keryx for `send_to_project` itself, so no view hand-over is involved. Add a test: queue a send as `project-1`, attach `project-2`, replay the pending line, and assert that the target receives exactly one delivery.
+- **Confidence**: medium (the path is traced end to end in code; the timing window is T's session start-up, not measured)
+
+### [SEC-002] Secret-bearing types derive `Debug`, so the bot token is one `{:?}` away from a log
+- **Severity**: minor (hardening: nothing formats these types today)
+- **File**: apps/desktop/src-tauri/src/assistant.rs (`SettingsAction`, `CliCall`)
+- **Problem**: `SettingsAction::TelegramSetToken { token }` and `CliCall { stdin, secret }` both `#[derive(Debug)]`. The doc comment promises the token is "never in argv, a log or an error", but the derived Debug prints it in clear. Any future `log::debug!("{action:?}")`, a `tracing` span on the command, an `expect`/`unwrap` panic message, or a failing `assert_eq!` on a `CliCall` would write the Telegram bot token to the app log or stderr. `keryx ctx rg ':\?\}|dbg!|tracing::|log::'` over assistant.rs and assistant_chat.rs finds no such use today, so this is not reachable now (security-baseline Rule 4 is a finding only for an actual log call).
+- **Impact**: the redaction guarantee depends on every future caller remembering not to Debug-format these values, not on the type.
+- **Fix**: implement `Debug` by hand for both types and print `token: "[redacted]"`, `stdin: <n bytes>` and `secret: "[redacted]"`. Alternatively, wrap the token in a newtype whose `Debug` redacts (or `secrecy::SecretString`). The tests compare `args` and `stdin` field by field, so they keep working.
+- **Confidence**: high
+
+### Clean areas (checked, no finding)
+- **Command injection / argv:** `settings_call` (Rust) and `assistantSettingsCall` (bridge.ts) build a fixed argv from a closed enum. Free text is one positional argument, refused when it starts with `--` or contains control characters. Unknown `type` fails to deserialize in Rust and throws in the bridge. The CLI refuses unknown `--` flags (`rejectUnknownFlags`) and allowlists config keys (`SETTABLE_CONFIG_KEYS`). A single-dash word is not a flag there (negative chat ids rely on this). `Command::new(program).args(...)` and `Bun.spawn([...])` use no shell.
+- **Secrets in argv/output:** the token and the rights document go on stdin only. `run_cli` uses `env_clear()` plus the login environment. Output is capped at 64 KiB and redacted for the exact token and for bot-token shapes (`\d{5,}:[A-Za-z0-9_-]{30,}`). Error strings carry the verb, not the input. The token in the tests is an obvious test value.
+- **Executable choice:** both `assistant_settings` and the chat launch use `locator::bundled`, never PATH or the project. The bundled directory is prepended to PATH.
+- **Path confinement:** the assistant process's `fs/read_text_file` goes through `FsPool::new(workspace)`, which runs `fs::confine` (canonical root, `starts_with`, `O_NOFOLLOW` open). The dev bridge uses `readTextFile(realpathSync(workspace), …)`.
+- **Authorization between views:** chat send, stop and send_to_project are checked against the owner's webview label, which page script cannot forge. `assistant_take_delivery` and `assistant_delivery_result` are keyed by the calling view's own label, so a view cannot take or answer another view's delivery. Only the oldest delivery is answerable, and only once.
+- **IPC exposure:** the new commands use the same capability as every existing command (`capabilities/default.json`, `windows: ["*"]`, no `remote` entry, plain `tauri_build::build()`). Browser tabs are `WebviewUrl::External` and get no app IPC. This change adds no new exposure.
+- **Dev bridge:** binds 127.0.0.1 only and accepts only the Vite origin (`^http://(localhost|127\.0\.0\.1):1420$`). It is never bundled.
+- **send_to_project trust boundary:** Desktop does not re-check the project against the registry, but the request only comes from the bundled keryx's stdout. keryx refuses unregistered or missing projects before approval and again in `invoke`, and gates the send as `risk: "write"`. This is not counted as a finding.
+- **XSS:** AssistantChat and AssistantStatus render every keryx- and status-supplied string as JSX text. There is no `dangerouslySetInnerHTML`, `eval` or `postMessage`.
+- **Crypto / CSRF / open redirect / SQL:** not present in this slice.
+
+### Routing audit
+graph_used: no (not-relevant: the slice and named counterparts were read directly). wiki_used: no (not-relevant: the requirements are in the brief and contract). ctx_used: yes (`keryx ctx rg` / `keryx ctx read`). raw_rg_used: no.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-security-code",
+  "summary": "slice-03 read in full. One major: an operator-approved send_to_project is delivered twice when another view takes the assistant chat while the send is in flight, because the in-flight request is replayed to the new owner as unanswered and Desktop does not dedupe by request id (Rust host and dev bridge). One minor: secret-bearing SettingsAction/CliCall derive Debug. Argv construction, stdin-only secrets, redaction, bundled-executable choice, fs confinement, per-label authorization and IPC exposure checked clean.",
+  "slices": ["slice-03"],
+  "findings": [
+    {
+      "id": "SEC-001",
+      "severity": "major",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "let queued = app.state::<AssistantChat>().inner.lock().unwrap().queue_delivery(&target, text, new_session.unwrap_or(false));",
+      "problem": "An in-flight `_keryx/assistant/send_to_project` stays in the pending-request snapshot. When another view attaches with assistant_acp_start, it gets the request (assistant_chat.rs:378 `pending_requests: inner.pending.snapshot()`), replays it (useAssistantChat.ts:308 `client.handleLine(line)` -> onRequest -> answerSendToProject) and calls assistant_send_to_project again. The old owner's call checked ownership only at entry and keeps going. queue_delivery queues a second delivery with a new id and the same text, and nothing dedupes by the agent request id. The dev bridge does the same (bridge.ts:613 hand-over, bridge.ts:727 new delivery id).",
+      "impact": "One approval of a write-risk project_session_send submits the prompt to the project session twice. The second copy starts a turn or is queued behind the first, with no second approval, so a command such as 'run the migration' runs twice. keryx sees one answer and reports one send.",
+      "suggested_fix": "Pass the agent's JSON-RPC request id from client.onRequest through answerSendToProject and assistantSendToProject into assistant_send_to_project. Keep in ChatInner an in_flight map from rpc id to a shared outcome. A call whose id is already in flight waits on that outcome instead of queueing a new delivery, and the entry is removed once answered. Do the same in bridge.ts assistantSendToProject. Alternatively, let Rust answer send_to_project itself so it never depends on the owning view. Add a test: queue as project-1, attach project-2, replay the pending line, and assert one delivery.",
+      "evidence": "Traced at head 170188e42: assistant_chat.rs:378 hands the snapshot to the new owner. assistant_chat.rs:422 checks the owner once, at entry. assistant_chat.rs:432 queue_delivery assigns next_delivery+1 with no request-id key. assistant_acp_send refuses a detached view, so the old owner can never answer and the request stays pending. useAssistantChat.ts:228-230 routes SEND_TO_PROJECT_METHOD to answerSendToProject with no UI step. useAssistantChat.ts:308 replays start.pendingRequests. useAssistantDeliveries.ts takes deliveries FIFO without dedupe. show_project_for_assistant switches the owner's window to the target, so the operator lands on the target project and opening its Assistant view is the natural next step while its session starts.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "assistant-send-to-project-replayed-on-ownership-handover",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src-tauri/src/assistant_chat.rs:378",
+          "apps/desktop/src-tauri/src/assistant_chat.rs:432",
+          "apps/desktop/dev/bridge.ts:613",
+          "apps/desktop/dev/bridge.ts:727",
+          "apps/desktop/src/assistant/useAssistantChat.ts:308"
+        ],
+        "enumeration_method": "Ran `keryx ctx rg 'pendingRequests|pending_requests|send_to_project|assistantSendToProject'` over apps/desktop/src/assistant, src-tauri/src and dev/bridge.ts. Two hosts implement the hand-over (Rust assistant_acp_start, bridge.ts assistantChatStart), two implement queueing (Rust queue_delivery, bridge.ts assistantSendToProject), and there is one consumer that replays (useAssistantChat.ts:308). Permission and ask requests handed over the same way are not in the class: the detached view cannot answer them, so nothing runs twice."
+      }
+    },
+    {
+      "id": "SEC-002",
+      "severity": "minor",
+      "file": "apps/desktop/src-tauri/src/assistant.rs",
+      "line": null,
+      "quote": "#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]\n#[serde(tag = \"type\", rename_all = \"camelCase\")]\npub enum SettingsAction {",
+      "problem": "SettingsAction (TelegramSetToken { token }) and CliCall (stdin, secret; assistant.rs:85) derive Debug, which prints the Telegram bot token in clear. The type's own comment promises the token is never in a log or an error.",
+      "impact": "Hardening only. No code Debug-formats these types today (`keryx ctx rg ':\\?\\}|dbg!|tracing::|log::'` over assistant.rs and assistant_chat.rs finds none). A future debug log, tracing span, panic message or failing assert_eq on a CliCall would write the token to the app log or stderr.",
+      "suggested_fix": "Implement Debug by hand for SettingsAction and CliCall, redacting token, stdin and secret. Alternatively, hold the token in a newtype or secrecy::SecretString whose Debug redacts.",
+      "evidence": "assistant.rs:60 `#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]` on SettingsAction, assistant.rs:71 `TelegramSetToken { token: String }`, assistant.rs:85 `#[derive(Debug, Clone, PartialEq, Eq)]` on CliCall with `stdin: Option<Vec<u8>>` and `secret: Option<String>`.",
+      "confidence": "high",
+      "reviewer": "review-security-code",
+      "dedupe_key": "assistant-settings-secret-types-derive-debug",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 1, "minor": 1, "info": 0 }
+}
+```

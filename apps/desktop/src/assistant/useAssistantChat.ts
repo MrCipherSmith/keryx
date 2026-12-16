@@ -1,0 +1,578 @@
+// The assistant chat's client (flow 541, T11, AC9, AC16): one conversation with the app's single
+// `keryx acp --profile assistant`, over the host channel T10 built (platform/assistant.ts, src-tauri assistant_chat.rs).
+//
+// A thin hook of its own, not `useAcpSession` behind an adapter: that hook is a project window (`session/list` of a
+// cwd, panel MCP servers, delegate terminals, Run results, review drafts, SSH fallback, its own bridge channel and
+// start/stop), none of which the chat has. What the two share is reused as is: `AcpClient`, the session reducer and
+// `shownView` (transcript items, plan, modes, usage), `DialogQueue` and `answerAgentRequest` (approval cards and
+// `ask_user`), and `answerSendToProject`.
+//
+// The chat is a singleton. The host runs one process and hands it to the view that last attached; that view sends
+// `initialize` again and `session/load`s the session id every view shares (`ChatSessionStore`), so a view that comes
+// back finds the same conversation, and nobody starts a second process. Requests nobody answered yet (an approval)
+// come back in the start answer and are handed to the client after the load.
+//
+// The composer queues while a turn runs, with the project sessions' queue (reducer `queueAdd`, `QueuePanel`) and
+// drained as they drain it (`pendingQueueSend`, then `queueShift`). A view that loses the chat keeps its queue with
+// its transcript and sends none of it (its session is released, so `pendingQueueSend` refuses). When that view
+// connects again (Use here, Restart, opening the view again) the queue comes back paused: the chat may have moved on
+// in another window meanwhile, so the operator resumes it (or sends one now) rather than it going out by itself.
+
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { AcpClient, RpcError, type Transport } from "../acp/client";
+import { CANCEL_REQUEST, type AskUserResult, type ConfigOption, type InitializeResult, type LoadSessionResult, type NewSessionResult, type PermissionOutcome, type SessionUpdate } from "../acp/types";
+import { errMessage } from "../lib/format";
+import type { Unlisten } from "../platform/backend";
+import {
+  assistantChatStart,
+  assistantChatStop,
+  assistantChatTransport,
+  assistantSendToProject,
+  listenAssistantChat,
+  type AssistantChatListeners,
+  type AssistantStartInfo,
+} from "../platform/assistant";
+import { answerAgentRequest } from "../session/agentRequests";
+import { DialogQueue, type PendingAsk, type PendingPermission } from "../session/dialogQueue";
+import { initialState, pendingQueueSend, reducer, shownView, type Action, type QueueEdit, type RoutedUpdate } from "../session/reducer";
+import { buildUserPrompt } from "../session/userPrompt";
+import {
+  ASSISTANT_CWD,
+  assistantInitializeParams,
+  composerBlock,
+  exitStatus,
+  localChatSessionStore,
+  servesAssistantChat,
+  type ChatSessionStore,
+  type ChatStatus,
+} from "./assistantChatModel";
+import { answerSendToProject, SEND_TO_PROJECT_METHOD, type Forward } from "./sendToProject";
+
+/** What the chat needs from the host; the platform by default, a fake in tests. */
+export interface AssistantChatHost {
+  start(): Promise<AssistantStartInfo>;
+  stop(): Promise<void>;
+  transport: Transport;
+  listen(listeners: AssistantChatListeners): Promise<Unlisten>;
+  sendToProject: Forward;
+  sessions: ChatSessionStore;
+}
+
+export const platformChatHost: AssistantChatHost = {
+  start: assistantChatStart,
+  stop: assistantChatStop,
+  transport: assistantChatTransport,
+  listen: listenAssistantChat,
+  sendToProject: assistantSendToProject,
+  sessions: localChatSessionStore,
+};
+
+export interface AssistantChatOptions {
+  /** How long to wait before loading the chat's session again while a turn another view started still runs. */
+  busyRetryMs?: number;
+  /** The longest `initialize` may take before the chat counts as failed. */
+  initializeTimeoutMs?: number;
+}
+
+const BUSY_RETRY_MS = 2000;
+const INITIALIZE_TIMEOUT_MS = 30_000;
+const UNKNOWN_SESSION = -32002;
+/** The composer's hold while New chat waits for keryx's new session. */
+const NEW_CHAT_STARTING = "Starting a new chat… Send once it opens.";
+
+function isBusyRefusal(e: unknown): boolean {
+  return e instanceof RpcError && (e.data as { condition?: unknown } | undefined)?.condition === "session-busy";
+}
+
+interface Live {
+  client: AcpClient | null;
+  /** Bumped by every connect, restart, detach and unmount: a continuation of an older one does nothing. */
+  gen: number;
+  initialized: boolean;
+  sessionId: string | null;
+  /** This view's own prompt is in flight. */
+  turn: boolean;
+  unlisten: Unlisten | null;
+  retry: number;
+}
+
+export function useAssistantChat(host: AssistantChatHost = platformChatHost, options: AssistantChatOptions = {}) {
+  const busyRetryMs = options.busyRetryMs ?? BUSY_RETRY_MS;
+  const initializeTimeoutMs = options.initializeTimeoutMs ?? INITIALIZE_TIMEOUT_MS;
+  const [win, rawDispatch] = useReducer(reducer, initialState);
+  const winRef = useRef(win);
+  winRef.current = win;
+  const [status, setStatus] = useState<ChatStatus>({ kind: "connecting" });
+  const [dialogVersion, setDialogVersion] = useState(0);
+  const dialogsRef = useRef<DialogQueue | null>(null);
+  if (!dialogsRef.current) dialogsRef.current = new DialogQueue(() => setDialogVersion((v) => v + 1));
+  const dialogs = dialogsRef.current;
+  const live = useRef<Live>({ client: null, gen: 0, initialized: false, sessionId: null, turn: false, unlisten: null, retry: 0 });
+  const sendSequence = useRef(0);
+  /** `connect` itself, for the reload that finds the session gone and opens the chat again. */
+  const connectRef = useRef<(() => Promise<void>) | null>(null);
+
+  // session/update notifications are applied once per animation frame (a timer covers a hidden view), so a replay
+  // or a fast stream is not one render per update; every other action applies the queued ones first.
+  const queue = useRef<RoutedUpdate[]>([]);
+  const timers = useRef({ raf: 0, timeout: 0 });
+  const cancelFlush = useCallback(() => {
+    const t = timers.current;
+    if (t.raf) cancelAnimationFrame(t.raf);
+    if (t.timeout) window.clearTimeout(t.timeout);
+    t.raf = 0;
+    t.timeout = 0;
+  }, []);
+  const flush = useCallback(() => {
+    cancelFlush();
+    const batch = queue.current;
+    if (batch.length === 0) return;
+    queue.current = [];
+    rawDispatch({ t: "updates", updates: batch });
+  }, [cancelFlush]);
+  const enqueue = useCallback((u: RoutedUpdate) => {
+    queue.current.push(u);
+    const t = timers.current;
+    if (t.raf || t.timeout) return;
+    t.raf = requestAnimationFrame(flush);
+    t.timeout = window.setTimeout(flush, 250);
+  }, [flush]);
+  const dispatch = useCallback((a: Action) => {
+    flush();
+    rawDispatch(a);
+  }, [flush]);
+
+  /** This view lost the connection (exit, detach, restart): pending requests are left unanswered for the next owner. */
+  const drop = useCallback((client: AcpClient | null) => {
+    const l = live.current;
+    window.clearTimeout(l.retry);
+    l.retry = 0;
+    // Closed first, so the dialogs dropped below answer nobody: the host hands them to whichever view attaches next.
+    client?.close("the assistant chat left this view");
+    dialogs.dropAll();
+    if (l.client === client) l.client = null;
+    l.initialized = false;
+    l.turn = false;
+    dispatch({ t: "connectionReset" });
+  }, [dialogs, dispatch]);
+
+  /** Load the chat's session; while a turn another view started is still running keryx refuses, so try again later. */
+  const loadSession = useCallback(async (client: AcpClient, gen: number, sessionId: string): Promise<"loaded" | "busy" | "gone"> => {
+    const l = live.current;
+    dispatch({ t: "loadStart", sessionId });
+    try {
+      const r = await client.request<LoadSessionResult>("session/load", { sessionId, cwd: ASSISTANT_CWD, mcpServers: [] });
+      if (l.gen !== gen || l.client !== client) return "gone";
+      dispatch({ t: "loadDone", sessionId, modes: r?.modes, configOptions: r?.configOptions, show: true });
+      return "loaded";
+    } catch (e) {
+      // The connection ended under the load (an exit, a detach): its own handler says so.
+      if (l.gen !== gen || l.client !== client) return "gone";
+      dispatch({ t: "loadFailed", sessionId });
+      if (isBusyRefusal(e)) return "busy";
+      if (!(e instanceof RpcError && e.code === UNKNOWN_SESSION)) {
+        dispatch({ t: "banner", level: "warn", text: `The previous assistant chat could not be opened (${errMessage(e)}). A new chat was started.` });
+      }
+      return "gone";
+    }
+  }, [dispatch]);
+
+  const scheduleReload = useCallback((client: AcpClient, gen: number, sessionId: string) => {
+    const l = live.current;
+    window.clearTimeout(l.retry);
+    l.retry = window.setTimeout(() => {
+      l.retry = 0;
+      if (l.gen !== gen || l.client !== client) return;
+      void loadSession(client, gen, sessionId).then((outcome) => {
+        if (l.gen !== gen || l.client !== client) return;
+        if (outcome === "busy") scheduleReload(client, gen, sessionId);
+        // keryx no longer has the session the turn ran in: open the chat again, which starts a new session.
+        else if (outcome === "gone") void connectRef.current?.();
+      });
+    }, busyRetryMs);
+  }, [busyRetryMs, loadSession]);
+
+  const connect = useCallback(async () => {
+    const l = live.current;
+    const gen = ++l.gen;
+    // The queue this view kept from its last connection: it comes back paused (see the header).
+    const priorId = l.sessionId;
+    const leftover = priorId ? (winRef.current.convs[priorId]?.queue ?? []).map((q) => q.text) : [];
+    l.unlisten?.();
+    l.unlisten = null;
+    drop(l.client);
+    dispatch({ t: "clearBanners" });
+    setStatus({ kind: "connecting" });
+    // Ids of its own: the host forwards keryx's replies to whichever view owns the chat now, and a reply to a request
+    // an earlier owner sent (its prompt, still running) must not resolve one of this client's.
+    const client = new AcpClient(host.transport, undefined, `${crypto.randomUUID()}:`);
+    l.client = client;
+    const current = () => l.gen === gen && l.client === client;
+    let initialized = false;
+
+    client.onNotification = (method, params) => {
+      if (method === "session/update") {
+        const p = params as { sessionId?: unknown; update?: SessionUpdate } | null;
+        if (p?.update && typeof p.sessionId === "string") enqueue({ sessionId: p.sessionId, update: p.update, at: Date.now() });
+      } else if (method === CANCEL_REQUEST) {
+        const id = (params as { requestId?: unknown } | null)?.requestId;
+        if (typeof id === "string" || typeof id === "number") dialogs.dropRequestId(id);
+      }
+    };
+    // Every request for the chat's session raises its card, whoever started the turn (a request handed over from
+    // another view arrives with no turn of this view's running).
+    const admit = {
+      admit: (params: unknown) => {
+        const sid = (params as { sessionId?: unknown } | null)?.sessionId;
+        return typeof sid === "string" && sid === l.sessionId ? sid : null;
+      },
+    };
+    // A send to a project goes to the host with its id: the host runs each request once and answers keryx itself, so
+    // one handed over from a view that took the chat (or seen twice around an attach) is never delivered again.
+    client.onRequest = (method, params, id) => method === SEND_TO_PROJECT_METHOD
+      ? answerSendToProject(params, id, host.sendToProject)
+      : answerAgentRequest(method, params, admit, dialogs, undefined, id);
+    client.onReplyFailed = (method, error) => {
+      if (current()) dispatch({ t: "banner", level: "error", text: `Could not send keryx the answer to ${method}: ${error}` });
+    };
+
+    try {
+      const off = await host.listen({
+        onMessage: (line) => {
+          if (current()) client.handleLine(line);
+        },
+        onError: (message) => {
+          if (current()) dispatch({ t: "banner", level: "warn", text: message });
+        },
+        // Read by generation only: a send that failed on the dying process may have ended this connection first,
+        // and the exit still says why (a `--profile` usage error is a keryx too old for the chat).
+        onExit: (info) => {
+          if (l.gen !== gen) return;
+          drop(client);
+          setStatus(exitStatus(info, initialized));
+        },
+        onDetached: (owner) => {
+          if (l.gen !== gen) return;
+          drop(client);
+          setStatus({ kind: "detached", owner });
+        },
+      });
+      if (l.gen !== gen) {
+        off();
+        return;
+      }
+      l.unlisten = off;
+      const start = await host.start();
+      if (!current()) return;
+      const init = await client.request<InitializeResult>("initialize", assistantInitializeParams(), initializeTimeoutMs);
+      if (!current()) return;
+      if (!servesAssistantChat(init)) {
+        drop(client);
+        setStatus({ kind: "tooOld", found: init?.agentInfo?.version ?? null });
+        return;
+      }
+      initialized = true;
+      l.initialized = true;
+
+      let sessionId: string | null = null;
+      // The reducer's load keeps the queue of the session it reloads; any other way in starts with an empty one.
+      let queueKept = false;
+      const stored = host.sessions.read();
+      if (stored) {
+        l.sessionId = stored;
+        const outcome = await loadSession(client, gen, stored);
+        if (!current()) return;
+        if (outcome === "loaded") {
+          sessionId = stored;
+          queueKept = stored === priorId;
+        }
+        else if (outcome === "busy") {
+          // A turn another view started is still running: show what it streams from now, load the whole chat after.
+          sessionId = stored;
+          dispatch({ t: "created", sessionId, show: true });
+          dispatch({ t: "busy", sessionId, busy: true, at: Date.now() });
+          dispatch({ t: "notice", sessionId, level: "info", text: "The assistant is still answering a message sent from another window. The whole chat shows once it finishes." });
+          scheduleReload(client, gen, sessionId);
+        }
+      }
+      if (!sessionId) {
+        const r = await client.request<NewSessionResult>("session/new", { cwd: ASSISTANT_CWD, mcpServers: [] });
+        if (!current()) return;
+        if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id for the assistant chat");
+        sessionId = r.sessionId;
+        dispatch({ t: "created", sessionId, modes: r.modes, configOptions: r.configOptions, show: true });
+      }
+      l.sessionId = sessionId;
+      host.sessions.write(sessionId);
+      if (leftover.length > 0) {
+        if (!queueKept) for (const t of leftover) dispatch({ t: "queueAdd", sessionId, text: t });
+        dispatch({ t: "queuePause", sessionId, paused: true });
+      }
+      // Requests the previous owner left unanswered (an approval card): this view answers them now.
+      for (const line of start.pendingRequests) client.handleLine(line);
+      dispatch({ t: "phase", phase: "ready" });
+      setStatus({ kind: "ready" });
+    } catch (e) {
+      if (!current()) return;
+      drop(client);
+      setStatus({ kind: "exited", code: null, detail: errMessage(e) || "The assistant chat could not start." });
+    }
+  }, [host, initializeTimeoutMs, dialogs, dispatch, drop, enqueue, loadSession, scheduleReload]);
+  connectRef.current = connect;
+
+  useEffect(() => {
+    void connect();
+    return () => {
+      const l = live.current;
+      l.gen++;
+      cancelFlush();
+      queue.current = [];
+      window.clearTimeout(l.retry);
+      l.unlisten?.();
+      l.unlisten = null;
+      // The process is the app's, not this view's: leaving the view leaves it running for the next one.
+      l.client?.close("the assistant view closed");
+      l.client = null;
+      dialogs.dropAll();
+    };
+    // one chat per mounted view; a new host is a new view
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host]);
+
+  /** Stop the chat's keryx and start exactly one new one (Restart, and the re-check after a keryx update). */
+  const restarting = useRef(false);
+  const [restartBusy, setRestartBusy] = useState(false);
+  const restart = useCallback(async () => {
+    if (restarting.current) return;
+    restarting.current = true;
+    setRestartBusy(true);
+    const l = live.current;
+    const gen = ++l.gen;
+    l.unlisten?.();
+    l.unlisten = null;
+    drop(l.client);
+    setStatus({ kind: "connecting" });
+    try {
+      let stopFailure: { cause: unknown } | null = null;
+      try {
+        await host.stop();
+      } catch (e) {
+        stopFailure = { cause: e };
+      }
+      // The view unmounted (its cleanup moves the generation on) while keryx stopped: it starts nothing, so no
+      // process is held and no listener is left for a view that is gone (review F-176).
+      if (l.gen !== gen) return;
+      // Starting again still attaches to whatever runs; the stop failure is said, not hidden.
+      if (stopFailure !== null) dispatch({ t: "banner", level: "warn", text: `The assistant chat could not be stopped first: ${errMessage(stopFailure.cause)}` });
+      await connect();
+    } finally {
+      restarting.current = false;
+      setRestartBusy(false);
+    }
+  }, [host, connect, dispatch, drop]);
+
+  /** Take the chat back from the view that holds it (Use here). */
+  const attach = useCallback(() => {
+    if (restarting.current) return;
+    void connect();
+  }, [connect]);
+
+  /**
+   * New chat: a fresh keryx session for the assistant, stored for every view, so a later attach (another window, the
+   * next launch) loads only it instead of replaying the whole history. The old session stays in keryx, no longer
+   * attached. The process, its single owner and the takeover rules are unchanged. Refused while a turn runs; while keryx
+   * answers `session/new` nothing is sent (the composer is held and says so, the queue waits), so no message runs in
+   * the session about to be left.
+   */
+  const startingChat = useRef(false);
+  const [newChatBusy, setNewChatBusy] = useState(false);
+  const newChat = useCallback(async (): Promise<boolean> => {
+    const l = live.current;
+    const client = l.client;
+    const previous = l.sessionId;
+    if (startingChat.current || !client || !l.initialized || l.turn || (previous && winRef.current.convs[previous]?.busy)) return false;
+    startingChat.current = true;
+    setNewChatBusy(true);
+    try {
+      const r = await client.request<NewSessionResult>("session/new", { cwd: ASSISTANT_CWD, mcpServers: [] });
+      if (l.client !== client) return false;
+      if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id for the assistant chat");
+      dispatch({ t: "created", sessionId: r.sessionId, modes: r.modes, configOptions: r.configOptions, show: true });
+      if (previous && previous !== r.sessionId) {
+        dialogs.dropSession(previous);
+        dispatch({ t: "removed", sessionId: previous });
+      }
+      l.sessionId = r.sessionId;
+      host.sessions.write(r.sessionId);
+      return true;
+    } catch (e) {
+      if (l.client === client) dispatch({ t: "banner", level: "error", text: `Could not start a new chat: ${errMessage(e)}` });
+      return false;
+    } finally {
+      startingChat.current = false;
+      setNewChatBusy(false);
+    }
+  }, [host, dialogs, dispatch]);
+
+  /** Start a turn; true only when the prompt went out (the composer clears its draft then). */
+  const sendPrompt = useCallback((text: string): boolean => {
+    const l = live.current;
+    const client = l.client;
+    const sessionId = l.sessionId;
+    if (startingChat.current || !client || !l.initialized || !sessionId || l.turn || !text.trim()) return false;
+    if (winRef.current.convs[sessionId]?.busy) return false;
+    const sendId = ++sendSequence.current;
+    l.turn = true;
+    dispatch({ t: "userSent", sessionId, sendId, text });
+    dispatch({ t: "busy", sessionId, busy: true, at: Date.now() });
+    void (async () => {
+      try {
+        const r = await client.request<{ stopReason?: string }>("session/prompt", { sessionId, prompt: buildUserPrompt(text, []) });
+        if (l.client !== client) return;
+        const notice = (level: "info" | "warn", t: string) => dispatch({ t: "notice", sessionId, level, text: t });
+        if (r?.stopReason === "max_tokens") notice("warn", "Stopped: the model hit its token limit.");
+        else if (r?.stopReason === "max_turn_requests") notice("warn", "Stopped: too many model requests in one turn.");
+        else if (r?.stopReason === "refusal") notice("warn", "The model refused to continue.");
+        else if (r?.stopReason === "cancelled") notice("info", "Stopped.");
+      } catch (e) {
+        if (l.client !== client) return;
+        const busyRefusal = isBusyRefusal(e);
+        dispatch({ t: "userSendFailed", sessionId, sendId, busyRefusal });
+        dispatch({ t: "notice", sessionId, level: busyRefusal ? "warn" : "error",
+          text: busyRefusal ? "The assistant is already answering. Send again once it finishes." : errMessage(e) });
+      } finally {
+        if (l.client === client) {
+          l.turn = false;
+          dialogs.dropTurn(sessionId);
+          dispatch({ t: "busy", sessionId, busy: false });
+        }
+      }
+    })();
+    return true;
+  }, [dialogs, dispatch]);
+
+  /**
+   * The composer's send: while a turn runs (this view's, or one another window started) the message joins the queue,
+   * which shows it for editing or removal and sends it once the turn ends; otherwise it is sent now.
+   */
+  const submit = useCallback((text: string): boolean => {
+    const l = live.current;
+    const sessionId = l.sessionId;
+    // New chat is switching sessions: the message is neither sent nor queued into the session it leaves.
+    if (startingChat.current || !l.client || !l.initialized || !sessionId || !text.trim()) return false;
+    if (l.turn || winRef.current.convs[sessionId]?.busy) {
+      dispatch({ t: "queueAdd", sessionId, text });
+      return true;
+    }
+    return sendPrompt(text);
+  }, [dispatch, sendPrompt]);
+
+  /** Stop the running turn; `pauseQueue` holds the queue too (Stop does, as in project sessions; Send now does not). */
+  const interrupt = useCallback((pauseQueue: boolean) => {
+    const l = live.current;
+    const sessionId = l.sessionId;
+    if (!l.client || !sessionId) return;
+    if (pauseQueue && winRef.current.convs[sessionId]?.queue.length) dispatch({ t: "queuePause", sessionId, paused: true });
+    l.client.notify("session/cancel", { sessionId });
+    dialogs.dropTurn(sessionId);
+  }, [dialogs, dispatch]);
+  const cancel = useCallback(() => interrupt(true), [interrupt]);
+
+  // The queue's arbiter, as a project window's (`useAcpSession`'s `arbitrate`) for its one session: once the turn
+  // ends and the chat is idle and held here, the front message goes out, once. A view that lost the chat is not
+  // ready, and its released session refuses `pendingQueueSend` anyway.
+  useEffect(() => {
+    if (status.kind !== "ready") return;
+    const l = live.current;
+    const sessionId = l.sessionId;
+    const conv = sessionId ? win.convs[sessionId] : undefined;
+    if (!sessionId || !conv) return;
+    const next = pendingQueueSend(conv, l.turn);
+    if (next && sendPrompt(next.text)) dispatch({ t: "queueShift", sessionId });
+  }, [win.convs, status, sendPrompt, dispatch]);
+
+  const queueActions = useMemo(() => {
+    const shown = () => live.current.sessionId;
+    return {
+      editQueued: (id: number, edit: QueueEdit) => {
+        const sessionId = shown();
+        if (sessionId) dispatch({ t: "queueEdit", sessionId, id, edit });
+      },
+      removeQueued: (index: number) => {
+        const sessionId = shown();
+        if (sessionId) dispatch({ t: "queueRemove", sessionId, index });
+      },
+      /** The queued message goes next; a running turn is stopped first, and the queue then sends it. */
+      forceQueued: (index: number) => {
+        const sessionId = shown();
+        const conv = sessionId ? winRef.current.convs[sessionId] : undefined;
+        if (!sessionId || !conv?.queue[index]) return;
+        dispatch({ t: "queueFront", sessionId, index });
+        if (conv.busy) interrupt(false);
+      },
+      resumeQueue: () => {
+        const sessionId = shown();
+        if (sessionId) dispatch({ t: "queuePause", sessionId, paused: false });
+      },
+    };
+  }, [dispatch, interrupt]);
+
+  const setMode = useCallback(async (modeId: string) => {
+    const l = live.current;
+    const client = l.client;
+    const sessionId = l.sessionId;
+    if (!client || !sessionId) return;
+    try {
+      await client.request("session/set_mode", { sessionId, modeId });
+      if (l.client === client) dispatch({ t: "updates", updates: [{ sessionId, at: Date.now(), update: { sessionUpdate: "current_mode_update", currentModeId: modeId } }] });
+    } catch (e) {
+      if (l.client === client) dispatch({ t: "notice", sessionId, level: "error", text: `Could not change mode: ${errMessage(e)}` });
+    }
+  }, [dispatch]);
+
+  const setModel = useCallback(async (configId: string, value: string) => {
+    const l = live.current;
+    const client = l.client;
+    const sessionId = l.sessionId;
+    if (!client || !sessionId) return;
+    try {
+      const r = await client.request<{ configOptions?: ConfigOption[] }>("session/set_config_option", { sessionId, configId, value });
+      if (r?.configOptions && l.client === client) dispatch({ t: "config", sessionId, configOptions: r.configOptions });
+    } catch (e) {
+      if (l.client === client) dispatch({ t: "notice", sessionId, level: "error", text: `Could not change model: ${errMessage(e)}` });
+    }
+  }, [dispatch]);
+
+  const state = useMemo(() => shownView(win), [win]);
+  const shownDialogs = useMemo(
+    () => dialogs.forSession(state.sessionId),
+    // dialogVersion changes whenever the queue does
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dialogs, dialogVersion, state.sessionId],
+  );
+
+  return {
+    status,
+    state,
+    disabledReason: newChatBusy && status.kind === "ready" ? NEW_CHAT_STARTING : composerBlock(status, state.sessionId),
+    permissions: shownDialogs.permissions,
+    asks: shownDialogs.asks,
+    restarting: restartBusy,
+    sendPrompt,
+    submit,
+    cancel,
+    ...queueActions,
+    setMode,
+    setModel,
+    restart,
+    attach,
+    newChat,
+    /** New chat can start now: the chat is held here and no turn runs. */
+    canStartNewChat: status.kind === "ready" && !state.busy && !newChatBusy,
+    dismissBanner: (id: number) => dispatch({ t: "dismissBanner", id }),
+    answerPermission: (p: PendingPermission, outcome: PermissionOutcome) => dialogs.answerPermission(p, outcome),
+    answerAsk: (a: PendingAsk, result: AskUserResult) => dialogs.answerAsk(a, result),
+  };
+}
+
+export type AssistantChat = ReturnType<typeof useAssistantChat>;
