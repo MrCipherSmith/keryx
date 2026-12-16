@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { MAX_RATE_HALVINGS, MAX_RETRY_AFTER_SECONDS, MAX_REVIEWERS_PER_WAVE_FULL } from "../review/caps";
-import { REVIEW_ROUND_CAP } from "../flow/review-gate";
+import { DEFAULT_REVIEW_MAX_ROUNDS, ROUND_LIMIT_REFUSAL } from "../review/desk-run-options";
 import {
   classifyRoundNeed,
   DOC_EXTENSIONS,
@@ -278,10 +278,15 @@ describe("AC8: read-only by default, --fix hands off, the ceiling is the code co
     expect(control).toContain("counts toward the ceiling");
   });
 
-  test("the round ceiling in the skill is REVIEW_ROUND_CAP", () => {
+  test("the round ceiling is keryx's launch-setting limit, never the agent's own count", () => {
     const preflight = section(SKILL, "## Preflight — before Step 0, in this order");
-    expect(preflight).toContain(`**Round ceiling.** ${REVIEW_ROUND_CAP} rounds (\`REVIEW_ROUND_CAP\`)`);
+    expect(preflight).toContain("**Round ceiling.** keryx enforces it, not you");
+    expect(preflight).toContain(`default ${DEFAULT_REVIEW_MAX_ROUNDS}`);
+    expect(preflight).toContain(`\`${ROUND_LIMIT_REFUSAL}\``);
+    expect(preflight).toContain("Never stop, ask or refuse on your own count of rounds");
+    expect(preflight).toContain("Restart the review with a higher round limit");
     expect(preflight).toContain("`STATUS: BLOCKED round_cap`");
+    expect(preflight).not.toContain("REVIEW_ROUND_CAP");
   });
 });
 
@@ -461,7 +466,7 @@ describe("Flow 521 AC1-AC2: a moved head has one procedure, in SKILL.detail.md",
     expect(update).toBeGreaterThan(-1);
     expect(stop).toBeGreaterThan(update);
     expect(decide).toContain("which makes it a trusted prior round");
-    expect(bullet("- `follow`:")).toContain("then step 4 without asking: one update round per head move, and the round ceiling (5) still applies");
+    expect(bullet("- `follow`:")).toContain("then step 4 without asking: one update round per head move, and the round limit keryx enforces at `review plan` still applies");
     expect(bullet("- `ignore`:")).toContain("finish the round; the report says the review is behind");
     expect(bullet("- `ignore`:")).not.toContain("step 4");
   });
@@ -601,9 +606,10 @@ describe("the hand-written docs state the same numbers as the code", () => {
     expect(cliReference).toContain(`**${MAX_REVIEWERS_PER_WAVE_FULL}** reviewers`);
   });
 
-  test("review-with-a-record.md states the wave ceiling, the retry-after cap and the round cap", () => {
+  test("review-with-a-record.md states the wave ceiling, the retry-after cap and the round limit", () => {
     expect(guide).toContain(`${MAX_REVIEWERS_PER_WAVE_FULL} reviewers`);
     expect(guide).toContain(`${MAX_RETRY_AFTER_SECONDS} seconds`);
-    expect(guide).toContain(`(${REVIEW_ROUND_CAP} today)`);
+    expect(guide).toContain(`${DEFAULT_REVIEW_MAX_ROUNDS} by default, 0 for none`);
+    expect(guide).toContain(`\`${ROUND_LIMIT_REFUSAL}\``);
   });
 });
