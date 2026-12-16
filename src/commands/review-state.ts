@@ -39,7 +39,7 @@ export const STATE_JSON_VERSION = 1;
 
 export const STATE_USAGE = `keryx review state <verb> ... [--json] [--cwd <dir>]
   keryx review state open --pr <url> --base <sha> --head <sha> [--viewer <login>] [--session <id>] [--settings <key>] [--deadline <UTC timestamp>]
-                          [--source desktop|session|scheduled] [--on-head-move ask|follow|ignore] [--reopen]
+                          [--source desktop|session|scheduled] [--on-head-move ask|follow|ignore] [--reopen] [--fresh]
   keryx review state round --review <id> [--round <n>] [--state planning|dispatching|reconciling|ready|paused]
                            [--package <dir>] [--session <id>] [--plan <slices>,<waves>,<done>/<total>]
                            [--reviewer <role>=running|done|failed[:<findings>]]... [--usage <tokens>[,<usd>]]
@@ -52,7 +52,9 @@ export const STATE_USAGE = `keryx review state <verb> ... [--json] [--cwd <dir>]
 
 Keeps .metaproject/reviews/pr/<review-id>/review.json and journal.md. open applies the round rule: the first call opens
 round 1; the same base, head and settings key (an unknown key matches any) keeps the round and records a new session;
-otherwise round N+1. --session defaults to KERYX_REVIEW_SESSION_ID. --usage sets the round's total, it does not add.
+otherwise round N+1. round --package also records the package's round.json number as the round's prRound (the
+pull request's round, which show prints beside review.json's own number when they differ). --fresh abandons the last round when it has the same base and head (and is not published) and opens
+round N+1 on them, so a paused or stuck round restarts clean; on another range it changes nothing. --session defaults to KERYX_REVIEW_SESSION_ID. --usage sets the round's total, it does not add.
 A ready round takes only --verdict, --findings and --usage. --json prints { version: 1, review, round?, action? }
 (list: { version: 1, reviews, unreadable }). Errors print one "error: ..." line: exit 1 for a refusal, 2 when
 review.json is of another schema or version (left unchanged) or unreadable.`;
@@ -66,7 +68,7 @@ const FLAGS: Record<Verb, Options> = {
   open: {
     pr: { type: "string" }, base: { type: "string" }, head: { type: "string" }, viewer: { type: "string" },
     session: { type: "string" }, deadline: { type: "string" }, settings: { type: "string" }, source: { type: "string" },
-    "on-head-move": { type: "string" }, reopen: { type: "boolean" },
+    "on-head-move": { type: "string" }, reopen: { type: "boolean" }, fresh: { type: "boolean" },
   },
   round: {
     review: { type: "string" }, round: { type: "string" }, state: { type: "string" }, package: { type: "string" },
@@ -156,7 +158,9 @@ async function write(text: string): Promise<void> {
 
 function roundLine(round: ReviewRound): string {
   const plan = round.plan ? `, plan ${round.plan.slices}x${round.plan.waves} ${round.plan.assignments.done}/${round.plan.assignments.total}` : "";
-  return `round ${round.number} ${round.state} ${round.baseSha.slice(0, 12)}..${round.headSha.slice(0, 12)}` +
+  // review.json counts its own rounds; the package's PR round is the number Desktop and `desk-run status` show.
+  const prRound = round.prRound !== undefined && round.prRound !== round.number ? ` (PR round ${round.prRound})` : "";
+  return `round ${round.number}${prRound} ${round.state} ${round.baseSha.slice(0, 12)}..${round.headSha.slice(0, 12)}` +
     `${round.package ? `, package ${round.package}` : ""}${round.sessionId ? `, session ${round.sessionId}` : ""}${plan}` +
     `${round.verdict ? `, verdict ${round.verdict}` : ""}`;
 }
@@ -243,6 +247,7 @@ async function runVerb(verb: Verb, args: string[], seams: ReviewStateSeams): Pro
         ...(str("source") !== undefined && { source: oneOf(str("source"), REVIEW_SOURCES, "--source") as ReviewSource }),
         ...(str("on-head-move") !== undefined && { onHeadMove: oneOf(str("on-head-move"), ON_HEAD_MOVE, "--on-head-move") as OnHeadMove }),
         reopen: v.reopen === true,
+        fresh: v.fresh === true,
       }, options);
       await emit(json, result);
       return;

@@ -1,7 +1,8 @@
 import { Badge, Banner } from "../components/Status";
 import { Button } from "../components/Button";
 import type { DeskRun, DeskRunKey } from "../../../../src/review/desk-run-types";
-import { reviewNeedsViewer, type ReviewState, type ReviewSummary, type ReviewsSnapshot } from "../../../../src/review/review-entity";
+import type { DeskReviewOptions } from "../../../../src/review/desk-run-options";
+import { reviewNeedsViewer, type ReviewAttemptSummary, type ReviewState, type ReviewSummary, type ReviewsSnapshot } from "../../../../src/review/review-entity";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { EmptyState, overlayOpen, Spinner } from "../components/ui";
@@ -59,6 +60,10 @@ interface Props {
   reviewModels?: readonly ReviewLaunchModel[] | undefined;
   sessionMarks?: Readonly<Record<string, SessionMark>>;
   onResumeReview?: (key: DeskRunKey, review: ReviewSummary) => Promise<void>;
+  /** Stops a session review's turn (the composer's Stop for that session). */
+  onStopSessionReview?: ((sessionId: string) => Promise<void>) | undefined;
+  /** Abandons the session round and starts a fresh one on the same revision, with `options` when the dialog changed them. */
+  onRestartReview?: ((key: DeskRunKey, review: ReviewSummary, attempt: ReviewAttemptSummary, options?: DeskReviewOptions) => Promise<void>) | undefined;
   onCheckReviewRouting?: ((sessionId: string) => Promise<void>) | undefined;
   onChoosePullRequest?: (() => void) | undefined;
   /** Given while no pull request can be chosen: with no reviews it replaces "Choose a pull request" and the body text. */
@@ -69,6 +74,8 @@ interface Props {
   /** "Fix findings" in a Review panel: the PR card, the list's repository (to bind the PR's session) and the prompt to prefill. */
   onFixFindings?: ((card: ReviewCard, repository: { repo: string; repositoryId: string }, prompt: string,
     fixRoundPrompt: (flow: FixFindingsFlow) => string) => void) | undefined;
+  /** "Diagnose" in a Review panel: runs `keryx review doctor --pr <the pull request>` in a terminal tab. */
+  onDiagnose?: ((repo: string, number: number) => void) | undefined;
   load?: typeof fetchReviews;
   runCommand?: typeof reviewRun | undefined;
   publishCommand?: typeof reviewPublish | undefined;
@@ -136,7 +143,7 @@ export function ReviewsView(props: Props) {
     selectRepo={selectRepo} focusRepo={setRepo} pending={pending} settlePending={settlePending} />;
 }
 
-function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onVerifiedList, reloadSignal, rulesTarget: boardRules, flows, reviewModels, sessionMarks, onResumeReview, onCheckReviewRouting, onChoosePullRequest, pullRequestsUnavailable, onOpenOriginSession, onOpenReviewSession, onOpenFlow, onFixFindings,
+function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onVerifiedList, reloadSignal, rulesTarget: boardRules, flows, reviewModels, sessionMarks, onResumeReview, onStopSessionReview, onRestartReview, onCheckReviewRouting, onChoosePullRequest, pullRequestsUnavailable, onOpenOriginSession, onOpenReviewSession, onOpenFlow, onFixFindings, onDiagnose,
   load = fetchReviews, runCommand, publishCommand, rulesCommand = reviewRules, repo, selectRepo, focusRepo, pending, settlePending }: Props & RepositoryProps) {
   const [read, setRead] = useState<ReadState>({ snapshot: null, error: "", loading: true, request: 0 });
   const [attempt, setAttempt] = useState(0);
@@ -413,8 +420,8 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
         </EmptyState>)}
     </section>
     {active && review && target && <ReviewPanel key={review.id} cwd={cwd} target={target} review={review} reviewIntent={selected?.intent} onIntentConsumed={consumeIntent}
-      onOpenOriginSession={onOpenOriginSession} onResumeReview={onResumeReview} onCheckReviewRouting={onCheckReviewRouting} flows={flows} reviewModels={reviewModels} runCommand={runCommand} publishCommand={publishCommand} onRunSnapshot={observeRuns}
-      onAccessLost={accessLost} onOpenReviewSession={onOpenReviewSession} onOpenFlow={onOpenFlow} onFixFindings={fixFindings} onRefresh={refresh}
+      onOpenOriginSession={onOpenOriginSession} onResumeReview={onResumeReview} onStopSessionReview={onStopSessionReview} onRestartReview={onRestartReview} onCheckReviewRouting={onCheckReviewRouting} flows={flows} reviewModels={reviewModels} runCommand={runCommand} publishCommand={publishCommand} onRunSnapshot={observeRuns}
+      onAccessLost={accessLost} onOpenReviewSession={onOpenReviewSession} onOpenFlow={onOpenFlow} onFixFindings={fixFindings} onDiagnose={onDiagnose} onRefresh={refresh}
       width={panelWidth} onResize={setPanelWidth} onClose={() => setSelected(null)} />}
   </div>;
 }

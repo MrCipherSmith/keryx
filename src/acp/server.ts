@@ -188,7 +188,7 @@ import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-fee
 import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, type AcpShellRosterInput } from "./shell-roster";
 import type { ShellConfirmAction, ShellView } from "./shell-views";
 import type { FlatPickerProvider } from "../harness/routing/table";
-import { ROUTING_AVAILABILITY_TTL_MS } from "../harness/routing/snapshot-adapter";
+import { createSessionRoutingCatalogue } from "../harness/routing/session-catalogue";
 import { withSessionProvider } from "../commands/spawn-deps";
 import { createProvidersHandlers, type AcpProvidersSeams } from "./providers";
 import { createRoutingHandlers } from "./shell-routing";
@@ -197,8 +197,8 @@ import { createVoiceRecapHandlers } from "./shell-voice-recap";
 import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
-import { readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
-import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
+import { hostedReviewForTurn, readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
+import { hasReadySoloReview, resumeSessionReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
 import { ChildChannel, clientManagesChildren, managedStartModeRefusal, type ChildChannelDeps } from "./child-channel";
@@ -1935,10 +1935,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   function refreshModelChoicesAfterProviderChange(): void {
     const source = options.models;
     if (source === undefined || stopping) return;
-    if (options.routingProviders) {
-      routingRefreshNeeded = true;
-      routingProviders = [];
-    }
+    routingCatalogue?.invalidate();
     listingGeneration += 1;
     listedChoices = undefined;
     listing = undefined;
@@ -2417,42 +2414,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
   }
 
-  let routingProviders: readonly FlatPickerProvider[] | undefined;
-  let routingRefresh: Promise<void> | undefined;
-  let routingRefreshNeeded = false;
-  let routingForceRetry = false;
-  let routingRefreshFailedAt: number | undefined;
-  function freshRoutingProvider(provider: FlatPickerProvider, now: number): boolean {
-    const age = now - Date.parse(provider.observedAt ?? "");
-    return age >= 0 && age < ROUTING_AVAILABILITY_TTL_MS;
-  }
-  function refreshRoutingProviders(): Promise<void> {
-    const load = options.routingProviders;
-    if (!load) return Promise.resolve();
-    if (routingRefresh) return routingRefresh;
-    const now = Date.now();
-    const retryAge = routingRefreshFailedAt === undefined ? Infinity : now - routingRefreshFailedAt;
-    // Only a recent failure skips the load. Rows held here that are still within the availability window do not: the
-    // catalogue is a cache shared with other keryx processes, and one of them (a forced refresh, a command this
-    // session ran) may have written a newer one since. The loader serves a fresh cache from disk without a network
-    // call, so a route is decided on the catalogue as it is now, the same one `keryx review tier` reads when it plans.
-    if (!routingRefreshNeeded && retryAge >= 0 && retryAge < 10_000) return Promise.resolve();
-    const force = routingRefreshNeeded || routingForceRetry;
-    routingRefreshNeeded = false;
-    return routingRefresh = Promise.resolve().then(() => load(force)).then(providers => {
-      routingRefreshFailedAt = providers.length === 0 ? Date.now() : undefined;
-      routingForceRetry = false;
-      if (!routingRefreshNeeded) routingProviders = providers;
-    }, () => {
-      routingRefreshFailedAt = Date.now();
-      routingForceRetry = force;
-      options.logError("acp: could not refresh the provider catalogue for model routing");
-    }).finally(() => {
-      routingRefresh = undefined;
-      // Existing waiters must also wait for changes that arrived mid-refresh.
-      if (routingRefreshNeeded) return refreshRoutingProviders();
-    });
-  }
+  // The catalogue this server's sessions route their subagents from, kept current (`session-catalogue.ts`): the same
+  // one `keryx review tier` reads when it plans a dispatch from inside a session.
+  const routingCatalogue = options.routingProviders === undefined ? undefined
+    : createSessionRoutingCatalogue(options.routingProviders, {
+        onError: () => options.logError("acp: could not refresh the provider catalogue for model routing"),
+      });
 
   /** Each session's MCP trust grants (`trustedMcpTools`), never persisted; dropped with the session. */
   const mcpGrants = new Map<string, SessionMcpGrants>();
@@ -2494,20 +2461,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         if (providerId === binding.providerId && modelId === binding.modelId) return binding.provider;
         throw new Error(`keryx acp has no provider factory for ${providerId}/${modelId}; a subagent runs on its parent's model here`);
       },
-      ...(options.routingProviders ? { refreshRoutingProviders } : {}),
+      ...(routingCatalogue ? { refreshRoutingProviders: routingCatalogue.refresh } : {}),
       getDetectedProviders: (lookup) => {
-        const now = Date.now();
         // Expiry triggers refresh for new routes. Active routes still respect
         // newer probe results and explicit credential invalidation.
-        const verified = (lookup?.forActiveRoute
-          ? routingProviders
-          : routingProviders?.filter(provider => freshRoutingProvider(provider, now))) ?? [];
-        if (verified.length > 0) {
-          const providerId = parent().providerId;
-          return verified.some(entry => entry.name === providerId)
-            ? verified
-            : [{ name: providerId, models: [] }, ...verified];
-        }
+        const verified = routingCatalogue?.rows(parent().providerId, lookup);
+        if (verified !== undefined) return verified;
         const byProvider = new Map<string, string[]>();
         for (const choice of listedChoices ?? []) byProvider.set(choice.providerId, [...(byProvider.get(choice.providerId) ?? []), choice.modelId]);
         const fallback = withSessionProvider(
@@ -2813,7 +2772,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   function appendInjectedNotes(sessionId: string, notes: readonly string[], method: string, what: string): void {
     const state = registry.get(sessionId);
     if (state === undefined || notes.length === 0) return;
-    for (const note of notes) state.history.push({ role: "user", content: note, provenance: "harness", injected: true });
+    // Stamped on arrival: a message without `ts` is given the time of whichever write persists it, and again
+    // on every later write, so a note would drift to the time of a later prompt.
+    const arrivedAt = new Date().toISOString();
+    for (const note of notes) state.history.push({ role: "user", content: note, provenance: "harness", injected: true, ts: arrivedAt });
     syncAcpArchive(state.archive, state.history);
     if (!registry.canPersist(sessionId)) return;
     try {
@@ -3238,7 +3200,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // A review's turn replaces what the session held for the review before it; one sent without settings holds none,
     // so an earlier review's model pools never route a later review's reviewers.
     if (managedReview) {
-      const hosted: HostedSessionReview = reviewOptions ? { options: reviewOptions } : {};
+      // A Continue or Resume carries no settings: it keeps the ones this session holds for the same review.
+      const hosted: HostedSessionReview = hostedReviewForTurn(managedReview.reviewId, reviewOptions, sessionReviewOf(sessionId));
       sessionReviews.set(sessionId, hosted);
       if (registry.canPersist(sessionId)) writeHostedSessionReview(state.handle.dir, hosted);
     }
@@ -3419,6 +3382,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const turnMark = sessionTurnMarker();
     turnMark.open(registry.canPersist(sessionId) ? state.handle.dir : undefined);
     try {
+      // The operator continues a review that a Stop or a turn end left paused: it is in progress again, in review.json
+      // and in the Reviews list. Best effort; a round this session does not own is left as it is.
+      if (managedReview && registry.canPersist(sessionId)) {
+        await resumeSessionReview(state.resolvedRoot, sessionId, managedReview, () => registry.canPersist(sessionId), (message) => options.logError(`acp: ${message}`));
+      }
       // The dials `session/new`/`session/load` started — bounded by each
       // server's handshake budget — must have settled before the turn, or the
       // first turn would search an empty catalog. Awaited only AFTER the slot

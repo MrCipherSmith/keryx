@@ -45,6 +45,16 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment_retry.outputs.page_url || steps.deployment.outputs.page_url }}
+    # Pages takes one deployment at a time: a second one created while another
+    # is in progress gets a 400 ("due to in progress deployment"), and the retry
+    # below fails the same way because the first is still running (2026-12-16,
+    # 5cd1b05a2 pushed five minutes after 8ef71ffd4). This group queues the
+    # deploy behind the running one instead. `cancel-in-progress: false` lets a
+    # started deployment finish; GitHub keeps one pending run and cancels the
+    # older pending ones, which is fine because each deploys all of `main`.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 

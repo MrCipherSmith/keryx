@@ -1153,17 +1153,23 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
 
   // ---- user actions -------------------------------------------------------
 
-  /** Stop the shown session's turn only; every other session keeps running. */
-  const interruptShown = useCallback((pauseQueue: boolean) => {
+  /** Stop one held session's turn; every other session keeps running. False when this window does not hold it. */
+  const interruptSession = useCallback((sessionId: string | null, pauseQueue: boolean) => {
     const l = live.current;
-    const sessionId = l.reg.shown;
     const client = l.client;
-    if (!client || !sessionId || !l.reg.held.has(sessionId)) return;
+    if (!client || !sessionId || !l.reg.held.has(sessionId)) return false;
     if (pauseQueue && winRef.current.convs[sessionId]?.queue.length) dispatch({ t: "queuePause", sessionId, paused: true });
     client.notify("session/cancel", { sessionId });
     dialogs.dropTurn(sessionId);
+    return true;
   }, [dialogs, dispatch]);
+  /** Stop the shown session's turn only; every other session keeps running. */
+  const interruptShown = useCallback((pauseQueue: boolean) => {
+    interruptSession(live.current.reg.shown, pauseQueue);
+  }, [interruptSession]);
   const cancel = useCallback(() => interruptShown(true), [interruptShown]);
+  /** The composer's Stop for a session that need not be shown (a review card's or the Reviews panel's Stop). */
+  const cancelSession = useCallback((sessionId: string) => interruptSession(sessionId, true), [interruptSession]);
 
   /**
    * Show a session: local when the window holds it, session/load otherwise. Nothing is cancelled or released.
@@ -1716,6 +1722,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       if (sessionId) dispatch({ t: "queuePause", sessionId, paused: false });
     },
     cancel,
+    cancelSession,
     newSession,
     loadSession,
     showHeldSession,

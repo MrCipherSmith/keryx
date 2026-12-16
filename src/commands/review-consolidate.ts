@@ -205,7 +205,7 @@ export async function runConsolidate(args: string[], deps: { rejectUnknownFlags:
   const dryRun = args.includes("--dry-run");
   await checkOutputAlias(findingsFile, dispositionsFile);
   if (!dryRun) {
-    await assertPackageWriteAuthorized(packageDir, process.env, { cwd: packageDir });
+    await assertPackageWriteAuthorized(packageDir, process.env, { cwd });
     if (!(await mayOverwrite(findingsFile, args.includes("--force")))) {
       throw new Error(`${findingsFile} was not written by \`keryx review consolidate\` (for example \`review ingest\` wrote it); pass --force to replace it, or --out <other file>.`);
     }

@@ -6,9 +6,10 @@ import path from "node:path";
 import { readProcessIdentity } from "../lib/hub-machine/process-identity";
 import { deskOptionsKey, type DeskReviewOptions } from "./desk-run-options";
 import { PUBLICATION_DRAFT, PUBLICATION_RECEIPT, PUBLICATION_SKIPPED } from "./desk-publication-types";
-import { DeskRunStore, scheduledRunOutcomes } from "./desk-run-store";
-import type { DeskFinish } from "./desk-run-types";
+import { DeskRunStore, scheduledRunOutcomes, SESSION_ATTEMPT_CANCEL, SESSION_ATTEMPT_CONTINUE } from "./desk-run-store";
+import type { DeskFinish, DeskRun } from "./desk-run-types";
 import { applyDeskLifecycle } from "./desk-run-lifecycle";
+import { newerRoundOf } from "./update-round";
 
 const key = {
   repo: "org/repo",
@@ -63,6 +64,78 @@ const finish: DeskFinish = {
     findings: { blocker: 1, major: 0, minor: 0, info: 0 },
   },
 };
+
+/** A session's attempt as `registerSessionPackage` records it (flow 521): no Desktop worker runs it. */
+function sessionAttempt(id: string, state: "running" | "partial", sessionId = "7e3d06ec-76b0-4a08-8110-188a51944032") {
+  store.recordSession("/project", key, {
+    id, source: "session", sessionId, scope: "review-autonomous/fixed-pr/v2", ...revision, state,
+    phase: "Session review in progress", reason: "Review started in an agent session.",
+    createdAt: "2026-12-16T07:23:00.000Z", startedAt: "2026-12-16T07:23:00.000Z", finishedAt: null, result: null,
+  });
+  return store.byId(id)!;
+}
+
+test("desk-run continue of a session's attempt says it runs in a session, not that it is stale", () => {
+  const paused = sessionAttempt("11111111-1111-4111-8111-111111111111", "partial");
+  expect(() => store.continuationSource(key, paused.run.id)).toThrow(SESSION_ATTEMPT_CONTINUE);
+  expect(() => store.continuationSource(key, paused.run.id)).not.toThrow("stale:");
+  // Another account still gets the access refusal first: the session wording never reveals someone else's attempt.
+  expect(() => store.continuationSource(other, paused.run.id)).toThrow("access:");
+});
+
+test("desk-run cancel of a running session attempt is refused instead of leaving it cancelling for good", () => {
+  const running = sessionAttempt("22222222-2222-4222-8222-222222222222", "running");
+  expect(() => store.cancel(key, running.run.id)).toThrow(SESSION_ATTEMPT_CANCEL);
+  expect(store.byId(running.run.id)?.run.state).toBe("running");
+});
+
+test("a session attempt an earlier cancel left cancelling settles at the session's turn end", () => {
+  const sessionId = "7e3d06ec-76b0-4a08-8110-188a51944032";
+  const stuck = sessionAttempt("33333333-3333-4333-8333-333333333333", "running", sessionId);
+  stuck.run.state = "cancelling";
+  store.save(stuck);
+  store.settleSessionDrafts("/project", sessionId);
+  expect(store.byId(stuck.run.id)?.run).toMatchObject({ state: "partial", phase: "Session review paused" });
+});
+
+test("a session draft the turn end paused runs again when the operator continues the review", () => {
+  const sessionId = "7e3d06ec-76b0-4a08-8110-188a51944032";
+  const mine = sessionAttempt("44444444-4444-4444-8444-444444444444", "running", sessionId);
+  const elsewhere = sessionAttempt("55555555-5555-4555-8555-555555555555", "running", "another-session");
+  store.settleSessionDrafts("/project", sessionId);
+  store.settleSessionDrafts("/project", "another-session");
+  expect(store.byId(mine.run.id)?.run).toMatchObject({ state: "partial", phase: "Session review paused" });
+  // Another range, another project and another session are not this review's draft.
+  expect(store.resumeSessionDrafts("/project", sessionId, next)).toEqual([]);
+  expect(store.resumeSessionDrafts("/other", sessionId, revision)).toEqual([]);
+  expect(store.resumeSessionDrafts("/project", "no-session", revision)).toEqual([]);
+  expect(store.resumeSessionDrafts("/project", sessionId, revision)).toEqual([mine.run.id]);
+  const resumed = store.byId(mine.run.id)!;
+  expect(resumed.run).toMatchObject({ state: "running", phase: "Session review in progress" });
+  expect(resumed.run.finishedAt).toBeFalsy();
+  expect(resumed.run.reason).toBeUndefined();
+  expect(store.byId(elsewhere.run.id)?.run).toMatchObject({ state: "partial", phase: "Session review paused" });
+  // Running already: nothing more to resume. A later turn end pauses it again.
+  expect(store.resumeSessionDrafts("/project", sessionId, revision)).toEqual([]);
+  store.settleSessionDrafts("/project", sessionId);
+  expect(store.byId(mine.run.id)?.run).toMatchObject({ state: "partial", phase: "Session review paused" });
+});
+
+test("a paused session draft that has a result or an operator decision is not resumed", () => {
+  const sessionId = "7e3d06ec-76b0-4a08-8110-188a51944032";
+  const done = sessionAttempt("66666666-6666-4666-8666-666666666666", "partial", sessionId);
+  done.run.phase = "Session review paused";
+  done.run.result = finish.result!;
+  store.save(done);
+  expect(store.resumeSessionDrafts("/project", sessionId, revision)).toEqual([]);
+  const decided = sessionAttempt("77777777-7777-4777-8777-777777777777", "running", sessionId);
+  store.settleSessionDrafts("/project", sessionId, decided.run.id);
+  const paused = store.byId(decided.run.id)!;
+  paused.run.decision = { action: "dismiss", at: "2026-12-16T08:00:00.000Z" } as never;
+  store.save(paused);
+  expect(store.resumeSessionDrafts("/project", sessionId, revision)).toEqual([]);
+  expect(store.byId(decided.run.id)?.run.state).toBe("partial");
+});
 
 test("continuing a stopped review preserves its history and keeps private guidance on the new attempt", () => {
   const old = started();
@@ -1117,4 +1190,42 @@ test("T16 B6: roundPlacements answers the placement rules from the same rows as 
   }
   expect(placements.find((item) => item.id === first.run.id)).toMatchObject({ decision: { action: "archive" }, result: { reviewed: true } });
   expect(placements.find((item) => item.id === second)).toMatchObject({ state: "failed", result: null, round: 2 });
+});
+
+test("a session attempt shows its package's PR round, while the store's own round keeps ordering the rounds", () => {
+  const sessionRun = (id: string, state: "running" | "partial"): DeskRun => ({
+    id, source: "session", sessionId: "7e3d06ec-76b0-4a08-8110-188a51944032", scope: "review-autonomous/fixed-pr/v2", ...next, state,
+    phase: "Session review", reason: "Review started in an agent session.",
+    createdAt: "2026-12-16T07:23:00.000Z", startedAt: "2026-12-16T07:23:00.000Z", finishedAt: state === "running" ? null : "2026-12-16T07:40:00.000Z", result: null,
+  });
+  const manual = store.request("/project", key, revision)!;
+  store.end(store.byId(manual)!, finish);
+  expect(store.byId(manual)?.run.round).toBe(1);
+  const id = "22222222-2222-4222-8222-222222222222";
+  // The store counts this attempt as round 2; the package says the pull request is in round 6. Round 2 orders it, 6 is shown.
+  store.recordSession("/project", key, sessionRun(id, "running"), undefined, undefined, 6);
+  expect(store.byId(id)?.run).toMatchObject({ round: 2, previousRunId: manual });
+  const later = store.request("/project", key, { ...revision, headSha: "d".repeat(40) })!;
+  expect(store.byId(later)?.run.round).toBe(3);
+  // A later registration of the same package keeps its round and the attempt it follows.
+  store.recordSession("/project", key, sessionRun(id, "partial"), undefined, undefined, 6);
+  expect(store.byId(id)?.run).toMatchObject({ round: 2, previousRunId: manual, state: "partial" });
+  const attempts = new Map(store.reviewRows(key.repositoryId, key.viewer)[0]!.attempts.map((attempt) => [attempt.id, attempt]));
+  expect(attempts.get(id)).toMatchObject({ round: 2, prRound: 6 });
+  expect(attempts.get(manual)?.prRound).toBeUndefined();
+  // The later attempt on a newer head stays the newer round, whatever number the package showed.
+  expect(newerRoundOf(store.history(key).runs, store.byId(id)!.run)).toMatchObject({ round: 3 });
+});
+
+test("a decided session attempt's round is left as the decision found it", async () => {
+  const id = "44444444-4444-4444-8444-444444444444";
+  store.recordSession("/project", key, {
+    id, source: "session", sessionId: "7e3d06ec-76b0-4a08-8110-188a51944032", scope: "review-autonomous/fixed-pr/v2", ...revision, state: "partial",
+    phase: "Session review", reason: "Reviewed.", createdAt: "2026-12-16T07:23:00.000Z", startedAt: null, finishedAt: "2026-12-16T07:40:00.000Z", result: null,
+  }, undefined, undefined, 3);
+  await applyDeskLifecycle(store, "/project", key, { action: "decide", id, decision: "close", reason: "Not needed" }, undefined);
+  const { decision: _decided, ...registered } = store.byId(id)!.run;
+  store.recordSession("/project", key, registered, undefined, undefined, 9);
+  // The store's own count orders the round (1); the package's PR round (3) is kept as the label and not replaced by 9.
+  expect(store.byId(id)?.run).toMatchObject({ round: 1, prRound: 3, closure: "closed", decision: { action: "close" } });
 });

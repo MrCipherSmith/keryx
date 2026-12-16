@@ -354,6 +354,11 @@ export const BUNDLED_GDSKILLS: BundledSkill[] = [
     "Implement hover, focus-visible, active, disabled, loading, empty, error, sparse and dense states.",
     "Verify renders at 1440, 768 and 390 px, fix the top three problems, at most three rounds; state checks not run.",
   ]),
+  skill("ux-guidelines", "quality", ["recommended", "full"], "Apply research-backed UX guidelines (NN/g, cross-checked, with confidence per rule) when building, reviewing or answering best-practice questions.", [
+    "Load the surface checklist and only the reference entries it names; cite a guideline ID for every rule applied or reported.",
+    "Keep contested guidelines contested and take review severity from ui-anti-slop.mdc or the canonical rubric, never from an impact hint.",
+    "In review mode walk the top tasks first, then report findings, what works, checks not run and the limits of an agent-only inspection.",
+  ]),
   skill("dependency-update", "quality", ["full"], "Plan and verify dependency upgrades.", [
     "Classify updates by risk.",
     "Apply small compatible groups first.",

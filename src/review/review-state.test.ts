@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  abandonReviewRound,
   appendNote,
   listReviewStates,
   markReview,
@@ -10,6 +11,7 @@ import {
   readReviewState,
   recordPublication,
   reviewJournalPath,
+  resumeManagedReviewRound,
   reviewStatePath,
   ReviewStateError,
   roundTransitionAllowed,
@@ -409,4 +411,198 @@ test("Stop writes only the explicitly targeted active round of the session holdi
   expect((await readReviewState(root, ID))?.rounds[0]?.state).toBe("planning");
   await stopManagedReviewRound(root, "s1", target, () => true);
   expect((await readReviewState(root, ID))?.rounds[0]?.state).toBe("paused");
+});
+
+describe("open --fresh", () => {
+  test("abandons the last round on the same range and opens the next one", async () => {
+    await open();
+    await updateReviewRound(root, ID, { state: "dispatching" }, opts);
+    const result = await open({ fresh: true, sessionId: "s2" });
+    expect(result.action).toBe("advanced");
+    expect(result.round).toMatchObject({ number: 2, previousRound: 1, state: "planning", sessionId: "s2" });
+    expect(result.review.rounds[0]).toMatchObject({ number: 1, state: "abandoned" });
+    expect(journal().at(-1)).toMatch(/round 1 abandoned.*round 2 advanced/);
+    expect(result.review.state).toBe("reviewing");
+  });
+
+  test("a paused round is abandoned too, and without --fresh the same open reuses it", async () => {
+    await open();
+    await stopManagedReviewRound(root, "s1", { reviewId: ID, baseSha: sha("a"), headSha: sha("b") }, () => true);
+    expect((await open()).action).toBe("reused");
+    const fresh = await open({ fresh: true });
+    expect(fresh.review.rounds.map((r) => r.state)).toEqual(["abandoned", "planning"]);
+    expect(fresh.review.rounds[0]).not.toHaveProperty("pausedFrom");
+  });
+
+  test("another range, or a published round, makes --fresh an ordinary open", async () => {
+    await open();
+    const moved = await open({ fresh: true, headSha: sha("c") });
+    expect(moved.action).toBe("advanced");
+    expect(moved.review.rounds[0]!.state).toBe("planning");
+    await recordPublication(root, ID, { verdict: "comment" }, opts);
+    const published = await open({ fresh: true, headSha: sha("c") });
+    expect(published.action).toBe("advanced");
+    expect(published.review.rounds.map((r) => r.state)).toEqual(["planning", "planning", "planning"]);
+  });
+
+  test("a first --fresh open creates round 1", async () => {
+    expect((await open({ fresh: true })).action).toBe("created");
+  });
+
+  test("works with --reopen on a closed review", async () => {
+    await open();
+    await markReview(root, ID, "closed", opts);
+    await refused(open({ fresh: true }), "refused", /closed/);
+    const result = await open({ fresh: true, reopen: true });
+    expect(result.action).toBe("advanced");
+    expect(result.review.state).toBe("reviewing");
+    expect(result.review.rounds.map((r) => r.state)).toEqual(["abandoned", "planning"]);
+  });
+
+  test("an abandoned round is final: no transition in or out, no update", async () => {
+    await open();
+    await open({ fresh: true });
+    expect(roundTransitionAllowed("abandoned", "planning")).toBe(false);
+    expect(roundTransitionAllowed("abandoned", "paused")).toBe(false);
+    expect(roundTransitionAllowed("planning", "abandoned")).toBe(false);
+    await refused(updateReviewRound(root, ID, { round: 1, verdict: "comment" }, opts), "refused", /abandoned/);
+    await refused(updateReviewRound(root, ID, { state: "abandoned" }, opts), "refused", /cannot go/);
+  });
+});
+
+describe("resume on continue", () => {
+  const target = { reviewId: ID, baseSha: sha("a"), headSha: sha("b") };
+
+  test("a paused round goes back to the state it was paused from", async () => {
+    await open();
+    await updateReviewRound(root, ID, { state: "reconciling" }, opts);
+    await stopManagedReviewRound(root, "s1", target, () => true);
+    expect((await readReviewState(root, ID))?.rounds[0]).toMatchObject({ state: "paused", pausedFrom: "reconciling" });
+    expect(await resumeManagedReviewRound(root, "s1", { ...target, round: 1 }, () => true)).toBe(true);
+    const round = (await readReviewState(root, ID))!.rounds[0]!;
+    expect(round.state).toBe("reconciling");
+    expect(round).not.toHaveProperty("pausedFrom");
+    expect(journal().at(-1)).toMatch(/resume round 1 resumed by operator \(reconciling\)/);
+    await stopManagedReviewRound(root, "s1", target, () => true);
+    expect((await readReviewState(root, ID))?.rounds[0]?.state).toBe("paused");
+  });
+
+  test("a round paused before the origin was kept resumes to dispatching with a plan, else planning", async () => {
+    await open();
+    await updateReviewRound(root, ID, { state: "paused", plan: { slices: 1, waves: 1, assignments: { done: 0, total: 2 } } }, opts);
+    expect(await resumeManagedReviewRound(root, "s1", target, () => true)).toBe(true);
+    expect((await readReviewState(root, ID))?.rounds[0]?.state).toBe("dispatching");
+    await open({ fresh: true });
+    await updateReviewRound(root, ID, { state: "paused" }, opts);
+    await resumeManagedReviewRound(root, "s1", target, () => true);
+    expect((await readReviewState(root, ID))?.rounds[1]?.state).toBe("planning");
+  });
+
+  test("a session listed in round.sessions resumes and becomes the owner", async () => {
+    await open();
+    await open({ sessionId: "s2" });
+    await stopManagedReviewRound(root, "s2", target, () => true);
+    expect(await resumeManagedReviewRound(root, "s1", target, () => true)).toBe(true);
+    expect((await readReviewState(root, ID))?.rounds[0]).toMatchObject({ state: "planning", sessionId: "s1" });
+  });
+
+  test("anything else is left untouched and never throws", async () => {
+    expect(await resumeManagedReviewRound(root, "s1", target, () => true)).toBe(false);
+    expect(existsSync(path.dirname(reviewStatePath(root, ID)))).toBe(false);
+    await open();
+    expect(await resumeManagedReviewRound(root, "s1", target, () => true)).toBe(false);
+    await stopManagedReviewRound(root, "s1", target, () => true);
+    const before = readFileSync(reviewStatePath(root, ID), "utf8");
+    const journalBefore = journal().length;
+    for (const [session, owns, fields] of [["s9", true, {}], ["s1", false, {}], ["s1", true, { round: 2 }], ["s1", true, { headSha: sha("c") }], ["s1", true, { baseSha: sha("c") }]] as const) {
+      expect(await resumeManagedReviewRound(root, session, { ...target, ...fields }, () => owns)).toBe(false);
+    }
+    expect(readFileSync(reviewStatePath(root, ID), "utf8")).toBe(before);
+    expect(journal()).toHaveLength(journalBefore);
+    await markReview(root, ID, "closed", opts);
+    expect(await resumeManagedReviewRound(root, "s1", target, () => true)).toBe(false);
+  });
+
+  test("an abandoned round is never resumed", async () => {
+    await open();
+    await stopManagedReviewRound(root, "s1", target, () => true);
+    await open({ fresh: true });
+    expect((await readReviewState(root, ID))?.rounds[0]?.state).toBe("abandoned");
+    await updateReviewRound(root, ID, { state: "ready" }, opts);
+    expect(await resumeManagedReviewRound(root, "s1", target, () => true)).toBe(false);
+    await refused(stopManagedReviewRound(root, "s1", target, () => true), "refused", /owns/);
+  });
+});
+
+describe("operator decisions end the round (abandonReviewRound)", () => {
+  const decided = { repo: "org/repo", number: 7, viewer: "Alice", baseSha: sha("a"), headSha: sha("b"), reason: "closed by the operator" };
+
+  test("a paused round on the attempt's range is abandoned with the reason, and the next open on that head opens a new round", async () => {
+    await open();
+    await updateReviewRound(root, ID, { state: "paused" }, opts);
+    const result = await abandonReviewRound(root, decided, opts);
+    expect(result).toEqual({ action: "abandoned", reviewId: ID, round: 1 });
+    const stored = await readReviewState(root, ID);
+    expect(stored?.rounds[0]).toMatchObject({ state: "abandoned", abandonedReason: "closed by the operator" });
+    expect(stored?.rounds[0]?.pausedFrom).toBeUndefined();
+    expect(journal().at(-1)).toMatch(/ abandon round 1 abandoned: closed by the operator$/);
+    await refused(updateReviewRound(root, ID, { state: "planning" }, opts), "refused", /abandoned \(closed by the operator\)/);
+    const reopened = await open({ sessionId: "s2" });
+    expect(reopened.action).toBe("advanced");
+    expect(reopened.round).toMatchObject({ number: 2, previousRound: 1, state: "planning", sessionId: "s2" });
+  });
+
+  test("a ready, published or other-range round is left alone, with no journal line", async () => {
+    expect(await abandonReviewRound(root, decided, opts)).toMatchObject({ action: "unchanged", why: expect.stringMatching(/no review\.json/) });
+    await open();
+    const lines = journal().length;
+    expect(await abandonReviewRound(root, { ...decided, headSha: sha("c") }, opts)).toMatchObject({ action: "unchanged", why: expect.stringMatching(/not this attempt's range/) });
+    expect(await abandonReviewRound(root, { ...decided, viewer: "bob" }, opts)).toMatchObject({ action: "unchanged" });
+    await updateReviewRound(root, ID, { state: "ready" }, opts);
+    expect(await abandonReviewRound(root, decided, opts)).toMatchObject({ action: "unchanged", why: expect.stringMatching(/already ready/) });
+    await open({ headSha: sha("c") });
+    await recordPublication(root, ID, { verdict: "comment" }, opts);
+    expect(await abandonReviewRound(root, { ...decided, headSha: sha("c") }, opts)).toMatchObject({ action: "unchanged", why: expect.stringMatching(/published/) });
+    // The ready update, the second open and the publication; no line for the refusals.
+    expect(journal()).toHaveLength(lines + 3);
+    expect((await readReviewState(root, ID))?.rounds.map((round) => round.state)).toEqual(["ready", "planning"]);
+  });
+
+  test("an already abandoned round stays as it was", async () => {
+    await open();
+    await abandonReviewRound(root, decided, opts);
+    const before = readFileSync(reviewStatePath(root, ID), "utf8");
+    expect(await abandonReviewRound(root, { ...decided, reason: "archived by the operator" }, opts))
+      .toMatchObject({ action: "unchanged", why: expect.stringMatching(/already abandoned/) });
+    expect(readFileSync(reviewStatePath(root, ID), "utf8")).toBe(before);
+  });
+
+  test("a review recorded without a viewer is found when the viewer's own is missing", async () => {
+    await openReviewRound(root, { pr, baseSha: sha("a"), headSha: sha("b"), sessionId: "s1" }, opts);
+    expect(await abandonReviewRound(root, decided, opts)).toEqual({ action: "abandoned", reviewId: "org-repo-7", round: 1 });
+  });
+});
+
+describe("the package's PR round (prRound)", () => {
+  function pkg(name: string, round?: number): string {
+    const dir = path.join(root, ".metaproject", "reviews", name);
+    mkdirSync(dir, { recursive: true });
+    if (round !== undefined) writeFileSync(path.join(dir, "round.json"), JSON.stringify({ v: 1, round }));
+    return path.relative(root, dir);
+  }
+
+  test("--package records the package's round.json number beside review.json's own", async () => {
+    await open();
+    const result = await updateReviewRound(root, ID, { package: pkg("r6", 6) }, opts);
+    expect(result.round).toMatchObject({ number: 1, prRound: 6, package: ".metaproject/reviews/r6" });
+    expect(journal().at(-1)).toMatch(/package \.metaproject\/reviews\/r6 \(PR round 6\)/);
+    expect((await readReviewState(root, ID))?.rounds[0]?.prRound).toBe(6);
+  });
+
+  test("a package without a round.json leaves no PR round, and other fields keep the recorded one", async () => {
+    await open();
+    await updateReviewRound(root, ID, { package: pkg("r6", 6) }, opts);
+    expect((await updateReviewRound(root, ID, { state: "dispatching" }, opts)).round.prRound).toBe(6);
+    expect((await updateReviewRound(root, ID, { package: pkg("bare") }, opts)).round.prRound).toBeUndefined();
+  });
 });

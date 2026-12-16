@@ -5615,7 +5615,7 @@ keryx review agents result --run-dir <dir> --dispatch <id>
 keryx review attach --flow <id> --target <kind> --target-ref <ref> [--head <sha>]
                     [--reviewers a,b] [--report <path>] [--automatic]
 keryx review start --target <kind> --target-ref <ref> [--head <sha>] [--reviewers a,b] [--report <path>] [--style] [--with-role <role>]
-                   [--memory-query "<query>"] [--automatic]
+                   [--memory-query "<query>"] [--automatic] [--max-rounds <n>]
 keryx review ingest --report <path> [--flow <id>] --target-ref <ref> [--head <sha>] [--automatic]
                     [--verifications <file|->] [--verification-mode off|annotate|filter]
                     [--premises <file|->]...
@@ -5671,7 +5671,7 @@ keryx review severity-audit --package <review-dir> [--dry-run] [--json]
 keryx review context-collect --repo <owner/repo> --pr <n> --package <review-dir> [--self <login>] [--checks <gh-checks.json>] [--json]
 keryx review compare-reference --reference <report.md> --package <review-dir> [--input <dir>] [--json]
 keryx review estimate --package <review-dir> [--manifest <slices/manifest.json>] [--confirm --quote "<words>"] [--json]
-keryx review plan --target <pr-url|branch> [--ref <base>] [--head <sha>] [--host keryx-shell|claude-code|codex|other] [--memory-query "<query>"] [--unattended] [--json]
+keryx review plan --target <pr-url|branch> [--ref <base>] [--head <sha>] [--host keryx-shell|claude-code|codex|other] [--memory-query "<query>"] [--unattended] [--max-rounds <n>] [--json]
 keryx review plan-eval --diff <file|base..head> [--findings <file>] [--roles a,b] [--json]
 keryx review verdict <review-id-or-path> [--raw <dir>] [--json]
 keryx review confirm-plan --package <review-dir> [--answered-by <source>:<ref> --answer-text "<words>" --question-text "<question>"]
@@ -5705,6 +5705,9 @@ keryx review coverage --package <review-dir> [--json]
 keryx review complete ... [--waive-coverage "<operator quote>"] [--head <sha>] [--waive <item> "<operator quote>"]...   (card review_complete)
 keryx review readiness <review-id-or-path> [--json]
 keryx review publish <review-id-or-path> [--event COMMENT|REQUEST_CHANGES|APPROVE] [--partial] [--yes]
+keryx review release <review-id-or-path|desktop-review-id> [--session <session-id>]
+keryx review state open|round|publish|mark|note|show|list ... [--json] [--cwd <dir>]
+keryx review doctor [--pr <url|number>] [--viewer <login>] [--json] [--repair] [--exit-zero] [--cwd <dir>]
 ```
 
 Review V3 uses one foreground owner process for ordinary terminals and external harnesses. `serve` prints an explicit
@@ -5795,6 +5798,74 @@ wider one counts. `KERYX_REVIEW_PR_BASE=off` skips the `gh` read.
 | `checkouts` | List the scratch checkouts review rounds left behind: linked worktrees of this project inside its review packages (`.metaproject/reviews/<package>/…`) and copies of such checkouts in Keryx Desktop's attempt store. It removes nothing unless `--remove` is passed. `--remove` deletes the checkouts of closed rounds and every attempt copy; a package checkout goes through `keryx worktree remove`, so git forgets it too. `--include-open` (with `--remove`) also deletes the checkouts of rounds that are not closed, which may still be reading them. The round's report, findings and evidence are not touched. Uncommitted and untracked files in a removed checkout are discarded with it, and removal is not undone. Closing a round already removes its own checkout; this command is for what earlier versions left and for rounds that were never closed. `--idle-days <n>` (with `--remove` or `--schedule`) also deletes the checkout of a round that is not closed once nothing at the top of its package changed for `<n>` days. `--schedule daily` hands the removal to a running `keryx serve`: once per UTC day it deletes, with no further question, what `--remove` deletes plus what `--idle-days` allows, for this project and the attempt store. Nothing runs while `keryx serve` is stopped, and a day whose pass failed is not retried until the next day. Stopping `keryx serve` during a pass ends it after the checkout it is on, and the next `keryx serve` that day removes the rest. If the process dies during a pass, a `keryx serve` started later on the same machine runs that day's pass again, once; a serve on another machine or in another container that shares the directory cannot tell whether the first is still running and leaves the day alone. A removal writes down the checkout it is deleting before it starts, so what a removal that was cut off leaves behind is listed as such and deleted by the next removal, whatever the round's state. A directory at the top of a package or of an attempt's package that git does not list and no removal recorded, but that holds part of this project's committed tree (entries named like its top level, nothing else beyond what the project's ignore rules cover, and at least five files in their committed places; when less is left, a few files all in their committed places, or only directories the committed tree has) is listed as looking like what is left of a checkout: a removal cut off under an earlier version leaves that. `--include-remnants` (with `--remove`) deletes such directories; without it they are kept, and the daily removal never deletes them. The entry is a file in `.metaproject/data/review-checkouts/` that git does not track; an entry git tracks is ignored. `--unschedule` stops it. With a schedule set, the listing also says what the last pass did. |
 | `compare-reference` | Compare a reference report's items with a package (`keryx review compare-reference --reference <report.md> --package <review-dir> [--input <dir>] [--json]`), per item: **A** the role that would find it was not run, **B** the role ran and nothing matches, **C** it was seen and lost after the answer (`--input` supplies the raw reviewer replies), **D** it was kept, with its severity, **E** the reference ran a mutant and this package has no mutation pass. |
 | `import` | The review-shaped spelling of `keryx skills import --module review`: same importer, same rules, module implied (`keryx review import --from <package-dir\|tree> [--only <glob>]... [--dry-run] [--force] [--allow-flagged] [--json]`). A tree of several packages is refused, with the candidate list, until `--only <glob>` (repeatable, matched against the package directory name as it is on disk; an empty value is an error) says which ones: every package in module `review` is dispatched as a reviewer. The package is written under the slug of its directory name, and two selected directories that slug to one destination are refused. A `deprecated: true` package is skipped in a tree import, a bundled name is skipped unless `--force`, and a reviewer with no path trigger — no `metadata.paths` and no glob in its description; a lone literal file path is not one — is imported with a `paths: none` warning. More warnings can follow a row: a `metadata.flags` entry dropped as not a flag; a flag that exactly one existing project reviewer carries, which becomes a family flag for both; and, on a `--force` overwrite, a family flag the new version drops that leaves one other reviewer its only carrier. A package directory with no letter or digit is refused, and so is any destination behind a symlink that resolves outside the project — before anything is written, `--dry-run` included. Also copies the `<dir>/<name>.mdc` rules the skills cite from the overlay's `rules/`: a rule the project lacks goes to `.metaproject/rules/<dir>/<name>.mdc`; one whose reference is already answered by a file with other content, or a `core/` rule keryx ships under the same name, goes to the reference's project slot `.metaproject/rules/project/<dir>/<name>.mdc` (statuses `differs`, `imported-project`; `core/x.mdc` → `rules/project/core/x.mdc`), which a reviewer's reference resolves to first. `rules/core` is rewritten by `keryx init`, `keryx update` and the legacy-profile `keryx skills install` (the manifest form with `--target keryx-shell` skips an existing file it did not record unless `--force`); `rules/project` is written by none of them. A file lying directly in `rules/project/` answers only a literal `project/<name>.mdc` citation. Re-run it over an existing import to fetch only the rules. The security gate runs on every `SKILL.md` and rule while the import is planned, `--dry-run` included: a secret is redacted and the row says so, and a file with a prompt-injection finding is `refused` (`would-refuse` on a dry run), writes nothing and leaves the rest of the import going, unless `--allow-flagged` is passed after you have read it (see [`skills import`](#skills)). That holds with the security module disabled too (the import runs the injection detector itself). A rule cited only by refused packages is not written (`skipped — cited only by a refused package`). A real run with any `refused` row prints every row and exits `1`; a dry run exits `0`. Undo with `keryx skills remove review/<name>`. |
+
+### Desktop review state, release and doctor
+
+A Desktop or session review of a pull request keeps its own record, `review.json` and `journal.md` under
+`.metaproject/reviews/pr/<review-id>/`, next to the review package. The commands below read and change that record.
+
+**One round number.** `review.json` carries the pull request's round as `prRound`, the number in the package's
+`round.json`. Desktop, `desk-run status` and `review doctor` show that number. `review.json` also counts its own rounds;
+when the two differ, `state show` prints both: `round 1 (PR round 6)`.
+
+`keryx review state <verb> ... [--json] [--cwd <dir>]` verbs:
+
+| Verb | Description |
+|---|---|
+| `open --pr <url> --base <sha> --head <sha> [--viewer <login>] [--session <id>] [--settings <key>] [--deadline <UTC timestamp>] [--source desktop\|session\|scheduled] [--on-head-move ask\|follow\|ignore] [--reopen] [--fresh]` | Opens a round. The first call opens round 1. The same base, head and settings key keeps the round and records the new session; anything else opens round N+1. `--fresh` abandons the last round when it has the same base and head and is not published (round state `abandoned`), then opens the next round on them, so a paused or stuck round restarts clean. On another range `--fresh` changes nothing. `--session` defaults to `KERYX_REVIEW_SESSION_ID`. |
+| `round --review <id> [--round <n>] [--state planning\|dispatching\|reconciling\|ready\|paused] [--package <dir>] [--session <id>] ...` | Updates a round. `--package` also records the package's `round.json` number as the round's `prRound`. A `ready` round takes only `--verdict`, `--findings` and `--usage`. |
+| `publish`, `mark`, `note` | Record a published verdict, mark the review `stale`, `closed` or `ready`, or add a journal note. |
+| `show --review <id> \| --pr <url> [--viewer <login>]`, `list [--pr <url>]` | Print one review or list them. `--json` prints `{ version: 1, review, round?, action? }`. |
+
+Errors print one `error: ...` line. Exit 1 is a refusal; exit 2 means `review.json` is of another schema or version, or
+unreadable. In both cases the file is left unchanged.
+
+**Write access after a release.** The session listed in a review's current round may write that round's package even
+after its binding was released (`review release`, or a binding lost to a crash). It does not need a new package or a new
+`review start`. A closed package stays read-only whatever the round says.
+
+`keryx review release <review-id-or-path|desktop-review-id> [--session <session-id>]` unbinds a session from an
+unfinished review so the shell completion gate stops holding its turn. It does not close or delete the package: the
+package stays `draft`. The argument is a package (id or path) or the id of a Desktop review (the id `review state list`
+prints, such as `<owner>-<repo>-<pr>-<viewer>`). A Desktop round that never got a package is released by that id, and
+the command prints `the round has no package; nothing was closed`. The session is `--session`, else
+`KERYX_REVIEW_SESSION_ID` (a Desktop or ACP shell sets it). At the operator's terminal, with neither, it releases every
+session bound to the review: those whose binding names the package, and the sessions of the Desktop review's current
+round. `--session` takes a UUID.
+
+`keryx review desk-run decide` with `close`, `archive` or `delete` on a session attempt also abandons that attempt's
+`review.json` round, so the next Desktop launch on the same head opens a new round instead of reusing the one you
+dismissed. The decision's record says what happened: `abandoned round 2 of <id>`, `unchanged: <why>` or
+`failed: <why>`. A failure never undoes the decision. `complete` and `restore` do not touch the round.
+
+**Round limit.** keryx enforces the number of rounds of one pull request, not the agent. `keryx review start` and
+`keryx review plan` refuse a round whose number is over the limit before any package is created, with one line starting
+`Round limit reached:` that names the round, the limit and how to raise it. `--max-rounds <n>` sets the limit; `0` means
+no limit. Without the flag the limit is the `maxRounds` launch setting of the Desktop review the command runs in
+(default 5, `0` = none), else 5. `review plan` passes the flag to `review start` and stops with the same line.
+
+**`keryx review doctor [--pr <url|number>] [--viewer <login>] [--json] [--repair] [--exit-zero] [--cwd <dir>]`** reads
+every store that holds a piece of a review (`review.json`, the Desktop attempt store, the review packages, the session
+bindings and release stamps, stray `.metaproject` directories) and lists what disagrees, each finding with its severity
+(`error`, `warning` or `info`) and the one command that fixes it.
+
+- `--pr <url>` diagnoses one pull request; a bare number (`42` or `#42`) takes the repository from the project's GitHub
+  remote. Without `--pr` it summarises every pull request that has a `review.json` in the project (current round, state,
+  findings by severity), then the findings per pull request and the project's own.
+- Findings include: `round-number-drift` (the stores number the current round differently), `state-disagree`
+  (`review.json` and the Desktop attempt disagree about the round), `attempt-stuck-cancelling`, `round-package-unusable`,
+  `binding-dangling`, `stray-metaproject`, `no-review-json` and `nothing-found`. `session-released-unbound` is an `info`
+  note: a released session of the current round still writes through `review.json`, so nothing needs doing.
+- Without `--repair` nothing is written. `--repair` applies only safe, reversible fixes and prints each: it moves a stray
+  `.metaproject` aside, removes a binding that names a missing or closed package, and settles a `cancelling` session
+  attempt to `partial`. It never deletes a package, never changes `review.json` and never calls GitHub.
+- Exit 0 when no warning or error remains, 1 otherwise; `info` notes do not count. `--exit-zero` exits 0 whatever it
+  found, for a runner that reads a non-zero exit as the command failing. `--json` prints the same data
+  (`version: 1`).
+
+The same diagnosis is available as `/review doctor [<pull request url> | <number>] [--repair] [--viewer <login>] [--json]`
+in the keryx shell and the Desktop composer, as **Run > Check > Review doctor** in Desktop (every reviewed pull request),
+and as the **Diagnose** button on a session review's card and in the Reviews panel (one pull request).
 
 Target kinds are validated by the runtime. Review packages are stored under the
 linked flow when attached, or in the managed standalone review location selected

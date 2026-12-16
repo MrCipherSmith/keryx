@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { summarizeReview, type ReviewAttemptSummary, type ReviewRow } from "./review-entity";
+import { attemptRoundLabel, summarizeReview, type ReviewAttemptSummary, type ReviewRow } from "./review-entity";
 import type { ReviewRecord, ReviewRound } from "./review-state";
 import type { DeskRun } from "./desk-run-types";
 import { mergeReviewStateRows, recordMatches, roundAttempts, savedRoundNumber, withSessionRounds } from "./review-state-rows";
@@ -66,6 +66,28 @@ describe("review.json rounds join the Reviews list", () => {
 
   test("a paused round reads stopped", () => {
     expect(summarizeReview(mergeReviewStateRows([], [record([round({ state: "paused" })])], "gid", "me")[0]!, null).state).toBe("stopped");
+  });
+
+  test("an abandoned round is a finished cancelled attempt that says it was replaced, never running or resumable", () => {
+    const abandoned = round({ state: "abandoned", updatedAt: "2026-11-26T09:30:00.000Z" });
+    const fresh = round({ number: 2, previousRound: 1, state: "dispatching", openedAt: "2026-11-26T09:30:00.000Z", updatedAt: "2026-11-26T09:30:00.000Z" });
+    const [attempt] = roundAttempts(record([abandoned, fresh]));
+    expect(attempt).toMatchObject({ round: 1, state: "cancelled", finishedAt: "2026-11-26T09:30:00.000Z", reviewed: null, publication: null });
+    expect(attempt!.reason).toMatch(/fresh round/);
+    const summary = summarizeReview(mergeReviewStateRows([], [record([abandoned, fresh])], "gid", "me")[0]!, null);
+    expect(summary.state).toBe("running");
+    expect(summary.rounds.flatMap(r => r.attempts).filter(a => a.state === "running")).toHaveLength(1);
+  });
+
+  test("a stored session draft joined to an abandoned round reads cancelled, not interrupted or running", () => {
+    const stored = v2Attempt({ id: "draft-1", source: "session", state: "partial", reviewed: null, coverage: null, findings: null, finishedAt: "2026-11-26T09:10:00.000Z",
+      createdAt: "2026-11-26T09:00:00.000Z" });
+    const abandoned = round({ state: "abandoned", updatedAt: "2026-11-26T09:30:00.000Z" });
+    const fresh = round({ number: 2, previousRound: 1, state: "planning", openedAt: "2026-11-26T09:30:00.000Z", updatedAt: "2026-11-26T09:30:00.000Z" });
+    const [row] = mergeReviewStateRows([v2Row([stored])], [record([abandoned, fresh])], "gid", "me");
+    const draft = row!.attempts.find(attempt => attempt.id === "draft-1");
+    expect(draft).toMatchObject({ state: "cancelled", finishedAt: "2026-11-26T09:10:00.000Z", awaitingAnswer: false });
+    expect(draft!.reason).toMatch(/fresh round/);
   });
 
   test("a saved single-reviewer verdict has partial coverage even without a reviewer assignment plan", () => {
@@ -200,4 +222,34 @@ test("the round a head has in review.json is read by pull request and head, what
   expect(savedRoundNumber(records, "org/repo", 12, sha("d"))).toBeUndefined();
   expect(savedRoundNumber(records, "org/other", 12, sha("c"))).toBeUndefined();
   expect(savedRoundNumber(records, "org/repo", 13, sha("c"))).toBe(5);
+});
+
+describe("the PR round of a package reaches the Desktop projection", () => {
+  test("a review.json round exposes its prRound, and the round group and label carry it", () => {
+    const [attempt] = roundAttempts(record([round({ prRound: 6 })]));
+    expect(attempt).toMatchObject({ round: 1, savedRound: 1, prRound: 6 });
+    expect(attemptRoundLabel(attempt!)).toBe(6);
+    const summary = summarizeReview(mergeReviewStateRows([], [record([round({ prRound: 6 })])], "gid", "me")[0]!, null);
+    expect(summary.rounds[0]).toMatchObject({ number: 1, prRound: 6 });
+    expect(roundAttempts(record([round()]))[0]?.prRound).toBeUndefined();
+    expect(attemptRoundLabel(roundAttempts(record([round()]))[0]!)).toBe(1);
+  });
+
+  test("a stored session attempt keeps the PR round its row took from the package; review.json's fills one it lacks", () => {
+    const stored = v2Attempt({ id: "attempt-6", source: "session", round: 6, prRound: 6, state: "completed", sessionId: "session-1",
+      createdAt: "2026-11-26T09:20:00.000Z", finishedAt: "2026-11-26T09:25:00.000Z" });
+    const [row] = mergeReviewStateRows([v2Row([stored])], [record([round({ state: "ready", prRound: 6 })])], "gid", "me");
+    expect(row!.attempts).toHaveLength(1);
+    // The combined list numbers its own rounds; the label still says the PR round.
+    expect(attemptRoundLabel(row!.attempts[0]!)).toBe(6);
+    const bare = v2Attempt({ id: "attempt-x", source: "session", state: "completed", sessionId: "session-1",
+      createdAt: "2026-11-26T09:20:00.000Z", finishedAt: "2026-11-26T09:25:00.000Z" });
+    const [joined] = mergeReviewStateRows([v2Row([bare])], [record([round({ state: "ready", prRound: 4 })])], "gid", "me");
+    expect(joined!.attempts[0]?.prRound).toBe(4);
+  });
+
+  test("a round the operator ended says why, not that a fresh round replaced it", () => {
+    const [attempt] = roundAttempts(record([round({ state: "abandoned", abandonedReason: "closed by the operator: not needed" })]));
+    expect(attempt).toMatchObject({ state: "cancelled", reason: "Closed by the operator: not needed." });
+  });
 });

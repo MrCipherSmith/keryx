@@ -227,7 +227,7 @@ test("AC1, AC8: the Run menu lists Setup (Init, Refresh, Repair) first, then Pro
   expect(menuOutline()).toEqual([
     "# Setup", "Init", "Refresh", "Repair",
     "# Project", "Init", "Update", "Graph build", "Sync",
-    "# Check", "Status", "Doctor", "Standard doctor",
+    "# Check", "Status", "Doctor", "Standard doctor", "Review doctor",
     "# Wiki", "Wiki status", "Wiki collect", "Wiki index", "Wiki validate", "Wiki freshness", "Wiki refresh", "Wiki enrich…",
   ]);
 });
@@ -262,7 +262,7 @@ test("AC2: clicking Refresh calls runSetup with the refresh scenario and runs no
   expect(runs).toEqual([]);
 });
 
-test("AC8: Graph build, Sync, Status, Doctor and Standard doctor run their keryx commands", async () => {
+test("AC8: Graph build, Sync, Status, Doctor, Standard doctor and Review doctor run their keryx commands", async () => {
   const runs: string[][] = [];
   const setups: SetupScenario[] = [];
   await mountMenu(async (args) => (runs.push([...args]), true), (s) => void setups.push(s));
@@ -272,9 +272,10 @@ test("AC8: Graph build, Sync, Status, Doctor and Standard doctor run their keryx
     ["Check", "Status"],
     ["Check", "Doctor"],
     ["Check", "Standard doctor"],
+    ["Check", "Review doctor"],
   ];
   for (const [section, label] of picks) await choose(section, label);
-  expect(runs).toEqual([["gdgraph", "build"], ["sync", "--apply"], ["status"], ["doctor"], ["standard", "doctor"]]);
+  expect(runs).toEqual([["gdgraph", "build"], ["sync", "--apply"], ["status"], ["doctor"], ["standard", "doctor"], ["review", "doctor", "--exit-zero"]]);
   expect(setups).toEqual([]);
 });
 

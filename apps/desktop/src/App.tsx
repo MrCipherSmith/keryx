@@ -42,7 +42,9 @@ import { loadSessionReviewTargets, readSessionReviewLinks, reviewFlowId, reviewS
 import { publishSessionReview, reviewRun } from "./platform/reviewRuns";
 import { fetchReviews } from "./platform/review";
 import { resumeReviewRound } from "./review/reviewRecovery";
-import type { ReviewSummary, ReviewsSnapshot } from "../../../src/review/review-entity";
+import { launchDeadline, ReviewLaunches } from "./review/reviewLaunch";
+import { SESSION_REVIEW_STOP_UNAVAILABLE, sessionLinkReviewTarget } from "./review/sessionReviewControl";
+import type { ReviewAttemptSummary, ReviewSummary, ReviewsSnapshot } from "../../../src/review/review-entity";
 import { updateRoundTurn, type UpdateRoundTurn } from "./review/updateRound";
 import { assertReviewLaunch, assertSessionReviewBudget, reviewContinueTurn, reviewPullRequestUrl, reviewStartTurn } from "./review/reviewTurn";
 import { modelChoices, providerOf } from "./session/Composer";
@@ -77,7 +79,7 @@ import { GitHubItemModal } from "./github/GitHubItemModal";
 import { GitHubPanelContent, GitHubPanelHead } from "./github/GitHubPanel";
 import { GitHubWorkspaceContext, useGitHubWorkspaceState, type GitHubNavigation } from "./github/workspace";
 import { requestIssues } from "./platform/issues";
-import { PROJECT_COMMANDS } from "./project/projectCommands";
+import { PROJECT_COMMANDS, reviewDoctorArgs } from "./project/projectCommands";
 import { useProjectRunner, useSetupRunner } from "./project/useProjectRunner";
 import { providersLister, WikiEnrichDialog } from "./project/WikiEnrichDialog";
 import { supportsProviders, supportsRouting } from "./acp/providers";
@@ -349,6 +351,10 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     void runProject(["gdgraph", "build"], "Build Metaproject graph", code => resolve(code === 0))
       .then(started => { if (!started) resolve(false); });
   }), [runProject]);
+  // "Diagnose" on a review card and in a Review panel: the review doctor for that pull request, in a terminal tab like the Run menu.
+  const diagnoseReview = useCallback((repo: string, number: number) => {
+    void runProject(reviewDoctorArgs(repo, number), `Review doctor #${number}`);
+  }, [runProject]);
   const listProviders = useMemo(() => (supportsProviders(s.extensions) ? providersLister(s.rpc) : null), [s.extensions, s.rpc]);
   const composer = useRef<ComposerHandle>(null);
   const paletteOpen = useRef(false);
@@ -787,20 +793,22 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
    * a new session bound to the PR. A busy session gets no turn and nothing is queued: the caller shows the error.
    * Resolves the PR's current attempt history (empty when it cannot be read) with the session the turn went into.
    */
-  // One reservation per PR and account, shared by starts from both boards and from Sessions.
-  const launchingReviews = useRef(new Map<string, string | null>());
+  // One reservation per PR and account, shared by starts from both boards and from Sessions. It lasts only while a launch
+  // is in flight (review/reviewLaunch.ts): the CLI status check, not the reservation, refuses a review that really runs.
+  const launchingReviews = useRef(new ReviewLaunches());
   const [sessionReviewLaunch, noteSessionReviewLaunch] = useState(0);
   const startSessionReview = useCallback(async (key: DeskRunKey, revision: DeskRevision, options?: DeskReviewOptions, owner?: string, prompt?: string,
-    update?: Pick<UpdateRoundTurn, "mode" | "reopen" | "reviewedHead">): Promise<DeskRunSnapshot> => {
+    update?: Pick<UpdateRoundTurn, "mode" | "reopen" | "reviewedHead"> | { fresh: true }): Promise<DeskRunSnapshot> => {
+    const round = update && "mode" in update ? update : undefined;
+    const fresh = !!update && "fresh" in update;
     assertSessionReviewBudget(options);
     if (options?.maxMinutes && !acp.current.supportsReviewDeadline) {
       throw new Error(reviewDeadlineUpgrade(host));
     }
     const scope = JSON.stringify([key.repositoryId, key.viewer.toLowerCase(), key.number]);
-    const pending = launchingReviews.current.get(scope);
-    const mark = pending ? acp.current.marks[pending] : undefined;
-    if (pending === null || mark?.busy || mark?.waiting) throw new Error("A review is already starting for this pull request.");
-    launchingReviews.current.set(scope, null);
+    const release = launchingReviews.current.begin(scope);
+    // Every awaited step before the turn is accepted shares one deadline; a step that answers late sends nothing.
+    const launch = launchDeadline();
     try {
       const checkAccount = () => {
         const { viewer, disconnected } = reviewAccount.current;
@@ -808,24 +816,29 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
           throw new Error("access: The GitHub account changed. Open the review again under the current account.");
         }
       };
-      const before = await reviewRun(cwd, key, { kind: "status" });
+      const before = await launch.step(reviewRun(cwd, key, { kind: "status" }));
       checkAccount();
-      assertReviewLaunch(before, revision, owner !== undefined);
+      assertReviewLaunch(before, revision, owner !== undefined, fresh);
       // A typed `/review [target]` opened the form. Only a free-form request is attached to the turn.
       const request = prompt && !/^\/review(\s|$)/.test(prompt.trim()) ? prompt : undefined;
       // Only a session that Desktop opens for the review is raised to the requested permission mode.
       const target: ReviewTurnTarget = owner ? { owner } : {
         subject: prSubject({ number: key.number, url: reviewPullRequestUrl(key) }, key.repo, key.repositoryId),
-        mode: update?.mode ?? reviewSessionMode(options?.mode),
+        mode: round?.mode ?? reviewSessionMode(options?.mode),
         sessions: () => subjectSessionsRef.current,
         open: openSubject,
       };
       const deadline = options?.maxMinutes ? Date.now() + options.maxMinutes * 60_000 : undefined;
-      const sessionId = await sendReviewTurn(acp.current, target, id => {
+      const sessionId = await launch.step(sendReviewTurn(acp.current, target, id => {
+        launch.check();
         checkAccount();
-        return reviewStartTurn({ key, revision, sessionId: id, options, request, deadline, ...(update?.reopen && { reopen: true }), ...(update?.reviewedHead && { updateFrom: update.reviewedHead }) });
+        return reviewStartTurn({ key, revision, sessionId: id, options, request, deadline, ...(round?.reopen && { reopen: true }),
+          ...(round?.reviewedHead && { updateFrom: round.reviewedHead }), ...(fresh && { fresh: true }) });
       }, deadline,
-        { reviewId: reviewStateId(key.repo, key.number, key.viewer || null), baseSha: revision.baseSha, headSha: revision.headSha }, options);
+        { reviewId: reviewStateId(key.repo, key.number, key.viewer || null), baseSha: revision.baseSha, headSha: revision.headSha }, options));
+      // The prompt was accepted: the launch is no longer in flight, so another start of this PR is up to the CLI's check.
+      release();
+      launch.dispose();
       // The prompt was accepted. Update the board before a slower status read or a tab switch.
       const accepted: NonNullable<DeskRunSnapshot["review"]> = {
         baseSha: revision.baseSha, headSha: revision.headSha, number: key.number, open: true,
@@ -833,9 +846,10 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       };
       publishSessionReview(cwd, key, { version: 1, runs: [], startedSessionId: sessionId, review: accepted });
       if (!owner) showView("session");
-      // The turn was accepted. A failed history read does not undo the launch.
-      const history = await reviewRun(cwd, key, { kind: "status" }).catch((): DeskRunSnapshot => ({ version: 1, runs: [] }));
-      launchingReviews.current.set(scope, sessionId);
+      // The turn was accepted. A failed or late history read does not undo the launch.
+      const after = launchDeadline();
+      const history = await after.step(reviewRun(cwd, key, { kind: "status" }))
+        .catch((): DeskRunSnapshot => ({ version: 1, runs: [] })).finally(() => after.dispose());
       const saved = history.review?.localReview;
       const review = saved?.sessionId === sessionId && (saved.active || (saved.runId && saved.runId !== before.review?.localReview?.runId))
         ? history.review : accepted;
@@ -844,13 +858,51 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       noteSessionReviewLaunch(value => value + 1);
       return result;
     } finally {
-      if (launchingReviews.current.get(scope) === null) launchingReviews.current.delete(scope);
+      release();
+      launch.dispose();
     }
   }, [cwd, host, openSubject, showView]);
+  /**
+   * Continue on a session card: the continue turn is a managed review prompt naming the round, so the CLI resumes a
+   * paused round at turn start and a Stop on this turn pauses it again. False when the session refused it (busy).
+   */
   const continueSessionReview = useCallback((link: SessionReviewLink, note: string, deadline?: number) => {
     const text = reviewContinueTurn({ key: link.key, note, attemptId: link.id, revision: link.revision, sessionId: link.sessionId });
-    return deadline === undefined ? acp.current.sendPrompt(text, link.sessionId) : acp.current.sendDeadlinePrompt(text, link.sessionId, deadline);
+    return acp.current.sendManagedReviewPrompt(text, link.sessionId, sessionLinkReviewTarget(link), deadline);
   }, []);
+  /** A session review's Stop: the composer's Stop for that session's turn, never `desk-run cancel`. */
+  const stopSessionReview = useCallback(async (sessionId: string) => {
+    if (!acp.current.cancelSession(sessionId)) throw new Error(SESSION_REVIEW_STOP_UNAVAILABLE);
+  }, []);
+  /**
+   * Restart: a fresh round on the same revision whose `state open` carries `--fresh`, so the CLI abandons the current
+   * round. It goes to the round's own session when this project still lists it, otherwise through the normal launch
+   * path (the PR's newest bound session, or a new one).
+   */
+  const restartSessionReview = useCallback(async (key: DeskRunKey, revision: DeskRevision, from: { sessionId?: string | undefined; options?: DeskReviewOptions | undefined }) => {
+    const sessionId = from.sessionId;
+    if (sessionId && acp.current.state.sessions.some(session => session.sessionId === sessionId)) {
+      await acp.current.ensureReviewConnection();
+      let held = false;
+      try {
+        held = await acp.current.loadSession(sessionId, { holdForCaller: true });
+        if (held) {
+          const snapshot = await startSessionReview(key, revision, from.options, sessionId, undefined, { fresh: true });
+          showView("session");
+          return snapshot;
+        }
+      } finally {
+        if (held) acp.current.releaseHold(sessionId);
+      }
+    }
+    return startSessionReview(key, revision, from.options, undefined, undefined, { fresh: true });
+  }, [startSessionReview, showView]);
+  const restartReviewFromReviews = useCallback(async (key: DeskRunKey, review: ReviewSummary, attempt: ReviewAttemptSummary, options?: DeskReviewOptions) => {
+    await restartSessionReview(key, { baseSha: attempt.baseSha, headSha: attempt.headSha }, { sessionId: attempt.sessionId ?? review.sessionId, options: options ?? attempt.settings });
+  }, [restartSessionReview]);
+  const restartSessionCard = useCallback(async (link: SessionReviewLink, options?: DeskReviewOptions) => {
+    await restartSessionReview(link.key, link.revision, { sessionId: link.sessionId, options });
+  }, [restartSessionReview]);
   /**
    * "Update review" on a moved head is the next round of the same Review, so it is a session turn like a start, not a
    * detached worker (which ran with nothing in the session and left the card on a stale state). What may start and how:
@@ -912,7 +964,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     const placeKey = (link: SessionReviewLink) => host ? JSON.stringify([identity, link.sessionId, link.id]) : `${link.sessionId}:${link.id}`;
     const common = { cwd, allLinks: sessionReviews, visible: view === "session", onContinueTurn: continueSessionReview, onActiveChange: markReviewActive,
       memory: reviewCardMemory.current, onOpenInReviews: (key: DeskRunKey) => openInReviews({ repo: key.repo, repositoryId: key.repositoryId, number: key.number }),
-      onUpdateReview: (link: SessionReviewLink, revision: DeskRevision, id: string) => advanceSessionReview(link.key, revision, id) };
+      onUpdateReview: (link: SessionReviewLink, revision: DeskRevision, id: string) => advanceSessionReview(link.key, revision, id),
+      onStopSession: stopSessionReview, onRestartReview: restartSessionCard, onDiagnose: (key: DeskRunKey) => diagnoseReview(key.repo, key.number) };
     return {
       pinned: pinned.length ? <SessionReviewActivity {...common} links={pinned} pinned /> : undefined,
       pinnedKeys: pinned.map(placeKey),
@@ -920,7 +973,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       cards: [...timeline].reverse().map(link => ({ key: placeKey(link), group: reviewCardGroup(link), anchors: reviewCardAnchors(link),
         node: <SessionReviewActivity {...common} links={[link]} /> })),
     };
-  }, [reviewDisconnected, sessionReviews, activeReviews, cwd, host, identity, view, continueSessionReview, markReviewActive, openInReviews, advanceSessionReview]);
+  }, [reviewDisconnected, sessionReviews, activeReviews, cwd, host, identity, view, continueSessionReview, markReviewActive, openInReviews, advanceSessionReview,
+    stopSessionReview, restartSessionCard, diagnoseReview]);
   const sessionTitle = state.sessionId === null ? "No session open" :
     reviewSessionTitle(state.title?.trim(), sessionReviews.at(-1)) ||
     state.sessions.find(session => session.sessionId === state.sessionId)?.title?.trim() || "New session";
@@ -967,7 +1021,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       focus={reviewsFocus} onFocusHandled={reviewsFocusHandled} reloadSignal={github.watcher.polls}
       rulesTarget={boardIdentity} onIndicatorChange={updateReviewsNotice} onVerifiedList={setVerifiedReviewList} flows={flows.cards} reviewModels={reviewModels}
       onChoosePullRequest={choosePullRequest(githubConnected)} pullRequestsUnavailable={noPullRequests} onCheckReviewRouting={checkReviewRouting}
-      sessionMarks={s.marks} onResumeReview={resumeInterruptedReview} runCommand={boardReviewRun} onOpenOriginSession={openOriginReviewSession} onOpenReviewSession={openReviewWorkspace} onFixFindings={fixFindingsFromReviews} onOpenFlow={openFlow} />
+      sessionMarks={s.marks} onResumeReview={resumeInterruptedReview} onStopSessionReview={stopSessionReview} onRestartReview={restartReviewFromReviews} runCommand={boardReviewRun} onOpenOriginSession={openOriginReviewSession} onOpenReviewSession={openReviewWorkspace} onFixFindings={fixFindingsFromReviews} onDiagnose={diagnoseReview} onOpenFlow={openFlow} />
   );
 
   return (

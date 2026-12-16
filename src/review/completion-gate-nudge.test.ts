@@ -4,6 +4,7 @@
 import { expect, test } from "bun:test";
 import {
   decideReviewGate,
+  lastWriteRefusal,
   MAX_REVIEW_GATE_STALLS,
   nextStepCommand,
   reviewGateBackoffMs,
@@ -114,6 +115,44 @@ test("a tool call alone is not progress when completion refusals are unchanged",
   // stalls was 2 and refusals match → soft-stop (MAX_REVIEW_GATE_STALLS), not a reset.
   expect(d.action).toBe("stop");
   if (d.action === "stop") expect(d.report).toContain("keryx review release");
+});
+
+test("every release the gate suggests carries its argument", () => {
+  const first = decideReviewGate({ ...idle, open: open() });
+  if (first.action === "continue") expect(first.message).toContain("`keryx review release .metaproject/reviews/pkg-r05`");
+  const unbound = decideReviewGate({ ...idle, open: open({ packageDir: "", blockers: ["round 2 of review x has no package bound"], binding: { stateId: "x-9409-me", round: 2 } }) });
+  if (unbound.action === "continue") expect(unbound.message).toContain("`keryx review release x-9409-me`");
+  expect(first.action === "continue" ? first.message : "").not.toMatch(/`keryx review release`/);
+});
+
+test("an ownership refusal stops the gate with the refusal line, not a retry reminder", () => {
+  const line = "refused: session s is not authorized to mutate /p/.metaproject/reviews/pkg-r05. This session holds no open review binding.";
+  const d = decideReviewGate({ ...idle, open: open(), writeRefusal: line });
+  expect(d.action).toBe("stop");
+  if (d.action === "stop") {
+    expect(d.report).toContain(line);
+    expect(d.report).toContain("not a flag error");
+    expect(d.report).toContain("keryx review release .metaproject/reviews/pkg-r05");
+  }
+  // Without the refusal, the usual reminder no longer says that every refused command is worth a retry.
+  const plain = decideReviewGate({ ...idle, open: open() });
+  if (plain.action === "continue") {
+    expect(plain.message).toContain("refused for its usage or flags");
+    expect(plain.message).toContain("not authorized to mutate the package is different");
+  }
+});
+
+test("lastWriteRefusal finds the newest refusal of this package in a tool result, and only of this package", () => {
+  const pkg = "/p/.metaproject/reviews/pkg-r05";
+  const refusal = (dir: string) => `review x: reviewing\nrefused: session s is not authorized to mutate ${dir}. Only the session that opened this review may write.`;
+  const history = [
+    { role: "tool" as const, toolCallId: "1", content: refusal("/p/.metaproject/reviews/other") },
+    { role: "assistant" as const, content: `I saw: ${refusal(pkg)}` },
+    { role: "tool" as const, toolCallId: "2", content: refusal(pkg) },
+  ];
+  expect(lastWriteRefusal(history, pkg)).toBe(`refused: session s is not authorized to mutate ${pkg}. Only the session that opened this review may write.`);
+  expect(lastWriteRefusal(history.slice(0, 2), pkg)).toBeUndefined();
+  expect(lastWriteRefusal(history, "")).toBeUndefined();
 });
 
 test("the backoff doubles from five seconds to a one-minute ceiling", () => {

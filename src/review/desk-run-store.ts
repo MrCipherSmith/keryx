@@ -18,6 +18,14 @@ import { savedReviewSettings } from "./review-state-rows";
 
 export const deskRunRoot = () => path.join(keryxDataDir(), "desktop-review");
 export const MAX_SCHEDULED_PREFLIGHT_ATTEMPTS = 3;
+/** `desk-run continue` of an attempt an agent session runs: no Desktop worker exists to continue. */
+export const SESSION_ATTEMPT_CONTINUE =
+  "unavailable: This review runs in an agent session, not in a Desktop review worker, so `desk-run continue` cannot resume it. " +
+  "Send the next message in that session, or start the review again from Desktop.";
+/** `desk-run cancel` of an attempt an agent session runs: the store cannot stop the session's turn. */
+export const SESSION_ATTEMPT_CANCEL =
+  "unavailable: This review runs in an agent session, so `desk-run cancel` cannot stop it. " +
+  "Stop the session's turn (Stop in its composer); the attempt is then marked paused, and can be closed or archived.";
 const maxScheduledWorkers = 4;
 const liveStates = "('running', 'cancelling')";
 const unsettledStates = "('running', 'cancelling', 'recoverable')";
@@ -378,6 +386,9 @@ export class DeskRunStore {
         attempt.key.viewer.toLowerCase() !== key.viewer.toLowerCase()) {
       throw new Error("access: This attempt is unavailable for the selected account and pull request.");
     }
+    // Said before the stale check: a session's attempt never passes it (no Desktop worker ran it, and the admission
+    // journal holds only manual and scheduled runs), and "stale" sent the operator to refresh a review that was current.
+    if (attempt.run.source === "session") throw new Error(SESSION_ATTEMPT_CONTINUE);
     if (!canContinueDeskRun(attempt.run) || this.latestAdmission(key) !== id || this.active(key) || this.queued(key)) {
       throw new Error("stale: Another review is active or this attempt is out of date. Refresh the review.");
     }
@@ -451,17 +462,35 @@ export class DeskRunStore {
   }
 
   /**
-   * A session turn ended before ingest: the draft remains resumable, but no longer runs. Returns the attempts it
-   * settled, so the caller can finalize their PR progress comments (KER-18).
+   * A session turn ended before ingest: the draft remains resumable, but no longer runs. A `cancelling` session row (an
+   * earlier `desk-run cancel` set it, and nothing finishes one) settles the same way. Returns the attempts it settled,
+   * so the caller can finalize their PR progress comments (KER-18).
    */
   settleSessionDrafts(cwd: string, sessionId: string, onlyId?: string, activeTokens: readonly string[] = []): Attempt[] {
     return this.db.query<Row, [string, string, string, string | null, string | null, string]>(
       `UPDATE runs SET state='partial', details=json_set(details, '$.state', 'partial', '$.phase', 'Session review paused',
-      '$.reason', 'The session turn ended before review ingest.', '$.finishedAt', ?) WHERE cwd=? AND state='running'
+      '$.reason', 'The session turn ended before review ingest.', '$.finishedAt', ?) WHERE cwd=? AND state IN ('running','cancelling')
       AND json_extract(details,'$.source')='session' AND json_extract(details,'$.sessionId')=? AND (? IS NULL OR id=?)
       AND NOT EXISTS (SELECT 1 FROM json_each(?) WHERE value=json_extract(details,'$.taskToken'))
       RETURNING request,details,pid,cwd,review_id,round,previous_run_id`,
     ).all(new Date().toISOString(), cwd, sessionId, onlyId ?? null, onlyId ?? null, JSON.stringify(activeTokens)).map(decode);
+  }
+
+  /**
+   * The mirror of `settleSessionDrafts`: the operator continued the review, so the session's newest settled draft for
+   * this range (a `session` row of this session, `partial`, phase "Session review paused", no result, no decision) runs
+   * again. A draft that finished, was decided on, or belongs to another session or range is not touched. Returns the
+   * ids it put back to running.
+   */
+  resumeSessionDrafts(cwd: string, sessionId: string, range: DeskRevision): string[] {
+    return this.db.query<{ id: string }, [string, string, string, string]>(
+      `UPDATE runs SET state='running', details=json_remove(json_set(details, '$.state', 'running', '$.phase', 'Session review in progress'),
+      '$.finishedAt', '$.reason') WHERE id=(SELECT id FROM runs WHERE cwd=? AND state='partial' AND json_extract(details,'$.source')='session'
+      AND json_extract(details,'$.sessionId')=? AND json_extract(details,'$.phase')='Session review paused'
+      AND json_extract(details,'$.result') IS NULL AND json_extract(details,'$.decision') IS NULL
+      AND json_extract(details,'$.baseSha')=? AND json_extract(details,'$.headSha')=? ORDER BY rowid DESC LIMIT 1)
+      RETURNING id`,
+    ).all(cwd, sessionId, range.baseSha, range.headSha).map((row) => row.id);
   }
 
   /**
@@ -479,14 +508,22 @@ export class DeskRunStore {
   }
 
   /** Flow 521: a session review package registered as an Attempt (./session-attempt.ts). Re-registering refreshes only
-   * a `session` row the operator has not decided on; any other row with that id is left alone. */
-  recordSession(cwd: string, key: DeskRunKey, run: DeskRun, owner?: ProcessIdentity, taskToken?: string) {
+   * a `session` row the operator has not decided on; any other row with that id is left alone.
+   *
+   * `prRound` is the package's round (its round.json, detected from the pull request's history). The details keep it as
+   * the number the operator is shown, so the attempt, the package and `review state show` give one number. The `round`
+   * column stays the store's own count (`assignReviews`): `newerRoundOf` and `earlierRoundAttempts` order rounds by it,
+   * and a package round, counted from other sources, can be lower than an attempt already placed on an older head —
+   * placing the row by it would let a stale round be published as the latest, and hide earlier findings. */
+  recordSession(cwd: string, key: DeskRunKey, run: DeskRun, owner?: ProcessIdentity, taskToken?: string, prRound?: number) {
     if (run.source !== "session") throw new Error("configuration: Only a session review can be recorded as a session attempt.");
+    const packageRound = prRound !== undefined && Number.isSafeInteger(prRound) && prRound >= 1 ? prRound : undefined;
     this.db.run(
       `INSERT INTO runs (id,repo,pr,viewer,state,cwd,request,details) VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET state=excluded.state, details=excluded.details
       WHERE json_extract(runs.details,'$.source')='session' AND json_extract(runs.details,'$.decision') IS NULL`,
-      [run.id, key.repositoryId, key.number, key.viewer, run.state, cwd, JSON.stringify(key), storedDetails(run, { workerIdentity: owner, taskToken })],
+      [run.id, key.repositoryId, key.number, key.viewer, run.state, cwd, JSON.stringify(key),
+        storedDetails(run, { workerIdentity: owner, taskToken, ...(packageRound !== undefined && { prRound: packageRound }) })],
     );
     this.assignReviews();
   }
@@ -717,7 +754,7 @@ export class DeskRunStore {
       baseSha: string; headSha: string; reviewedBase: string | null; reviewedHead: string | null;
       coverage: ReviewAttemptSummary["coverage"]; findings: string | null; verdict: string | null; decision: ReviewAttemptSummary["decision"];
       flowId: string | null; tokens: number | null; awaitingAnswer: number; createdAt: string; finishedAt: string | null;
-      settings: string | null; costUsd: number | null;
+      settings: string | null; costUsd: number | null; prRound: number | null;
     };
     const placement = this.placement("r.");
     const rows = this.db.query<Item, [string, string]>(`
@@ -735,7 +772,8 @@ export class DeskRunStore {
         CASE WHEN json_extract(r.details,'$.usage.total.cost.currency')='USD' THEN json_extract(r.details,'$.usage.total.cost.amount') ELSE NULL END AS costUsd,
         CASE WHEN r.state='running' AND json_extract(r.details,'$.source')='manual'
           THEN EXISTS(SELECT 1 FROM (${questionRows}) q WHERE q.run_id=r.id AND q.answer IS NULL) ELSE 0 END AS awaitingAnswer,
-        json_extract(r.details,'$.createdAt') AS createdAt, json_extract(r.details,'$.finishedAt') AS finishedAt
+        json_extract(r.details,'$.createdAt') AS createdAt, json_extract(r.details,'$.finishedAt') AS finishedAt,
+        CASE WHEN json_extract(r.details,'$.source')='session' THEN json_extract(r.details,'$.prRound') END AS prRound
       FROM reviews v JOIN runs r ON ${placement.reviewId}=v.id
       WHERE v.repo=? AND v.viewer=? AND coalesce(json_extract(r.details,'$.decision.action'),'')!='delete' AND NOT ${neverStarted("r.")}
       ORDER BY v.pr DESC, v.id, json_extract(r.details,'$.createdAt'), r.rowid`).all(repositoryId, viewer);
@@ -760,6 +798,7 @@ export class DeskRunStore {
         tokens: Number.isSafeInteger(item.tokens) ? item.tokens : null, awaitingAnswer: !!item.awaitingAnswer, archived,
         createdAt: item.createdAt, finishedAt: item.finishedAt,
         ...(settings && { settings }), ...(item.costUsd !== null && Number.isFinite(item.costUsd) && { costUsd: item.costUsd }),
+        ...(Number.isSafeInteger(item.prRound) && (item.prRound as number) >= 1 && { prRound: item.prRound as number }),
       });
     }
     return [...reviews.values()];
@@ -910,6 +949,9 @@ export class DeskRunStore {
     ) {
       throw new Error("access: This attempt is unavailable for the selected account and pull request.");
     }
+    // No worker runs a session's attempt, so nothing would ever finish a `cancelling` row (orphan() skips sessions) and
+    // the session itself would go on: the row stayed `cancelling` for good and blocked every decision on the attempt.
+    if (a.run.source === "session" && (a.run.state === "running" || a.run.state === "cancelling")) throw new Error(SESSION_ATTEMPT_CANCEL);
     if (a.run.state === "queued")
       this.end(a, {
         state: "cancelled",
@@ -988,7 +1030,7 @@ export class DeskRunStore {
     onSessionSettled?: (attempts: Attempt[]) => void) {
     if (!link) {
       const rows = this.db.query<Row, [string, number, string]>(
-        `SELECT * FROM runs WHERE repo=? AND pr=? AND viewer=? AND state='running' AND json_extract(details,'$.source')='session'`,
+        `SELECT * FROM runs WHERE repo=? AND pr=? AND viewer=? AND state IN ('running','cancelling') AND json_extract(details,'$.source')='session'`,
       ).all(key.repositoryId, key.number, key.viewer);
       const settled: Attempt[] = [];
       for (const row of rows) {
