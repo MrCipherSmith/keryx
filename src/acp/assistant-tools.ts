@@ -30,15 +30,44 @@ import type { AcpClientCapabilities } from "./protocol";
 /** The `initialize.clientCapabilities._meta.keryx` flag a client sets when it forwards `send_to_project`. */
 export const ASSISTANT_SEND_TO_PROJECT_CAPABILITY = "assistantSendToProject";
 
-/** How long `project_session_send` waits for the client's answer: Desktop may have to open a window first. */
-export const SEND_TO_PROJECT_TIMEOUT_MS = 60_000;
+/**
+ * The `initialize.clientCapabilities._meta.keryx` key in which a client states, in milliseconds, the longest it takes to
+ * answer a `send_to_project` whose text no project session took: Keryx Desktop's bound on opening the project and on
+ * waiting for its session (review r1 F-034). keryx waits that long plus {@link SEND_TO_PROJECT_ANSWER_GRACE_MS}.
+ */
+export const ASSISTANT_SEND_TO_PROJECT_ANSWER_MS = "assistantSendToProjectAnswerMs";
+
+/** What keryx waits beyond the client's stated bound: the answer's way back to keryx. */
+export const SEND_TO_PROJECT_ANSWER_GRACE_MS = 5_000;
+
+/** The longest answer bound keryx takes from a client; a larger one is held to this. */
+export const SEND_TO_PROJECT_MAX_ANSWER_MS = 10 * 60_000;
+
+/** The wait for a client that advertises the send but states no answer bound (a Keryx Desktop older than the bound). */
+export const SEND_TO_PROJECT_DEFAULT_WAIT_MS = 60_000;
 
 const REASON_MAX = 300;
 
+function keryxMeta(capabilities: AcpClientCapabilities | undefined): Record<string, unknown> | undefined {
+  const meta = capabilities?._meta?.["keryx"];
+  return typeof meta === "object" && meta !== null ? (meta as Record<string, unknown>) : undefined;
+}
+
 /** True when the client declared `_meta.keryx.assistantSendToProject: true` at `initialize`. */
 export function clientSendsToProject(capabilities: AcpClientCapabilities | undefined): boolean {
-  const meta = capabilities?._meta?.["keryx"];
-  return typeof meta === "object" && meta !== null && (meta as Record<string, unknown>)[ASSISTANT_SEND_TO_PROJECT_CAPABILITY] === true;
+  return keryxMeta(capabilities)?.[ASSISTANT_SEND_TO_PROJECT_CAPABILITY] === true;
+}
+
+/**
+ * How long `project_session_send` waits for the client's answer: the bound the client stated at `initialize`
+ * ({@link ASSISTANT_SEND_TO_PROJECT_ANSWER_MS}, at most {@link SEND_TO_PROJECT_MAX_ANSWER_MS}) plus the grace, so the
+ * client's own refusal ("timeout: ... nothing was sent") arrives before keryx stops waiting. A client that states no
+ * positive bound gets {@link SEND_TO_PROJECT_DEFAULT_WAIT_MS}.
+ */
+export function sendToProjectWaitMs(capabilities: AcpClientCapabilities | undefined): number {
+  const stated = keryxMeta(capabilities)?.[ASSISTANT_SEND_TO_PROJECT_ANSWER_MS];
+  if (typeof stated !== "number" || !Number.isFinite(stated) || stated <= 0) return SEND_TO_PROJECT_DEFAULT_WAIT_MS;
+  return Math.min(stated, SEND_TO_PROJECT_MAX_ANSWER_MS) + SEND_TO_PROJECT_ANSWER_GRACE_MS;
 }
 
 /** What `_keryx/assistant/send_to_project` carries besides the asking session's id. */
@@ -68,7 +97,7 @@ export interface AcpAssistantToolsInput {
   readonly listSessions: () => Promise<SessionFeed>;
   /** Present only when the client advertised the capability; absent → `project_session_send` refuses. */
   readonly sendToProject?: SendToProjectFn;
-  /** `SEND_TO_PROJECT_TIMEOUT_MS` otherwise. */
+  /** The wait for the client's answer ({@link sendToProjectWaitMs}); `SEND_TO_PROJECT_DEFAULT_WAIT_MS` otherwise. */
   readonly sendTimeoutMs?: number;
 }
 
@@ -158,10 +187,12 @@ function sendResult(outcome: AcpClientRequestOutcome, entry: ProjectEntry, newSe
     return failure(`project_session_send failed: the client refused the request for ${where} (${outcome.error.code}: ${display(outcome.error.message)})`);
   }
   if (outcome.kind === "closed") {
+    // The client may still answer: that late answer is reported in this chat (`lateSendToProjectNote`).
+    const next = "a late answer is reported in this chat; check sessions_list before sending it again";
     return failure(
       timedOut
-        ? `project_session_send failed: no answer from the client within ${Math.round(waitMs / 1000)} s for ${where}; whether the text reached a session is unknown`
-        : `project_session_send failed: the request for ${where} ended without an answer (${display(outcome.reason)}); whether the text reached a session is unknown`,
+        ? `project_session_send failed: no answer from the client within ${Math.round(waitMs / 1000)} s for ${where}; whether the text reached a session is unknown; ${next}`
+        : `project_session_send failed: the request for ${where} ended without an answer (${display(outcome.reason)}); whether the text reached a session is unknown; ${next}`,
     );
   }
   const answer = typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : {};
@@ -195,6 +226,28 @@ function sendResult(outcome: AcpClientRequestOutcome, entry: ProjectEntry, newSe
     };
   }
   return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...sessionPart }), isError: false };
+}
+
+/**
+ * The chat's note for the client's answer to a send to `project` that keryx had stopped waiting for (its wait ran out,
+ * or the turn was stopped): where the text went after all, or why nothing was sent (review r1 F-034). Never dropped.
+ */
+export function lateSendToProjectNote(project: string, outcome: Exclude<AcpClientRequestOutcome, { kind: "closed" }>): string {
+  const head = `keryx: the send to ${display(project)} that this chat stopped waiting for`;
+  if (outcome.kind === "error") return `${head} got a late answer: ${display(outcome.error.message)}`;
+  const answer = typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : {};
+  if (answer["opened"] === true && typeof answer["sessionId"] === "string") {
+    const where = `${head} reached session ${display(answer["sessionId"])} after all`;
+    if (answer["queued"] !== true) return `${where}; do not send it again`;
+    return answer["paused"] === true
+      ? `${where} and waits in its paused queue until the operator resumes it; do not send it again`
+      : `${where} and waits in its queue until that session is free; do not send it again`;
+  }
+  if (answer["opened"] === false) {
+    const reason = typeof answer["reason"] === "string" && answer["reason"].length > 0 ? display(answer["reason"]) : "no reason given";
+    return `${head} was not delivered (${reason})`;
+  }
+  return `${head} got a late answer that was not understood; whether the text reached a session is unknown`;
 }
 
 function projectsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
@@ -253,7 +306,7 @@ function sessionsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
 }
 
 function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
-  const waitMs = deps.sendTimeoutMs ?? SEND_TO_PROJECT_TIMEOUT_MS;
+  const waitMs = deps.sendTimeoutMs ?? SEND_TO_PROJECT_DEFAULT_WAIT_MS;
   return {
     definition: {
       name: "project_session_send",

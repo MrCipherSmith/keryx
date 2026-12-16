@@ -174,6 +174,15 @@ export function reviewSessionMode(reviewMode: "auto" | "manual" | undefined): Re
 type PromptMeta = { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number }
   | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions } | { source: "assistant" };
 
+/**
+ * `sessionId`'s turn slot is free: held here, no turn running (this client's, a Telegram line's or a wake turn), no
+ * keryx command in flight (/compact and /rewind hold the slot) and no load holding it for its caller's own turn. The one
+ * copy of the rule (review r2 F-002): the Run results prompt, the arbiter, `canStartTurn` and the assistant's send use it.
+ */
+export function turnSlotFree(reg: SessionRegistry<unknown>, sessionId: string): boolean {
+  return reg.held.has(sessionId) && !reg.hasTurn(sessionId) && !reg.commands.has(sessionId) && !reg.heldForCaller.has(sessionId);
+}
+
 /** The two ways the assistant's deliveries submit a text, each marking it as from the assistant. */
 interface AssistantSubmit {
   sendAssistantPrompt(text: string, sessionId: string): boolean;
@@ -582,8 +591,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     (sessionId: string, results: readonly TerminalResultEntry[]): Promise<DeliveryOutcome> | null => {
       const l = live.current;
       const client = l.client;
-      if (!client || !l.initialized || !l.reg.held.has(sessionId) || l.reg.hasTurn(sessionId) ||
-        l.reg.commands.has(sessionId) || l.reg.heldForCaller.has(sessionId)) return null;
+      if (!client || !l.initialized || !turnSlotFree(l.reg, sessionId)) return null;
       let outcome: DeliveryOutcome = { kind: "done" };
       const params = { prompt: [{ type: "text", text: terminalResultsLine(results) }], _meta: { keryx: { terminalResults: results } } };
       return runTurn(client, sessionId, params, (e) => {
@@ -672,8 +680,9 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     (convs: WindowState["convs"], only?: string) => {
       const l = live.current;
       const turnRunning = (c: { sessionId: string }) => l.reg.hasTurn(c.sessionId);
-      const free = Object.values(convs).filter((c) => (only === undefined || c.sessionId === only)
-        && !l.reg.heldForCaller.has(c.sessionId) && !l.reg.commands.has(c.sessionId));
+      // Judged once, before this pass sends anything: a send in step 1 takes its session's slot, and the later steps
+      // see that turn through `turnRunning`.
+      const free = Object.values(convs).filter((c) => (only === undefined || c.sessionId === only) && turnSlotFree(l.reg, c.sessionId));
       for (const c of free) {
         const front = pendingQueueSend(c, turnRunning(c));
         if (front?.resumeIssueQuestions && sendPrompt(front.text, c.sessionId, undefined, false, undefined, { resumeIssueQuestions: true })) dispatch({ t: "queueShift", sessionId: c.sessionId });
@@ -1609,22 +1618,23 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     hideFatal: () => setFatalHidden(true),
     sendPrompt,
     /**
-     * `sessionId`'s turn slot is free: held here, no turn running, no keryx command in flight (/compact and /rewind
-     * hold the slot) and no load holding it for its caller's own turn. `sendPrompt` checks only the first two, so a
-     * caller that must not have its prompt refused by keryx (a delivery from the assistant) checks this first.
+     * `sessionId`'s turn slot is free ({@link turnSlotFree}). `sendPrompt` checks only that the session is held with no
+     * turn: the operator's own send during a command meets keryx's busy refusal and its retry notice, and a load's
+     * caller sends its own turn while the load holds the slot for it. `sendAssistantPrompt` checks the whole rule itself.
      */
-    canStartTurn: (sessionId: string): boolean => {
-      const reg = live.current.reg;
-      return reg.held.has(sessionId) && !reg.hasTurn(sessionId) && !reg.commands.has(sessionId) && !reg.heldForCaller.has(sessionId);
-    },
+    canStartTurn: (sessionId: string): boolean => turnSlotFree(live.current.reg, sessionId),
     /**
      * Put `text` in `sessionId`'s queue, the one the composer fills while a turn runs: it is sent when the session's
      * turn slot is free again, once, and shows in the queue where it can be edited or removed. False when the window
      * does not hold the session.
      */
     queuePrompt: (text: string, sessionId: string): boolean => queueText(text, sessionId),
-    /** `sendPrompt` of a text the assistant chat sent: marked as the assistant's (flow 542, review r1 F-024). */
-    sendAssistantPrompt: (text: string, sessionId: string): boolean => sendPrompt(text, sessionId, undefined, false, undefined, { source: "assistant" }),
+    /**
+     * `sendPrompt` of a text the assistant chat sent: marked as the assistant's (flow 542, review r1 F-024), and sent
+     * only when the turn slot is free (review r2 F-002), so keryx never refuses it after this said it was sent.
+     */
+    sendAssistantPrompt: (text: string, sessionId: string): boolean =>
+      turnSlotFree(live.current.reg, sessionId) && sendPrompt(text, sessionId, undefined, false, undefined, { source: "assistant" }),
     /** `queuePrompt` of a text the assistant chat sent: it keeps the assistant's mark in the queue and when sent. */
     queueAssistantPrompt: (text: string, sessionId: string): boolean => queueText(text, sessionId, "assistant"),
     /** `sessionId`'s queue is paused: it is not sent when the turn slot frees, only once the operator resumes it. */

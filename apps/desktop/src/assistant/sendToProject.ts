@@ -26,6 +26,19 @@ export const SEND_TO_PROJECT_METHOD = "_keryx/assistant/send_to_project";
 /** The `initialize` `clientCapabilities._meta.keryx` flag that lets keryx send `send_to_project` to this client. */
 export const ASSISTANT_CLIENT_META = { assistantSendToProject: true } as const;
 
+/**
+ * The `_meta.keryx` key under which this client states the host's answer bound for a send, in milliseconds (review r1
+ * F-034): the host's open plus its wait for a session (src-tauri `SEND_ANSWER_BOUND`), as the host's start answer gives
+ * it. keryx waits that long plus a grace, so the figure has one home, the host.
+ */
+export const SEND_TO_PROJECT_ANSWER_MS_META = "assistantSendToProjectAnswerMs";
+
+/** The send's part of the `initialize` `_meta.keryx`: the capability, and the host's answer bound when it gave one. */
+export function assistantClientMeta(answerMs: number | undefined): Record<string, unknown> {
+  const stated = answerMs !== undefined && Number.isFinite(answerMs) && answerMs > 0;
+  return { ...ASSISTANT_CLIENT_META, ...(stated ? { [SEND_TO_PROJECT_ANSWER_MS_META]: answerMs } : {}) };
+}
+
 export interface SendToProjectParams {
   sessionId: string;
   project: string;
@@ -95,14 +108,39 @@ export interface DeliveryState {
   opening: boolean;
 }
 
-export type DeliveryReadiness = { kind: "ready" } | { kind: "wait" } | { kind: "failed"; reason: string };
+export type DeliveryReadiness =
+  | { kind: "ready" }
+  | { kind: "wait" }
+  | { kind: "failed"; reason: string }
+  /** The window's keryx works but its shown session is held elsewhere: a new session can take a text, the shown one cannot. */
+  | { kind: "newSessionOnly"; reason: string };
 
-/** Whether this view's session can take a delivery now, should be waited for, or never will. */
+/** A lease refusal (useAcpSession's `leased` fatal): another window or process holds the session the operator opened. */
+function isLeaseRefusal(fatal: unknown): boolean {
+  return typeof fatal === "object" && fatal !== null && (fatal as { kind?: unknown }).kind === "leased";
+}
+
+/**
+ * Whether this view's session can take a delivery now, should be waited for, or never will. A fatal that leaves the
+ * window without a working keryx (`incompatible`, `noShell`) fails every delivery. A lease refusal does not: the window's
+ * keryx works, so the usual checks decide, and a shown session this window does not hold leaves room only for a new
+ * session (review r1 F-071).
+ */
 export function deliveryReadiness(state: DeliveryState, fatal: unknown): DeliveryReadiness {
-  if (fatal) return { kind: "failed", reason: "not-ready: the project's keryx session could not start; nothing was sent" };
+  const leased = isLeaseRefusal(fatal);
+  if (fatal && !leased) return { kind: "failed", reason: "not-ready: the project's keryx session could not start; nothing was sent" };
   if (state.phase === "exited") return { kind: "failed", reason: "not-ready: the project's keryx process exited; nothing was sent" };
-  if (state.phase !== "ready" || state.opening || state.replaying || !state.sessionId || !state.held) return { kind: "wait" };
-  return { kind: "ready" };
+  if (state.phase !== "ready" || state.opening || state.replaying) return { kind: "wait" };
+  if (state.sessionId && state.held) return { kind: "ready" };
+  if (leased) return { kind: "newSessionOnly", reason: "not-ready: the project's session is open in another window or Keryx process; nothing was sent" };
+  return { kind: "wait" };
+}
+
+/** What a view whose readiness is `readiness` does with `delivery` it took: report a refusal, or submit it. */
+export function refusalFor(readiness: DeliveryReadiness, delivery: AssistantDelivery): string | null {
+  if (readiness.kind === "failed") return readiness.reason;
+  if (readiness.kind === "newSessionOnly" && !delivery.newSession) return readiness.reason;
+  return null;
 }
 
 /**

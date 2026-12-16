@@ -275,7 +275,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       l.unlisten = off;
       const start = await host.start();
       if (!current()) return;
-      const init = await client.request<InitializeResult>("initialize", assistantInitializeParams(), initializeTimeoutMs);
+      const init = await client.request<InitializeResult>("initialize", assistantInitializeParams(start.sendToProjectAnswerMs), initializeTimeoutMs);
       if (!current()) return;
       if (!servesAssistantChat(init)) {
         drop(client);

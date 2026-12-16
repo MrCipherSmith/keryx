@@ -48,6 +48,11 @@ export interface AssistantStartInfo extends StartInfo {
   attached: boolean;
   /** Agent → client requests nobody answered yet, as keryx sent them: hand each line to the client after the load. */
   pendingRequests: string[];
+  /**
+   * The longest the host takes to answer a send to a project whose text no session took, in ms: stated to keryx at
+   * `initialize`, which derives its wait from it (review r1 F-034). Absent from a host that does not bound it.
+   */
+  sendToProjectAnswerMs?: number;
 }
 
 /** Start the assistant chat's keryx, or attach this view to the running one. */

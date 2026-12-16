@@ -32,7 +32,10 @@
 //! the answer does not depend on which view drives the chat when it is ready.
 //! The target project is opened, or its view brought forward, through the same
 //! path as a rail switch (`projects::show_project_for_assistant`); the chat's
-//! own view is reused when it already shows the project. A delivery is queued
+//! own view is reused when it already shows the project. The open is bounded
+//! ([`OPEN_TIMEOUT`]) and so is the wait for a session ([`DELIVERY_TIMEOUT`]);
+//! their sum, [`SEND_ANSWER_BOUND`], is stated to keryx at `initialize`, and
+//! keryx's own wait is derived from it (review r1 F-034). A delivery is queued
 //! for that view (oldest first), and the view's own session submits the text
 //! when it is ready (`assistant_take_delivery`, which marks it taken, then
 //! `assistant_delivery_result`). A session running a turn takes the text into
@@ -82,12 +85,19 @@ pub const DELIVERY_EVENT: &str = "assistant://delivery";
 /// To every view: the chat's [`Attention`] changed.
 pub const ATTENTION_EVENT: &str = "assistant://attention";
 
-/// How long `send_to_project` waits for the project's session to take the text.
-/// Below keryx's own 60 s wait (`SEND_TO_PROJECT_TIMEOUT_MS`), so keryx gets a reason, not a silence.
+/// How long `send_to_project` waits for the project to open (its window opened, or its view brought forward) before it
+/// answers `open-failed`. The open itself goes on; nothing is queued for it, so nothing is sent.
+pub const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long `send_to_project` waits, once the project is open, for its session to take the text.
 pub const DELIVERY_TIMEOUT: Duration = Duration::from_secs(45);
+/// The longest the host takes to answer a `send_to_project` whose text no session took: the open, then the wait for a
+/// session (review r1 F-034). Every start answer carries it ([`AssistantStartInfo::send_to_project_answer_ms`]); the
+/// chat's client states it to keryx at `initialize` (`assistantSendToProjectAnswerMs`), and keryx waits that long plus
+/// a grace, so keryx hears the host's reason instead of running out first.
+pub const SEND_ANSWER_BOUND: Duration = Duration::from_secs(OPEN_TIMEOUT.as_secs() + DELIVERY_TIMEOUT.as_secs());
 /// How much longer the send waits for the view's report once the view took the text. The text may be out by
 /// then, so the host never answers "nothing was sent" for it; keryx's own wait usually ends first and says the
-/// outcome is unknown, and the real report still settles the request here.
+/// outcome is unknown, and the real report, answered here when it comes, is reported in the assistant chat by keryx.
 pub const TAKEN_REPORT_TIMEOUT: Duration = Duration::from_secs(120);
 /// Texts that may wait for one project view at a time; more are refused as `queue-full`.
 pub const MAX_DELIVERIES_PER_VIEW: usize = 16;
@@ -851,6 +861,14 @@ pub struct AssistantStartInfo {
     pub attached: bool,
     /// Agent → client requests still unanswered, as keryx sent them: hand each to the client.
     pub pending_requests: Vec<String>,
+    /// [`SEND_ANSWER_BOUND`] in milliseconds: the client states it to keryx at `initialize`.
+    pub send_to_project_answer_ms: u64,
+}
+
+/// The answer of a start: every one carries the host's send bound, so whichever view initializes states the same one.
+fn start_answer(start: StartInfo, attached: bool, pending_requests: Vec<String>) -> AssistantStartInfo {
+    // 75 000 ms fits a u64 with room to spare: the cast cannot truncate.
+    AssistantStartInfo { start, attached, pending_requests, send_to_project_answer_ms: SEND_ANSWER_BOUND.as_millis() as u64 }
 }
 
 /// Start the assistant chat's keryx, or attach the calling view to the running one.
@@ -880,11 +898,11 @@ pub async fn assistant_acp_start(app: AppHandle, webview: Webview) -> Result<Ass
             // `launch_with` moved the chat to the new process's generation before it was registered.
             Some(info) => {
                 inner.info = Some(info.clone());
-                AssistantStartInfo { start: info, attached: false, pending_requests: Vec::new() }
+                start_answer(info, false, Vec::new())
             }
             None => {
                 let info = inner.info.clone().ok_or("The assistant chat is still starting. Try again.")?;
-                AssistantStartInfo { start: info, attached: true, pending_requests: inner.handover() }
+                start_answer(info, true, inner.handover())
             }
         };
         let change = inner.attention_change();
@@ -967,13 +985,44 @@ pub async fn assistant_send_to_project(
     Ok(true)
 }
 
+/// The project view `opened` names, once the open sends its result, or why the send is refused: the open failed, ended
+/// without a word, or did not finish within `timeout` (review r1 F-034). Nothing is queued in any refused case, so
+/// nothing was sent.
+pub(crate) fn opened_within(project: &str, opened: &Receiver<Result<String, String>>, timeout: Duration) -> Result<String, SendOutcome> {
+    match opened.recv_timeout(timeout) {
+        Ok(Ok(label)) => Ok(label),
+        Ok(Err(error)) => Err(SendOutcome::refused(format!("open-failed: {project} could not be opened: {error}"))),
+        Err(RecvTimeoutError::Timeout) => Err(SendOutcome::refused(format!(
+            "open-failed: {project} did not open within {} s; nothing was sent",
+            timeout.as_secs()
+        ))),
+        Err(RecvTimeoutError::Disconnected) => Err(SendOutcome::refused(format!("open-failed: {project} could not be opened; nothing was sent"))),
+    }
+}
+
+/// Opens or brings forward `project` the way a rail switch does, waiting at most [`OPEN_TIMEOUT`] for it. An open that
+/// takes longer goes on by itself; the send is refused and queues nothing.
+async fn open_project(app: &AppHandle, webview: Webview, project: &str) -> Result<String, SendOutcome> {
+    let (done, opened) = mpsc::sync_channel(1);
+    let opening = app.clone();
+    let path = project.to_string();
+    tauri::async_runtime::spawn(async move {
+        // A send that stopped waiting dropped the receiver: the open's result has no one to go to.
+        let _ = done.send(crate::projects::show_project_for_assistant(opening, webview, path).await);
+    });
+    let project = project.to_string();
+    tauri::async_runtime::spawn_blocking(move || opened_within(&project, &opened, OPEN_TIMEOUT))
+        .await
+        .unwrap_or_else(|error| Err(SendOutcome::refused(format!("open-failed: the wait for the project ended: {error}"))))
+}
+
 async fn send_claimed(app: &AppHandle, webview: Webview, key: &str, project: String, text: String, new_session: bool) -> SendAnswer {
     if let Err(refused) = check_send(&project, &text) {
         return SendAnswer::Outcome(refused);
     }
-    let target = match crate::projects::show_project_for_assistant(app.clone(), webview, project.clone()).await {
+    let target = match open_project(app, webview, &project).await {
         Ok(label) => label,
-        Err(error) => return SendAnswer::Outcome(SendOutcome::refused(format!("open-failed: {project} could not be opened: {error}"))),
+        Err(refused) => return SendAnswer::Outcome(refused),
     };
     let queued = app.state::<AssistantChat>().inner.lock().unwrap().queue_send(key, &target, text, new_session);
     let (id, waiter) = match queued {
@@ -1605,5 +1654,45 @@ mod tests {
         let generation = chat.lock().unwrap().claim_send(&key, json!(6)).unwrap();
         assert!(launch_with::<&str, ()>(&chat, || Err("spawn failed".into())).is_err());
         assert_eq!(chat.lock().unwrap().answer_to(&key, generation, || *running.lock().unwrap()), None);
+    }
+
+    /// R1 F-034 (owner decision 2026-12-16): the host bounds the open as well as the wait for a session, and the whole
+    /// bound reaches the chat's client in every start answer, which states it to keryx at `initialize`; keryx's own wait
+    /// is derived from it, so no second copy of the figure exists.
+    #[test]
+    fn assistant_send_answer_bound_is_the_open_and_the_session_wait_and_every_start_answer_carries_it() {
+        assert_eq!(SEND_ANSWER_BOUND, OPEN_TIMEOUT + DELIVERY_TIMEOUT);
+        let info = StartInfo::bundled(Path::new("/app/keryx"), Path::new("/logs/keryx-acp-assistant.log"));
+        for (attached, pending) in [(false, Vec::new()), (true, vec![permission_line(json!(1))])] {
+            let answer = serde_json::to_value(start_answer(info.clone(), attached, pending.clone())).unwrap();
+            assert_eq!(answer["sendToProjectAnswerMs"], json!(SEND_ANSWER_BOUND.as_millis() as u64));
+            assert_eq!(answer["attached"], json!(attached));
+            assert_eq!(answer["pendingRequests"], json!(pending));
+        }
+    }
+
+    /// R1 F-034: an open that does not finish within its bound is answered `open-failed` (nothing was queued, so
+    /// nothing was sent); an open that fails or ends without a word is refused the same way.
+    #[test]
+    fn assistant_open_that_does_not_finish_in_time_is_refused_and_nothing_is_queued() {
+        let (_held, never) = mpsc::sync_channel::<Result<String, String>>(1);
+        let late = opened_within("/work/alpha", &never, Duration::from_millis(20)).unwrap_err();
+        assert!(!late.opened);
+        let reason = late.reason.unwrap();
+        assert!(reason.starts_with("open-failed: /work/alpha did not open within"), "{reason}");
+        assert!(reason.ends_with("nothing was sent"), "{reason}");
+
+        let (failing, failed) = mpsc::sync_channel(1);
+        failing.send(Err("the window could not be created".to_string())).unwrap();
+        let refused = opened_within("/work/alpha", &failed, OPEN_TIMEOUT).unwrap_err().reason.unwrap();
+        assert_eq!(refused, "open-failed: /work/alpha could not be opened: the window could not be created");
+
+        let (gone, dropped) = mpsc::sync_channel::<Result<String, String>>(1);
+        drop(gone);
+        assert!(opened_within("/work/alpha", &dropped, OPEN_TIMEOUT).unwrap_err().reason.unwrap().starts_with("open-failed:"));
+
+        let (opening, opened) = mpsc::sync_channel(1);
+        opening.send(Ok("project-2".to_string())).unwrap();
+        assert_eq!(opened_within("/work/alpha", &opened, OPEN_TIMEOUT).unwrap(), "project-2");
     }
 }

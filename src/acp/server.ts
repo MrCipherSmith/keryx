@@ -90,7 +90,7 @@ import {
   type AcpTurnSettings,
 } from "./models";
 import { buildAcpSessionTools } from "./roster";
-import { AcpClientRequests, type AcpClientRequestOutcome } from "./client-requests";
+import { AcpClientRequests, type AcpClientRequestOutcome, type LateAnswerListener } from "./client-requests";
 import { AcpDispatcher, type AcpDispatchOutcome } from "./dispatch";
 import { AcpLineFramer, encodeAcpMessage } from "./framing";
 import {
@@ -175,7 +175,13 @@ import {
   type AcpProfile,
 } from "./profile";
 import { ensureAssistantWorkspace } from "./assistant-workspace";
-import { clientSendsToProject, type AcpAssistantToolsInput, type SendToProjectFn } from "./assistant-tools";
+import {
+  clientSendsToProject,
+  lateSendToProjectNote,
+  sendToProjectWaitMs,
+  type AcpAssistantToolsInput,
+  type SendToProjectFn,
+} from "./assistant-tools";
 import { assistantWorkspaceDir } from "../lib/keryx-home";
 import { lastKnownProjects, listProjectsBounded, type ProjectRefreshSeams } from "./assistant-project-refresh";
 import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
@@ -1071,13 +1077,20 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   /**
    * `_keryx/assistant/send_to_project` for one assistant session (flow 541). Called by `project_session_send`
    * only after its approval was allowed. Settled by `session/cancel` like a pending ask; an aborted `signal`
-   * (the turn's stop, or the tool's wait running out) withdraws it, which tells the client too.
+   * (the turn's stop, or the tool's wait running out) withdraws it, which tells the client too. The client may have
+   * delivered the text before the withdrawal reached it: its late answer is reported in this session's thread and on
+   * stderr, never dropped (owner decision 2026-12-16, review r1 F-034).
    */
   const sendToProjectFor = (sessionId: string): SendToProjectFn => async (request, signal) => {
     const turn = activeTurns.get(sessionId);
     let requestId: string | undefined;
+    const reportLate: LateAnswerListener = (late) => {
+      const note = lateSendToProjectNote(request.project, late);
+      options.logError(`acp: session ${sessionId}: ${note}`);
+      sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
+    };
     const withdraw = (): void => {
-      if (requestId !== undefined) clientRequests.withdraw(requestId, "the send to the project was withdrawn");
+      if (requestId !== undefined) clientRequests.withdraw(requestId, "the send to the project was withdrawn", reportLate);
     };
     const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, { sessionId, ...request }, (id) => {
       requestId = id;
@@ -1103,7 +1116,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
         ...options.assistantSessionFeed,
       }),
-    ...(clientSendsToProject(state.clientCapabilities) ? { sendToProject: sendToProjectFor(sessionId) } : {}),
+    // The wait comes from the answer bound the client stated at `initialize` (review r1 F-034).
+    ...(clientSendsToProject(state.clientCapabilities)
+      ? { sendToProject: sendToProjectFor(sessionId), sendTimeoutMs: sendToProjectWaitMs(state.clientCapabilities) }
+      : {}),
   });
 
   async function recoveryMeta(state: AcpSessionState): Promise<Pick<AcpLoadSessionResponse, "_meta">> {

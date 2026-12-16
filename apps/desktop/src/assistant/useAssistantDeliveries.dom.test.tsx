@@ -51,15 +51,30 @@ const readyHost: DeliveryHost = {
 
 const delivery = (id: number): AssistantDelivery => ({ id, text: `text ${id}`, newSession: false });
 
-/** A host that hands out `waiting` in order and fails the first `failedReports` reports as an unreachable host does. */
-function fakeChannel(waiting: AssistantDelivery[], failedReports = 0) {
+/**
+ * A host that hands out `waiting` in order and fails the first `failedReports` reports as an unreachable host does.
+ * `failedTakes` takes reject first; `nudge` is the host's delivery event; `inFlight`/`most` count takes not yet reported.
+ */
+function fakeChannel(waiting: AssistantDelivery[], failedReports = 0, failedTakes = 0) {
   const takes: unknown[] = [];
   const reports: Array<{ id: number; report: AssistantDeliveryReport }> = [];
   let failures = failedReports;
+  let takeFailures = failedTakes;
+  let handler: (() => void) | null = null;
+  const counts = { inFlight: 0, most: 0 };
   const channel: DeliveryChannel = {
     take: async (...args: unknown[]) => {
       takes.push(args[0]);
-      return waiting.shift() ?? null;
+      if (takeFailures > 0) {
+        takeFailures -= 1;
+        throw "The host could not be reached.";
+      }
+      const next = waiting.shift() ?? null;
+      if (next) {
+        counts.inFlight += 1;
+        counts.most = Math.max(counts.most, counts.inFlight);
+      }
+      return next;
     },
     report: async (id, report) => {
       reports.push({ id, report });
@@ -67,21 +82,26 @@ function fakeChannel(waiting: AssistantDelivery[], failedReports = 0) {
         failures -= 1;
         throw "The host could not be reached.";
       }
+      counts.inFlight -= 1;
       return true;
     },
     wanted: async () => true,
-    listen: async () => () => {},
+    listen: async (h) => {
+      handler = h;
+      return () => { handler = null; };
+    },
   };
-  return { channel, takes, reports };
+  const nudge = () => React.act(async () => { handler?.(); });
+  return { channel, takes, reports, counts, nudge };
 }
 
-function Probe({ options }: { options: DeliveryOptions }) {
-  useAssistantDeliveries(readyHost, options);
+function Probe({ options, host = readyHost }: { options: DeliveryOptions; host?: DeliveryHost }) {
+  useAssistantDeliveries(host, options);
   return null;
 }
 
-async function mount(options: DeliveryOptions) {
-  await React.act(async () => { root.render(<Probe options={options} />); });
+async function mount(options: DeliveryOptions, host?: DeliveryHost) {
+  await React.act(async () => { root.render(<Probe options={options} {...(host ? { host } : {})} />); });
 }
 
 /** Polls `done` until it holds, one real 5 ms step at a time, and fails after `timeoutMs` instead of hanging. */
@@ -132,4 +152,86 @@ test("r2 F-016: every take names the view's page, so the host can tell a reloade
   expect(typeof unnamed.takes[0]).toBe("string");
   expect((unnamed.takes[0] as string).length).toBeGreaterThan(0);
   expect(unnamed.takes[1]).toBe(unnamed.takes[0]);
+});
+
+// ---- flow 542 T18: the hook's own paths (review r1 F-083) and a lease refusal (review r1 F-071) ----
+
+const COULD_NOT_START = "not-ready: the project's keryx session could not start; nothing was sent";
+
+test("r1 F-083: a window whose keryx could not start reports that reason for each text it takes, and submits nothing", async () => {
+  let submitted = 0;
+  const broken: DeliveryHost = {
+    ...readyHost,
+    fatal: { kind: "noShell", found: "0.1.0", reason: "no-profile" },
+    sendPrompt: () => ((submitted += 1), true),
+    newSession: async () => ((submitted += 1), "s-2"),
+  };
+  const { channel, reports } = fakeChannel([delivery(1), { id: 2, text: "fresh", newSession: true }]);
+  await mount({ channel, mount: "page-1" }, broken);
+  await waitFor(() => reports.length === 2);
+  expect(reports).toEqual([{ id: 1, report: { error: COULD_NOT_START } }, { id: 2, report: { error: COULD_NOT_START } }]);
+  expect(submitted).toBe(0);
+});
+
+test("r1 F-083: one text at a time: a delivery event while one is submitted takes nothing until it is reported", async () => {
+  const fake = fakeChannel([delivery(1), delivery(2)]);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  fake.channel.wanted = async (id) => {
+    if (id === 1) await gate;
+    return true;
+  };
+  await mount({ channel: fake.channel, mount: "page-1" });
+  await waitFor(() => fake.takes.length === 1);
+  // The host says another text waits while the first is mid-submit: nothing more is taken yet.
+  await fake.nudge();
+  await pause(20);
+  expect(fake.takes).toHaveLength(1);
+  expect(fake.reports).toEqual([]);
+  release();
+  // The nudge that came meanwhile is not lost: once the first is reported, the next is taken.
+  await waitFor(() => fake.reports.length === 2);
+  expect(fake.reports.map((r) => r.id)).toEqual([1, 2]);
+  expect(fake.counts.most).toBe(1);
+});
+
+test("r1 F-083: a take the host could not answer does not stop the view: the next delivery event takes again", async () => {
+  const fake = fakeChannel([delivery(1)], 0, 1);
+  await mount({ channel: fake.channel, mount: "page-1" });
+  await waitFor(() => fake.takes.length === 1);
+  await pause(20);
+  expect(fake.reports).toEqual([]);
+  await fake.nudge();
+  await waitFor(() => fake.reports.length === 1);
+  expect(fake.reports[0]).toEqual({ id: 1, report: { sessionId: "s-1" } });
+});
+
+test("r1 F-083: a report that never reaches the host does not stop the view: the next delivery event takes the next text", async () => {
+  const fake = fakeChannel([delivery(1), delivery(2)], 3);
+  await mount({ channel: fake.channel, mount: "page-1", retryDelaysMs: [0, 0] });
+  await waitFor(() => fake.reports.length === 3);
+  await pause(20);
+  expect(fake.reports.map((r) => r.id)).toEqual([1, 1, 1]);
+  await fake.nudge();
+  await waitFor(() => fake.reports.length === 4);
+  expect(fake.reports[3]).toEqual({ id: 2, report: { sessionId: "s-1" } });
+});
+
+test("r1 F-071: while the shown session is leased elsewhere, a new-session text opens one, and a text for the shown session is refused for that reason", async () => {
+  const sent: Array<[string, string | undefined]> = [];
+  const leased: DeliveryHost = {
+    ...readyHost,
+    state: { phase: "ready", sessionId: "s-other", held: false, replaying: false, opening: false },
+    fatal: { kind: "leased", sessionId: "s-other" },
+    newSession: async () => "s-2",
+    sendPrompt: (text, target) => (sent.push([text, target]), true),
+  };
+  const { channel, reports } = fakeChannel([{ id: 1, text: "fresh", newSession: true }, delivery(2)]);
+  await mount({ channel, mount: "page-1" }, leased);
+  await waitFor(() => reports.length === 2);
+  expect(reports).toEqual([
+    { id: 1, report: { sessionId: "s-2" } },
+    { id: 2, report: { error: "not-ready: the project's session is open in another window or Keryx process; nothing was sent" } },
+  ]);
+  expect(sent).toEqual([["fresh", "s-2"]]);
 });

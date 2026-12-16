@@ -862,8 +862,24 @@ async function reviewResume(remote: boolean): Promise<void> {
 async function assistantDelivery(): Promise<void> {
   const { deliverToSession } = await import("../assistant/sendToProject");
   const { deliverySurface } = await import("../assistant/useAssistantDeliveries");
-  const { assistantDeliveryHost } = await import("../session/useAcpSession");
+  const { assistantDeliveryHost, turnSlotFree } = await import("../session/useAcpSession");
+  const { SessionRegistry } = await import("../session/sessionRegistry");
   const host = () => assistantDeliveryHost(session);
+  // Review r2 F-002: the one rule for a free turn slot (held, no turn, no command in flight, no hold for a load's caller).
+  const reg = new SessionRegistry();
+  assert.equal(turnSlotFree(reg, "x"), false, "a session the window does not hold");
+  reg.held.add("x");
+  assert.equal(turnSlotFree(reg, "x"), true);
+  reg.wakeTurns.add("x");
+  assert.equal(turnSlotFree(reg, "x"), false, "a turn keryx started");
+  reg.wakeTurns.delete("x");
+  const endCommand = reg.beginCommand("x");
+  assert.equal(turnSlotFree(reg, "x"), false, "a command in flight");
+  endCommand();
+  reg.heldForCaller.add("x");
+  assert.equal(turnSlotFree(reg, "x"), false, "a load holding the slot for its caller");
+  reg.heldForCaller.delete("x");
+  assert.equal(turnSlotFree(reg, "x"), true);
   const userRows = () => session.state.items.filter((item) => item.kind === "user").map((item) => [item.text, item.kind === "user" ? item.source : undefined]);
   const ui = { focusSessions() {}, mode() {}, model() {}, openProviders() {} };
   await inbound({ method: "session/update", params: { sessionId: "s1", update: {
@@ -875,6 +891,12 @@ async function assistantDelivery(): Promise<void> {
   await React.act(async () => { compacting = session.runCommand("/compact", ui); });
   await waitFor(() => commandsHeld.length === 1, "the /compact request");
   assert.equal(session.canStartTurn("s1"), false, "a command in flight holds the slot");
+  // Review r2 F-002: the assistant's own send applies the same slot rule, so no caller can forget to ask first.
+  let refusedDirect = true;
+  await React.act(async () => { refusedDirect = !host().sendPrompt("sent past the check", "s1"); });
+  assert.equal(refusedDirect, true, "the assistant's send refuses a slot a command holds");
+  await settle();
+  none();
 
   let report: unknown = null;
   await React.act(async () => { report = await deliverToSession({ id: 1, text: "run the tests", newSession: false }, deliverySurface(host)); });

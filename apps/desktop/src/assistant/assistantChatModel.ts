@@ -5,7 +5,7 @@
 import type { InitializeResult } from "../acp/types";
 import type { ExitInfo } from "../platform/commands";
 import { CLIENT_INFO, isProfileUsageExit } from "../session/clientRules";
-import { ASSISTANT_CLIENT_META } from "./sendToProject";
+import { assistantClientMeta } from "./sendToProject";
 
 /**
  * The `cwd` the chat sends with `session/new` and `session/load`. keryx's assistant profile binds every session to its
@@ -19,16 +19,18 @@ export const ASSISTANT_DRAFT_IDENTITY = "keryx-assistant";
 /**
  * `initialize` for the chat. The interaction capabilities a project session sends (`askUser`, `operatorCards`) so
  * approval cards and `ask_user` reach the panel, plus `assistantSendToProject` so keryx may ask Desktop to submit a
- * text to a project's session. The project-only ones (terminal runs, review drafts, managed children, Telegram
- * session binding, reference folders) are left out: the chat has no side panel, terminal or review surface.
+ * text to a project's session, with `sendToProjectAnswerMs`, the host's answer bound for such a send from its start
+ * answer, from which keryx derives its wait (review r1 F-034). The project-only ones (terminal runs, review drafts,
+ * managed children, Telegram session binding, reference folders) are left out: the chat has no side panel, terminal or
+ * review surface.
  */
-export function assistantInitializeParams() {
+export function assistantInitializeParams(sendToProjectAnswerMs?: number) {
   return {
     protocolVersion: 1,
     clientCapabilities: {
       fs: { readTextFile: true, writeTextFile: false },
       terminal: false,
-      _meta: { keryx: { askUser: true, operatorCards: true, ...ASSISTANT_CLIENT_META } },
+      _meta: { keryx: { askUser: true, operatorCards: true, ...assistantClientMeta(sendToProjectAnswerMs) } },
     },
     clientInfo: CLIENT_INFO,
   };

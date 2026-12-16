@@ -7,7 +7,7 @@ import {
   type AssistantDelivery,
   type AssistantDeliveryReport,
 } from "../platform/assistant";
-import { deliverToSession, deliveryReadiness, type DeliveryState, type DeliverySurface } from "./sendToProject";
+import { deliverToSession, deliveryReadiness, refusalFor, type DeliveryState, type DeliverySurface } from "./sendToProject";
 
 /** The project view's session, as `useAcpSession` returns it (only what a delivery needs). */
 export interface DeliveryHost {
@@ -122,7 +122,7 @@ export function useAssistantDeliveries(host: DeliveryHost, options: DeliveryOpti
   }, []);
 
   const readiness = deliveryReadiness(host.state, host.fatal);
-  const readinessKey = readiness.kind === "failed" ? `failed:${readiness.reason}` : readiness.kind;
+  const readinessKey = "reason" in readiness ? `${readiness.kind}:${readiness.reason}` : readiness.kind;
 
   useEffect(() => {
     if (readiness.kind === "wait") return;
@@ -136,7 +136,8 @@ export function useAssistantDeliveries(host: DeliveryHost, options: DeliveryOpti
         // Taking it claims it: the host no longer drops it as "nothing was sent", and waits for this page's report.
         const delivery = await channel.take(mount);
         if (!delivery) return;
-        const report = readiness.kind === "failed" ? { error: readiness.reason } : await deliverToSession(delivery, deliverySurface(() => latest.current, channel.wanted));
+        const refusal = refusalFor(readiness, delivery);
+        const report = refusal !== null ? { error: refusal } : await deliverToSession(delivery, deliverySurface(() => latest.current, channel.wanted));
         await reportUntilReached(channel, delivery.id, report, retryDelaysMs);
         // Another text may be waiting behind this one.
         missed.current = true;

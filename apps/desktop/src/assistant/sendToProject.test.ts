@@ -2,12 +2,15 @@ import { describe, expect, test } from "bun:test";
 import { NO_REPLY } from "../acp/client";
 import { readFileSync } from "node:fs";
 import { initialState, pendingQueueSend, reducer, type Action, type WindowState } from "../session/reducer";
+import { assistantInitializeParams } from "./assistantChatModel";
 import {
   answerSendToProject,
+  assistantClientMeta,
   deliverToSession,
   deliveryReadiness,
   parseSendToProject,
   ASSISTANT_CLIENT_META,
+  SEND_TO_PROJECT_ANSWER_MS_META,
   SEND_TO_PROJECT_METHOD,
   type DeliveryState,
   type DeliverySurface,
@@ -84,6 +87,26 @@ describe("deliveryReadiness (the project's side)", () => {
     expect(fatal.kind === "failed" && fatal.reason.startsWith("not-ready:")).toBe(true);
     const exited = deliveryReadiness({ ...ready, phase: "exited" }, null);
     expect(exited.kind === "failed" && exited.reason.startsWith("not-ready:")).toBe(true);
+    const incompatible = deliveryReadiness(ready, { kind: "incompatible", found: "0.1.0", required: "0.5.0" });
+    expect(incompatible.kind === "failed" && incompatible.reason.includes("could not start")).toBe(true);
+  });
+
+  // Review r1 F-071: a lease refusal (another window or process holds the session the operator opened) leaves this
+  // window's keryx working. It is judged by the usual checks: the shown session takes a text when this window holds it,
+  // a new session can still be opened, and only a send to a shown session this window does not hold is refused, and
+  // for the true reason.
+  test("F-071: a session leased elsewhere does not fail the window's deliveries as 'could not start'", () => {
+    const leased = { kind: "leased", sessionId: "s-other" };
+    expect(deliveryReadiness(ready, leased)).toEqual({ kind: "ready" });
+    const unheld = deliveryReadiness({ ...ready, sessionId: "s-other", held: false }, leased);
+    expect(unheld.kind).toBe("newSessionOnly");
+    expect(unheld.kind === "newSessionOnly" && unheld.reason).toBe(
+      "not-ready: the project's session is open in another window or Keryx process; nothing was sent",
+    );
+    expect(deliveryReadiness({ ...ready, sessionId: null, held: false }, leased).kind).toBe("newSessionOnly");
+    // Still starting, opening or replaying: wait as for any window.
+    expect(deliveryReadiness({ ...ready, phase: "starting" }, leased)).toEqual({ kind: "wait" });
+    expect(deliveryReadiness({ ...ready, opening: true, held: false }, leased)).toEqual({ kind: "wait" });
   });
 });
 
@@ -309,5 +332,38 @@ describe("the names Desktop copies from keryx for send_to_project", () => {
   test("the initialize flag is the capability keryx looks for", () => {
     const [flag] = Object.keys(ASSISTANT_CLIENT_META);
     expect(keryx("assistant-tools.ts")).toContain(`ASSISTANT_SEND_TO_PROJECT_CAPABILITY = "${flag}"`);
+  });
+
+  test("r1 F-034: the key the host's answer bound goes to keryx under is the one keryx derives its wait from", () => {
+    expect(keryx("assistant-tools.ts")).toContain(`ASSISTANT_SEND_TO_PROJECT_ANSWER_MS = "${SEND_TO_PROJECT_ANSWER_MS_META}"`);
+  });
+});
+
+// Review r1 F-034 (owner decision 2026-12-16): the host bounds the open and the wait of a send and says so in every
+// start answer; the chat's client states that bound to keryx at initialize, and keryx derives its wait from it. The
+// figure lives in the host alone: this client carries what the host gave, and carries nothing when it gave none.
+describe("the host's send bound, stated to keryx", () => {
+  test("initialize carries the bound the host's start answer gave, beside the capability", () => {
+    const meta = assistantInitializeParams(75_000).clientCapabilities._meta.keryx;
+    expect(meta).toMatchObject({ ...ASSISTANT_CLIENT_META, [SEND_TO_PROJECT_ANSWER_MS_META]: 75_000 });
+    expect(assistantClientMeta(75_000)).toEqual({ ...ASSISTANT_CLIENT_META, [SEND_TO_PROJECT_ANSWER_MS_META]: 75_000 });
+  });
+
+  test("no bound, or one that is not a positive number, is not stated: keryx then keeps its default wait", () => {
+    for (const none of [undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(assistantClientMeta(none)).toEqual({ ...ASSISTANT_CLIENT_META });
+    }
+    expect(SEND_TO_PROJECT_ANSWER_MS_META in assistantInitializeParams().clientCapabilities._meta.keryx).toBe(false);
+  });
+
+  test("the start answer's field is the host's bound (src-tauri assistant_chat.rs)", () => {
+    const host = readFileSync(new URL("../../src-tauri/src/assistant_chat.rs", import.meta.url), "utf8");
+    expect(host).toContain("pub send_to_project_answer_ms: u64,");
+    expect(host).toContain("send_to_project_answer_ms: SEND_ANSWER_BOUND.as_millis() as u64");
+  });
+
+  test("the chat's client passes the start answer's bound to initialize", () => {
+    const chat = readFileSync(new URL("./useAssistantChat.ts", import.meta.url), "utf8");
+    expect(chat).toContain("assistantInitializeParams(start.sendToProjectAnswerMs)");
   });
 });

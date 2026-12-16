@@ -18,9 +18,15 @@ import type { FeedCandidate, SessionFeed, SessionFeedDeps } from "../assistant/s
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import { registerProject, type ProjectEntry } from "../lib/project-registry";
 import {
+  ASSISTANT_SEND_TO_PROJECT_ANSWER_MS,
   ASSISTANT_SEND_TO_PROJECT_CAPABILITY,
+  SEND_TO_PROJECT_ANSWER_GRACE_MS,
+  SEND_TO_PROJECT_DEFAULT_WAIT_MS,
+  SEND_TO_PROJECT_MAX_ANSWER_MS,
   assistantTools,
   clientSendsToProject,
+  lateSendToProjectNote,
+  sendToProjectWaitMs,
   type AcpAssistantToolsInput,
   type SendToProjectRequest,
 } from "./assistant-tools";
@@ -409,6 +415,36 @@ describe("the assistant tools over injected seams", () => {
     const listed = JSON.parse((await byName["projects_list"]!.invoke({})).output) as { projects: { name: string; state: string }[]; warnings: string[] };
     expect(listed.projects).toEqual([expect.objectContaining({ name: "al[31mpha", state: "missing" })]);
     expect(listed.warnings).toEqual(["project registry: the file could not be read; treating it as empty"]);
+  });
+
+  // r1 F-034 (owner decision 2026-12-16): Desktop states how long it may take to answer a send; keryx's wait is that
+  // bound plus the way back, never a fixed figure of its own. A client that states none keeps the old wait.
+  test("F-034: the send's wait is the client's stated answer bound plus a grace, held to a ceiling", () => {
+    const stating = (answerMs: unknown) => ({ _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_SEND_TO_PROJECT_ANSWER_MS]: answerMs } } });
+    expect(sendToProjectWaitMs(stating(75_000))).toBe(75_000 + SEND_TO_PROJECT_ANSWER_GRACE_MS);
+    expect(sendToProjectWaitMs(stating(1))).toBe(1 + SEND_TO_PROJECT_ANSWER_GRACE_MS);
+    expect(sendToProjectWaitMs(stating(Number.MAX_SAFE_INTEGER))).toBe(SEND_TO_PROJECT_MAX_ANSWER_MS + SEND_TO_PROJECT_ANSWER_GRACE_MS);
+    for (const unstated of [undefined, 0, -5, Number.NaN, Number.POSITIVE_INFINITY, "75000"]) {
+      expect(sendToProjectWaitMs(stating(unstated))).toBe(SEND_TO_PROJECT_DEFAULT_WAIT_MS);
+    }
+    expect(sendToProjectWaitMs(CAPABLE)).toBe(SEND_TO_PROJECT_DEFAULT_WAIT_MS);
+    expect(sendToProjectWaitMs(undefined)).toBe(SEND_TO_PROJECT_DEFAULT_WAIT_MS);
+  });
+
+  test("F-034: a late answer to a withdrawn send is put in words for the chat: where it landed, or why nothing was sent", () => {
+    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "p-1" } })).toBe(
+      "keryx: the send to /work/alpha that this chat stopped waiting for reached session p-1 after all; do not send it again",
+    );
+    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "p-1", queued: true } })).toContain(
+      "reached session p-1 after all and waits in its queue",
+    );
+    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: false, reason: "timeout: no session took it; nothing was sent" } })).toBe(
+      "keryx: the send to /work/alpha that this chat stopped waiting for was not delivered (timeout: no session took it; nothing was sent)",
+    );
+    expect(lateSendToProjectNote("/work/al\u001bpha", { kind: "error", error: { code: -32000, message: "closed: whether it was sent is unknown" } })).toBe(
+      "keryx: the send to /work/alpha that this chat stopped waiting for got a late answer: closed: whether it was sent is unknown",
+    );
+    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { ok: true } })).toContain("was not understood");
   });
 
   test("a client capability is read from initialize _meta.keryx only when it is exactly true", () => {
@@ -810,6 +846,84 @@ describe("flow 542 T10 — wire", () => {
       const status = h.request("session/set_mode", { sessionId, modeId: "ask" });
       await h.waitFor((f) => f.id === status);
       expect(h.stderr.join("\n")).not.toContain("unexpected");
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+});
+
+/** The system note keryx wrote into `sessionId`'s thread whose text contains `needle`. */
+function systemNote(h: ShellHarness, sessionId: string, needle: string): Promise<Frame> {
+  return h.waitFor((f) => {
+    const params = f.params as { sessionId?: unknown; update?: { sessionUpdate?: unknown; content?: { text?: unknown } } } | undefined;
+    return (
+      f.method === ACP_CLIENT_METHODS.sessionUpdate &&
+      params?.sessionId === sessionId &&
+      params.update?.sessionUpdate === "agent_message_chunk" &&
+      String(params.update.content?.text ?? "").includes(needle)
+    );
+  });
+}
+
+// r1 F-034 (owner decision 2026-12-16): Desktop bounds its answer to a send, keryx waits for that bound, and an answer
+// that lands after keryx stopped waiting is reported in the assistant chat (and the agent log), never dropped silently.
+describe("flow 542 T18 — F-034: the send's wait comes from Desktop's bound; a late answer is reported in the chat", () => {
+  test("a send withdrawn by Stop that a project session took after all is reported in the chat and the log", async () => {
+    const { configDir, alpha } = machine();
+    const h = assistantHarness({
+      configDir,
+      rounds: [toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("never")],
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const promptId = h.prompt(sessionId, "tell alpha");
+      const ask = await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
+      h.respond(ask.id, { result: { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.allowOnce } } });
+      const send = await h.waitFor((f) => f.method === SEND);
+      h.notify("session/cancel", { sessionId });
+      await h.waitFor((f) => f.id === promptId && f.method === undefined);
+      // The view had already taken the text: Desktop's answer comes after the withdrawal.
+      h.respond(send.id, { result: { opened: true, sessionId: "p-7" } });
+      const note = await systemNote(h, sessionId, "reached session p-7 after all");
+      const update = (note.params as { update: { content: { text: string }; _meta?: unknown } }).update;
+      expect(update._meta).toEqual({ keryx: { system: true } });
+      expect(update.content.text).toContain(`the send to ${alpha}`);
+      expect(h.stderr.join("\n")).toContain("reached session p-7 after all");
+      expect(h.stderr.join("\n")).not.toContain("unexpected");
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("the wait is Desktop's stated bound plus the grace; the answer that comes after it is reported in the chat", async () => {
+    const { configDir, alpha } = machine();
+    const h = shellHarness({
+      rounds: [toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("done")],
+      clientCapabilities: { _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_SEND_TO_PROJECT_ANSWER_MS]: 1 } } },
+      serverOptions: {
+        profile: "assistant",
+        assistantWorkspace: path.join(tempDir("keryx-assistant-ws-"), "assistant"),
+        shellConfigDir: configDir,
+        assistantSessionFeed: feedSeams(),
+      },
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const setMode = h.request("session/set_mode", { sessionId, modeId: "trust" });
+      await h.waitFor((f) => f.id === setMode);
+      const promptId = h.prompt(sessionId, "tell alpha");
+      const send = await h.waitFor((f) => f.method === SEND);
+      const withdrawn = await h.waitFor((f) => f.method === ACP_CANCEL_REQUEST_METHOD);
+      expect((withdrawn.params as { requestId?: unknown } | undefined)?.requestId).toBe(send.id);
+      await h.waitFor((f) => f.id === promptId && f.method === undefined);
+      const waited = Math.round((1 + SEND_TO_PROJECT_ANSWER_GRACE_MS) / 1000);
+      const output = resultOf(h, "project_session_send").output;
+      expect(output).toContain(`no answer from the client within ${waited} s for ${alpha}`);
+      expect(output).toContain("a late answer is reported in this chat; check sessions_list before sending it again");
+      h.respond(send.id, { result: { opened: false, reason: "timeout: the project's session did not take the text within 45 s; nothing was sent" } });
+      await systemNote(h, sessionId, "was not delivered (timeout: the project's session did not take the text within 45 s; nothing was sent)");
     } finally {
       await h.end();
     }

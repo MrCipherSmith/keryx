@@ -627,14 +627,25 @@ differences:
   carries `paused: true`: the text is sent only when the operator resumes that
   project's queue, and the tool result says so (`sent: false, queued: true,
   paused: true`). At most 16 texts wait for one project view (more answer
-  `queue-full`), and Desktop answers `timeout` when the session has not taken
-  the text after 45 s. A refusal reason starts with one of `invalid`,
+  `queue-full`). Desktop answers `open-failed` when the project has not opened
+  within 30 s, and `timeout` when its session has not taken the text 45 s
+  after that. A refusal reason starts with one of `invalid`,
   `path-missing`, `open-failed`, `queue-full`, `not-ready`, `cancelled` (keryx
   withdrew the send before a session took it), `closed`, `timeout`; each means
   nothing was sent. A text the session took but did not report on within a
   further 120 s, or whose view closed first, is answered with a JSON-RPC error
-  (code `-32000`) saying whether it was sent is unknown. keryx waits 60 s for
-  the answer, then reports that whether the text reached a session is unknown.
+  (code `-32000`) saying whether it was sent is unknown.
+- **Send wait:** a client states the longest it takes to answer a send whose
+  text no session took as `clientCapabilities._meta.keryx.assistantSendToProjectAnswerMs`
+  at `initialize`; Desktop states its open bound plus its session wait (75 s).
+  keryx waits that long plus 5 s (the stated bound is held to at most 10 min),
+  or 60 s for a client that states none. Past its wait the tool reports that
+  whether the text reached a session is unknown and to check `sessions_list`
+  before sending again. An answer that arrives after keryx stopped waiting
+  (its wait ran out, or the turn was stopped after the project's view took
+  the text) is never dropped: keryx writes it into the assistant chat as a
+  system note (the session the text reached after all, or why nothing was
+  sent) and logs it to stderr.
 - **Model:** the chat starts on `chat.provider`/`chat.model` of the assistant
   config when both are set (flags win), on keryx shell's saved selection
   otherwise; a model picked in the chat is saved to those keys. They are read

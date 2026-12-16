@@ -51,10 +51,16 @@ export interface AcpClientRequestsOptions {
   readonly notify?: (message: JsonRpcNotificationMessage) => void;
 }
 
+/** Hears the answer a client gives to a request after it was withdrawn: a result or an error, never `closed`. */
+export type LateAnswerListener = (outcome: Exclude<AcpClientRequestOutcome, { kind: "closed" }>) => void;
+
 export class AcpClientRequests {
   private readonly pending = new Map<string, (outcome: AcpClientRequestOutcome) => void>();
-  /** Ids {@link withdraw} told the client about: an answer the client was already sending is expected once. */
-  private readonly withdrawn = new Set<string>();
+  /**
+   * Ids {@link withdraw} told the client about: an answer the client was already sending is expected once, and goes to
+   * the withdrawer's listener when it gave one.
+   */
+  private readonly withdrawn = new Map<string, LateAnswerListener | undefined>();
   private closedReason: string | undefined;
 
   constructor(private readonly options: AcpClientRequestsOptions) {}
@@ -129,13 +135,16 @@ export class AcpClientRequests {
    * cancellation of a request its sender issued), so whatever the request raised there (a dialog) closes.
    * An answer to it that crosses the notice on the wire is then claimed by {@link resolve} and dropped,
    * not reported as unsolicited. Returns `false`, and sends nothing, when `id` names nothing pending.
+   *
+   * `onLateAnswer` hears that answer (review r1 F-034): a request whose effect the client may have carried out before
+   * the withdrawal reached it (a send to a project) must not lose the client's word on it.
    */
-  withdraw(id: string, reason: string): boolean {
+  withdraw(id: string, reason: string, onLateAnswer?: LateAnswerListener): boolean {
     if (!this.cancel(id, reason)) {
       return false;
     }
     if (this.options.notify !== undefined) {
-      this.withdrawn.add(id);
+      this.withdrawn.set(id, onLateAnswer);
       try {
         this.options.notify(notificationMessage(ACP_CANCEL_REQUEST_METHOD, { requestId: id }));
       } catch {
@@ -159,15 +168,17 @@ export class AcpClientRequests {
     }
     const settle = this.pending.get(key);
     if (settle === undefined) {
-      // A late answer to a withdrawn request: expected, and already settled as `closed`.
-      return this.withdrawn.delete(key);
-    }
-    this.pending.delete(key);
-    if ("error" in message) {
-      settle({ kind: "error", error: message.error });
+      // A late answer to a withdrawn request: expected, already settled as `closed`, and told to whoever asked to hear it.
+      if (!this.withdrawn.has(key)) {
+        return false;
+      }
+      const listener = this.withdrawn.get(key);
+      this.withdrawn.delete(key);
+      listener?.(outcomeOf(message));
       return true;
     }
-    settle({ kind: "result", result: message.result });
+    this.pending.delete(key);
+    settle(outcomeOf(message));
     return true;
   }
 
@@ -180,6 +191,10 @@ export class AcpClientRequests {
       settle({ kind: "closed", reason });
     }
   }
+}
+
+function outcomeOf(message: JsonRpcResponseMessage): Exclude<AcpClientRequestOutcome, { kind: "closed" }> {
+  return "error" in message ? { kind: "error", error: message.error } : { kind: "result", result: message.result };
 }
 
 /** Our own ids are always strings; a numeric echo is matched by its text form, `null` never matches. */

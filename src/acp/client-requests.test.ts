@@ -112,3 +112,31 @@ test("withdraw settles one request as closed and tells the client with $/cancel_
   requests.resolve(successResponse(sent[1]!.id, { ok: true }));
   expect(await other).toEqual({ kind: "result", result: { ok: true } });
 });
+
+// Review r1 F-034 (owner decision 2026-12-16): the answer to a send keryx stopped waiting for is not dropped silently.
+// The withdrawer may ask to hear it; one that did not ask is claimed quietly, as before.
+test("F-034: a late answer to a withdrawn request reaches the withdrawer that asked for it, once, result or error", async () => {
+  const sent: JsonRpcRequestMessage[] = [];
+  let n = 0;
+  const requests = new AcpClientRequests({ send: (m) => void sent.push(m), notify: () => undefined, idSeq: () => `${n++}` });
+  const heard: unknown[] = [];
+  void requests.request("_keryx/assistant/send_to_project", { project: "/work/alpha" });
+  void requests.request("_keryx/assistant/send_to_project", { project: "/work/beta" });
+  void requests.request("session/request_permission", {});
+  const [result, error, quiet] = sent.map((m) => String(m.id));
+
+  expect(requests.withdraw(result!, "the wait ran out", (late) => heard.push(late))).toBe(true);
+  expect(requests.withdraw(error!, "the turn was cancelled", (late) => heard.push(late))).toBe(true);
+  expect(requests.withdraw(quiet!, "the child was stopped")).toBe(true);
+
+  expect(requests.resolve(successResponse(result!, { opened: true, sessionId: "p-1" }))).toBe(true);
+  expect(requests.resolve(errorResponse(error!, { code: -32000, message: "whether it was sent is unknown" }))).toBe(true);
+  expect(requests.resolve(successResponse(quiet!, { outcome: { outcome: "cancelled" } }))).toBe(true);
+  expect(heard).toEqual([
+    { kind: "result", result: { opened: true, sessionId: "p-1" } },
+    { kind: "error", error: { code: -32000, message: "whether it was sent is unknown" } },
+  ]);
+  // A second answer to the same id is unsolicited, and nobody hears it again.
+  expect(requests.resolve(successResponse(result!, { opened: true }))).toBe(false);
+  expect(heard).toHaveLength(2);
+});
