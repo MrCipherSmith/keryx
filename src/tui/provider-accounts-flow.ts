@@ -9,7 +9,7 @@
 // is typed, checked live and retried across several steps, and a check that
 // fails must leave NOTHING behind (SEC-R2-W1-F-001). So the record is created
 // after the check, or before a device login, and removed again through the
-// same account-layer call the shared rule uses (`removeProviderAccount`).
+// same removal the shared rule uses (`removeNewAccount`).
 //
 // Kept apart from `tui-shell.ts` so it is tested without a terminal. Every
 // read and write of the account store goes through the account layer
@@ -19,7 +19,7 @@
 // `src/lib/provider-account-rules.ts`.
 import type { DetectedProvider } from "../commands/select";
 import { loadOAuthGrant } from "../lib/oauth/grants";
-import { furtherAccountCredential } from "../lib/provider-account-rules";
+import { furtherAccountCredential, removeNewAccount } from "../lib/provider-account-rules";
 import {
   addProviderAccount,
   isAccountableType,
@@ -205,13 +205,9 @@ export function lazyNewAccount(
   const discard = (): string | undefined => {
     settle();
     if (!written) return undefined;
-    try {
-      removeProviderAccount(id, dir);
-      written = false;
-      return undefined;
-    } catch (error) {
-      return error instanceof Error ? error.message : "the config could not be written";
-    }
+    const leftover = removeNewAccount(id, dir);
+    if (leftover === undefined) written = false;
+    return leftover;
   };
   // A record with no credential yet (a device login's) goes with a kill or a closed terminal too.
   const guard = (): void => {

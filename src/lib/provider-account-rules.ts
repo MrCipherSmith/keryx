@@ -86,7 +86,8 @@ export type NewAccountRun<T> =
   /** The verification threw: the account was removed again and `error` is what it threw. */
   | { kind: "threw"; id: string; error: unknown; leftover?: string };
 
-function removeNewAccount(id: string, dir?: string): string | undefined {
+/** Remove a just-added account; answers what went wrong when the removal itself failed, else undefined. */
+export function removeNewAccount(id: string, dir?: string): string | undefined {
   try {
     removeProviderAccount(id, dir);
     return undefined;

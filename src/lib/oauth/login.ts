@@ -21,6 +21,7 @@ import {
 } from "./grants";
 import { pollCodexDeviceToken, requestCodexDeviceCode, type CodexTokenSet } from "./openai-codex";
 import { CodexAccountRemovedError, refreshOpenAiCodexGrant } from "./openai-subscription";
+import { OPENAI_CODEX_TYPE as CODEX_TYPE } from "../codex-type";
 
 // Flow 542: `provider` may be an account id (`openai-codex-2`, `github-copilot-2`).
 // Every catalogue check and endpoint choice decides by the account's TYPE; the
@@ -33,7 +34,6 @@ import { CodexAccountRemovedError, refreshOpenAiCodexGrant } from "./openai-subs
 // the id is a further account is read BEFORE that await: read after it, a
 // removed account would look like a first account and be written back.
 
-const CODEX_TYPE = "openai-codex";
 
 /** What the operator is told when auth.json could not be written (the `failed` outcome). */
 const LOGIN_NOT_SAVED = "Could not save the login: auth.json could not be written. Check the Keryx config directory permissions.";

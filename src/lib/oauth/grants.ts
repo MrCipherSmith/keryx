@@ -11,6 +11,7 @@
 import { codexTokenMetadata } from "./openai-token";
 import { ownAccountRecord, providerTypeOf } from "../provider-account-records";
 import { loadShellConfig, noteSavedCredentialEnv, updateShellConfig, withProviderBaseUrl, type ShellConfig } from "../shell-config";
+import { OPENAI_CODEX_TYPE as CODEX_TYPE } from "../codex-type";
 
 export type OAuthGrantMethod = "device-code" | "oauth-pkce-loopback";
 
@@ -27,7 +28,6 @@ export interface OAuthGrant {
 
 const ACCESS_TOKEN_REFRESH_SKEW_MS = 120_000;
 
-const CODEX_TYPE = "openai-codex";
 /** The pre-subscription key of the first ChatGPT account's grant. */
 const LEGACY_CODEX_KEY = "openai";
 

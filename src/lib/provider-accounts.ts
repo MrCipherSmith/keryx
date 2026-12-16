@@ -30,6 +30,7 @@ import {
   type ProviderAccountRecord,
   type ShellConfig,
 } from "./shell-config";
+import { OPENAI_CODEX_TYPE as CODEX_TYPE } from "./codex-type";
 
 export { isFurtherAccount, providerAccountName, providerTypeOf };
 
@@ -68,7 +69,6 @@ const NATIVE_ENV_KEYS: Readonly<Record<string, readonly string[]>> = {
 /** Built-in providers that have no credential to tell two accounts apart. */
 const KEYLESS_BUILTINS: readonly string[] = ["ollama", "fake"];
 
-const CODEX_TYPE = "openai-codex";
 
 function accountableTypes(): ReadonlySet<string> {
   const keyed = OPENAI_COMPAT_PROVIDERS.filter((p) => p.envKey !== undefined).map((p) => p.name);
