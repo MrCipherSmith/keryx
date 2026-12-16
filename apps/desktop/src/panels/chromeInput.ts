@@ -68,7 +68,7 @@ export function chordLetter(e: Pick<KeyboardEvent, "key" | "code">): string {
 
 /** App shortcuts the canvas must leave to the app (panel toggles, the picker, window commands). */
 export function isAppShortcut(e: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">): boolean {
-  if (e.metaKey && e.shiftKey && (e.code === "KeyB" || e.code === "KeyC")) return true;
+  if (e.metaKey && e.shiftKey && (e.code === "KeyB" || e.code === "KeyC" || e.code === "KeyD")) return true;
   if (e.ctrlKey && !e.metaKey && e.code === "Backquote") return true;
   // Hunk navigation of the change review: F7 / Shift+F7 and Alt+Cmd+Down / Up.
   if (e.code === "F7" && !e.altKey && !e.ctrlKey && !e.metaKey) return true;
