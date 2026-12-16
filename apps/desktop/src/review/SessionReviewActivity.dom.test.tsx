@@ -442,3 +442,37 @@ test("a saved review.json round: Stop while it runs, Continue and Restart once p
   expect(restarts).toEqual([[saved.id, undefined]]);
   await act(() => root.render(null));
 });
+
+test("Restart shows the round limit; once the PR round reached it, it allows one more round and passes it in the settings", async () => {
+  const settings: DeskRun["options"] = { mode: "manual", adaptive: false, maxRounds: 3, modelPools: { strong: [], middle: [], light: [] } };
+  const saved = {
+    ...link.revision, id: "org-project-12-me#4", round: 4, savedRound: 4, previousRunId: null, source: "session", state: "cancelled",
+    sessionId: "session-1", reviewed: null, coverage: null, findings: null, verdict: null, publication: null, decision: null, flowId: null,
+    tokens: null, awaitingAnswer: false, archived: false, createdAt: new Date().toISOString(), finishedAt: null, sessionBudget: {},
+    settings, prRound: 3,
+  } as ReviewAttemptSummary;
+  const target: SessionReviewLink = { ...link, id: saved.id, round: 4, savedRound: saved };
+  const restarts: Array<[string, unknown]> = [];
+  await renderControls(partial, { restarts, target });
+  await act(async () => { buttonLabelled("Restart review", host)!.click(); });
+  const dialog = document.querySelector('[role="dialog"]')!;
+  const input = dialog.querySelector<HTMLInputElement>("input")!;
+  expect(input.value).toBe("4");
+  expect(dialog.textContent).toContain("Allow one more round: round 3 reached the limit of 3.");
+  await act(async () => { buttonLabelled("Abandon round and restart", dialog)!.click(); });
+  await flush();
+  expect(restarts).toEqual([[saved.id, { ...settings, maxRounds: 4 }]]);
+
+  // Without a PR round from the CLI, the saved limit is offered as it is.
+  restarts.length = 0;
+  const unknownRound = { ...target, savedRound: { ...saved, prRound: undefined } };
+  await renderControls(partial, { restarts, target: unknownRound });
+  await act(async () => { buttonLabelled("Restart review", host)!.click(); });
+  const second = document.querySelector('[role="dialog"]')!;
+  expect(second.querySelector<HTMLInputElement>("input")!.value).toBe("3");
+  expect(second.textContent).not.toContain("Allow one more round");
+  await act(async () => { buttonLabelled("Abandon round and restart", second)!.click(); });
+  await flush();
+  expect(restarts).toEqual([[saved.id, settings]]);
+  await act(() => root.render(null));
+});
