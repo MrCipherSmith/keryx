@@ -167,6 +167,9 @@ const button = (label: string) => {
 function field(label: string): HTMLInputElement | HTMLSelectElement {
   const byAria = host.querySelector<HTMLInputElement | HTMLSelectElement>(`[aria-label="${label}"]`);
   if (byAria) return byAria;
+  const forLabel = Array.from(host.querySelectorAll("label[for]")).find((l) => l.textContent === label);
+  const byFor = forLabel ? host.querySelector<HTMLInputElement | HTMLSelectElement>(`[id="${forLabel.getAttribute("for")}"]`) : null;
+  if (byFor) return byFor;
   const wrapper = Array.from(host.querySelectorAll("label")).find((l) => l.querySelector(".field-label")?.textContent === label);
   const control = wrapper?.querySelector<HTMLInputElement | HTMLSelectElement>("input, select");
   if (!control) throw new Error(`no field "${label}"`);
@@ -381,7 +384,8 @@ test("a floor class set to answer is refused, naming the class; the revision sta
 });
 
 test("a per-project override is saved under the project and shown when that project is chosen", async () => {
-  const cli = fakeCli({ rights: rightsOk(1, {}) });
+  // A project keryx covers (a session it watches) is one the picker offers.
+  const cli = fakeCli({ rights: rightsOk(1, {}), status: { sessions: [{ sessionId: "s1", name: "app", project: "/work/app", source: "claude", pendingCount: 0 }] } });
   await mount(cli);
   await setValue("Project path", "/work/app");
   await click("Add project");
@@ -692,6 +696,37 @@ test("F-064: a refused chat model names the field and keeps the saved choice; a 
   expect(cli.calls.filter(([verb]) => verb === "setChatModel")).toEqual([["setChatModel", { provider: "ollama", model: "bad name" }, { provider: "ollama", model: "qwen" }]]);
 });
 
+// ---- review r2 F-014 / F-032 (owner decision 2026-12-16): Settings never offers or saves a half pair ----
+
+test("R2 F-014: a provider without a model is refused before anything runs, whether it is picked or typed", async () => {
+  const picked = fakeCli();
+  await mount(picked, MODELS);
+  await setValue("Chat provider", "anthropic");
+  await click("Save chat model");
+  expect(errorOf("Chat model")).toContain("model");
+  expect(picked.count("setChatModel")).toBe(0);
+  expect(picked.state.config.chat?.provider ?? null).toBeNull();
+
+  // Choosing the model completes the pair and the save goes through.
+  await setValue("Chat model", "opus");
+  await click("Save chat model");
+  expect(picked.calls.filter(([verb]) => verb === "setChatModel")).toEqual([["setChatModel", { provider: "anthropic", model: "opus" }, { provider: "", model: "" }]]);
+});
+
+test("R2 F-014: typed fields (no model list) refuse a lone provider too, and a saved pair can still be cleared whole", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "ollama", model: "qwen" } } });
+  await mount(cli);
+  await setValue("Chat model", "");
+  await click("Save chat model");
+  expect(errorOf("Chat model")).toContain("model");
+  expect(cli.count("setChatModel")).toBe(0);
+  expect(cli.state.config.chat).toEqual({ provider: "ollama", model: "qwen" });
+
+  await setValue("Chat provider", "");
+  await click("Save chat model");
+  expect(cli.calls.filter(([verb]) => verb === "setChatModel")).toEqual([["setChatModel", { provider: "", model: "" }, { provider: "ollama", model: "qwen" }]]);
+});
+
 // ---- review r2 F-001 / F-018: provider and model are one pair, written in one locked edit ----
 
 test("R2 F-001: changing only the model writes the provider with it", async () => {
@@ -935,7 +970,7 @@ test("R2 F-049: a chat model conflict, and a re-read after it that fails, are se
 // ---- review F-177: a rights reload never leaves the editor scoped to a project the list does not show ----
 
 test("F-177: after a rights conflict the operator's new project stays in the draft, the list and the scope", async () => {
-  const cli = fakeCli({ rights: rightsOk(4, {}) });
+  const cli = fakeCli({ rights: rightsOk(4, {}), status: { sessions: [{ sessionId: "s1", name: "p", project: "/tmp/p", source: "claude", pendingCount: 0 }] } });
   await mount(cli);
   await setValue("Project path", "/tmp/p");
   await click("Add project");
@@ -962,4 +997,49 @@ test("F-177: a project the operator did not touch and another editor removed lea
   expect(field("Rights scope").value).toBe("");
   expect(Array.from((field("Rights scope") as HTMLSelectElement).options).map((o) => o.value)).toEqual([""]);
   expect(field("Default right").value).toBe("never");
+});
+
+// ---- review r1 F-038, F-046 ----
+
+const telegramSection = () => {
+  const section = Array.from(host.querySelectorAll("section")).find((s) => s.querySelector("h2")?.textContent?.startsWith("Telegram"));
+  if (!section) throw new Error("no Telegram section");
+  return section;
+};
+
+test("F-038: a failed status read ends the Telegram section's spinner and offers a retry that reads it again", async () => {
+  const cli = fakeCli({ status: { tokenSet: true, telegram: "configured" } });
+  cli.refuse("status", "spawn failed: keryx not found");
+  await mount(cli);
+
+  const section = telegramSection();
+  expect(section.querySelector('[aria-busy="true"]')).toBeNull();
+  expect(section.textContent).not.toContain("Checking the Telegram status");
+  expect(section.textContent).toContain("The Telegram status could not be read");
+  expect(section.textContent).toContain("spawn failed: keryx not found");
+
+  const retry = Array.from(section.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Retry");
+  expect(retry).not.toBeUndefined();
+  await React.act(async () => { retry!.click(); });
+  await settle();
+  expect(cli.count("status")).toBe(2);
+  expect(telegramSection().textContent).not.toContain("could not be read");
+  expect(telegramSection().textContent).toContain("Configured");
+});
+
+test("F-046: a field's hint and its error sit inside the .field label, so the grid spacing applies", async () => {
+  const cli = fakeCli();
+  await mount(cli);
+  await setValue("Chat id", "abc");
+  await click("Save Telegram");
+
+  const wrapper = field("Chat id").closest("label.field");
+  expect(wrapper).not.toBeNull();
+  expect(wrapper!.querySelector(".field-hint")).not.toBeNull();
+  expect(wrapper!.querySelector('.field-error[role="alert"]')).not.toBeNull();
+  // The hint stays tied to the control.
+  expect(hintOf("Chat id")).toContain("Saved");
+  // The label's own text names the control, not the hint and the error inside it.
+  expect(field("Chat id").getAttribute("aria-labelledby")).toBe(wrapper!.querySelector(".field-label")!.id);
+  expect(errorOf("Chat id")).toContain("Chat id must be");
 });

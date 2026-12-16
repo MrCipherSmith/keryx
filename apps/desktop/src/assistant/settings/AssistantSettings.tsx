@@ -123,10 +123,10 @@ export function AssistantSettings({ api = platformAssistantSettingsApi, models =
         </Banner>
       ) : null}
       <ProcessSection api={api} status={status} statusError={statusError} onChanged={readStatus} />
-      <TelegramSection api={api} status={status} config={config} loaded={configLoaded} readConfig={readConfig} readStatus={readStatus} />
+      <TelegramSection api={api} status={status} statusError={statusError} config={config} loaded={configLoaded} readConfig={readConfig} readStatus={readStatus} />
       <ModelTimingSection api={api} config={config} loaded={configLoaded} readConfig={readConfig} />
       <ChatModelSection api={api} config={config} loaded={configLoaded} readConfig={readConfig} models={models} />
-      <RightsEditor api={api} />
+      <RightsEditor api={api} keryxProjects={status?.sessions.map((session) => session.project)} />
     </>
   );
 }
