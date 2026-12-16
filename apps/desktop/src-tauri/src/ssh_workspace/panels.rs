@@ -64,7 +64,6 @@ struct HostOut {
 /// One program run on the host: `(program, args, timeout, stdin)`.
 type HostRun<'a> = &'a dyn Fn(&str, &[String], Duration, &[u8]) -> Result<HostOut, String>;
 
-const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 const GH_MISSING: &str = "gh is not installed on the SSH host";
 /// Lines of untracked files, counted by git itself: stdin lists the paths, one per line.
 const UNTRACKED_SCRIPT: &str = r#"cd "$1" || exit 2
@@ -78,9 +77,10 @@ cd "$top" || exit 2
 test -f "$2" && ! test -L "$2" || exit 3
 dir=$(cd "$(dirname -- "$2")" && pwd -P) || exit 3
 case "$dir" in "$top"|"$top"/*) ;; *) exit 3;; esac
-awk 'END{print NR}' "$2""#;
+awk 'END{print NR}' < "$2""#;
 
-/// The runner of an SSH project: any exit code below 255 is an answer (255 is ssh itself failing).
+/// The runner of an SSH project: any exit code below 255 is an answer (255 is ssh itself failing),
+/// except what `guarded` refuses.
 fn host_runner(target: &RemoteProject) -> impl Fn(&str, &[String], Duration, &[u8]) -> Result<HostOut, String> + '_ {
     move |program, args, timeout, input| {
         let accepted: Vec<i32> = (1..255).collect();
@@ -90,6 +90,26 @@ fn host_runner(target: &RemoteProject) -> impl Fn(&str, &[String], Duration, &[u
             stdout: out.stdout,
             stderr: out.stderr,
         })
+    }
+}
+
+/// A failure of the host itself posing as a program's answer: the login wrapper could not set up
+/// or start the program (`login.py`), or the shell found no such program (126, 127). A missing `gh`
+/// stays an answer, for the PR base to report as unavailable.
+fn host_failure(program: &str, out: &HostOut) -> Option<String> {
+    let wrapper = out.stderr.lines().any(|l| l.starts_with("Could not load the remote login environment") || l.starts_with("Could not start "));
+    if !(wrapper || matches!(out.code, Some(126 | 127))) || (program == "gh" && gh_not_found(&out.stderr)) {
+        return None;
+    }
+    let why = out.stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("no details");
+    Some(format!("{program} could not run on the SSH host: {why}"))
+}
+
+/// Turns what only the host can have caused into an `Err`, so it is never read as git's answer.
+fn guarded(run: HostRun<'_>) -> impl Fn(&str, &[String], Duration, &[u8]) -> Result<HostOut, String> + '_ {
+    move |program, args, timeout, input| {
+        let out = run(program, args, timeout, input)?;
+        host_failure(program, &out).map_or(Ok(out), Err)
     }
 }
 
@@ -136,7 +156,8 @@ fn host_bases(run: HostRun) -> Result<Value, String> {
 /// Added lines and binary flag of the untracked files, from one host call (best effort: a file
 /// git cannot count is listed with 0).
 fn untracked_counts(run: HostRun, top: &str, paths: &[&str]) -> HashMap<String, (u32, bool)> {
-    let list = paths.iter().filter(|p| !p.contains('\n')).copied().collect::<Vec<_>>().join("\n");
+    // One path per line, each ended by a newline: `read` skips an unterminated last line.
+    let list: String = paths.iter().filter(|p| !p.contains('\n')).map(|p| format!("{p}\n")).collect();
     if list.is_empty() {
         return HashMap::new();
     }
@@ -147,11 +168,24 @@ fn untracked_counts(run: HostRun, top: &str, paths: &[&str]) -> HashMap<String, 
     }
 }
 
+/// `base` with an unborn `HEAD` replaced by the empty tree (see `diff::resolve_unborn`).
+fn host_base(run: HostRun, top: &str, base: &BaseRef) -> Result<BaseRef, String> {
+    diff::resolve_unborn(
+        base,
+        || Ok(git_in(run, top, &["rev-parse", "--verify", "-q", "HEAD"])?.success),
+        || {
+            let out = git_in(run, top, &["hash-object", "-t", "tree", "/dev/null"])?;
+            if out.success { Ok(out.stdout.trim().to_owned()) } else { Err("git hash-object failed".into()) }
+        },
+    )
+}
+
 fn host_list(run: HostRun, base: &BaseRef) -> Result<(String, CompareChanges), String> {
     diff::check_base(base)?;
     let top = toplevel(run)?;
-    let names = git_in(run, &top, &diff::diff_args("--name-status", base))?;
-    let numbers = git_in(run, &top, &diff::diff_args("--numstat", base))?;
+    let effective = host_base(run, &top, base)?;
+    let names = git_in(run, &top, &diff::diff_args("--name-status", &effective))?;
+    let numbers = git_in(run, &top, &diff::diff_args("--numstat", &effective))?;
     if !names.success || !numbers.success {
         return Err("git diff failed".into());
     }
@@ -216,28 +250,45 @@ fn host_file_diff(run: HostRun, key: (&str, &str), base: &BaseRef, path: &str) -
         (top.clone(), file.clone())
     };
     let shown = gitinfo::FileDiff { path: file.path.clone(), status: file.status.clone(), ..Default::default() };
-    let out = if file.status == "?" {
+    match run_file_diff(run, &top, base, &file) {
+        // A diff the host answers past the size bound is shown as too large, as the local cap does.
+        Err(e) if over_size_limit(&e) => Ok(json!(gitinfo::FileDiff { too_large: true, ..shown })),
+        out => Ok(json!(diff::fill_diff(shown, out?.stdout))),
+    }
+}
+
+fn run_file_diff(run: HostRun, top: &str, base: &BaseRef, file: &CompareFile) -> Result<HostOut, String> {
+    if file.status == "?" {
         // Not known to git yet: diff against nothing. Exit 1 means "differs", not failure.
-        let out = git_in(run, &top, &["diff", "--no-index", "--no-color", "--no-ext-diff", "--", "/dev/null", file.path.as_str()])?;
+        let out = git_in(run, top, &["diff", "--no-index", "--no-color", "--no-ext-diff", "--", "/dev/null", file.path.as_str()])?;
         if !out.success && out.code != Some(1) {
             return Err("git diff failed".into());
         }
-        out
-    } else {
-        let args = diff::tracked_diff_args(base, &file);
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = git_in(run, &top, &args)?;
-        if !out.success {
-            return Err("git diff failed".into());
-        }
-        out
-    };
-    Ok(json!(diff::fill_diff(shown, out.stdout)))
+        return Ok(out);
+    }
+    let args = diff::tracked_diff_args(&host_base(run, top, base)?, file);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = git_in(run, top, &args)?;
+    if !out.success {
+        return Err("git diff failed".into());
+    }
+    Ok(out)
+}
+
+/// `RemoteProject`'s refusal of an answer over its 32 MB bound.
+fn over_size_limit(error: &str) -> bool {
+    error.contains("exceeds the desktop size limit")
 }
 
 /// The bounded runner's own wording of a timeout, so `blame::finish` maps it to `timedOut`.
 fn blame_error(error: String) -> String {
-    if error.contains("timed out") { "git timed out".into() } else { error }
+    if error.contains("timed out") {
+        "git timed out".into()
+    } else if over_size_limit(&error) {
+        "git blame output is too large to show".into()
+    } else {
+        error
+    }
 }
 
 fn host_blame_lines(run: HostRun, rev: &str, path: &str) -> Result<BTreeMap<u32, blame::BlameLine>, String> {
@@ -278,7 +329,7 @@ fn host_fetch(run: HostRun, pr_number: &Value) -> Result<Value, String> {
     let number = pr_number.as_u64().filter(|n| *n > 0).ok_or("prNumber must be a positive integer")?;
     let argv = fetch::fetch_argv(number).ok_or("prNumber must be a positive integer")?;
     let argv: Vec<String> = std::iter::once("--no-optional-locks".to_owned()).chain(argv).collect();
-    let result = match run("git", &argv, FETCH_TIMEOUT, &[]) {
+    let result = match run("git", &argv, fetch::FETCH_TIMEOUT, &[]) {
         Err(message) => fetch::FetchPrHead::failed(message),
         Ok(out) => fetch::fetch_outcome(out.success, &out.stderr, &out.code.map_or("no exit code".to_owned(), |c| format!("exit status: {c}"))),
     };
@@ -332,7 +383,7 @@ pub(super) fn request(target: &RemoteProject, command: &str, args: &Value) -> Re
         }
         // Change review (`gitcompare`): `git` (and `gh` for the PR base) run on the host.
         "git_compare_bases" | "git_compare_changes" | "git_compare_file_diff" | "git_blame" | "git_fetch_pr_head" =>
-            compare_request(&host_runner(target), (target.host.as_str(), target.path.as_str()), command, args),
+            compare_request(&guarded(&host_runner(target)), (target.host.as_str(), target.path.as_str()), command, args),
         _ => Err(format!("Unknown SSH panel request {command}")),
     }
 }
@@ -368,6 +419,8 @@ mod tests {
 #[cfg(test)]
 mod compare_tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::gitcompare::fixture::GitFixture;
     use std::cell::RefCell;
 
     fn ok(stdout: &str) -> Result<HostOut, String> {
@@ -404,7 +457,10 @@ mod compare_tests {
         }
 
         fn call(&self, key: (&str, &str), command: &str, args: Value) -> Result<Value, String> {
-            compare_request(&|program: &str, argv: &[String], _timeout: Duration, input: &[u8]| self.run(program, argv, input), key, command, &args)
+            let run = |program: &str, argv: &[String], _timeout: Duration, input: &[u8]| self.run(program, argv, input);
+            // A named guard drops before `run`; a temporary in the tail expression would outlive it.
+            let guard = guarded(&run);
+            compare_request(&guard, key, command, &args)
         }
 
         fn calls(&self) -> Vec<String> {
@@ -539,7 +595,7 @@ mod compare_tests {
                 "git -C /srv/repo diff -z -M --no-color --no-ext-diff --numstat abc1234 --" => ok("1\t2\ta.rs\0-\t-\t\0old.rs\0new.rs\0"),
                 "git -C /srv/repo ls-files --others --exclude-standard -z" => ok("c.txt\0"),
                 l if l.starts_with("sh -c ") => {
-                    assert_eq!(input, "c.txt");
+                    assert_eq!(input, "c.txt\n");
                     ok("3\t0\tc.txt\0")
                 }
                 "git -C /srv/repo diff --no-index --no-color --no-ext-diff -- /dev/null c.txt" => {
@@ -674,8 +730,126 @@ mod compare_tests {
     }
 
     #[test]
+    fn git_compare_ssh_host_failures_are_errors_not_git_answers() {
+        let failures = [
+            (1, "Could not load the remote login environment: boom\n"),
+            (127, "sh: git: command not found\n"),
+            (126, "sh: git: Permission denied\n"),
+            (1, "Could not start git in the selected SSH folder: No such file or directory"),
+        ];
+        for (code, stderr) in failures {
+            let host = Host::new(move |_, _| exit(code, stderr));
+            let err = host.call(("h", "/p"), "git_compare_bases", json!({})).unwrap_err();
+            assert!(err.contains("git could not run on the SSH host"), "{code}: {err}");
+        }
+        let host = Host::new(|line, _| if line == "git rev-parse --show-toplevel" { exit(127, "python3: not found") } else { exit(1, "") });
+        let err = host.call(("h", "/p"), "git_compare_changes", json!({"base": branch_base()})).unwrap_err();
+        assert!(err.contains("could not run on the SSH host"), "{err}");
+        // A real git answer keeps its exit code as data.
+        let host = Host::new(|_, _| exit(128, "fatal: not a git repository"));
+        assert_eq!(host.call(("h", "/p"), "git_compare_bases", json!({})).unwrap_err(), "not a git repository");
+    }
+
+    #[test]
+    fn git_compare_ssh_missing_gh_stays_an_unavailable_pr_base() {
+        let bases = bases_json(|| exit(127, "sh: gh: command not found"), |_| None);
+        assert_eq!(bases["pr"]["reason"], GH_MISSING);
+        let bases = bases_json(|| exit(1, "Could not load the remote login environment: boom"), |_| None);
+        assert_eq!(bases["pr"]["available"], false);
+        assert!(bases["pr"]["reason"].as_str().is_some_and(|r| r.contains("gh could not run")));
+        assert_eq!(bases["branch"]["available"], true);
+    }
+
+    #[test]
+    fn git_compare_ssh_unborn_head_is_listed_against_the_empty_tree() {
+        const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+        let host = Host::new(|line, _| match line {
+            "git rev-parse --show-toplevel" => ok("/srv/repo\n"),
+            "git -C /srv/repo rev-parse --verify -q HEAD" => exit(1, ""),
+            "git -C /srv/repo hash-object -t tree /dev/null" => ok(&format!("{EMPTY}\n")),
+            l if l == format!("git -C /srv/repo diff -z -M --no-color --no-ext-diff --name-status {EMPTY} --") => ok("A\0a.rs\0"),
+            l if l == format!("git -C /srv/repo diff -z -M --no-color --no-ext-diff --numstat {EMPTY} --") => ok("1\t0\ta.rs\0"),
+            "git -C /srv/repo ls-files --others --exclude-standard -z" => ok(""),
+            _ => exit(1, ""),
+        });
+        let local = json!({"kind": "local", "fromRev": "HEAD", "toRev": "WORKTREE"});
+        let value = host.call(("ssh-unborn", "/p"), "git_compare_changes", json!({"base": local})).unwrap();
+        let changes: CompareChanges = serde_json::from_value(value).unwrap();
+        assert_eq!(changes.files, vec![CompareFile { path: "a.rs".into(), status: "A".into(), added: 1, ..CompareFile::default() }]);
+    }
+
+    #[test]
+    fn git_compare_ssh_a_diff_or_blame_over_the_size_bound_is_not_a_raw_error() {
+        const OVER: &str = "Remote response exceeds the desktop size limit.";
+        let host = Host::new(|line, _| match line {
+            "git rev-parse --show-toplevel" => ok("/srv/repo\n"),
+            "git -C /srv/repo diff -z -M --no-color --no-ext-diff --name-status abc1234 --" => ok("M\0a.rs\0"),
+            "git -C /srv/repo diff -z -M --no-color --no-ext-diff --numstat abc1234 --" => ok("1\t2\ta.rs\0"),
+            "git -C /srv/repo ls-files --others --exclude-standard -z" => ok(""),
+            "git -C /srv/repo cat-file -e HEAD:a.rs" => ok(""),
+            l if l.contains(" blame ") || l.contains(" diff -M ") => Err(OVER.into()),
+            _ => exit(1, ""),
+        });
+        let key = ("ssh-over-bound", "/p");
+        host.call(key, "git_compare_changes", json!({"base": branch_base()})).unwrap();
+        let shown = host.call(key, "git_compare_file_diff", json!({"base": branch_base(), "path": "a.rs"})).unwrap();
+        assert_eq!((shown["tooLarge"].clone(), shown["path"].clone()), (json!(true), json!("a.rs")));
+        assert!(shown.get("text").map_or(true, Value::is_null));
+        let err = host.call(key, "git_blame", json!({"rev": "WORKTREE", "path": "a.rs"})).unwrap_err();
+        assert_eq!(err, "git blame output is too large to show");
+    }
+
+    #[test]
     fn git_compare_ssh_unknown_command_is_refused() {
         let host = Host::new(|_, _| ok(""));
         assert!(host.call(("h", "/p"), "git_compare_nothing", json!({})).is_err());
+    }
+
+    /// A host that is this machine: the real program, with `input` on its stdin.
+    #[cfg(unix)]
+    fn real_program(program: &str, args: &[String], _timeout: Duration, input: &[u8]) -> Result<HostOut, String> {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        child.stdin.take().expect("piped stdin").write_all(input).map_err(|e| e.to_string())?;
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        Ok(HostOut {
+            success: out.status.success(),
+            code: out.status.code(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn git_compare_ssh_untracked_script_counts_every_listed_path_including_the_last() {
+        let fx = GitFixture::builder().build();
+        fx.write("first.txt", b"1\n2\n3\n");
+        fx.write("last.txt", b"x\ny\n");
+        let top = fx.work_dir().to_str().unwrap();
+        let counts = untracked_counts(&real_program, top, &["first.txt", "last.txt"]);
+        assert_eq!(counts.get("first.txt"), Some(&(3, false)), "{counts:?}");
+        assert_eq!(counts.get("last.txt"), Some(&(2, false)), "{counts:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn git_compare_ssh_line_count_script_reads_dash_and_assignment_like_names() {
+        let fx = GitFixture::builder().build();
+        let top = fx.work_dir().to_str().unwrap();
+        for name in ["-", "a=b"] {
+            fx.write(name, b"1\n2\n");
+            let args = ["-c", LINE_COUNT_SCRIPT, "sh", top, name].map(String::from);
+            let out = real_program("sh", &args, TIMEOUT, &[]).unwrap();
+            assert!(out.success, "{name}: {}", out.stderr);
+            assert_eq!(out.stdout.trim(), "2", "{name}");
+        }
     }
 }
