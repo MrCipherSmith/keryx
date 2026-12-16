@@ -4,7 +4,7 @@ target: report
 ref: 170188e4238fa16bfd3d4846eac451d056da0d2f
 mode: ingest
 flow: 541 (explicit-flow-id)
-created_at: 2026-12-16T06:49:28.292Z
+created_at: 2026-12-16T07:24:05.278Z
 context_mode: light
 
 ## Stage counts
@@ -38,13 +38,13 @@ verdicts_capped_to_unverifiable: 0
 confirmed: 0
 refuted: 8
 unverifiable: 0
-unverified: 39
+unverified: 41
 
 ### Retained
 
-findings_in: 47
+findings_in: 49
 findings_removed_by_verifier: 0
-findings_retained: 47
+findings_retained: 49
 
 `annotate` records verdicts and removes nothing: 8 finding(s) are marked refuted and still reported.
 
@@ -62,10 +62,10 @@ cap that dropped nothing are different facts.
 ### Findings cap
 
 limit_per_reviewer: 10
-findings_seen: 47
-findings_retained: 47
+findings_seen: 49
+findings_retained: 49
 findings_truncated: 0
-blockers_exempt: 33
+blockers_exempt: 35
 reviewers_truncated: 0
 
 _the findings cap ran and truncated nothing_
@@ -104,7 +104,7 @@ The machine-readable copy is `filter_stats` in `manifest.json`; this block is
 rendered from the same record, never re-parsed out of the prose above.
 `null` means the stage did not run. It never means `0`.
 
-total: 47
+total: 49
 dropped_prefilter: 1
 dropped_low_confidence: null — this pipeline has no confidence threshold: `confidence` is recorded on every finding and no stage filters on it. The field is declared because the roadmap names it, and reports `null` so that a threshold added later cannot be mistaken for one that had always dropped nothing.
 dropped_refuted: 0
@@ -112,7 +112,7 @@ dropped_scope_b: 0
 dropped_findings_cap: 0
 dismissed_by_round: null — the round recorded no dismissals channel (`--refuted` was not supplied). This is NOT `dismissed 0`: what survives to findings.json is then the survivors of an unlogged triage, which is why measuring such a corpus returns 100% precision by construction.
 merged_duplicates: 0
-retained: 47
+retained: 49
 
 ### by_reason
 

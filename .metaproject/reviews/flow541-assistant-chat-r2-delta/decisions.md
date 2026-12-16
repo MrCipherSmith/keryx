@@ -47,3 +47,5 @@
 - F-045: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
 - F-046: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
 - F-047: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- F-048: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- F-049: create follow-up task or learning proposal (valid_followup, post_flow_feedback).

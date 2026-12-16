@@ -206,5 +206,13 @@
  {
   "id": "F-047",
   "source": "review-ui-ux-w1.txt#UX-005"
+ },
+ {
+  "id": "F-048",
+  "source": "review-frontend-w1.txt#W1-F1"
+ },
+ {
+  "id": "F-049",
+  "source": "review-frontend-w1.txt#W1-F2"
  }
 ]

@@ -1198,5 +1198,43 @@
       "reported_line": null
     },
     "global_id": "flow541-assistant-chat-r2-delta#F-047"
+  },
+  {
+    "id": "F-048",
+    "reviewer": "review-frontend",
+    "severity": "minor",
+    "problem": "New chat throws away the old conversation's queued messages and says nothing. Its guard lets it run whenever no turn is running, also when a Stop paused a queue that still holds messages. When session/new answers, newChat removes the previous conversation (`removed`). The reducer drops that conversation together with its `queue`, and the new session starts with an empty queue. The queued messages are never sent anywhere and nothing tells the operator.",
+    "impact": "Steps: while the assistant answers, type a follow-up (it joins the queue). Press Stop: the queue pauses and New chat becomes enabled. Click New chat. The queued follow-up disappears from the view and is never sent. Nothing says it was dropped, so the operator has to remember it and type it again. The repo's own test shows this: 'after stop' is queued, New chat completes, and promptSessions stays ['chat-1'].",
+    "suggested_fix": "Do not drop the queue silently. Pick one: (a) move the old conversation's queue to the new session, still paused, so the operator can resume or remove it; (b) keep New chat disabled while the queue holds messages, by adding `queue.length === 0` to `canStartNewChat` and to the newChat guard, with a title that says why; (c) when the queue is not empty, ask for confirmation and say how many queued messages will be discarded. Add a test that asserts what happens to the queued text.",
+    "evidence": "useAssistantChat.ts:388 `if (startingChat.current || !client || !l.initialized || l.turn || (previous && winRef.current.convs[previous]?.busy)) return false;` does not check the queue. useAssistantChat.ts:396-399 calls `dialogs.dropSession(previous); dispatch({ t: \"removed\", sessionId: previous });`. reducer.ts:1174 `const { [a.sessionId]: _gone, ...convs } = state.convs;` drops the conversation and its queue. useAssistantChat.ts:566 `canStartNewChat: status.kind === \"ready\" && !state.busy && !newChatBusy`. AssistantChat.dom.test.tsx:636-653 queues 'after stop', stops, runs New chat, resumes the queue and expects only ['chat-1']; nothing in it checks what happened to the queued text. Checked at 887118989. Round-2 F-044 is about the lost transcript; the unsent queued input is a separate loss that F-044 does not cover.",
+    "confidence": "high",
+    "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+    "line": 398,
+    "quote": "dispatch({ t: \"removed\", sessionId: previous });",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": 398
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-048"
+  },
+  {
+    "id": "F-049",
+    "reviewer": "review-frontend",
+    "severity": "minor",
+    "problem": "T19 added a conflict path to ChatModelSection after 77c422b46 to close r2 F-001. It repeats two round-2 defects at a third site. (1) As in F-043, a refused save replaces the operator's draft with the reloaded pair (`setDraft(now)`), so the provider and model they picked are lost. (2) As in F-045, two conditions that concern the whole section, 'changed elsewhere' and 'could not be re-read', are shown as errors of the Chat provider field. That field then gets aria-invalid and a red border, even when it is valid and untouched.",
+    "impact": "Steps: open Settings > Assistant and pick Chat provider = anthropic and Chat model = sonnet. Before pressing Save chat model, switch the model inside the assistant chat (the chat writes the pair). The save is refused, as it should be, but the reload replaces the picked pair with the chat's pair, so the operator has to pick it again. The Chat provider select is announced and drawn as being in error. The cost is small: two selects to redo. But a fix for F-043/F-045 that covers only TelegramSection and RightsEditor would leave this site broken.",
+    "suggested_fix": "Fix it together with F-043/F-045. On a conflict, update `baseline` and keep `draft`, so the hint shows 'Saved: <their pair>' next to the operator's choice. Show the conflict and re-read messages as a section-level alert instead of `errors[\"chat.provider\"]`.",
+    "evidence": "ChatModelSection.tsx:110 `setErrors({ \"chat.provider\": \"The saved chat model could not be re-read, so nothing was changed. Retry.\" });`. ChatModelSection.tsx:114-117: `setDraft(now); setBaseline(now); setErrors({ \"chat.provider\": \"The chat model changed elsewhere ...`. TelegramSection.tsx save() has the same shape (`setDraft(now); setBaseline(now); setErrors({ chat: ... })`). That one is already reported as r2 F-043/F-045, which name only TelegramSection and RightsEditor. Present at 887118989.",
+    "confidence": "high",
+    "file": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+    "line": 114,
+    "quote": "if (FIELDS.some(({ key }) => now[key] !== baseline[key])) {",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": 114
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-049"
   }
 ]

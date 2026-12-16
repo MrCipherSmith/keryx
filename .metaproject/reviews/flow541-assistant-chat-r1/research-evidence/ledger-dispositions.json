@@ -1,0 +1,1173 @@
+{
+ "dispositions": [
+  {
+   "id": "review-degradation-w4:F-001",
+   "status": "finding",
+   "finding": "F-001",
+   "evidence": "research-evidence/finding-provenance.json maps review-degradation-w4/F-001 to canonical F-001",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-performance-w4:F-001",
+   "status": "finding",
+   "finding": "F-002",
+   "evidence": "research-evidence/finding-provenance.json maps review-performance-w4/F-001 to canonical F-002",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w2:UX-103",
+   "status": "finding",
+   "finding": "F-003",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-103 to canonical F-003",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w2:UX-101",
+   "status": "finding",
+   "finding": "F-004",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-101 to canonical F-004",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w1:UX-001",
+   "status": "finding",
+   "finding": "F-005",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w1/UX-001 to canonical F-005",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w2:F-001",
+   "status": "finding",
+   "finding": "F-006",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w2/F-001 to canonical F-006",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w5:F-001",
+   "status": "finding",
+   "finding": "F-007",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w5/F-001 to canonical F-007",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w2:SEC-001",
+   "status": "finding",
+   "finding": "F-008",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w2/SEC-001 to canonical F-008",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w3:SEC-W3-001",
+   "status": "finding",
+   "finding": "F-009",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w3/SEC-W3-001 to canonical F-009",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w2:UX-102",
+   "status": "finding",
+   "finding": "F-010",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-102 to canonical F-010",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w3:F-002",
+   "status": "finding",
+   "finding": "F-011",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w3/F-002 to canonical F-011",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w3:F-001",
+   "status": "finding",
+   "finding": "F-012",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w3/F-001 to canonical F-012",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "orchestrator-findings:ORCH-001",
+   "status": "finding",
+   "finding": "F-013",
+   "evidence": "research-evidence/finding-provenance.json maps orchestrator-findings/ORCH-001 to canonical F-013",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-degradation-w4:F-002",
+   "status": "finding",
+   "finding": "F-014",
+   "evidence": "research-evidence/finding-provenance.json maps review-degradation-w4/F-002 to canonical F-014",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w5:F-001",
+   "status": "finding",
+   "finding": "F-015",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w5/F-001 to canonical F-015",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w5:F-002",
+   "status": "finding",
+   "finding": "F-016",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w5/F-002 to canonical F-016",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w1:F-001",
+   "status": "finding",
+   "finding": "F-017",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w1/F-001 to canonical F-017",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w3:F-001",
+   "status": "finding",
+   "finding": "F-018",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-001 to canonical F-018",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w3:F-002",
+   "status": "finding",
+   "finding": "F-019",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-002 to canonical F-019",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w3:F-003",
+   "status": "finding",
+   "finding": "F-020",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-003 to canonical F-020",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w4:F-001",
+   "status": "finding",
+   "finding": "F-021",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w4/F-001 to canonical F-021",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w4:SEC-W4-001",
+   "status": "finding",
+   "finding": "F-022",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w4/SEC-W4-001 to canonical F-022",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w2:F-004",
+   "status": "finding",
+   "finding": "F-023",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w2/F-004 to canonical F-023",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w1:UX-003",
+   "status": "finding",
+   "finding": "F-024",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w1/UX-003 to canonical F-024",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w2:F-002",
+   "status": "finding",
+   "finding": "F-025",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w2/F-002 to canonical F-025",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w2:F-003",
+   "status": "finding",
+   "finding": "F-026",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w2/F-003 to canonical F-026",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w4:F-002",
+   "status": "finding",
+   "finding": "F-027",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w4/F-002 to canonical F-027",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w2:UX-107",
+   "status": "finding",
+   "finding": "F-028",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-107 to canonical F-028",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w2:UX-108",
+   "status": "finding",
+   "finding": "F-029",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-108 to canonical F-029",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w8:F-002",
+   "status": "finding",
+   "finding": "F-030",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w8/F-002 to canonical F-030",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w9:F-001",
+   "status": "finding",
+   "finding": "F-031",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w9/F-001 to canonical F-031",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w6:F-001",
+   "status": "finding",
+   "finding": "F-032",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w6/F-001 to canonical F-032",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w7:F-003",
+   "status": "finding",
+   "finding": "F-033",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w7/F-003 to canonical F-033",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w4:F-001",
+   "status": "finding",
+   "finding": "F-034",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w4/F-001 to canonical F-034",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w2:UX-105",
+   "status": "finding",
+   "finding": "F-035",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-105 to canonical F-035",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w2:SEC-002",
+   "status": "finding",
+   "finding": "F-036",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w2/SEC-002 to canonical F-036",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w2:UX-106",
+   "status": "finding",
+   "finding": "F-037",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-106 to canonical F-037",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w2:UX-104",
+   "status": "finding",
+   "finding": "F-038",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-104 to canonical F-038",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w1:UX-002",
+   "status": "finding",
+   "finding": "F-039",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w1/UX-002 to canonical F-039",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-layout-w1:LY-001",
+   "status": "finding",
+   "finding": "F-040",
+   "evidence": "research-evidence/finding-provenance.json maps review-layout-w1/LY-001 to canonical F-040",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w7:F-001",
+   "status": "finding",
+   "finding": "F-041",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w7/F-001 to canonical F-041",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w8:F-001",
+   "status": "finding",
+   "finding": "F-042",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w8/F-001 to canonical F-042",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w6:F-002",
+   "status": "finding",
+   "finding": "F-043",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w6/F-002 to canonical F-043",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w7:F-002",
+   "status": "finding",
+   "finding": "F-044",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w7/F-002 to canonical F-044",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w6:F-001",
+   "status": "finding",
+   "finding": "F-045",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w6/F-001 to canonical F-045",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-layout-w2:LY-001",
+   "status": "finding",
+   "finding": "F-046",
+   "evidence": "research-evidence/finding-provenance.json maps review-layout-w2/LY-001 to canonical F-046",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w9:F-002",
+   "status": "finding",
+   "finding": "F-047",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w9/F-002 to canonical F-047",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w1:F-001",
+   "status": "finding",
+   "finding": "F-048",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w1/F-001 to canonical F-048",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w2:F-001",
+   "status": "finding",
+   "finding": "F-049",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w2/F-001 to canonical F-049",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w2:F-002",
+   "status": "finding",
+   "finding": "F-050",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w2/F-002 to canonical F-050",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w3:F-001",
+   "status": "finding",
+   "finding": "F-051",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w3/F-001 to canonical F-051",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w4:F-001",
+   "status": "finding",
+   "finding": "F-052",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w4/F-001 to canonical F-052",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w5:F-001",
+   "status": "finding",
+   "finding": "F-053",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w5/F-001 to canonical F-053",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w5:F-002",
+   "status": "finding",
+   "finding": "F-054",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w5/F-002 to canonical F-054",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w5:F-003",
+   "status": "finding",
+   "finding": "F-055",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w5/F-003 to canonical F-055",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w6:F-001",
+   "status": "finding",
+   "finding": "F-056",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w6/F-001 to canonical F-056",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w6:F-002",
+   "status": "finding",
+   "finding": "F-057",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w6/F-002 to canonical F-057",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-degradation-w1:F-001",
+   "status": "finding",
+   "finding": "F-058",
+   "evidence": "research-evidence/finding-provenance.json maps review-degradation-w1/F-001 to canonical F-058",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-degradation-w1:F-002",
+   "status": "finding",
+   "finding": "F-059",
+   "evidence": "research-evidence/finding-provenance.json maps review-degradation-w1/F-002 to canonical F-059",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-degradation-w2:F-001",
+   "status": "finding",
+   "finding": "F-060",
+   "evidence": "research-evidence/finding-provenance.json maps review-degradation-w2/F-001 to canonical F-060",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-degradation-w2:F-002",
+   "status": "finding",
+   "finding": "F-061",
+   "evidence": "research-evidence/finding-provenance.json maps review-degradation-w2/F-002 to canonical F-061",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-degradation-w3:F-001",
+   "status": "finding",
+   "finding": "F-062",
+   "evidence": "research-evidence/finding-provenance.json maps review-degradation-w3/F-001 to canonical F-062",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-degradation-w4:F-003",
+   "status": "finding",
+   "finding": "F-063",
+   "evidence": "research-evidence/finding-provenance.json maps review-degradation-w4/F-003 to canonical F-063",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-degradation-w5:F-001",
+   "status": "finding",
+   "finding": "F-064",
+   "evidence": "research-evidence/finding-provenance.json maps review-degradation-w5/F-001 to canonical F-064",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w5:F-003",
+   "status": "finding",
+   "finding": "F-065",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w5/F-003 to canonical F-065",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w1:F-002",
+   "status": "finding",
+   "finding": "F-066",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w1/F-002 to canonical F-066",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w3:F-004",
+   "status": "finding",
+   "finding": "F-067",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-004 to canonical F-067",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w3:F-005",
+   "status": "finding",
+   "finding": "F-068",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-005 to canonical F-068",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w3:F-006",
+   "status": "finding",
+   "finding": "F-069",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-006 to canonical F-069",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w4:F-002",
+   "status": "finding",
+   "finding": "F-070",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w4/F-002 to canonical F-070",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w4:F-003",
+   "status": "finding",
+   "finding": "F-071",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w4/F-003 to canonical F-071",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w4:F-004",
+   "status": "finding",
+   "finding": "F-072",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w4/F-004 to canonical F-072",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w4:F-005",
+   "status": "finding",
+   "finding": "F-073",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w4/F-005 to canonical F-073",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w4:F-006",
+   "status": "finding",
+   "finding": "F-074",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w4/F-006 to canonical F-074",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w5:F-002",
+   "status": "finding",
+   "finding": "F-075",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w5/F-002 to canonical F-075",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w5:F-003",
+   "status": "finding",
+   "finding": "F-076",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w5/F-003 to canonical F-076",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w5:F-004",
+   "status": "finding",
+   "finding": "F-077",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w5/F-004 to canonical F-077",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-performance-w1:F-001",
+   "status": "finding",
+   "finding": "F-078",
+   "evidence": "research-evidence/finding-provenance.json maps review-performance-w1/F-001 to canonical F-078",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-performance-w2:F-001",
+   "status": "finding",
+   "finding": "F-079",
+   "evidence": "research-evidence/finding-provenance.json maps review-performance-w2/F-001 to canonical F-079",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-performance-w4:F-002",
+   "status": "finding",
+   "finding": "F-080",
+   "evidence": "research-evidence/finding-provenance.json maps review-performance-w4/F-002 to canonical F-080",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w1:F-001",
+   "status": "finding",
+   "finding": "F-081",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w1/F-001 to canonical F-081",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w4:SEC-W4-002",
+   "status": "finding",
+   "finding": "F-082",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w4/SEC-W4-002 to canonical F-082",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w1:F-001",
+   "status": "finding",
+   "finding": "F-083",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w1/F-001 to canonical F-083",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w1:F-002",
+   "status": "finding",
+   "finding": "F-084",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w1/F-002 to canonical F-084",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w2:F-001",
+   "status": "finding",
+   "finding": "F-085",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w2/F-001 to canonical F-085",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w2:F-002",
+   "status": "finding",
+   "finding": "F-086",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w2/F-002 to canonical F-086",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w2:F-003",
+   "status": "finding",
+   "finding": "F-087",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w2/F-003 to canonical F-087",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w2:F-004",
+   "status": "finding",
+   "finding": "F-088",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w2/F-004 to canonical F-088",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w2:F-005",
+   "status": "finding",
+   "finding": "F-089",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w2/F-005 to canonical F-089",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w2:F-006",
+   "status": "finding",
+   "finding": "F-090",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w2/F-006 to canonical F-090",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w2:F-007",
+   "status": "finding",
+   "finding": "F-091",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w2/F-007 to canonical F-091",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w3:None",
+   "status": "finding",
+   "finding": "F-092",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w3/None to canonical F-092",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w3:None",
+   "status": "finding",
+   "finding": "F-093",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w3/None to canonical F-093",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w3:None",
+   "status": "finding",
+   "finding": "F-094",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w3/None to canonical F-094",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w3:None",
+   "status": "finding",
+   "finding": "F-095",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w3/None to canonical F-095",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w4:F-001",
+   "status": "finding",
+   "finding": "F-096",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w4/F-001 to canonical F-096",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w4:F-002",
+   "status": "finding",
+   "finding": "F-097",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w4/F-002 to canonical F-097",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w3:F-004",
+   "status": "finding",
+   "finding": "F-098",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w3/F-004 to canonical F-098",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w1:UX-004",
+   "status": "finding",
+   "finding": "F-099",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w1/UX-004 to canonical F-099",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w8:F-003",
+   "status": "finding",
+   "finding": "F-100",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w8/F-003 to canonical F-100",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-layout-w1:LY-002",
+   "status": "finding",
+   "finding": "F-101",
+   "evidence": "research-evidence/finding-provenance.json maps review-layout-w1/LY-002 to canonical F-101",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w6:F-001",
+   "status": "finding",
+   "finding": "F-102",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w6/F-001 to canonical F-102",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w9:F-004",
+   "status": "finding",
+   "finding": "F-103",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w9/F-004 to canonical F-103",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w6:F-004",
+   "status": "finding",
+   "finding": "F-104",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w6/F-004 to canonical F-104",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w3:SEC-W3-002",
+   "status": "finding",
+   "finding": "F-105",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w3/SEC-W3-002 to canonical F-105",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w3:F-005",
+   "status": "finding",
+   "finding": "F-106",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w3/F-005 to canonical F-106",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w2:F-006",
+   "status": "finding",
+   "finding": "F-107",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w2/F-006 to canonical F-107",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w2:F-005",
+   "status": "finding",
+   "finding": "F-108",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w2/F-005 to canonical F-108",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w1:UX-005",
+   "status": "finding",
+   "finding": "F-109",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w1/UX-005 to canonical F-109",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w5:F-001",
+   "status": "finding",
+   "finding": "F-110",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w5/F-001 to canonical F-110",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w2:UX-111",
+   "status": "finding",
+   "finding": "F-111",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-111 to canonical F-111",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w2:UX-109",
+   "status": "finding",
+   "finding": "F-112",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-109 to canonical F-112",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w9:F-003",
+   "status": "finding",
+   "finding": "F-113",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w9/F-003 to canonical F-113",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w6:I-003",
+   "status": "finding",
+   "finding": "F-114",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w6/I-003 to canonical F-114",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w4:F-003",
+   "status": "finding",
+   "finding": "F-115",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w4/F-003 to canonical F-115",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-ui-ux-w2:UX-110",
+   "status": "finding",
+   "finding": "F-116",
+   "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-110 to canonical F-116",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-layout-w2:LY-005",
+   "status": "finding",
+   "finding": "F-117",
+   "evidence": "research-evidence/finding-provenance.json maps review-layout-w2/LY-005 to canonical F-117",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-layout-w2:LY-004",
+   "status": "finding",
+   "finding": "F-118",
+   "evidence": "research-evidence/finding-provenance.json maps review-layout-w2/LY-004 to canonical F-118",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-layout-w1:LY-003",
+   "status": "finding",
+   "finding": "F-119",
+   "evidence": "research-evidence/finding-provenance.json maps review-layout-w1/LY-003 to canonical F-119",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w3:F-003",
+   "status": "finding",
+   "finding": "F-120",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w3/F-003 to canonical F-120",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w6:F-003",
+   "status": "finding",
+   "finding": "F-121",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w6/F-003 to canonical F-121",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-layout-w2:LY-003",
+   "status": "finding",
+   "finding": "F-122",
+   "evidence": "research-evidence/finding-provenance.json maps review-layout-w2/LY-003 to canonical F-122",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-layout-w2:LY-002",
+   "status": "finding",
+   "finding": "F-123",
+   "evidence": "research-evidence/finding-provenance.json maps review-layout-w2/LY-002 to canonical F-123",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w1:F-002",
+   "status": "finding",
+   "finding": "F-124",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w1/F-002 to canonical F-124",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w1:F-003",
+   "status": "finding",
+   "finding": "F-125",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w1/F-003 to canonical F-125",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w2:F-003",
+   "status": "finding",
+   "finding": "F-126",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w2/F-003 to canonical F-126",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w3:F-002",
+   "status": "finding",
+   "finding": "F-127",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w3/F-002 to canonical F-127",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w3:F-003",
+   "status": "finding",
+   "finding": "F-128",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w3/F-003 to canonical F-128",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w3:F-004",
+   "status": "finding",
+   "finding": "F-129",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w3/F-004 to canonical F-129",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w4:F-002",
+   "status": "finding",
+   "finding": "F-130",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w4/F-002 to canonical F-130",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w4:F-003",
+   "status": "finding",
+   "finding": "F-131",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w4/F-003 to canonical F-131",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w5:F-004",
+   "status": "finding",
+   "finding": "F-132",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w5/F-004 to canonical F-132",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w5:F-005",
+   "status": "finding",
+   "finding": "F-133",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w5/F-005 to canonical F-133",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-degradation-w1:F-003",
+   "status": "finding",
+   "finding": "F-136",
+   "evidence": "research-evidence/finding-provenance.json maps review-degradation-w1/F-003 to canonical F-136",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-degradation-w2:F-003",
+   "status": "finding",
+   "finding": "F-137",
+   "evidence": "research-evidence/finding-provenance.json maps review-degradation-w2/F-003 to canonical F-137",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-degradation-w3:F-002",
+   "status": "finding",
+   "finding": "F-138",
+   "evidence": "research-evidence/finding-provenance.json maps review-degradation-w3/F-002 to canonical F-138",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-degradation-w5:F-002",
+   "status": "finding",
+   "finding": "F-139",
+   "evidence": "research-evidence/finding-provenance.json maps review-degradation-w5/F-002 to canonical F-139",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-degradation-w5:F-003",
+   "status": "finding",
+   "finding": "F-140",
+   "evidence": "research-evidence/finding-provenance.json maps review-degradation-w5/F-003 to canonical F-140",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-degradation-w5:F-004",
+   "status": "finding",
+   "finding": "F-141",
+   "evidence": "research-evidence/finding-provenance.json maps review-degradation-w5/F-004 to canonical F-141",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-highload-w5:F-004",
+   "status": "finding",
+   "finding": "F-142",
+   "evidence": "research-evidence/finding-provenance.json maps review-highload-w5/F-004 to canonical F-142",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-layout-w1:LY-004",
+   "status": "finding",
+   "finding": "F-143",
+   "evidence": "research-evidence/finding-provenance.json maps review-layout-w1/LY-004 to canonical F-143",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w1:F-003",
+   "status": "finding",
+   "finding": "F-144",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w1/F-003 to canonical F-144",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w1:F-004",
+   "status": "finding",
+   "finding": "F-145",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w1/F-004 to canonical F-145",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w2:F-001",
+   "status": "finding",
+   "finding": "F-146",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w2/F-001 to canonical F-146",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w2:F-002",
+   "status": "finding",
+   "finding": "F-147",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w2/F-002 to canonical F-147",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w3:F-007",
+   "status": "finding",
+   "finding": "F-148",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-007 to canonical F-148",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w3:F-008",
+   "status": "finding",
+   "finding": "F-149",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-008 to canonical F-149",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-performance-w1:F-002",
+   "status": "finding",
+   "finding": "F-155",
+   "evidence": "research-evidence/finding-provenance.json maps review-performance-w1/F-002 to canonical F-155",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-performance-w1:F-003",
+   "status": "finding",
+   "finding": "F-156",
+   "evidence": "research-evidence/finding-provenance.json maps review-performance-w1/F-003 to canonical F-156",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-performance-w2:F-002",
+   "status": "finding",
+   "finding": "F-157",
+   "evidence": "research-evidence/finding-provenance.json maps review-performance-w2/F-002 to canonical F-157",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-performance-w2:F-003",
+   "status": "finding",
+   "finding": "F-158",
+   "evidence": "research-evidence/finding-provenance.json maps review-performance-w2/F-003 to canonical F-158",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-performance-w3:PERF-W3-001",
+   "status": "finding",
+   "finding": "F-159",
+   "evidence": "research-evidence/finding-provenance.json maps review-performance-w3/PERF-W3-001 to canonical F-159",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-performance-w4:F-003",
+   "status": "finding",
+   "finding": "F-160",
+   "evidence": "research-evidence/finding-provenance.json maps review-performance-w4/F-003 to canonical F-160",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-performance-w4:F-004",
+   "status": "finding",
+   "finding": "F-161",
+   "evidence": "research-evidence/finding-provenance.json maps review-performance-w4/F-004 to canonical F-161",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-performance-w5:F-001",
+   "status": "finding",
+   "finding": "F-162",
+   "evidence": "research-evidence/finding-provenance.json maps review-performance-w5/F-001 to canonical F-162",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w1:F-002",
+   "status": "finding",
+   "finding": "F-163",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w1/F-002 to canonical F-163",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w4:SEC-W4-003",
+   "status": "finding",
+   "finding": "F-164",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w4/SEC-W4-003 to canonical F-164",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w4:SEC-W4-004",
+   "status": "finding",
+   "finding": "F-165",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w4/SEC-W4-004 to canonical F-165",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w4:SEC-W4-005",
+   "status": "finding",
+   "finding": "F-166",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w4/SEC-W4-005 to canonical F-166",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-security-code-w5:F-002",
+   "status": "finding",
+   "finding": "F-167",
+   "evidence": "research-evidence/finding-provenance.json maps review-security-code-w5/F-002 to canonical F-167",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w1:F-003",
+   "status": "finding",
+   "finding": "F-168",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w1/F-003 to canonical F-168",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w1:F-004",
+   "status": "finding",
+   "finding": "F-169",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w1/F-004 to canonical F-169",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w2:F-008",
+   "status": "finding",
+   "finding": "F-170",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w2/F-008 to canonical F-170",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w3:None",
+   "status": "finding",
+   "finding": "F-171",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w3/None to canonical F-171",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w3:None",
+   "status": "finding",
+   "finding": "F-172",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w3/None to canonical F-172",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w4:F-003",
+   "status": "finding",
+   "finding": "F-173",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w4/F-003 to canonical F-173",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-testing-practices-w4:F-004",
+   "status": "finding",
+   "finding": "F-174",
+   "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w4/F-004 to canonical F-174",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  }
+ ]
+}
