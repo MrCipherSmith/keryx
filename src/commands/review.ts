@@ -2100,13 +2100,22 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
   // the pool of the tier computed here is where the model comes from. The caller passes no flag for it and cannot
   // name a pool of its own.
   const launch = options ?? (deskTier === undefined ? sessionReviewOptions() : undefined);
-  const poolTier = deskTier ?? (launch ? tierDecision.tier : undefined);
+  // The class the plan assigned this reviewer (`review next --json` `modelClass`, passed as `--model-class`) names its
+  // tier: the plan raises a security, premise or high-risk reviewer to Strong and keeps a mechanical one on Light,
+  // which the signals alone do not see. Without it the tier comes from the signals.
+  const plannedTier = plannedClass === undefined ? undefined
+    : plannedClass === "light" ? "light" as const : plannedClass === "standard" ? "standard" as const : "deep" as const;
+  const poolTier = deskTier ?? (launch ? plannedTier ?? tierDecision.tier : undefined);
   const poolName = poolTier === "deep" ? "strong" : poolTier === "standard" ? "middle" : "light";
   const pool = poolTier && launch ? launch.modelPools[poolName] : [];
 
   const { decision, routed, routingRefused, notices: routeNotices, routing } = await applyReviewRoutingCategory(
     deskTier ? { ...tierDecision, tier: deskTier, tier_reasons: [options?.adaptive ? "desktop:adaptive" : "desktop:fixed"] }
-      : pool.length ? { ...tierDecision, tier_reasons: [...tierDecision.tier_reasons, `launch-pool:${poolName}`] } : tierDecision,
+      : pool.length ? {
+          ...tierDecision,
+          ...(plannedTier === undefined ? {} : { tier: plannedTier }),
+          tier_reasons: [...tierDecision.tier_reasons, ...(plannedTier === undefined ? [] : [`plan:${plannedClass}`]), `launch-pool:${poolName}`],
+        } : tierDecision,
     routingRoot,
     catalog,
     session,
