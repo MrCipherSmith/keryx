@@ -106,7 +106,7 @@ fn host_failure(program: &str, out: &HostOut) -> Option<String> {
 }
 
 /// Turns what only the host can have caused into an `Err`, so it is never read as git's answer.
-fn guarded(run: HostRun) -> impl Fn(&str, &[String], Duration, &[u8]) -> Result<HostOut, String> + '_ {
+fn guarded(run: HostRun<'_>) -> impl Fn(&str, &[String], Duration, &[u8]) -> Result<HostOut, String> + '_ {
     move |program, args, timeout, input| {
         let out = run(program, args, timeout, input)?;
         host_failure(program, &out).map_or(Ok(out), Err)
@@ -458,7 +458,9 @@ mod compare_tests {
 
         fn call(&self, key: (&str, &str), command: &str, args: Value) -> Result<Value, String> {
             let run = |program: &str, argv: &[String], _timeout: Duration, input: &[u8]| self.run(program, argv, input);
-            compare_request(&guarded(&run), key, command, &args)
+            // Bound first: the `guarded` temporary borrows `run` and must drop before it does.
+            let reply = compare_request(&guarded(&run), key, command, &args);
+            reply
         }
 
         fn calls(&self) -> Vec<String> {
