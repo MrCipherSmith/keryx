@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { deskOptionsKey, type DeskReviewOptions } from "../../../../src/review/desk-run-options";
-import { assertReviewLaunch, attemptPrRound, describeLaunchSettings, describeRoundLimit, restartRoundLimit, withRoundLimit, REVIEW_SKILL_PATH, reviewContinueTurn, reviewLaunchReceipt, REVIEW_POOLS_RULE, reviewStartTurn, reviewStateOpenCommand } from "./reviewTurn";
+import { assertReviewLaunch, attemptPrRound, describeLaunchSettings, describeRoundLimit, restartLaunchOptions, restartRoundLimit, sessionDefaultReviewOptions, withRoundLimit, REVIEW_SKILL_PATH, reviewContinueTurn, reviewLaunchReceipt, REVIEW_POOLS_RULE, reviewStartTurn, reviewStateOpenCommand } from "./reviewTurn";
 import type { DeskRunSnapshot } from "../../../../src/review/desk-run-types";
 
 const key = { repo: "Org/Project", repositoryId: "RID", viewer: "Me", number: 12 };
@@ -135,6 +135,17 @@ test("Restart starts from the saved round limit, and allows one more round once 
   expect(deskOptionsKey(withRoundLimit(options, 5))).toBe(deskOptionsKey(options));
   expect(withRoundLimit(options, 6).maxRounds).toBe(6);
   expect(withRoundLimit(options, 0).maxRounds).toBe(0);
+});
+
+test("Restart without saved settings builds them from the launch defaults plus the round limit", () => {
+  expect(restartLaunchOptions(undefined, 5)).toBeUndefined();
+  const raised = restartLaunchOptions(undefined, 6);
+  expect(raised).toEqual({ mode: "auto", adaptive: true, modelPools: { strong: [], middle: [], light: [] }, maxRounds: 6 });
+  expect(restartLaunchOptions(undefined, 0)?.maxRounds).toBe(0);
+  expect(raised).toEqual(withRoundLimit(sessionDefaultReviewOptions(), 6));
+  // Saved settings keep everything else, and the default stays out.
+  expect(restartLaunchOptions({ ...options, maxRounds: 8 }, 5)).toEqual(options);
+  expect(restartLaunchOptions(options, 7)).toEqual({ ...options, maxRounds: 7 });
 });
 
 test("AC7 the continue turn names the review id and state show, with the user's note", () => {

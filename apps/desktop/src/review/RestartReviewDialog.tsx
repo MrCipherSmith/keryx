@@ -5,7 +5,7 @@ import { Button } from "../components/Button";
 import { Banner } from "../components/Status";
 import { Dialog } from "../components/ui";
 import { errMessage } from "../lib/format";
-import { restartRoundLimit, withRoundLimit } from "./reviewTurn";
+import { restartLaunchOptions, restartRoundLimit } from "./reviewTurn";
 import { RESTART_REVIEW_CONFIRMATION } from "./sessionReviewControl";
 
 /**
@@ -19,7 +19,7 @@ import { RESTART_REVIEW_CONFIRMATION } from "./sessionReviewControl";
  */
 export function RestartReviewDialog({ number, options, prRound, onConfirm, onClose }: {
   number: number;
-  /** The review's launch settings; without them the restart keeps the session defaults and the limit is not editable. */
+  /** The review's launch settings; without them the restart starts from the session defaults plus the round limit. */
   options?: DeskReviewOptions | undefined;
   prRound?: number | undefined;
   onConfirm: (options?: DeskReviewOptions) => Promise<unknown>;
@@ -28,7 +28,7 @@ export function RestartReviewDialog({ number, options, prRound, onConfirm, onClo
   const id = useId();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
-  const editable = !!options && options.orchestrator !== false;
+  const editable = options === undefined || options.orchestrator !== false;
   const limit = restartRoundLimit(options, prRound);
   const [draft, setDraft] = useState(String(limit.initial));
   const trimmed = draft.trim();
@@ -44,7 +44,7 @@ export function RestartReviewDialog({ number, options, prRound, onConfirm, onClo
     setWorking(true);
     setError("");
     try {
-      await onConfirm(editable ? withRoundLimit(options, rounds) : options);
+      await onConfirm(editable ? restartLaunchOptions(options, rounds) : options);
       if (mounted.current) onClose();
     } catch (failure) {
       if (mounted.current) setError(errMessage(failure));
@@ -67,9 +67,9 @@ export function RestartReviewDialog({ number, options, prRound, onConfirm, onClo
       <small id={id + "-rounds"} className={invalid ? "review-launch-invalid" : undefined}>
         {invalid ? "Enter a non-negative whole number."
           : limit.reached ? `Allow one more round: round ${prRound} reached the limit of ${limit.saved}. 0 = no limit.`
-          : `Saved limit ${limit.saved === 0 ? "none" : limit.saved}${prRound === undefined ? "" : ` · PR round ${prRound}`}. 0 = no limit.`}
+          : `${options ? "Saved" : "Default"} limit ${limit.saved === 0 ? "none" : limit.saved}${prRound === undefined ? "" : ` · PR round ${prRound}`}. 0 = no limit.`}
       </small>
-    </label> : options?.orchestrator !== false && <p className="field-hint">Round limit: {limit.saved} (the default; this review has no saved launch settings).</p>}
+    </label> : null}
     {error && <Banner role="alert" tone="warn" as="p">{error}</Banner>}
   </Dialog>, document.body);
 }
