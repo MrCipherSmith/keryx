@@ -701,6 +701,26 @@ describe("/review, /ci, /conform, /ac, /decisions, /product, /workspace", () => 
     expect((await run(host, "review", "doctor not-a-pr")).text).toContain("is not a pull request URL or number");
   });
 
+  test("/review doctor --repair diagnoses first and asks before repairing; nothing repairable asks nothing", async () => {
+    const root = project();
+    const host = fakeHost(root, tempDir("keryx-acp-views-config-"));
+    const clean = await run(host, "review", "doctor --repair");
+    expect(clean.confirmAction).toBeUndefined();
+    expect(clean.text).toContain("Nothing to repair.");
+    const stray = `${root}/.metaproject/reviews/.metaproject`;
+    mkdirSync(`${stray}/reviews`, { recursive: true });
+    writeFileSync(`${stray}/reviews/x`, "x");
+    const draft = await run(host, "review", "doctor --repair");
+    expect(draft.confirmAction?.command).toBe("/review doctor confirmed --repair");
+    expect(draft.confirmAction?.confirm).toContain("safe repairs");
+    expect(draft.effects).toBeUndefined();
+    expect(existsSync(stray)).toBe(true);
+    const applied = await run(host, "review", draft.confirmAction?.command.replace("/review ", "") ?? "");
+    expect(applied.confirmAction).toBeUndefined();
+    expect(applied.effects).toBeUndefined();
+    expect(existsSync(stray)).toBe(false);
+  });
+
   test("ac, product and workspace read their sources and say what is missing; they take no unknown arguments", async () => {
     const host = fakeHost(project(), tempDir("keryx-acp-views-config-"));
     expect(viewOf(await run(host, "ac")).body).toContain("No open flows with frozen acceptance criteria.");

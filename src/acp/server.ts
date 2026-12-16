@@ -2778,7 +2778,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   function appendInjectedNotes(sessionId: string, notes: readonly string[], method: string, what: string): void {
     const state = registry.get(sessionId);
     if (state === undefined || notes.length === 0) return;
-    for (const note of notes) state.history.push({ role: "user", content: note, provenance: "harness", injected: true });
+    // Stamped on arrival: a message without `ts` is given the time of whichever write persists it, and again
+    // on every later write, so a note would drift to the time of a later prompt.
+    const arrivedAt = new Date().toISOString();
+    for (const note of notes) state.history.push({ role: "user", content: note, provenance: "harness", injected: true, ts: arrivedAt });
     syncAcpArchive(state.archive, state.history);
     if (!registry.canPersist(sessionId)) return;
     try {

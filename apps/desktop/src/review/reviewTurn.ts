@@ -73,6 +73,20 @@ export function withRoundLimit(options: DeskReviewOptions, maxRounds: number): D
   return next;
 }
 
+/** The launch form's own starting settings: Auto, adaptive, no limits, no model pools (empty tiers use the project's routing). */
+export function sessionDefaultReviewOptions(): DeskReviewOptions {
+  return { mode: "auto", adaptive: true, modelPools: { strong: [], middle: [], light: [] } };
+}
+
+/**
+ * The settings a Restart starts its round with. Saved settings keep everything but the limit; a review with none starts
+ * from the launch form's defaults plus the limit, and stays without settings while the limit is still the default.
+ */
+export function restartLaunchOptions(options: DeskReviewOptions | undefined, maxRounds: number): DeskReviewOptions | undefined {
+  if (options === undefined && maxRounds === DEFAULT_REVIEW_MAX_ROUNDS) return undefined;
+  return withRoundLimit(options ?? sessionDefaultReviewOptions(), maxRounds);
+}
+
 /** The launch settings in one readable line: mode, adaptivity, parallelism, round limit, limits, model pools and Flow. */
 export function describeLaunchSettings(options?: DeskReviewOptions): string {
   if (!options) return "defaults";

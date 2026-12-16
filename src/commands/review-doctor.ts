@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import { resolveProjectRoot } from "../lib/contained-path";
 import { reviewRepositories, selectRepository } from "../review/board-github";
 import {
+  type DoctorFinding,
   actionable,
   actionableAll,
   diagnoseAllReviews,
@@ -60,7 +61,7 @@ export interface DoctorRunOptions {
 }
 
 /** Diagnoses (and with `repair` repairs), and answers the text to print and whether a warning or error remains. */
-export async function runDoctor(options: DoctorRunOptions): Promise<{ text: string; failing: boolean; repaired: boolean }> {
+export async function runDoctor(options: DoctorRunOptions): Promise<{ text: string; failing: boolean; repaired: boolean; plan: DoctorFinding[] }> {
   const projectRoot = resolveProjectRoot(options.cwd);
   const common = {
     projectRoot,
@@ -69,6 +70,8 @@ export async function runDoctor(options: DoctorRunOptions): Promise<{ text: stri
   };
   if (options.pr === undefined) {
     let all = await diagnoseAllReviews(common);
+    // What --repair would change, read before anything is written.
+    const plan = [...all.findings, ...all.reports.flatMap((report) => report.findings)].filter((finding) => finding.repair !== undefined);
     if (options.repair) {
       const repairs = await repairAllReviews(common, all);
       all = { ...(await diagnoseAllReviews(common)), repairs };
@@ -77,10 +80,12 @@ export async function runDoctor(options: DoctorRunOptions): Promise<{ text: stri
       text: options.json ? `${JSON.stringify(all)}\n` : renderDoctorAll(all),
       failing: actionableAll(all).length > 0,
       repaired: (all.repairs ?? []).length > 0,
+      plan,
     };
   }
   const input = { ...common, pr: await doctorPullRequest(options.cwd, options.pr, options.repositories) };
   let report = await diagnoseReview(input);
+  const plan = report.findings.filter((finding) => finding.repair !== undefined);
   if (options.repair) {
     const repairs = await repairReview(input, report);
     report = { ...(await diagnoseReview(input)), repairs };
@@ -89,6 +94,7 @@ export async function runDoctor(options: DoctorRunOptions): Promise<{ text: stri
     text: options.json ? `${JSON.stringify(report)}\n` : renderDoctor(report),
     failing: actionable(report).length > 0,
     repaired: (report.repairs ?? []).length > 0,
+    plan,
   };
 }
 
@@ -120,7 +126,7 @@ export async function reviewDoctorForShell(
   cwd: string,
   args: string,
   deps: Pick<DoctorRunOptions, "deskRoot" | "repositories"> = {},
-): Promise<{ ok: boolean; text: string; changed: boolean }> {
+): Promise<{ ok: boolean; text: string; changed: boolean; plan: DoctorFinding[] }> {
   const words = args.trim().split(/\s+/).filter((word) => word.length > 0);
   // The pull request may come bare (`/review doctor 9409`); every other word is a flag or a flag's value.
   const isPositional = (word: string, index: number) => !word.startsWith("-") && words[index - 1] !== "--viewer" && words[index - 1] !== "--pr";
@@ -133,15 +139,15 @@ export async function reviewDoctorForShell(
       options: { pr: { type: "string" }, viewer: { type: "string" }, json: { type: "boolean" }, repair: { type: "boolean" } },
     }).values;
   } catch (error) {
-    return { ok: false, text: `/review doctor: ${error instanceof Error ? error.message : String(error)}\n${DOCTOR_SHELL_USAGE}\n`, changed: false };
+    return { ok: false, text: `/review doctor: ${error instanceof Error ? error.message : String(error)}\n${DOCTOR_SHELL_USAGE}\n`, changed: false, plan: [] };
   }
   if (positional.length > 1 || (positional.length === 1 && values.pr !== undefined)) {
-    return { ok: false, text: `/review doctor takes one pull request.\n${DOCTOR_SHELL_USAGE}\n`, changed: false };
+    return { ok: false, text: `/review doctor takes one pull request.\n${DOCTOR_SHELL_USAGE}\n`, changed: false, plan: [] };
   }
   try {
     const result = await runDoctor({ cwd, pr: positional[0] ?? values.pr, viewer: values.viewer, json: values.json, repair: values.repair, ...deps });
-    return { ok: true, text: result.text, changed: result.repaired };
+    return { ok: true, text: result.text, changed: result.repaired, plan: result.plan };
   } catch (error) {
-    return { ok: false, text: `/review doctor: ${error instanceof Error ? error.message : String(error)}\n`, changed: false };
+    return { ok: false, text: `/review doctor: ${error instanceof Error ? error.message : String(error)}\n`, changed: false, plan: [] };
   }
 }
