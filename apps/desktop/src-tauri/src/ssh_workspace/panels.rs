@@ -458,9 +458,9 @@ mod compare_tests {
 
         fn call(&self, key: (&str, &str), command: &str, args: Value) -> Result<Value, String> {
             let run = |program: &str, argv: &[String], _timeout: Duration, input: &[u8]| self.run(program, argv, input);
-            // Bound first: the `guarded` temporary borrows `run` and must drop before it does.
-            let reply = compare_request(&guarded(&run), key, command, &args);
-            reply
+            // A named guard drops before `run`; a temporary in the tail expression would outlive it.
+            let guard = guarded(&run);
+            compare_request(&guard, key, command, &args)
         }
 
         fn calls(&self) -> Vec<String> {
