@@ -1,0 +1,68 @@
+.signup {
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.field {
+  padding: 10px 12px;
+  border: 1px solid #e3e5e8;
+  border-radius: var(--radius);
+  font-size: var(--text-md);
+}
+
+/* the field draws its own focus ring below */
+.field:focus {
+  outline: none;
+}
+
+.field:focus-visible {
+  box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--accent);
+}
+
+.field::placeholder {
+  color: #c4c7cc;
+}
+
+.err {
+  color: var(--danger);
+  font-size: var(--text-sm);
+}
+
+.banner-error {
+  background: #fdecea;
+  color: var(--danger);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+}
+
+.check {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--text-sm);
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  border: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  font-size: var(--text-md);
+}
+
+.btn-primary:disabled {
+  opacity: 0.4;
+}
+
+.btn-primary:focus {
+  outline: none;
+}
+
+.decline {
+  color: #9aa0a6;
+  font-size: 12px;
+  text-align: center;
+}
