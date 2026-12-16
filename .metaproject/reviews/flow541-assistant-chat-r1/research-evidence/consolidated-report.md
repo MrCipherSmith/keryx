@@ -140,6 +140,27 @@ Totals: blocker 0, major 22, minor 75, info 77 (174 findings; duplicates linked 
 - F-179 (info): The `config show` and `rights show` views are external JSON, and they are cast to their types instead of being narrowed. This breaks the ts-js-node rule 'an untyped external payload (parsed JSON) is unknown … narrow it with a type guard'. Neither `schemaVersio
 - Merged: W2-F1 into F-175, W3-F1 into F-176. Waves 1, 4 and 5: no findings.
 
+## Review parity
+
+- **Not verified:** Owner decision for F-001: should a model switch in the assistant chat persist as the default for project sessions? (review-degradation-w5:fu1, open)
+- **Not verified:** conduct.txt in the package is not the agent-conduct Dispatch form; regenerate it. (review-degradation-w5:fu2, open)
+- **Not verified:** slice-03 F-002 (delivery timer after take), view half confirmed. useAssistantDeliveries.ts runs take, then `await deliverToSession`, then `await assistantDeliveryResult`, and ignores its boolean. Taki (review-highload-w3:fu1, open)
+- **Not verified:** slice-03 F-003 (owner vs start epoch), view half: `onDetached` → `drop` + `detached` and a start error → `exited` are as described there. The view adds no mitigation and nothing new to file. (review-highload-w3:fu2, open)
+- **Not verified:** research-evidence/verify-tests-to-run-1.txt was not present when this reviewer looked: tests-to-run output not yet available. No tests were run (read-only). (review-highload-w4:fu1, open)
+- **Not verified:** Test evidence research-evidence/verify-tests-to-run-1.txt is present and records exit 0 for the tests-to-run command (it includes src/commands/assistant.test.ts, src/lib/config-dir.*.test.ts and src/c (review-highload-w6:fu1, open)
+- **Not verified:** src/commands/acp.ts:566 still gates the Telegram session preview on `profile === "shell"` (outside this slice); confirm with the slice owner that excluding the assistant profile is intended. (review-logic-w7:fu1, open)
+- **Not verified:** The tick loop (process.ts) and the poller run concurrently, so `handleCallback` and `closeSettledInChat` can both edit the same chat-row message. That is the mechanism behind the already-filed 'messag (review-logic-w8:fu1, open)
+- **Not verified:** conduct.txt in the package does not contain the agent-conduct Dispatch form that brief.md says it holds. Its whole content is a commit message carrying a Co-Authored-By: Claude trailer and a 'Generate (review-regression-w1:fu1, open)
+- **Not verified:** Code-slice regression waves (slice-09): check whether the new `.keryx-root` stop in src/session/paths.ts resolveProjectRoot changes the root for any existing dependent in the set (store.ts, lease.ts, (review-regression-w1:fu2, open)
+- **Not verified:** Code-slice regression waves (slice-09): check that the `refuseBeforeApproval` branch added to the write path in src/commands/agent.ts leaves the existing write tools unchanged for every agent.ts depen (review-regression-w1:fu3, open)
+- **Not verified:** The blast-radius graph links src/tui/modal-host.ts, shell-chrome.ts, ask-user-bridge.ts, composer-choice.ts, src/harness/tool/builtin/ask-user-tool.ts, apps/desktop/src/project/GitHubSettings.tsx and (review-regression-w2:fu1, open)
+- **Not verified:** research-evidence/verify-tests-to-run-1.txt was not present when reviewed; test results were not checked. (review-security-code-w4:fu1, open)
+- **Not verified:** Main session: write mutant_candidates to research-evidence/mutants.json and run them with keryx review mutate against the nearest suite (cd apps/desktop && bun test src/assistant src/shell src/acp/cli (review-testing-practices-w1:fu1, open)
+- **Not verified:** Mutation not run by this reviewer (exec_budget_s 0): 0 of 38 candidates reached. (review-testing-practices-w1:fu2, open)
+- **Not verified:** t14-4: the approval for project_session_send is titled 'Allow keryx to run a command?' with an 'execute' chip, although the action sends text to another project. The tool's permission kind/title is se (review-ui-ux-w1:fu1, open)
+- **Not verified:** UX-101's keryx-side fix lands in src/acp/assistant-tools.ts (slice-07 if it holds that file); the reviewer of that slice should not refile it. (review-ui-ux-w2:fu1, open)
+- **Not verified:** RightsEditor 'Rights saved. The assistant uses them from its next request.' stays on screen after the operator edits again (notice cleared only on the next save); polish, not filed separately. (review-ui-ux-w2:fu2, open)
+
 ```json keryx:findings
 [
  {

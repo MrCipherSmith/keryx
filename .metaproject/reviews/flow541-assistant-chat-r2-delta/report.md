@@ -866,3 +866,9 @@ Every reviewer checked the round-1 majors the fix commits claimed to close. Clos
  ]
 }
 ```
+
+## Token spend
+
+token spend: unknown (27 dispatch(es), none reported usage)
+
+_Reviewer dispatches only: the orchestrating session's own tokens are not counted._

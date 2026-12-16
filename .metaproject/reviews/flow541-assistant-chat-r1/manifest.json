@@ -20,9 +20,59 @@
   },
   "coverage": [
     {
-      "reviewer": "review-orchestrator",
+      "reviewer": "review-architecture",
       "status": "run",
-      "reason": "selected for managed review package"
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-degradation",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-frontend",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-highload",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-layout",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-logic",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-performance",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-regression",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-security-code",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-testing-practices",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-ui-ux",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
     }
   ],
   "filter_stats": {
@@ -51,8 +101,8 @@
   "report_fields": [
     "evidence-level"
   ],
-  "createdAt": "2026-12-16T07:57:48.340Z",
-  "updatedAt": "2026-12-16T07:57:48.340Z",
+  "createdAt": "2026-12-16T08:59:22.000Z",
+  "updatedAt": "2026-12-16T08:59:22.000Z",
   "flow": {
     "id": "541",
     "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr"

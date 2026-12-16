@@ -4,7 +4,7 @@ target: report
 ref: 170188e4238fa16bfd3d4846eac451d056da0d2f
 mode: ingest
 flow: 541 (explicit-flow-id)
-created_at: 2026-12-16T07:59:33.068Z
+created_at: 2026-12-16T08:58:58.154Z
 context_mode: light
 
 ## Stage counts
@@ -35,8 +35,8 @@ claims_received: 15
 claims_applied: 15
 claims_rejected: 0
 verdicts_capped_to_unverifiable: 0
-confirmed: 2
-refuted: 13
+confirmed: 0
+refuted: 15
 unverifiable: 0
 unverified: 34
 
@@ -46,7 +46,7 @@ findings_in: 49
 findings_removed_by_verifier: 0
 findings_retained: 49
 
-`annotate` records verdicts and removes nothing: 13 finding(s) are marked refuted and still reported.
+`annotate` records verdicts and removes nothing: 15 finding(s) are marked refuted and still reported.
 
 ### Verification claims discarded
 
@@ -124,19 +124,24 @@ summed against `retained`.
 
 ## Quotes not located at the reviewed head
 
-11 finding(s) quote code that could not be placed in their file. They are kept with no line (never relocated by similarity), flagged `quote_unlocated` in findings.json, and readiness item `quotes-located` lists them until each has a disposition or the operator waives it.
+16 finding(s) quote code that could not be placed in their file. They are kept with no line (never relocated by similarity), flagged `quote_unlocated` in findings.json, and readiness item `quotes-located` lists them until each has a disposition or the operator waives it.
 
 - flow541-assistant-chat-r2-delta#F-001 (review-architecture): apps/desktop/src/assistant/settings/ChatModelSection.tsx: the quote is absent from the file
 - flow541-assistant-chat-r2-delta#F-005 (review-architecture): docs/requirements/keryx-operator-assistant/prd.md: the quote is absent from the file
 - flow541-assistant-chat-r2-delta#F-010 (review-degradation): docs/requirements/keryx-operator-assistant/specification.md: the quote is absent from the file
 - flow541-assistant-chat-r2-delta#F-015 (review-highload): apps/desktop/src-tauri/src/assistant_chat.rs: the quote is absent from the file
+- flow541-assistant-chat-r2-delta#F-018 (review-highload): apps/desktop/src/assistant/settings/ChatModelSection.tsx: the quote is absent from the file
+- flow541-assistant-chat-r2-delta#F-019 (review-highload): apps/desktop/src/assistant/settings/TelegramSection.tsx: the quote is absent from the file
 - flow541-assistant-chat-r2-delta#F-020 (review-highload): src/assistant/escalation.ts: the quote is absent from the file
 - flow541-assistant-chat-r2-delta#F-021 (review-highload): src/acp/assistant-project-refresh.ts: the quote is absent from the file
 - flow541-assistant-chat-r2-delta#F-028 (review-logic): src/acp/assistant-tools.ts: the quote is absent from the file
 - flow541-assistant-chat-r2-delta#F-029 (review-logic): src/assistant/escalation.ts: the quote is absent from the file
 - flow541-assistant-chat-r2-delta#F-031 (review-logic): docs/requirements/keryx-operator-assistant/prd.md: the quote is absent from the file
 - flow541-assistant-chat-r2-delta#F-035 (review-performance): src/acp/assistant-project-refresh.ts: the quote is absent from the file
+- flow541-assistant-chat-r2-delta#F-042 (review-testing-practices): apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx: the quote is absent from the file
+- flow541-assistant-chat-r2-delta#F-043 (review-ui-ux): apps/desktop/src/assistant/settings/TelegramSection.tsx: the quote is absent from the file
 - flow541-assistant-chat-r2-delta#F-045 (review-ui-ux): apps/desktop/src/assistant/settings/TelegramSection.tsx: the quote is absent from the file
+- flow541-assistant-chat-r2-delta#F-049 (review-frontend): apps/desktop/src/assistant/settings/ChatModelSection.tsx: the quote is absent from the file
 
 ## Premise check
 

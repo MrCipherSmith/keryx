@@ -11,7 +11,7 @@
   "title": "Assistant chat agent: full agent above projects in Desktop, assistant settings tab",
   "status": "implemented",
   "createdAt": "2026-12-15T19:37:54.172Z",
-  "updatedAt": "2026-12-16T07:50:26.860Z",
+  "updatedAt": "2026-12-16T08:49:25.204Z",
   "source": {
     "type": "description",
     "ref": null
@@ -565,6 +565,67 @@
       ],
       "budget": {},
       "disposition": "completed"
+    },
+    {
+      "id": "T22",
+      "title": "Fix partly fixed findings: conditional rights write, atomic chat-model pair, keep draft on conflict",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T08:01:06.461Z",
+            "outcome": "started",
+            "detail": "541-T22"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC7",
+        "AC8",
+        "AC10",
+        "AC11",
+        "AC12",
+        "AC13",
+        "AC14"
+      ],
+      "evidenceRefs": [
+        "2cab5641c"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T23",
+      "title": "Conditional Telegram and Model-and-timing writes (rest of review F-011)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T08:31:02.821Z",
+            "outcome": "started",
+            "detail": "541-T23"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC7",
+        "AC10",
+        "AC11",
+        "AC12",
+        "AC13",
+        "AC14"
+      ],
+      "evidenceRefs": [
+        "d3a4b4310"
+      ],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -935,6 +996,36 @@
       "at": "2026-12-16T07:50:26.860Z",
       "event": "task-done",
       "detail": "T21: Fix review-frontend findings: stale config writes, chat-model conflict, restart after unmount, rights scope, rights read cap"
+    },
+    {
+      "at": "2026-12-16T08:01:05.872Z",
+      "event": "task-added",
+      "detail": "T22: Fix partly fixed findings: conditional rights write, atomic chat-model pair, keep draft on conflict"
+    },
+    {
+      "at": "2026-12-16T08:01:06.461Z",
+      "event": "task-attempt",
+      "detail": "T22: started (attempt 1) — 541-T22"
+    },
+    {
+      "at": "2026-12-16T08:22:12.602Z",
+      "event": "task-done",
+      "detail": "T22: Fix partly fixed findings: conditional rights write, atomic chat-model pair, keep draft on conflict"
+    },
+    {
+      "at": "2026-12-16T08:31:02.165Z",
+      "event": "task-added",
+      "detail": "T23: Conditional Telegram and Model-and-timing writes (rest of review F-011)"
+    },
+    {
+      "at": "2026-12-16T08:31:02.821Z",
+      "event": "task-attempt",
+      "detail": "T23: started (attempt 1) — 541-T23"
+    },
+    {
+      "at": "2026-12-16T08:49:25.204Z",
+      "event": "task-done",
+      "detail": "T23: Conditional Telegram and Model-and-timing writes (rest of review F-011)"
     }
   ],
   "acKinds": {

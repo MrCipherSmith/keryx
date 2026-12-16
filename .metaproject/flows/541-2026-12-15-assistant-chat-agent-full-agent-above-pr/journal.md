@@ -303,3 +303,20 @@
     - F-049: a conflict still replaces the operator's draft.
   - The three r2 docs findings (F-005/F-010/F-031) are settled by an executable text check: research-evidence/check_docs.py passes at HEAD and fails at the 77c422b46 control.
   - Both rounds were re-ingested; round 1's operator premise answers and 3 dispositions were restored from the pre-ingest copy again.
+- 2026-12-16T08:01:05.872Z - task-added: T22: Fix partly fixed findings: conditional rights write, atomic chat-model pair, keep draft on conflict
+- 2026-12-16T08:01:06.461Z - task-attempt: T22: started (attempt 1) — 541-T22
+- 2026-12-16T08:22:12.602Z - task-done: T22: Fix partly fixed findings: conditional rights write, atomic chat-model pair, keep draft on conflict
+- 2026-12-16T08:31:02.165Z - task-added: T23: Conditional Telegram and Model-and-timing writes (rest of review F-011)
+- 2026-12-16T08:31:02.821Z - task-attempt: T23: started (attempt 1) — 541-T23
+- 2026-12-16T08:49:25.204Z - task-done: T23: Conditional Telegram and Model-and-timing writes (rest of review F-011)
+- T22 (2cab5641) made three things conditional or kept the draft: the rights write (`--expected-revision`), the chat-model pair (`config set-chat-model`), and drafts kept on a conflict in all four sections. The recheck found 7 of 8 refuted. F-011's Telegram half still reproduced.
+- The operator answer was "Исправить все три (Recommended)", which covers F-011 in full. So T23 (d3a4b431) made the Telegram writes and `config set` conditional (`--expected-*`), and Model and timing now uses the expected values.
+- Recheck at d3a4b431: all 8 refuted, including both F-011 races and the F-018 stress run (0 mixed pairs out of ~81k reads; the control saw about 28k).
+- Both rounds were re-ingested with research-evidence/recheck-final.json and with `--research`, which fixed coverage.md. Round 1's operator answers and dispositions were restored again.
+- The remaining readiness failures are exactly the operator-waived items:
+  - r1: blast-radius, reviewers, ledger, quotes-located;
+  - r2: files-covered, blast-radius, quotes-located.
+- review-complete.sh is generated for the operator to run in a terminal:
+  - r1: 26 acted-on, 72 deferred minors (F-003 and F-012 among them, still confirmed and outside the fix scope), 3 already terminal;
+  - r2: 15 acted-on, 20 deferred minors.
+  - `acted-on` evidence cites the commit each verifier re-ran.

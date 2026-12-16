@@ -6,7 +6,7 @@
   "target": {
     "kind": "report",
     "ref": "170188e4238fa16bfd3d4846eac451d056da0d2f",
-    "head": "01b6efbfb19e335701e2d2397d80f0492d549e5f"
+    "head": "d3a4b431028cef312d7a021feb9085fc18c05d98"
   },
   "artifacts": {
     "scope": ".metaproject/reviews/flow541-assistant-chat-r2-delta/scope.md",
@@ -20,9 +20,59 @@
   },
   "coverage": [
     {
-      "reviewer": "review-orchestrator",
+      "reviewer": "review-architecture",
       "status": "run",
-      "reason": "selected for managed review package"
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-degradation",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-frontend",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-highload",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-layout",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-logic",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-performance",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-regression",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-security-code",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-testing-practices",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-ui-ux",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
     }
   ],
   "filter_stats": {
@@ -53,8 +103,8 @@
   "report_fields": [
     "evidence-level"
   ],
-  "createdAt": "2026-12-16T07:59:33.068Z",
-  "updatedAt": "2026-12-16T07:59:33.068Z",
+  "createdAt": "2026-12-16T08:58:58.154Z",
+  "updatedAt": "2026-12-16T08:58:58.154Z",
   "flow": {
     "id": "541",
     "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr"
