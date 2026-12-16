@@ -21,6 +21,8 @@ export interface ReviewAttemptSummary {
   sessionDeadline?: string;
   /** An unfinished review.json round passed its saved time limit. */
   sessionTimeExpired?: true;
+  /** Why a finished attempt ended as it did, when review.json says (an abandoned round: replaced by a fresh one). */
+  reason?: string;
   /** The on-disk round number, independent of a combined worker/session list's numbering. */
   savedRound?: number;
   settings?: DeskReviewOptions;
