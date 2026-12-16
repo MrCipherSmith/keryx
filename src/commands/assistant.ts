@@ -4,9 +4,9 @@
 // the thin verb layer over it:
 //
 //   start | stop | status [--json] | pending [--json] | revoke <id> --reason <why>
-//   telegram set-token | telegram set-chat <chatId> <userId,...>
-//   telegram set-users <userId,...> | telegram set-topic <name>
-//   config set <key> <value> | config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]
+//   telegram set-token | telegram set-chat <chatId> <userId,...> [--expected-chat <id> --expected-users <list>]
+//   telegram set-users <userId,...> [--expected-users <list>] | telegram set-topic <name> [--expected-topic <name>]
+//   config set <key> <value> [--expected <value>] | config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]
 //   config show [--json]
 //   rights show [--json] | rights set [--expected-revision <n>] (JSON on stdin)
 //   run (hidden, foreground loop the detached child executes)
@@ -25,7 +25,7 @@
 
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
-import { setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
+import { expectSettings, setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
 import { revokeDecision } from "../assistant/journal";
 import { loadAssistantConfig } from "../assistant/config";
 import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
@@ -60,13 +60,16 @@ function fail(message: string): void {
   process.exitCode = 1;
 }
 
-/** Positional words of `args`: flags are dropped, and so is the value that follows a value flag. */
+/**
+ * Positional words of `args`: flags are dropped, and so is the value that follows a value flag. A flag after a value
+ * flag is not its value (as in `optionValue`), so `--expected-users --dir <dir>` keeps `--dir` a flag.
+ */
 function positionals(args: readonly string[], valueFlags: readonly string[]): string[] {
   const words: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index] as string;
     if (argument.startsWith("--")) {
-      if (valueFlags.includes(argument)) index += 1;
+      if (valueFlags.includes(argument) && args[index + 1]?.startsWith("--") !== true) index += 1;
       continue;
     }
     words.push(argument);
@@ -213,41 +216,23 @@ async function runTelegram(args: string[], deps: AssistantCommandDeps): Promise<
     return;
   }
   if (sub === "set-chat") {
-    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant telegram set-chat", { valueFlags: [HIDDEN_DIR_FLAG] });
-    const [chat, users] = positionals(rest, [HIDDEN_DIR_FLAG]);
-    const usage = "Usage: keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...>";
-    if (chat === undefined || users === undefined) {
-      fail(usage);
-      return;
-    }
-    const chatId = Number(chat);
-    const userIds = users.split(",").map((part) => part.trim());
-    const parsed = userIds.map(Number);
-    if (!Number.isSafeInteger(chatId) || chatId === 0 || parsed.length === 0 || parsed.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
-      fail(`The chat id and every user id must be whole numbers (user ids positive). ${usage}`);
-      return;
-    }
-    const dir = dirOf(rest);
-    const saved = saveAssistantTelegramConfig({ chatId, allowedUserIds: parsed }, dir);
-    if (saved.ok) {
-      console.log(`Telegram chat set to ${chatId} with ${parsed.length} allowed user${parsed.length === 1 ? "" : "s"}.`);
-      // The running assistant re-reads the chat and the allowlist on every press and poll (callbacks.ts readLiveTelegram).
-      console.log("This applies immediately: a running assistant uses the new chat and allowlist from its next press or poll; no restart is needed.");
-    }
-    else fail(saved.reason);
+    runTelegramSetChat(rest);
     return;
   }
   if (sub === "set-users") {
-    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant telegram set-users", { valueFlags: [HIDDEN_DIR_FLAG] });
-    const words = positionals(rest, [HIDDEN_DIR_FLAG]);
+    const flags = [EXPECTED_USERS_FLAG, HIDDEN_DIR_FLAG] as const;
+    rejectUnknownFlags(rest, flags, "assistant telegram set-users", { valueFlags: flags });
+    const words = positionals(rest, flags);
     if (words.length !== 1) {
-      fail("Usage: keryx assistant telegram set-users <allowedUserId,allowedUserId,...>");
+      fail(SET_USERS_USAGE);
       return;
     }
+    const expected = expectedFlag(rest, EXPECTED_USERS_FLAG, userListText);
+    if (expected === null) return;
     const ids = (words[0] as string).split(",");
-    const saved = setAssistantTelegramUsers(ids, dirOf(rest));
+    const saved = setAssistantTelegramUsers(ids, dirOf(rest), expected);
     if (!saved.ok) {
-      fail(`Not saved: ${saved.reason}. config.json is unchanged.`);
+      failNotSaved(saved);
       return;
     }
     const count = saved.config.telegram.allowedUserIds?.length ?? 0;
@@ -256,21 +241,118 @@ async function runTelegram(args: string[], deps: AssistantCommandDeps): Promise<
     return;
   }
   if (sub === "set-topic") {
-    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant telegram set-topic", { valueFlags: [HIDDEN_DIR_FLAG] });
-    const words = positionals(rest, [HIDDEN_DIR_FLAG]);
+    const flags = [EXPECTED_TOPIC_FLAG, HIDDEN_DIR_FLAG] as const;
+    rejectUnknownFlags(rest, flags, "assistant telegram set-topic", { valueFlags: flags });
+    const words = positionals(rest, flags);
     if (words.length !== 1) {
-      fail('Usage: keryx assistant telegram set-topic "<topic name>" (quote a name with spaces)');
+      fail(`${SET_TOPIC_USAGE} (quote a name with spaces)`);
       return;
     }
-    reportConfigSet("telegram.topicName", setAssistantConfigValue("telegram.topicName", words[0] as string, dirOf(rest)));
+    const expected = expectedFlag(rest, EXPECTED_TOPIC_FLAG, (text) => text);
+    if (expected === null) return;
+    reportConfigSet("telegram.topicName", setAssistantConfigValue("telegram.topicName", words[0] as string, dirOf(rest), expected));
     return;
   }
   fail(`Unknown assistant telegram subcommand: ${sub ?? "(none)"}. Use set-token, set-chat, set-users or set-topic.`);
 }
 
+// ---- the values a write's caller read (review r1 F-011) ----
+//
+// Each write verb Settings → Assistant uses takes the values the caller read (`config show`), and keryx compares them
+// with the stored ones inside the config write lock (config-write.ts expectSettings). A value that moved is refused with
+// "(stale)" in the message and exit 1, and nothing is written. An empty value (`--flag=`) means "not set". Without the
+// flags the write is unconditional, as before.
+
+const EXPECTED_CHAT_FLAG = "--expected-chat";
+const EXPECTED_USERS_FLAG = "--expected-users";
+const EXPECTED_TOPIC_FLAG = "--expected-topic";
+const EXPECTED_VALUE_FLAG = "--expected";
+const SET_CHAT_USAGE = "Usage: keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...> [--expected-chat <id> --expected-users <list>]";
+const SET_USERS_USAGE = "Usage: keryx assistant telegram set-users <allowedUserId,allowedUserId,...> [--expected-users <list>]";
+const SET_TOPIC_USAGE = 'Usage: keryx assistant telegram set-topic "<topic name>" [--expected-topic <name>]';
+
+/** A chat id as `config show` words it: "" (not set) or a non-zero whole number; null when it is neither. */
+function chatIdText(text: string): string | null {
+  if (text === "") return "";
+  const value = Number(text);
+  return /^-?\d+$/.test(text) && Number.isSafeInteger(value) && value !== 0 ? String(value) : null;
+}
+
+/** User ids as `config show` words them, joined by ",": "" (not set) or positive whole numbers; null otherwise. */
+function userListText(text: string): string | null {
+  if (text.trim() === "") return "";
+  const words = text.split(",").map((word) => word.trim());
+  const ids = words.map(Number);
+  return words.every((word) => /^\d+$/.test(word)) && ids.every((id) => Number.isSafeInteger(id) && id > 0) ? ids.join(",") : null;
+}
+
+/** A deadline as `config show` words it: a whole number; null otherwise. */
+function wholeNumberText(text: string): string | null {
+  const value = Number(text);
+  return /^\d+$/.test(text) && Number.isSafeInteger(value) ? String(value) : null;
+}
+
+/**
+ * The value of expected-value flag `flag`, in the words `config show` uses (`normalize`): undefined when the flag is
+ * absent, null (after the refusal is printed) when it has no value or one `normalize` cannot read.
+ */
+function expectedFlag(args: string[], flag: string, normalize: (text: string) => string | null): string | undefined | null {
+  if (!args.some((word) => word === flag || word.startsWith(`${flag}=`))) return undefined;
+  const value = optionValue(args, flag);
+  const text = value === undefined ? null : normalize(value);
+  if (text === null) {
+    fail(`${flag} takes the value you read (config show), or an empty value (${flag}=) for not set${value === undefined ? "" : `; "${value}" is not one`}. Nothing was written.`);
+    return null;
+  }
+  return text;
+}
+
+function failNotSaved(saved: { reason: string; stale?: true }): void {
+  // "(stale)" is the word a program matches: a value moved since the caller read it (review r1 F-011).
+  fail(`Not saved${saved.stale ? " (stale)" : ""}: ${saved.reason}. config.json is unchanged.`);
+}
+
+function runTelegramSetChat(rest: string[]): void {
+  const flags = [EXPECTED_CHAT_FLAG, EXPECTED_USERS_FLAG, HIDDEN_DIR_FLAG] as const;
+  rejectUnknownFlags(rest, flags, "assistant telegram set-chat", { valueFlags: flags });
+  const [chat, users] = positionals(rest, flags);
+  if (chat === undefined || users === undefined) {
+    fail(SET_CHAT_USAGE);
+    return;
+  }
+  const chatId = Number(chat);
+  const userIds = users.split(",").map((part) => part.trim());
+  const parsed = userIds.map(Number);
+  if (!Number.isSafeInteger(chatId) || chatId === 0 || parsed.length === 0 || parsed.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
+    fail(`The chat id and every user id must be whole numbers (user ids positive). ${SET_CHAT_USAGE}`);
+    return;
+  }
+  const expectedChat = expectedFlag(rest, EXPECTED_CHAT_FLAG, chatIdText);
+  if (expectedChat === null) return;
+  const expectedUsers = expectedFlag(rest, EXPECTED_USERS_FLAG, userListText);
+  if (expectedUsers === null) return;
+  if ((expectedChat === undefined) !== (expectedUsers === undefined)) {
+    fail(`${EXPECTED_CHAT_FLAG} and ${EXPECTED_USERS_FLAG} go together: give both (what you read) or neither. Nothing was written. ${SET_CHAT_USAGE}`);
+    return;
+  }
+  const precondition =
+    expectedChat === undefined || expectedUsers === undefined
+      ? undefined
+      : expectSettings({ "telegram.chatId": expectedChat, "telegram.allowedUserIds": expectedUsers });
+  const saved = saveAssistantTelegramConfig({ chatId, allowedUserIds: parsed }, dirOf(rest), precondition);
+  if (!saved.ok) {
+    if (saved.stale) failNotSaved(saved);
+    else fail(saved.reason);
+    return;
+  }
+  console.log(`Telegram chat set to ${chatId} with ${parsed.length} allowed user${parsed.length === 1 ? "" : "s"}.`);
+  // The running assistant re-reads the chat and the allowlist on every press and poll (callbacks.ts readLiveTelegram).
+  console.log("This applies immediately: a running assistant uses the new chat and allowlist from its next press or poll; no restart is needed.");
+}
+
 function reportConfigSet(key: string, saved: ReturnType<typeof setAssistantConfigValue>): void {
   if (!saved.ok) {
-    fail(`Not saved: ${saved.reason}. config.json is unchanged.`);
+    failNotSaved(saved);
     return;
   }
   console.log(`Saved ${key} in config.json.`);
@@ -283,7 +365,7 @@ function reportConfigSet(key: string, saved: ReturnType<typeof setAssistantConfi
   );
 }
 
-const CONFIG_SET_USAGE = `Usage: keryx assistant config set <key> <value>   (keys: ${SETTABLE_CONFIG_KEYS.join(", ")})`;
+const CONFIG_SET_USAGE = `Usage: keryx assistant config set <key> <value> [--expected <value>]   (keys: ${SETTABLE_CONFIG_KEYS.join(", ")})`;
 const CONFIG_SHOW_USAGE = "Usage: keryx assistant config show [--json]";
 const EXPECTED_PROVIDER_FLAG = "--expected-provider";
 const EXPECTED_MODEL_FLAG = "--expected-model";
@@ -418,14 +500,18 @@ function runConfig(args: string[]): void {
     fail(`Unknown assistant config subcommand: ${sub ?? "(none)"}. ${CONFIG_SET_USAGE}, ${CONFIG_SET_CHAT_MODEL_USAGE}, or ${CONFIG_SHOW_USAGE}`);
     return;
   }
-  rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant config set", { valueFlags: [HIDDEN_DIR_FLAG] });
-  const words = positionals(rest, [HIDDEN_DIR_FLAG]);
+  const flags = [EXPECTED_VALUE_FLAG, HIDDEN_DIR_FLAG] as const;
+  rejectUnknownFlags(rest, flags, "assistant config set", { valueFlags: flags });
+  const words = positionals(rest, flags);
   if (words.length !== 2) {
     fail(CONFIG_SET_USAGE);
     return;
   }
   const [key, value] = words as [string, string];
-  reportConfigSet(key, setAssistantConfigValue(key, value, dirOf(rest)));
+  // A deadline is compared as the number `config show` printed; every other key as its text.
+  const expected = expectedFlag(rest, EXPECTED_VALUE_FLAG, key === "deadlineSeconds" ? wholeNumberText : (text) => text);
+  if (expected === null) return;
+  reportConfigSet(key, setAssistantConfigValue(key, value, dirOf(rest), expected));
 }
 
 /** Read a whole piped stdin. A terminal is refused: the document is piped, never typed at a prompt. */
@@ -608,10 +694,10 @@ Usage:
   keryx assistant pending [--json]
   keryx assistant revoke <request-id> --reason "<why>"
   keryx assistant telegram set-token
-  keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...>
-  keryx assistant telegram set-users <allowedUserId,allowedUserId,...>
-  keryx assistant telegram set-topic "<topic name>"
-  keryx assistant config set <key> <value>
+  keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...> [--expected-chat <id> --expected-users <list>]
+  keryx assistant telegram set-users <allowedUserId,allowedUserId,...> [--expected-users <list>]
+  keryx assistant telegram set-topic "<topic name>" [--expected-topic <name>]
+  keryx assistant config set <key> <value> [--expected <value>]
   keryx assistant config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]
   keryx assistant config show [--json]
   keryx assistant rights show [--json]
@@ -639,7 +725,10 @@ telegram set-users replaces only the user ids; telegram set-topic names the assi
 config set changes one setting of config.json: ${SETTABLE_CONFIG_KEYS.join(", ")}. The value is
 checked exactly as the assistant checks the file; an unknown key or a bad value is refused by name
 and the file is left as it was. A running assistant uses a new value from its next request, press
-or poll. chat.provider and chat.model choose the assistant chat's own model (an empty value: not
+or poll. With --expected (config set), --expected-chat and --expected-users (set-chat, both
+together), --expected-users (set-users) or --expected-topic (set-topic), given the value you read
+with config show (an empty value, --flag=, for not set; user ids as a comma list), the write
+refuses with "(stale)" and writes nothing when that value changed since. chat.provider and chat.model choose the assistant chat's own model (an empty value: not
 chosen); they never change the model of keryx shell or of project sessions. config set-chat-model
 writes both as one choice in one locked edit ("" for not chosen; a model needs its provider), so a
 new chat session never starts on half of it. With --expected-provider and --expected-model (the pair

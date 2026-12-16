@@ -54,7 +54,7 @@ assert.deepEqual(calls.at(-1), { command: "assistant_settings", args: { action: 
 
 // A verb that did not run (Desktop refused the input, no bundled keryx, a timeout): no exit code.
 refuse = "The chat id must be a non-zero whole number.";
-const notRun = await rejection(platform.assistantTelegramSetChat(0, [1]));
+const notRun = await rejection(platform.assistantTelegramSetChat(0, [1], { chatId: null, userIds: [] }));
 assert.equal(notRun.exitCode, null);
 assert.equal(notRun.message, "The chat id must be a non-zero whole number.");
 
@@ -82,6 +82,19 @@ assert.deepEqual(calls.at(-1)?.args, { action: { type: "rightsSet", rights: "{}"
 // Review r2 F-018: the chat pair is one action, with the pair it was read as.
 await platform.assistantConfigSetChatModel({ provider: "ollama", model: "qwen" }, { provider: "", model: "" });
 assert.deepEqual(calls.at(-1)?.args, { action: { type: "configSetChatModel", provider: "ollama", model: "qwen", expectedProvider: "", expectedModel: "" } });
+// Review r1 F-011 (Telegram half, Model and timing): each Telegram write and each `config set` carries what it read.
+await platform.assistantTelegramSetChat(-100222, [11, 12], { chatId: -100111, userIds: [11, 12] });
+assert.deepEqual(calls.at(-1)?.args, { action: { type: "telegramSetChat", chatId: -100222, userIds: [11, 12], expectedChatId: -100111, expectedUserIds: [11, 12] } });
+await platform.assistantTelegramSetChat(-100222, [11], { chatId: null, userIds: [] });
+assert.deepEqual(calls.at(-1)?.args, { action: { type: "telegramSetChat", chatId: -100222, userIds: [11], expectedChatId: null, expectedUserIds: [] } });
+await platform.assistantTelegramSetUsers([11, 13], [11, 12]);
+assert.deepEqual(calls.at(-1)?.args, { action: { type: "telegramSetUsers", userIds: [11, 13], expectedUserIds: [11, 12] } });
+await platform.assistantTelegramSetTopic("Desk", "");
+assert.deepEqual(calls.at(-1)?.args, { action: { type: "telegramSetTopic", name: "Desk", expectedTopic: "" } });
+await platform.assistantConfigSet("deadlineSeconds", "300", "120");
+assert.deepEqual(calls.at(-1)?.args, { action: { type: "configSet", key: "deadlineSeconds", value: "300", expected: "120" } });
+next = { ok: false, exitCode: 1, stdout: "", stderr: "Not saved (stale): telegram.allowedUserIds is now 11, not 11,12 as expected: it changed since it was read. config.json is unchanged." };
+assert.equal(platform.isStaleRefusal(await rejection(platform.assistantTelegramSetChat(-100222, [11, 12], { chatId: -100111, userIds: [11, 12] }))), true);
 // A conditional write whose expected state moved is told apart from any other refusal by the CLI's "(stale)".
 next = { ok: false, exitCode: 1, stdout: "", stderr: "Rights not saved (stale): rights.json is at revision 5, not revision 4 as expected: it changed since it was read. Nothing was written." };
 assert.equal(platform.isStaleRefusal(await rejection(platform.assistantRightsSet("{}", 4))), true);

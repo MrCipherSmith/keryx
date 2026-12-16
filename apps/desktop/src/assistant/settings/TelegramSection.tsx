@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { Button } from "../../components/Button";
 import { Banner } from "../../components/Status";
 import { Spinner } from "../../components/ui";
-import type { AssistantTelegramView } from "../../platform/assistant";
+import { isStaleRefusal, type AssistantTelegramView, type TelegramChatExpected } from "../../platform/assistant";
 import type { AssistantConfigValues, AssistantSettingsApi, AssistantSettingsStatus } from "./api";
 import { fieldErrorText, SectionError, SettingsField } from "./SettingsField";
 
@@ -32,9 +32,6 @@ function valuesOf(config: AssistantConfigValues): Values {
   return { chat: chatId === null ? "" : String(chatId), users: allowedUserIds.join(", "), topic: topicName ?? "" };
 }
 
-/** The fields each write step stores: the chat id verb writes the allowed users with it. */
-const STEP_FIELDS: Readonly<Record<Exclude<Step, "token">, readonly Field[]>> = { chat: ["chat", "users"], topic: ["topic"] };
-
 /** The text a field compares by: user ids as a normalized list, everything else trimmed. */
 function normal(field: Field, text: string): string {
   return field === "users" ? text.split(",").map((word) => word.trim()).filter(Boolean).join(", ") : text.trim();
@@ -51,13 +48,24 @@ function userIdsOf(text: string): number[] | null {
   return words.length > 0 && words.every((word) => /^\d+$/.test(word)) && ids.every((id) => Number.isSafeInteger(id) && id > 0) ? ids : null;
 }
 
+/** What a chat or users write expects to find stored: the values this section last read ("" fields are not set). */
+function expectedChatOf(values: Values): TelegramChatExpected {
+  return { chatId: chatIdOf(values.chat), userIds: userIdsOf(values.users) ?? [] };
+}
+
+/** How one write step ended: saved, refused (the field says why), or refused as stale (changed elsewhere). */
+type Outcome = "saved" | "refused" | "stale";
+
+const CHANGED_ELSEWHERE = "The Telegram settings changed elsewhere (another window or the CLI) since this tab loaded.";
+
 /**
  * The assistant's own Telegram bot, not the `keryx serve` bot of Integrations. The token is never shown: only
  * whether one is set (`status` `tokenSet`). The chat, the users and the topic show the values this section last read
- * from `config show`. A save re-reads the settings first and writes only what the operator changed from that read;
- * when a value it would write was changed elsewhere since, nothing is written: the operator's edits stay, with the
- * newly saved values beside them, and the untouched fields reload. The first
- * refusal stops the save; after any write the status and the settings are read back.
+ * from `config show`. A save writes only what the operator changed from that read, and each write carries the values
+ * it read: keryx compares them with the stored ones inside its write lock (review r1 F-011). When one moved, keryx
+ * refuses it as stale and writes nothing: the operator's edits stay, with the newly saved values beside them, and the
+ * untouched fields reload (review r2 F-049). The first refusal stops the save; after any write or conflict the settings
+ * are read back.
  */
 export function TelegramSection({ api, status, config, loaded, readConfig, readStatus }: {
   api: AssistantSettingsApi;
@@ -103,48 +111,52 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
   const keeps = (field: Field) => config !== null && normal(field, draft[field]) === "" && normal(field, saved[field]) !== "";
   const edit = (field: Field, value: string) => setDraft((current) => ({ ...current, [field]: value }));
 
-  const saveToken = async (): Promise<boolean> => {
+  const saveToken = async (): Promise<Outcome> => {
     try {
       await api.setToken(token.trim());
     } catch (error) {
       setErrors({ token: fieldErrorText("Bot token", ["token"], error) });
-      return false;
+      return "refused";
     }
     setToken("");
-    return true;
+    return "saved";
   };
 
-  const saveChatAndUsers = async (): Promise<boolean> => {
+  const saveChatAndUsers = async (): Promise<Outcome> => {
     const chatChanged = changed("chat");
     const chatId = chatChanged ? chatIdOf(draft.chat) : null;
     if (chatChanged && chatId === null) {
       setErrors({ chat: "Chat id must be a non-zero whole number, such as -1001234567890." });
-      return false;
+      return "refused";
     }
     // A blank users field keeps the saved list (the chat id verb takes both).
     const users = userIdsOf(normal("users", draft.users) === "" ? baseline.users : draft.users);
     if (users === null) {
       setErrors({ users: "Allowed user ids must be positive whole numbers separated by commas." + (chatChanged ? " They are saved together with the chat id." : "") });
-      return false;
+      return "refused";
     }
+    // The chat id verb writes the users too, so it expects both as read; the users verb expects the list as read.
+    const expected = expectedChatOf(baseline);
     try {
-      if (chatId !== null) await api.setChat(chatId, users);
-      else await api.setUsers(users);
+      if (chatId !== null) await api.setChat(chatId, users, expected);
+      else await api.setUsers(users, expected.userIds);
     } catch (error) {
+      if (isStaleRefusal(error)) return "stale";
       setErrors(chatId !== null ? { chat: fieldErrorText("Chat id", ["chat"], error) } : { users: fieldErrorText("Allowed user ids", ["user"], error) });
-      return false;
+      return "refused";
     }
-    return true;
+    return "saved";
   };
 
-  const saveTopic = async (): Promise<boolean> => {
+  const saveTopic = async (): Promise<Outcome> => {
     try {
-      await api.setTopic(draft.topic.trim());
+      await api.setTopic(draft.topic.trim(), baseline.topic);
     } catch (error) {
+      if (isStaleRefusal(error)) return "stale";
       setErrors({ topic: fieldErrorText("Topic name", ["topic"], error) });
-      return false;
+      return "refused";
     }
-    return true;
+    return "saved";
   };
 
   const save = async () => {
@@ -152,58 +164,42 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
     setErrors({});
     setSectionError("");
     const touched = { chat: changed("chat"), users: changed("users"), topic: changed("topic") };
-    const steps: Array<[Step, () => Promise<boolean>]> = [];
+    const steps: Array<[Step, () => Promise<Outcome>]> = [];
     if (token.trim() !== "") steps.push(["token", saveToken]);
     if (touched.chat || touched.users) steps.push(["chat", saveChatAndUsers]);
     if (touched.topic) steps.push(["topic", saveTopic]);
-    // Re-read first: a value the CLI or another window saved since this tab read it is never written back from the
-    // stale draft. The chat id verb writes the allowed users too, so both count when either changed.
-    const writes = steps.flatMap(([step]) => (step === "token" ? [] : STEP_FIELDS[step]));
-    if (writes.length > 0) {
-      const current = await readConfig();
-      if (!current) {
-        setSectionError("The saved Telegram settings could not be re-read, so nothing was changed. Retry.");
-        setSaving(false);
-        return;
-      }
-      const now = valuesOf(current);
-      if (writes.some((field) => normal(field, now[field]) !== normal(field, baseline[field]))) {
-        // Review r2 F-049: the operator's edits stay; a field they did not edit shows what is saved now. The saved
-        // values are beside the edits, so a second Save replaces them on purpose.
-        setDraft((value) => ({
-          chat: touched.chat ? value.chat : now.chat,
-          users: touched.users ? value.users : now.users,
-          topic: touched.topic ? value.topic : now.topic,
-        }));
-        setBefore(baseline);
-        setBaseline(now);
-        setSectionError("The Telegram settings changed elsewhere (another window or the CLI) since this tab loaded. The saved values are reloaded and shown beside your edits, which are kept: check them and save again. Nothing was overwritten.");
-        setSaving(false);
-        return;
-      }
-    }
-    setBefore(null);
+    const read = baseline;
     const done: Step[] = [];
+    let stale = false;
     try {
       for (const [step, run] of steps) {
-        if (!(await run())) break;
+        const outcome = await run();
+        stale = outcome === "stale";
+        if (outcome !== "saved") break;
         done.push(step);
       }
-      if (done.length > 0) {
-        // Whether Telegram is configured, the token state and the saved values all come from keryx.
-        const [fresh] = await Promise.all([readConfig(), readStatus()]);
-        if (fresh) {
-          const stored = valuesOf(fresh);
-          const refresh = (field: Field, step: Step) => done.includes(step) || !touched[field];
-          // A saved field and any field the operator did not edit show what keryx holds now; a refused edit stays.
-          setDraft((current) => ({
-            ...current,
-            ...(refresh("chat", "chat") ? { chat: stored.chat } : {}),
-            ...(refresh("users", "chat") ? { users: stored.users } : {}),
-            ...(refresh("topic", "topic") ? { topic: stored.topic } : {}),
-          }));
-          setBaseline(stored);
-        }
+      if (done.length === 0 && !stale) return;
+      // Whether Telegram is configured, the token state and the saved values all come from keryx.
+      const [fresh] = await Promise.all([readConfig(), done.length > 0 ? readStatus() : Promise.resolve()]);
+      if (!fresh) {
+        if (stale) setSectionError(`${CHANGED_ELSEWHERE} The saved values could not be re-read; your edits are kept: retry the save. Nothing was overwritten.`);
+        return;
+      }
+      const stored = valuesOf(fresh);
+      const refresh = (field: Field, step: Step) => done.includes(step) || !touched[field];
+      // A saved field and any field the operator did not edit show what keryx holds now; a refused edit stays. After a
+      // stale refusal (review r2 F-049) the edits stay beside the newly saved values, so a second Save replaces them on
+      // purpose.
+      setDraft((current) => ({
+        ...current,
+        ...(refresh("chat", "chat") ? { chat: stored.chat } : {}),
+        ...(refresh("users", "chat") ? { users: stored.users } : {}),
+        ...(refresh("topic", "topic") ? { topic: stored.topic } : {}),
+      }));
+      setBefore(stale ? read : null);
+      setBaseline(stored);
+      if (stale) {
+        setSectionError(`${CHANGED_ELSEWHERE} The saved values are reloaded and shown beside your edits, which are kept: check them and save again. Nothing was overwritten.`);
       }
     } finally {
       setSaving(false);

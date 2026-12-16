@@ -5,7 +5,8 @@
 //!   credentials, and its errors carry no process output.
 //! - `assistant_settings` (flow 541, T10, AC12): the Settings → Assistant tab's verbs: `start`, `stop`,
 //!   `config set|set-chat-model|show`, `telegram set-token|set-chat|set-users|set-topic` and `rights show|set`. Desktop builds
-//!   the argv from a fixed table ([`settings_call`]); free text never becomes a flag. The bot token and
+//!   the argv from a fixed table ([`settings_call`]); free text never becomes a flag. Every write but the token's
+//!   carries the values the tab read (`--expected*`), so keryx refuses one that moved (review r1 F-011). The bot token and
 //!   the rights document travel on stdin only, never in argv. The answer carries the CLI's exit code,
 //!   stdout and stderr, with the token (and anything shaped like a bot token) redacted, so the tab can
 //!   show the CLI's own message inline.
@@ -62,8 +63,14 @@ pub async fn assistant_status() -> Result<Value, String> {
 pub enum SettingsAction {
     Start,
     Stop,
+    /// `config set`; with `expected` (the value the tab read, review r1 F-011) keryx refuses a value changed since.
     #[serde(rename_all = "camelCase")]
-    ConfigSet { key: String, value: String },
+    ConfigSet {
+        key: String,
+        value: String,
+        #[serde(default)]
+        expected: Option<String>,
+    },
     /// `config set-chat-model`: the assistant chat's provider and model in one locked edit, written only over the pair
     /// the tab read (review r2 F-018). An empty name is "not chosen".
     #[serde(rename_all = "camelCase")]
@@ -73,12 +80,14 @@ pub enum SettingsAction {
     /// The token goes to the CLI on stdin; it is never in argv, a log or an error.
     #[serde(rename_all = "camelCase")]
     TelegramSetToken { token: String },
+    /// The Telegram writes carry what the tab read (review r1 F-011), so keryx refuses one whose stored values moved:
+    /// a null chat id, an empty user list and an empty topic are "not set".
     #[serde(rename_all = "camelCase")]
-    TelegramSetChat { chat_id: i64, user_ids: Vec<i64> },
+    TelegramSetChat { chat_id: i64, user_ids: Vec<i64>, expected_chat_id: Option<i64>, expected_user_ids: Vec<i64> },
     #[serde(rename_all = "camelCase")]
-    TelegramSetUsers { user_ids: Vec<i64> },
+    TelegramSetUsers { user_ids: Vec<i64>, expected_user_ids: Vec<i64> },
     #[serde(rename_all = "camelCase")]
-    TelegramSetTopic { name: String },
+    TelegramSetTopic { name: String, expected_topic: String },
     RightsShow,
     /// The whole rights document (JSON text), piped to `rights set`; with `expected_revision` (the revision the tab
     /// read, review r1 F-011) keryx refuses a file at another revision and writes nothing.
@@ -143,6 +152,11 @@ fn user_list(user_ids: &[i64]) -> Result<String, String> {
     Ok(user_ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","))
 }
 
+/// The user ids a write expects to find stored: "" (not set) or positive whole numbers joined by ",".
+fn expected_user_list(user_ids: &[i64]) -> Result<String, String> {
+    if user_ids.is_empty() { Ok(String::new()) } else { user_list(user_ids) }
+}
+
 fn call(args: &[&str]) -> CliCall {
     CliCall { args: args.iter().map(|a| a.to_string()).collect(), stdin: None, secret: None, timeout: SETTINGS_TIMEOUT }
 }
@@ -153,13 +167,22 @@ pub(crate) fn settings_call(action: &SettingsAction) -> Result<CliCall, String> 
     Ok(match action {
         SettingsAction::Start => call(&["assistant", "start"]),
         SettingsAction::Stop => call(&["assistant", "stop"]),
-        SettingsAction::ConfigSet { key, value } => {
+        SettingsAction::ConfigSet { key, value, expected } => {
             let mut c = call(&["assistant", "config", "set"]);
             let key = word("The setting name", key)?;
             // chat.provider and chat.model accept an empty value: "not chosen" (review r1 F-064).
             let value = if key.starts_with("chat.") && value.is_empty() { String::new() } else { word("The value", value)? };
+            let expected = match expected {
+                Some(read) if key.starts_with("chat.") => Some(chat_name("The expected value", read)?),
+                Some(read) => Some(word("The expected value", read)?),
+                None => None,
+            };
             c.args.push(key);
             c.args.push(value);
+            // The `=` spelling keeps an empty expected value one argument the CLI reads as "".
+            if let Some(expected) = expected {
+                c.args.push(format!("--expected={expected}"));
+            }
             c
         }
         SettingsAction::ConfigSetChatModel { provider, model, expected_provider, expected_model } => {
@@ -182,23 +205,27 @@ pub(crate) fn settings_call(action: &SettingsAction) -> Result<CliCall, String> 
             }
             CliCall { stdin: Some(token.as_bytes().to_vec()), secret: Some(token.to_string()), ..call(&["assistant", "telegram", "set-token"]) }
         }
-        SettingsAction::TelegramSetChat { chat_id, user_ids } => {
-            if *chat_id == 0 {
+        SettingsAction::TelegramSetChat { chat_id, user_ids, expected_chat_id, expected_user_ids } => {
+            if *chat_id == 0 || *expected_chat_id == Some(0) {
                 return Err("The chat id must be a non-zero whole number.".into());
             }
             let mut c = call(&["assistant", "telegram", "set-chat"]);
             c.args.push(chat_id.to_string());
             c.args.push(user_list(user_ids)?);
+            c.args.push(format!("--expected-chat={}", expected_chat_id.map(|id| id.to_string()).unwrap_or_default()));
+            c.args.push(format!("--expected-users={}", expected_user_list(expected_user_ids)?));
             c
         }
-        SettingsAction::TelegramSetUsers { user_ids } => {
+        SettingsAction::TelegramSetUsers { user_ids, expected_user_ids } => {
             let mut c = call(&["assistant", "telegram", "set-users"]);
             c.args.push(user_list(user_ids)?);
+            c.args.push(format!("--expected-users={}", expected_user_list(expected_user_ids)?));
             c
         }
-        SettingsAction::TelegramSetTopic { name } => {
+        SettingsAction::TelegramSetTopic { name, expected_topic } => {
             let mut c = call(&["assistant", "telegram", "set-topic"]);
             c.args.push(word("The topic name", name)?);
+            c.args.push(format!("--expected-topic={}", chat_name("The expected topic name", expected_topic)?));
             c
         }
         SettingsAction::RightsShow => call(&["assistant", "rights", "show", "--json"]),
@@ -364,11 +391,17 @@ mod tests {
         assert_eq!(argv(serde_json::json!({"type": "stop"})), ["assistant", "stop"]);
         assert_eq!(argv(serde_json::json!({"type": "configSet", "key": "tiers.triage", "value": "small"})), ["assistant", "config", "set", "tiers.triage", "small"]);
         assert_eq!(
-            argv(serde_json::json!({"type": "telegramSetChat", "chatId": -1001234, "userIds": [11, 22]})),
-            ["assistant", "telegram", "set-chat", "-1001234", "11,22"]
+            argv(serde_json::json!({"type": "telegramSetChat", "chatId": -1001234, "userIds": [11, 22], "expectedChatId": null, "expectedUserIds": []})),
+            ["assistant", "telegram", "set-chat", "-1001234", "11,22", "--expected-chat=", "--expected-users="]
         );
-        assert_eq!(argv(serde_json::json!({"type": "telegramSetUsers", "userIds": [5]})), ["assistant", "telegram", "set-users", "5"]);
-        assert_eq!(argv(serde_json::json!({"type": "telegramSetTopic", "name": "Keryx desk"})), ["assistant", "telegram", "set-topic", "Keryx desk"]);
+        assert_eq!(
+            argv(serde_json::json!({"type": "telegramSetUsers", "userIds": [5], "expectedUserIds": [4]})),
+            ["assistant", "telegram", "set-users", "5", "--expected-users=4"]
+        );
+        assert_eq!(
+            argv(serde_json::json!({"type": "telegramSetTopic", "name": "Keryx desk", "expectedTopic": ""})),
+            ["assistant", "telegram", "set-topic", "Keryx desk", "--expected-topic="]
+        );
         assert_eq!(argv(serde_json::json!({"type": "rightsShow"})), ["assistant", "rights", "show", "--json"]);
         assert_eq!(argv(serde_json::json!({"type": "configShow"})), ["assistant", "config", "show", "--json"]);
         assert!(settings_call(&action(serde_json::json!({"type": "configShow"}))).unwrap().stdin.is_none());
@@ -394,10 +427,10 @@ mod tests {
         assert!(refused(serde_json::json!({"type": "configSet", "key": "deadlineSeconds", "value": ""})).contains("empty"));
         assert_eq!(settings_call(&action(serde_json::json!({"type": "configSet", "key": "chat.model", "value": ""}))).unwrap().args, ["assistant", "config", "set", "chat.model", ""]);
         assert!(refused(serde_json::json!({"type": "configSet", "key": "chat.model", "value": "  "})).contains("empty"));
-        assert!(refused(serde_json::json!({"type": "telegramSetTopic", "name": "a\nb"})).contains("control"));
-        assert!(refused(serde_json::json!({"type": "telegramSetChat", "chatId": 0, "userIds": [1]})).contains("chat id"));
-        assert!(refused(serde_json::json!({"type": "telegramSetUsers", "userIds": []})).contains("at least one"));
-        assert!(refused(serde_json::json!({"type": "telegramSetUsers", "userIds": [3, -1]})).contains("positive"));
+        assert!(refused(serde_json::json!({"type": "telegramSetTopic", "name": "a\nb", "expectedTopic": ""})).contains("control"));
+        assert!(refused(serde_json::json!({"type": "telegramSetChat", "chatId": 0, "userIds": [1], "expectedChatId": null, "expectedUserIds": []})).contains("chat id"));
+        assert!(refused(serde_json::json!({"type": "telegramSetUsers", "userIds": [], "expectedUserIds": []})).contains("at least one"));
+        assert!(refused(serde_json::json!({"type": "telegramSetUsers", "userIds": [3, -1], "expectedUserIds": []})).contains("positive"));
         assert!(refused(serde_json::json!({"type": "telegramSetToken", "token": "  "})).contains("empty"));
         assert!(refused(serde_json::json!({"type": "rightsSet", "rights": ""})).contains("empty"));
         assert!(serde_json::from_value::<SettingsAction>(serde_json::json!({"type": "revoke"})).is_err(), "only the table's verbs");
@@ -431,6 +464,44 @@ mod tests {
         assert!(refused(pair("ollama", "qwen", "--x")).contains("--"));
         assert!(refused(pair("ollama", "  ", "")).contains("empty"));
         assert!(serde_json::from_value::<SettingsAction>(serde_json::json!({"type": "rightsSet", "rights": "{}", "expectedRevision": -1})).is_err());
+    }
+
+    /// Review r1 F-011 (Telegram half) and Model and timing: each Telegram write and each `config set` carries the
+    /// values the tab read, so keryx checks them inside its write lock. The `=` spelling keeps an empty value ("not
+    /// set") one argument.
+    #[test]
+    fn assistant_settings_telegram_and_config_set_carry_what_was_read() {
+        let argv = |json| settings_call(&action(json)).unwrap().args;
+        assert_eq!(
+            argv(serde_json::json!({"type": "telegramSetChat", "chatId": -100222, "userIds": [11, 12], "expectedChatId": -100111, "expectedUserIds": [11, 12]})),
+            ["assistant", "telegram", "set-chat", "-100222", "11,12", "--expected-chat=-100111", "--expected-users=11,12"]
+        );
+        assert_eq!(
+            argv(serde_json::json!({"type": "telegramSetChat", "chatId": -100222, "userIds": [11], "expectedChatId": null, "expectedUserIds": []})),
+            ["assistant", "telegram", "set-chat", "-100222", "11", "--expected-chat=", "--expected-users="]
+        );
+        assert_eq!(
+            argv(serde_json::json!({"type": "telegramSetUsers", "userIds": [11, 13], "expectedUserIds": [11, 12]})),
+            ["assistant", "telegram", "set-users", "11,13", "--expected-users=11,12"]
+        );
+        assert_eq!(
+            argv(serde_json::json!({"type": "telegramSetTopic", "name": "Keryx desk", "expectedTopic": "Ops room"})),
+            ["assistant", "telegram", "set-topic", "Keryx desk", "--expected-topic=Ops room"]
+        );
+        assert_eq!(argv(serde_json::json!({"type": "telegramSetTopic", "name": "Desk", "expectedTopic": ""})), ["assistant", "telegram", "set-topic", "Desk", "--expected-topic="]);
+        assert_eq!(
+            argv(serde_json::json!({"type": "configSet", "key": "deadlineSeconds", "value": "300", "expected": "120"})),
+            ["assistant", "config", "set", "deadlineSeconds", "300", "--expected=120"]
+        );
+
+        let refused = |json| settings_call(&action(json)).unwrap_err();
+        assert!(refused(serde_json::json!({"type": "telegramSetUsers", "userIds": [11], "expectedUserIds": [0]})).contains("positive"));
+        assert!(refused(serde_json::json!({"type": "telegramSetChat", "chatId": -1, "userIds": [11], "expectedChatId": 0, "expectedUserIds": []})).contains("chat id"));
+        assert!(refused(serde_json::json!({"type": "telegramSetTopic", "name": "Desk", "expectedTopic": "a\nb"})).contains("control"));
+        assert!(refused(serde_json::json!({"type": "configSet", "key": "deadlineSeconds", "value": "300", "expected": "--dir"})).contains("--"));
+        // A Telegram write always says what it read: without it the action is not one of the table's.
+        assert!(serde_json::from_value::<SettingsAction>(serde_json::json!({"type": "telegramSetUsers", "userIds": [5]})).is_err());
+        assert!(serde_json::from_value::<SettingsAction>(serde_json::json!({"type": "telegramSetTopic", "name": "Desk"})).is_err());
     }
 
     #[test]

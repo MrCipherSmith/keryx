@@ -906,6 +906,12 @@ function settingsUsers(ids: unknown): string {
   return ids.join(",");
 }
 
+/** The user ids a write expects to find stored: "" (not set) or positive whole numbers joined by ",". */
+function settingsExpectedUsers(ids: unknown): string {
+  if (!Array.isArray(ids)) throw new Error("The expected Telegram user ids are missing.");
+  return ids.length === 0 ? "" : settingsUsers(ids);
+}
+
 function assistantSettingsCall(action: Json): { argv: string[]; stdin?: string; secret?: string } {
   switch (action.type) {
     case "start": return { argv: ["assistant", "start"] };
@@ -914,7 +920,10 @@ function assistantSettingsCall(action: Json): { argv: string[]; stdin?: string; 
       const key = settingsWord("The setting name", action.key);
       // chat.provider and chat.model accept an empty value: "not chosen" (review r1 F-064).
       const value = key.startsWith("chat.") && action.value === "" ? "" : settingsWord("The value", action.value);
-      return { argv: ["assistant", "config", "set", key, value] };
+      // The value the tab read (review r1 F-011): keryx refuses a value changed since. The `=` spelling keeps "" one argument.
+      const expected = action.expected === undefined || action.expected === null ? []
+        : [`--expected=${key.startsWith("chat.") && action.expected === "" ? "" : settingsWord("The expected value", action.expected)}`];
+      return { argv: ["assistant", "config", "set", key, value, ...expected] };
     }
     case "configSetChatModel": {
       // An empty name is "not chosen"; the `=` spelling keeps an empty expected name one argument the CLI reads as "".
@@ -936,12 +945,28 @@ function assistantSettingsCall(action: Json): { argv: string[]; stdin?: string; 
       if (token.length > 512 || /[\u0000-\u001f\u007f]/.test(token)) throw new Error("The bot token is too long or contains control characters.");
       return { argv: ["assistant", "telegram", "set-token"], stdin: token, secret: token };
     }
+    // The Telegram writes carry what the tab read (review r1 F-011); null, [] and "" are "not set".
     case "telegramSetChat": {
-      if (!Number.isSafeInteger(action.chatId) || action.chatId === 0) throw new Error("The chat id must be a non-zero whole number.");
-      return { argv: ["assistant", "telegram", "set-chat", String(action.chatId), settingsUsers(action.userIds)] };
+      const chatOk = (id: unknown) => Number.isSafeInteger(id) && id !== 0;
+      // A null (or, as serde reads it, a missing) expected chat id is "not set".
+      const expectedChat = action.expectedChatId ?? null;
+      if (!chatOk(action.chatId) || !(expectedChat === null || chatOk(expectedChat))) {
+        throw new Error("The chat id must be a non-zero whole number.");
+      }
+      return {
+        argv: [
+          "assistant", "telegram", "set-chat", String(action.chatId), settingsUsers(action.userIds),
+          `--expected-chat=${expectedChat === null ? "" : String(expectedChat)}`,
+          `--expected-users=${settingsExpectedUsers(action.expectedUserIds)}`,
+        ],
+      };
     }
-    case "telegramSetUsers": return { argv: ["assistant", "telegram", "set-users", settingsUsers(action.userIds)] };
-    case "telegramSetTopic": return { argv: ["assistant", "telegram", "set-topic", settingsWord("The topic name", action.name)] };
+    case "telegramSetUsers":
+      return { argv: ["assistant", "telegram", "set-users", settingsUsers(action.userIds), `--expected-users=${settingsExpectedUsers(action.expectedUserIds)}`] };
+    case "telegramSetTopic": {
+      const expected = action.expectedTopic === "" ? "" : settingsWord("The expected topic name", action.expectedTopic);
+      return { argv: ["assistant", "telegram", "set-topic", settingsWord("The topic name", action.name), `--expected-topic=${expected}`] };
+    }
     case "rightsShow": return { argv: ["assistant", "rights", "show", "--json"] };
     case "rightsSet": {
       const rights = typeof action.rights === "string" ? action.rights : "";

@@ -617,6 +617,134 @@ describe("config set and telegram set-users|set-topic (AC7)", () => {
     expect(readConfig().telegram).toEqual({ topicName: "Studio assistant", chatId: -100777, allowedUserIds: [4242] });
   });
 
+  // Review r1 F-011 (Telegram half) and Model and timing: each write takes the values its caller read and keryx compares
+  // them with the stored ones inside the config write lock. A value that moved is refused "(stale)", exit 1, and nothing
+  // is written. Port of the recheck scenario t22: Settings read chat -100111 users 11,12, another editor ran
+  // `telegram set-users 11`, then Settings' `set-chat -100222 11,12` ran.
+  test("F-011: set-chat with the chat and users it read is refused (stale) when another editor changed the users since", async () => {
+    await assistantCommand(["telegram", "set-chat", "-100111", "11,12", "--dir", dir]);
+    await assistantCommand(["telegram", "set-users", "11", "--dir", dir]);
+    const before = snapshot();
+    err.length = 0;
+    out.length = 0;
+    await assistantCommand(["telegram", "set-chat", "-100222", "11,12", "--expected-chat", "-100111", "--expected-users", "11,12", "--dir", dir]);
+    expect(process.exitCode).toBe(1);
+    expect(err.join("\n")).toContain("Not saved (stale)");
+    expect(err.join("\n")).toContain("telegram.allowedUserIds");
+    expect(err.join("\n")).toContain("config.json is unchanged");
+    expect(printed()).toBe("");
+    expect(snapshot()).toBe(before);
+    expect(readConfig().telegram).toEqual({ chatId: -100111, allowedUserIds: [11] });
+
+    // Expecting what is stored now writes; the list may be spaced, and the `=` spelling works.
+    process.exitCode = 0;
+    await assistantCommand(["telegram", "set-chat", "-100222", "11,12", "--expected-chat=-100111", "--expected-users=11", "--dir", dir]);
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(readConfig().telegram).toEqual({ chatId: -100222, allowedUserIds: [11, 12] });
+  });
+
+  test("F-011: set-chat expecting no chat (an empty value) is refused once a chat is set, and written while none is", async () => {
+    await assistantCommand(["telegram", "set-chat", "-100333", "7", "--expected-chat=", "--expected-users=", "--dir", dir]);
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(readConfig().telegram).toEqual({ chatId: -100333, allowedUserIds: [7] });
+    const before = snapshot();
+    err.length = 0;
+    await assistantCommand(["telegram", "set-chat", "-100444", "8", "--expected-chat=", "--expected-users=", "--dir", dir]);
+    expect(process.exitCode).toBe(1);
+    expect(err.join("\n")).toContain("Not saved (stale)");
+    expect(err.join("\n")).toContain("telegram.chatId is now -100333, not not set as expected");
+    expect(snapshot()).toBe(before);
+  });
+
+  test("F-011: set-users and set-topic with the value they read are refused (stale) when it moved, and write when it did not", async () => {
+    seedConfig();
+    await assistantCommand(["telegram", "set-topic", "Ops", "--dir", dir]);
+    // Another editor narrows the users and renames the topic after the read.
+    await assistantCommand(["telegram", "set-users", "4242", "--dir", dir]);
+    await assistantCommand(["telegram", "set-topic", "Desk", "--dir", dir]);
+    const before = snapshot();
+    for (const args of [
+      ["telegram", "set-users", "4242,5151", "--expected-users", "4242, 6161"],
+      ["telegram", "set-topic", "Team", "--expected-topic", "Ops"],
+      ["telegram", "set-topic", "Team", "--expected-topic="],
+    ]) {
+      err.length = 0;
+      process.exitCode = 0;
+      await assistantCommand([...args, "--dir", dir]);
+      expect({ args, exit: process.exitCode }).toEqual({ args, exit: 1 });
+      expect(err.join("\n")).toContain("Not saved (stale)");
+      expect(err.join("\n")).toContain("config.json is unchanged");
+      expect(snapshot()).toBe(before);
+    }
+    expect(err.join("\n")).toContain("telegram.topicName is now Desk, not not set as expected");
+
+    process.exitCode = 0;
+    await assistantCommand(["telegram", "set-users", "4242,5151", "--expected-users", "4242", "--dir", dir]);
+    await assistantCommand(["telegram", "set-topic", "Team", "--expected-topic", "Desk", "--dir", dir]);
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(readConfig().telegram).toEqual({ chatId: -100123, allowedUserIds: [4242, 5151], topicName: "Team" });
+  });
+
+  test("F-011: config set with the value it read (--expected) is refused (stale) when the key moved; the defaults count as read", async () => {
+    // No config.json yet: what `config show` printed is the defaults (deadline 120, triage light).
+    await assistantCommand(["config", "set", "deadlineSeconds", "300", "--expected", "120", "--dir", dir]);
+    expect(process.exitCode ?? 0).toBe(0);
+    // Another editor sets the deadline to 900 after Model and timing read 300.
+    await assistantCommand(["config", "set", "deadlineSeconds", "900", "--dir", dir]);
+    const before = snapshot();
+    for (const args of [
+      ["config", "set", "deadlineSeconds", "600", "--expected", "300"],
+      ["config", "set", "tiers.triage", "standard", "--expected=standard"],
+    ]) {
+      err.length = 0;
+      process.exitCode = 0;
+      await assistantCommand([...args, "--dir", dir]);
+      expect({ args, exit: process.exitCode }).toEqual({ args, exit: 1 });
+      expect(err.join("\n")).toContain("Not saved (stale)");
+      expect(err.join("\n")).toContain("config.json is unchanged");
+      expect(snapshot()).toBe(before);
+    }
+    expect(err.join("\n")).toContain("tiers.triage is now light, not standard as expected");
+
+    process.exitCode = 0;
+    await assistantCommand(["config", "set", "deadlineSeconds", "600", "--expected=900", "--dir", dir]);
+    await assistantCommand(["config", "set", "tiers.triage", "standard", "--expected", "light", "--dir", dir]);
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(loadAssistantConfig(dir)).toMatchObject({ ok: true, config: { deadlineSeconds: 600, tiers: { triage: "standard" } } });
+  });
+
+  test("F-011: an expected flag with no value or an unreadable value, or one expected half of set-chat, is refused before anything is written", async () => {
+    const before = seedConfig();
+    const cases: ReadonlyArray<readonly [readonly string[], string]> = [
+      [["telegram", "set-chat", "-100222", "11", "--expected-chat", "-100123"], "--expected-chat and --expected-users go together"],
+      [["telegram", "set-chat", "-100222", "11", "--expected-users=4242"], "--expected-chat and --expected-users go together"],
+      [["telegram", "set-chat", "-100222", "11", "--expected-chat=abc", "--expected-users=4242"], "--expected-chat"],
+      [["telegram", "set-users", "11", "--expected-users=4242,x"], "--expected-users"],
+      [["telegram", "set-users", "11", "--expected-users"], "--expected-users"],
+      [["telegram", "set-topic", "Team", "--expected-topic"], "--expected-topic"],
+      [["config", "set", "deadlineSeconds", "60", "--expected"], "--expected"],
+      [["config", "set", "deadlineSeconds", "60", "--expected=1.5"], "--expected"],
+    ];
+    for (const [args, named] of cases) {
+      err.length = 0;
+      process.exitCode = 0;
+      await assistantCommand([...args, "--dir", dir]);
+      expect({ args, exit: process.exitCode }).toEqual({ args, exit: 1 });
+      expect(err.join("\n")).toContain(named);
+      expect(err.join("\n")).toContain("Nothing was written");
+      expect(snapshot()).toBe(before);
+    }
+  });
+
+  test("F-011: the help names the expected-value flags of the Telegram verbs and of config set", async () => {
+    await assistantCommand([]);
+    const text = printed();
+    expect(text).toContain("keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...> [--expected-chat <id> --expected-users <list>]");
+    expect(text).toContain("keryx assistant telegram set-users <allowedUserId,allowedUserId,...> [--expected-users <list>]");
+    expect(text).toContain('keryx assistant telegram set-topic "<topic name>" [--expected-topic <name>]');
+    expect(text).toContain("keryx assistant config set <key> <value> [--expected <value>]");
+  });
+
   test("set-token takes the token on stdin only: a token in argv is refused unread and never echoed", async () => {
     let asked = false;
     const readSecret = async (): Promise<string> => {

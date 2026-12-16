@@ -17,6 +17,7 @@ import {
   type AssistantConfigView,
   type AssistantRightsView,
   type AssistantStatusView,
+  type TelegramChatExpected,
 } from "../../platform/assistant";
 
 /** The `config set` keys the tab edits (the CLI's SETTABLE_CONFIG_KEYS, src/assistant/config-write.ts). */
@@ -50,14 +51,16 @@ export interface AssistantSettingsApi {
   configShow(): Promise<AssistantConfigView>;
   start(): Promise<AssistantCliOutput>;
   stop(): Promise<AssistantCliOutput>;
-  configSet(key: TimingConfigKey, value: string): Promise<AssistantCliOutput>;
+  /** `config set --expected` (review r1 F-011): only over the value `expected` this tab read for `key`. */
+  configSet(key: TimingConfigKey, value: string, expected: string): Promise<AssistantCliOutput>;
   /** `config set-chat-model` (review r2 F-018): both keys in one locked edit, only over the pair `expected` read. */
   setChatModel(pair: ChatModelPair, expected: ChatModelPair): Promise<AssistantCliOutput>;
   /** The token reaches the CLI on stdin only. */
   setToken(token: string): Promise<AssistantCliOutput>;
-  setChat(chatId: number, userIds: number[]): Promise<AssistantCliOutput>;
-  setUsers(userIds: number[]): Promise<AssistantCliOutput>;
-  setTopic(name: string): Promise<AssistantCliOutput>;
+  /** The Telegram writes (review r1 F-011) go only over what this tab read: null, [] and "" are "not set". */
+  setChat(chatId: number, userIds: number[], expected: TelegramChatExpected): Promise<AssistantCliOutput>;
+  setUsers(userIds: number[], expected: number[]): Promise<AssistantCliOutput>;
+  setTopic(name: string, expected: string): Promise<AssistantCliOutput>;
   rightsShow(): Promise<AssistantRightsView>;
   /** `rights set`; with `expectedRevision` (review r1 F-011) a file at another revision is refused and nothing is written. */
   rightsSet(document: string, expectedRevision?: number): Promise<AssistantCliOutput>;

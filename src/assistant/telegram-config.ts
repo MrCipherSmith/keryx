@@ -22,7 +22,7 @@ import { createAssistantFetch, createLastErrorRecorder, readTelegramLastError, t
 import { isBotTokenShape } from "../remote/config";
 import type { BotApi } from "../remote/types";
 import { loadAssistantConfig } from "./config";
-import { editAssistantConfigFile } from "./config-write";
+import { editAssistantConfigFile, type ConfigPrecondition } from "./config-write";
 import { assistantBotTokenPath, ensureAssistantDir } from "./paths";
 import type { AssistantConfig } from "./types";
 
@@ -163,7 +163,8 @@ export function telegramStatus(dir?: string, hostname: () => string = osHostname
   };
 }
 
-export type SaveResult = { ok: true } | { ok: false; reason: string };
+/** `stale`: a precondition found the file changed since the caller read it, so nothing was written. */
+export type SaveResult = { ok: true } | { ok: false; reason: string; stale?: true };
 
 /** Store the assistant's bot token owner-only. The reason never contains the token. */
 export function saveAssistantBotToken(token: string, dir?: string): SaveResult {
@@ -188,14 +189,15 @@ export interface AssistantTelegramInput {
 /**
  * Write the `telegram` block of `config.json`. The file is edited as it is: the other keys keep their
  * place, and the result goes through the same closed schema as a load, so a bad value is refused and
- * the file is not touched (config-write.ts, under the same lock as every other config write).
+ * the file is not touched (config-write.ts, under the same lock as every other config write). `precondition`, when
+ * given, is checked under that lock first: a reason refuses the write as `stale` (review r1 F-011).
  */
-export function saveAssistantTelegramConfig(input: AssistantTelegramInput, dir?: string): SaveResult {
+export function saveAssistantTelegramConfig(input: AssistantTelegramInput, dir?: string, precondition?: ConfigPrecondition): SaveResult {
   const saved = editAssistantConfigFile((doc) => {
     const previous = typeof doc.telegram === "object" && doc.telegram !== null && !Array.isArray(doc.telegram) ? (doc.telegram as Record<string, unknown>) : {};
     const telegram: Record<string, unknown> = { ...previous, chatId: input.chatId, allowedUserIds: input.allowedUserIds };
     if (input.topicName !== undefined) telegram.topicName = input.topicName;
     return { ...doc, telegram };
-  }, dir);
+  }, dir, precondition);
   return saved.ok ? { ok: true } : saved;
 }

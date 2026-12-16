@@ -112,10 +112,68 @@ function typedValue(key: SettableConfigKey, value: string): unknown {
 }
 
 /**
- * `keryx assistant config set <key> <value>`. An unknown key and a value the schema refuses are both a
- * reason naming the key; the file is then not touched.
+ * A setting a conditional write can expect (review r1 F-011): the `config set` keys and the Telegram chat and users.
+ * Each is compared in the words `config show` prints it in, as {@link settingText} gives them.
  */
-export function setAssistantConfigValue(key: string, value: string, dir?: string): SaveConfigResult {
+export type ExpectableSetting = SettableConfigKey | "telegram.chatId" | "telegram.allowedUserIds";
+
+/** The values a caller read, by setting, in the words {@link settingText} gives ("" for not set). */
+export type ExpectedSettings = Readonly<Partial<Record<ExpectableSetting, string>>>;
+
+/**
+ * `setting` of a loaded config as text, the way a reader of `config show` sees it: "" for not set, the user ids
+ * joined by "," in stored order, a number in decimal.
+ */
+export function settingText(config: AssistantConfig, setting: ExpectableSetting): string {
+  switch (setting) {
+    case "deadlineSeconds":
+      return String(config.deadlineSeconds);
+    case "tiers.triage":
+      return config.tiers.triage;
+    case "tiers.judgement":
+      return config.tiers.judgement;
+    case "telegram.topicName":
+      return config.telegram.topicName ?? "";
+    case "telegram.chatId":
+      return config.telegram.chatId === undefined ? "" : String(config.telegram.chatId);
+    case "telegram.allowedUserIds":
+      return (config.telegram.allowedUserIds ?? []).join(",");
+    case "chat.provider":
+      return config.chat.provider ?? "";
+    case "chat.model":
+      return config.chat.model ?? "";
+  }
+}
+
+/** A value as a message shows it: "" is "not set". */
+function shownValue(text: string): string {
+  return text === "" ? "not set" : text;
+}
+
+/**
+ * A precondition that holds when every expected setting is still what the caller read. The stored document is compared
+ * as the assistant loads it, defaults included, because that is what `config show` gave the caller: a deadline read as
+ * 120 from a file with no `deadlineSeconds` still matches. A document that no longer loads changed since it was read.
+ */
+export function expectSettings(expected: ExpectedSettings): ConfigPrecondition {
+  return (doc) => {
+    const loaded = parseAssistantConfig(doc);
+    if (!loaded.ok) return `config.json no longer loads (${loaded.reason}), so it changed since it was read`;
+    const moved = (Object.entries(expected) as Array<[ExpectableSetting, string]>)
+      .map(([setting, value]) => ({ setting, value, now: settingText(loaded.config, setting) }))
+      .filter(({ value, now }) => value !== now);
+    if (moved.length === 0) return undefined;
+    const parts = moved.map(({ setting, value, now }) => `${setting} is now ${shownValue(now)}, not ${shownValue(value)} as expected`);
+    return `${parts.join("; ")}: it changed since it was read`;
+  };
+}
+
+/**
+ * `keryx assistant config set <key> <value> [--expected <value>]`. An unknown key and a value the schema refuses are
+ * both a reason naming the key; the file is then not touched. With `expected` (the value the caller read), a stored
+ * value that differs is refused as `stale` inside the lock.
+ */
+export function setAssistantConfigValue(key: string, value: string, dir?: string, expected?: string): SaveConfigResult {
   if (!isSettableConfigKey(key)) {
     return { ok: false, reason: `unknown config key "${key}"; settable keys: ${SETTABLE_CONFIG_KEYS.join(", ")}` };
   }
@@ -124,6 +182,7 @@ export function setAssistantConfigValue(key: string, value: string, dir?: string
   return editAssistantConfigFile(
     (doc) => (dot < 0 ? { ...doc, [key]: typed } : withNested(doc, key.slice(0, dot), key.slice(dot + 1), typed)),
     dir,
+    expected === undefined ? undefined : expectSettings({ [key]: expected }),
   );
 }
 
@@ -171,10 +230,15 @@ export function setAssistantChatModel(pair: ChatModelPair, dir?: string, expecte
 }
 
 /**
- * `keryx assistant telegram set-users <id,...>`: replace `telegram.allowedUserIds`, keep the chat. Each
- * word that is not plainly a positive whole number is passed on as written, so the schema refuses it.
+ * `keryx assistant telegram set-users <id,...> [--expected-users <list>]`: replace `telegram.allowedUserIds`, keep the
+ * chat. Each word that is not plainly a positive whole number is passed on as written, so the schema refuses it. With
+ * `expectedUsers` (the list the caller read, as {@link settingText} words it), a moved list is refused as `stale`.
  */
-export function setAssistantTelegramUsers(words: readonly string[], dir?: string): SaveConfigResult {
+export function setAssistantTelegramUsers(words: readonly string[], dir?: string, expectedUsers?: string): SaveConfigResult {
   const ids = words.map((word) => (/^\d+$/.test(word.trim()) ? Number(word.trim()) : word));
-  return editAssistantConfigFile((doc) => withNested(doc, "telegram", "allowedUserIds", ids), dir);
+  return editAssistantConfigFile(
+    (doc) => withNested(doc, "telegram", "allowedUserIds", ids),
+    dir,
+    expectedUsers === undefined ? undefined : expectSettings({ "telegram.allowedUserIds": expectedUsers }),
+  );
 }

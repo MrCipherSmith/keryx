@@ -142,14 +142,20 @@ export const onAssistantDelivery = (handler: () => void) => listen<unknown>("ass
 export type AssistantSettingsAction =
   | { type: "start" }
   | { type: "stop" }
-  | { type: "configSet"; key: string; value: string }
+  /** `config set`, with `--expected` when `expected` (the value the tab read) is given. */
+  | { type: "configSet"; key: string; value: string; expected?: string }
   /** `config set-chat-model`: the chat's provider and model in one locked edit, over the pair `expected` read. */
   | { type: "configSetChatModel"; provider: string; model: string; expectedProvider: string; expectedModel: string }
   | { type: "configShow" }
   | { type: "telegramSetToken"; token: string }
-  | { type: "telegramSetChat"; chatId: number; userIds: number[] }
-  | { type: "telegramSetUsers"; userIds: number[] }
-  | { type: "telegramSetTopic"; name: string }
+  /**
+   * The Telegram writes carry what the tab read (review r1 F-011): keryx refuses a write whose stored values moved.
+   * A null chat id and an empty user list are "not set", as `config show` prints them.
+   */
+  | { type: "telegramSetChat"; chatId: number; userIds: number[]; expectedChatId: number | null; expectedUserIds: number[] }
+  | { type: "telegramSetUsers"; userIds: number[]; expectedUserIds: number[] }
+  /** `expectedTopic` "" is "not set" (the default topic name). */
+  | { type: "telegramSetTopic"; name: string; expectedTopic: string }
   | { type: "rightsShow" }
   /** `rights set`, with `--expected-revision` when `expectedRevision` is given. */
   | { type: "rightsSet"; rights: string; expectedRevision?: number };
@@ -175,8 +181,9 @@ export class AssistantCliError extends Error {
 
 /**
  * Whether `error` is the CLI's refusal of a conditional write whose expected state moved: another editor saved since
- * this tab read it (`rights set --expected-revision`, `config set-chat-model --expected-*`). Nothing was written. The
- * CLI marks it with "(stale)" in its message and exit code 1.
+ * this tab read it (`rights set --expected-revision`, `config set-chat-model --expected-*`, `config set --expected`,
+ * `telegram set-chat|set-users|set-topic --expected-*`). Nothing was written. The CLI marks it with "(stale)" in its
+ * message and exit code 1.
  */
 export function isStaleRefusal(error: unknown): boolean {
   return error instanceof AssistantCliError && error.exitCode === 1 && error.message.includes("(stale)");
@@ -219,15 +226,27 @@ export type AssistantRightsView =
 
 export const assistantStart = () => assistantSettings({ type: "start" });
 export const assistantStop = () => assistantSettings({ type: "stop" });
-export const assistantConfigSet = (key: string, value: string) => assistantSettings({ type: "configSet", key, value });
+/** With `expected` (the value this tab read for `key`), a value changed since is refused as stale and nothing is written. */
+export const assistantConfigSet = (key: string, value: string, expected?: string) =>
+  assistantSettings(expected === undefined ? { type: "configSet", key, value } : { type: "configSet", key, value, expected });
 /** The assistant chat's provider and model as one choice ("" for not chosen), written only over the pair `expected`. */
 export const assistantConfigSetChatModel = (pair: { provider: string; model: string }, expected: { provider: string; model: string }) =>
   assistantSettings({ type: "configSetChatModel", provider: pair.provider, model: pair.model, expectedProvider: expected.provider, expectedModel: expected.model });
 /** The token reaches the CLI on stdin only. */
 export const assistantTelegramSetToken = (token: string) => assistantSettings({ type: "telegramSetToken", token });
-export const assistantTelegramSetChat = (chatId: number, userIds: number[]) => assistantSettings({ type: "telegramSetChat", chatId, userIds });
-export const assistantTelegramSetUsers = (userIds: number[]) => assistantSettings({ type: "telegramSetUsers", userIds });
-export const assistantTelegramSetTopic = (name: string) => assistantSettings({ type: "telegramSetTopic", name });
+/** What a Telegram chat write expects to find stored: what this tab read (null and [] for not set). */
+export interface TelegramChatExpected {
+  chatId: number | null;
+  userIds: number[];
+}
+/** The chat and its users in one write, only over the chat and users `expected` (review r1 F-011). */
+export const assistantTelegramSetChat = (chatId: number, userIds: number[], expected: TelegramChatExpected) =>
+  assistantSettings({ type: "telegramSetChat", chatId, userIds, expectedChatId: expected.chatId, expectedUserIds: expected.userIds });
+/** The users, only over the list `expectedUserIds` ([] for not set). */
+export const assistantTelegramSetUsers = (userIds: number[], expectedUserIds: number[]) =>
+  assistantSettings({ type: "telegramSetUsers", userIds, expectedUserIds });
+/** The topic name, only over the name `expectedTopic` ("" for not set). */
+export const assistantTelegramSetTopic = (name: string, expectedTopic: string) => assistantSettings({ type: "telegramSetTopic", name, expectedTopic });
 /**
  * The rights document is piped to the CLI. A refusal (a floor class set to `answer`) names the class in its message.
  * With `expectedRevision` (the revision this tab read; 0 for none) a file at another revision is refused as stale.

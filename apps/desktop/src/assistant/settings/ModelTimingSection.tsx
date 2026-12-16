@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { Button } from "../../components/Button";
 import { Spinner } from "../../components/ui";
+import { isStaleRefusal } from "../../platform/assistant";
 import type { AssistantConfigValues, AssistantSettingsApi, TimingConfigKey as AssistantConfigKey } from "./api";
 import { fieldErrorText, SectionError, SettingsField } from "./SettingsField";
 
@@ -24,14 +25,16 @@ function shown(key: AssistantConfigKey, value: string): string {
   return key === "deadlineSeconds" ? value : TIER_LABEL[value] ?? value;
 }
 
+const CHANGED_ELSEWHERE = "The model and timing changed elsewhere (another window or the CLI) since this tab loaded.";
+
 /**
  * The model tiers and the deadline (`keryx assistant config set`). Every field shows the value this section last read
- * from `config show`. A save re-reads the settings first and writes only the fields the operator changed from that
- * value; when one of them was changed elsewhere since, nothing is written: the edits stay, with the newly saved values
- * beside them, and the untouched fields reload. Each changed field
- * is one `config set`, in order; the first refusal stops the save, and the fields after it keep their edits for the
- * retry. After a save the settings are read back: a saved field shows what keryx stored, and a refused one keeps the
- * edit with the saved value beside it.
+ * from `config show`. A save writes only the fields the operator changed from that value, each as one
+ * `config set --expected <value read>`, in order: keryx compares the value read with the stored one inside its write
+ * lock (review r1 F-011). When one moved, keryx refuses it as stale and writes nothing for it: the edits stay, with the
+ * newly saved values beside them, and the untouched fields reload (review r2 F-049). The first refusal stops the save,
+ * and the fields after it keep their edits for the retry. After a save the settings are read back: a saved field shows
+ * what keryx stored, and a refused one keeps the edit with the saved value beside it.
  */
 export function ModelTimingSection({ api, config, loaded, readConfig }: {
   api: AssistantSettingsApi;
@@ -73,40 +76,39 @@ export function ModelTimingSection({ api, config, loaded, readConfig }: {
     setSectionError("");
     const writes = FIELDS.filter(({ key }) => changed(key));
     const untouched = FIELDS.filter(({ key }) => !changed(key)).map(({ key }) => key);
+    const read = baseline;
     const done: AssistantConfigKey[] = [];
+    let stale = false;
     try {
-      // Re-read first: a value the CLI or another window saved since this section read it is never written back.
-      const current = await readConfig();
-      if (!current) {
-        setSectionError("The saved model and timing could not be re-read, so nothing was changed. Retry.");
-        return;
-      }
-      const now = valuesOf(current);
-      if (writes.some(({ key }) => now[key] !== baseline[key])) {
-        // Review r2 F-049: the operator's edits stay; a field they did not edit shows what is saved now. The saved
-        // values are beside the edits, so a second Save replaces them on purpose.
-        setDraft((value) => ({ ...value, ...Object.fromEntries(untouched.map((key) => [key, now[key]])) }));
-        setBefore(baseline);
-        setBaseline(now);
-        setSectionError("The model and timing changed elsewhere (another window or the CLI) since this tab loaded. The saved values are reloaded and shown beside your edits, which are kept: check them and save again. Nothing was overwritten.");
-        return;
-      }
-      setBefore(null);
       for (const { key, label } of writes) {
         try {
-          await api.configSet(key, draft[key].trim());
+          // Over the value this section read for the key: keryx refuses it as stale when it moved (review r1 F-011).
+          await api.configSet(key, draft[key].trim(), read[key]);
         } catch (error) {
-          setErrors({ [key]: fieldErrorText(label, [key], error) });
+          if (isStaleRefusal(error)) stale = true;
+          else setErrors({ [key]: fieldErrorText(label, [key], error) });
           break;
         }
         done.push(key);
       }
-      if (done.length > 0) {
-        const fresh = await readConfig();
-        // Unread, a written field is taken as stored as sent, so the next save does not count it as changed elsewhere.
-        const stored = fresh ? valuesOf(fresh) : { ...now, ...Object.fromEntries(done.map((key) => [key, draft[key].trim()])) };
-        setDraft((value) => ({ ...value, ...Object.fromEntries([...done, ...untouched].map((key) => [key, stored[key]])) }));
-        setBaseline(stored);
+      if (done.length === 0 && !stale) return;
+      const fresh = await readConfig();
+      // Unread, a written field is taken as stored as sent, so the next save does not count it as changed elsewhere.
+      const stored = fresh ? valuesOf(fresh) : { ...read, ...Object.fromEntries(done.map((key) => [key, draft[key].trim()])) };
+      // A saved field and any field the operator did not edit show what keryx holds now; a refused edit stays. After a
+      // stale refusal (review r2 F-049) the edits stay beside the newly saved values, so a second Save replaces them on
+      // purpose.
+      setDraft((value) => ({ ...value, ...Object.fromEntries([...done, ...untouched].map((key) => [key, stored[key]])) }));
+      setBaseline(stored);
+      if (!stale) {
+        setBefore(null);
+        return;
+      }
+      if (fresh) {
+        setBefore(read);
+        setSectionError(`${CHANGED_ELSEWHERE} The saved values are reloaded and shown beside your edits, which are kept: check them and save again. Nothing was overwritten.`);
+      } else {
+        setSectionError(`${CHANGED_ELSEWHERE} The saved values could not be re-read; your edits are kept: retry the save. Nothing was overwritten.`);
       }
     } finally {
       setSaving(false);

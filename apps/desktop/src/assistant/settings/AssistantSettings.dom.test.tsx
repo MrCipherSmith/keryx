@@ -85,20 +85,42 @@ function fakeCli(initial: { status?: Partial<AssistantSettingsStatus>; rights?: 
     configShow: () => verb("configShow", [], () => initial.configView ?? {
       schemaVersion: 1 as const, outcome: "ok" as const, path: "/data/assistant/config.json", source: "file" as const, config: structuredClone(state.config),
     }),
-    configSet: (key, value) => verb("configSet", [key, value], () => {
+    // `config set --expected`, `telegram set-chat|set-users|set-topic --expected-*` (review r1 F-011): keryx compares the
+    // values the caller read with the stored ones inside its write lock and refuses a moved one as stale.
+    configSet: (key, value, expected) => verb("configSet", [key, value, expected], () => {
+      const now = key === "deadlineSeconds" ? String(state.config.deadlineSeconds) : state.config.tiers[key === "tiers.triage" ? "triage" : "judgement"];
+      if (expected !== undefined && now !== expected) {
+        throw stale(`Not saved (stale): ${key} is now ${now}, not ${expected} as expected: it changed since it was read. config.json is unchanged.`);
+      }
       // The chat's pair is never written key by key any more (review r2 F-018): only setChatModel writes it.
       if (key === "deadlineSeconds") state.config.deadlineSeconds = Number(value);
       else state.config.tiers[key === "tiers.triage" ? "triage" : "judgement"] = value;
       return ok;
     }),
     setToken: (token) => verb("setToken", [token], () => { state.status = { ...state.status, tokenSet: true }; return ok; }),
-    setChat: (chatId, userIds) => verb("setChat", [chatId, userIds], () => {
+    setChat: (chatId, userIds, expected) => verb("setChat", [chatId, userIds, expected], () => {
+      const { telegram } = state.config;
+      if (expected !== undefined && (telegram.chatId !== expected.chatId || telegram.allowedUserIds.join(",") !== expected.userIds.join(","))) {
+        throw stale(`Not saved (stale): telegram.chatId is now ${telegram.chatId ?? "not set"}, telegram.allowedUserIds is now ${telegram.allowedUserIds.join(",") || "not set"}: it changed since it was read. config.json is unchanged.`);
+      }
       state.config.telegram = { ...state.config.telegram, chatId, allowedUserIds: userIds };
       state.status = { ...state.status, telegram: state.status.tokenSet ? "configured" : "not-configured" };
       return ok;
     }),
-    setUsers: (userIds) => verb("setUsers", [userIds], () => { state.config.telegram = { ...state.config.telegram, allowedUserIds: userIds }; return ok; }),
-    setTopic: (name) => verb("setTopic", [name], () => { state.config.telegram = { ...state.config.telegram, topicName: name }; return ok; }),
+    setUsers: (userIds, expected) => verb("setUsers", [userIds, expected], () => {
+      if (expected !== undefined && state.config.telegram.allowedUserIds.join(",") !== expected.join(",")) {
+        throw stale(`Not saved (stale): telegram.allowedUserIds is now ${state.config.telegram.allowedUserIds.join(",") || "not set"}: it changed since it was read. config.json is unchanged.`);
+      }
+      state.config.telegram = { ...state.config.telegram, allowedUserIds: userIds };
+      return ok;
+    }),
+    setTopic: (name, expected) => verb("setTopic", [name, expected], () => {
+      if (expected !== undefined && (state.config.telegram.topicName ?? "") !== expected) {
+        throw stale(`Not saved (stale): telegram.topicName is now ${state.config.telegram.topicName ?? "not set"}, not ${expected || "not set"} as expected: it changed since it was read. config.json is unchanged.`);
+      }
+      state.config.telegram = { ...state.config.telegram, topicName: name };
+      return ok;
+    }),
     // `config set-chat-model`: both keys in one locked edit; with the expected pair, a moved pair is refused as stale.
     setChatModel: (pair, expected) => verb("setChatModel", [pair, expected], () => {
       const now = chatOf();
@@ -270,8 +292,9 @@ test("an invalid config value is refused inline, naming the setting, and the sav
   expect(field("Deadline (seconds)").value).toBe("120");
   await setValue("Deadline (seconds)", "300");
   await click("Save model and timing");
-  // Loaded, re-read before the write (review F-175), read back after it.
-  expect(cli.count("configShow")).toBe(3);
+  // Loaded, then read back after the write. No re-read before it: keryx checks the value this tab read where it
+  // writes (review r1 F-011).
+  expect(cli.count("configShow")).toBe(2);
   expect(field("Deadline (seconds)").value).toBe("300");
   expect(text()).not.toContain("Saved:");
 
@@ -284,10 +307,11 @@ test("an invalid config value is refused inline, naming the setting, and the sav
 
   await setValue("Deadline (seconds)", "600");
   await click("Save model and timing");
+  // Each write carries the value this tab last read for its key.
   expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([
-    ["configSet", "deadlineSeconds", "300"],
-    ["configSet", "deadlineSeconds", "-3"],
-    ["configSet", "deadlineSeconds", "600"],
+    ["configSet", "deadlineSeconds", "300", "120"],
+    ["configSet", "deadlineSeconds", "-3", "300"],
+    ["configSet", "deadlineSeconds", "600", "300"],
   ]);
   expect(errorOf("Deadline (seconds)")).toBe("");
   expect(field("Deadline (seconds)").value).toBe("600");
@@ -312,9 +336,9 @@ test("a partly refused save sends only what is still unsaved on retry", async ()
   await setValue("Deadline (seconds)", "90");
   await click("Save model and timing");
   expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([
-    ["configSet", "tiers.triage", "standard"],
-    ["configSet", "deadlineSeconds", "0"],
-    ["configSet", "deadlineSeconds", "90"],
+    ["configSet", "tiers.triage", "standard", "light"],
+    ["configSet", "deadlineSeconds", "0", "120"],
+    ["configSet", "deadlineSeconds", "90", "120"],
   ]);
 });
 
@@ -402,13 +426,18 @@ test("the chat id and allowed users are sent together, and a wrong chat id is na
   await setValue("Chat id", "-1001234");
   await setValue("Topic name", "Ops");
   await click("Save Telegram");
-  expect(cli.calls.filter(([verb]) => verb === "setChat" || verb === "setTopic")).toEqual([["setChat", -1001234, [11, 12]], ["setTopic", "Ops"]]);
+  // Each write carries what this tab read: no chat, no users, no topic (review r1 F-011).
+  expect(cli.calls.filter(([verb]) => verb === "setChat" || verb === "setTopic")).toEqual([
+    ["setChat", -1001234, [11, 12], { chatId: null, userIds: [] }],
+    ["setTopic", "Ops", ""],
+  ]);
   expect(field("Chat id").value).toBe("-1001234");
   expect(field("Allowed user ids").value).toBe("11, 12");
   expect(field("Topic name").value).toBe("Ops");
   expect(button("Save Telegram").disabled).toBe(true);
-  // Loaded, re-read before each chat id write (F-011: the refused attempt and the saved one), read back after the save.
-  expect(cli.count("configShow")).toBe(4);
+  // Loaded, then read back after the save. No re-read before a write: keryx checks the values this tab read where it
+  // writes (review r1 F-011).
+  expect(cli.count("configShow")).toBe(2);
 });
 
 test("a start failure is shown inline and the stopped state stays; a retry starts once", async () => {
@@ -453,7 +482,9 @@ test("F-010: after a save the cleared fields show what keryx still holds, never 
   await setValue("Chat id", "-100222");
   await click("Save Telegram");
   // The blank users field keeps the saved list and the topic is not touched.
-  expect(cli.calls.filter(([verb]) => verb === "setChat" || verb === "setTopic" || verb === "setUsers")).toEqual([["setChat", -100222, [11, 12]]]);
+  expect(cli.calls.filter(([verb]) => verb === "setChat" || verb === "setTopic" || verb === "setUsers")).toEqual([
+    ["setChat", -100222, [11, 12], { chatId: -100777, userIds: [11, 12] }],
+  ]);
   expect(field("Topic name").value).toBe("Ops");
   expect(field("Allowed user ids").value).toBe("11, 12");
   expect(field("Chat id").value).toBe("-100222");
@@ -514,7 +545,9 @@ test("F-011: a chat id save does not write back a user list another editor chang
   await setValue("Chat id", "-100222");
   cli.state.config.telegram = { ...cli.state.config.telegram, allowedUserIds: [11] };
   await click("Save Telegram");
-  expect(cli.count("setChat")).toBe(0);
+  // The write carried what this tab read, and keryx refused it: nothing was written.
+  expect(cli.calls.filter(([verb]) => verb === "setChat")).toEqual([["setChat", -100222, [11, 12], { chatId: -100777, userIds: [11, 12] }]]);
+  expect(cli.state.config.telegram).toMatchObject({ chatId: -100777, allowedUserIds: [11] });
   // A condition of the whole section is said at section level, not as an error of the Chat id field (review F-049).
   expect(sectionError("Telegram: the assistant's own bot")).toContain("changed elsewhere");
   expect(errorOf("Chat id")).toBe("");
@@ -524,8 +557,83 @@ test("F-011: a chat id save does not write back a user list another editor chang
   expect(hintOf("Chat id")).toContain("Saved: -100777");
 
   await click("Save Telegram");
-  expect(cli.calls.filter(([verb]) => verb === "setChat")).toEqual([["setChat", -100222, [11]]]);
+  expect(cli.calls.filter(([verb]) => verb === "setChat").at(-1)).toEqual(["setChat", -100222, [11], { chatId: -100777, userIds: [11] }]);
   expect(cli.state.config.telegram.allowedUserIds).toEqual([11]);
+});
+
+// Port of the recheck scenario t22 (review r1 F-011, Telegram half): the other editor's `telegram set-users 11` lands
+// after Settings read the users and before its `set-chat` runs. A re-read before the write cannot see it; keryx's
+// check inside its write lock does.
+test("F-011: a Telegram save racing another editor's users change is refused where it writes; the edit stays and Save again writes over the users now saved", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), telegram: { chatId: -100111, allowedUserIds: [11, 12], topicName: null } } });
+  await mount(cli);
+  await setValue("Chat id", "-100222");
+  const release = cli.hold("setChat");
+  await React.act(async () => { button("Save Telegram").click(); });
+  await settle();
+  cli.state.config.telegram = { ...cli.state.config.telegram, allowedUserIds: [11] };
+  release();
+  await settle();
+  // The other editor's users stay; nothing was written.
+  expect(cli.state.config.telegram).toMatchObject({ chatId: -100111, allowedUserIds: [11] });
+  expect(sectionError("Telegram: the assistant's own bot")).toContain("changed elsewhere");
+  expect(sectionError("Telegram: the assistant's own bot")).toContain("Nothing was overwritten");
+  expect(errorOf("Chat id")).toBe("");
+  expect(field("Chat id").value).toBe("-100222");
+  expect(field("Allowed user ids").value).toBe("11");
+
+  await click("Save Telegram");
+  expect(cli.calls.filter(([verb]) => verb === "setChat").at(-1)).toEqual(["setChat", -100222, [11], { chatId: -100111, userIds: [11] }]);
+  expect(cli.state.config.telegram).toMatchObject({ chatId: -100222, allowedUserIds: [11] });
+  expect(sectionError("Telegram: the assistant's own bot")).toBe("");
+});
+
+test("F-011: a users-only save and a topic save carry the list and the name this tab read", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), telegram: { chatId: -100111, allowedUserIds: [11, 12], topicName: "Ops" } } });
+  await mount(cli);
+  await setValue("Allowed user ids", "11, 13");
+  await setValue("Topic name", "Desk");
+  const release = cli.hold("setTopic");
+  await React.act(async () => { button("Save Telegram").click(); });
+  await settle();
+  // Another editor renames the topic after the users were saved and before the topic write runs.
+  cli.state.config.telegram = { ...cli.state.config.telegram, topicName: "Team" };
+  release();
+  await settle();
+  expect(cli.calls.filter(([verb]) => verb === "setUsers" || verb === "setTopic")).toEqual([
+    ["setUsers", [11, 13], [11, 12]],
+    ["setTopic", "Desk", "Ops"],
+  ]);
+  expect(cli.state.config.telegram).toMatchObject({ allowedUserIds: [11, 13], topicName: "Team" });
+  expect(sectionError("Telegram: the assistant's own bot")).toContain("changed elsewhere");
+  // The saved users show what keryx holds; the refused topic keeps the edit, with the name saved elsewhere beside it.
+  expect(field("Allowed user ids").value).toBe("11, 13");
+  expect(field("Topic name").value).toBe("Desk");
+  expect(hintOf("Topic name")).toContain("Saved elsewhere: Team");
+});
+
+test("F-011: a Model and timing save racing another editor's write is refused where it writes; the edit stays and Save again writes it", async () => {
+  const cli = fakeCli();
+  await mount(cli);
+  await setValue("Deadline (seconds)", "300");
+  const release = cli.hold("configSet");
+  await React.act(async () => { button("Save model and timing").click(); });
+  await settle();
+  cli.state.config.deadlineSeconds = 600;
+  release();
+  await settle();
+  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "deadlineSeconds", "300", "120"]]);
+  expect(cli.state.config.deadlineSeconds).toBe(600);
+  expect(sectionError("Model and timing")).toContain("changed elsewhere");
+  expect(sectionError("Model and timing")).toContain("Nothing was overwritten");
+  expect(errorOf("Deadline (seconds)")).toBe("");
+  expect(field("Deadline (seconds)").value).toBe("300");
+  expect(hintOf("Deadline (seconds)")).toContain("Saved elsewhere: 600");
+
+  await click("Save model and timing");
+  expect(cli.calls.filter(([verb]) => verb === "configSet").at(-1)).toEqual(["configSet", "deadlineSeconds", "300", "600"]);
+  expect(cli.state.config.deadlineSeconds).toBe(300);
+  expect(sectionError("Model and timing")).toBe("");
 });
 
 // ---- review r1 F-064: the assistant chat's own provider and model ----
@@ -670,11 +778,12 @@ test("R2 F-049: a Telegram topic changed elsewhere keeps the operator's name, sh
   cli.state.config.telegram = { ...cli.state.config.telegram, topicName: "Desk" };
   await setValue("Topic name", "Team");
   await click("Save Telegram");
-  expect(cli.count("setTopic")).toBe(0);
+  // Refused by keryx over the name this tab read: nothing was written.
+  expect(cli.state.config.telegram.topicName).toBe("Desk");
   expect(field("Topic name").value).toBe("Team");
   expect(hintOf("Topic name")).toContain("Saved elsewhere: Desk");
   await click("Save Telegram");
-  expect(cli.calls.filter(([verb]) => verb === "setTopic")).toEqual([["setTopic", "Team"]]);
+  expect(cli.calls.filter(([verb]) => verb === "setTopic")).toEqual([["setTopic", "Team", "Ops"], ["setTopic", "Team", "Desk"]]);
   expect(cli.state.config.telegram.topicName).toBe("Team");
 });
 
@@ -684,11 +793,12 @@ test("R2 F-049: a deadline changed elsewhere keeps the operator's value, shows t
   cli.state.config.deadlineSeconds = 600;
   await setValue("Deadline (seconds)", "300");
   await click("Save model and timing");
-  expect(cli.count("configSet")).toBe(0);
+  // Refused by keryx over the value this tab read: nothing was written.
+  expect(cli.state.config.deadlineSeconds).toBe(600);
   expect(field("Deadline (seconds)").value).toBe("300");
   expect(hintOf("Deadline (seconds)")).toContain("Saved elsewhere: 600");
   await click("Save model and timing");
-  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "deadlineSeconds", "300"]]);
+  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "deadlineSeconds", "300", "120"], ["configSet", "deadlineSeconds", "300", "600"]]);
   expect(cli.state.config.deadlineSeconds).toBe(300);
 });
 
@@ -720,7 +830,7 @@ test("F-175: a deadline changed elsewhere is not written back when a tier is sav
 
   await setValue("Triage tier", "standard");
   await click("Save model and timing");
-  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "tiers.triage", "standard"]]);
+  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "tiers.triage", "standard", "light"]]);
   expect(cli.state.config.deadlineSeconds).toBe(600);
   // After the save the untouched field shows what keryx holds.
   expect(field("Deadline (seconds)").value).toBe("600");
@@ -732,7 +842,8 @@ test("F-175: a deadline changed elsewhere since the tab loaded is not overwritte
   cli.state.config.deadlineSeconds = 600;
   await setValue("Deadline (seconds)", "300");
   await click("Save model and timing");
-  expect(cli.count("configSet")).toBe(0);
+  // The write carried the value this tab read (120) and keryx refused it.
+  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "deadlineSeconds", "300", "120"]]);
   expect(cli.state.config.deadlineSeconds).toBe(600);
   expect(sectionError("Model and timing")).toContain("changed elsewhere");
   expect(sectionError("Model and timing")).toContain("Nothing was overwritten");
@@ -741,19 +852,22 @@ test("F-175: a deadline changed elsewhere since the tab loaded is not overwritte
   expect(field("Deadline (seconds)").value).toBe("300");
   expect(hintOf("Deadline (seconds)")).toContain("600");
 
-  // Saved again on purpose, it writes once.
+  // Saved again on purpose, it writes once, over the value now read.
   await click("Save model and timing");
-  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "deadlineSeconds", "300"]]);
+  expect(cli.calls.filter(([verb]) => verb === "configSet").at(-1)).toEqual(["configSet", "deadlineSeconds", "300", "600"]);
+  expect(cli.state.config.deadlineSeconds).toBe(300);
   expect(sectionError("Model and timing")).toBe("");
 });
 
-test("F-175: Model and timing writes nothing when the settings cannot be re-read, and says so at section level", async () => {
+test("F-175: a Model and timing conflict whose re-read then fails writes nothing, says so at section level and keeps the edit", async () => {
   const cli = fakeCli();
   await mount(cli);
   await setValue("Judgement tier", "light");
+  cli.state.config.tiers.judgement = "light";
   cli.refuse("configShow", "config show failed");
   await click("Save model and timing");
-  expect(cli.count("configSet")).toBe(0);
+  expect(cli.count("configSet")).toBe(1);
+  expect(sectionError("Model and timing")).toContain("changed elsewhere");
   expect(sectionError("Model and timing")).toContain("could not be re-read");
   expect(errorOf("Judgement tier")).toBe("");
   expect(field("Judgement tier").value).toBe("light");
@@ -780,7 +894,8 @@ test("F-175 (W2-F1): a topic changed elsewhere since the tab loaded is not overw
   cli.state.config.telegram = { ...cli.state.config.telegram, topicName: "Desk" };
   await setValue("Topic name", "Team");
   await click("Save Telegram");
-  expect(cli.count("setTopic")).toBe(0);
+  // The write carried the name this tab read and keryx refused it.
+  expect(cli.calls.filter(([verb]) => verb === "setTopic")).toEqual([["setTopic", "Team", "Ops"]]);
   expect(cli.state.config.telegram.topicName).toBe("Desk");
   expect(sectionError("Telegram: the assistant's own bot")).toContain("changed elsewhere");
   expect(errorOf("Topic name")).toBe("");
@@ -788,7 +903,8 @@ test("F-175 (W2-F1): a topic changed elsewhere since the tab loaded is not overw
   expect(field("Topic name").value).toBe("Team");
 
   await click("Save Telegram");
-  expect(cli.calls.filter(([verb]) => verb === "setTopic")).toEqual([["setTopic", "Team"]]);
+  expect(cli.calls.filter(([verb]) => verb === "setTopic").at(-1)).toEqual(["setTopic", "Team", "Desk"]);
+  expect(cli.state.config.telegram.topicName).toBe("Team");
 });
 
 // ---- review r2 F-049: the chat model's section-wide conditions are said at section level ----
