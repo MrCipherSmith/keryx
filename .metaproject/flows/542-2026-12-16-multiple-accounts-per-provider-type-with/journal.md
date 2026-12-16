@@ -77,3 +77,22 @@
 - 2026-12-16T11:17:19.689Z - task-done: T20: Review fix H: Desktop — typeLabel and requestId from the ACP row and login challenge
 - 2026-12-16T11:17:19.955Z - task-done: T17: Review fix E: Desktop ProvidersDialog — account rows, device-login adoption, labels, DOM test gaps
 - 2026-12-16T11:26:06.122Z - task-done: T19: Review fix G: integration — adopt the shared account rules at the remaining sites, break the last import cycles, turn-cost config dir, native bindings key, ACP gemini models
+- 2026-12-16T20:10:46.533Z - review round 2 (2026-12-16-review-flow-mrciphersmith-keryx-pr-1546-r04) operator decisions: LOG-R2-W5-F-001 (flow pr.url null) dismissed by the operator ("Отклонить (Recommended)"): pr.url is recorded by `keryx flow implemented --pr` after the merge. LOG-W1-F-002 (account id reuse) to be fixed by never reusing an account id — a per-type counter in auth.json ("Не переиспользовать id (Recommended)").
+- 2026-12-16T20:21:20.102Z - task-added: T21: Round-2 fix A: OAuth grant writes — concurrent refresh adopts the winner, guarded Codex write, shared further-account rule
+- 2026-12-16T20:21:20.361Z - task-added: T22: Round-2 fix B: account store and CLI — never reuse an account id, CLI and detection findings
+- 2026-12-16T20:21:20.622Z - task-added: T23: Round-2 fix C: ACP and Desktop — cancel a device login left before its challenge, ACP check-before-save, spec table
+- 2026-12-16T20:21:20.881Z - task-added: T24: Round-2 fix D: TUI — wizard test waits on a condition, turn-cost recorder reuses estimateTurnCostUsd, TUI test gaps
+- 2026-12-16T20:21:21.144Z - task-added: T25: Round-2 fix E: harness and review runtime — routing config dir at the remaining sites, profile refresh, test gaps
+- 2026-12-16T20:21:28.821Z - task-attempt: T21: started (attempt 1)
+- 2026-12-16T20:21:29.086Z - task-attempt: T22: started (attempt 1)
+- 2026-12-16T20:21:29.355Z - task-attempt: T23: started (attempt 1)
+- 2026-12-16T20:21:29.644Z - task-attempt: T24: started (attempt 1)
+- 2026-12-16T20:21:29.933Z - task-attempt: T25: started (attempt 1)
+- 2026-12-16T20:28:37.903Z - task-done: T25: Round-2 fix E: harness and review runtime — routing config dir at the remaining sites, profile refresh, test gaps
+- 2026-12-16T20:29:18.175Z - task-done: T21: Round-2 fix A: OAuth grant writes — concurrent refresh adopts the winner, guarded Codex write, shared further-account rule
+- 2026-12-16T20:29:56.456Z - task-done: T24: Round-2 fix D: TUI — wizard test waits on a condition, turn-cost recorder reuses estimateTurnCostUsd, TUI test gaps
+- 2026-12-16T20:35:45.127Z - task-done: T22: Round-2 fix B: account store and CLI — never reuse an account id, CLI and detection findings
+- 2026-12-16T20:40:53.824Z - task-done: T23: Round-2 fix C: ACP and Desktop — cancel a device login left before its challenge, ACP check-before-save, spec table
+- 2026-12-16T20:49:30.486Z - task-added: T26: Verify: re-run every AC command after the round-2 review fixes (T21-T25)
+- 2026-12-16T20:49:30.810Z - task-attempt: T26: started (attempt 1)
+- 2026-12-16T20:49:31.131Z - task-done: T26: Verify: re-run every AC command after the round-2 review fixes (T21-T25)

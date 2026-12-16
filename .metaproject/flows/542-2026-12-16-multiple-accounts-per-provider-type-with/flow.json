@@ -11,7 +11,7 @@
   "title": "Multiple accounts per provider type with names and seamless switching",
   "status": "in-progress",
   "createdAt": "2026-12-16T07:19:58.433Z",
-  "updatedAt": "2026-12-16T11:26:06.122Z",
+  "updatedAt": "2026-12-16T20:49:31.131Z",
   "source": {
     "type": "description",
     "ref": null
@@ -446,6 +446,126 @@
       "budget": {},
       "disposition": "completed",
       "dispositionReason": "lane H: requestId match + typeLabel; desktop 56/0, tsc clean"
+    },
+    {
+      "id": "T21",
+      "title": "Round-2 fix A: OAuth grant writes — concurrent refresh adopts the winner, guarded Codex write, shared further-account rule",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T20:21:28.821Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T22",
+      "title": "Round-2 fix B: account store and CLI — never reuse an account id, CLI and detection findings",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T20:21:29.086Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T23",
+      "title": "Round-2 fix C: ACP and Desktop — cancel a device login left before its challenge, ACP check-before-save, spec table",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T20:21:29.355Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T24",
+      "title": "Round-2 fix D: TUI — wizard test waits on a condition, turn-cost recorder reuses estimateTurnCostUsd, TUI test gaps",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T20:21:29.644Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T25",
+      "title": "Round-2 fix E: harness and review runtime — routing config dir at the remaining sites, profile refresh, test gaps",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T20:21:29.933Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T26",
+      "title": "Verify: re-run every AC command after the round-2 review fixes (T21-T25)",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T20:49:30.810Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -721,6 +841,96 @@
       "at": "2026-12-16T11:26:06.122Z",
       "event": "task-done",
       "detail": "T19: Review fix G: integration — adopt the shared account rules at the remaining sites, break the last import cycles, turn-cost config dir, native bindings key, ACP gemini models"
+    },
+    {
+      "at": "2026-12-16T20:21:20.102Z",
+      "event": "task-added",
+      "detail": "T21: Round-2 fix A: OAuth grant writes — concurrent refresh adopts the winner, guarded Codex write, shared further-account rule"
+    },
+    {
+      "at": "2026-12-16T20:21:20.361Z",
+      "event": "task-added",
+      "detail": "T22: Round-2 fix B: account store and CLI — never reuse an account id, CLI and detection findings"
+    },
+    {
+      "at": "2026-12-16T20:21:20.622Z",
+      "event": "task-added",
+      "detail": "T23: Round-2 fix C: ACP and Desktop — cancel a device login left before its challenge, ACP check-before-save, spec table"
+    },
+    {
+      "at": "2026-12-16T20:21:20.881Z",
+      "event": "task-added",
+      "detail": "T24: Round-2 fix D: TUI — wizard test waits on a condition, turn-cost recorder reuses estimateTurnCostUsd, TUI test gaps"
+    },
+    {
+      "at": "2026-12-16T20:21:21.144Z",
+      "event": "task-added",
+      "detail": "T25: Round-2 fix E: harness and review runtime — routing config dir at the remaining sites, profile refresh, test gaps"
+    },
+    {
+      "at": "2026-12-16T20:21:28.821Z",
+      "event": "task-attempt",
+      "detail": "T21: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T20:21:29.086Z",
+      "event": "task-attempt",
+      "detail": "T22: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T20:21:29.355Z",
+      "event": "task-attempt",
+      "detail": "T23: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T20:21:29.644Z",
+      "event": "task-attempt",
+      "detail": "T24: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T20:21:29.933Z",
+      "event": "task-attempt",
+      "detail": "T25: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T20:28:37.903Z",
+      "event": "task-done",
+      "detail": "T25: Round-2 fix E: harness and review runtime — routing config dir at the remaining sites, profile refresh, test gaps"
+    },
+    {
+      "at": "2026-12-16T20:29:18.175Z",
+      "event": "task-done",
+      "detail": "T21: Round-2 fix A: OAuth grant writes — concurrent refresh adopts the winner, guarded Codex write, shared further-account rule"
+    },
+    {
+      "at": "2026-12-16T20:29:56.456Z",
+      "event": "task-done",
+      "detail": "T24: Round-2 fix D: TUI — wizard test waits on a condition, turn-cost recorder reuses estimateTurnCostUsd, TUI test gaps"
+    },
+    {
+      "at": "2026-12-16T20:35:45.127Z",
+      "event": "task-done",
+      "detail": "T22: Round-2 fix B: account store and CLI — never reuse an account id, CLI and detection findings"
+    },
+    {
+      "at": "2026-12-16T20:40:53.824Z",
+      "event": "task-done",
+      "detail": "T23: Round-2 fix C: ACP and Desktop — cancel a device login left before its challenge, ACP check-before-save, spec table"
+    },
+    {
+      "at": "2026-12-16T20:49:30.486Z",
+      "event": "task-added",
+      "detail": "T26: Verify: re-run every AC command after the round-2 review fixes (T21-T25)"
+    },
+    {
+      "at": "2026-12-16T20:49:30.810Z",
+      "event": "task-attempt",
+      "detail": "T26: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T20:49:31.131Z",
+      "event": "task-done",
+      "detail": "T26: Verify: re-run every AC command after the round-2 review fixes (T21-T25)"
     }
   ],
   "origin": {
