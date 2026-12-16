@@ -141,7 +141,7 @@ function currentReviewLink(all: readonly SessionReviewLink[], link: SessionRevie
  * The review cards of a session: one card per round (link), compact until expanded. `onActiveChange` tells the caller
  * where each card belongs: pinned above the composer while its round runs or waits, in the timeline once it finished.
  */
-export function SessionReviewActivity({ cwd, links, allLinks = links, visible, pinned = false, onContinueTurn, onActiveChange, memory, onOpenInReviews, onUpdateReview, onStopSession, onRestartReview, runCommand = reviewRun, publishCommand }: {
+export function SessionReviewActivity({ cwd, links, allLinks = links, visible, pinned = false, onContinueTurn, onActiveChange, memory, onOpenInReviews, onDiagnose, onUpdateReview, onStopSession, onRestartReview, runCommand = reviewRun, publishCommand }: {
   cwd: string; links: readonly SessionReviewLink[]; visible: boolean;
   /** Stop on a running session round's card and in its dialog. */
   onStopSession?: StopSessionReview | undefined;
@@ -157,6 +157,8 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
   memory?: ReviewCardMemory | undefined;
   /** Opens the pull request's Review on the Reviews tab. */
   onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
+  /** Runs `keryx review doctor --pr <this pull request>` in a terminal tab. */
+  onDiagnose?: ((key: SessionReviewLink["key"]) => void) | undefined;
   /** Offered in the current round's publish dialog once the pull request moved past the reviewed commit. */
   onUpdateReview?: UpdateReviewRound | undefined;
   /** The review_run command; injected by tests. */
@@ -167,11 +169,11 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
   return <section className={`session-review-activity${pinned ? " session-review-pinned" : ""}`}
     aria-label={pinned ? "Review in progress" : "Review activity"}>
     {links.map(link => link.savedRound ? <SavedSessionRound key={`${link.sessionId}:${link.id}`} link={link} attempt={link.savedRound}
-      current={currentReviewLink(allLinks, link)} canContinue={continuableLink(allLinks, link)} onActiveChange={onActiveChange} onOpenInReviews={onOpenInReviews}
+      current={currentReviewLink(allLinks, link)} canContinue={continuableLink(allLinks, link)} onActiveChange={onActiveChange} onOpenInReviews={onOpenInReviews} onDiagnose={onDiagnose}
       onContinueTurn={onContinueTurn} onStopSession={onStopSession} onRestartReview={onRestartReview} />
       : <FollowedReview cwd={cwd} link={link} visible={visible} key={`${link.sessionId}:${link.id}`}
       current={currentReviewLink(allLinks, link)} canContinue={continuableLink(allLinks, link)} onContinueTurn={onContinueTurn} onActiveChange={onActiveChange}
-      memory={memory} reviewRun={runCommand} onOpenInReviews={onOpenInReviews} onUpdateReview={onUpdateReview} publishCommand={publishCommand}
+      memory={memory} reviewRun={runCommand} onOpenInReviews={onOpenInReviews} onDiagnose={onDiagnose} onUpdateReview={onUpdateReview} publishCommand={publishCommand}
       onStopSession={onStopSession} onRestartReview={onRestartReview} />).reverse()}
   </section>;
 }
@@ -180,10 +182,11 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
  * A review.json round with no run-store attempt yet. Its own controls: Stop while it runs, Continue while it is paused
  * (the current round only), and Restart once it is not running.
  */
-function SavedSessionRound({ link, attempt, current, canContinue, onActiveChange, onOpenInReviews, onContinueTurn, onStopSession, onRestartReview }: {
+function SavedSessionRound({ link, attempt, current, canContinue, onActiveChange, onOpenInReviews, onDiagnose, onContinueTurn, onStopSession, onRestartReview }: {
   link: SessionReviewLink; attempt: ReviewAttemptSummary; current: boolean; canContinue: boolean;
   onActiveChange?: ReviewActiveChange | undefined;
   onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
+  onDiagnose?: ((key: SessionReviewLink["key"]) => void) | undefined;
   onContinueTurn?: ContinueReviewTurn | undefined;
   onStopSession?: StopSessionReview | undefined;
   onRestartReview?: RestartSessionReview | undefined;
@@ -232,6 +235,7 @@ function SavedSessionRound({ link, attempt, current, canContinue, onActiveChange
       </summary>
       <SavedReviewFacts attempt={attempt} hideOrigin />
       {onOpenInReviews && <Button type="button" size="sm" onClick={() => onOpenInReviews(link.key)}>Open in Reviews</Button>}
+      {onDiagnose && <DiagnoseButton link={link} onDiagnose={onDiagnose} />}
     </details>
     {active && onStopSession && <div className="review-action-row">
       <Button size="sm" className="review-icon-action" type="button" aria-label={`Stop review #${link.key.number}`} title="Stop review"
@@ -249,13 +253,14 @@ function SavedSessionRound({ link, attempt, current, canContinue, onActiveChange
   </article>;
 }
 
-function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTurn, onActiveChange, memory, reviewRun, onOpenInReviews, onUpdateReview, publishCommand, onStopSession, onRestartReview }: {
+function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTurn, onActiveChange, memory, reviewRun, onOpenInReviews, onDiagnose, onUpdateReview, publishCommand, onStopSession, onRestartReview }: {
   cwd: string; link: SessionReviewLink; visible: boolean; current: boolean; canContinue: boolean;
   onContinueTurn: ContinueReviewTurn; onActiveChange?: ReviewActiveChange | undefined;
   onStopSession?: StopSessionReview | undefined;
   onRestartReview?: RestartSessionReview | undefined;
   memory?: ReviewCardMemory | undefined;
   onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
+  onDiagnose?: ((key: SessionReviewLink["key"]) => void) | undefined;
   onUpdateReview?: UpdateReviewRound | undefined;
   publishCommand?: typeof reviewPublish | undefined;
   reviewRun: typeof import("../platform/reviewRuns").reviewRun;
@@ -522,7 +527,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       </div>}
       {expanded && (link.prompt || run) && <div className="session-review-body">
         {link.prompt && <blockquote className="session-review-request">{link.prompt}</blockquote>}
-        {run && <ReviewFacts run={run} link={link} onOpenInReviews={onOpenInReviews} />}
+        {run && <ReviewFacts run={run} link={link} onOpenInReviews={onOpenInReviews} onDiagnose={onDiagnose} />}
         {run && <>
           <ReviewPlanSummary data={{
             title: run.pullRequestTitle ?? `${link.key.repo} #${link.key.number}`,
@@ -582,8 +587,9 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
 }
 
 /** Which review this card follows: the pull request, the attempt, its round and stage, and a way to the Reviews tab. */
-function ReviewFacts({ run, link, onOpenInReviews }: {
+function ReviewFacts({ run, link, onOpenInReviews, onDiagnose }: {
   run: DeskRun; link: SessionReviewLink; onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
+  onDiagnose?: ((key: SessionReviewLink["key"]) => void) | undefined;
 }) {
   const started = run.startedAt ?? run.createdAt;
   return <div className="session-review-facts">
@@ -596,5 +602,12 @@ function ReviewFacts({ run, link, onOpenInReviews }: {
     </dl>
     {onOpenInReviews && <Button type="button" size="sm" onClick={() => onOpenInReviews(link.key)}
       aria-label={`Open review of pull request #${link.key.number} in Reviews`}>Open in Reviews</Button>}
+    {onDiagnose && <DiagnoseButton link={link} onDiagnose={onDiagnose} />}
   </div>;
+}
+
+/** Runs `keryx review doctor --pr <this pull request>` in a terminal tab: every store's view of the review and what disagrees. */
+function DiagnoseButton({ link, onDiagnose }: { link: SessionReviewLink; onDiagnose: (key: SessionReviewLink["key"]) => void }) {
+  return <Button type="button" size="sm" title="Run keryx review doctor for this pull request in a terminal tab"
+    aria-label={`Diagnose review of pull request #${link.key.number}`} onClick={() => onDiagnose(link.key)}>Diagnose</Button>;
 }

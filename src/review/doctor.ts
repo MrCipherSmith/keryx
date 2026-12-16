@@ -53,7 +53,10 @@ export interface DoctorAttempt {
   viewer: string;
   state: string;
   phase: string | null;
+  /** The store's own count of the pull request's attempts (the `round` column orders rounds). */
   round: number | null;
+  /** The package's PR round (`details.prRound`), set on a session attempt that has a package. */
+  prRound: number | null;
   source: string | null;
   sessionId: string | null;
   baseSha: string | null;
@@ -140,6 +143,19 @@ function roundOf(round: ReviewRound): DoctorRound {
 /** The round number review.json shows an operator: `prRound` when the record carries one, else `number`. */
 export const shownRound = (round: DoctorRound): number => round.prRound ?? round.number;
 
+/**
+ * The PR round a Desktop row stands for: `details.prRound` when the row carries one (a session attempt with a package),
+ * else the `round` column, which on such a row is only the store's own count of attempts.
+ */
+export const attemptRound = (attempt: DoctorAttempt): number | null => attempt.prRound ?? attempt.round;
+
+/** `round 2 (PR round 6)` when the row carries both numbers and they differ, else the one it has. */
+function attemptRoundLabel(attempt: DoctorAttempt): string {
+  if (attempt.prRound === null) return `round ${attempt.round ?? "-"}`;
+  if (attempt.round === null || attempt.round === attempt.prRound) return `PR round ${attempt.prRound}`;
+  return `round ${attempt.round} (PR round ${attempt.prRound})`;
+}
+
 async function readReviews(input: DoctorInput): Promise<DoctorReview[]> {
   const listing = await listReviewStates(input.projectRoot);
   const wanted = input.viewer === undefined ? undefined : reviewStateId(input.pr.repo, input.pr.number, input.viewer);
@@ -169,10 +185,10 @@ function readAttempts(input: DoctorInput, deskRoot: string, repositoryId: string
     const columns = new Set(db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('runs')").all().map((c) => c.name));
     const round = columns.has("round") ? "round" : "NULL";
     const rows = db.query<{
-      id: string; repo: string; viewer: string; state: string; phase: string | null; round: number | null; source: string | null;
+      id: string; repo: string; viewer: string; state: string; phase: string | null; round: number | null; prRound: unknown; source: string | null;
       sessionId: string | null; baseSha: string | null; headSha: string | null; decision: string | null; createdAt: string | null;
     }, [number]>(`SELECT id, repo, viewer, state, json_extract(details,'$.phase') AS phase, ${round} AS round,
-        json_extract(details,'$.source') AS source, json_extract(details,'$.sessionId') AS sessionId,
+        json_extract(details,'$.prRound') AS prRound, json_extract(details,'$.source') AS source, json_extract(details,'$.sessionId') AS sessionId,
         json_extract(details,'$.baseSha') AS baseSha, json_extract(details,'$.headSha') AS headSha,
         json_extract(details,'$.decision.action') AS decision, json_extract(details,'$.createdAt') AS createdAt
       FROM runs WHERE pr=? ORDER BY json_extract(details,'$.createdAt') DESC, rowid DESC`).all(input.pr.number);
@@ -180,7 +196,10 @@ function readAttempts(input: DoctorInput, deskRoot: string, repositoryId: string
       .filter((row) => repositoryId === undefined || row.repo === repositoryId)
       .filter((row) => input.viewer === undefined || row.viewer.toLowerCase() === input.viewer.toLowerCase())
       .filter((row) => row.decision !== "delete")
-      .map(({ repo: _repo, ...row }) => row);
+      .map(({ repo: _repo, prRound, ...row }) => ({
+        ...row,
+        prRound: typeof prRound === "number" && Number.isSafeInteger(prRound) && prRound >= 1 ? prRound : null,
+      }));
   } catch {
     return [];
   } finally {
@@ -345,11 +364,12 @@ async function findingsOf(input: DoctorInput, report: DoctorReport): Promise<Doc
     const roundPackage = round.package === null ? undefined : packages.find((pkg) => path.resolve(report.projectRoot, pkg.dir) === path.resolve(report.projectRoot, round.package!));
     const pkgRound = roundPackage?.round ?? (round.package === null ? Math.max(0, ...packages.map((pkg) => pkg.round ?? 0)) || null : null);
 
-    // 1. The round number.
+    // 1. The round number. A Desktop row is compared by its `details.prRound`; the `round` column only when it has none.
+    const desktopRound = latest === undefined ? null : attemptRound(latest);
     const numbers: [string, number | null][] = [
       [`review.json ${round.prRound === null ? "round" : "prRound"} ${shownRound(round)}`, shownRound(round)],
       [`package round.json ${pkgRound ?? "-"}`, pkgRound],
-      [`Desktop row round ${latest?.round ?? "-"}`, latest?.round ?? null],
+      [`Desktop row ${latest?.prRound != null ? "prRound" : "round"} ${desktopRound ?? "-"}`, desktopRound],
     ];
     const present = numbers.filter(([, value]) => value !== null);
     if (new Set(present.map(([, value]) => value)).size > 1) {
@@ -383,7 +403,7 @@ async function findingsOf(input: DoctorInput, report: DoctorReport): Promise<Doc
         const settleable = attempt.source === "session";
         findings.push({
           code: "attempt-stuck-cancelling", severity: "error",
-          message: `${review.id}: Desktop attempt ${attempt.id.slice(0, 8)} (${attempt.source ?? "?"}, round ${attempt.round ?? "-"}) is stuck "cancelling"; nothing finishes a cancelling session attempt`,
+          message: `${review.id}: Desktop attempt ${attempt.id.slice(0, 8)} (${attempt.source ?? "?"}, ${attemptRoundLabel(attempt)}) is stuck "cancelling"; nothing finishes a cancelling session attempt`,
           fix: settleable ? `keryx review doctor --pr ${prUrl} --repair (settles it to partial)` : "cancel it from Desktop, or wait for its worker to finish",
           ...(settleable && { repair: { kind: "settle-attempt" as const, target: attempt.id } }),
         });
@@ -393,7 +413,8 @@ async function findingsOf(input: DoctorInput, report: DoctorReport): Promise<Doc
     // 3. The current round's package.
     if (round.package !== null && round.state !== "abandoned") {
       const condition = await packageCondition(report.projectRoot, path.resolve(report.projectRoot, round.package));
-      if (condition !== "ok") {
+      // A finished (ready) round's package is closed by design: the round writes nothing more through it.
+      if (condition !== "ok" && !(condition === "closed" && round.state === "ready")) {
         findings.push({
           code: "round-package-unusable", severity: "error",
           message: `${review.id}: round ${shownRound(round)} is bound to package ${round.package}, which is ${condition === "missing" ? "missing" : condition}`,
@@ -431,15 +452,18 @@ async function findingsOf(input: DoctorInput, report: DoctorReport): Promise<Doc
   }
 
   // 6. Stray directories.
-  for (const stray of strayDirs) {
-    findings.push({
-      code: "stray-metaproject", severity: "error",
-      message: `${stray} is a stray .metaproject directory inside a reviews root; lookups that walk up from a package stop there and refuse the session's own review`,
-      fix: `keryx review doctor --pr ${prUrl} --repair (moves it to .metaproject/reviews-stray-<date>)`,
-      repair: { kind: "move-stray", target: stray },
-    });
-  }
+  findings.push(...strayFindings(strayDirs, `keryx review doctor --pr ${prUrl} --repair`));
   return findings;
+}
+
+/** A stray `.metaproject` inside a reviews root belongs to the project, not to one pull request. */
+function strayFindings(strayDirs: readonly string[], repairCommand: string): DoctorFinding[] {
+  return strayDirs.map((stray) => ({
+    code: "stray-metaproject", severity: "error" as const,
+    message: `${stray} is a stray .metaproject directory inside a reviews root; lookups that walk up from a package stop there and refuse the session's own review`,
+    fix: `${repairCommand} (moves it to .metaproject/reviews-stray-<date>)`,
+    repair: { kind: "move-stray" as const, target: stray },
+  }));
 }
 
 function roundPackageName(round: DoctorRound): string | undefined {
@@ -471,29 +495,32 @@ function settleCancelling(deskRoot: string, id: string, at: string): boolean {
 
 /** Apply the repairs the findings offer. Each is safe and reversible; review.json, packages and GitHub are never touched. */
 export async function repairReview(input: DoctorInput, report: DoctorReport): Promise<DoctorRepair[]> {
-  const now = input.now?.() ?? new Date();
+  return applyRepairs(input.projectRoot, report.deskRoot, report.findings, input.now?.() ?? new Date());
+}
+
+async function applyRepairs(projectRoot: string, deskRoot: string, findings: readonly DoctorFinding[], now: Date): Promise<DoctorRepair[]> {
   const repairs: DoctorRepair[] = [];
-  for (const finding of report.findings) {
+  for (const finding of findings) {
     const repair = finding.repair;
     if (repair === undefined) continue;
     try {
       if (repair.kind === "move-stray") {
-        const from = path.join(input.projectRoot, repair.target);
-        const to = await freeName(path.join(input.projectRoot, ".metaproject", `reviews-stray-${now.toISOString().slice(0, 10)}`));
+        const from = path.join(projectRoot, repair.target);
+        const to = await freeName(path.join(projectRoot, ".metaproject", `reviews-stray-${now.toISOString().slice(0, 10)}`));
         if (!existsSync(from)) { repairs.push({ ...repair, result: "already gone" }); continue; }
         await rename(from, to);
-        repairs.push({ ...repair, result: `moved to ${posix(path.relative(input.projectRoot, to))} (move it back to undo)` });
+        repairs.push({ ...repair, result: `moved to ${posix(path.relative(projectRoot, to))} (move it back to undo)` });
       } else if (repair.kind === "remove-binding") {
-        const file = path.join(input.projectRoot, repair.target);
+        const file = path.join(projectRoot, repair.target);
         // The binding is re-read: only one that still names a missing or closed package goes.
         const parsed = asObject(await readJson(file));
         const dir = text(parsed?.dir);
-        const condition = dir === null ? "unreadable" : await packageCondition(input.projectRoot, path.resolve(input.projectRoot, dir));
+        const condition = dir === null ? "unreadable" : await packageCondition(projectRoot, path.resolve(projectRoot, dir));
         if (condition !== "missing" && condition !== "closed") { repairs.push({ ...repair, result: `kept (package is ${condition})` }); continue; }
         await rm(file, { force: true });
         repairs.push({ ...repair, result: `removed (the package is ${condition}; a new review start writes it again)` });
       } else {
-        const settled = settleCancelling(report.deskRoot, repair.target, now.toISOString());
+        const settled = settleCancelling(deskRoot, repair.target, now.toISOString());
         repairs.push({ ...repair, result: settled ? "settled to partial, phase \"Session review paused\"" : "kept (no longer a cancelling session attempt)" });
       }
     } catch (error) {
@@ -521,7 +548,7 @@ export function renderDoctor(report: DoctorReport): string {
   out.push("", "Desktop attempts (newest first)");
   if (report.attempts.length === 0) out.push("  (none)");
   for (const attempt of report.attempts) {
-    out.push(`  ${attempt.id}  ${attempt.state}${attempt.phase ? ` / ${attempt.phase}` : ""}  round ${attempt.round ?? "-"}  source ${attempt.source ?? "-"}  session ${attempt.sessionId ?? "-"}  viewer ${attempt.viewer}${attempt.decision ? `  decision ${attempt.decision}` : ""}`);
+    out.push(`  ${attempt.id}  ${attempt.state}${attempt.phase ? ` / ${attempt.phase}` : ""}  ${attemptRoundLabel(attempt)}  source ${attempt.source ?? "-"}  session ${attempt.sessionId ?? "-"}  viewer ${attempt.viewer}${attempt.decision ? `  decision ${attempt.decision}` : ""}`);
   }
   out.push("", "packages");
   if (report.packages.length === 0) out.push("  (none)");
@@ -549,5 +576,134 @@ export function renderDoctor(report: DoctorReport): string {
   for (const finding of report.findings) {
     out.push(`  [${finding.severity}] ${finding.code}: ${finding.message}`, `      fix: ${finding.fix}`);
   }
+  return `${out.join("\n")}\n`;
+}
+
+// ---------------------------------------------------------------------------
+// Every reviewed pull request of the project (`keryx review doctor` without --pr)
+// ---------------------------------------------------------------------------
+
+export interface DoctorAllInput {
+  projectRoot: string;
+  viewer?: string | undefined;
+  deskRoot?: string | undefined;
+  now?: (() => Date) | undefined;
+}
+
+export interface DoctorAllReport {
+  version: typeof DOCTOR_JSON_VERSION;
+  scope: "all";
+  projectRoot: string;
+  deskRoot: string;
+  /** One report per pull request a review.json names, without the project findings below. */
+  reports: DoctorReport[];
+  strayDirs: string[];
+  /** What belongs to the project rather than one pull request: stray directories, unreadable review.json files. */
+  findings: DoctorFinding[];
+  repairs?: DoctorRepair[];
+}
+
+const REPAIR_ALL = "keryx review doctor --repair";
+
+/** The pull requests the project's review.json records name, once each, ordered by repository and number. */
+export function reviewedPullRequests(reviews: readonly ReviewRecord[], viewer?: string): { repo: string; number: number; url: string }[] {
+  const seen = new Map<string, { repo: string; number: number; url: string }>();
+  for (const review of reviews) {
+    if (viewer !== undefined && (review.viewer ?? "").toLowerCase() !== viewer.toLowerCase()) continue;
+    const key = `${String(review.pr.repo).toLowerCase()}#${review.pr.number}`;
+    if (!seen.has(key)) seen.set(key, { repo: review.pr.repo, number: review.pr.number, url: review.pr.url });
+  }
+  return [...seen.values()].sort((a, b) => a.repo.localeCompare(b.repo) || a.number - b.number);
+}
+
+/** Diagnose every pull request that has a review.json record. Writes nothing. */
+export async function diagnoseAllReviews(input: DoctorAllInput): Promise<DoctorAllReport> {
+  const deskRoot = input.deskRoot ?? deskRunRoot();
+  const listing = await listReviewStates(input.projectRoot);
+  const reports: DoctorReport[] = [];
+  for (const pr of reviewedPullRequests(listing.reviews, input.viewer)) {
+    const report = await diagnoseReview({ projectRoot: input.projectRoot, pr, viewer: input.viewer, deskRoot, now: input.now });
+    // Stray directories are the project's: listed once below, not under every pull request.
+    reports.push({ ...report, findings: report.findings.filter((finding) => finding.code !== "stray-metaproject") });
+  }
+  const strayDirs = (await strayMetaprojectDirs(input.projectRoot)).map((dir) => posix(path.relative(input.projectRoot, dir)));
+  const findings: DoctorFinding[] = listing.unreadable.map((entry) => ({
+    code: "review-json-unreadable", severity: "warning" as const,
+    message: `${posix(path.join(".metaproject", "reviews", "pr", entry.id, "review.json"))} cannot be read (${entry.code}): ${entry.reason}`,
+    fix: "inspect the file; the doctor never rewrites review.json",
+  }));
+  findings.push(...strayFindings(strayDirs, REPAIR_ALL));
+  return { version: DOCTOR_JSON_VERSION, scope: "all", projectRoot: input.projectRoot, deskRoot, reports, strayDirs, findings };
+}
+
+/** `--repair` across every pull request, then the project's own repairs. */
+export async function repairAllReviews(input: DoctorAllInput, all: DoctorAllReport): Promise<DoctorRepair[]> {
+  const now = input.now?.() ?? new Date();
+  const repairs: DoctorRepair[] = [];
+  for (const report of all.reports) repairs.push(...(await applyRepairs(input.projectRoot, all.deskRoot, report.findings, now)));
+  repairs.push(...(await applyRepairs(input.projectRoot, all.deskRoot, all.findings, now)));
+  return repairs;
+}
+
+/** Every finding of the all-reviews form that fails the exit code. */
+export const actionableAll = (all: DoctorAllReport): DoctorFinding[] =>
+  [...all.reports.flatMap((report) => report.findings), ...all.findings].filter((finding) => finding.severity !== "info");
+
+/** `2 error · 1 warning · 1 info`, or `no findings`. */
+export function severityCounts(findings: readonly DoctorFinding[]): string {
+  const parts = (["error", "warning", "info"] as const)
+    .map((severity) => [severity, findings.filter((finding) => finding.severity === severity).length] as const)
+    .filter(([, count]) => count > 0)
+    .map(([severity, count]) => `${count} ${severity}`);
+  return parts.length === 0 ? "no findings" : parts.join(" · ");
+}
+
+/** The current round and its state of each review of the pull request: `round 6 planning`, per viewer when there are several. */
+function roundSummary(report: DoctorReport): string {
+  if (report.reviews.length === 0) return "no review.json";
+  return report.reviews.map((review) => {
+    const round = currentOf(review);
+    const text = round === undefined ? `no round, ${review.state}` : `round ${shownRound(round)} ${round.state}`;
+    return report.reviews.length > 1 ? `${review.viewer ?? "-"}: ${text}` : text;
+  }).join("; ");
+}
+
+export function renderDoctorAll(all: DoctorAllReport): string {
+  const out: string[] = [];
+  out.push("review doctor: every reviewed pull request", `project: ${all.projectRoot}`, `desktop store: ${all.deskRoot}`, "");
+  out.push(`pull requests (${all.reports.length})`);
+  if (all.reports.length === 0) out.push("  (no review.json in this project)");
+  const name = (report: DoctorReport) => `${report.pr.repo}#${report.pr.number}`;
+  const width = Math.max(0, ...all.reports.map((report) => name(report).length));
+  const summaries = all.reports.map(roundSummary);
+  const summaryWidth = Math.max(0, ...summaries.map((summary) => summary.length));
+  all.reports.forEach((report, index) => {
+    out.push(`  ${name(report).padEnd(width)}  ${summaries[index]!.padEnd(summaryWidth)}  ${severityCounts(report.findings)}`);
+  });
+  out.push("", "stray directories");
+  if (all.strayDirs.length === 0) out.push("  (none)");
+  for (const stray of all.strayDirs) out.push(`  ${stray}`);
+  if (all.repairs !== undefined) {
+    out.push("", "repairs applied");
+    if (all.repairs.length === 0) out.push("  (nothing to repair)");
+    for (const repair of all.repairs) out.push(`  ${repair.kind} ${repair.target}: ${repair.result}`);
+  }
+  const withFindings = all.reports.filter((report) => report.findings.length > 0);
+  const every = [...all.reports.flatMap((report) => report.findings), ...all.findings];
+  out.push("", `findings (${every.length})`);
+  if (every.length === 0) out.push("  none: the stores agree");
+  const list = (findings: readonly DoctorFinding[]) => {
+    for (const finding of findings) out.push(`    [${finding.severity}] ${finding.code}: ${finding.message}`, `        fix: ${finding.fix}`);
+  };
+  for (const report of withFindings) {
+    out.push(`  ${name(report)}  (${report.pr.url})`);
+    list(report.findings);
+  }
+  if (all.findings.length > 0) {
+    out.push("  project");
+    list(all.findings);
+  }
+  out.push("", `${all.reports.length} pull request${all.reports.length === 1 ? "" : "s"}, ${withFindings.length} with findings: ${severityCounts(every)}`);
+  out.push("one pull request with every store: keryx review doctor --pr <url>");
   return `${out.join("\n")}\n`;
 }

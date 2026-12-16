@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DeskRunStore, deskRunRoot } from "./desk-run-store";
 import { DESK_RUN_SCOPE, type DeskRun, type DeskRunKey } from "./desk-run-types";
-import { actionable, diagnoseReview, renderDoctor, repairReview, type DoctorInput } from "./doctor";
+import { actionable, actionableAll, diagnoseAllReviews, diagnoseReview, renderDoctor, renderDoctorAll, repairAllReviews, repairReview, severityCounts, type DoctorInput } from "./doctor";
 import { openReviewRound, reviewStatePath, updateReviewRound } from "./review-state";
 
 const sha = (c: string) => c.repeat(40);
@@ -16,6 +16,9 @@ const S1 = "11111111-1111-4111-8111-111111111111";
 const S2 = "22222222-2222-4222-8222-222222222222";
 const ATTEMPT_PAUSED = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const ATTEMPT_CANCELLING = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const ATTEMPT_DONE = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const S3 = "33333333-3333-4333-8333-333333333333";
+const PR2 = { repo: "Org/Repo", number: 9500, url: "https://github.com/Org/Repo/pull/9500" };
 const key: DeskRunKey = { repo: "Org/Repo", repositoryId: "gid", viewer: "alice", number: 9409 };
 
 let project: string;
@@ -168,5 +171,108 @@ describe("review doctor", () => {
     expect(repairs.filter((r) => r.kind === "move-stray")).toHaveLength(2);
     expect(existsSync(file(".metaproject/reviews-stray-2026-12-16"))).toBe(true);
     expect(existsSync(file(".metaproject/reviews-stray-2026-12-16-2"))).toBe(true);
+  });
+
+  test("the Desktop row is compared by its details.prRound, not by the store's own round column", async () => {
+    // The package exists before the round binds it, so review.json records its round.json number as prRound.
+    writeJson(file(".metaproject/reviews/pkg-r6/manifest.json"), { reviewId: "pkg-r6", status: "open", target: { ref: URL, head: sha("b") } });
+    writeJson(file(".metaproject/reviews/pkg-r6/round.json"), { v: 1, round: 6 });
+    await openReviewRound(project, { pr: { ...PR, repositoryId: "gid" }, viewer: "alice", baseSha: sha("a"), headSha: sha("b"), sessionId: S1 });
+    await updateReviewRound(project, ID, { package: ".metaproject/reviews/pkg-r6" });
+    const store = new DeskRunStore(deskRunRoot());
+    store.recordSession(project, key, attempt(ATTEMPT_DONE, "running", "2026-12-01T00:00:00.000Z"), undefined, undefined, 6);
+    store.close();
+    const db = new Database(path.join(deskRunRoot(), "runs.sqlite"));
+    db.run("UPDATE runs SET round=2 WHERE id=?", [ATTEMPT_DONE]);
+    db.close();
+
+    const report = await diagnoseReview(input);
+    expect(report.reviews[0]?.rounds[0]?.prRound).toBe(6);
+    expect(report.attempts).toMatchObject([{ id: ATTEMPT_DONE, round: 2, prRound: 6 }]);
+    expect(report.findings.map((f) => f.code)).not.toContain("round-number-drift");
+    expect(renderDoctor(report)).toContain("round 2 (PR round 6)");
+
+    // A row whose prRound disagrees is drift, named by its prRound.
+    const again = new Database(path.join(deskRunRoot(), "runs.sqlite"));
+    again.run("UPDATE runs SET details=json_set(details, '$.prRound', 7) WHERE id=?", [ATTEMPT_DONE]);
+    again.close();
+    const drift = (await diagnoseReview(input)).findings.find((f) => f.code === "round-number-drift");
+    expect(drift?.message).toContain("Desktop row prRound 7");
+    expect(drift?.message).toContain("package round.json 6");
+  });
+
+  test("a ready round's closed package is its normal end, not a finding", async () => {
+    const manifest = file(".metaproject/reviews/pkg-r1/manifest.json");
+    writeJson(manifest, { reviewId: "pkg-r1", status: "open", target: { ref: URL, head: sha("b") } });
+    writeJson(file(".metaproject/reviews/pkg-r1/round.json"), { v: 1, round: 1 });
+    await openReviewRound(project, { pr: PR, viewer: "alice", baseSha: sha("a"), headSha: sha("b"), sessionId: S1 });
+    await updateReviewRound(project, ID, { package: ".metaproject/reviews/pkg-r1" });
+    await updateReviewRound(project, ID, { state: "ready" });
+    // The round finished and the package closed behind it.
+    writeJson(manifest, { reviewId: "pkg-r1", status: "closed", target: { ref: URL, head: sha("b") } });
+    const report = await diagnoseReview(input);
+    expect(report.findings.map((f) => f.code)).not.toContain("round-package-unusable");
+  });
+});
+
+describe("review doctor over every reviewed pull request", () => {
+  const all = () => ({ projectRoot: project, now: () => new Date("2026-12-16T09:00:00.000Z") });
+
+  test("one report per pull request with a review.json; the stray directory is the project's, listed once", async () => {
+    await seed9409();
+    await openReviewRound(project, { pr: PR2, viewer: "alice", baseSha: sha("d"), headSha: sha("e"), sessionId: S3 });
+    mkdirSync(file(".metaproject/flows/f1/reviews/.metaproject"), { recursive: true });
+
+    const report = await diagnoseAllReviews(all());
+    expect(report.scope).toBe("all");
+    expect(report.reports.map((r) => r.pr.number)).toEqual([9409, 9500]);
+    expect(report.reports[0]?.findings.map((f) => f.code).sort()).toEqual([
+      "attempt-stuck-cancelling", "binding-dangling", "round-number-drift", "round-package-unusable", "session-released-unbound", "state-disagree",
+    ]);
+    expect(report.reports[1]?.findings).toEqual([]);
+    expect(report.findings.map((f) => f.code)).toEqual(["stray-metaproject", "stray-metaproject"]);
+    expect(report.findings.map((f) => f.repair?.target).sort()).toEqual([".metaproject/flows/f1/reviews/.metaproject", ".metaproject/reviews/.metaproject"]);
+    for (const finding of report.findings) expect(finding.fix).toStartWith("keryx review doctor --repair");
+    expect(actionableAll(report).length).toBeGreaterThan(0);
+
+    const text = renderDoctorAll(report);
+    expect(text).toContain("pull requests (2)");
+    expect(text).toMatch(/Org\/Repo#9409\s+round 1 planning\s+4 error · 1 warning · 1 info/);
+    expect(text).toMatch(/Org\/Repo#9500\s+round 1 planning\s+no findings/);
+    expect(text).toContain("  project");
+    expect(text).toContain("2 pull requests, 1 with findings: 6 error · 1 warning · 1 info");
+    expect(text.match(/stray-metaproject/g)).toHaveLength(2);
+  });
+
+  test("--repair across every pull request moves each stray once and settles what each report offers", async () => {
+    await seed9409();
+    await openReviewRound(project, { pr: PR2, viewer: "alice", baseSha: sha("d"), headSha: sha("e"), sessionId: S3 });
+    const before = await diagnoseAllReviews(all());
+    const repairs = await repairAllReviews(all(), before);
+    expect(repairs.map((r) => r.kind).sort()).toEqual(["move-stray", "remove-binding", "settle-attempt"]);
+    for (const repair of repairs) expect(repair.result).not.toContain("failed");
+    expect(existsSync(file(".metaproject/reviews/.metaproject"))).toBe(false);
+    const after = await diagnoseAllReviews(all());
+    expect(after.findings).toEqual([]);
+    expect(after.reports[0]?.findings.map((f) => f.code).sort()).toEqual(["round-number-drift", "round-package-unusable", "session-released-unbound", "state-disagree"]);
+  });
+
+  test("an unreadable review.json is a project finding; a project with no review.json has nothing to report", async () => {
+    expect((await diagnoseAllReviews(all())).reports).toEqual([]);
+    expect(renderDoctorAll(await diagnoseAllReviews(all()))).toContain("(no review.json in this project)");
+    expect(actionableAll(await diagnoseAllReviews(all()))).toEqual([]);
+    mkdirSync(file(".metaproject/reviews/pr/broken"), { recursive: true });
+    writeFileSync(file(".metaproject/reviews/pr/broken/review.json"), "{not json");
+    const report = await diagnoseAllReviews(all());
+    expect(report.findings.map((f) => [f.code, f.severity])).toEqual([["review-json-unreadable", "warning"]]);
+  });
+
+  test("severity counts read as a short line", () => {
+    expect(severityCounts([])).toBe("no findings");
+    expect(severityCounts([
+      { code: "a", severity: "info", message: "", fix: "" },
+      { code: "b", severity: "error", message: "", fix: "" },
+      { code: "c", severity: "error", message: "", fix: "" },
+    ])).toBe("2 error · 1 info");
   });
 });

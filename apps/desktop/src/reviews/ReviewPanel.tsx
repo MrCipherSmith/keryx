@@ -98,6 +98,8 @@ interface Props {
    * prompt for a fix round of the PR's Flow, for the caller that knows the PR has one.
    */
   onFixFindings?: ((card: ReviewCard, prompt: string, fixRoundPrompt: (flow: FixFindingsFlow) => string) => void) | undefined;
+  /** Runs `keryx review doctor --pr <this pull request>` in a terminal tab. */
+  onDiagnose?: ((repo: string, number: number) => void) | undefined;
   onRefresh: () => void;
   /** The board action's intent was taken by the review interface. */
   onIntentConsumed?: (() => void) | undefined;
@@ -110,7 +112,7 @@ interface Props {
 }
 
 /** One Review: its state, rounds timeline and the review interface of the PR's current range. */
-export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewModels, runCommand, publishCommand, onRunSnapshot, onAccessLost, onOpenOriginSession, onResumeReview, onStopSessionReview, onRestartReview, onCheckReviewRouting, onOpenReviewSession, onOpenFlow, onFixFindings, onRefresh, onIntentConsumed, onClose, width = 560, onResize, openBrowser = openReviewLink }: Props) {
+export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewModels, runCommand, publishCommand, onRunSnapshot, onAccessLost, onOpenOriginSession, onResumeReview, onStopSessionReview, onRestartReview, onCheckReviewRouting, onOpenReviewSession, onOpenFlow, onFixFindings, onDiagnose, onRefresh, onIntentConsumed, onClose, width = 560, onResize, openBrowser = openReviewLink }: Props) {
   const panelId = useId();
   const toast = useToast();
   const panel = useRef<HTMLElement>(null);
@@ -210,6 +212,8 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
         <span className="grow" />
         {fix && onFixFindings && <Button type="button" size="sm" aria-label={`Fix findings of pull request #${review.number}`}
           onClick={() => onFixFindings(fix.card, fixFindingsPrompt(review, target, fix), flow => fixFindingsPrompt(review, target, fix, flow))}>Fix findings</Button>}
+        {onDiagnose && <Button type="button" size="sm" aria-label={`Diagnose review of pull request #${review.number}`}
+          title="Run keryx review doctor for this pull request in a terminal tab" onClick={() => onDiagnose(target.repo, review.number)}>Diagnose</Button>}
         {card && <ReviewBrowserLink className="btn review-icon-action review-pr-link" url={card.url} label="Open pull request" onOpen={openPullRequestLink}><Icon name="external" /></ReviewBrowserLink>}
         <IconButton ref={closeButton} onClick={onClose} label="Close review"><Icon name="x" size={16} /></IconButton>
       </div>
