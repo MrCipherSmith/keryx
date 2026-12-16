@@ -27,7 +27,6 @@ const KNOWN_MISSING: Record<string, readonly string[]> = {
     "apps/desktop/src/changes/splitRows.test.ts",
     "apps/desktop/src/changes/askAboutChange.test.ts",
     "apps/desktop/src/changes/affectedPanel.test.ts",
-    "apps/desktop/src/session/nextToCheck.test.ts",
   ],
 };
 

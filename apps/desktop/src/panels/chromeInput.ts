@@ -71,5 +71,5 @@ export function isAppShortcut(e: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlK
   if (e.metaKey && e.shiftKey && (e.code === "KeyB" || e.code === "KeyC")) return true;
   if (e.ctrlKey && !e.metaKey && e.code === "Backquote") return true;
   // Window-level Cmd chords (new tab, close, quit, settings, switch project) stay with the app; editing chords go to the page.
-  return e.metaKey && !e.shiftKey && !e.altKey && ["KeyW", "KeyQ", "KeyN", "KeyT", "Comma", "KeyO"].includes(e.code);
+  return e.metaKey && !e.shiftKey && !e.altKey && ["KeyW", "KeyQ", "KeyN", "KeyT", "Comma", "KeyO", "KeyJ"].includes(e.code);
 }

@@ -24,6 +24,7 @@ import { useCheckoutStatus, type CheckoutStatus } from "./useCheckoutStatus";
 import { gitHeadName, GitStatus } from "./GitStatus";
 import { SessionInfoPanel } from "./SessionInfoPanel";
 import { SessionSidebar } from "./SessionSidebar";
+import { useNotViewed, useReportShownSession } from "./nextToCheck";
 import { SubagentArchive } from "./SubagentArchive";
 import { lastTurn, Transcript, type ReviewCardSlot, type TurnEnd } from "./Transcript";
 import { TurnFooter } from "./TurnFooter";
@@ -92,6 +93,9 @@ const SUGGESTIONS = [
 export const SessionView = forwardRef<ComposerHandle, Props>(function SessionView({ s, cwd, host, projectName, onGoFlows, onGoSettings, onTelegramSettings, visible = true, sidePanelVisible = true, githubAccount, onProjectSettings, narrow, onProviders, onRouting, reviewCards, pinnedReviews, pinnedReviewKeys, reviewLinks, onDraftsChange }, composerRef) {
   const { state } = s;
   const { chooseFolder, identity } = useProjectLocation();
+  // The one place the shown session is reported to the host (R8): it clears that session's "Not viewed" mark.
+  useReportShownSession(visible, state.sessionId);
+  const notViewed = useNotViewed(identity ?? cwd);
   const reviewBySession = useMemo(() => new Map((reviewLinks ?? []).map(link => [link.sessionId, link])), [reviewLinks]);
   const prefs = usePrefs();
   const sidebarOpen = prefs.sessionSidebar && !narrow;
@@ -443,6 +447,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
       ready={state.phase === "ready" && !incompatible}
       canOrganize={state.canOrganize}
       hub={s.hubSessions}
+      notViewed={notViewed}
       onNew={() => void s.newSession()}
       onLoad={(id) => {
         setNarrowSidebar(false);
