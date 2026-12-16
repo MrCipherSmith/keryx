@@ -74,7 +74,7 @@ import { mergeDuplicates, renderDuplicatesMarkdown, type DuplicateMerge } from "
 import { computeChunkPass } from "./chunks";
 import { packageEstimateLine, upsertEstimateLine } from "./estimate-actual";
 import { describePassFinding, injectablePassFindings, missingWarning, passNotInRound, upsertMissingSection } from "./chunk-findings";
-import { flowReviewsRoot, readManifestHead, reviewsRoot } from "./package-location";
+import { flowReviewsRoot, readManifestHead, reviewIdProblem, reviewsRoot } from "./package-location";
 import { parseProjectPr } from "./pr-context";
 import { PREMISES_FILE, PREMISES_SUPERSEDED_FILE, carriedPremiseHolds, mergePremises, parsePremiseClaimSets, previousFindingsUnreadable, renderPremiseMarkdown } from "./premise";
 import { promoteParentExecutions } from "./verify-run";
@@ -3193,6 +3193,9 @@ async function allocatePackage(
   at: string,
 ): Promise<{ reviewId: string; packageDir: string }> {
   if (input.reviewId !== undefined) {
+    // A path given as the id was joined under the reviews root and made a nested `.metaproject` tree there.
+    const problem = reviewIdProblem(input.reviewId);
+    if (problem !== undefined) throw new Error(`--review-id: ${problem}`);
     const packageDir = packagePath(input.cwd, input.mode, input.reviewId, flowMatch);
     // Flow 460: `review ingest --flow <id> --review-id <id>` of a package `review start` opened under the reviews root
     // binds THAT package to the flow (the manifest records `flow`) instead of opening a second, empty-handed one in the
