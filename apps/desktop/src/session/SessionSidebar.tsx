@@ -36,6 +36,8 @@ interface Props {
   onShowSubagent: (sessionId: string, subagentId: string) => void;
   onOpenArchive: (sessionId: string, title: string) => void;
   onCollapse: () => void;
+  /** Dock the floating sidebar. When set, the Pin button takes the Hide button's place. */
+  onPin?: () => void;
   /** The docked sidebar is resizable; the floating sidebar is fixed. */
   resizable?: boolean;
   onSetFlags: (
@@ -107,6 +109,7 @@ export const SessionSidebar = memo(function SessionSidebar({
   onShowSubagent,
   onOpenArchive,
   onCollapse,
+  onPin,
   resizable,
   onSetFlags,
   onTrash,
@@ -246,12 +249,21 @@ export const SessionSidebar = memo(function SessionSidebar({
 >
           <Icon name="plus" size={16} />
         </IconButton>
-        <IconButton onClick={onCollapse}
-          title="Hide sessions"
-          label="Hide sessions"
+        {onPin ? (
+          <IconButton className="sidebar-dock-toggle" onClick={onPin}
+            title="Keep sessions open"
+            label="Pin sessions"
 >
-          <Icon name="chevronRight" size={14} className="flip" />
-        </IconButton>
+            <Icon name="pin" size={14} />
+          </IconButton>
+        ) : (
+          <IconButton className="sidebar-dock-toggle" onClick={onCollapse}
+            title="Hide sessions"
+            label="Hide sessions"
+>
+            <Icon name="chevronRight" size={14} className="flip" />
+          </IconButton>
+        )}
       </div>
       {canOrganize ? (
         <div
