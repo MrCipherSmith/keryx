@@ -13,18 +13,23 @@
 import { loadRankHints } from "../harness/routing/model-profile";
 import { createTierRankHost } from "../harness/routing/tier-rank-agent";
 import type { ProviderPort } from "../harness/provider/types";
+import type { SessionRoutingCatalogue } from "../harness/routing/session-catalogue";
+import type { FlatPickerProvider } from "../harness/routing/table";
+import { routedProviderBaseUrl } from "../lib/shell-config";
 import type { SpawnSubagentToolDeps } from "../harness/tool/builtin/spawn-subagent-tool";
 
 export interface SessionSpawnDepsInput {
   /** The session's working directory (parent-scoped: routing config, budget ledger, ephemeral slate). */
   readonly cwd: string;
+  /** The user's keryx config directory, where per-provider endpoints are saved; omitted: the default one. */
+  readonly configDir?: string;
   /** The parent's model, read at spawn time: a `/model` switch mid-session is followed. */
   readonly getParentModel: SpawnSubagentToolDeps["getParentModel"];
   /** The review this session runs, as its host started it; read at each dispatch. */
   readonly getSessionReview?: SpawnSubagentToolDeps["getSessionReview"];
   /** PAI-FKQQ3KWL96: session id for child orchestrator-log isolation. */
   readonly getSessionId?: SpawnSubagentToolDeps["getSessionId"];
-  /** The host's provider factory; a child on the parent's provider inherits the parent's endpoint. */
+  /** The host's provider factory; a child on the parent's provider inherits the parent's endpoint, any other the one saved for its provider. */
   readonly providerFactory: (providerId: string, modelId: string, baseUrl?: string) => ProviderPort;
   /** Credentialed providers a child may route to, with their models (see `getDetectedProviders`). */
   readonly refreshRoutingProviders?: SpawnSubagentToolDeps["refreshRoutingProviders"];
@@ -43,10 +48,38 @@ export interface SessionSpawnDepsInput {
   readonly managedStartRefusal?: SpawnSubagentToolDeps["managedStartRefusal"];
 }
 
+/** The endpoint a session's child is built with: the one the dispatcher named, else {@link routedProviderBaseUrl}'s. */
+export function childProviderBaseUrl(
+  parent: { readonly providerId: string; readonly baseUrl?: string | undefined },
+  providerId: string,
+  childBaseUrl: string | undefined,
+  configDir?: string,
+): string | undefined {
+  return childBaseUrl ?? routedProviderBaseUrl(parent, providerId, configDir);
+}
+
+/**
+ * What a host that keeps a routing catalogue hands the dispatcher: the reload to run before a dispatch that may switch
+ * models, and the rows to route from. Those are the catalogue's while it holds rows a route may rest on; until its
+ * first load, and whenever it holds none, they are the host's own (`fallback`: what it detected at startup, which on a
+ * launch from a saved selection is the session's provider alone). `merge` is applied to either.
+ */
+export function routingCatalogueSpawnDeps(
+  catalogue: SessionRoutingCatalogue,
+  sessionProviderId: () => string,
+  fallback: () => readonly FlatPickerProvider[],
+  merge: (rows: readonly FlatPickerProvider[]) => readonly FlatPickerProvider[] = (rows) => rows,
+): { refreshRoutingProviders: () => Promise<void>; getDetectedProviders: SpawnSubagentToolDeps["getDetectedProviders"] } {
+  return {
+    refreshRoutingProviders: catalogue.refresh,
+    getDetectedProviders: (lookup) => merge(catalogue.rows(sessionProviderId(), lookup) ?? fallback()),
+  };
+}
+
 /** The `SpawnSubagentToolDeps` for one session. */
 export function buildSessionSpawnDeps(input: SessionSpawnDepsInput): SpawnSubagentToolDeps {
   const baseUrlFor = (providerId: string, childBaseUrl: string | undefined): string | undefined =>
-    childBaseUrl ?? (providerId === input.getParentModel().providerId ? input.getParentModel().baseUrl : undefined);
+    childProviderBaseUrl(input.getParentModel(), providerId, childBaseUrl, input.configDir);
   return {
     cwd: input.cwd,
     ...(input.nativeOnly === true ? { nativeOnly: true } : {}),

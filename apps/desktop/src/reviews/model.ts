@@ -75,11 +75,13 @@ export function freshnessLabel(freshness: ReviewFreshness | { kind: string }): s
   return freshness.rewritten ? `${amount} · history rewritten` : amount;
 }
 
-/** When a stopped or pending round targets a new head, distinguish its target from the last reviewed result. */
+/** When a stopped or pending round targets a new head, distinguish its target from the last reviewed result. The
+ * number is the PR round of the review package when the round knows one, as `review state show` and `desk-run status` say. */
 export function roundLabel(review: Pick<ReviewSummary, "latestRound" | "rounds" | "reviewed">): string {
   const round = review.rounds.find(item => item.number === review.latestRound);
+  const number = round?.prRound ?? review.latestRound;
   return round && review.reviewed && round.headSha !== review.reviewed.headSha
-    ? `${review.latestRound} · ${round.headSha.slice(0, 7)}` : String(review.latestRound);
+    ? `${number} · ${round.headSha.slice(0, 7)}` : String(number);
 }
 
 /** The reviewed head commit, short: the domain's reference range (the one freshness is measured from);

@@ -31,6 +31,10 @@ import type { InteractiveTool } from "./interactive-tools";
 /** Newest Trail entries `slate_read` includes beside the total count (flow 393). */
 const SLATE_READ_TRAIL_LATEST = 20;
 
+/** What `slate_write_seed` answers when the session has no open slate. */
+export const SLATE_WRITE_SEED_NO_SLATE_NOTE =
+  "No slate is open in this session, so there is nothing to write a seed to. Nothing was recorded. Do not call slate_write_seed again this session.";
+
 // `SEED_TEXT_MAX_LENGTH`/`SLATE_SEED_KINDS`/`isSlateSeedKind` used to be local,
 // unexported copies defined in this file (F-002, review remediation, prior
 // round). Flow 182 T7 (F-001 fix) promoted them to `../../../session/slate` —
@@ -199,6 +203,12 @@ export function slateWriteSeedTool(
       // never propagate past this `invoke` (see this module's doc comment),
       // so it is caught here and degraded to a normal tool error.
       try {
+        // The tool list is built before any slate exists, so availability cannot be decided at
+        // offer time. With no open slate there is nothing to write to: answer plainly (not an
+        // error) and tell the model to stop calling, instead of burning a call on `appendSeed`'s throw.
+        if ((await readSlate(dir)) === undefined) {
+          return { output: SLATE_WRITE_SEED_NO_SLATE_NOTE, isError: false };
+        }
         // F-002 fix: scrub the seed text BEFORE it ever hits disk — the same
         // `redactSensitiveText` `agent.ts` already applies to tool OUTPUT
         // (F3) applied here to a tool INPUT, since a Seed is model-authored

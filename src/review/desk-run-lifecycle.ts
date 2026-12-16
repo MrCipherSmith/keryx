@@ -13,7 +13,8 @@ import { completeDeskCoverage, deskVerdictHeadline } from "./desk-run-executor-r
 import { computeVerdict } from "./verdict";
 import { DESK_RUN_SCOPE } from "./desk-run-types";
 import type { DeskRunStore } from "./desk-run-store";
-import type { DeskReviewAction, DeskReviewCheck, DeskRunKey } from "./desk-run-types";
+import { abandonReviewRound } from "./review-state";
+import type { DeskReviewAction, DeskReviewCheck, DeskReviewDecision, DeskRun, DeskRunKey } from "./desk-run-types";
 import type { ManagedReviewManifest } from "./types";
 
 export type DeskLifecycleAction =
@@ -118,7 +119,54 @@ export async function applyDeskLifecycle(
       delete run.reviewerProgress;
       delete run.retryableBeforeSpend;
     }
-    run.decision = { action, reason: input.reason.trim(), at: new Date().toISOString() };
+    const decision: DeskDecisionRecord = { action, reason: input.reason.trim(), at: new Date().toISOString() };
+    run.decision = decision;
     store.save(attempt);
+    // The decision is recorded. A session attempt's round in review.json ends with it, or the next Desktop launch on
+    // the same head would reuse the round the operator dismissed; whether it did is said on the decision.
+    if (run.source === "session" && ENDING_ACTIONS.has(action)) {
+      decision.reviewState = await abandonSessionRound(cwd, attempt.cwd, key, run, action, input.reason);
+      try {
+        store.save(attempt);
+      } catch {
+        // The outcome note is best effort: the decision itself is already saved.
+      }
+    }
   }, { timeoutMs: 30_000 });
+}
+
+/** The decisions that end a session attempt's review.json round; `complete` and `restore` do not. */
+const ENDING_ACTIONS: ReadonlySet<DeskReviewAction> = new Set(["close", "archive", "delete"]);
+
+const ENDING_REASON: Partial<Record<DeskReviewAction, string>> = {
+  close: "closed by the operator",
+  archive: "archived by the operator",
+  delete: "deleted by the operator",
+};
+
+/**
+ * A decision as it is saved. `reviewState` says what the decision did to the review.json round of a session attempt
+ * ("abandoned round 2 of <id>", "unchanged: …", "failed: …"); absent for every other attempt and decision.
+ */
+export type DeskDecisionRecord = DeskReviewDecision & { reviewState?: string };
+
+/**
+ * Abandon the review.json round of a session attempt the operator closed, archived or deleted. Never throws: a
+ * failure is returned as text, so it never undoes or fails the decision. The project is the one the attempt was
+ * registered from, else the caller's.
+ */
+async function abandonSessionRound(cwd: string, attemptCwd: string, key: DeskRunKey, run: DeskRun, action: DeskReviewAction, note: string): Promise<string> {
+  const reason = [ENDING_REASON[action] ?? "ended by the operator", note.trim()].filter(Boolean).join(": ");
+  let last = "unchanged: no review.json round matches this attempt";
+  try {
+    for (const root of [...new Set([attemptCwd, cwd].filter(Boolean))]) {
+      const result = await abandonReviewRound(root, { repo: key.repo, number: key.number, viewer: key.viewer || null,
+        baseSha: run.baseSha, headSha: run.headSha, reason });
+      if (result.action === "abandoned") return `abandoned round ${result.round} of ${result.reviewId}`;
+      last = `unchanged: ${result.why}`;
+    }
+    return last;
+  } catch (error) {
+    return `failed: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`;
+  }
 }

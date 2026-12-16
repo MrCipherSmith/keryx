@@ -5,6 +5,14 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `ux-guidelines` skill: 250 UX guidelines from Nielsen Norman Group research, most cross-checked against GOV.UK, Material, Apple HIG, Baymard, WCAG 2.2, Microsoft HAX and Google PAIR, each with an ID, build values, a review check, evidence links and a confidence level. Modes `build`, `review` and `lookup`, with checklists for forms, collections, dashboards, navigation, onboarding, AI features and marketing pages. Guide: `docs/docs/guides/build-and-review-ui.md`; requirements: `docs/requirements/keryx-ux-skill/`.
+
+### Changed
+
+- `review-ui-ux` maps each usability finding to a `ux-guidelines` ID and states the limits of an agent-only review; `ui-craft` builds from the guideline set for the screen and reports IDs left unmet; `ui-direction` takes app-screen states and navigation from the same checklists. Severities are unchanged: they still come from `ui-anti-slop.mdc` and the review orchestrator's rubric.
+
 ## [Desktop 0.3.8] - 2026-12-16
 
 **Keryx Desktop 0.3.8** bundles Keryx CLI 0.5.9. The CLI is not re-released: its only changes since 0.5.9 are a lockfile bump (`semver` 7.8.6, GHSA-rfgr-cjwv-66j6) and a CI audit-config cleanup. (#1539, #1540)

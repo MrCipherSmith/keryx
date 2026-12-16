@@ -432,6 +432,31 @@ function startOwnerMarker(scratch: string, startedAt: string, heartbeatMs: numbe
   return { stop: () => clearInterval(heartbeat) };
 }
 
+/**
+ * One removal of `dir`, shared by every caller, retried a few times before it gives up.
+ *
+ * On SIGINT or SIGTERM the signal cleanup and the pass's own `finally` both remove the copy, and they meet: killing the
+ * test's process group ends the run in flight, so the body unwinds into its `finally` while the cleanup is still
+ * removing. Two recursive removals of one tree race (each can trip on an entry the other just took); the cleanup
+ * swallowed its error and re-raised the signal, and the process died with the copy left behind (CI, 2026-12-16). With
+ * one shared removal both callers wait on the same work, and the signal is re-raised only once it is done.
+ */
+export function sharedRemoval(dir: string, attempts = 3, delayMs = 50): () => Promise<void> {
+  let removal: Promise<void> | undefined;
+  const remove = async (): Promise<void> => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await rm(dir, { recursive: true, force: true });
+        return;
+      } catch (error) {
+        if (attempt >= attempts) throw error;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+  };
+  return () => (removal ??= remove());
+}
+
 const SIGNALS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
 
 /** Runs `body`; on SIGINT or SIGTERM `cleanup` runs first and the signal is re-raised so the process still dies by it. */
@@ -491,7 +516,8 @@ export async function runMutation(options: {
   let marker: { stop(): void } | undefined;
   // The marker is written inside this scope, so a failed write still removes the directory it was made in. The body runs
   // synchronously up to its first await, so the marker exists before any signal handler can run.
-  return withScratchSignalCleanup(async () => { marker?.stop(); killLiveGroups(); await rm(scratch, { recursive: true, force: true }); }, async () => {
+  const removeScratch = sharedRemoval(scratch);
+  return withScratchSignalCleanup(async () => { marker?.stop(); killLiveGroups(); await removeScratch(); }, async () => {
   try {
     marker = startOwnerMarker(scratch, startedAt, options.heartbeatMs ?? HEARTBEAT_MS);
     const copy = path.join(scratch, "tree");
@@ -578,7 +604,7 @@ export async function runMutation(options: {
     };
   } finally {
     marker?.stop();
-    await rm(scratch, { recursive: true, force: true });
+    await removeScratch();
   }
   });
 }

@@ -1,7 +1,7 @@
 import { Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import type { DeskRevision, DeskRun, DeskRunKey, DeskRunState } from "../../../../src/review/desk-run-types";
-import type { ReviewAttemptSummary, ReviewRound, ReviewSummary } from "../../../../src/review/review-entity";
+import { attemptRoundLabel, type ReviewAttemptSummary, type ReviewRound, type ReviewSummary } from "../../../../src/review/review-entity";
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toasts";
@@ -14,7 +14,8 @@ import type { ReviewLaunchModel } from "../review/ReviewLaunchDialog";
 import type { reviewPublish } from "../review/ReviewPublishDialog";
 import type { ReviewCard } from "../review/types";
 import { SavedReviewFacts } from "../review/ReviewOutcome";
-import { unavailableReviewModelMessage, unavailableReviewModels } from "../review/reviewTurn";
+import { attemptPrRound, unavailableReviewModelMessage, unavailableReviewModels } from "../review/reviewTurn";
+import type { DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import { ReviewWorkspace, type ReviewIntent } from "../review/ReviewWorkspace";
 import { RestartReviewDialog } from "../review/RestartReviewDialog";
 import { canContinueSessionReview, canRestartSessionReview } from "../review/sessionReviewControl";
@@ -60,7 +61,7 @@ function Rounds({ rounds, interruptedId, currentRange, onOpenOriginSession }: At
     <h3>Rounds</h3>
     <ol>{rounds.map(round => <li key={round.number} className="review-round">
       <div className="review-round-head">
-        <strong>Round {round.number}</strong>
+        <strong>Round {round.prRound ?? round.number}</strong>
         <span className="mono" title={`${round.baseSha} → ${round.headSha}`}>{short(round.baseSha)} → {short(round.headSha)}</span>
         <span>{round.attempts.length === 1 ? "1 attempt" : `${round.attempts.length} attempts`}</span>
       </div>
@@ -87,7 +88,8 @@ interface Props {
   /** Stops a running session review's turn (the composer's Stop for that session). */
   onStopSessionReview?: ((sessionId: string) => Promise<void>) | undefined;
   /** Abandons the current session round (`state open --fresh`) and starts a fresh one on the same revision. */
-  onRestartReview?: ((key: DeskRunKey, review: ReviewSummary, attempt: ReviewAttemptSummary) => Promise<void>) | undefined;
+  /** `options`: the restart's launch settings as the Restart dialog left them (its round limit); else the attempt's. */
+  onRestartReview?: ((key: DeskRunKey, review: ReviewSummary, attempt: ReviewAttemptSummary, options?: DeskReviewOptions) => Promise<void>) | undefined;
   onCheckReviewRouting?: ((sessionId: string) => Promise<void>) | undefined;
   onOpenReviewSession?: ((key: DeskRunKey, run: DeskRun) => Promise<void>) | undefined;
   onOpenFlow?: ((dir: string) => void) | undefined;
@@ -96,6 +98,8 @@ interface Props {
    * prompt for a fix round of the PR's Flow, for the caller that knows the PR has one.
    */
   onFixFindings?: ((card: ReviewCard, prompt: string, fixRoundPrompt: (flow: FixFindingsFlow) => string) => void) | undefined;
+  /** Runs `keryx review doctor --pr <this pull request>` in a terminal tab. */
+  onDiagnose?: ((repo: string, number: number) => void) | undefined;
   onRefresh: () => void;
   /** The board action's intent was taken by the review interface. */
   onIntentConsumed?: (() => void) | undefined;
@@ -108,7 +112,7 @@ interface Props {
 }
 
 /** One Review: its state, rounds timeline and the review interface of the PR's current range. */
-export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewModels, runCommand, publishCommand, onRunSnapshot, onAccessLost, onOpenOriginSession, onResumeReview, onStopSessionReview, onRestartReview, onCheckReviewRouting, onOpenReviewSession, onOpenFlow, onFixFindings, onRefresh, onIntentConsumed, onClose, width = 560, onResize, openBrowser = openReviewLink }: Props) {
+export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewModels, runCommand, publishCommand, onRunSnapshot, onAccessLost, onOpenOriginSession, onResumeReview, onStopSessionReview, onRestartReview, onCheckReviewRouting, onOpenReviewSession, onOpenFlow, onFixFindings, onDiagnose, onRefresh, onIntentConsumed, onClose, width = 560, onResize, openBrowser = openReviewLink }: Props) {
   const panelId = useId();
   const toast = useToast();
   const panel = useRef<HTMLElement>(null);
@@ -189,7 +193,7 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
     </header>
     {review.state === "time_expired" && <p className="review-detail-muted">The round reached its time limit. Start a new round to continue reviewing this pull request.</p>}
     <dl className="desk-run-facts">
-      <dt>Session round</dt><dd>{current.savedRound ?? current.round} · {state}</dd>
+      <dt>Session round</dt><dd>{attemptRoundLabel(current)} · {state}</dd>
     </dl>
     {facts}
   </section> : null;
@@ -208,6 +212,8 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
         <span className="grow" />
         {fix && onFixFindings && <Button type="button" size="sm" aria-label={`Fix findings of pull request #${review.number}`}
           onClick={() => onFixFindings(fix.card, fixFindingsPrompt(review, target, fix), flow => fixFindingsPrompt(review, target, fix, flow))}>Fix findings</Button>}
+        {onDiagnose && <Button type="button" size="sm" aria-label={`Diagnose review of pull request #${review.number}`}
+          title="Run keryx review doctor for this pull request in a terminal tab" onClick={() => onDiagnose(target.repo, review.number)}>Diagnose</Button>}
         {card && <ReviewBrowserLink className="btn review-icon-action review-pr-link" url={card.url} label="Open pull request" onOpen={openPullRequestLink}><Icon name="external" /></ReviewBrowserLink>}
         <IconButton ref={closeButton} onClick={onClose} label="Close review"><Icon name="x" size={16} /></IconButton>
       </div>
@@ -236,8 +242,9 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
         {restartButton}
       </Banner>}
       {restarting && restartAttempt && <RestartReviewDialog number={review.number} onClose={() => setRestarting(false)}
-        onConfirm={async () => {
-          await onRestartReview!(subject, review, restartAttempt);
+        options={restartAttempt.settings} prRound={attemptPrRound(restartAttempt)}
+        onConfirm={async options => {
+          await onRestartReview!(subject, review, restartAttempt, options);
           onRefresh();
         }} />}
       {review.state === "interrupted" ? <>
