@@ -141,8 +141,8 @@ export function savedEndpointFor(provider: string, configDir?: string): string |
 /**
  * The assistant chat's selection as the model choice a new chat session starts on, with the endpoint keryx shell saved
  * for its provider (`savedEndpointFor`). Read again for every new session (review r2 F-006), so a save in Settings →
- * Assistant or `keryx assistant config set chat.*` applies to the next New chat without a restart. Undefined when
- * either key is unset or the config cannot be used.
+ * Assistant or with `keryx assistant config set-chat-model` applies to the next New chat without a restart (`config set`
+ * refuses a lone `chat.provider` or `chat.model`). Undefined when either key is unset or the config cannot be used.
  */
 export function readAssistantChatChoice(dirs: { assistantDir?: string; configDir?: string } = {}): AcpModelChoice | undefined {
   const selection = readAssistantChatSelection(dirs.assistantDir);
@@ -152,6 +152,12 @@ export function readAssistantChatChoice(dirs: { assistantDir?: string; configDir
 /**
  * A model picked in the assistant chat is the chat's own choice: saved to `chat.provider` / `chat.model` of the assistant
  * config, never to keryx shell's saved provider/model (review r1 F-064). Throws with the reason when it cannot be saved.
+ *
+ * The save takes `config.json.lock` with a blocking wait on the ACP server's thread. That wait is bounded by another
+ * writer's critical section (a few file operations): a writer that died holding the lock is recognised by its pid and
+ * its lock broken at once (config-write.ts `CONFIG_LOCK_OPTIONS`). Only a lock that names no pid (left by an older
+ * keryx), or a holder stopped mid-write, can still hold the switch for the whole 5 s timeout (flow 542 review,
+ * highload F-001 of slice 13).
  */
 export function rememberAssistantChatModel(choice: AcpModelChoice, assistantDir?: string): void {
   const saved = setAssistantChatModel({ provider: choice.providerId, model: choice.modelId }, assistantDir);

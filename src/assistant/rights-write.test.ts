@@ -3,7 +3,8 @@
 // accepted one with no write bit and a revision one above the previous file. The running decider loads
 // the new file on its next request. Only the operator's command imports the writer.
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -317,21 +318,114 @@ describe("F-047: the read-only mode is applied on win32 too", () => {
     }
     expect(loadRights(dir)).toMatchObject({ ok: true, rights: { revision: 2 } });
   });
+
+  // Flow 542 review (logic F-001 of slice 13): the attribute was cleared for the rename and not put back when the rename
+  // failed, so the old file, still the one in use, was refused by the loader while the operator read "Nothing was written".
+  test("a rename that fails under win32 puts the old file's read-only mode back and reports nothing written", () => {
+    const file = putReadOnlyRights({ version: 1, revision: 3 });
+    const real = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
+    const rename = fs.renameSync;
+    let refused = 0;
+    const spy = spyOn(fs, "renameSync").mockImplementation(((from: fs.PathLike, to: fs.PathLike) => {
+      if (String(to) === file) {
+        refused += 1;
+        throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+      }
+      return rename(from, to);
+    }) as typeof fs.renameSync);
+    Object.defineProperty(process, "platform", { value: "win32" });
+    let result: ReturnType<typeof replaceRightsFile>;
+    try {
+      result = replaceRightsFile(JSON.stringify({ version: 1, default: "never" }), dir);
+    } finally {
+      Object.defineProperty(process, "platform", real);
+      spy.mockRestore();
+    }
+    expect(refused).toBe(1);
+    expect(result).toMatchObject({ ok: false, reason: "write-failed" });
+    expect(result).not.toHaveProperty("written");
+    expect(statSync(file).mode & 0o222).toBe(0);
+    expect(loadRights(dir)).toMatchObject({ ok: true, rights: { revision: 3 } });
+    expect(readdirSync(path.dirname(file)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
 });
+
+const FILE_LOCK = path.join(import.meta.dir, "../lib/file-lock.ts");
+const CONFIG_DIR = path.join(import.meta.dir, "../lib/config-dir.ts");
 
 // Review r1 F-065: the lock waited 5 s while a crashed holder's lock only became breakable after 10 s, so every write
 // failed for that window.
 describe("F-065: a crashed holder's lock is broken before the write gives up", () => {
-  test("a lock left 4 s ago by a process that died does not block the write", () => {
+  test("a lock left by a writer killed inside its section does not block the write", () => {
+    ensureAssistantDir(dir);
+    const lock = `${assistantRightsPath(dir)}.lock`;
+    const killed = Bun.spawnSync([
+      process.execPath,
+      "-e",
+      `const { withFileLock } = await import(${JSON.stringify(FILE_LOCK)}); withFileLock(${JSON.stringify(lock)}, () => process.kill(process.pid, "SIGKILL"));`,
+    ]);
+    expect(killed.signalCode).toBe("SIGKILL");
+    expect(existsSync(lock)).toBe(true);
+    const started = Date.now();
+    expect(replaceRightsFile(JSON.stringify({ version: 1 }), dir)).toMatchObject({ ok: true, revision: 1 });
+    expect(Date.now() - started).toBeLessThan(1_000);
+  }, 20_000);
+
+  test("a lock that names no holder (an older keryx's) is still broken once older than the default stale age", () => {
     ensureAssistantDir(dir);
     const lock = `${assistantRightsPath(dir)}.lock`;
     writeFileSync(lock, "dead-holder");
-    const old = new Date(Date.now() - 4_000);
+    const old = new Date(Date.now() - 11_000);
     utimesSync(lock, old, old);
-    const started = Date.now();
     expect(replaceRightsFile(JSON.stringify({ version: 1 }), dir)).toMatchObject({ ok: true, revision: 1 });
-    expect(Date.now() - started).toBeLessThan(4_000);
   });
+});
+
+// Flow 542 review (highload F-001): a 3 s age threshold let a waiter break a live but slow holder's lock. Both writers
+// then read the same revision, both wrote revision N+1 and both reported "saved", and one rights document was lost.
+describe("a live, slow rights writer's lock is never broken", () => {
+  test("a write that waits on a holder stalled for 3.6 s lands after it, one revision above, and loses nothing", async () => {
+    ensureAssistantDir(dir);
+    const file = assistantRightsPath(dir);
+    const ready = path.join(dir, "holder-ready");
+    // The other writer reads the revision on disk, stalls inside its section, then writes the next revision, the way a
+    // stopped or swapped-out `rights set` would.
+    const holder = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `const { readFileSync, writeFileSync } = await import("node:fs");
+         const { withFileLock } = await import(${JSON.stringify(FILE_LOCK)});
+         const { writeReadOnlyFileAtomic } = await import(${JSON.stringify(CONFIG_DIR)});
+         const file = ${JSON.stringify(file)};
+         const lock = file + ".lock";
+         const outcome = withFileLock(lock, () => {
+           const mine = readFileSync(lock, "utf8");
+           let revision = 0;
+           try { revision = JSON.parse(readFileSync(file, "utf8")).revision ?? 0; } catch {}
+           writeFileSync(${JSON.stringify(ready)}, "held");
+           Bun.sleepSync(3_600);
+           let intact = false;
+           try { intact = readFileSync(lock, "utf8") === mine; } catch {}
+           writeReadOnlyFileAtomic(file, JSON.stringify({ version: 1, revision: revision + 1, default: "never" }, null, 2) + "\\n");
+           return intact ? "intact" : "broken";
+         }, { timeoutMs: 5_000 });
+         process.stdout.write(String(outcome));`,
+      ],
+      { stdout: "pipe" },
+    );
+    const until = Date.now() + 10_000;
+    while (!existsSync(ready)) {
+      if (Date.now() > until) throw new Error("the slow holder never took the lock");
+      await Bun.sleep(5);
+    }
+    const mine = replaceRightsFile(JSON.stringify({ version: 1, default: "suggest-only", classes: { publish: "never" } }), dir);
+    expect(await holder.exited).toBe(0);
+    expect(await new Response(holder.stdout).text()).toBe("intact");
+    expect(mine).toMatchObject({ ok: true, revision: 2 });
+    const loaded = loadRights(dir);
+    expect(loaded).toMatchObject({ ok: true, rights: { revision: 2, default: "suggest-only", classes: { publish: "never" } } });
+  }, 20_000);
 });
 
 // Review r1 F-095: `revisionOnDisk` has a branch per way the previous file can be wrong.

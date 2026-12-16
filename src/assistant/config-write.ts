@@ -18,6 +18,13 @@ import type { AssistantConfig } from "./types";
 
 /** An interactive command must not wait the default 15 s for a contended lock. */
 const CONFIG_LOCK_TIMEOUT_MS = 5_000;
+/**
+ * A crashed writer's lock is broken at once, by its pid, so a write does not wait 5 s and fail while the lock ages past
+ * the default stale window (review r1 F-065; flow 542 review, highload F-002). A live writer's lock is never broken
+ * early, and a lock that names no pid keeps the default age rule. This also bounds the assistant chat's model switch, which takes this lock
+ * with a blocking wait on the ACP server's thread (src/commands/acp.ts `rememberAssistantChatModel`).
+ */
+const CONFIG_LOCK_OPTIONS = { timeoutMs: CONFIG_LOCK_TIMEOUT_MS, breakDeadHolder: true } as const;
 
 /** `stale`: the edit's precondition found the file changed since the caller read it, so nothing was written. */
 export type SaveConfigResult = { ok: true; config: AssistantConfig } | { ok: false; reason: string; stale?: true };
@@ -97,7 +104,7 @@ export function editAssistantConfigFile(
   } catch {
     return { ok: false, reason: `the directory of ${file} could not be created` };
   }
-  const result = withFileLock(`${file}.lock`, () => editLocked(file, edit, dir, precondition), { timeoutMs: CONFIG_LOCK_TIMEOUT_MS });
+  const result = withFileLock(`${file}.lock`, () => editLocked(file, edit, dir, precondition), CONFIG_LOCK_OPTIONS);
   return result ?? { ok: false, reason: `another write of ${file} holds its lock; try again` };
 }
 

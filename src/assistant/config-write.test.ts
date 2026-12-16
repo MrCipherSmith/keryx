@@ -120,3 +120,57 @@ describe("the Telegram block writer", () => {
     expect(readFileSync(assistantConfigPath(dir), "utf8")).toBe(before);
   });
 });
+
+// Review r1 F-065, flow 542 review (highload F-002, logic F-001 of slice 12): the config lock waited 5 s while a crashed
+// writer's lock became breakable only after the default 10 s, so every config write, the assistant chat's model switch
+// included, failed for that window. A crashed writer is recognised by its pid; a live writer's lock is never broken early.
+describe("F-065: the config lock and a writer that died holding it", () => {
+  const FILE_LOCK = path.join(import.meta.dir, "../lib/file-lock.ts");
+
+  test("a lock left by a writer killed inside its section does not hold the chat's model switch", () => {
+    putConfig({ deadlineSeconds: 90 });
+    const lock = `${assistantConfigPath(dir)}.lock`;
+    const killed = Bun.spawnSync([
+      process.execPath,
+      "-e",
+      `const { withFileLock } = await import(${JSON.stringify(FILE_LOCK)}); withFileLock(${JSON.stringify(lock)}, () => process.kill(process.pid, "SIGKILL"));`,
+    ]);
+    expect(killed.signalCode).toBe("SIGKILL");
+    expect(existsSync(lock)).toBe(true);
+    const started = Date.now();
+    expect(setAssistantChatModel({ provider: "ollama", model: "qwen" }, dir)).toMatchObject({ ok: true });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(loadAssistantConfig(dir)).toMatchObject({ ok: true, config: { chat: { provider: "ollama", model: "qwen" } } });
+  }, 20_000);
+
+  test("a live writer's lock is waited on, never broken, and the write lands after it", async () => {
+    putConfig({ deadlineSeconds: 90 });
+    const lock = `${assistantConfigPath(dir)}.lock`;
+    const ready = path.join(dir, "holder-ready");
+    const holder = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `const { readFileSync, writeFileSync } = await import("node:fs");
+         const { withFileLock } = await import(${JSON.stringify(FILE_LOCK)});
+         const lock = ${JSON.stringify(lock)};
+         const outcome = withFileLock(lock, () => {
+           const mine = readFileSync(lock, "utf8");
+           writeFileSync(${JSON.stringify(ready)}, "held");
+           Bun.sleepSync(3_600);
+           try { return readFileSync(lock, "utf8") === mine ? "intact" : "broken"; } catch { return "broken"; }
+         });
+         process.stdout.write(String(outcome));`,
+      ],
+      { stdout: "pipe" },
+    );
+    const until = Date.now() + 10_000;
+    while (!existsSync(ready)) {
+      if (Date.now() > until) throw new Error("the slow holder never took the lock");
+      await Bun.sleep(5);
+    }
+    expect(setAssistantConfigValue("deadlineSeconds", "60", dir)).toMatchObject({ ok: true });
+    expect(await holder.exited).toBe(0);
+    expect(await new Response(holder.stdout).text()).toBe("intact");
+  }, 20_000);
+});

@@ -30,10 +30,12 @@ import { loadRights, parseRights, type LoadRightsResult } from "./rights";
 /** An interactive command must not wait the default 15 s for a contended lock. */
 const RIGHTS_LOCK_TIMEOUT_MS = 5_000;
 /**
- * A lock older than this is a crashed holder's: the critical section is a few file operations. Below the timeout, so a
- * write waits a dead holder's lock out instead of failing for the whole stale window (review r1 F-065).
+ * A crashed holder's lock is broken at once, by its pid, so a write does not fail for the whole stale window (review r1
+ * F-065). A live holder's lock is never broken early: a short age threshold let a waiter overtake a slow holder, and
+ * both then saved the same revision while one document was lost (flow 542 review, highload F-001). A lock that names
+ * no pid keeps the default age rule.
  */
-const RIGHTS_LOCK_STALE_MS = 3_000;
+const RIGHTS_LOCK_OPTIONS = { timeoutMs: RIGHTS_LOCK_TIMEOUT_MS, breakDeadHolder: true } as const;
 
 export type ReplaceRightsFailure = "invalid-json" | "refused" | "unreadable" | "busy" | "write-failed";
 
@@ -136,6 +138,6 @@ export function replaceRightsFile(text: string, dir?: string, options: ReplaceRi
   } catch {
     return { ok: false, reason: "write-failed", detail: `the directory of ${file} could not be created` };
   }
-  const result = withFileLock(`${file}.lock`, () => writeLocked(document, file, dir, options), { timeoutMs: RIGHTS_LOCK_TIMEOUT_MS, staleMs: RIGHTS_LOCK_STALE_MS });
+  const result = withFileLock(`${file}.lock`, () => writeLocked(document, file, dir, options), RIGHTS_LOCK_OPTIONS);
   return result ?? { ok: false, reason: "busy", detail: `another write of ${file} holds its lock; try again` };
 }
