@@ -1,5 +1,5 @@
 # Keryx Operator Assistant: Specification
-Version: 0.3.1
+Version: 0.3.2
 
 Status: A0-A1 implemented (flow 540, PR 1529); A3 implemented in flow 541 (chat agent, Settings tab, CLI write verbs, section 6); A2 and A4 future. Parts that belong to A2 and A4 (automatic answers, circuit breaker, spend cap, several machines) are future. Where an existing seam is named, it was found in the code on main at bde606294.
 
@@ -137,6 +137,8 @@ Implemented in flow 541. Decided by the operator on 2026-12-15; the decisions ar
 - The root is `~/.keryx/assistant`, created when missing, and stays the root when a parent directory is a git repository. Both the TypeScript root resolution and the Desktop Rust side respect the pin.
 - The session sees every project and live session and keeps the full shell roster, including the unconfined `shell_exec`, under the session's permission mode (operator decision in review round 1, R21). It may act outside its workspace and on project files: `ask` asks for each such action, `trust` lifts approval for non-destructive ones, `auto` for all. `project_session_send` is how it acts through a project's own session; it is not the only way it can change a project.
 - The chat has its own model: `chat.provider` and `chat.model` of the assistant config when both are set, the shell's current selection otherwise. A model picked in the chat is saved to those keys and never to the shell's saved provider and model.
+- The keys are read again for every new chat session (`session/new`), so a save in Settings → Assistant or with `keryx assistant config set chat.*` applies to the next New chat of the running process, with no restart; a session already open keeps its model. A model picked in the chat carries over to the next session of the same process until a later save of the keys replaces it, also when the pick could not be saved.
+- The chat's selection keeps no endpoint of its own: it runs on the endpoint keryx shell saved for that provider, its `baseUrls` entry, else the saved `baseUrl` when the shell's saved provider is the same one (the rule `src/commands/review-desk-provider.ts` applies). A `--base-url` flag wins.
 
 ### 6.2 Tools
 
@@ -152,10 +154,10 @@ A `shell` profile session does not get these tools.
 
 Desktop delivery (`apps/desktop/src/assistant/sendToProject.ts`, `useAssistantDeliveries.ts`, `src-tauri/src/assistant_chat.rs`):
 
-- The client answers `{opened: true, sessionId, queued?: true}` or `{opened: false, reason}`. The reason starts with one of these words: `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`, `closed`, `timeout`. The answer is final: a queued text that its view drops later (the view or session closed first) is not reported again.
-- If the project's session is running a turn, the text goes into that session's composer queue and is sent once the turn ends; the answer is `opened` with `queued: true`. Otherwise the session takes it as a prompt at once.
+- Desktop's host answers keryx itself, once per request id, whichever view drives the chat: `{opened: true, sessionId, queued?: true, paused?: true}` or `{opened: false, reason}`. The reason starts with one of these words: `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`, `cancelled`, `closed`, `timeout`; each one means nothing was sent. `cancelled` is a send keryx withdrew (`$/cancel_request`: a stopped turn, or keryx's own wait running out) before a session took the text. The answer is final: a queued text that its view drops later (the view or session closed first) is not reported again.
+- If the project's session is busy (a turn, a command such as `/compact`, or a load holds its turn slot), the text goes into that session's composer queue and is sent once the session is free; the answer is `opened` with `queued: true`. When that queue is paused, the answer also carries `paused: true`: the text is sent only when the operator resumes that project's queue, and keryx's tool result says so. Otherwise the session takes it as a prompt at once.
 - Deliveries for one project view are taken one at a time, oldest first. At most 16 may wait for one view; beyond that the answer is `queue-full`.
-- Desktop waits 45 s for the project's session to take the text, then answers `timeout`. keryx's own wait for the client's answer is 60 s, so the tool gets a reason rather than silence.
+- Desktop waits 45 s for the project's session to take the text, then answers `timeout`. A text the session took is waited for up to a further 120 s for its report; when that report does not come, or the view closes first, the answer is a JSON-RPC error (code -32000) whose message says whether the text was sent is unknown, never that nothing was sent. keryx's own wait for the client's answer is 60 s: past it the tool reports that whether the text reached a session is unknown.
 
 ### 6.3 Approval relay
 
@@ -172,7 +174,7 @@ answer in either place -> one O_EXCL resolution file -> Telegram message shows t
 
 The relay waits for an answer in Telegram for at most `deadlineSeconds` from `config.json` (default 120, at most 3600; the same deadline as every other request). When it runs out, the relay leg says nothing and the chat card stays the only place to answer; the assistant closes the row `dropped` with reason `deadline-passed`, journals it, and edits the Telegram message to "Expired" without buttons. A press after the deadline is not an answer. The deadline never allows or denies anything.
 
-The running assistant reads `deadlineSeconds` again on every request, press and poll, as a session does when it asks, so `config set deadlineSeconds` holds without a restart. A posted row keeps the deadline it was posted with as an upper bound: a later raise never answers a row whose session already stopped waiting, and a lower value holds at once.
+The running assistant reads `deadlineSeconds` again on every request, press and poll, as a session does when it asks, so `config set deadlineSeconds` holds without a restart. The asking session stamps the deadline it waits with on the request (`deadlineMs`), and the assistant posts and judges the row by the shorter of that and the value config.json holds now; the escalation record keeps the deadline the row was posted with. So a raise between the ask and the post, or after the post, never posts or answers a row whose session already stopped waiting, and a lower value holds at once. A request written before the field is judged by the value read at the post, as before.
 
 "Running" means the process reports its own Telegram loop `active` in `<assistant dir>/telegram-state.json` (written by that process, keyed by its pid). A token or chat saved after the start is picked up on the next poll with no restart; until then, and while the loop's lock is held elsewhere or Telegram reports a conflict, the relay is unavailable and the chat card alone decides.
 
@@ -217,7 +219,7 @@ The assistant never answers a relayed request, under any rights file. With the p
 
 The contracts below are inline in this version. Machine-readable `schemas/*.json` for the rights file, `AssistantRequest` and `AssistantDecision` are produced in task A0.2 and referenced from here when they exist.
 
-`AssistantRequest`: `id`, `sessionId`, `project`, `class`, `kind`, `tool`, `args`, `reason`, `raisedAt`, `sessionStateRef`.
+`AssistantRequest`: `id`, `sessionId`, `project`, `class`, `kind`, `tool`, `args`, `reason`, `raisedAt`, `sessionStateRef`; optional `sessionName`, `asker` and `deadlineMs` (the deadline in ms the asking session waits with, a positive whole number, stamped when it asks).
 
 `AssistantDecision`: `requestId`, `outcome` (`answered` | `escalated` | `dropped`), `answer`, `ruleMatched`, `rightsVersion`, `model`, `decidedBy` (`assistant` | `operator`), `decidedAt`.
 

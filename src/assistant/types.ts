@@ -91,6 +91,17 @@ export interface AssistantRequest {
   sessionName?: string;
   /** Absent for an ordinary session. `assistant-chat` puts the row in the floor whatever its stored class. */
   asker?: AssistantAsker;
+  /**
+   * How long the asking session waits, in ms, stamped when it asks (review r2 F-020). The assistant posts and
+   * answers the row under the shorter of this and the deadline config.json holds now, so a deadline raised between
+   * the ask and the post never answers a row its session already gave up on. Absent on rows written before it.
+   */
+  deadlineMs?: number;
+}
+
+/** The deadline a row is judged by: the shorter of the one its session waits with (when stamped) and `liveMs`. */
+export function rowDeadlineMs(request: Pick<AssistantRequest, "deadlineMs">, liveMs: number): number {
+  return request.deadlineMs === undefined ? liveMs : Math.min(request.deadlineMs, liveMs);
 }
 
 export type AssistantAnswer = { decision: "allow" | "deny" } | { decision: "other"; text: string };

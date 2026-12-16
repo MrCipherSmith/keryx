@@ -128,6 +128,28 @@ export function readAssistantChatSelection(assistantDir?: string, warn?: (line: 
 }
 
 /**
+ * The endpoint keryx shell saved for `provider`: its per-provider `baseUrls` entry, else the saved `baseUrl` when the
+ * shell's saved provider is the same one. The rule `makeDeskReviewProvider` (./review-desk-provider.ts) applies; the
+ * assistant chat's own selection keeps no endpoint of its own, so it is resolved by this rule (review r2 F-037).
+ */
+export function savedEndpointFor(provider: string, configDir?: string): string | undefined {
+  const saved = loadShellConfig(configDir);
+  const endpoint = saved.baseUrls?.[provider] ?? (saved.provider === provider ? saved.baseUrl : undefined);
+  return typeof endpoint === "string" && endpoint.length > 0 ? endpoint : undefined;
+}
+
+/**
+ * The assistant chat's selection as the model choice a new chat session starts on, with the endpoint keryx shell saved
+ * for its provider (`savedEndpointFor`). Read again for every new session (review r2 F-006), so a save in Settings →
+ * Assistant or `keryx assistant config set chat.*` applies to the next New chat without a restart. Undefined when
+ * either key is unset or the config cannot be used.
+ */
+export function readAssistantChatChoice(dirs: { assistantDir?: string; configDir?: string } = {}): AcpModelChoice | undefined {
+  const selection = readAssistantChatSelection(dirs.assistantDir);
+  return selection === undefined ? undefined : acpModelChoice(selection.provider, selection.model, savedEndpointFor(selection.provider, dirs.configDir));
+}
+
+/**
  * A model picked in the assistant chat is the chat's own choice: saved to `chat.provider` / `chat.model` of the assistant
  * config, never to keryx shell's saved provider/model (review r1 F-064). Throws with the reason when it cannot be saved.
  */
@@ -267,7 +289,8 @@ export async function resolveAcpProvider(
   const startup = await resolveTuiStartup({
     providerArg: chat?.provider ?? parsed.provider,
     modelArg: chat?.model ?? parsed.model,
-    baseUrl: parsed.baseUrl,
+    // The assistant chat's selection runs on the endpoint keryx shell saved for its provider; `--base-url` still wins.
+    baseUrl: parsed.baseUrl ?? (chat !== undefined ? savedEndpointFor(chat.provider, deps.configDir) : undefined),
     // No picker over this wire — see the doc comment above.
     detect: async () => [],
     configDir: deps.configDir,
@@ -607,6 +630,8 @@ export async function acpCommand(args: string[]): Promise<void> {
       // An explicit model switch is keryx shell's saved selection too (the keys its /model saves); in the
       // assistant chat it is the chat's own (chat.provider/chat.model), never the shell's.
       rememberModel: rememberModelFor(profile),
+      // The assistant chat reads its own selection again for every new session (review r2 F-006).
+      ...(profile === "assistant" ? { newSessionModel: () => readAssistantChatChoice() } : {}),
           }
         : { providerUnavailable: resolution.message, providerId: "", modelId: "" }),
       agentInfo: { name: "keryx", version: packageJson.version },
@@ -693,7 +718,9 @@ created owner-only when missing) whatever cwd the client sends, also when a
 parent directory is a git repository. The chat has its own model: it starts on
 chat.provider/chat.model of the assistant config when both are set (flags win),
 on keryx shell's saved selection otherwise, and a model picked in the chat is
-saved to those keys, never to keryx shell's.
+saved to those keys, never to keryx shell's. Those keys are read again for every
+new chat session, so a change made while the chat runs applies to its next
+session; the endpoint is the one keryx shell saved for that provider.
 initialize reports the profile in _meta.keryx, and _keryx/info answers
 the version, profile and extensions in either profile. An unknown profile
 exits with status 2.

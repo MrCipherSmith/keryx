@@ -491,12 +491,39 @@ describe("F-004 — a text the project session queued is reported as queued, nev
       expect(result.status).toBe("completed");
       const body = JSON.parse(result.output) as Record<string, unknown>;
       expect(body).toMatchObject({ sent: false, queued: true, project: alpha, sessionId: "alpha-session-1" });
-      expect(String(body["note"])).toContain("queued behind the running turn");
+      expect(body["paused"]).toBeUndefined();
+      expect(String(body["note"])).toContain("until that session is free");
       expect(String(body["note"])).toContain("lost if the session closes first");
     } finally {
       await h.end();
     }
   }, TIMEOUT_MS);
+
+  // Review r2 F-028 (the keryx half of the T19/T20 contract): Desktop answers `paused: true` beside `queued: true`
+  // when the project's queue is paused; such a text is sent only when the operator resumes that queue.
+  test("a text queued in a paused queue says it waits for the operator's resume, never that it is sent when the turn ends", async () => {
+    const entry: ProjectEntry = { projectId: "id-a", path: "/work/alpha", displayName: "alpha", state: "active", registeredAt: "2026-12-15T00:00:00.000Z" };
+    const [, , send] = assistantTools({
+      listProjects: () => [entry],
+      listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
+      sendToProject: async () => ({ kind: "result", result: { opened: true, sessionId: "s1", queued: true, paused: true } }),
+    });
+    const result = await send!.invoke({ project: "alpha", text: "hi" });
+    expect(result.isError).toBe(false);
+    const body = JSON.parse(result.output) as Record<string, unknown>;
+    expect(body).toMatchObject({ sent: false, queued: true, paused: true, project: "/work/alpha", sessionId: "s1" });
+    const note = String(body["note"]);
+    expect(note).toContain("paused queue");
+    expect(note).toContain("until the operator resumes that project's queue");
+    expect(note).not.toContain("when that turn ends");
+    expect(note).not.toContain("sent then");
+  });
+
+  test("the tool description tells the model what a paused queue means", () => {
+    const [, , send] = assistantTools({ listProjects: () => [], listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }) });
+    expect(send!.definition.description).toContain("`paused: true`");
+    expect(send!.definition.description).toContain("until the operator resumes that queue");
+  });
 
   test("a text the session took now stays sent: true with no queued flag", async () => {
     const entry: ProjectEntry = { projectId: "id-a", path: "/work/alpha", displayName: "alpha", state: "active", registeredAt: "2026-12-15T00:00:00.000Z" };
@@ -526,6 +553,53 @@ describe("F-027 — the assistant's registry reads are bounded; a path that does
     expect(rows.find((row) => row.path === alpha)).toMatchObject({ stale: true, state: "active" });
     expect(rows.find((row) => row.path === beta)?.stale).toBeUndefined();
     expect(warnings.join(" ")).toContain("did not answer");
+  });
+
+  // Review r2 F-021 / F-035: an abandoned check holds a file-system worker until the mount answers, so repeated
+  // calls must not start another check for a path whose earlier one is still in flight.
+  test("a path whose check is still in flight gets no second check, however many calls arrive", async () => {
+    const { configDir, alpha, beta } = machine(true);
+    const started = new Map<string, number>();
+    const release: ((answer: boolean) => void)[] = [];
+    const initialized = (projectPath: string): Promise<boolean> => {
+      started.set(projectPath, (started.get(projectPath) ?? 0) + 1);
+      return projectPath === alpha ? new Promise<boolean>((resolve) => release.push(resolve)) : Promise.resolve(true);
+    };
+    for (let call = 0; call < 5; call += 1) {
+      const rows = await listProjectsBounded(configDir, () => undefined, { timeoutMs: 20, initialized });
+      expect(rows.find((row) => row.path === alpha)?.stale).toBe(true);
+      expect(rows.find((row) => row.path === beta)?.stale).toBeUndefined();
+    }
+    expect(started.get(alpha)).toBe(1);
+    expect(started.get(beta)).toBe(5);
+
+    // Once the mount answers, the check is forgotten: the next call checks the path again.
+    for (const resolve of release.splice(0)) resolve(false);
+    // Let the settled check's own clean-up run (a macrotask turn drains its microtasks); no time passes.
+    await new Promise((resolve) => setImmediate(resolve));
+    const again = await listProjectsBounded(configDir, () => undefined, { timeoutMs: 20, initialized });
+    expect(again.find((row) => row.path === alpha)?.stale).toBe(true);
+    expect(started.get(alpha)).toBe(2);
+  });
+
+  test("a check still in flight that answers within a later call's deadline gives that call a fresh state", async () => {
+    const { configDir, alpha } = machine();
+    let calls = 0;
+    let answer: ((value: boolean) => void) | undefined;
+    const initialized = (): Promise<boolean> => {
+      calls += 1;
+      return new Promise<boolean>((resolve) => {
+        answer = resolve;
+      });
+    };
+    const first = await listProjectsBounded(configDir, () => undefined, { timeoutMs: 20, initialized });
+    expect(first.find((row) => row.path === alpha)?.stale).toBe(true);
+    const second = listProjectsBounded(configDir, () => undefined, { timeoutMs: 2_000, initialized });
+    answer?.(false);
+    const rows = await second;
+    expect(rows.find((row) => row.path === alpha)).toMatchObject({ state: "missing" });
+    expect(rows.find((row) => row.path === alpha)?.stale).toBeUndefined();
+    expect(calls).toBe(1);
   });
 
   test("a path that answers 'not a project' is missing, not stale", async () => {

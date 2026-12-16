@@ -7,7 +7,10 @@
 // special-case the assistant tools only); the assistant's own tools read the registry file, then check the
 // paths asynchronously under one shared deadline. An entry whose check has not answered by then keeps the
 // state the registry last recorded and is marked `stale`, so the tool still answers and says what it did not
-// confirm. The abandoned check is left to the OS: it holds one libuv thread until the mount answers.
+// confirm. An abandoned check cannot be cancelled: it holds one thread of the runtime's file-system worker pool
+// until the mount answers. So a check still in flight is remembered per path (review r2 F-021, F-035): a later call
+// races that same check against its own deadline instead of starting another, and the entry is dropped once the
+// check settles. However many calls arrive, a path that does not answer holds at most one worker.
 
 import { stat } from "node:fs/promises";
 import path from "node:path";
@@ -34,6 +37,33 @@ async function isInitialized(projectPath: string): Promise<boolean> {
   }
 }
 
+type PathCheck = (projectPath: string) => Promise<boolean>;
+
+/** Checks still in flight, per checker and path. A checker's map lives as long as the checker does. */
+const checksInFlight = new WeakMap<PathCheck, Map<string, Promise<boolean>>>();
+
+/**
+ * The check of `projectPath`: the one still in flight for it, or a new one that is remembered until it settles. A
+ * check that throws is a path that is not there, the same as the shared helper.
+ */
+function checkOnce(initialized: PathCheck, projectPath: string): Promise<boolean> {
+  let inFlight = checksInFlight.get(initialized);
+  if (inFlight === undefined) {
+    inFlight = new Map();
+    checksInFlight.set(initialized, inFlight);
+  }
+  const running = inFlight.get(projectPath);
+  if (running !== undefined) return running;
+  const pending = inFlight;
+  const check = initialized(projectPath)
+    .catch(() => false)
+    .finally(() => {
+      if (pending.get(projectPath) === check) pending.delete(projectPath);
+    });
+  pending.set(projectPath, check);
+  return check;
+}
+
 /** The registry's entries exactly as recorded: one small file read, no check of any project path. */
 export function lastKnownProjects(dir: string | undefined, onWarn: (message: string) => void): readonly ProjectEntry[] {
   return loadProjectRegistry(dir, onWarn).projects;
@@ -56,8 +86,7 @@ export async function listProjectsBounded(
   try {
     const rows = await Promise.all(
       entries.map(async (entry): Promise<AssistantProjectRow> => {
-        // A check that throws is a path that is not there, the same as the shared helper.
-        const answer = await Promise.race([initialized(entry.path).catch(() => false), deadline]);
+        const answer = await Promise.race([checkOnce(initialized, entry.path), deadline]);
         if (answer === TIMED_OUT) return { ...entry, stale: true };
         return { ...entry, state: answer ? "active" : "missing" };
       }),

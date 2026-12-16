@@ -584,7 +584,7 @@ is what the keryx desktop app launches, and is open to any ACP client:
   `_meta.keryx.terminalResults: true` in its `initialize` client capabilities.
 
 `assistant` is the operator assistant's chat, which the desktop app launches
-for its Assistant view. It behaves as `shell` in every point above, with two
+for its Assistant view. It behaves as `shell` in every point above, with these
 differences:
 
 - **Root:** every session is bound to the assistant workspace
@@ -604,17 +604,35 @@ differences:
   not hold, the tool returns an error and nothing is asked or sent. The
   request is listed in `_meta.keryx.extensions` of this profile only.
 
-  Desktop answers `{opened: true, sessionId, queued?: true}` or `{opened: false,
-  reason}`. When the project's session is running a turn, the text goes into
-  that session's composer queue and the answer carries `queued: true`. At most
-  16 texts wait for one project view (more answer `queue-full`), and Desktop
-  answers `timeout` after 45 s. A refusal reason starts with one of `invalid`,
-  `path-missing`, `open-failed`, `queue-full`, `not-ready`, `closed`, `timeout`.
+  Desktop answers once per request: `{opened: true, sessionId, queued?: true,
+  paused?: true}` or `{opened: false, reason}`. When the project's session is
+  busy (a turn, a command such as `/compact`, or a load), the text goes into
+  that session's composer queue and the answer carries `queued: true`; it is
+  sent when the session is free. When that queue is paused the answer also
+  carries `paused: true`: the text is sent only when the operator resumes that
+  project's queue, and the tool result says so (`sent: false, queued: true,
+  paused: true`). At most 16 texts wait for one project view (more answer
+  `queue-full`), and Desktop answers `timeout` when the session has not taken
+  the text after 45 s. A refusal reason starts with one of `invalid`,
+  `path-missing`, `open-failed`, `queue-full`, `not-ready`, `cancelled` (keryx
+  withdrew the send before a session took it), `closed`, `timeout`; each means
+  nothing was sent. A text the session took but did not report on within a
+  further 120 s, or whose view closed first, is answered with a JSON-RPC error
+  (code `-32000`) saying whether it was sent is unknown. keryx waits 60 s for
+  the answer, then reports that whether the text reached a session is unknown.
+- **Model:** the chat starts on `chat.provider`/`chat.model` of the assistant
+  config when both are set (flags win), on keryx shell's saved selection
+  otherwise; a model picked in the chat is saved to those keys. They are read
+  again for every new session, so a change saved while the chat runs applies
+  to its next session. The endpoint is the one keryx shell saved for that
+  provider (its `baseUrls` entry, else the saved `baseUrl` when the shell's
+  saved provider is the same one); `--base-url` wins.
 - **Approvals:** an approval the session raises is also written to the
   assistant's inbox with asker `assistant-chat` and posted to the assistant's
   Telegram topic without a model call; the assistant never answers it. The
   relay waits for `deadlineSeconds` of the assistant's `config.json` (default
-  120); after that the chat card is the only place to answer, and the row is
+  120), as read when the approval was raised (a later raise does not extend
+  it); after that the chat card is the only place to answer, and the row is
   closed `dropped` (`deadline-passed`).
 
 Any other value of `--profile` is a usage error: keryx exits with status 2
@@ -3407,7 +3425,7 @@ keryx assistant rights set < rights.json
 | `telegram set-chat <chatId> <allowedUserId,...>` | Save the supergroup (forum) the assistant's topic lives in and the Telegram user ids whose presses and replies count. Nobody else can answer; with no list, nobody can. |
 | `telegram set-users <allowedUserId,...>` | Replace only the allowed Telegram user ids, keeping the chat. Every id must be a positive whole number. A running assistant uses the new list from its next press or poll. |
 | `telegram set-topic "<topic name>"` | Name the assistant's forum topic (at most 128 characters). Without it the topic is `<hostname> assistant`. |
-| `config set <key> <value>` | Change one setting in the assistant's `config.json`: `deadlineSeconds` (1–3600), `tiers.triage` or `tiers.judgement` (`light` or `standard`), `telegram.topicName`, `chat.provider`, `chat.model`. The value is checked by the same rules the assistant applies when it loads the file. An unknown key or a bad value is refused by name, exits 1, and leaves the file as it was. A running assistant uses the new deadline, tiers and topic name from its next request, press or poll, with no restart. `chat.provider` and `chat.model` choose the provider and model of the assistant's own chat (`keryx acp --profile assistant`), as Settings → Assistant does; each is a name of at most 200 characters with no spaces, and an empty value means not chosen. They never change the model of `keryx shell` or of project sessions, and the request decider keeps resolving its model from the tiers. |
+| `config set <key> <value>` | Change one setting in the assistant's `config.json`: `deadlineSeconds` (1–3600), `tiers.triage` or `tiers.judgement` (`light` or `standard`), `telegram.topicName`, `chat.provider`, `chat.model`. The value is checked by the same rules the assistant applies when it loads the file. An unknown key or a bad value is refused by name, exits 1, and leaves the file as it was. A running assistant uses the new deadline, tiers and topic name from its next request, press or poll, with no restart. `chat.provider` and `chat.model` choose the provider and model of the assistant's own chat (`keryx acp --profile assistant`), as Settings → Assistant does; each is a name of at most 200 characters with no spaces, and an empty value means not chosen. The chat reads them for every new chat session, so a running chat uses them from its next session. They never change the model of `keryx shell` or of project sessions, and the request decider keeps resolving its model from the tiers. |
 | `config show [--json]` | Print the assistant's settings as it loads `config.json`: the file's path (or that the defaults apply), `deadlineSeconds`, `tiers.triage`, `tiers.judgement`, the breaker, the Telegram chat id, allowed user ids and topic name (`(not set)` / `(default)` when absent), and `chat.provider` and `chat.model` (`(not chosen)` when absent). It never prints the bot token, which is not in `config.json`. A file the assistant would refuse is reported with its reason and exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, config: { deadlineSeconds, tiers, breaker, telegram: { chatId, allowedUserIds, topicName }, chat: { provider, model } } }` (`chatId`, `topicName`, `provider` and `model` `null`, `allowedUserIds` `[]` when not set), or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
 | `rights show [--json]` | Print the rights file: its path, `revision`, the default, the per-class and per-project rights, and the floor classes. With no file, every class is `suggest-only`. A file the assistant would refuse (a write bit, invalid content) is reported with exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, revision, rightsVersion, floorClasses, rights }`, or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
 | `rights set` | Replace the rights file with the JSON document read from standard input (`keryx assistant rights set < rights.json`). The document is checked by the assistant's own loader rules: one that sets a floor class or `"default"` to `"answer"` is refused, naming the class, and nothing is written. An accepted file is written read-only (mode `0444`, replacing the old read-only file in one step) with `revision` one above the previous file's; any `revision` in the input is replaced. The running assistant reads it on its next request; the assistant itself never writes this file. Unparseable input exits 2, a refusal 1. |

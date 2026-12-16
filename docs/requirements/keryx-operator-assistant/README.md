@@ -1,5 +1,5 @@
 # Keryx Operator Assistant
-Version: 0.3.1
+Version: 0.3.2
 
 **Status: A0-A1 implemented (flow 540, PR 1529); A3 implemented (flow 541); A2 and A4 future.** Suggest-only operation through Telegram, the read-only Shell surface, the assistant's own journal, the Desktop assistant chat (a full agent above projects) and the Assistant tab in the global Settings with its CLI write verbs are in the code (R17, R18, R20-R26). A3 was reshaped by the operator on 2026-12-15. Automatic answers (A2) and several machines (A4) are `future`. Limits of what shipped are listed in the specification, section "Known gaps after A0-A1".
 

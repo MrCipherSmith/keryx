@@ -202,7 +202,10 @@ export async function askViaAssistant(request: AssistantRequest, deps: AskViaAss
   try {
     // The same live read the running assistant makes on every press and poll (config.ts currentDeadlineMs).
     const deadlineMs = deps.deadlineMs ?? currentDeadlineMs(deps.dir);
-    const submitted = submitRequest(request, deps.dir);
+    // The row carries the deadline this session waits with, so the assistant never answers it after the session
+    // gave up, whatever config.json says by the time the row is posted (review r2 F-020).
+    const stamped: AssistantRequest = Number.isSafeInteger(deadlineMs) && deadlineMs > 0 ? { ...request, deadlineMs } : request;
+    const submitted = submitRequest(stamped, deps.dir);
     if (!submitted.ok) return { kind: "fall-back-to-human", reason: submitted.reason };
     const outcome = await awaitResolution(request.id, {
       deadlineMs,

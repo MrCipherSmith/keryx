@@ -63,7 +63,7 @@ import { loadRights } from "./rights";
 import type { AssistantTelegramConfig } from "./telegram-config";
 import { sendToAssistantTopic } from "./telegram-topic";
 import { isRequestId } from "./store";
-import { ANSWERED_IN_CHAT_REASON, isAssistantChatRequest, isFloorClass, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
+import { ANSWERED_IN_CHAT_REASON, isAssistantChatRequest, isFloorClass, rowDeadlineMs, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
 
 /** `(kind, detail)`: a short fact the process may log. Never carries a token or a request body. */
 export type TelegramEventSink = (kind: string, detail: string) => void;
@@ -222,8 +222,9 @@ export interface EscalationRecord {
   /** The buttons the message offered. A press of any other verb is refused. Absent: the kind's verbs without Allow. */
   verbs?: CallbackVerb[];
   /**
-   * The session deadline in ms when the message was posted (the session read the same value when it asked). A press
-   * is judged by the shorter of this and the deadline config.json holds now, so a deadline raised later never
+   * The row's deadline in ms when the message was posted: the one its session stamped when it asked, or the one
+   * config.json held at the post when shorter or when the row carries none (review r2 F-020). A press is judged by
+   * the shorter of this, the row's own and the deadline config.json holds now, so a deadline raised later never
    * answers a row whose session already stopped waiting (review r1 F-015). Absent on records written before it.
    */
   deadlineMs?: number;
@@ -576,7 +577,10 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
     }
 
     const base: DecisionBase = { request: row, ruleMatched: null, rightsVersion: rightsVersion(), model: null };
-    const endsAt = Date.parse(row.raisedAt) + deps.deadlineMs;
+    // The deadline the row's session waits with (stamped when it asked), never longer than the one config.json
+    // holds now: a raise between the ask and this post must not outlast the session (review r2 F-020).
+    const deadlineMs = rowDeadlineMs(row, deps.deadlineMs);
+    const endsAt = Date.parse(row.raisedAt) + deadlineMs;
     /** A deadline that passed before the post closes the row `dropped` (see the header for the status choice). */
     const expire = (note: string): void => {
       const closed = resolveRequest(row.id, { status: "dropped", reason: "deadline-passed-before-send" }, deps.dir);
@@ -640,7 +644,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
           rightsVersion: base.rightsVersion,
           ...(suggestion === undefined ? {} : { suggestion: { verdict: suggestion.verdict, reason: suggestion.reason } }),
           verbs: rendered.verbs,
-          ...(Number.isSafeInteger(deps.deadlineMs) && deps.deadlineMs > 0 ? { deadlineMs: deps.deadlineMs } : {}),
+          ...(Number.isSafeInteger(deadlineMs) && deadlineMs > 0 ? { deadlineMs } : {}),
         },
         deps.dir,
       );

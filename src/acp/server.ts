@@ -288,6 +288,14 @@ export interface AcpServerOptions {
    */
   readonly rememberModel?: (choice: AcpModelChoice) => void;
   /**
+   * The model a NEW session starts on, read again for every `session/new` (the assistant profile:
+   * `chat.provider`/`chat.model` of the assistant config, review r2 F-006), so a save made while the process
+   * runs applies to the next session without a restart. It wins over the model last picked on this connection
+   * when it changed since that pick; an in-chat pick it has not been changed since carries over as before.
+   * Undefined, or a reader that throws: the remembered pick, else the launch model. Absent: never consulted.
+   */
+  readonly newSessionModel?: () => AcpModelChoice | undefined;
+  /**
    * The longest a `session/new`/`session/load` waits for the model list
    * (flow 288, T14). `DEFAULT_MODEL_LIST_TIMEOUT_MS` otherwise.
    */
@@ -1740,6 +1748,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * the launch model, which is itself the saved selection unless flags said otherwise.
    */
   let rememberedValue: string | undefined;
+  /** `options.newSessionModel`'s value right after the last explicit pick: a different value later is a newer save. */
+  let configuredAtRemember: string | undefined;
+  function readNewSessionModel(): AcpModelChoice | undefined {
+    if (options.newSessionModel === undefined) return undefined;
+    try {
+      return options.newSessionModel();
+    } catch (error) {
+      options.logError(`acp: the configured model for a new session cannot be read (${error instanceof Error ? error.message : String(error)})`);
+      return undefined;
+    }
+  }
 
   function launchModel(method: string): SessionModel {
     return {
@@ -1984,11 +2003,32 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     } catch (error) {
       options.logError(`acp: could not save ${choice.value} as the default model (${error instanceof Error ? error.message : String(error)})`);
     }
+    configuredAtRemember = readNewSessionModel()?.value;
     return sessionModels.get(sessionId) ?? next;
   }
 
-  /** A NEW session starts on the remembered model when it is still available; otherwise it keeps the launch model. */
+  /**
+   * A NEW session starts on the configured model (`options.newSessionModel`) when it changed since the last pick
+   * on this connection, else on the remembered model when it is still available; otherwise it keeps the launch model.
+   */
   async function startOnRememberedModel(sessionId: string, method: string): Promise<void> {
+    if (sessionModels.has(sessionId)) return;
+    const configured = readNewSessionModel();
+    if (configured !== undefined && (rememberedValue === undefined || configured.value !== configuredAtRemember)) {
+      // The launch model was built from the same selection at start, with its endpoint.
+      if (configured.value === launchChoice.value) return;
+      const ticket = beginSwitch(sessionId);
+      // A configured model need not be in the listed choices (the launch model need not be either), but a listed
+      // one brings the endpoint the picker found for it when the configured one names none.
+      const listed = findAcpModelChoice(await modelChoices(sessionId, method), configured.value, false);
+      const choice = configured.baseUrl === undefined && listed?.baseUrl !== undefined ? listed : configured;
+      const built = await bindChoice(choice, method);
+      if (typeof built !== "string") {
+        applySwitch(sessionId, ticket, { choice, binding: built });
+        return;
+      }
+      options.logError(`acp: the configured model ${configured.value} cannot run (${built}); the session starts on ${rememberedValue ?? launchChoice.value}`);
+    }
     const value = rememberedValue;
     if (value === undefined || value === launchChoice.value || sessionModels.has(sessionId)) return;
     const ticket = beginSwitch(sessionId);

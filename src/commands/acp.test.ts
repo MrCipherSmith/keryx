@@ -20,6 +20,7 @@ import type { SessionSyncSenderOptions, startSessionSyncSender } from "../sessio
 import { resetSessionSyncStatusFeed, subscribeSessionSyncStatus } from "../session/sync/status";
 import {
   parseAcpArgs,
+  readAssistantChatChoice,
   readAssistantChatSelection,
   rememberAcpModel,
   rememberModelFor,
@@ -464,6 +465,45 @@ describe("F-064 — the assistant chat has its own model, apart from keryx shell
     const viaShell = recordingFactory();
     const fallback = await resolveAcpProvider({}, { configDir: dir, makeProvider: viaShell.make, loadFixture: neverFixture });
     expect(fallback).toMatchObject({ providerId: "ollama", modelId: "shell-model", source: "shell-config" });
+  });
+
+  // Review r2 F-037: the chat's selection keeps no endpoint of its own, so a restart resolves it by keryx shell's rule.
+  const GATEWAY = "https://deepseek.internal.example";
+
+  test("a picked model with a saved per-provider endpoint (auth.json baseUrls) restarts on that endpoint", async () => {
+    const dir = configDir({ provider: "ollama", model: "shell-model", baseUrls: { deepseek: GATEWAY } });
+    rememberModelFor("assistant", { shellConfigDir: dir, assistantDir: dir })(acpModelChoice("deepseek", "deepseek-chat", GATEWAY));
+    const made = recordingFactory();
+    const restarted = await resolveAcpProvider({}, { configDir: dir, assistantChat: readAssistantChatSelection(dir), makeProvider: made.make, loadFixture: neverFixture });
+    expect(restarted).toMatchObject({ kind: "ready", providerId: "deepseek", modelId: "deepseek-chat", source: "assistant-config" });
+    expect(made.calls).toEqual([{ name: "deepseek", model: "deepseek-chat", baseUrl: GATEWAY }]);
+  });
+
+  test("chat.provider equal to keryx shell's saved provider runs on the shell's saved endpoint", async () => {
+    const dir = configDir({ provider: "deepseek", model: "deepseek-chat", baseUrl: GATEWAY });
+    const made = recordingFactory();
+    await resolveAcpProvider({}, { configDir: dir, assistantChat: { provider: "deepseek", model: "deepseek-reasoner" }, makeProvider: made.make, loadFixture: neverFixture });
+    expect(made.calls).toEqual([{ name: "deepseek", model: "deepseek-reasoner", baseUrl: GATEWAY }]);
+  });
+
+  test("another provider's saved endpoint is never applied, and --base-url still wins", async () => {
+    const dir = configDir({ provider: "ollama", model: "shell-model", baseUrl: "http://ollama.lan:11434" });
+    const plain = recordingFactory();
+    await resolveAcpProvider({}, { configDir: dir, assistantChat: { provider: "deepseek", model: "deepseek-chat" }, makeProvider: plain.make, loadFixture: neverFixture });
+    expect(plain.calls).toEqual([{ name: "deepseek", model: "deepseek-chat", baseUrl: undefined }]);
+
+    const flagged = recordingFactory();
+    await resolveAcpProvider({ baseUrl: "https://flag.example" }, { configDir: configDir({ baseUrls: { deepseek: GATEWAY } }), assistantChat: { provider: "deepseek", model: "deepseek-chat" }, makeProvider: flagged.make, loadFixture: neverFixture });
+    expect(flagged.calls[0]?.baseUrl).toBe("https://flag.example");
+  });
+
+  test("readAssistantChatChoice gives the configured pair with that endpoint, read anew on every call", () => {
+    const dir = configDir({ baseUrls: { deepseek: GATEWAY } });
+    expect(readAssistantChatChoice({ assistantDir: dir, configDir: dir })).toBeUndefined();
+    rememberModelFor("assistant", { shellConfigDir: dir, assistantDir: dir })(acpModelChoice("deepseek", "deepseek-chat"));
+    expect(readAssistantChatChoice({ assistantDir: dir, configDir: dir })).toEqual(acpModelChoice("deepseek", "deepseek-chat", GATEWAY));
+    rememberModelFor("assistant", { shellConfigDir: dir, assistantDir: dir })(acpModelChoice("openai", "gpt-x"));
+    expect(readAssistantChatChoice({ assistantDir: dir, configDir: dir })).toEqual(acpModelChoice("openai", "gpt-x"));
   });
 });
 

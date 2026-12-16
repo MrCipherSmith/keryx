@@ -137,7 +137,10 @@ function prepareSend(
   return resolved.ok ? { ok: true, value: { entry: resolved.value, send: parsed.value } } : resolved;
 }
 
-/** The tool result for the client's answer. Only `opened: true` is a success; `queued: true` marks a text that waits. */
+/**
+ * The tool result for the client's answer. Only `opened: true` is a success; `queued: true` marks a text that waits, and
+ * `paused: true` beside it a queue the operator paused, which only the operator's resume sends.
+ */
 function sendResult(outcome: AcpClientRequestOutcome, entry: ProjectEntry, newSession: boolean, timedOut: boolean, waitMs: number): InteractiveToolResult {
   const where = display(entry.path);
   if (outcome.kind === "error") {
@@ -160,17 +163,22 @@ function sendResult(outcome: AcpClientRequestOutcome, entry: ProjectEntry, newSe
   }
   const sessionId = typeof answer["sessionId"] === "string" ? display(answer["sessionId"]) : undefined;
   const sessionPart = sessionId !== undefined ? { sessionId } : {};
-  // A text the project session queued behind a running turn is not sent yet (review r1 F-004): it waits for
-  // that turn to end, and is lost if the view or session closes first.
+  // A text the project session queued is not sent yet (review r1 F-004): it waits until the session is free (a turn,
+  // a command such as /compact, or a load holds it), and is lost if the view or session closes first. A PAUSED queue
+  // is not drained when the session is free: the text waits until the operator resumes that queue (review r2 F-028).
   if (answer["queued"] === true) {
+    const paused = answer["paused"] === true;
     return {
       output: JSON.stringify({
         sent: false,
         queued: true,
+        ...(paused ? { paused: true } : {}),
         project: entry.path,
         newSession,
         ...sessionPart,
-        note: `queued behind the running turn in ${where}; it is sent when that turn ends, and is lost if the session closes first`,
+        note: paused
+          ? `waits in the paused queue of the session in ${where}; it is not sent until the operator resumes that project's queue, and is lost if the session closes first`
+          : `waits in the queue of the session in ${where} until that session is free (its running turn or command ends); it is sent then, and is lost if the session closes first`,
       }),
       isError: false,
     };
@@ -240,8 +248,9 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
         "Send text to a project's keryx session through Keryx Desktop: { project, text, newSession? }. `project` is a path, " +
         "name or projectId from projects_list. Desktop opens or focuses that project's window (opening it when closed) and " +
         "submits the text to its session, or to a new session with newSession: true. The result says `sent: true` when the " +
-        "session took the text now, and `sent: false, queued: true` when the session was busy and the text waits in its queue " +
-        "until the running turn ends (it is lost if that session closes first): tell the operator which. " +
+        "session took the text now; `sent: false, queued: true` when the session was busy and the text waits in its queue " +
+        "until the session is free; and `paused: true` beside that when the project's queue is paused, so the text is not " +
+        "sent until the operator resumes that queue. A queued text is lost if that session closes first: tell the operator which. " +
         "The operator approves the send under this session's permission mode. A project not in the registry is refused; so is every send from a client other " +
         "than Keryx Desktop.",
       inputSchema: {

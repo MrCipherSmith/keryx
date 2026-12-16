@@ -71,7 +71,7 @@ import { acquireTelegramLock } from "./telegram-lock";
 import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from "./telegram-config";
 import { sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
-import { ANSWERED_IN_CHAT_REASON, isAssistantChatRequest, SETTLED_BY_SESSION_REASON, type AssistantAnswer, type AssistantRequest } from "./types";
+import { ANSWERED_IN_CHAT_REASON, isAssistantChatRequest, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantAnswer, type AssistantRequest } from "./types";
 
 export const DEFAULT_OTHER_WAIT_MS = 10 * 60_000;
 const ANSWER_TEXT_MAX = 2_000;
@@ -171,13 +171,13 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
   const liveDeadlineMs = (): number => (typeof deps.deadlineMs === "function" ? deps.deadlineMs() : deps.deadlineMs);
 
   /**
-   * Past its deadline: the shorter of the deadline now and the one recorded when the row was posted. Lowered, the
-   * new value holds at once; raised, a row whose session asked under the old value is not answered after that
-   * session stopped waiting.
+   * Past its deadline: the shortest of the deadline now, the one recorded when the row was posted and the one its
+   * session stamped when it asked (review r2 F-020). Lowered, the new value holds at once; raised, a row whose
+   * session asked under the old value is not answered after that session stopped waiting.
    */
   const isExpired = (request: AssistantRequest, record: Pick<EscalationRecord, "deadlineMs">, deadlineNow: number = liveDeadlineMs()): boolean => {
-    const deadline = record.deadlineMs === undefined ? deadlineNow : Math.min(record.deadlineMs, deadlineNow);
-    return Date.parse(request.raisedAt) + deadline <= now();
+    const posted = record.deadlineMs === undefined ? deadlineNow : Math.min(record.deadlineMs, deadlineNow);
+    return Date.parse(request.raisedAt) + rowDeadlineMs(request, posted) <= now();
   };
 
   /**
