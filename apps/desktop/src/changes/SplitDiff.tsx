@@ -6,9 +6,10 @@ import { splitRows, type SplitCell, type SplitRow } from "./splitRows";
 export type SplitDiffProps = DiffLinesProps;
 
 const ROW_STYLE = { display: "grid", gridTemplateColumns: "3.5rem minmax(0, 1fr) 3.5rem minmax(0, 1fr)" } as const;
+const ROW_STYLE_META = { display: "grid", gridTemplateColumns: "var(--blame-w, 26ch) 3.5rem minmax(0, 1fr) 3.5rem minmax(0, 1fr)" } as const;
 
 /** The rows of a side-by-side diff: old on the left, new on the right; a slot under any row. */
-export function SplitDiff({ lines, language, html, isSelected, onPickLine, canPick = false, renderAfter, ariaLabel }: SplitDiffProps) {
+export function SplitDiff({ lines, language, html, isSelected, onPickLine, canPick = false, renderAfter, renderMeta, ariaLabel }: SplitDiffProps) {
   const rows = useMemo(() => splitRows(lines), [lines]);
   const computed = useMemo(() => (html ? null : highlightDiffLines(lines, language)), [html, lines, language]);
   const cells = html ?? computed ?? [];
@@ -66,13 +67,15 @@ export function SplitDiff({ lines, language, html, isSelected, onPickLine, canPi
     r.type === "span" ? (
       <div key={i} className="changes-row-group">
         <div className={`changes-line changes-${r.line.kind}`}>
+          {renderMeta?.(r.index, r.line) ?? null}
           <span className="changes-code">{r.line.text || " "}</span>
         </div>
         <div>{renderAfter?.(r.index, r.line) ?? null}</div>
       </div>
     ) : (
       <div key={i} className="changes-row-group">
-        <div className="changes-line changes-split-row" style={ROW_STYLE}>
+        <div className="changes-line changes-split-row" style={renderMeta ? ROW_STYLE_META : ROW_STYLE}>
+          {renderMeta ? ((c) => (c ? renderMeta(c.index, c.line) : <span className="changes-blame" />))(r.left ?? r.right) : null}
           {part(r.left, "old")}
           {part(r.right, "new")}
         </div>

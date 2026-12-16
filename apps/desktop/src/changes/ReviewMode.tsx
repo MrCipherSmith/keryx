@@ -2,12 +2,23 @@ import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from
 import { Button, IconButton } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { Spinner } from "../components/ui";
-import { DiffLines } from "../components/diff/DiffLines";
-import { languageForPath } from "../components/highlight";
 import { numberedDiffLines } from "../components/unifiedDiff";
 import { errMessage } from "../lib/format";
-import { gitCompareBases, gitCompareChanges, gitCompareFileDiff, type FileDiff } from "../platform/commands";
+import {
+  gitCompareBases,
+  gitCompareChanges,
+  gitCompareFileDiff,
+  gitFetchPrHead,
+  type FileDiff,
+} from "../platform/commands";
 import { useWorktreeRefresh } from "../panels/useWorktreeRefresh";
+import type { LineComment } from "../session/lineComments";
+import { BlameNotice, useBlame, type BlameApi } from "./BlameGutter";
+import { ChangedTree } from "./ChangedTree";
+import { countHunks, type HunkStep } from "./hunkNav";
+import { effectiveLayout } from "./layout";
+import { ReviewDiff } from "./ReviewDiff";
+import { hasUnknown, locateCursor, positionText, stepTarget, treeOrder, type KnownCounts } from "./reviewHunks";
 import {
   baseUnavailableReason,
   initialReviewState,
@@ -15,13 +26,21 @@ import {
   shortRev,
   type ReviewState,
 } from "./reviewState";
-import type { BaseKind, BaseRef, CompareFile } from "./types";
+import type { BaseKind, BaseRef, CompareBases, CompareFile, FetchPrHead } from "./types";
+import { useChangesReviewSettings, type ChangesReviewSettingsDeps } from "./useChangesReviewSettings";
+import { useHunkKeys } from "./useHunkKeys";
 
 /** The host reads the view makes; a test passes its own. */
 export interface ReviewApi {
   bases: typeof gitCompareBases;
   changes: typeof gitCompareChanges;
   fileDiff: typeof gitCompareFileDiff;
+  /** Fetch a pull request's head ref (on the user's request only). The host's command when absent. */
+  fetchPrHead?: (cwd: string, prNumber: number) => Promise<FetchPrHead>;
+  /** Blame for one file at one revision. The host's command when absent. */
+  blame?: BlameApi;
+  /** Where the layout, wrap and authors options are read and saved. The host's settings when absent. */
+  settings?: ChangesReviewSettingsDeps;
 }
 const HOST: ReviewApi = { bases: gitCompareBases, changes: gitCompareChanges, fileDiff: gitCompareFileDiff };
 
@@ -50,8 +69,14 @@ export interface ReviewModeProps {
   renderTree?: (ctx: ReviewSlotContext) => ReactNode;
   /** Right slot: the "Affected" panel. No column is drawn when absent. */
   renderAffected?: (ctx: ReviewSlotContext) => ReactNode;
-  /** Content drawn above the diff lines of the open file (blame toggle, hunk navigation, PR notices). */
+  /** Extra content drawn under the view's own diff toolbar (layout, wrap, authors, hunk navigation). */
   renderDiffHead?: (ctx: ReviewSlotContext) => ReactNode;
+  /** Whether a line number can be picked to comment on (the session accepts comments). */
+  canComment?: boolean;
+  /** Add a line comment to the next message; false when it could not be added. */
+  onComment?: (comment: LineComment) => boolean;
+  /** The width the layout choice is made against; measured from the diff area when absent (tests pass it). */
+  diffWidth?: number;
 }
 
 const BASES: { kind: BaseKind; label: string }[] = [
@@ -59,10 +84,21 @@ const BASES: { kind: BaseKind; label: string }[] = [
   { kind: "branch", label: "Branch" },
   { kind: "pr", label: "PR" },
 ];
-const LINE_CAP = 3000;
+const NO_COUNTS: KnownCounts = {};
 
 /** The full-width review view: it replaces the transcript while open (spec §5.1). */
-export function ReviewMode({ cwd, initialPath = null, onClose, api = HOST, renderTree, renderAffected, renderDiffHead }: ReviewModeProps) {
+export function ReviewMode({
+  cwd,
+  initialPath = null,
+  onClose,
+  api = HOST,
+  renderTree,
+  renderAffected,
+  renderDiffHead,
+  canComment = false,
+  onComment,
+  diffWidth,
+}: ReviewModeProps) {
   const [state, dispatch] = useReducer(reviewReducer, initialPath, (path): ReviewState => reviewReducer(initialReviewState(), { type: "open", path }));
   const live = useRef(true);
   const latest = useRef(state);
@@ -110,20 +146,163 @@ export function ReviewMode({ cwd, initialPath = null, onClose, api = HOST, rende
     dispatch({ type: "turnEnded" });
   }, [revision]);
 
+  // ---- hunk navigation (R3) ----
+  // Counts are loaded lazily: the count of a file is taken from its diff when that diff is on screen. Files not read
+  // yet count as one hunk for "k of n" (shown as "n+") and for the first step into them; an empty one is stepped over.
   const files = state.list.value?.files ?? NO_FILES;
+  const paths = useMemo(() => treeOrder(files), [files]);
+  const diffValue = state.diff.value;
+  const diffPath = state.diff.path;
+  const listValue = state.list.value;
+  const lines = useMemo(() => (diffValue?.text ? numberedDiffLines(diffValue.text) : []), [diffValue]);
+  const [counted, setCounted] = useState<{ src: unknown; map: Record<string, number> }>({ src: null, map: {} });
+  const known: KnownCounts = counted.src === listValue ? counted.map : NO_COUNTS;
+  useEffect(() => {
+    if (!diffValue || !diffPath || diffValue.path !== diffPath) return;
+    const n = countHunks(lines);
+    setCounted((c) => {
+      const map = c.src === listValue ? c.map : {};
+      return c.src === listValue && map[diffPath] === n ? c : { src: listValue, map: { ...map, [diffPath]: n } };
+    });
+  }, [lines, diffValue, diffPath, listValue]);
+
+  const pending = useRef<{ path: string; dir: HunkStep } | null>(null);
+  const step = (dir: HunkStep) => {
+    const t = stepTarget(paths, known, state.selectedFile, state.cursor, dir);
+    if (!t) return;
+    if (t.path === state.selectedFile) {
+      pending.current = null;
+      dispatch({ type: "setCursor", cursor: t.cursor ?? 1 });
+      return;
+    }
+    pending.current = t.cursor === null ? { path: t.path, dir } : null;
+    dispatch({ type: "selectFile", path: t.path });
+    if (t.cursor !== null) dispatch({ type: "setCursor", cursor: t.cursor });
+  };
+  // A step into a file whose count was unknown lands once its diff is read: first hunk going forward, last going back.
+  useEffect(() => {
+    const p = pending.current;
+    if (!p || state.diff.path !== p.path) return;
+    if (state.diff.status === "error") {
+      pending.current = null;
+      return;
+    }
+    if (state.diff.status !== "ready" || !state.diff.value) return;
+    const n = known[p.path];
+    if (n === undefined) return;
+    pending.current = null;
+    if (n > 0) dispatch({ type: "setCursor", cursor: p.dir === "next" ? 1 : n });
+    else step(p.dir);
+  }, [state.diff, known]);
+  useHunkKeys(true, step);
+  const cur = locateCursor(paths, known, state.selectedFile, state.cursor);
+  const hunkCursor = cur ? cur.hunkIndex + 1 : 1;
+
+  // ---- layout, wrap and authors (AC8) ----
+  const { settings, update } = useChangesReviewSettings(api.settings);
+  const area = useRef<HTMLDivElement>(null);
+  const [measured, setMeasured] = useState(0);
+  useEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    const read = () => setMeasured(el.clientWidth);
+    read();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const layout = effectiveLayout(settings.layout, diffWidth ?? measured);
+
+  // ---- blame (R5): old-side lines at `fromRev`, new-side lines at `toRev` (a revision, or WORKTREE) ----
+  const file = files.find((f) => f.path === state.selectedFile) ?? null;
+  const shown = !!file && diffPath === file.path && !!diffValue;
+  const blameOn = settings.blame && shown && !!state.base;
+  const oldBlame = useBlame({
+    cwd,
+    rev: state.base?.fromRev ?? "",
+    path: file?.origPath ?? file?.path ?? "",
+    enabled: blameOn && file?.status !== "A" && file?.status !== "?",
+    api: api.blame,
+  });
+  const newBlame = useBlame({
+    cwd,
+    rev: state.base?.toRev ?? "",
+    path: file?.path ?? "",
+    enabled: blameOn && file?.status !== "D",
+    api: api.blame,
+  });
+
+  // ---- a pull request head that is not in the repository (AC3, AC4) ----
+  const [fetchState, setFetchState] = useState<{ busy: boolean; error?: string }>({ busy: false });
+  const fetchHead = (prNumber: number) => {
+    setFetchState({ busy: true });
+    (api.fetchPrHead ?? gitFetchPrHead)(cwd, prNumber).then(
+      (res) => {
+        if (!live.current) return;
+        if (res.ok) {
+          setFetchState({ busy: false });
+          // Read the bases again and move to the PR base once its head is there.
+          dispatch({ type: "rereadBases" });
+          dispatch({ type: "selectBase", kind: "pr" });
+        } else setFetchState({ busy: false, error: res.message ?? "Fetching the pull request head failed." });
+      },
+      (e) => live.current && setFetchState({ busy: false, error: errMessage(e) }),
+    );
+  };
+
   const ctx: ReviewSlotContext = {
     cwd,
     base: state.base,
     files,
     truncated: state.list.value?.truncated ?? false,
     selectedFile: state.selectedFile,
-    onSelectFile: (path) => dispatch({ type: "selectFile", path }),
+    onSelectFile: (path) => {
+      pending.current = null;
+      dispatch({ type: "selectFile", path });
+    },
     diff: state.diff.value ?? null,
     cursor: state.cursor,
     onCursor: (cursor) => dispatch({ type: "setCursor", cursor }),
   };
   const refresh = () => dispatch({ type: "refresh" });
   const busy = state.bases.status === "loading" || state.list.status === "loading";
+  const bases = state.bases.value;
+
+  const toolbar = (c: ReviewSlotContext): ReactNode => (
+    <>
+      <div className="review-toolbar" role="toolbar" aria-label="Diff options">
+        <div className="review-bases" role="group" aria-label="Layout">
+          <button type="button" className={`review-base${settings.layout === "unified" ? " is-active" : ""}`} aria-pressed={settings.layout === "unified"} onClick={() => update({ layout: "unified" })}>
+            Unified
+          </button>
+          <button type="button" className={`review-base${settings.layout === "split" ? " is-active" : ""}`} aria-pressed={settings.layout === "split"} onClick={() => update({ layout: "split" })}>
+            Split
+          </button>
+        </div>
+        {layout.temporarilyUnified ? (
+          <span className="review-note" data-testid="temporarily-unified" title="The diff area is narrower than 960 px">
+            Temporarily unified: the area is too narrow for split
+          </span>
+        ) : null}
+        <button type="button" className={`review-base${settings.wrap ? " is-active" : ""}`} aria-pressed={settings.wrap} onClick={() => update({ wrap: !settings.wrap })}>
+          Wrap
+        </button>
+        <button type="button" className={`review-base${settings.blame ? " is-active" : ""}`} aria-pressed={settings.blame} onClick={() => update({ blame: !settings.blame })}>
+          Authors
+        </button>
+        <span className="grow" />
+        <Button type="button" size="sm" aria-label="Previous change" title="Previous change (Shift+F7)" onClick={() => step("previous")}>↑</Button>
+        <Button type="button" size="sm" aria-label="Next change" title="Next change (F7)" onClick={() => step("next")}>↓</Button>
+        <span className="review-position" data-testid="hunk-position" role="status" aria-label="Current change">
+          {positionText(cur, hasUnknown(paths, known))}
+        </span>
+      </div>
+      <BlameNotice state={newBlame.state} message={newBlame.message} />
+      <BlameNotice state={oldBlame.state} message={oldBlame.message} />
+      {renderDiffHead?.(c) ?? null}
+    </>
+  );
 
   return (
     <section className="review-mode" aria-label="Review changes" data-testid="review-mode">
@@ -133,6 +312,11 @@ export function ReviewMode({ cwd, initialPath = null, onClose, api = HOST, rende
         {state.base ? (
           <span className="review-revs" title={`${state.base.fromRev} → ${state.base.toRev}`}>
             <code>{shortRev(state.base.fromRev)}</code> → <code>{shortRev(state.base.toRev)}</code>
+          </span>
+        ) : null}
+        {state.base?.kind === "pr" && bases?.pr.differsFromLocalHead ? (
+          <span className="review-diverges" data-testid="pr-diverges" title="The pull request head differs from the commit checked out here">
+            differs from local HEAD
           </span>
         ) : null}
         <span className="grow" />
@@ -145,12 +329,31 @@ export function ReviewMode({ cwd, initialPath = null, onClose, api = HOST, rende
         </IconButton>
       </header>
       <Errors state={state} onRetry={refresh} />
+      <PrHeadNotice bases={bases} fetch={fetchState} onFetch={fetchHead} />
       <div className="review-body">
         <aside className="review-tree" aria-label="Changed files">
-          {renderTree ? renderTree(ctx) : <PlainFileList ctx={ctx} />}
+          {renderTree ? renderTree(ctx) : <ChangedTree files={files} selectedPath={state.selectedFile} onSelect={ctx.onSelectFile} />}
         </aside>
-        <div className="review-diff">
-          <DiffPane state={state} ctx={ctx} renderHead={renderDiffHead} onRetry={refresh} />
+        <div className="review-diff" ref={area}>
+          <DiffPane
+            state={state}
+            ctx={ctx}
+            renderHead={toolbar}
+            onRetry={refresh}
+            renderBody={(diff) => (
+              <ReviewDiff
+                diff={diff}
+                lines={lines}
+                base={state.base}
+                layout={layout.layout}
+                wrap={settings.wrap}
+                blame={{ on: settings.blame, old: oldBlame.lines, new: newBlame.lines }}
+                canComment={canComment}
+                onComment={onComment}
+                cursor={hunkCursor}
+              />
+            )}
+          />
         </div>
         {renderAffected ? <aside className="review-affected" aria-label="Affected">{renderAffected(ctx)}</aside> : null}
       </div>
@@ -159,6 +362,24 @@ export function ReviewMode({ cwd, initialPath = null, onClose, api = HOST, rende
 }
 
 const NO_FILES: readonly CompareFile[] = [];
+
+/** The pull request's head is not in the local repository: say so and offer the fetch; a failure stays inline. */
+function PrHeadNotice({ bases, fetch, onFetch }: { bases: CompareBases | undefined; fetch: { busy: boolean; error?: string }; onFetch: (prNumber: number) => void }) {
+  const pr = bases?.pr;
+  if (!pr || !pr.available || !pr.headMissingLocally) return null;
+  const number = pr.number;
+  return (
+    <div className="changes-note review-pr-notice" role="status" data-testid="pr-head-missing">
+      <span>
+        {number !== undefined ? `The head of pull request #${number}` : "The pull request head"} is not in the local repository, so its diff cannot be shown.
+      </span>
+      <Button type="button" size="sm" disabled={fetch.busy || number === undefined} onClick={() => number !== undefined && onFetch(number)}>
+        {fetch.busy ? "Fetching…" : "Fetch PR head"}
+      </Button>
+      {fetch.error !== undefined ? <span className="changes-error" role="alert">{fetch.error}</span> : null}
+    </div>
+  );
+}
 
 function BaseSwitcher({ state, onSelect }: { state: ReviewState; onSelect: (kind: BaseKind) => void }) {
   const bases = state.bases.value;
@@ -199,28 +420,13 @@ function Errors({ state, onRetry }: { state: ReviewState; onRetry: () => void })
   );
 }
 
-function PlainFileList({ ctx }: { ctx: ReviewSlotContext }) {
-  if (ctx.files.length === 0) return null;
-  return (
-    <ul className="changes-files" aria-label="Changed files list">
-      {ctx.files.map((f) => (
-        <li key={f.path}>
-          <button
-            type="button"
-            className={`changes-file${f.path === ctx.selectedFile ? " is-active" : ""}`}
-            aria-current={f.path === ctx.selectedFile ? "true" : undefined}
-            onClick={() => ctx.onSelectFile(f.path)}
-          >
-            <span className={`changes-status changes-status-${f.status === "?" ? "U" : f.status}`}>{f.status}</span>
-            <span className="changes-path truncate" title={f.path}>{f.path}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function DiffPane({ state, ctx, renderHead, onRetry }: { state: ReviewState; ctx: ReviewSlotContext; renderHead: ReviewModeProps["renderDiffHead"]; onRetry: () => void }) {
+function DiffPane({ state, ctx, renderHead, renderBody, onRetry }: {
+  state: ReviewState;
+  ctx: ReviewSlotContext;
+  renderHead: (ctx: ReviewSlotContext) => ReactNode;
+  renderBody: (diff: FileDiff) => ReactNode;
+  onRetry: () => void;
+}) {
   const { list, diff, bases } = state;
   if (bases.status === "loading" && !bases.value) return <div className="changes-note" role="status"><Spinner size={14} /> Reading bases…</div>;
   if (bases.value && !state.base) return <div className="changes-note" role="status">Nothing to compare: no base is available.</div>;
@@ -230,7 +436,7 @@ function DiffPane({ state, ctx, renderHead, onRetry }: { state: ReviewState; ctx
   return (
     <div className="review-file">
       <div className="changes-diff-head truncate" title={diff.path}>{diff.path}</div>
-      {renderHead?.(ctx) ?? null}
+      {renderHead(ctx)}
       {diff.error !== undefined ? (
         <div className="changes-note changes-error" role="alert">
           <span>{diff.error}</span>
@@ -238,26 +444,7 @@ function DiffPane({ state, ctx, renderHead, onRetry }: { state: ReviewState; ctx
         </div>
       ) : null}
       {diff.status === "loading" && !diff.value ? <div className="changes-note" role="status"><Spinner size={14} /> Reading diff…</div> : null}
-      {diff.value ? <DiffBody diff={diff.value} /> : null}
+      {diff.value ? renderBody(diff.value) : null}
     </div>
-  );
-}
-
-function DiffBody({ diff }: { diff: FileDiff }) {
-  const [shown, setShown] = useState(LINE_CAP);
-  const lines = useMemo(() => (diff.text ? numberedDiffLines(diff.text) : []), [diff.text]);
-  const visible = useMemo(() => lines.slice(0, shown), [lines, shown]);
-  if (diff.binary) return <div className="changes-note">Binary file; no diff to show.</div>;
-  if (diff.tooLarge) return <div className="changes-note">This diff is too large to show.</div>;
-  if (lines.length === 0) return <div className="changes-note">No textual changes.</div>;
-  return (
-    <>
-      <DiffLines lines={visible} language={languageForPath(diff.path)} ariaLabel={`Diff of ${diff.path}`} />
-      {lines.length > shown ? (
-        <Button type="button" size="sm" className="changes-more" onClick={() => setShown((n) => n + LINE_CAP)}>
-          Show {Math.min(LINE_CAP, lines.length - shown)} more lines
-        </Button>
-      ) : null}
-    </>
   );
 }

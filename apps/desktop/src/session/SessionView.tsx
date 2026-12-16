@@ -636,7 +636,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           renderTurnEnd={renderTurnEnd}
         />
         </div>
-        {review.open ? <ReviewMode cwd={cwd} initialPath={review.path} onClose={closeReview} /> : null}
+        {review.open ? <ReviewMode cwd={cwd} initialPath={review.path} onClose={closeReview} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} /> : null}
 
         <div className="composer-dock">
           {pinnedReviews}
