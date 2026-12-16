@@ -582,6 +582,12 @@ is what the keryx desktop app launches, and is open to any ACP client:
   `session/prompt` takes `_meta.keryx.terminalResults` (the results of the
   desktop's Run button), only from a client that advertised
   `_meta.keryx.terminalResults: true` in its `initialize` client capabilities.
+- **Assistant-sent prompts:** `session/prompt` also takes
+  `_meta.keryx.source: "assistant"`, which Keryx Desktop sets on a text the
+  assistant chat sent to this session. keryx stores it with the message
+  (`context.jsonl` `source`), replays it as `_meta.keryx.source` on the
+  `user_message_chunk`, and never names the session from it. Any other value
+  is ignored.
 
 `assistant` is the operator assistant's chat, which the desktop app launches
 for its Assistant view. It behaves as `shell` in every point above, with these
@@ -597,7 +603,12 @@ differences:
 - **Tools:** the `shell` roster plus `projects_list` (the project registry:
   name, path, projectId, state), `sessions_list` (the machine's live sessions
   with the sources that saw them, and which sources answered) and
-  `project_session_send {project, text, newSession?}`. The send is gated by
+  `project_session_send {project, text, newSession?}`. The `sessions_list`
+  result is untrusted: session names are other processes' text, so a
+  `project_session_send` later in the same turn asks the operator in every
+  permission mode (`trust` and `auto` included). `project` may also be given
+  as `projects_list` shows it (control characters stripped), and the send's
+  approval is a tool call of ACP kind `other`. The send is gated by
   the session's permission mode like any other mutating tool; only after it
   is allowed does keryx send the agent → client request
   `_keryx/assistant/send_to_project {sessionId, project, text, newSession}`
