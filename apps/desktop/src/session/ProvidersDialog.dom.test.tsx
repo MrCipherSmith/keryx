@@ -394,6 +394,60 @@ test("Add another account: the Name field is prefilled with the next id; the con
   expect(document.body.innerHTML.includes(KEY)).toBe(false);
 });
 
+test("LOG-R3-W1-F-001: a refused attempt spends its id; the retry with the untouched prefill sends no name, so the account is named after its own id", async () => {
+  const replies = [{ ok: false, error: "The vendor refused." }, { ok: true, providerId: "anthropic-4" }];
+  handlers["_keryx/providers/list"] = () => ({ providers: ACCOUNTS });
+  handlers["_keryx/providers/connect"] = () => replies.shift();
+  await open("connect", "", api(WITH_RENAME));
+  await click(tab("Add"));
+  await click(rowButton("anthropic", "Add another account")!);
+  expect(document.querySelector<HTMLInputElement>('input[name="account-name"]')!.value).toBe("anthropic-3");
+  for (let i = 0; i < 2; i++) {
+    const key = document.querySelector<HTMLInputElement>('input[type="password"]')!;
+    key.value = "test-only-key-3";
+    await submit(key);
+    await flush();
+  }
+  const sent = connectCalls().map((c) => (c.params as { newAccount: object }).newAccount);
+  expect(sent).toEqual([{}, {}]);
+  expect(document.body.textContent).toContain("anthropic-4 is connected");
+});
+
+test("LOG-R3-W5-F-001: an abandoned Reconnect does not leave the Add tab opening on that account's form", async () => {
+  handlers["_keryx/providers/list"] = () => ({ providers: ACCOUNTS });
+  await open("connect", "", api(WITH_RENAME));
+  await click(rowButton("anthropic-2", "Reconnect")!);
+  expect(document.querySelector(".providers-form-title")!.textContent).toBe("Work");
+  await click(tab("Connected"));
+  await click(tab("Add"));
+  expect(document.querySelector(".providers-form-title")).toBeNull();
+  expect(rowButton("anthropic", "Add another account")).not.toBeUndefined();
+});
+
+test("LOG-R3-W5-F-002: a refusal that is not about the key leaves the pasted key in its field; a rejected key is cleared", async () => {
+  const KEY = "test-only-key-keep";
+  const replies = [
+    { ok: false, error: 'account name "Work" is already used by anthropic-2' },
+    { ok: false, error: "401", retry: "credential" },
+  ];
+  handlers["_keryx/providers/list"] = () => ({ providers: ACCOUNTS });
+  handlers["_keryx/providers/connect"] = () => replies.shift();
+  await open("connect", "", api(WITH_RENAME));
+  await click(tab("Add"));
+  await click(rowButton("anthropic", "Add another account")!);
+  const key = document.querySelector<HTMLInputElement>('input[type="password"]')!;
+  key.value = KEY;
+  await submit(key);
+  await flush();
+  expect(document.querySelector(".field-error")!.textContent).toContain("already used");
+  expect(document.querySelector<HTMLInputElement>('input[type="password"]')!.value).toBe(KEY);
+  expect(document.body.innerHTML.includes(KEY)).toBe(false);
+  await submit(document.querySelector('input[type="password"]')!);
+  await flush();
+  expect(connectCalls()[1]!.params).toMatchObject({ apiKey: KEY });
+  expect(document.querySelector<HTMLInputElement>('input[type="password"]')!.value).toBe("");
+});
+
 /** The `requestId` the latest `login` request was sent with. */
 function sentRequestId(): string {
   const sent = calls.filter((c) => c.method === "_keryx/providers/login").at(-1)!.params as { requestId?: string };
@@ -737,6 +791,9 @@ test("a form with no login running adopts no challenge and, when left, cancels n
   await click(document.querySelector('[data-provider="openai-codex"] button')!);
   await click(button("Sign in with OpenAI Codex"));
   const tag = sentRequestId();
+  // The login reached its own challenge, so a loginId is held; the login then ends.
+  await act(async () => emit({ loginId: "SPENT", providerId: "openai-codex", requestId: tag, userCode: "SPENT-1", verificationUri: "https://auth.example/device" }));
+  expect(document.querySelector(".device-code")!.textContent).toBe("SPENT-1");
   await act(async () => loginResolve!({ outcome: "failed", error: "The vendor refused." }));
   await flush();
   expect(document.body.textContent).toContain("The vendor refused.");

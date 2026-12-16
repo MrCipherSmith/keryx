@@ -164,7 +164,11 @@ export function ProvidersDialog({ request, api, onClose }: { request: ProvidersR
       {tabs.length > 0 ? (
         <div className="tabs providers-tabs" role="tablist">
           {tabs.map((t) => (
-            <button key={t} className="tab" role="tab" aria-selected={active === t} onClick={() => setTab(t)}>
+            <button key={t} className="tab" role="tab" aria-selected={active === t} onClick={() => {
+              // Leaving the Add tab drops a Reconnect's preselected form, so Add reopens on its list.
+              if (t !== "add") setPresel(null);
+              setTab(t);
+            }}>
               {t === "connected" ? "Connected" : t === "add" ? "Add" : "Search"}
               {t === "connected" && providers ? <span className="tab-count">{providers.filter(onConnectedTab).length}</span> : null}
             </button>
@@ -524,8 +528,10 @@ function ConnectForm({
   const [accountName, setAccountName] = useState(newAccount?.suggested ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // An empty Name lets keryx give the account its id as its name.
-  const account: NewAccount | undefined = newAccount ? (accountName.trim() ? { name: accountName.trim() } : {}) : undefined;
+  // An empty Name, or the untouched suggestion, lets keryx give the account the id it gets as its name: an
+  // earlier failed attempt may have spent the suggested id (ids are never reused).
+  const typed = accountName.trim();
+  const account: NewAccount | undefined = newAccount ? (typed && typed !== newAccount.suggested ? { name: typed } : {}) : undefined;
   const connectedLabel = (providerId?: string) => (account ? account.name ?? providerId ?? provider.label : provider.label);
 
   const submit = async () => {
@@ -557,7 +563,11 @@ function ConnectForm({
       if (account) params.newAccount = account;
       const r = await api.request<ProviderConnectResult>(PROVIDERS_CONNECT, params);
       if (r?.ok) onConnected(connectedLabel(r.providerId), r.checked === false);
-      else setError(scrub(retryHint(r ?? { ok: false })));
+      else {
+        // A refusal that is not about the key (a taken Name, a type without accounts) keeps the pasted key.
+        if (el && r?.retry !== "credential") el.value = key;
+        setError(scrub(retryHint(r ?? { ok: false })));
+      }
     } catch (e) {
       setError(scrub(errText(e)));
     } finally {
