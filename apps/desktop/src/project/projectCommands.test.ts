@@ -112,12 +112,12 @@ test("AC8: the Check group holds Status, Doctor, Standard doctor and Review doct
     { id: "status", label: "Status", args: ["status"] },
     { id: "doctor", label: "Doctor", args: ["doctor"] },
     { id: "standard-doctor", label: "Standard doctor", args: ["standard", "doctor"] },
-    { id: "review-doctor", label: "Review doctor", args: ["review", "doctor"] },
+    { id: "review-doctor", label: "Review doctor", args: ["review", "doctor", "--exit-zero"] },
   ]);
 });
 
 test("Diagnose runs the review doctor for that pull request's URL", () => {
-  expect(reviewDoctorArgs("Org/Repo", 9409)).toEqual(["review", "doctor", "--pr", "https://github.com/Org/Repo/pull/9409"]);
+  expect(reviewDoctorArgs("Org/Repo", 9409)).toEqual(["review", "doctor", "--pr", "https://github.com/Org/Repo/pull/9409", "--exit-zero"]);
   expect(commandLine(reviewDoctorArgs("Org/Repo", 9409))).toBe("keryx review doctor --pr https://github.com/Org/Repo/pull/9409");
 });
 

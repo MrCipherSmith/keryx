@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { openReviewRound } from "../review/review-state";
-import { doctorPullRequest, reviewDoctorForShell, runDoctor } from "./review-doctor";
+import { doctorPullRequest, reviewDoctorForShell, runDoctor, runReviewDoctor } from "./review-doctor";
 
 const sha = (c: string) => c.repeat(40);
 const remote = async () => ["Org/Repo"];
@@ -50,6 +50,34 @@ describe("runDoctor", () => {
     const missing = await runDoctor({ cwd: project, deskRoot, pr: "8", repositories: remote });
     expect(missing.failing).toBe(true);
     expect(missing.text).toContain("nothing-found");
+  });
+});
+
+describe("runReviewDoctor exit code", () => {
+  test("findings exit 1; --exit-zero keeps the report and exits 0, for runners that read 1 as a failed command", async () => {
+    const previousData = process.env.KERYX_DATA_DIR;
+    const previousExit = process.exitCode;
+    const write = process.stdout.write.bind(process.stdout);
+    let printed = "";
+    process.env.KERYX_DATA_DIR = deskRoot;
+    process.stdout.write = ((chunk: string | Uint8Array) => { printed += String(chunk); return true; }) as typeof process.stdout.write;
+    try {
+      const args = ["--pr", "https://github.com/Org/Repo/pull/8", "--cwd", project];
+      process.exitCode = 0;
+      await runReviewDoctor(args);
+      expect(process.exitCode).toBe(1);
+      expect(printed).toContain("nothing-found");
+      printed = "";
+      process.exitCode = 0;
+      await runReviewDoctor([...args, "--exit-zero"]);
+      expect(process.exitCode).toBe(0);
+      expect(printed).toContain("nothing-found");
+    } finally {
+      process.stdout.write = write;
+      process.exitCode = previousExit;
+      if (previousData === undefined) delete process.env.KERYX_DATA_DIR;
+      else process.env.KERYX_DATA_DIR = previousData;
+    }
   });
 });
 

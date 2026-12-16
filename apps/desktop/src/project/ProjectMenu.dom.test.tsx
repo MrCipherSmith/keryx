@@ -275,7 +275,7 @@ test("AC8: Graph build, Sync, Status, Doctor, Standard doctor and Review doctor 
     ["Check", "Review doctor"],
   ];
   for (const [section, label] of picks) await choose(section, label);
-  expect(runs).toEqual([["gdgraph", "build"], ["sync", "--apply"], ["status"], ["doctor"], ["standard", "doctor"], ["review", "doctor"]]);
+  expect(runs).toEqual([["gdgraph", "build"], ["sync", "--apply"], ["status"], ["doctor"], ["standard", "doctor"], ["review", "doctor", "--exit-zero"]]);
   expect(setups).toEqual([]);
 });
 

@@ -15,7 +15,7 @@ import {
 } from "../review/doctor";
 import { parsePullRequestUrl } from "../review/review-state-id";
 
-export const DOCTOR_USAGE = "keryx review doctor [--pr <url|number>] [--viewer <login>] [--json] [--repair] [--cwd <dir>]";
+export const DOCTOR_USAGE = "keryx review doctor [--pr <url|number>] [--viewer <login>] [--json] [--repair] [--exit-zero] [--cwd <dir>]";
 
 export const DOCTOR_HELP = `${DOCTOR_USAGE}
 Reads review.json, the Desktop attempt store, the review packages, the session bindings and release stamps, and stray
@@ -27,7 +27,9 @@ GitHub remote.
 --repair applies only safe, reversible fixes and prints each: moves a stray .metaproject aside, removes a binding that
 names a missing or closed package, settles a "cancelling" session attempt to partial. It never deletes a package, never
 changes review.json and never calls GitHub. Without --repair nothing is written.
---json prints the same data. Exit 0 when no warning or error finding remains, 1 otherwise (information notes do not count).`;
+--json prints the same data. Exit 0 when no warning or error finding remains, 1 otherwise (information notes do not count).
+--exit-zero exits 0 whatever it found: for a runner that reads a non-zero exit as the command failing (Desktop's Run
+menu and Diagnose); the report lists the findings the same way.`;
 
 /** Turns `<url>`, `<number>` or `#<number>` into the pull request; a number takes the repository from the project's GitHub remote. */
 export async function doctorPullRequest(
@@ -94,7 +96,8 @@ export async function runReviewDoctor(args: string[]): Promise<void> {
   const { values } = parseArgs({
     args,
     strict: true,
-    options: { pr: { type: "string" }, viewer: { type: "string" }, json: { type: "boolean" }, repair: { type: "boolean" }, cwd: { type: "string" }, help: { type: "boolean", short: "h" } },
+    options: { pr: { type: "string" }, viewer: { type: "string" }, json: { type: "boolean" }, repair: { type: "boolean" }, "exit-zero": { type: "boolean" },
+      cwd: { type: "string" }, help: { type: "boolean", short: "h" } },
   });
   if (values.help) {
     console.log(DOCTOR_HELP);
@@ -104,7 +107,7 @@ export async function runReviewDoctor(args: string[]): Promise<void> {
   if (pr === "") throw new Error(`keryx review doctor: --pr needs a pull request URL or number\n${DOCTOR_USAGE}`);
   const result = await runDoctor({ cwd: values.cwd ?? process.cwd(), pr, viewer: values.viewer, json: values.json, repair: values.repair });
   process.stdout.write(result.text);
-  if (result.failing) process.exitCode = 1;
+  if (result.failing && values["exit-zero"] !== true) process.exitCode = 1;
 }
 
 export const DOCTOR_SHELL_USAGE = "Usage: /review doctor [<pull request url> | <number>] [--repair] [--viewer <login>] [--json]";

@@ -20,7 +20,7 @@ export const PROJECT_COMMANDS: readonly ProjectCommand[] = [
   { id: "status", group: "Check", label: "Status", description: "The manifest and the state of each layer", args: ["status"] },
   { id: "doctor", group: "Check", label: "Doctor", description: "Version, tools, providers, integrations and freshness", args: ["doctor"] },
   { id: "standard-doctor", group: "Check", label: "Standard doctor", description: "What the Metaproject Standard finds missing or stale", args: ["standard", "doctor"] },
-  { id: "review-doctor", group: "Check", label: "Review doctor", description: "Where each pull request's review stores disagree, and the fix for each", args: ["review", "doctor"] },
+  { id: "review-doctor", group: "Check", label: "Review doctor", description: "Where each pull request's review stores disagree, and the fix for each", args: ["review", "doctor", "--exit-zero"] },
   { id: "wiki-status", group: "Wiki", label: "Wiki status", description: "Pages, drafts and what needs work", args: ["wiki", "status"] },
   { id: "wiki-collect", group: "Wiki", label: "Wiki collect", description: "Draft pages from graph, health and test data", args: ["wiki", "collect"] },
   { id: "wiki-index", group: "Wiki", label: "Wiki index", description: "Rebuild the wiki index", args: ["wiki", "index"] },
@@ -29,9 +29,12 @@ export const PROJECT_COMMANDS: readonly ProjectCommand[] = [
   { id: "wiki-refresh", group: "Wiki", label: "Wiki refresh", description: "Regenerate Reference blocks from the graph", args: ["wiki", "refresh"] },
 ];
 
-/** `keryx review doctor --pr <url>` for one pull request: what a review card's and the Review panel's Diagnose run. */
+/**
+ * `keryx review doctor --pr <url>` for one pull request: what a review card's and the Review panel's Diagnose run.
+ * `--exit-zero`: findings are the report, not a failed run, so the terminal tab's toast says "finished".
+ */
 export function reviewDoctorArgs(repo: string, number: number): string[] {
-  return ["review", "doctor", "--pr", `https://github.com/${repo}/pull/${number}`];
+  return ["review", "doctor", "--pr", `https://github.com/${repo}/pull/${number}`, "--exit-zero"];
 }
 
 /** `--concurrency` above this is clamped by keryx. */
