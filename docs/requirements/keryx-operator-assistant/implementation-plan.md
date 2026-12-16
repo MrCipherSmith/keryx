@@ -1,5 +1,5 @@
 # Keryx Operator Assistant: Implementation Plan
-Version: 0.3.2
+Version: 0.3.3
 
 Status: A0-A1 implemented (flow 540, PR 1529); A3 reshaped on 2026-12-15 and implemented in flow 541; A2 and A4 future. Each phase ends with a state the operator can use and stop at. A3 does not depend on A2: it adds the chat agent and the settings, not automatic answers.
 

@@ -4,7 +4,7 @@
 //! - `assistant_status`: the read-only `status --json` reader the Assistant view polls. No input, no
 //!   credentials, and its errors carry no process output.
 //! - `assistant_settings` (flow 541, T10, AC12): the Settings → Assistant tab's verbs: `start`, `stop`,
-//!   `config set|show`, `telegram set-token|set-chat|set-users|set-topic` and `rights show|set`. Desktop builds
+//!   `config set|set-chat-model|show`, `telegram set-token|set-chat|set-users|set-topic` and `rights show|set`. Desktop builds
 //!   the argv from a fixed table ([`settings_call`]); free text never becomes a flag. The bot token and
 //!   the rights document travel on stdin only, never in argv. The answer carries the CLI's exit code,
 //!   stdout and stderr, with the token (and anything shaped like a bot token) redacted, so the tab can
@@ -64,6 +64,10 @@ pub enum SettingsAction {
     Stop,
     #[serde(rename_all = "camelCase")]
     ConfigSet { key: String, value: String },
+    /// `config set-chat-model`: the assistant chat's provider and model in one locked edit, written only over the pair
+    /// the tab read (review r2 F-018). An empty name is "not chosen".
+    #[serde(rename_all = "camelCase")]
+    ConfigSetChatModel { provider: String, model: String, expected_provider: String, expected_model: String },
     /// `config show --json`: the settings as the assistant loads them (never the token, which is not in config.json).
     ConfigShow,
     /// The token goes to the CLI on stdin; it is never in argv, a log or an error.
@@ -76,9 +80,14 @@ pub enum SettingsAction {
     #[serde(rename_all = "camelCase")]
     TelegramSetTopic { name: String },
     RightsShow,
-    /// The whole rights document (JSON text), piped to `rights set`.
+    /// The whole rights document (JSON text), piped to `rights set`; with `expected_revision` (the revision the tab
+    /// read, review r1 F-011) keryx refuses a file at another revision and writes nothing.
     #[serde(rename_all = "camelCase")]
-    RightsSet { rights: String },
+    RightsSet {
+        rights: String,
+        #[serde(default)]
+        expected_revision: Option<u64>,
+    },
 }
 
 /// What one action runs: the argv after the executable, and what is piped to stdin.
@@ -119,6 +128,11 @@ fn word(what: &str, value: &str) -> Result<String, String> {
     Ok(value.to_string())
 }
 
+/// A chat provider or model name: empty is "not chosen"; anything else is a [`word`].
+fn chat_name(what: &str, value: &str) -> Result<String, String> {
+    if value.is_empty() { Ok(String::new()) } else { word(what, value) }
+}
+
 fn user_list(user_ids: &[i64]) -> Result<String, String> {
     if user_ids.is_empty() {
         return Err("List at least one Telegram user id.".into());
@@ -146,6 +160,15 @@ pub(crate) fn settings_call(action: &SettingsAction) -> Result<CliCall, String> 
             let value = if key.starts_with("chat.") && value.is_empty() { String::new() } else { word("The value", value)? };
             c.args.push(key);
             c.args.push(value);
+            c
+        }
+        SettingsAction::ConfigSetChatModel { provider, model, expected_provider, expected_model } => {
+            let mut c = call(&["assistant", "config", "set-chat-model"]);
+            c.args.push(chat_name("The chat provider", provider)?);
+            c.args.push(chat_name("The chat model", model)?);
+            // The `=` spelling keeps an empty expected name one argument the CLI reads as "".
+            c.args.push(format!("--expected-provider={}", chat_name("The expected chat provider", expected_provider)?));
+            c.args.push(format!("--expected-model={}", chat_name("The expected chat model", expected_model)?));
             c
         }
         SettingsAction::ConfigShow => call(&["assistant", "config", "show", "--json"]),
@@ -179,14 +202,18 @@ pub(crate) fn settings_call(action: &SettingsAction) -> Result<CliCall, String> 
             c
         }
         SettingsAction::RightsShow => call(&["assistant", "rights", "show", "--json"]),
-        SettingsAction::RightsSet { rights } => {
+        SettingsAction::RightsSet { rights, expected_revision } => {
             if rights.trim().is_empty() {
                 return Err("The rights document is empty.".into());
             }
             if rights.len() > MAX_RIGHTS {
                 return Err(format!("The rights document is larger than {} KiB.", MAX_RIGHTS / 1024));
             }
-            CliCall { stdin: Some(rights.as_bytes().to_vec()), ..call(&["assistant", "rights", "set"]) }
+            let mut c = CliCall { stdin: Some(rights.as_bytes().to_vec()), ..call(&["assistant", "rights", "set"]) };
+            if let Some(revision) = expected_revision {
+                c.args.push(format!("--expected-revision={revision}"));
+            }
+            c
         }
     })
 }
@@ -374,6 +401,36 @@ mod tests {
         assert!(refused(serde_json::json!({"type": "telegramSetToken", "token": "  "})).contains("empty"));
         assert!(refused(serde_json::json!({"type": "rightsSet", "rights": ""})).contains("empty"));
         assert!(serde_json::from_value::<SettingsAction>(serde_json::json!({"type": "revoke"})).is_err(), "only the table's verbs");
+    }
+
+    /// Review r2 F-018 and r1 F-011: the chat pair is one `config set-chat-model` over the pair the tab read, and a
+    /// rights save carries the revision it read, so keryx checks both inside its write lock.
+    #[test]
+    fn assistant_settings_chat_model_pair_and_conditional_rights_argv() {
+        let argv = |json| settings_call(&action(json)).unwrap().args;
+        assert_eq!(
+            argv(serde_json::json!({"type": "configSetChatModel", "provider": "ollama", "model": "qwen", "expectedProvider": "anthropic", "expectedModel": "opus"})),
+            ["assistant", "config", "set-chat-model", "ollama", "qwen", "--expected-provider=anthropic", "--expected-model=opus"]
+        );
+        // An empty name is "not chosen", for the pair and for the expected pair alike.
+        assert_eq!(
+            argv(serde_json::json!({"type": "configSetChatModel", "provider": "", "model": "", "expectedProvider": "", "expectedModel": ""})),
+            ["assistant", "config", "set-chat-model", "", "", "--expected-provider=", "--expected-model="]
+        );
+        let rights = settings_call(&action(serde_json::json!({"type": "rightsSet", "rights": "{}", "expectedRevision": 4}))).unwrap();
+        assert_eq!(rights.args, ["assistant", "rights", "set", "--expected-revision=4"]);
+        assert_eq!(rights.stdin.as_deref(), Some("{}".as_bytes()));
+        assert_eq!(argv(serde_json::json!({"type": "rightsSet", "rights": "{}", "expectedRevision": 0})), ["assistant", "rights", "set", "--expected-revision=0"]);
+
+        let refused = |json| settings_call(&action(json)).unwrap_err();
+        let pair = |provider: &str, model: &str, expected: &str| {
+            serde_json::json!({"type": "configSetChatModel", "provider": provider, "model": model, "expectedProvider": expected, "expectedModel": ""})
+        };
+        assert!(refused(pair("--dir", "x", "")).contains("--"));
+        assert!(refused(pair("ollama", "a\nb", "")).contains("control"));
+        assert!(refused(pair("ollama", "qwen", "--x")).contains("--"));
+        assert!(refused(pair("ollama", "  ", "")).contains("empty"));
+        assert!(serde_json::from_value::<SettingsAction>(serde_json::json!({"type": "rightsSet", "rights": "{}", "expectedRevision": -1})).is_err());
     }
 
     #[test]

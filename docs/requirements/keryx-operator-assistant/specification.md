@@ -1,5 +1,5 @@
 # Keryx Operator Assistant: Specification
-Version: 0.3.2
+Version: 0.3.3
 
 Status: A0-A1 implemented (flow 540, PR 1529); A3 implemented in flow 541 (chat agent, Settings tab, CLI write verbs, section 6); A2 and A4 future. Parts that belong to A2 and A4 (automatic answers, circuit breaker, spend cap, several machines) are future. Where an existing seam is named, it was found in the code on main at bde606294.
 
@@ -7,7 +7,7 @@ Status: A0-A1 implemented (flow 540, PR 1529); A3 implemented in flow 541 (chat 
 
 - Module name: `assistant`. Code: `src/assistant/`, Desktop view `apps/desktop/src/assistant/`, Shell command `src/commands/assistant.ts`.
 - CLI, shipped in A0-A1: `keryx assistant start|stop|status|pending|revoke <id>`, `keryx assistant telegram set-token|set-chat`.
-- CLI, added in flow 541 (section 6.6): `keryx assistant config set|show`, `keryx assistant telegram set-users|set-topic`, `keryx assistant rights show|set`.
+- CLI, added in flow 541 (section 6.6): `keryx assistant config set|set-chat-model|show`, `keryx assistant telegram set-users|set-topic`, `keryx assistant rights show|set`.
 - CLI, A2: `keryx assistant reset-breaker`.
 - One decider process per machine. Data directory: `<keryx-global-dir>/assistant/` (the user-global keryx directory that already holds `remote/`; `keryxConfigDir()` in code).
 - Chat agent (A3, implemented in flow 541): ACP profile `assistant` (`keryx acp --profile assistant`), workspace `~/.keryx/assistant`. The workspace is not the decider's data directory and holds none of its files.
@@ -90,6 +90,7 @@ Kind, tool name, arguments, project name, session name, and the stated reason. I
 - `version` is the schema version and stays 1. `revision` is the operator-facing counter: optional, a positive whole number, set by `keryx assistant rights set`. The `rightsVersion` recorded in every journal record is derived from the file's content hash, so a record names the exact file it was decided under.
 - The assistant cannot write this file. Its own tools do not include a write to it.
 - `keryx assistant rights set` (flow 541) reads the whole file as JSON on standard input, validates it with the loader's floor rules, refuses a floor class or default set to `answer` by naming the class and writes nothing, and otherwise writes the file with no write bit (mode `0444`) and a `revision` one above the previous file's (any `revision` in the input is replaced). `keryx assistant rights show [--json]` prints the current file.
+- `rights set --expected-revision <n>` (added in 0.3.3, review r1 F-011) makes the write conditional: `n` is the revision the caller read (0 for no file, or one with no `revision`). Inside the writer's lock, a file at another revision is refused with `Rights not saved (stale): …`, exit 1, and nothing is written, so a save from a stale read never replaces another editor's change. Without the flag the file is replaced whatever its revision, as before. The Desktop rights editor always passes the revision it loaded.
 
 ## 5. Telegram contract
 
@@ -197,23 +198,25 @@ The assistant never answers a relayed request, under any rights file. With the p
 - Shows: process status with start and stop; the assistant's own Telegram bot (token as set or not set, from `tokenSet` in `status --json`; chat id, allowed users, topic name, the last connection error class: `token-invalid`, `proxy-blocked`, `tls-untrusted`, `network-down`); model tiers and deadline; the chat's own provider and model (`chat.provider`, `chat.model`); the rights editor. Fields are prefilled from `keryx assistant config show --json` and `rights show --json`.
 - Every write goes through a CLI verb of section 6.6, called by a Desktop Rust command that has a `dev/bridge.ts` mirror. The bot token travels on standard input only and is never shown.
 - After a save the tab re-reads and shows the saved values. A refused save shows an inline error naming the field or class and keeps the previous values on screen.
+- A save refused because the settings changed elsewhere since the tab read them (another window, the CLI, the chat's own model switch) writes nothing and keeps the operator's unsaved edits: the newly read saved values are shown beside them as "Saved elsewhere: …", fields the operator did not edit take the newly read values, and the message is said at section level. A second Save writes the operator's values over the newly read ones, on purpose. The rights and the chat model are checked by keryx inside its write lock (`--expected-revision`, `--expected-provider`/`--expected-model`); the Telegram and timing sections re-read before they write.
 
 ### 6.6 CLI write verbs
 
 | Verb | Writes | Input | Refuses |
 |---|---|---|---|
 | `keryx assistant config set <key> <value>` | `config.json` | key (`deadlineSeconds`, `tiers.triage`, `tiers.judgement`, `telegram.topicName`, `chat.provider`, `chat.model`) and value | an unknown key or an invalid value, with a named error; the file is left unchanged |
+| `keryx assistant config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]` | `config.json`, `chat.provider` and `chat.model` in one locked edit | the pair (`""`: not chosen); optionally the pair the caller read | an invalid pair (a name the validator refuses, a model without a provider), with a named error; with the expected pair, a stored pair that differs, as `Not saved (stale): …`; neither key is written |
 | `keryx assistant config show [--json]` | nothing | none | none; a file the loader refuses exits 1, an unreadable one 2 |
 | `keryx assistant telegram set-token` | the owner-only token file | the token on standard input only, or a prompt without echo; no argument | any argument, without echoing it |
 | `keryx assistant telegram set-chat <chatId> <allowedUserId,...>` | `config.json`, `telegram.chatId` and `telegram.allowedUserIds` | chat id and comma-separated user ids | a non-integer id, or a user id that is not positive |
 | `keryx assistant telegram set-users <allowedUserId,...>` | `config.json`, `telegram.allowedUserIds` | comma-separated user ids | an invalid value, with a named error; the file is left unchanged |
 | `keryx assistant telegram set-topic "<topic name>"` | `config.json`, `telegram.topicName` | topic name | an invalid value, with a named error; the file is left unchanged |
 | `keryx assistant rights show [--json]` | nothing | none | none; a file the loader refuses exits 1, an unreadable one 2 |
-| `keryx assistant rights set` | `rights.json` | JSON on standard input (`< rights.json`) | a floor class or the default set to `answer`, naming the class (section 4) |
+| `keryx assistant rights set [--expected-revision <n>]` | `rights.json` | JSON on standard input (`< rights.json`); optionally the revision the caller read | a floor class or the default set to `answer`, naming the class (section 4); with `--expected-revision`, a file at another revision, as `Rights not saved (stale): …` |
 
 `config set` validates through the existing config loader. `keryx assistant status --json` also carries `tokenSet` (true when the bot token file holds a usable token; never the token) and `chatId` (the Telegram chat id saved in `config.json`, from the moment it is saved, before the token too; `null` when none is saved), which the plain-text `status` shows as `Telegram chat: <id>`. The exact argument shapes are documented in `docs/docs/cli-reference.md`.
 
-`chat.provider` and `chat.model` hold the provider and model of the assistant's own chat session, chosen in Settings → Assistant: each a name of at most 200 characters with no spaces, an empty value meaning not chosen. `config show --json` prints them as `config.chat: { provider, model }` (`null` when not chosen). They are the operator's choice for the chat session only: a model picked there never becomes the saved model of `keryx shell` or of project sessions, and the request decider still resolves its model from `tiers` (AC2 of flow 540).
+`chat.provider` and `chat.model` hold the provider and model of the assistant's own chat session, chosen in Settings → Assistant: each a name of at most 200 characters with no spaces, an empty value meaning not chosen. They are one choice: Settings → Assistant writes them with `config set-chat-model` (added in 0.3.3, review r2 F-018), one locked edit over the pair it read, so a New chat never reads one key of the new pair beside one of the old, and a pair the chat switched to meanwhile is refused instead of half-overwritten. That verb's success message says the pair applies immediately, from the chat's next new session. `config show --json` prints them as `config.chat: { provider, model }` (`null` when not chosen). They are the operator's choice for the chat session only: a model picked there never becomes the saved model of `keryx shell` or of project sessions, and the request decider still resolves its model from `tiers` (AC2 of flow 540).
 
 ## 7. Data contracts
 

@@ -13,6 +13,10 @@
 //   - `revision` is one above the file it replaces; any `revision` in the input is replaced;
 //   - read-modify-write of the revision holds a lock beside the file, so two writers cannot both
 //     claim the same next revision;
+//   - with `expectedRevision` (the revision the caller read), the write is conditional: inside that same
+//     lock a file at any other revision is refused as `stale` and nothing is written, so a caller that
+//     read revision N never replaces what another editor saved after it (review r1 F-011). 0 expects no
+//     file, or one with no usable `revision`. Without it the write replaces whatever is there, as before;
 //   - after the write the file is loaded back through `loadRights`, exactly as the running decider
 //     loads it on its next request, and a file the loader would refuse is reported as a failure.
 
@@ -28,7 +32,14 @@ export type ReplaceRightsFailure = "invalid-json" | "refused" | "unreadable" | "
 
 export type ReplaceRightsResult =
   | { ok: true; path: string; revision: number; rightsVersion: number }
-  | { ok: false; reason: ReplaceRightsFailure; detail: string };
+  | { ok: false; reason: ReplaceRightsFailure; detail: string }
+  /** The file is no longer at the revision the caller read: another editor saved since. Nothing was written. */
+  | { ok: false; reason: "stale"; detail: string; currentRevision: number; expectedRevision: number };
+
+export interface ReplaceRightsOptions {
+  /** The revision the caller read (0: no file, or one with no usable `revision`); any other revision on disk is `stale`. */
+  readonly expectedRevision?: number;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -61,9 +72,18 @@ function withRevision(raw: Record<string, unknown>, revision: number): Record<st
   return { version: rest.version, revision, ...rest };
 }
 
-function writeLocked(raw: Record<string, unknown>, file: string, dir: string | undefined): ReplaceRightsResult {
+function writeLocked(raw: Record<string, unknown>, file: string, dir: string | undefined, expectedRevision: number | undefined): ReplaceRightsResult {
   const previous = revisionOnDisk(file);
   if (!previous.ok) return { ok: false, reason: "unreadable", detail: previous.detail };
+  if (expectedRevision !== undefined && previous.revision !== expectedRevision) {
+    return {
+      ok: false,
+      reason: "stale",
+      currentRevision: previous.revision,
+      expectedRevision,
+      detail: `${file} is at revision ${previous.revision}, not revision ${expectedRevision} as expected: it changed since it was read`,
+    };
+  }
   const revision = previous.revision + 1;
   const doc = withRevision(raw, revision);
   const checked = parseRights(doc);
@@ -83,10 +103,10 @@ function writeLocked(raw: Record<string, unknown>, file: string, dir: string | u
 }
 
 /**
- * Replace `<assistant dir>/rights.json` with the JSON document `text`. Refused input writes nothing and
- * leaves the old file exactly as it was.
+ * Replace `<assistant dir>/rights.json` with the JSON document `text`. Refused input, and a file that is not at
+ * `options.expectedRevision` when one is given, writes nothing and leaves the old file exactly as it was.
  */
-export function replaceRightsFile(text: string, dir?: string): ReplaceRightsResult {
+export function replaceRightsFile(text: string, dir?: string, options: ReplaceRightsOptions = {}): ReplaceRightsResult {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -101,6 +121,6 @@ export function replaceRightsFile(text: string, dir?: string): ReplaceRightsResu
   } catch {
     return { ok: false, reason: "write-failed", detail: `the directory of ${file} could not be created` };
   }
-  const result = withFileLock(`${file}.lock`, () => writeLocked(raw, file, dir), { timeoutMs: RIGHTS_LOCK_TIMEOUT_MS });
+  const result = withFileLock(`${file}.lock`, () => writeLocked(raw, file, dir, options.expectedRevision), { timeoutMs: RIGHTS_LOCK_TIMEOUT_MS });
   return result ?? { ok: false, reason: "busy", detail: `another write of ${file} holds its lock; try again` };
 }

@@ -166,6 +166,79 @@ describe("an accepted file", () => {
   });
 });
 
+// Review r1 F-011: `rights set` replaces the whole file, so a caller that read revision N writes only over revision N.
+// The check runs inside the writer's lock, so no other write can land between it and the rename.
+describe("F-011: --expected-revision makes the write conditional", () => {
+  const base = { version: 1, default: "suggest-only", classes: { "project-write": "never" }, projects: {}, breaker: { consecutive: 3, flood: 20 } };
+
+  async function rightsSetExpecting(doc: unknown, expected: string): Promise<void> {
+    await assistantCommand(["rights", "set", "--expected-revision", expected, "--dir", dir], { readInput: async () => JSON.stringify(doc) });
+  }
+
+  test("a stale window's save is refused (stale), names both revisions, and the other editor's change stays", async () => {
+    // Window B loads revision 1; window A then saves publish=never (revision 2); B saves from its stale read.
+    await rightsSet(base);
+    await rightsSet({ ...base, classes: { ...base.classes, publish: "never" } });
+    const file = assistantRightsPath(dir);
+    const before = { text: readFileSync(file, "utf8"), mtime: statSync(file).mtimeMs };
+    err.length = 0;
+    await rightsSetExpecting({ ...base, classes: { ...base.classes, "project-shell": "never" } }, "1");
+    expect(process.exitCode).toBe(1);
+    expect(err.join("\n")).toContain("Rights not saved (stale)");
+    expect(err.join("\n")).toContain("revision 2");
+    expect(err.join("\n")).toContain("revision 1");
+    expect(err.join("\n")).toContain("Nothing was written");
+    expect({ text: readFileSync(file, "utf8"), mtime: statSync(file).mtimeMs }).toEqual(before);
+    const loaded = loadRights(dir);
+    expect(loaded.ok && loaded.rights.revision).toBe(2);
+    expect(loaded.ok && loaded.rights.classes).toEqual({ "project-write": "never", publish: "never" });
+  });
+
+  test("the revision the caller read is written one above it, in both flag spellings", async () => {
+    await rightsSet(base);
+    await rightsSetExpecting({ ...base, default: "never" }, "1");
+    expect(process.exitCode ?? 0).toBe(0);
+    await assistantCommand(["rights", "set", "--expected-revision=2", "--dir", dir], { readInput: async () => JSON.stringify(base) });
+    expect(process.exitCode ?? 0).toBe(0);
+    const loaded = loadRights(dir);
+    expect(loaded.ok && loaded.rights.revision).toBe(3);
+  });
+
+  test("0 expects no file (or one with no revision): it creates the file, and is stale once one exists", async () => {
+    await rightsSetExpecting(base, "0");
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(loadRights(dir)).toMatchObject({ ok: true, rights: { revision: 1 } });
+    await rightsSetExpecting({ ...base, default: "never" }, "0");
+    expect(process.exitCode).toBe(1);
+    expect(err.join("\n")).toContain("(stale)");
+    expect(loadRights(dir)).toMatchObject({ ok: true, rights: { revision: 1, default: "suggest-only" } });
+  });
+
+  test("a value that is not a whole number of 0 or more is refused before the document is read", async () => {
+    for (const value of ["abc", "-1", "1.5", "0x2", ""]) {
+      let read = false;
+      err.length = 0;
+      process.exitCode = 0;
+      await assistantCommand(["rights", "set", `--expected-revision=${value}`, "--dir", dir], {
+        readInput: async () => {
+          read = true;
+          return JSON.stringify(base);
+        },
+      });
+      expect({ value, exit: process.exitCode, read }).toEqual({ value, exit: 1, read: false });
+      expect(err.join("\n")).toContain("--expected-revision");
+      expect(existsSync(assistantRightsPath(dir))).toBe(false);
+    }
+  });
+
+  test("the writer itself refuses a stale revision, whoever calls it", () => {
+    expect(replaceRightsFile(JSON.stringify(base), dir)).toMatchObject({ ok: true, revision: 1 });
+    const stale = replaceRightsFile(JSON.stringify({ ...base, default: "never" }), dir, { expectedRevision: 0 });
+    expect(stale).toMatchObject({ ok: false, reason: "stale", currentRevision: 1 });
+    expect(replaceRightsFile(JSON.stringify({ ...base, default: "never" }), dir, { expectedRevision: 1 })).toMatchObject({ ok: true, revision: 2 });
+  });
+});
+
 describe("the decider loads the new file on its next request", () => {
   function request(): AssistantRequest {
     return {

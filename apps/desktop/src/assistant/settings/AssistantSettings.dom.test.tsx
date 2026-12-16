@@ -63,6 +63,13 @@ function fakeCli(initial: { status?: Partial<AssistantSettingsStatus>; rights?: 
   const refusals: Partial<Record<Verb, Array<{ error: Error; when?: unknown }>>> = {};
   const gates: Partial<Record<Verb, Promise<void>>> = {};
   const ok: AssistantCliOutput = { ok: true, exitCode: 0, stdout: "", stderr: "" };
+  /** The chat pair as stored after every write that touched it: what a New chat starting right then would read. */
+  const storedPairs: string[] = [];
+  const pairText = (pair: { provider: string | null; model: string | null }) => `${pair.provider || "not chosen"}/${pair.model || "not chosen"}`;
+  const chatOf = () => ({ provider: state.config.chat?.provider ?? null, model: state.config.chat?.model ?? null });
+  const revisionNow = () => (state.rights.outcome === "ok" ? state.rights.revision ?? 0 : 0);
+  /** The CLI's own refusal of a write whose expected state moved (src/commands/assistant.ts). */
+  const stale = (message: string) => new AssistantCliError(message, 1);
   async function verb<T>(name: Verb, args: unknown[], effect: () => T): Promise<T> {
     calls.push([name, ...args]);
     await gates[name];
@@ -79,9 +86,8 @@ function fakeCli(initial: { status?: Partial<AssistantSettingsStatus>; rights?: 
       schemaVersion: 1 as const, outcome: "ok" as const, path: "/data/assistant/config.json", source: "file" as const, config: structuredClone(state.config),
     }),
     configSet: (key, value) => verb("configSet", [key, value], () => {
-      if (key === "chat.provider" || key === "chat.model") {
-        state.config.chat = { provider: null, model: null, ...state.config.chat, [key === "chat.provider" ? "provider" : "model"]: value === "" ? null : value };
-      } else if (key === "deadlineSeconds") state.config.deadlineSeconds = Number(value);
+      // The chat's pair is never written key by key any more (review r2 F-018): only setChatModel writes it.
+      if (key === "deadlineSeconds") state.config.deadlineSeconds = Number(value);
       else state.config.tiers[key === "tiers.triage" ? "triage" : "judgement"] = value;
       return ok;
     }),
@@ -93,9 +99,23 @@ function fakeCli(initial: { status?: Partial<AssistantSettingsStatus>; rights?: 
     }),
     setUsers: (userIds) => verb("setUsers", [userIds], () => { state.config.telegram = { ...state.config.telegram, allowedUserIds: userIds }; return ok; }),
     setTopic: (name) => verb("setTopic", [name], () => { state.config.telegram = { ...state.config.telegram, topicName: name }; return ok; }),
+    // `config set-chat-model`: both keys in one locked edit; with the expected pair, a moved pair is refused as stale.
+    setChatModel: (pair, expected) => verb("setChatModel", [pair, expected], () => {
+      const now = chatOf();
+      if (expected && ((now.provider ?? "") !== expected.provider || (now.model ?? "") !== expected.model)) {
+        throw stale(`Not saved (stale): the chat model is now ${pairText(now)}, not ${pairText(expected)} as expected: it changed since it was read. config.json is unchanged.`);
+      }
+      state.config.chat = { provider: pair.provider || null, model: pair.model || null };
+      storedPairs.push(pairText(chatOf()));
+      return ok;
+    }),
     rightsShow: () => verb("rightsShow", [], () => structuredClone(state.rights)),
-    rightsSet: (text) => verb("rightsSet", [text], () => {
+    // `rights set --expected-revision`: the check runs where the write does, so a save racing another editor is refused.
+    rightsSet: (text, expectedRevision) => verb("rightsSet", [text, expectedRevision], () => {
       const current = state.rights;
+      if (expectedRevision !== undefined && expectedRevision !== revisionNow()) {
+        throw stale(`Rights not saved (stale): /data/assistant/rights.json is at revision ${revisionNow()}, not revision ${expectedRevision} as expected: it changed since it was read. Nothing was written.`);
+      }
       const revision = (current.outcome === "ok" ? current.revision ?? 0 : 0) + 1;
       state.rights = rightsOk(revision, { ...(JSON.parse(text) as Record<string, unknown>), revision }, current.outcome === "ok" ? current.floorClasses : FLOOR);
       return ok;
@@ -111,7 +131,7 @@ function fakeCli(initial: { status?: Partial<AssistantSettingsStatus>; rights?: 
     return () => { delete gates[name]; release(); };
   };
   const count = (name: Verb) => calls.filter(([called]) => called === name).length;
-  return { api, state, calls, refuse, hold, count };
+  return { api, state, calls, refuse, hold, count, storedPairs };
 }
 
 // ---- DOM helpers ----
@@ -135,6 +155,11 @@ function errorOf(label: string): string {
   const control = field(label);
   const ids = control.getAttribute("aria-describedby")?.split(" ") ?? [];
   return ids.map((id) => document.getElementById(id)).filter((el) => el?.getAttribute("role") === "alert").map((el) => el!.textContent).join(" ");
+}
+/** The hint a field points at through aria-describedby (the saved value beside an edit), or "". */
+function hintOf(label: string): string {
+  const ids = field(label).getAttribute("aria-describedby")?.split(" ") ?? [];
+  return ids.map((id) => document.getElementById(id)).filter((el) => el?.classList.contains("field-hint")).map((el) => el!.textContent).join(" ");
 }
 async function setValue(label: string, value: string) {
   const control = field(label);
@@ -437,30 +462,53 @@ test("F-010: after a save the cleared fields show what keryx still holds, never 
 
 // ---- review r1 F-011: a write never overwrites another editor's change ----
 
-test("F-011: rights changed elsewhere since the tab loaded are not overwritten; the conflict is shown and the editor reloads", async () => {
+test("F-011: rights changed elsewhere since the tab loaded are not overwritten; the conflict is shown, the saved levels reload beside the kept edit", async () => {
   const cli = fakeCli({ rights: rightsOk(4, { classes: { "project-write": "never" } }) });
   await mount(cli);
   await setValue("project-shell right", "never");
   // Another window (or the CLI) saves revision 5 after this tab loaded.
   cli.state.rights = rightsOk(5, { classes: { publish: "never" }, breaker: { consecutive: 9, flood: 99 }, revision: 5 });
   await click("Save rights");
-  expect(cli.count("rightsSet")).toBe(0);
+  // The write carries the revision this tab read, and keryx refuses it: nothing was written.
+  expect(cli.calls.filter(([verb]) => verb === "rightsSet").map((call) => call[2])).toEqual([4]);
+  expect(cli.state.rights).toMatchObject({ revision: 5, rights: { classes: { publish: "never" } } });
   const alert = host.querySelector('[data-rights-error][role="alert"]');
   expect(alert?.textContent).toContain("changed since this tab loaded");
   expect(alert?.textContent).toContain("revision 5");
+  expect(alert?.textContent).toContain("Nothing was overwritten");
   expect(text()).toContain("Revision 5");
+  // Review r2 F-049: the operator's edit stays; the untouched rows take what is saved now.
+  expect(field("project-shell right").value).toBe("never");
   expect(field("publish right").value).toBe("never");
-  expect(field("project-shell right").value).toBe("");
+  expect(field("project-write right").value).toBe("");
 
-  await setValue("project-shell right", "never");
+  // Saved again on purpose, it writes the edit over revision 5 and keeps the other editor's keys.
   await click("Save rights");
-  expect(cli.count("rightsSet")).toBe(1);
-  const sent = JSON.parse(cli.calls.find(([verb]) => verb === "rightsSet")![1] as string) as { classes: unknown; breaker: unknown };
+  const writes = cli.calls.filter(([verb]) => verb === "rightsSet");
+  expect(writes.map((call) => call[2])).toEqual([4, 5]);
+  const sent = JSON.parse(writes[1]![1] as string) as { classes: unknown; breaker: unknown };
   expect(sent.classes).toEqual({ publish: "never", "project-shell": "never" });
   expect(sent.breaker).toEqual({ consecutive: 9, flood: 99 });
+  expect(text()).toContain("Revision 6");
 });
 
-test("F-011: a chat id save does not write back a user list another editor changed; the conflict is shown and the fields reload", async () => {
+test("F-011: a rights save racing another editor's write is refused where it writes, not only by a re-read before it", async () => {
+  const cli = fakeCli({ rights: rightsOk(4, { classes: { "project-write": "never" } }) });
+  await mount(cli);
+  await setValue("project-shell right", "never");
+  // The other editor writes revision 5 (publish=never, breaker 9/99) while this save is on its way to keryx.
+  const release = cli.hold("rightsSet");
+  await React.act(async () => { button("Save rights").click(); });
+  await settle();
+  cli.state.rights = rightsOk(5, { classes: { publish: "never" }, breaker: { consecutive: 9, flood: 99 }, revision: 5 });
+  release();
+  await settle();
+  expect(cli.state.rights).toMatchObject({ revision: 5, rights: { classes: { publish: "never" }, breaker: { consecutive: 9, flood: 99 } } });
+  expect(host.querySelector('[data-rights-error][role="alert"]')?.textContent).toContain("changed since this tab loaded");
+  expect(field("project-shell right").value).toBe("never");
+});
+
+test("F-011: a chat id save does not write back a user list another editor changed; the conflict is shown, the edit stays and the untouched field reloads", async () => {
   const cli = fakeCli({ config: { ...defaultConfig(), telegram: { chatId: -100777, allowedUserIds: [11, 12], topicName: null } } });
   await mount(cli);
   await setValue("Chat id", "-100222");
@@ -471,9 +519,10 @@ test("F-011: a chat id save does not write back a user list another editor chang
   expect(sectionError("Telegram: the assistant's own bot")).toContain("changed elsewhere");
   expect(errorOf("Chat id")).toBe("");
   expect(field("Allowed user ids").value).toBe("11");
-  expect(field("Chat id").value).toBe("-100777");
+  // Review r2 F-049: the operator's chat id stays, with what is saved beside it.
+  expect(field("Chat id").value).toBe("-100222");
+  expect(hintOf("Chat id")).toContain("Saved: -100777");
 
-  await setValue("Chat id", "-100222");
   await click("Save Telegram");
   expect(cli.calls.filter(([verb]) => verb === "setChat")).toEqual([["setChat", -100222, [11]]]);
   expect(cli.state.config.telegram.allowedUserIds).toEqual([11]);
@@ -496,14 +545,16 @@ test("F-064: Provider and Model offer the app's model choices and save through c
   expect(Array.from((field("Chat model") as HTMLSelectElement).options).map((o) => o.value)).toEqual(["", "opus", "sonnet"]);
   await setValue("Chat model", "sonnet");
   await click("Save chat model");
-  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "chat.provider", "anthropic"], ["configSet", "chat.model", "sonnet"]]);
+  // One `config set-chat-model` over the pair this tab read (review r2 F-018), never two `config set` calls.
+  expect(cli.calls.filter(([verb]) => verb === "setChatModel")).toEqual([["setChatModel", { provider: "anthropic", model: "sonnet" }, { provider: "", model: "" }]]);
+  expect(cli.count("configSet")).toBe(0);
   expect(cli.state.config.chat).toEqual({ provider: "anthropic", model: "sonnet" });
   expect(field("Chat model").value).toBe("sonnet");
   expect(button("Save chat model").disabled).toBe(true);
   expect(text()).toContain("next session");
 });
 
-test("F-064: without a model list (the welcome screen) both are typed, a saved choice shows, and clearing it sends an empty value", async () => {
+test("F-064: without a model list (the welcome screen) both are typed, a saved choice shows, and clearing it sends an empty pair", async () => {
   const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "ollama", model: "qwen" } } });
   await mount(cli);
   expect(field("Chat provider").value).toBe("ollama");
@@ -511,80 +562,146 @@ test("F-064: without a model list (the welcome screen) both are typed, a saved c
   await setValue("Chat model", "");
   await setValue("Chat provider", "");
   await click("Save chat model");
-  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "chat.model", ""], ["configSet", "chat.provider", ""]]);
+  expect(cli.calls.filter(([verb]) => verb === "setChatModel")).toEqual([["setChatModel", { provider: "", model: "" }, { provider: "ollama", model: "qwen" }]]);
   expect(cli.state.config.chat).toEqual({ provider: null, model: null });
 });
 
 test("F-064: a refused chat model names the field and keeps the saved choice; a model without a provider is refused before anything runs", async () => {
   const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "ollama", model: "qwen" } } });
   await mount(cli);
-  cli.refuse("configSet", "Not saved: chat.model must be empty or a name of at most 200 characters with no spaces. config.json is unchanged.", "chat.model");
+  cli.refuse("setChatModel", "Not saved: chat.model must be empty or a name of at most 200 characters with no spaces. config.json is unchanged.");
   await setValue("Chat model", "bad name");
   await click("Save chat model");
   expect(errorOf("Chat model")).toContain("chat.model");
+  expect(errorOf("Chat provider")).toBe("");
   expect(text()).toContain("Saved: qwen");
   expect(cli.state.config.chat?.model).toBe("qwen");
 
   await setValue("Chat provider", "");
   await click("Save chat model");
   expect(errorOf("Chat model")).toContain("provider");
-  // The pair is written as one (review r2 F-001): the unchanged provider went first, nothing ran for the second save.
-  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "chat.provider", "ollama"], ["configSet", "chat.model", "bad name"]]);
+  // Nothing ran for the second save.
+  expect(cli.calls.filter(([verb]) => verb === "setChatModel")).toEqual([["setChatModel", { provider: "ollama", model: "bad name" }, { provider: "ollama", model: "qwen" }]]);
 });
 
-// ---- review r2 F-001 / F-018: provider and model are one pair ----
-
-test("R2 F-001: a chat model switched elsewhere since the tab loaded is not overwritten half; the conflict is shown and the pair reloads", async () => {
-  const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "anthropic", model: "opus" } } });
-  await mount(cli, MODELS);
-  // The assistant chat's own model switch writes the pair after the tab loaded.
-  cli.state.config.chat = { provider: "ollama", model: "qwen" };
-  await setValue("Chat model", "sonnet");
-  await click("Save chat model");
-  expect(cli.count("configSet")).toBe(0);
-  expect(sectionError("Assistant chat model")).toContain("changed elsewhere");
-  expect(sectionError("Assistant chat model")).toContain("Nothing was overwritten");
-  expect(field("Chat provider").value).toBe("ollama");
-  expect(field("Chat model").value).toBe("qwen");
-  expect(cli.state.config.chat).toEqual({ provider: "ollama", model: "qwen" });
-
-  // Chosen again on the reloaded pair, it saves both keys.
-  await setValue("Chat provider", "anthropic");
-  await setValue("Chat model", "sonnet");
-  await click("Save chat model");
-  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "chat.provider", "anthropic"], ["configSet", "chat.model", "sonnet"]]);
-  expect(cli.state.config.chat).toEqual({ provider: "anthropic", model: "sonnet" });
-  expect(errorOf("Chat provider")).toBe("");
-  expect(sectionError("Assistant chat model")).toBe("");
-});
+// ---- review r2 F-001 / F-018: provider and model are one pair, written in one locked edit ----
 
 test("R2 F-001: changing only the model writes the provider with it", async () => {
   const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "anthropic", model: "opus" } } });
   await mount(cli, MODELS);
   await setValue("Chat model", "sonnet");
   await click("Save chat model");
-  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "chat.provider", "anthropic"], ["configSet", "chat.model", "sonnet"]]);
+  expect(cli.calls.filter(([verb]) => verb === "setChatModel")).toEqual([["setChatModel", { provider: "anthropic", model: "sonnet" }, { provider: "anthropic", model: "opus" }]]);
   expect(cli.state.config.chat).toEqual({ provider: "anthropic", model: "sonnet" });
 });
 
-test("R2 F-018: a model refused after a new provider was saved puts the saved provider back, so no mixed pair stays", async () => {
+test("R2 F-018: a new pair is stored in one write, so a New chat never reads a pair nobody chose", async () => {
+  // Port of the recheck scenario: anthropic/opus -> ollama/qwen, reading the stored pair after every write.
+  const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "anthropic", model: "opus" } } });
+  await mount(cli, MODELS);
+  await setValue("Chat provider", "ollama");
+  await setValue("Chat model", "qwen");
+  await click("Save chat model");
+  expect(cli.storedPairs).toEqual(["ollama/qwen"]);
+  expect(cli.state.config.chat).toEqual({ provider: "ollama", model: "qwen" });
+});
+
+test("R2 F-018: a refused pair writes neither key, so no mixed pair stays and nothing has to be put back", async () => {
   const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "ollama", model: "qwen" } } });
   await mount(cli, MODELS);
-  cli.refuse("configSet", "Not saved: chat.model is not known to anthropic. config.json is unchanged.", "chat.model");
+  cli.refuse("setChatModel", "Not saved: chat.model is not known to anthropic. config.json is unchanged.");
   await setValue("Chat provider", "anthropic");
   await setValue("Chat model", "sonnet");
   await click("Save chat model");
-  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([
-    ["configSet", "chat.provider", "anthropic"],
-    ["configSet", "chat.model", "sonnet"],
-    ["configSet", "chat.provider", "ollama"],
-  ]);
+  expect(cli.count("setChatModel")).toBe(1);
+  expect(cli.count("configSet")).toBe(0);
+  expect(cli.storedPairs).toEqual([]);
   expect(cli.state.config.chat).toEqual({ provider: "ollama", model: "qwen" });
   expect(errorOf("Chat model")).toContain("chat.model");
-  expect(errorOf("Chat model")).toContain("ollama");
   // The refused choice stays for correction, beside what is saved.
   expect(field("Chat provider").value).toBe("anthropic");
   expect(text()).toContain("Saved: ollama");
+});
+
+test("R2 F-018: a chat model switched while the save runs is refused inside the write, not overwritten", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "anthropic", model: "opus" } } });
+  await mount(cli, MODELS);
+  await setValue("Chat model", "sonnet");
+  const release = cli.hold("setChatModel");
+  await React.act(async () => { button("Save chat model").click(); });
+  await settle();
+  // The assistant chat's own model switch lands between this tab's read and its write.
+  cli.state.config.chat = { provider: "ollama", model: "qwen" };
+  release();
+  await settle();
+  expect(cli.state.config.chat).toEqual({ provider: "ollama", model: "qwen" });
+  expect(sectionError("Assistant chat model")).toContain("changed elsewhere");
+  expect(sectionError("Assistant chat model")).toContain("Nothing was overwritten");
+});
+
+// ---- review r2 F-049: a changed-elsewhere refusal keeps the operator's draft, with the newly saved value beside it ----
+
+test("R2 F-049: a chat model switched elsewhere keeps the operator's pick, shows the pair saved elsewhere, and Save again writes the pick over it", async () => {
+  // Port of the recheck scenario f001b: the tab read anthropic/opus, the chat switched to ollama/qwen, the operator picks sonnet.
+  const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "anthropic", model: "opus" } } });
+  await mount(cli, MODELS);
+  cli.state.config.chat = { provider: "ollama", model: "qwen" };
+  await setValue("Chat model", "sonnet");
+  await click("Save chat model");
+  expect(cli.state.config.chat).toEqual({ provider: "ollama", model: "qwen" });
+  expect(sectionError("Assistant chat model")).toContain("changed elsewhere");
+  expect(sectionError("Assistant chat model")).toContain("Nothing was overwritten");
+  expect(field("Chat provider").value).toBe("anthropic");
+  expect(field("Chat model").value).toBe("sonnet");
+  expect(hintOf("Chat provider")).toContain("Saved elsewhere: ollama");
+  expect(hintOf("Chat model")).toContain("Saved elsewhere: qwen");
+
+  // A second Save writes the pick, expecting the pair it has just read.
+  await click("Save chat model");
+  expect(cli.calls.filter(([verb]) => verb === "setChatModel").at(-1)).toEqual(["setChatModel", { provider: "anthropic", model: "sonnet" }, { provider: "ollama", model: "qwen" }]);
+  expect(cli.state.config.chat).toEqual({ provider: "anthropic", model: "sonnet" });
+  expect(sectionError("Assistant chat model")).toBe("");
+  expect(hintOf("Chat model")).not.toContain("Saved");
+});
+
+test("R2 F-049: a Telegram topic changed elsewhere keeps the operator's name, shows the one saved elsewhere, and Save again writes it", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), telegram: { chatId: null, allowedUserIds: [], topicName: "Ops" } } });
+  await mount(cli);
+  cli.state.config.telegram = { ...cli.state.config.telegram, topicName: "Desk" };
+  await setValue("Topic name", "Team");
+  await click("Save Telegram");
+  expect(cli.count("setTopic")).toBe(0);
+  expect(field("Topic name").value).toBe("Team");
+  expect(hintOf("Topic name")).toContain("Saved elsewhere: Desk");
+  await click("Save Telegram");
+  expect(cli.calls.filter(([verb]) => verb === "setTopic")).toEqual([["setTopic", "Team"]]);
+  expect(cli.state.config.telegram.topicName).toBe("Team");
+});
+
+test("R2 F-049: a deadline changed elsewhere keeps the operator's value, shows the one saved elsewhere, and Save again writes it", async () => {
+  const cli = fakeCli();
+  await mount(cli);
+  cli.state.config.deadlineSeconds = 600;
+  await setValue("Deadline (seconds)", "300");
+  await click("Save model and timing");
+  expect(cli.count("configSet")).toBe(0);
+  expect(field("Deadline (seconds)").value).toBe("300");
+  expect(hintOf("Deadline (seconds)")).toContain("Saved elsewhere: 600");
+  await click("Save model and timing");
+  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "deadlineSeconds", "300"]]);
+  expect(cli.state.config.deadlineSeconds).toBe(300);
+});
+
+test("R2 F-049: a rights level changed elsewhere keeps the operator's level and shows the one saved elsewhere beside it", async () => {
+  const cli = fakeCli({ rights: rightsOk(4, { classes: { "project-write": "never" } }) });
+  await mount(cli);
+  await setValue("project-write right", "answer");
+  cli.state.rights = rightsOk(5, { classes: { "project-write": "suggest-only" }, revision: 5 });
+  await click("Save rights");
+  expect(field("project-write right").value).toBe("answer");
+  expect(text()).toContain("Saved elsewhere: suggest-only");
+  await click("Save rights");
+  expect(cli.state.rights).toMatchObject({ revision: 6, rights: { classes: { "project-write": "answer" } } });
 });
 
 // ---- review F-175: Model and timing and the Telegram topic write only what the operator changed, over what they read ----
@@ -609,7 +726,7 @@ test("F-175: a deadline changed elsewhere is not written back when a tier is sav
   expect(field("Deadline (seconds)").value).toBe("600");
 });
 
-test("F-175: a deadline changed elsewhere since the tab loaded is not overwritten; the conflict is said at section level and the section reloads", async () => {
+test("F-175: a deadline changed elsewhere since the tab loaded is not overwritten; the conflict is said at section level and the saved value reloads beside the edit", async () => {
   const cli = fakeCli();
   await mount(cli);
   cli.state.config.deadlineSeconds = 600;
@@ -620,10 +737,11 @@ test("F-175: a deadline changed elsewhere since the tab loaded is not overwritte
   expect(sectionError("Model and timing")).toContain("changed elsewhere");
   expect(sectionError("Model and timing")).toContain("Nothing was overwritten");
   expect(errorOf("Deadline (seconds)")).toBe("");
-  expect(field("Deadline (seconds)").value).toBe("600");
+  // The edit stays (review r2 F-049); what is saved now is beside it.
+  expect(field("Deadline (seconds)").value).toBe("300");
+  expect(hintOf("Deadline (seconds)")).toContain("600");
 
-  // Chosen again over the reloaded value, it saves once.
-  await setValue("Deadline (seconds)", "300");
+  // Saved again on purpose, it writes once.
   await click("Save model and timing");
   expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "deadlineSeconds", "300"]]);
   expect(sectionError("Model and timing")).toBe("");
@@ -656,7 +774,7 @@ test("F-175 (W2-F1): a topic changed elsewhere is not written back when the toke
   expect(field("Topic name").value).toBe("Desk");
 });
 
-test("F-175 (W2-F1): a topic changed elsewhere since the tab loaded is not overwritten; the conflict is said at section level and the fields reload", async () => {
+test("F-175 (W2-F1): a topic changed elsewhere since the tab loaded is not overwritten; the conflict is said at section level and the edit stays", async () => {
   const cli = fakeCli({ config: { ...defaultConfig(), telegram: { chatId: null, allowedUserIds: [], topicName: "Ops" } } });
   await mount(cli);
   cli.state.config.telegram = { ...cli.state.config.telegram, topicName: "Desk" };
@@ -667,38 +785,40 @@ test("F-175 (W2-F1): a topic changed elsewhere since the tab loaded is not overw
   expect(sectionError("Telegram: the assistant's own bot")).toContain("changed elsewhere");
   expect(errorOf("Topic name")).toBe("");
   expect(errorOf("Chat id")).toBe("");
-  expect(field("Topic name").value).toBe("Desk");
+  expect(field("Topic name").value).toBe("Team");
 
-  await setValue("Topic name", "Team");
   await click("Save Telegram");
   expect(cli.calls.filter(([verb]) => verb === "setTopic")).toEqual([["setTopic", "Team"]]);
 });
 
 // ---- review r2 F-049: the chat model's section-wide conditions are said at section level ----
 
-test("R2 F-049: a chat model conflict and a failed re-read are section alerts, never an error of the Chat provider field", async () => {
+test("R2 F-049: a chat model conflict, and a re-read after it that fails, are section alerts, never an error of the Chat provider field", async () => {
   const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "anthropic", model: "opus" } } });
   await mount(cli, MODELS);
   await setValue("Chat model", "sonnet");
+  cli.state.config.chat = { provider: "ollama", model: "qwen" };
   cli.refuse("configShow", "config show failed");
   await click("Save chat model");
+  expect(cli.count("setChatModel")).toBe(1);
   expect(cli.count("configSet")).toBe(0);
+  expect(cli.state.config.chat).toEqual({ provider: "ollama", model: "qwen" });
+  expect(sectionError("Assistant chat model")).toContain("changed elsewhere");
   expect(sectionError("Assistant chat model")).toContain("could not be re-read");
   expect(errorOf("Chat provider")).toBe("");
   expect(field("Chat provider").getAttribute("aria-invalid")).toBeNull();
   expect(field("Chat model").value).toBe("sonnet");
 
-  cli.state.config.chat = { provider: "ollama", model: "qwen" };
   await click("Save chat model");
-  expect(cli.count("configSet")).toBe(0);
   expect(sectionError("Assistant chat model")).toContain("changed elsewhere");
   expect(errorOf("Chat provider")).toBe("");
   expect(field("Chat provider").getAttribute("aria-invalid")).toBeNull();
+  expect(hintOf("Chat model")).toContain("Saved elsewhere: qwen");
 });
 
-// ---- review F-177: a rights reload never leaves the editor scoped to a project the file does not have ----
+// ---- review F-177: a rights reload never leaves the editor scoped to a project the list does not show ----
 
-test("F-177: after the rights changed elsewhere reload, a scope the file no longer has goes back to All projects", async () => {
+test("F-177: after a rights conflict the operator's new project stays in the draft, the list and the scope", async () => {
   const cli = fakeCli({ rights: rightsOk(4, {}) });
   await mount(cli);
   await setValue("Project path", "/tmp/p");
@@ -707,10 +827,23 @@ test("F-177: after the rights changed elsewhere reload, a scope the file no long
   expect(field("Rights scope").value).toBe("/tmp/p");
   cli.state.rights = rightsOk(5, { classes: { publish: "never" }, revision: 5 });
   await click("Save rights");
-  expect(cli.count("rightsSet")).toBe(0);
+  expect(cli.state.rights).toMatchObject({ revision: 5 });
   expect(host.querySelector('[data-rights-error][role="alert"]')?.textContent).toContain("changed since this tab loaded");
-  // Scoped to every project again: the Default row is back and there is no project to remove.
-  expect(host.querySelector('[aria-label="Default right"]')).not.toBeNull();
-  expect(Array.from(host.querySelectorAll("button")).some((b) => b.textContent?.trim() === "Remove project overrides")).toBe(false);
+  // The project is part of the kept edit, so the scope stays on it and the list offers it.
+  expect(field("Rights scope").value).toBe("/tmp/p");
+  expect(Array.from((field("Rights scope") as HTMLSelectElement).options).map((o) => o.value)).toEqual(["", "/tmp/p"]);
+  expect(field("read-only-tool right").value).toBe("never");
+});
+
+test("F-177: a project the operator did not touch and another editor removed leaves the list, and the scope goes back to All projects", async () => {
+  const cli = fakeCli({ rights: rightsOk(4, { projects: { "/work/old": { publish: "never" } } }) });
+  await mount(cli);
+  await setValue("Default right", "never");
+  await setValue("Rights scope", "/work/old");
+  cli.state.rights = rightsOk(5, { revision: 5 });
+  await click("Save rights");
+  expect(host.querySelector('[data-rights-error][role="alert"]')?.textContent).toContain("changed since this tab loaded");
   expect(field("Rights scope").value).toBe("");
+  expect(Array.from((field("Rights scope") as HTMLSelectElement).options).map((o) => o.value)).toEqual([""]);
+  expect(field("Default right").value).toBe("never");
 });

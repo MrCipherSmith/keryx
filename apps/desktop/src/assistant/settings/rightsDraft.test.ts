@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { classesNamedIn, classOrder, draftOf, levelsFor, rightsDocument, withLevel } from "./rightsDraft";
+import { classesNamedIn, classOrder, draftOf, levelsFor, rebaseDraft, rightsDocument, withLevel, type RightsDraft } from "./rightsDraft";
 
 const loaded = {
   default: "suggest-only",
@@ -54,6 +54,45 @@ describe("withLevel", () => {
   test("sets a project override and adds the project when it is new", () => {
     const next = withLevel(draftOf(null), "/work/new", "read-only-tool", "answer");
     expect(next.projects).toEqual({ "/work/new": { "read-only-tool": "answer" } });
+  });
+});
+
+// Review r2 F-049: after a changed-elsewhere refusal the operator's edits stay, on top of what is saved now.
+describe("rebaseDraft", () => {
+  const before: RightsDraft = { default: "suggest-only", classes: { "project-write": "never", publish: "never" }, projects: { "/a": { "project-shell": "never" }, "/b": { publish: "never" } } };
+  const after: RightsDraft = { default: "never", classes: { "project-write": "suggest-only", "read-only-tool": "answer" }, projects: { "/a": { "project-shell": "never", "read-only-tool": "never" } } };
+
+  test("untouched values take what is saved now; the operator's edits stay", () => {
+    let draft = withLevel(before, "", "project-write", "answer");
+    draft = withLevel(draft, "/a", "project-shell", "suggest-only");
+    expect(rebaseDraft(draft, before, after)).toEqual({
+      default: "never",
+      classes: { "project-write": "answer", "read-only-tool": "answer" },
+      projects: { "/a": { "project-shell": "suggest-only", "read-only-tool": "never" } },
+    });
+  });
+
+  test("a level the operator cleared, a default they changed and a project they added or removed stay as they left them", () => {
+    let draft: RightsDraft = { ...withLevel(before, "", "publish", ""), default: "never" };
+    draft = withLevel(draft, "/new", "read-only-tool", "never");
+    const { "/a": _gone, ...projects } = draft.projects;
+    draft = { ...draft, projects };
+    const rebased = rebaseDraft(draft, before, { ...after, default: "suggest-only", classes: { ...after.classes, publish: "never" } });
+    expect(rebased.default).toBe("never");
+    expect(rebased.classes.publish).toBeUndefined();
+    expect(rebased.projects).toEqual({ "/new": { "read-only-tool": "never" } });
+  });
+
+  test("an empty project the operator just added stays in the draft", () => {
+    const draft: RightsDraft = { ...before, projects: { ...before.projects, "/c": {} } };
+    expect(rebaseDraft(draft, before, after).projects["/c"]).toEqual({});
+  });
+
+  test("leaves its inputs as they were", () => {
+    const draft = withLevel(before, "", "project-write", "answer");
+    const copies = JSON.stringify([draft, before, after]);
+    rebaseDraft(draft, before, after);
+    expect(JSON.stringify([draft, before, after])).toBe(copies);
   });
 });
 

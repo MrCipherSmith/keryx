@@ -1,12 +1,16 @@
 // The assistant chat's own provider and model (flow 541, review r1 F-064): chosen here, saved in config.json as
-// `chat.provider` and `chat.model`, read when the assistant chat starts a session. A choice made in the chat itself
-// never changes the shell's or a project's saved model. The two keys are one choice (review r2 F-001): the chat's own
-// model switch writes them as a pair, so a save here writes both, and only over the pair this tab last read.
+// `chat.provider` and `chat.model`, read again for every new chat session. A choice made in the chat itself never changes
+// the shell's or a project's saved model. The two keys are one choice (review r2 F-001, F-018): a save is one
+// `keryx assistant config set-chat-model` that writes both in one locked edit, and only over the pair this tab last
+// read, a check keryx makes inside its write lock. A pair changed elsewhere since keeps the operator's choice on screen
+// with the newly saved pair beside it (review r2 F-049), so a second Save replaces it on purpose.
 import { useEffect, useId, useState } from "react";
 import { Button } from "../../components/Button";
 import { Spinner } from "../../components/ui";
+import { errMessage } from "../../lib/format";
+import { isStaleRefusal } from "../../platform/assistant";
 import type { ReviewLaunchModel } from "../../review/ReviewLaunchDialog";
-import type { AssistantConfigValues, AssistantSettingsApi, ChatConfigKey } from "./api";
+import type { AssistantConfigValues, AssistantSettingsApi, ChatConfigKey, ChatModelPair } from "./api";
 import { fieldErrorText, SectionError, SettingsField } from "./SettingsField";
 
 type Values = Record<ChatConfigKey, string>;
@@ -17,9 +21,20 @@ const FIELDS: ReadonlyArray<{ key: ChatConfigKey; label: string }> = [
   { key: "chat.provider", label: "Chat provider" },
   { key: "chat.model", label: "Chat model" },
 ];
+const CHANGED_ELSEWHERE = "The chat model changed elsewhere (the assistant chat, another window or the CLI) since this tab loaded.";
 
 function valuesOf(config: AssistantConfigValues): Values {
   return { "chat.provider": config.chat?.provider ?? "", "chat.model": config.chat?.model ?? "" };
+}
+
+function pairOf(values: Values): ChatModelPair {
+  return { provider: values["chat.provider"], model: values["chat.model"] };
+}
+
+/** The field a CLI refusal names (`chat.provider must …`, `chat.model …`), or null for one about the whole save. */
+function refusedField(message: string): ChatConfigKey | null {
+  if (message.includes("chat.provider must")) return "chat.provider";
+  return message.includes("chat.model") ? "chat.model" : null;
 }
 
 /**
@@ -36,9 +51,11 @@ export function ChatModelSection({ api, config, loaded, readConfig, models }: {
 }) {
   const heading = useId();
   const [draft, setDraft] = useState<Values>(EMPTY);
-  // The pair keryx held when this tab last read it (on load, after a save, after a conflict). A save that finds
-  // another pair stored (the chat's own model switch, another window, the CLI) refuses instead of writing half of it.
+  // The pair keryx held when this tab last read it (on load, after a save, after a conflict). A save writes only over
+  // this pair: keryx refuses it when another pair is stored (the chat's own model switch, another window, the CLI).
   const [baseline, setBaseline] = useState<Values>(EMPTY);
+  // The pair read before the last changed-elsewhere refusal: a field whose saved value moved since says so.
+  const [before, setBefore] = useState<Values | null>(null);
   const [initialized, setInitialized] = useState(false);
   const [errors, setErrors] = useState<Partial<Values>>({});
   // A condition of the whole pair (changed elsewhere, could not be re-read), said under its Save button rather than as
@@ -61,40 +78,22 @@ export function ChatModelSection({ api, config, loaded, readConfig, models }: {
   const providers = [...new Set([...models.map((choice) => choice.provider), ...[saved["chat.provider"], draft["chat.provider"]].filter(Boolean)])];
   const ownModels = models.filter((choice) => choice.provider === draft["chat.provider"]);
   const edit = (key: ChatConfigKey, value: string) => setDraft((current) => ({ ...current, [key]: value }));
-  const hint = (key: ChatConfigKey, help: string) => (config && changed(key) ? `Saved: ${saved[key] || "not chosen"}` : help);
-
-  /** Writes `next` key by key in `order` and returns the keys written; the first refusal stops it and names its field. */
-  const writePair = async (next: Values, order: readonly ChatConfigKey[]): Promise<ChatConfigKey[]> => {
-    const done: ChatConfigKey[] = [];
-    for (const key of order) {
-      try {
-        await api.configSet(key, next[key]);
-      } catch (error) {
-        const refused = fieldErrorText(LABEL[key], [key], error);
-        setErrors({ [key]: refused + await restore(done, key) });
-        break;
-      }
-      done.push(key);
-    }
-    return done;
+  const hint = (key: ChatConfigKey, help: string) => {
+    if (!config || !changed(key)) return help;
+    return `${before !== null && before[key] !== saved[key] ? "Saved elsewhere" : "Saved"}: ${saved[key] || "not chosen"}`;
   };
 
-  /**
-   * The second key of the pair was refused after the first was written: the first is put back to the value this tab
-   * read, so the stored pair stays one somebody chose. Returns what the error adds about it.
-   */
-  const restore = async (written: readonly ChatConfigKey[], refused: ChatConfigKey): Promise<string> => {
-    const changedFirst = written.filter((key) => baseline[key] !== draft[key].trim());
-    if (changedFirst.length === 0) return "";
-    const stored = `${baseline["chat.provider"] || "not chosen"} / ${baseline["chat.model"] || "not chosen"}`;
-    for (const key of changedFirst) {
-      try {
-        await api.configSet(key, baseline[key]);
-      } catch (error) {
-        return ` ${LABEL[key]} was saved without the ${LABEL[refused].toLowerCase()} and could not be put back (${fieldErrorText(LABEL[key], [key], error)}): save the pair again.`;
-      }
+  /** keryx refused the pair as stale: the newly saved pair is read and shown beside the operator's choice, which stays. */
+  const conflict = async () => {
+    const read = baseline;
+    const current = await readConfig();
+    if (!current) {
+      setSectionError(`${CHANGED_ELSEWHERE} The saved pair could not be re-read; your choice is kept: retry the save. Nothing was overwritten.`);
+      return;
     }
-    return ` Nothing changed: the saved pair stays ${stored}.`;
+    setBefore(read);
+    setBaseline(valuesOf(current));
+    setSectionError(`${CHANGED_ELSEWHERE} The saved pair is reloaded and shown beside your choice, which is kept: check it and save again. Nothing was overwritten.`);
   };
 
   const save = async () => {
@@ -108,32 +107,25 @@ export function ChatModelSection({ api, config, loaded, readConfig, models }: {
     setErrors({});
     setSectionError("");
     try {
-      // Re-read first: the chat's own model switch writes the pair, and half of a stale pair must not land on it.
-      const current = await readConfig();
-      if (!current) {
-        setSectionError("The saved chat model could not be re-read, so nothing was changed. Retry.");
+      try {
+        await api.setChatModel({ provider, model }, pairOf(baseline));
+      } catch (error) {
+        if (isStaleRefusal(error)) {
+          await conflict();
+          return;
+        }
+        // Refused whole: neither key was written, so the saved pair is still the one beside the fields.
+        const key = refusedField(errMessage(error));
+        if (key) setErrors({ [key]: fieldErrorText(LABEL[key], [key], error) });
+        else setSectionError(`The chat model was not saved, so the saved pair is unchanged: ${errMessage(error)}`);
         return;
       }
-      const now = valuesOf(current);
-      // Reloaded as the other sections reload on a conflict (Telegram, Rights), with the same wording.
-      if (FIELDS.some(({ key }) => now[key] !== baseline[key])) {
-        setDraft(now);
-        setBaseline(now);
-        setSectionError("The chat model changed elsewhere (the assistant chat, another window or the CLI) since this tab loaded. It is reloaded: check it and save again. Nothing was overwritten.");
-        return;
-      }
-      // Both keys, provider first, so a model is never saved under a provider that was refused; clearing goes model
-      // first, so a model never stays without its provider.
-      const next: Values = { "chat.provider": provider, "chat.model": model };
-      const order: ChatConfigKey[] = provider === "" ? ["chat.model", "chat.provider"] : ["chat.provider", "chat.model"];
-      const done = await writePair(next, order);
+      setBefore(null);
       const fresh = await readConfig();
-      if (fresh) {
-        const stored = valuesOf(fresh);
-        setBaseline(stored);
-        // A saved pair shows what keryx holds now; a refused one stays on screen for correction.
-        if (done.length === order.length) setDraft(stored);
-      }
+      // Unread, the pair is taken as stored as sent, so the next save expects what this one wrote.
+      const stored = fresh ? valuesOf(fresh) : { "chat.provider": provider, "chat.model": model };
+      setBaseline(stored);
+      setDraft(stored);
     } finally {
       setSaving(false);
     }

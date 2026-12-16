@@ -27,7 +27,8 @@ function shown(key: AssistantConfigKey, value: string): string {
 /**
  * The model tiers and the deadline (`keryx assistant config set`). Every field shows the value this section last read
  * from `config show`. A save re-reads the settings first and writes only the fields the operator changed from that
- * value; when one of them was changed elsewhere since, nothing is written and the section reloads. Each changed field
+ * value; when one of them was changed elsewhere since, nothing is written: the edits stay, with the newly saved values
+ * beside them, and the untouched fields reload. Each changed field
  * is one `config set`, in order; the first refusal stops the save, and the fields after it keep their edits for the
  * retry. After a save the settings are read back: a saved field shows what keryx stored, and a refused one keeps the
  * edit with the saved value beside it.
@@ -45,6 +46,8 @@ export function ModelTimingSection({ api, config, loaded, readConfig }: {
   // re-reads the shared settings; comparing with this instead of them keeps a value changed elsewhere from turning an
   // untouched field into a write (review F-175).
   const [baseline, setBaseline] = useState<Values>(EMPTY);
+  // The values read before the last changed-elsewhere refusal: a field whose saved value moved since says so (review r2 F-049).
+  const [before, setBefore] = useState<Values | null>(null);
   const [initialized, setInitialized] = useState(false);
   const [errors, setErrors] = useState<Partial<Values>>({});
   const [sectionError, setSectionError] = useState("");
@@ -80,11 +83,15 @@ export function ModelTimingSection({ api, config, loaded, readConfig }: {
       }
       const now = valuesOf(current);
       if (writes.some(({ key }) => now[key] !== baseline[key])) {
-        setDraft(now);
+        // Review r2 F-049: the operator's edits stay; a field they did not edit shows what is saved now. The saved
+        // values are beside the edits, so a second Save replaces them on purpose.
+        setDraft((value) => ({ ...value, ...Object.fromEntries(untouched.map((key) => [key, now[key]])) }));
+        setBefore(baseline);
         setBaseline(now);
-        setSectionError("The model and timing changed elsewhere (another window or the CLI) since this tab loaded. They are reloaded: check them and save again. Nothing was overwritten.");
+        setSectionError("The model and timing changed elsewhere (another window or the CLI) since this tab loaded. The saved values are reloaded and shown beside your edits, which are kept: check them and save again. Nothing was overwritten.");
         return;
       }
+      setBefore(null);
       for (const { key, label } of writes) {
         try {
           await api.configSet(key, draft[key].trim());
@@ -107,7 +114,7 @@ export function ModelTimingSection({ api, config, loaded, readConfig }: {
   };
 
   const hint = (key: AssistantConfigKey, help: string) => {
-    if (config && changed(key)) return `Saved: ${shown(key, saved[key])}`;
+    if (config && changed(key)) return `${before !== null && before[key] !== saved[key] ? "Saved elsewhere" : "Saved"}: ${shown(key, saved[key])}`;
     return keeps(key) ? `Saved: ${shown(key, saved[key])}. A blank field keeps it.` : help;
   };
   const edit = (key: AssistantConfigKey, value: string) => setDraft((current) => ({ ...current, [key]: value }));

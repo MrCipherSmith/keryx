@@ -1,5 +1,5 @@
 # Keryx Operator Assistant: PRD
-Version: 0.3.2
+Version: 0.3.3
 
 Status: A0-A1 implemented (flow 540, PR 1529). A3 reshaped by the operator on 2026-12-15 and implemented in flow 541: R17 and R18 rewritten, R20-R26 added. A2 and A4 future. R3 and R12 are `future`; the other A0-A1 requirements are implemented with the limits named in each Status line and in the specification section "Known gaps after A0-A1".
 
@@ -150,7 +150,7 @@ Verification: exec `cd apps/desktop && bun test src/shell/SettingsView.dom.test.
 Status: implemented (flow 541).
 Verification: exec `bun test src/assistant/rights-write.test.ts`
 
-**R26.** The CLI has write verbs for every setting the Settings tab shows: `keryx assistant config set <key> <value>` and `config show [--json]` (validated by the existing loader, unknown keys and invalid values refused with a named error, the file left unchanged), `keryx assistant telegram set-users` and `set-topic`, and `keryx assistant rights show [--json]` and `rights set` (JSON on standard input, the R25 rules). The Desktop tab calls these verbs. Every new verb is documented in `docs/docs/cli-reference.md`.
+**R26.** The CLI has write verbs for every setting the Settings tab shows: `keryx assistant config set <key> <value>` and `config show [--json]` (validated by the existing loader, unknown keys and invalid values refused with a named error, the file left unchanged), `keryx assistant config set-chat-model <provider> <model>` (the chat's provider and model as one locked edit), `keryx assistant telegram set-users` and `set-topic`, and `keryx assistant rights show [--json]` and `rights set` (JSON on standard input, the R25 rules). The Desktop tab calls these verbs, and its rights and chat-model saves are conditional on what it read (`--expected-revision`, `--expected-provider`/`--expected-model`), so a save never overwrites another editor's change. Every new verb is documented in `docs/docs/cli-reference.md`.
 Status: implemented (flow 541).
 Verification: exec `bun test src/commands/assistant.test.ts src/assistant/rights-write.test.ts`
 

@@ -86,6 +86,48 @@ export function withLevel(draft: RightsDraft, scope: string, cls: string, level:
   return { ...draft, projects: { ...draft.projects, [scope]: set(draft.projects[scope] ?? {}) } };
 }
 
+function sameLevels(a: ClassLevels, b: ClassLevels): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((cls) => a[cls] === b[cls]);
+}
+
+/** `after`'s levels with every class the operator changed from `before` to `draft` (set or cleared) applied on top. */
+function rebaseLevels(draft: ClassLevels, before: ClassLevels, after: ClassLevels): ClassLevels {
+  const result: ClassLevels = { ...after };
+  for (const cls of new Set([...Object.keys(draft), ...Object.keys(before)])) {
+    if (draft[cls] === before[cls]) continue;
+    const level = draft[cls];
+    if (level === undefined) delete result[cls];
+    else result[cls] = level;
+  }
+  return result;
+}
+
+/**
+ * The operator's edits (`draft` against `before`, the file this tab had read) applied on top of `after`, the file
+ * another editor saved since (review r2 F-049). An edited value stays; an untouched one takes what is saved now, so a
+ * second Save writes the operator's edits and keeps the other editor's change everywhere else. A project the operator
+ * removed stays removed; one they added or edited stays; one they did not touch follows `after`. Pure.
+ */
+export function rebaseDraft(draft: RightsDraft, before: RightsDraft, after: RightsDraft): RightsDraft {
+  const projects: Record<string, ClassLevels> = Object.fromEntries(Object.entries(after.projects).map(([project, levels]) => [project, { ...levels }]));
+  for (const project of new Set([...Object.keys(draft.projects), ...Object.keys(before.projects)])) {
+    const mine = draft.projects[project];
+    const read = before.projects[project];
+    if (mine === undefined) {
+      if (read !== undefined) delete projects[project];
+      continue;
+    }
+    if (read !== undefined && sameLevels(mine, read)) continue;
+    projects[project] = rebaseLevels(mine, read ?? {}, after.projects[project] ?? {});
+  }
+  return {
+    default: draft.default !== before.default ? draft.default : after.default,
+    classes: rebaseLevels(draft.classes, before.classes, after.classes),
+    projects,
+  };
+}
+
 /** The levels a row may offer: a floor class never offers `answer`. */
 export function levelsFor(cls: string, floor: readonly string[]): RightLevel[] {
   return floor.includes(cls) ? ["never", "suggest-only"] : [...LEVELS];

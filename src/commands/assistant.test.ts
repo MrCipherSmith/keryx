@@ -82,6 +82,7 @@ describe("help and usage errors", () => {
       "telegram set-users",
       "telegram set-topic",
       "config set",
+      "config set-chat-model",
       "config show",
       "rights show",
       "rights set",
@@ -420,6 +421,87 @@ describe("config set and telegram set-users|set-topic (AC7)", () => {
       expect(err.join("\n")).toContain(`${key} must be empty or a name of at most 200 characters with no spaces`);
       expect(snapshot()).toBe(before);
     }
+  });
+
+  // Review r2 F-018: the chat's provider and model are one choice. Two `config set` calls left a window in which a new
+  // chat session read a pair nobody chose; `config set-chat-model` writes both in one locked, validated edit.
+  test("R2 F-018: config set-chat-model writes the provider and model in one edit and keeps the other keys", async () => {
+    seedConfig();
+    await assistantCommand(["config", "set", "chat.provider", "anthropic", "--dir", dir]);
+    await assistantCommand(["config", "set", "chat.model", "opus", "--dir", dir]);
+    out.length = 0;
+    await assistantCommand(["config", "set-chat-model", "ollama", "qwen", "--dir", dir]);
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(printed()).toContain("Saved chat.provider and chat.model in config.json.");
+    expect(printed()).toContain("applies immediately");
+    const doc = readConfig() as ConfigDoc & { chat?: Record<string, unknown> };
+    expect(doc.chat).toEqual({ provider: "ollama", model: "qwen" });
+    expect(doc.telegram).toEqual({ chatId: -100123, allowedUserIds: [4242] });
+    expect(doc.deadlineSeconds).toBe(90);
+    // Both empty: not chosen.
+    await assistantCommand(["config", "set-chat-model", "", "", "--dir", dir]);
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(loadAssistantConfig(dir)).toMatchObject({ ok: true, config: { chat: { provider: null, model: null } } });
+  });
+
+  test("R2 F-018: an invalid pair is refused by name and neither key is written", async () => {
+    seedConfig();
+    await assistantCommand(["config", "set-chat-model", "anthropic", "opus", "--dir", dir]);
+    const before = snapshot();
+    for (const [provider, model, named] of [
+      ["ollama", "bad name", "chat.model must be empty or a name of at most 200 characters with no spaces"],
+      ["bad provider", "qwen", "chat.provider must be empty or a name"],
+      ["", "qwen", "chat.model needs chat.provider"],
+    ] as const) {
+      err.length = 0;
+      process.exitCode = 0;
+      await assistantCommand(["config", "set-chat-model", provider, model, "--dir", dir]);
+      expect({ provider, model, exit: process.exitCode }).toEqual({ provider, model, exit: 1 });
+      expect(err.join("\n")).toContain(named);
+      expect(err.join("\n")).toContain("config.json is unchanged");
+      expect(snapshot()).toBe(before);
+    }
+  });
+
+  test("R2 F-018: with the expected pair, a pair changed since it was read is refused (stale) inside the lock and nothing is written", async () => {
+    seedConfig();
+    await assistantCommand(["config", "set-chat-model", "anthropic", "opus", "--dir", dir]);
+    // The assistant chat's own model switch writes ollama/qwen after Settings read anthropic/opus.
+    await assistantCommand(["config", "set-chat-model", "ollama", "qwen", "--dir", dir]);
+    const before = snapshot();
+    err.length = 0;
+    await assistantCommand(["config", "set-chat-model", "anthropic", "sonnet", "--expected-provider", "anthropic", "--expected-model", "opus", "--dir", dir]);
+    expect(process.exitCode).toBe(1);
+    expect(err.join("\n")).toContain("Not saved (stale)");
+    expect(err.join("\n")).toContain("ollama/qwen");
+    expect(err.join("\n")).toContain("anthropic/opus");
+    expect(err.join("\n")).toContain("config.json is unchanged");
+    expect(snapshot()).toBe(before);
+
+    // Expecting the pair now saved writes over it; an empty expected value means not chosen.
+    process.exitCode = 0;
+    await assistantCommand(["config", "set-chat-model", "anthropic", "sonnet", "--expected-provider=ollama", "--expected-model=qwen", "--dir", dir]);
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(loadAssistantConfig(dir)).toMatchObject({ ok: true, config: { chat: { provider: "anthropic", model: "sonnet" } } });
+    await assistantCommand(["config", "set-chat-model", "", "", "--expected-provider=anthropic", "--expected-model=sonnet", "--dir", dir]);
+    await assistantCommand(["config", "set-chat-model", "ollama", "qwen", "--expected-provider=", "--expected-model=", "--dir", dir]);
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(loadAssistantConfig(dir)).toMatchObject({ ok: true, config: { chat: { provider: "ollama", model: "qwen" } } });
+  });
+
+  test("R2 F-018: config set-chat-model refuses a missing word, one expected key without the other, and unknown flags", async () => {
+    seedConfig();
+    const before = snapshot();
+    await assistantCommand(["config", "set-chat-model", "ollama", "--dir", dir]);
+    expect(err.join("\n")).toContain("Usage: keryx assistant config set-chat-model <provider> <model>");
+    expect(process.exitCode).toBe(1);
+    err.length = 0;
+    process.exitCode = 0;
+    await assistantCommand(["config", "set-chat-model", "ollama", "qwen", "--expected-provider", "anthropic", "--dir", dir]);
+    expect(process.exitCode).toBe(1);
+    expect(err.join("\n")).toContain("--expected-provider and --expected-model go together");
+    expect(snapshot()).toBe(before);
+    await expect(assistantCommand(["config", "set-chat-model", "ollama", "qwen", "--force"])).rejects.toThrow("--force");
   });
 
   test("an unknown key is refused by name, exits 1, and the file is left byte for byte", async () => {

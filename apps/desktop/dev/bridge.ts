@@ -916,6 +916,18 @@ function assistantSettingsCall(action: Json): { argv: string[]; stdin?: string; 
       const value = key.startsWith("chat.") && action.value === "" ? "" : settingsWord("The value", action.value);
       return { argv: ["assistant", "config", "set", key, value] };
     }
+    case "configSetChatModel": {
+      // An empty name is "not chosen"; the `=` spelling keeps an empty expected name one argument the CLI reads as "".
+      const name = (what: string, value: unknown) => (value === "" ? "" : settingsWord(what, value));
+      return {
+        argv: [
+          "assistant", "config", "set-chat-model",
+          name("The chat provider", action.provider), name("The chat model", action.model),
+          `--expected-provider=${name("The expected chat provider", action.expectedProvider)}`,
+          `--expected-model=${name("The expected chat model", action.expectedModel)}`,
+        ],
+      };
+    }
     case "configShow": return { argv: ["assistant", "config", "show", "--json"] };
     case "telegramSetToken": {
       const token = typeof action.token === "string" ? action.token.trim() : "";
@@ -935,7 +947,13 @@ function assistantSettingsCall(action: Json): { argv: string[]; stdin?: string; 
       const rights = typeof action.rights === "string" ? action.rights : "";
       if (!rights.trim()) throw new Error("The rights document is empty.");
       if (rightsTooLarge(rights)) throw new Error(`The rights document is larger than ${MAX_RIGHTS_BYTES / 1024} KiB.`);
-      return { argv: ["assistant", "rights", "set"], stdin: rights };
+      // The revision the tab read (review r1 F-011): keryx refuses a file at another revision and writes nothing.
+      const expected = action.expectedRevision;
+      if (expected !== undefined && expected !== null && !(typeof expected === "number" && Number.isSafeInteger(expected) && expected >= 0)) {
+        throw new Error("The expected rights revision must be a whole number of 0 or more.");
+      }
+      const revisionFlag = typeof expected === "number" ? [`--expected-revision=${expected}`] : [];
+      return { argv: ["assistant", "rights", "set", ...revisionFlag], stdin: rights };
     }
     default:
       throw new Error(`Assistant action not allowed: ${String(action.type)}`);

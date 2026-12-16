@@ -143,13 +143,16 @@ export type AssistantSettingsAction =
   | { type: "start" }
   | { type: "stop" }
   | { type: "configSet"; key: string; value: string }
+  /** `config set-chat-model`: the chat's provider and model in one locked edit, over the pair `expected` read. */
+  | { type: "configSetChatModel"; provider: string; model: string; expectedProvider: string; expectedModel: string }
   | { type: "configShow" }
   | { type: "telegramSetToken"; token: string }
   | { type: "telegramSetChat"; chatId: number; userIds: number[] }
   | { type: "telegramSetUsers"; userIds: number[] }
   | { type: "telegramSetTopic"; name: string }
   | { type: "rightsShow" }
-  | { type: "rightsSet"; rights: string };
+  /** `rights set`, with `--expected-revision` when `expectedRevision` is given. */
+  | { type: "rightsSet"; rights: string; expectedRevision?: number };
 
 /** What the CLI did. `stdout` and `stderr` never carry the bot token. */
 export interface AssistantCliOutput {
@@ -168,6 +171,15 @@ export class AssistantCliError extends Error {
     super(message);
     this.name = "AssistantCliError";
   }
+}
+
+/**
+ * Whether `error` is the CLI's refusal of a conditional write whose expected state moved: another editor saved since
+ * this tab read it (`rights set --expected-revision`, `config set-chat-model --expected-*`). Nothing was written. The
+ * CLI marks it with "(stale)" in its message and exit code 1.
+ */
+export function isStaleRefusal(error: unknown): boolean {
+  return error instanceof AssistantCliError && error.exitCode === 1 && error.message.includes("(stale)");
 }
 
 function hostMessage(error: unknown): string {
@@ -208,13 +220,20 @@ export type AssistantRightsView =
 export const assistantStart = () => assistantSettings({ type: "start" });
 export const assistantStop = () => assistantSettings({ type: "stop" });
 export const assistantConfigSet = (key: string, value: string) => assistantSettings({ type: "configSet", key, value });
+/** The assistant chat's provider and model as one choice ("" for not chosen), written only over the pair `expected`. */
+export const assistantConfigSetChatModel = (pair: { provider: string; model: string }, expected: { provider: string; model: string }) =>
+  assistantSettings({ type: "configSetChatModel", provider: pair.provider, model: pair.model, expectedProvider: expected.provider, expectedModel: expected.model });
 /** The token reaches the CLI on stdin only. */
 export const assistantTelegramSetToken = (token: string) => assistantSettings({ type: "telegramSetToken", token });
 export const assistantTelegramSetChat = (chatId: number, userIds: number[]) => assistantSettings({ type: "telegramSetChat", chatId, userIds });
 export const assistantTelegramSetUsers = (userIds: number[]) => assistantSettings({ type: "telegramSetUsers", userIds });
 export const assistantTelegramSetTopic = (name: string) => assistantSettings({ type: "telegramSetTopic", name });
-/** The rights document is piped to the CLI. A refusal (a floor class set to `answer`) names the class in its message. */
-export const assistantRightsSet = (rights: string) => assistantSettings({ type: "rightsSet", rights });
+/**
+ * The rights document is piped to the CLI. A refusal (a floor class set to `answer`) names the class in its message.
+ * With `expectedRevision` (the revision this tab read; 0 for none) a file at another revision is refused as stale.
+ */
+export const assistantRightsSet = (rights: string, expectedRevision?: number) =>
+  assistantSettings(expectedRevision === undefined ? { type: "rightsSet", rights } : { type: "rightsSet", rights, expectedRevision });
 
 /** The rights view; an unusable rights file resolves too (exit 1 or 2 with its view on stdout), with `outcome` saying why. */
 export async function assistantRightsShow(): Promise<AssistantRightsView> {

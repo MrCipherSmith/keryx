@@ -5,8 +5,9 @@
 // schema as a load (`parseAssistantConfig`), and only a document that validates is written, atomically
 // and owner-only. A refused edit names the key and leaves the file byte for byte as it was.
 //
-// Only operator commands write here (`keryx assistant config set`, `telegram set-chat|set-users|
-// set-topic`); the assistant process reads the file and never writes it.
+// Only operator commands write here (`keryx assistant config set|set-chat-model`, `telegram set-chat|
+// set-users|set-topic`) and the assistant chat's own model switch; the assistant process reads the file and never
+// writes it.
 
 import { isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { withFileLock } from "../lib/file-lock";
@@ -17,7 +18,14 @@ import type { AssistantConfig } from "./types";
 /** An interactive command must not wait the default 15 s for a contended lock. */
 const CONFIG_LOCK_TIMEOUT_MS = 5_000;
 
-export type SaveConfigResult = { ok: true; config: AssistantConfig } | { ok: false; reason: string };
+/** `stale`: the edit's precondition found the file changed since the caller read it, so nothing was written. */
+export type SaveConfigResult = { ok: true; config: AssistantConfig } | { ok: false; reason: string; stale?: true };
+
+/**
+ * Checked on the document as it is on disk, inside the write lock, before the edit: a reason refuses the write as
+ * `stale` (the file changed since the caller read it) and nothing is written.
+ */
+export type ConfigPrecondition = (doc: Readonly<Record<string, unknown>>) => string | undefined;
 
 /**
  * The keys `keryx assistant config set` accepts. The Telegram chat and users have verbs of their own.
@@ -35,7 +43,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function editLocked(file: string, edit: (doc: Readonly<Record<string, unknown>>) => Record<string, unknown>, dir: string | undefined): SaveConfigResult {
+function editLocked(
+  file: string,
+  edit: (doc: Readonly<Record<string, unknown>>) => Record<string, unknown>,
+  dir: string | undefined,
+  precondition: ConfigPrecondition | undefined,
+): SaveConfigResult {
   let doc: Record<string, unknown> = {};
   const read = readConfigFile(file);
   if (read.ok) {
@@ -50,6 +63,8 @@ function editLocked(file: string, edit: (doc: Readonly<Record<string, unknown>>)
   } else if (!isDefiniteAbsence(read.reason)) {
     return { ok: false, reason: `config.json cannot be read (${read.reason})` };
   }
+  const changed = precondition?.(doc);
+  if (changed !== undefined) return { ok: false, reason: changed, stale: true };
   const next = edit(doc);
   const checked = parseAssistantConfig(next);
   if (!checked.ok) return { ok: false, reason: checked.reason };
@@ -64,16 +79,21 @@ function editLocked(file: string, edit: (doc: Readonly<Record<string, unknown>>)
 
 /**
  * Apply `edit` to `config.json` and write the result only when it validates. `edit` receives the current
- * document and returns a new one; it must not mutate its argument.
+ * document and returns a new one; it must not mutate its argument. `precondition`, when given, runs on the same
+ * document under the same lock first, so a check of what the caller read and the write are one step.
  */
-export function editAssistantConfigFile(edit: (doc: Readonly<Record<string, unknown>>) => Record<string, unknown>, dir?: string): SaveConfigResult {
+export function editAssistantConfigFile(
+  edit: (doc: Readonly<Record<string, unknown>>) => Record<string, unknown>,
+  dir?: string,
+  precondition?: ConfigPrecondition,
+): SaveConfigResult {
   const file = assistantConfigPath(dir);
   try {
     ensureAssistantDir(dir);
   } catch {
     return { ok: false, reason: `the directory of ${file} could not be created` };
   }
-  const result = withFileLock(`${file}.lock`, () => editLocked(file, edit, dir), { timeoutMs: CONFIG_LOCK_TIMEOUT_MS });
+  const result = withFileLock(`${file}.lock`, () => editLocked(file, edit, dir, precondition), { timeoutMs: CONFIG_LOCK_TIMEOUT_MS });
   return result ?? { ok: false, reason: `another write of ${file} holds its lock; try again` };
 }
 
@@ -104,6 +124,49 @@ export function setAssistantConfigValue(key: string, value: string, dir?: string
   return editAssistantConfigFile(
     (doc) => (dot < 0 ? { ...doc, [key]: typed } : withNested(doc, key.slice(0, dot), key.slice(dot + 1), typed)),
     dir,
+  );
+}
+
+/** The assistant chat's provider and model as one choice; an empty name is "not chosen". */
+export interface ChatModelPair {
+  readonly provider: string;
+  readonly model: string;
+}
+
+/** The pair as written in `doc` (a missing or null name is ""), before any validation. */
+function chatPairOf(doc: Readonly<Record<string, unknown>>): ChatModelPair {
+  const chat = isRecord(doc["chat"]) ? doc["chat"] : {};
+  const name = (value: unknown): string => (typeof value === "string" ? value : "");
+  return { provider: name(chat["provider"]), model: name(chat["model"]) };
+}
+
+/** `provider/model` for a message, each blank one as "not chosen". */
+export function chatPairText(pair: ChatModelPair): string {
+  return `${pair.provider || "not chosen"}/${pair.model || "not chosen"}`;
+}
+
+/**
+ * `keryx assistant config set-chat-model <provider> <model>` (review r2 F-018): `chat.provider` and `chat.model` in one
+ * locked, validated edit, so no reader ever sees one key of the new pair beside one of the old. A model needs its
+ * provider. With `expected` (the pair the caller read), a file whose pair differs is refused as `stale` inside the lock.
+ */
+export function setAssistantChatModel(pair: ChatModelPair, dir?: string, expected?: ChatModelPair): SaveConfigResult {
+  if (pair.model !== "" && pair.provider === "") {
+    return { ok: false, reason: "chat.model needs chat.provider: a model is saved only together with its provider" };
+  }
+  const precondition: ConfigPrecondition | undefined =
+    expected === undefined
+      ? undefined
+      : (doc) => {
+          const stored = chatPairOf(doc);
+          return stored.provider === expected.provider && stored.model === expected.model
+            ? undefined
+            : `the chat model is now ${chatPairText(stored)}, not ${chatPairText(expected)} as expected: it changed since it was read`;
+        };
+  return editAssistantConfigFile(
+    (doc) => ({ ...doc, chat: { ...(isRecord(doc["chat"]) ? doc["chat"] : {}), provider: pair.provider, model: pair.model } }),
+    dir,
+    precondition,
   );
 }
 

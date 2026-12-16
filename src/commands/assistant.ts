@@ -6,8 +6,9 @@
 //   start | stop | status [--json] | pending [--json] | revoke <id> --reason <why>
 //   telegram set-token | telegram set-chat <chatId> <userId,...>
 //   telegram set-users <userId,...> | telegram set-topic <name>
-//   config set <key> <value> | config show [--json]
-//   rights show [--json] | rights set (JSON on stdin)
+//   config set <key> <value> | config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]
+//   config show [--json]
+//   rights show [--json] | rights set [--expected-revision <n>] (JSON on stdin)
 //   run (hidden, foreground loop the detached child executes)
 //
 // `status --json` and `pending --json` print the view shapes of src/assistant/display.ts exactly, the
@@ -24,7 +25,7 @@
 
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
-import { setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
+import { setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
 import { revokeDecision } from "../assistant/journal";
 import { loadAssistantConfig } from "../assistant/config";
 import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
@@ -284,6 +285,40 @@ function reportConfigSet(key: string, saved: ReturnType<typeof setAssistantConfi
 
 const CONFIG_SET_USAGE = `Usage: keryx assistant config set <key> <value>   (keys: ${SETTABLE_CONFIG_KEYS.join(", ")})`;
 const CONFIG_SHOW_USAGE = "Usage: keryx assistant config show [--json]";
+const EXPECTED_PROVIDER_FLAG = "--expected-provider";
+const EXPECTED_MODEL_FLAG = "--expected-model";
+const CHAT_MODEL_VALUE_FLAGS = [EXPECTED_PROVIDER_FLAG, EXPECTED_MODEL_FLAG, HIDDEN_DIR_FLAG] as const;
+const CONFIG_SET_CHAT_MODEL_USAGE =
+  'Usage: keryx assistant config set-chat-model <provider> <model> [--expected-provider <provider> --expected-model <model>]   ("" for not chosen)';
+
+/**
+ * `config set-chat-model` (review r2 F-018): the chat's provider and model as one locked edit. With the expected pair,
+ * a pair changed since the caller read it is refused as stale, with "(stale)" in the message for a program to match.
+ */
+function runConfigSetChatModel(args: string[]): void {
+  rejectUnknownFlags(args, CHAT_MODEL_VALUE_FLAGS, "assistant config set-chat-model", { valueFlags: CHAT_MODEL_VALUE_FLAGS });
+  const words = positionals(args, CHAT_MODEL_VALUE_FLAGS);
+  if (words.length !== 2) {
+    fail(CONFIG_SET_CHAT_MODEL_USAGE);
+    return;
+  }
+  const [provider, model] = words as [string, string];
+  const expectedProvider = optionValue(args, EXPECTED_PROVIDER_FLAG);
+  const expectedModel = optionValue(args, EXPECTED_MODEL_FLAG);
+  if ((expectedProvider === undefined) !== (expectedModel === undefined)) {
+    fail(`${EXPECTED_PROVIDER_FLAG} and ${EXPECTED_MODEL_FLAG} go together: give both (the pair you read) or neither. ${CONFIG_SET_CHAT_MODEL_USAGE}`);
+    return;
+  }
+  const expected = expectedProvider === undefined || expectedModel === undefined ? undefined : { provider: expectedProvider, model: expectedModel };
+  const saved = setAssistantChatModel({ provider, model }, dirOf(args), expected);
+  if (!saved.ok) {
+    fail(`Not saved${saved.stale ? " (stale)" : ""}: ${saved.reason}. config.json is unchanged.`);
+    return;
+  }
+  console.log("Saved chat.provider and chat.model in config.json.");
+  // Read again for every new chat session (src/commands/acp.ts readAssistantChatChoice, review r2 F-006).
+  console.log("This applies immediately: the assistant chat starts its next new chat session on this pair, with no restart; a session already open keeps its model.");
+}
 
 /** `config show --json` shape, schemaVersion 1. Settings only: config.json never holds the bot token. */
 export type ConfigShowView =
@@ -375,8 +410,12 @@ function runConfig(args: string[]): void {
     runConfigShow(rest);
     return;
   }
+  if (sub === "set-chat-model") {
+    runConfigSetChatModel(rest);
+    return;
+  }
   if (sub !== "set") {
-    fail(`Unknown assistant config subcommand: ${sub ?? "(none)"}. ${CONFIG_SET_USAGE}, or ${CONFIG_SHOW_USAGE}`);
+    fail(`Unknown assistant config subcommand: ${sub ?? "(none)"}. ${CONFIG_SET_USAGE}, ${CONFIG_SET_CHAT_MODEL_USAGE}, or ${CONFIG_SHOW_USAGE}`);
     return;
   }
   rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant config set", { valueFlags: [HIDDEN_DIR_FLAG] });
@@ -459,10 +498,30 @@ function runRightsShow(args: string[]): void {
   console.log(json ? JSON.stringify(view, null, 2) : renderRightsText(view));
 }
 
+const EXPECTED_REVISION_FLAG = "--expected-revision";
+const RIGHTS_SET_FLAGS = [EXPECTED_REVISION_FLAG, HIDDEN_DIR_FLAG] as const;
+
+/**
+ * `--expected-revision <n>`: the revision the caller read (`rights show --json` `revision`, 0 when it is null).
+ * Undefined when the flag is absent; null when its value is not a whole number of 0 or more.
+ */
+function expectedRevisionOf(args: string[]): number | undefined | null {
+  if (!args.some((word) => word === EXPECTED_REVISION_FLAG || word.startsWith(`${EXPECTED_REVISION_FLAG}=`))) return undefined;
+  const value = optionValue(args, EXPECTED_REVISION_FLAG);
+  if (value === undefined || !/^\d+$/.test(value)) return null;
+  const revision = Number(value);
+  return Number.isSafeInteger(revision) ? revision : null;
+}
+
 async function runRightsSet(args: string[], deps: AssistantCommandDeps): Promise<void> {
-  rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant rights set", { valueFlags: [HIDDEN_DIR_FLAG] });
-  if (positionals(args, [HIDDEN_DIR_FLAG]).length > 0) {
+  rejectUnknownFlags(args, RIGHTS_SET_FLAGS, "assistant rights set", { valueFlags: RIGHTS_SET_FLAGS });
+  if (positionals(args, RIGHTS_SET_FLAGS).length > 0) {
     fail("rights set takes no arguments: pipe the rights JSON on standard input (keryx assistant rights set < rights.json).");
+    return;
+  }
+  const expectedRevision = expectedRevisionOf(args);
+  if (expectedRevision === null) {
+    fail(`${EXPECTED_REVISION_FLAG} takes the revision you read, a whole number of 0 or more (0: no rights file yet). Nothing was written.`);
     return;
   }
   let text: string;
@@ -473,12 +532,13 @@ async function runRightsSet(args: string[], deps: AssistantCommandDeps): Promise
     process.exitCode = 2;
     return;
   }
-  const result = replaceRightsFile(text, dirOf(args));
+  const result = replaceRightsFile(text, dirOf(args), expectedRevision === undefined ? {} : { expectedRevision });
   if (result.ok) {
     console.log(`Rights saved to ${result.path} at revision ${result.revision} (read-only, mode 0444). The assistant uses them from its next request.`);
     return;
   }
-  fail(`Rights not saved: ${result.detail}. Nothing was written.`);
+  // "(stale)" is the word a program matches: the file moved past the revision it read (review r1 F-011).
+  fail(`Rights not saved${result.reason === "stale" ? " (stale)" : ""}: ${result.detail}. Nothing was written.`);
   // Input that cannot be parsed or a file that cannot be read is "cannot tell" (2); a refusal is 1.
   if (result.reason === "invalid-json" || result.reason === "unreadable") process.exitCode = 2;
 }
@@ -552,9 +612,10 @@ Usage:
   keryx assistant telegram set-users <allowedUserId,allowedUserId,...>
   keryx assistant telegram set-topic "<topic name>"
   keryx assistant config set <key> <value>
+  keryx assistant config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]
   keryx assistant config show [--json]
   keryx assistant rights show [--json]
-  keryx assistant rights set < rights.json
+  keryx assistant rights set [--expected-revision <n>] < rights.json
 
 The assistant watches the requests that opted-in sessions hand it (set KERYX_ASSISTANT=1 for
 the session). It never answers on its own in this release: every request goes to you in its
@@ -579,13 +640,17 @@ config set changes one setting of config.json: ${SETTABLE_CONFIG_KEYS.join(", ")
 checked exactly as the assistant checks the file; an unknown key or a bad value is refused by name
 and the file is left as it was. A running assistant uses a new value from its next request, press
 or poll. chat.provider and chat.model choose the assistant chat's own model (an empty value: not
-chosen); they never change the model of keryx shell or of project sessions. config show prints the
-settings as the assistant loads them (--json: the same, for a program); config.json never holds
+chosen); they never change the model of keryx shell or of project sessions. config set-chat-model
+writes both as one choice in one locked edit ("" for not chosen; a model needs its provider), so a
+new chat session never starts on half of it. With --expected-provider and --expected-model (the pair
+you read) it refuses with "(stale)" and writes nothing when the pair changed since. config show prints
+the settings as the assistant loads them (--json: the same, for a program); config.json never holds
 the bot token.
 
 rights show prints the rights file (--json: the same, for a program). rights set reads a whole rights
 document on standard input, refuses one that sets a floor class or the default to "answer" (naming
-it), and writes the file read-only with its revision one above the previous file. The running
-assistant reads it on its next request.
+it), and writes the file read-only with its revision one above the previous file. With
+--expected-revision <n> (the revision you read; 0 for no file) it refuses with "(stale)" and writes
+nothing when the file is at another revision. The running assistant reads it on its next request.
 `);
 }

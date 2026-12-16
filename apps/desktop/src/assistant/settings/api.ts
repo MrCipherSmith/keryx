@@ -2,6 +2,7 @@
 // host (platform/assistant.ts), so the tab needs no project connection. Tests pass their own implementation.
 import {
   assistantConfigSet,
+  assistantConfigSetChatModel,
   assistantConfigShow,
   assistantRightsSet,
   assistantRightsShow,
@@ -24,6 +25,12 @@ export type TimingConfigKey = "tiers.triage" | "tiers.judgement" | "deadlineSeco
 export type ChatConfigKey = "chat.provider" | "chat.model";
 export type AssistantConfigKey = TimingConfigKey | ChatConfigKey;
 
+/** The chat's provider and model as one choice; "" is not chosen. */
+export interface ChatModelPair {
+  provider: string;
+  model: string;
+}
+
 /**
  * `status --json` with `tokenSet` (flow 541, T12): whether the bot token file holds a usable token, never the
  * token. Absent from a keryx older than this flow.
@@ -33,21 +40,27 @@ export type AssistantSettingsStatus = AssistantStatusView & { tokenSet?: boolean
 /** The settings of a config.json the loader accepted. */
 export type AssistantConfigValues = Extract<AssistantConfigView, { outcome: "ok" }>["config"];
 
-/** Each write rejects with an `AssistantCliError` carrying the CLI's own message when the CLI refuses it. */
+/**
+ * Each write rejects with an `AssistantCliError` carrying the CLI's own message when the CLI refuses it. A conditional
+ * write whose expected state moved is refused with "(stale)" (`isStaleRefusal`) and writes nothing.
+ */
 export interface AssistantSettingsApi {
   status(): Promise<AssistantSettingsStatus>;
   /** `config show --json`: the saved settings, read back after every save. */
   configShow(): Promise<AssistantConfigView>;
   start(): Promise<AssistantCliOutput>;
   stop(): Promise<AssistantCliOutput>;
-  configSet(key: AssistantConfigKey, value: string): Promise<AssistantCliOutput>;
+  configSet(key: TimingConfigKey, value: string): Promise<AssistantCliOutput>;
+  /** `config set-chat-model` (review r2 F-018): both keys in one locked edit, only over the pair `expected` read. */
+  setChatModel(pair: ChatModelPair, expected: ChatModelPair): Promise<AssistantCliOutput>;
   /** The token reaches the CLI on stdin only. */
   setToken(token: string): Promise<AssistantCliOutput>;
   setChat(chatId: number, userIds: number[]): Promise<AssistantCliOutput>;
   setUsers(userIds: number[]): Promise<AssistantCliOutput>;
   setTopic(name: string): Promise<AssistantCliOutput>;
   rightsShow(): Promise<AssistantRightsView>;
-  rightsSet(document: string): Promise<AssistantCliOutput>;
+  /** `rights set`; with `expectedRevision` (review r1 F-011) a file at another revision is refused and nothing is written. */
+  rightsSet(document: string, expectedRevision?: number): Promise<AssistantCliOutput>;
 }
 
 export const platformAssistantSettingsApi: AssistantSettingsApi = {
@@ -55,6 +68,7 @@ export const platformAssistantSettingsApi: AssistantSettingsApi = {
   start: assistantStart,
   stop: assistantStop,
   configSet: assistantConfigSet,
+  setChatModel: assistantConfigSetChatModel,
   configShow: assistantConfigShow,
   setToken: assistantTelegramSetToken,
   setChat: assistantTelegramSetChat,

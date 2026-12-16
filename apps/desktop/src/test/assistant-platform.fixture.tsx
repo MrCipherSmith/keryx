@@ -73,6 +73,21 @@ const floor = await rejection(platform.assistantRightsSet("{}"));
 assert.match(floor.message, /assistant-chat/);
 assert.deepEqual(calls.at(-1)?.args, { action: { type: "rightsSet", rights: "{}" } });
 
+// Review r1 F-011: a rights save carries the revision it read; without one the action is as before.
+next = { ok: true, exitCode: 0, stdout: "", stderr: "" };
+await platform.assistantRightsSet("{}", 4);
+assert.deepEqual(calls.at(-1)?.args, { action: { type: "rightsSet", rights: "{}", expectedRevision: 4 } });
+await platform.assistantRightsSet("{}", 0);
+assert.deepEqual(calls.at(-1)?.args, { action: { type: "rightsSet", rights: "{}", expectedRevision: 0 } });
+// Review r2 F-018: the chat pair is one action, with the pair it was read as.
+await platform.assistantConfigSetChatModel({ provider: "ollama", model: "qwen" }, { provider: "", model: "" });
+assert.deepEqual(calls.at(-1)?.args, { action: { type: "configSetChatModel", provider: "ollama", model: "qwen", expectedProvider: "", expectedModel: "" } });
+// A conditional write whose expected state moved is told apart from any other refusal by the CLI's "(stale)".
+next = { ok: false, exitCode: 1, stdout: "", stderr: "Rights not saved (stale): rights.json is at revision 5, not revision 4 as expected: it changed since it was read. Nothing was written." };
+assert.equal(platform.isStaleRefusal(await rejection(platform.assistantRightsSet("{}", 4))), true);
+assert.equal(platform.isStaleRefusal(floor), false);
+assert.equal(platform.isStaleRefusal(new Error("(stale)")), false);
+
 // The chat channel and the send to a project.
 next = { keryxPath: "/app/keryx", source: "bundled", note: null, logPath: "/l", minKeryxVersion: "0.5.0", canFallBack: false, attached: true, pendingRequests: ["{}"] };
 assert.deepEqual((await platform.assistantChatStart()).pendingRequests, ["{}"]);

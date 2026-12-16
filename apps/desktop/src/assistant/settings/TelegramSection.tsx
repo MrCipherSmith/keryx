@@ -55,7 +55,8 @@ function userIdsOf(text: string): number[] | null {
  * The assistant's own Telegram bot, not the `keryx serve` bot of Integrations. The token is never shown: only
  * whether one is set (`status` `tokenSet`). The chat, the users and the topic show the values this section last read
  * from `config show`. A save re-reads the settings first and writes only what the operator changed from that read;
- * when a value it would write was changed elsewhere since, nothing is written and the fields reload. The first
+ * when a value it would write was changed elsewhere since, nothing is written: the operator's edits stay, with the
+ * newly saved values beside them, and the untouched fields reload. The first
  * refusal stops the save; after any write the status and the settings are read back.
  */
 export function TelegramSection({ api, status, config, loaded, readConfig, readStatus }: {
@@ -73,6 +74,8 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
   // What keryx held when this tab last read it (on load, after a save, after a conflict): a write that finds
   // something else stored refuses instead of overwriting another editor's change (review r1 F-011).
   const [baseline, setBaseline] = useState<Values>(EMPTY);
+  // The values read before the last changed-elsewhere refusal: a field whose saved value moved since says so (review r2 F-049).
+  const [before, setBefore] = useState<Values | null>(null);
   const [initialized, setInitialized] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<"token" | Field, string>>>({});
   // A condition of the whole section (changed elsewhere, could not be re-read), said under its Save button (review r2 F-049).
@@ -165,13 +168,21 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
       }
       const now = valuesOf(current);
       if (writes.some((field) => normal(field, now[field]) !== normal(field, baseline[field]))) {
-        setDraft(now);
+        // Review r2 F-049: the operator's edits stay; a field they did not edit shows what is saved now. The saved
+        // values are beside the edits, so a second Save replaces them on purpose.
+        setDraft((value) => ({
+          chat: touched.chat ? value.chat : now.chat,
+          users: touched.users ? value.users : now.users,
+          topic: touched.topic ? value.topic : now.topic,
+        }));
+        setBefore(baseline);
         setBaseline(now);
-        setSectionError("The Telegram settings changed elsewhere (another window or the CLI) since this tab loaded. They are reloaded: check them and save again. Nothing was overwritten.");
+        setSectionError("The Telegram settings changed elsewhere (another window or the CLI) since this tab loaded. The saved values are reloaded and shown beside your edits, which are kept: check them and save again. Nothing was overwritten.");
         setSaving(false);
         return;
       }
     }
+    setBefore(null);
     const done: Step[] = [];
     try {
       for (const [step, run] of steps) {
@@ -200,7 +211,10 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
   };
 
   const hint = (field: Field, help: string) => {
-    if (config && changed(field)) return `Saved: ${saved[field] || "not set"}`;
+    if (config && changed(field)) {
+      const elsewhere = before !== null && normal(field, before[field]) !== normal(field, saved[field]);
+      return `${elsewhere ? "Saved elsewhere" : "Saved"}: ${saved[field] || "not set"}`;
+    }
     return keeps(field) ? `Saved: ${saved[field]}. A blank field keeps it: it cannot be cleared here.` : help;
   };
   const placeholder = (field: Field, empty: string) => (keeps(field) ? saved[field] : empty);

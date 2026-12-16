@@ -3,9 +3,9 @@ import { Button } from "../../components/Button";
 import { Badge, Banner } from "../../components/Status";
 import { Spinner } from "../../components/ui";
 import { errMessage } from "../../lib/format";
-import type { AssistantRightsView } from "../../platform/assistant";
+import { isStaleRefusal, type AssistantRightsView } from "../../platform/assistant";
 import type { AssistantSettingsApi } from "./api";
-import { classesNamedIn, classOrder, draftOf, FLOOR_CLASSES, levelsFor, rightsDocument, withLevel, type DefaultLevel, type RightLevel, type RightsDraft } from "./rightsDraft";
+import { classesNamedIn, classOrder, draftOf, FLOOR_CLASSES, levelsFor, rebaseDraft, rightsDocument, withLevel, type DefaultLevel, type RightLevel, type RightsDraft } from "./rightsDraft";
 
 const ALL_PROJECTS = "";
 
@@ -21,10 +21,18 @@ function revisionOf(view: AssistantRightsView): string {
   return view.outcome === "ok" ? `revision ${view.revision ?? "none"}` : "an unusable file";
 }
 
+/** The revision `rights set --expected-revision` is given: the one this view was read at (0: none), or no check for an unusable file. */
+function expectedRevisionOf(view: AssistantRightsView): number | undefined {
+  return view.outcome === "ok" ? view.revision ?? 0 : undefined;
+}
+
 /**
  * The rights editor (`keryx assistant rights show --json` / `rights set`). Floor classes offer only never and
  * suggest-only. keryx validates every save with the loader's rules; a refusal is shown with the class it names
  * marked, and the saved revision and the saved level of each changed row stay on screen until a save succeeds.
+ * Every save is conditional on the revision this tab read (review r1 F-011): keryx refuses it inside its write lock
+ * when another editor saved since, and the editor then keeps the operator's edits on top of the newly read file, with
+ * the levels saved elsewhere beside them (review r2 F-049).
  */
 export function RightsEditor({ api }: { api: AssistantSettingsApi }) {
   const heading = useId();
@@ -32,6 +40,8 @@ export function RightsEditor({ api }: { api: AssistantSettingsApi }) {
   const [view, setView] = useState<AssistantRightsView | null>(null);
   const [loadError, setLoadError] = useState("");
   const [saved, setSaved] = useState<RightsDraft | null>(null);
+  // The saved rights read before the last changed-elsewhere refusal: a row whose saved level moved since says so.
+  const [before, setBefore] = useState<RightsDraft | null>(null);
   const [draft, setDraft] = useState<RightsDraft | null>(null);
   const [scope, setScope] = useState(ALL_PROJECTS);
   const [newProject, setNewProject] = useState("");
@@ -40,17 +50,21 @@ export function RightsEditor({ api }: { api: AssistantSettingsApi }) {
   const [refused, setRefused] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
 
-  const read = useCallback(async (): Promise<RightsDraft> => {
-    const next = await api.rightsShow();
+  /** Shows `next` as saved, and `draftFor(saved)` as the draft. */
+  const show = useCallback((next: AssistantRightsView, draftFor: (loaded: RightsDraft) => RightsDraft): void => {
     const loaded = draftOf(next.outcome === "ok" ? next.rights : null);
+    const shown = draftFor(loaded);
     setView(next);
     setSaved(loaded);
-    setDraft(loaded);
-    // Every reload (a save, a conflict) keeps the scope valid: a project the file no longer has goes back to every
+    setDraft(shown);
+    // Every reload (a save, a conflict) keeps the scope valid: a project the draft no longer has goes back to every
     // project, so no edit lands on a project the list does not show (review F-177).
-    setScope((current) => (current !== ALL_PROJECTS && !(current in loaded.projects) ? ALL_PROJECTS : current));
-    return loaded;
-  }, [api]);
+    setScope((current) => (current !== ALL_PROJECTS && !(current in shown.projects) ? ALL_PROJECTS : current));
+  }, []);
+
+  const read = useCallback(async (): Promise<void> => {
+    show(await api.rightsShow(), (loaded) => loaded);
+  }, [api, show]);
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -82,44 +96,55 @@ export function RightsEditor({ api }: { api: AssistantSettingsApi }) {
   const rows = classOrder(draft, floor);
   const levels = scope === ALL_PROJECTS ? draft.classes : draft.projects[scope] ?? {};
   const savedLevels = scope === ALL_PROJECTS ? saved.classes : saved.projects[scope] ?? {};
+  const beforeLevels = before === null ? null : scope === ALL_PROJECTS ? before.classes : before.projects[scope] ?? {};
+  /** "Saved elsewhere" when the saved value moved since the read before the last conflict, else "Saved". */
+  const savedLabel = (movedElsewhere: boolean) => (movedElsewhere ? "Saved elsewhere" : "Saved");
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
   const inherited = (cls: string) => scope === ALL_PROJECTS ? `Default (${draft.default})` : `All projects (${draft.classes[cls] ?? draft.default})`;
+
+  /**
+   * keryx refused the save as stale: another editor saved since this tab read `view`. The file is read again and the
+   * operator's edits are kept on top of it, so a second Save replaces the other editor's levels only where the
+   * operator chose to.
+   */
+  const conflict = async () => {
+    const had = view;
+    const mine = draft;
+    const read0 = saved;
+    let current: AssistantRightsView;
+    try {
+      current = await api.rightsShow();
+    } catch (cause) {
+      setError(`The rights changed since this tab loaded (it had ${revisionOf(had)}), and they could not be re-read: ${errMessage(cause)}. Your edits are kept: retry the save. Nothing was overwritten.`);
+      return;
+    }
+    show(current, (loaded) => rebaseDraft(mine, read0, loaded));
+    setBefore(read0);
+    setError(`The rights changed since this tab loaded (it had ${revisionOf(had)}, keryx now has ${revisionOf(current)}). The saved levels are reloaded and shown beside your edits, which are kept: check them and save again. Nothing was overwritten.`);
+  };
 
   const save = async () => {
     setSaving(true);
     setError("");
     setRefused([]);
     setNotice("");
-    // `rights set` replaces the whole file, so the file is re-read first: one that is no longer at the revision this
-    // tab loaded was changed by another window or the CLI, and saving the stale draft would overwrite that
-    // (review r1 F-011). The breaker and deadline keys are carried over from this fresh read.
-    let current: AssistantRightsView;
+    // `rights set` replaces the whole file, so it is written only over the revision this tab read: keryx checks that
+    // inside its write lock (review r1 F-011). The breaker and deadline keys are carried over from that same read.
     try {
-      current = await api.rightsShow();
+      await api.rightsSet(rightsDocument(draft, view.outcome === "ok" ? view.rights : null), expectedRevisionOf(view));
     } catch (cause) {
-      setError(`The rights could not be re-read before saving, so nothing was changed: ${errMessage(cause)}`);
-      setSaving(false);
-      return;
-    }
-    if (revisionOf(current) !== revisionOf(view)) {
-      setError(`The rights changed since this tab loaded (it had ${revisionOf(view)}, keryx now has ${revisionOf(current)}). They are reloaded: check them and save again. Nothing was overwritten.`);
-      try {
-        await read();
-      } catch (cause) {
-        setError((message) => `${message} The reload failed: ${errMessage(cause)}`);
+      if (isStaleRefusal(cause)) {
+        await conflict();
+        setSaving(false);
+        return;
       }
-      setSaving(false);
-      return;
-    }
-    try {
-      await api.rightsSet(rightsDocument(draft, current.outcome === "ok" ? current.rights : null));
-    } catch (cause) {
       const message = errMessage(cause);
       setError(message);
       setRefused(classesNamedIn(message, rows));
       setSaving(false);
       return;
     }
+    setBefore(null);
     try {
       await read();
       setNotice("Rights saved. The assistant uses them from its next request.");
@@ -171,7 +196,9 @@ export function RightsEditor({ api }: { api: AssistantSettingsApi }) {
         <div className="settings-row">
           <div className="settings-row-text">
             <div className="settings-row-title">Default</div>
-            {draft.default !== saved.default ? <div className="settings-row-help">Saved: {saved.default}</div> : null}
+            {draft.default !== saved.default ? (
+              <div className="settings-row-help">{savedLabel(before !== null && before.default !== saved.default)}: {saved.default}</div>
+            ) : null}
           </div>
           <select className="select-compact" aria-label="Default right" value={draft.default} disabled={saving}
             onChange={(event) => setDraft({ ...draft, default: event.currentTarget.value as DefaultLevel })}>
@@ -191,7 +218,9 @@ export function RightsEditor({ api }: { api: AssistantSettingsApi }) {
                 {cls} {floor.includes(cls) ? <Badge tone="neutral">Floor</Badge> : null} {isRefused ? <Badge tone="danger">Refused</Badge> : null}
               </div>
               {level !== (savedLevel ?? "") ? (
-                <div className="settings-row-help">Saved: {savedLevel ?? (scope === ALL_PROJECTS ? "default" : "inherited")}</div>
+                <div className="settings-row-help">
+                  {savedLabel(beforeLevels !== null && (beforeLevels[cls] ?? "") !== (savedLevel ?? ""))}: {savedLevel ?? (scope === ALL_PROJECTS ? "default" : "inherited")}
+                </div>
               ) : null}
             </div>
             <select className="select-compact" aria-label={`${cls} right`} value={level} disabled={saving}
