@@ -23,9 +23,7 @@ const KNOWN_MISSING: Record<string, readonly string[]> = {
   "543-2026-12-16-desktop-change-review-full-width-diff-wi": [
     "apps/desktop/src/changes/reviewMode.test.ts",
     "apps/desktop/src/changes/hunkNav.test.ts",
-    "apps/desktop/src/changes/ChangedTree.test.tsx",
     "apps/desktop/src/changes/splitRows.test.ts",
-    "apps/desktop/src/changes/askAboutChange.test.ts",
     "apps/desktop/src/changes/affectedPanel.test.ts",
     "apps/desktop/src/session/nextToCheck.test.ts",
   ],
