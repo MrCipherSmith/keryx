@@ -39,6 +39,7 @@
 import { randomUUID } from "node:crypto";
 import { httpUrl, isCustomProviderName } from "./provider-input";
 import { detectProviders, type DetectedProvider } from "../commands/select";
+import { GEMINI_MODELS } from "../commands/curated-model-lists";
 import {
   ANTHROPIC_PICKER,
   connectionProviderByName,
@@ -199,8 +200,12 @@ function methodsOf(provider: string, fallback: readonly ProviderAuthMethod[], di
   return kinds.filter((kind): kind is ProviderAuthMethod => kind === "api-key" || kind === "device-code" || kind === "none");
 }
 
-/** Gemini is only "detected" once its key is set; the Add tab must offer it before that. */
-const GEMINI_ENTRY: DetectedProvider = { name: "gemini", models: [], label: "Google Gemini", envKey: "GEMINI_API_KEY" };
+/**
+ * Gemini is only "detected" once its key is set; the Add tab must offer it before that. It has no
+ * live model list, so its curated models answer the connect check, as `/connect` in the TUI does
+ * (`detectProviders`); with none, every Gemini connect would answer "no models returned".
+ */
+const GEMINI_ENTRY: DetectedProvider = { name: "gemini", models: [...GEMINI_MODELS], label: "Google Gemini", envKey: "GEMINI_API_KEY" };
 
 /** Names a custom provider may not take: built-ins win over a custom entry of the same name, so it would never be used. */
 const RESERVED_NAMES: readonly string[] = ["fake", "ollama", "anthropic", "gemini", "openai", "openai-codex"];
@@ -302,7 +307,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
 
   async function rowFor(provider: DetectedProvider, probed: boolean, accounts: ReadonlyMap<string, ProviderAccountSummary>): Promise<ProviderRow> {
     const account = accounts.get(provider.name);
-    const accountOf = account !== undefined && account.type !== provider.name ? account.type : undefined;
+    const accountOf = account !== undefined && furtherAccount(provider.name) ? account.type : undefined;
     // A first account renamed `Main` has a record too: its label is the name, its type label the type's.
     const typeLabel = typeLabelOf(accountOf ?? provider.name, account === undefined ? labelOf(provider) : provider.name);
     const registry = providerByName(provider.name, dir);

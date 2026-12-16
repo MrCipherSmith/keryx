@@ -1,4 +1,4 @@
-import { providerTypeOf } from "../provider-accounts";
+import { providerTypeOf } from "../provider-account-records";
 import { catalogRefusal, deviceCodeMethodLabel, GITHUB_COPILOT_DEVICE, XAI_GROK_DEVICE, authCatalogEntry } from "./catalog";
 import { exchangeGithubTokenForCopilot } from "./copilot";
 import {

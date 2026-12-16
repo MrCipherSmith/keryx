@@ -1,5 +1,5 @@
 import { loadOAuthGrant } from "../lib/oauth/grants";
-import { accountsOfType, listProviderAccounts } from "../lib/provider-accounts";
+import { accountsOfType } from "../lib/provider-accounts";
 import { fetchOpenAiCodexModels } from "./subscription-models";
 
 const CODEX_TYPE = "openai-codex";
@@ -104,9 +104,6 @@ export function mergeLiveCodexModels(
 ): (DetectedLike & { models: readonly string[] })[] {
   const out = detected.map((d) => ({ ...d, models: d.models ?? [] }));
   if (live === undefined || live.length === 0) return out;
-  const codexIds = new Set([
-    CODEX_TYPE,
-    ...listProviderAccounts(configDir).filter((account) => account.type === CODEX_TYPE).map((account) => account.id),
-  ]);
+  const codexIds = new Set(accountsOfType(CODEX_TYPE, configDir));
   return out.map((d) => (codexIds.has(d.name) ? { ...d, models: live, ...(observedAt === undefined ? {} : { observedAt }) } : d));
 }

@@ -27,25 +27,25 @@ const ANTHROPIC_CACHE_WRITE_MULTIPLIER = 1.25;
  * 0" contract. `cacheReadTokens` (flow 354, L-11) is a SUBSET of
  * `inputTokens` (never additional to it — see `NormalizedUsage.
  * cacheReadTokens`'s own doc), billed at `OPENAI_CACHED_INPUT_DISCOUNT` ONLY
- * for `providerId` `"openai"`/`"openai-codex"` (review r1, item 2): that rate
+ * for `providerType` `"openai"`/`"openai-codex"` (review r1, item 2): that rate
  * is OpenAI's own documented number. `"anthropic"` (flow 387 T16) bills
  * `cacheReadTokens` at `ANTHROPIC_CACHE_READ_MULTIPLIER` and the disjoint
  * `cacheWriteTokens` subset at `ANTHROPIC_CACHE_WRITE_MULTIPLIER`. Any OTHER
  * provider's cache hit is billed at the FULL input rate until its own rate is
  * researched, never a fabricated guess. Absent/`0` cache counts reproduce the
  * pre-L-11 all-full-price calculation exactly.
+ *
+ * Pure: `providerType` is the provider TYPE (flow 542), which the caller
+ * resolves from its own config dir, so an account (`openai-codex-2`) is billed
+ * like its type (review finding ARC-W3-F-011).
  */
-/** Types with a researched cache rate below; any other id may be an account of one of them. */
-const KNOWN_CACHE_RATE_TYPES: ReadonlySet<string> = new Set(["openai", "openai-codex", "anthropic"]);
-
 export function estimateTaskCostUsd(
   profile: ModelProfile | undefined,
-  providerId: string,
+  providerType: string,
   inputTokens: number,
   outputTokens: number,
   cacheReadTokens?: number,
   cacheWriteTokens?: number,
-  configDir?: string,
 ): number | undefined {
   if (profile === undefined) return undefined;
   const priceIn = profile.priceInputPerMillion.value;
@@ -55,8 +55,7 @@ export function estimateTaskCostUsd(
   // OWN cached-input rate is researched and named here explicitly.
   let cacheReadMultiplier = 1;
   let cacheWriteMultiplier = 1;
-  // An account (`openai-codex-2`) is billed like its type.
-  const type = KNOWN_CACHE_RATE_TYPES.has(providerId) ? providerId : providerTypeOf(providerId, configDir);
+  const type = providerType;
   if (type === "openai" || type === "openai-codex") {
     cacheReadMultiplier = OPENAI_CACHED_INPUT_DISCOUNT;
   } else if (type === "anthropic") {
@@ -95,12 +94,11 @@ export function estimateTurnCostUsd(input: {
 }): number | undefined {
   return estimateTaskCostUsd(
     readTurnCostProfile(input.providerId, input.modelId, input.userConfigDir),
-    input.providerId,
+    providerTypeOf(input.providerId, input.userConfigDir),
     input.inputTokens,
     input.outputTokens,
     input.cacheReadTokens,
     input.cacheWriteTokens,
-    input.userConfigDir,
   );
 }
 

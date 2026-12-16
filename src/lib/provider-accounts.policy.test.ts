@@ -54,7 +54,7 @@ import {
   GITHUB_COPILOT_REQUEST_HEADERS,
 } from "./oauth/catalog";
 import { saveOAuthGrant } from "./oauth/grants";
-import { addProviderAccount } from "./provider-accounts";
+import { addProviderAccount, providerTypeOf } from "./provider-accounts";
 import { saveCustomCompatProvider } from "./provider-config";
 import { loadShellConfig, saveApiKey, saveProviderBaseUrl } from "./shell-config";
 
@@ -187,11 +187,12 @@ describe("credentials per account", () => {
     expect(providerReportsUsage(claude, dir)).toBe(true);
     expect(providerReportsUsage(grok, dir)).toBe(true);
     const profile = loadModelProfiles(dir)[profileKey("openai", "gpt-5.6")];
-    expect(estimateTaskCostUsd(profile, codex, 1_000_000, 0, 1_000_000, undefined, dir))
+    // The pure estimate takes the TYPE; the caller resolves it in its own config dir.
+    expect(estimateTaskCostUsd(profile, providerTypeOf(codex, dir), 1_000_000, 0, 1_000_000))
       .toBe(estimateTaskCostUsd(profile, "openai-codex", 1_000_000, 0, 1_000_000));
-    // The cache discount is real, so a dropped `dir` (a full-price estimate) is told apart.
-    expect(estimateTaskCostUsd(profile, codex, 1_000_000, 0, 1_000_000, undefined, dir))
-      .toBeLessThan(estimateTaskCostUsd(profile, "deepseek", 1_000_000, 0, 1_000_000)!);
+    // The cache discount is real, so an id priced as itself (a full-price estimate) is told apart.
+    expect(estimateTaskCostUsd(profile, "openai-codex", 1_000_000, 0, 1_000_000))
+      .toBeLessThan(estimateTaskCostUsd(profile, codex, 1_000_000, 0, 1_000_000)!);
     // The turn footer's estimate threads `userConfigDir` the same way.
     await setModelProfileField(codex, "gpt-5.6", { field: "priceInputPerMillion", value: 5 }, dir);
     await setModelProfileField(codex, "gpt-5.6", { field: "priceOutputPerMillion", value: 10 }, dir);
@@ -419,6 +420,19 @@ describe("routing to an account (AC5, AC6)", () => {
       schemaVersion: 2,
       categories: { subagents: { mode: "model", target: { providerId: id, modelId: ROUTED_MODEL } } },
     }, id);
+    const result = await tool.invoke({ task: "route to the account", mode: "read_only" });
+    expect(result.isError).toBe(false);
+    expect(built).toEqual([{ providerId: id, modelId: ROUTED_MODEL }]);
+  });
+
+  test("the child-model gate classifies the account in the tool's routing config dir, not the default one", async () => {
+    const id = addProviderAccount("groq", { apiKey: SECOND_KEY }, dir);
+    const { tool, built } = await routedTool({
+      schemaVersion: 2,
+      categories: { subagents: { mode: "model", target: { providerId: id, modelId: ROUTED_MODEL } } },
+    }, id);
+    // From here the default dir holds no accounts: only `routingConfigDir` knows `groq-2`.
+    emptyDefaultDir();
     const result = await tool.invoke({ task: "route to the account", mode: "read_only" });
     expect(result.isError).toBe(false);
     expect(built).toEqual([{ providerId: id, modelId: ROUTED_MODEL }]);

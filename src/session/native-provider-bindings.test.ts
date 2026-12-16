@@ -7,6 +7,7 @@ import { createNativeProviderServices } from "./native-provider-bindings";
 import { createNativeSessionServices } from "./native-services-production";
 import { createJobRegistry } from "../harness/tool/builtin/background-job-registry";
 import { executeTasksIntegration } from "./commands/tasks-integrations";
+import { addProviderAccount } from "../lib/provider-accounts";
 
 const roots: string[] = []; const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
@@ -73,4 +74,20 @@ test("the admitted command path keeps the owner's typed outcome and never report
   // Selection belongs to the host's session config transaction: refused here before any authorization or request.
   expect(await executeTasksIntegration(context, "connect.select", { id: "local:custom" })).toMatchObject({ ok: false, error: { code: "domain-refused" } });
   expect(authorized).toBe(2); expect(f.requests()).toBe(1);
+});
+
+// Flow 542: a session or routing candidate bound to a further account (`deepseek-2`) binds that account's OWN key,
+// never the first account's key the env holds; an account with no key of its own is not configured.
+test("a further account binds its own key, never the first account's, and is not configured without one", async () => {
+  const f = await fixture();
+  const keyed = addProviderAccount("deepseek", { apiKey: "test-only-second" }, f.configDir);
+  const keyless = addProviderAccount("deepseek", {}, f.configDir);
+  const driver = createNativeProviderServices({ configDir: f.configDir, fetch: globalThis.fetch, env: { DEEPSEEK_API_KEY: "test-only-first" },
+    candidates: [candidate("cloud:first", "deepseek", "deepseek-chat"), candidate("cloud:keyed", keyed, "deepseek-chat"), candidate("cloud:keyless", keyless, "deepseek-chat")],
+    bindings: [bound("deepseek", "deepseek-chat"), bound(keyed, "deepseek-chat"), bound(keyless, "deepseek-chat")] });
+  expect(driver.bindings.map((row) => [row.candidateId, row.provider.name, row.provider.apiKey])).toEqual([
+    ["cloud:first", "deepseek", "test-only-first"],
+    ["cloud:keyed", keyed, "test-only-second"],
+  ]);
+  expect(driver.unavailable).toEqual([{ candidateId: "cloud:keyless", label: keyless, state: "not-configured" }]);
 });

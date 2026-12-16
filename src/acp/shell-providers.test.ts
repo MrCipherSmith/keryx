@@ -166,6 +166,29 @@ test("connect api-key: saved 0600, key in no frame or log line, config_option_up
   expect(outbound(h)).not.toContain(KEY);
 });
 
+// Gemini has no live model list: like `/connect` in the TUI, its curated list answers the check, so a
+// first account, a new account and a key replacement each connect instead of "no models returned".
+test("connect api-key: Gemini connects on its curated models, as the first account, a new account and a key replacement", async () => {
+  const seen: Fetched[] = [];
+  const h = await start({}, { fetch: modelsFetch(() => json(500, {}), seen) });
+
+  const first = await call(h, M.providersConnect, { providerId: "gemini", method: "api-key", apiKey: KEY });
+  expect(first.result).toMatchObject({ ok: true });
+  expect((first.result as { models: number }).models).toBeGreaterThan(0);
+  expect(loadShellConfig(configDir).apiKeys?.["GEMINI_API_KEY"]).toBe(KEY);
+
+  const added = await call(h, M.providersConnect, { providerId: "gemini", method: "api-key", apiKey: `${KEY}-second`, newAccount: { name: "Work" } });
+  expect(added.result).toMatchObject({ ok: true, providerId: "gemini-2" });
+  expect(loadShellConfig(configDir).providerAccounts?.["gemini-2"]).toMatchObject({ type: "gemini", name: "Work", apiKey: `${KEY}-second` });
+
+  const replaced = await call(h, M.providersConnect, { providerId: "gemini-2", method: "api-key", apiKey: `${KEY}-third` });
+  expect(replaced.result).toMatchObject({ ok: true });
+  expect(loadShellConfig(configDir).providerAccounts?.["gemini-2"]?.apiKey).toBe(`${KEY}-third`);
+  // The first account's key is untouched by the account's connect and key replacement.
+  expect(loadShellConfig(configDir).apiKeys?.["GEMINI_API_KEY"]).toBe(KEY);
+  expect(outbound(h)).not.toContain(KEY);
+});
+
 test("connect api-key: a rejected key is answered with retry credential, rolled back, and never echoed", async () => {
   const connected = { value: false };
   const h = await start(movingModelSource(connected, acpModelChoice("groq", "llama-x")), {

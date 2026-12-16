@@ -1,5 +1,6 @@
 import { isProviderPlatformSupported, providerApiKey, providerByName, resolveProviderBaseUrl, type OpenAiCompatProvider } from "../commands/providers";
 import { isLoopbackHost, isPrivateEgressHost, isPrivateLanHost } from "../harness/mutation/guard";
+import { accountCredentialEnv } from "../lib/provider-accounts";
 import type { Control } from "../remote-control/protocol";
 import { TasksIntegrationError } from "./commands/tasks-integrations";
 import type { NativeModelBinding } from "./model-identity";
@@ -33,7 +34,8 @@ export function createNativeProviderServices(options: NativeProviderBindingOptio
     seen.add(candidate.candidateId);
     const compat = providerByName(local.actualProviderId, options.configDir);
     if (compat === undefined) { unavailable.push({ candidateId: candidate.candidateId, label: local.actualProviderId, state: "implementation-gap" }); continue; }
-    const apiKey = providerApiKey(compat, env) ?? compat.apiKey;
+    // A further account (flow 542) reads its OWN credential only: never the first account's key the env holds.
+    const apiKey = providerApiKey(compat, accountCredentialEnv(local.actualProviderId, env, options.configDir)) ?? compat.apiKey;
     if (!isProviderPlatformSupported(compat, options.platform) || (compat.requiresApiKey !== false && apiKey === undefined)) {
       unavailable.push({ candidateId: candidate.candidateId, label: compat.label, state: "not-configured" }); continue;
     }

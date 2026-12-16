@@ -15,7 +15,7 @@
 import { childRunModel, spawnChild } from "./spawn";
 import type { SpawnChildDeps, SpawnChildInput, SpawnChildRequest } from "./spawn";
 import type { RemainingBudgetLedger } from "./ledger";
-import type { ChildModelRequest, ModelSelection, ParentModelContext } from "./model";
+import type { ChildModelRequest, ModelSelection, ParentModelContext, ProviderClass } from "./model";
 import { quarantineChildSummary } from "./quarantine";
 import type { QuarantineResult } from "./quarantine";
 import type { ChildContractExtension } from "./contract";
@@ -66,6 +66,8 @@ export interface SubagentContext {
   parentLeafEntryId?: string;
   /** Count this child against the named scope (a review wave) instead of the ledger's own child count. */
   childScope?: string;
+  /** The model gate's provider classifier, bound to the host's config dir (see `SpawnChildInput.providerClass`). */
+  providerClass?: (id: string) => ProviderClass;
 }
 
 /** One subagent dispatch request (the per-child variable inputs). */
@@ -142,6 +144,7 @@ export function spawnSubagent(
     ...(config.tiers !== undefined ? { modelTiers: config.tiers } : {}),
     ...(config.envOverride !== undefined ? { modelEnvOverride: config.envOverride } : {}),
     ...(ctx.parentLeafEntryId !== undefined ? { parentLeafEntryId: ctx.parentLeafEntryId } : {}),
+    ...(ctx.providerClass !== undefined ? { providerClass: ctx.providerClass } : {}),
   };
 
   const spawned = spawnChild(spawnInput, deps);

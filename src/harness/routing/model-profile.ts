@@ -48,7 +48,7 @@ import { updateConfigFile } from "../../lib/config-update";
 import { withFileLock } from "../../lib/fs";
 import { loadShellConfig, shellConfigPath } from "../../lib/shell-config";
 // Import cycle (through `commands/providers`): used only inside functions.
-import { listProviderAccounts } from "../../lib/provider-accounts";
+import { listFurtherAccounts } from "../../lib/provider-accounts";
 import { MODEL_RANK_HINTS, TIER_RANK_HINTS, pinHintsFor, rankModelId, type ModelRankHint } from "../../gdskills/model-tier";
 import type { AvailablePredicate } from "./table";
 
@@ -646,8 +646,8 @@ export function loadModelProfiles(dir?: string, now: () => number = Date.now): R
 function withAccountAliases(profiles: Record<string, ModelProfile>, dir?: string): Record<string, ModelProfile> {
   const owners = new Set(Object.values(profiles).map((profile) => profile.providerId));
   const out = { ...profiles };
-  for (const account of listProviderAccounts(dir)) {
-    if (account.id === account.type || owners.has(account.id)) continue;
+  for (const account of listFurtherAccounts(dir)) {
+    if (owners.has(account.id)) continue;
     for (const profile of Object.values(profiles)) {
       if (profile.providerId === account.type) {
         out[profileKey(account.id, profile.modelId)] = { ...profile, providerId: account.id };

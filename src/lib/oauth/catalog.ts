@@ -5,7 +5,7 @@
 
 import type { OAuthGrantMethod } from "./grants";
 // Import cycle (through `commands/providers`): used only inside functions.
-import { providerTypeOf } from "../provider-accounts";
+import { providerTypeOf } from "../provider-account-records";
 
 export type AuthMethodKind = "none" | "api-key" | "device-code" | "oauth-pkce-loopback" | "cloud-credentials";
 

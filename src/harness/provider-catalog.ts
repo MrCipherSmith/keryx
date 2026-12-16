@@ -23,13 +23,12 @@
 // mirroring `./routing/table.ts`'s own "no TUI deps" posture.
 
 import { loadOAuthGrant } from "../lib/oauth/grants";
-import { accountCredentialEnv, providerTypeOf } from "../lib/provider-accounts";
+import { accountCredentialEnv, codexAccountOption, providerTypeOf } from "../lib/provider-accounts";
 import { envWithSavedApiKeys } from "../lib/shell-config";
 import { fetchOpenAiCodexCatalog } from "../commands/subscription-models";
 import { detectProviders, type DetectedProvider, type DetectProvidersDeps } from "../commands/select";
 import {
   balanceCapableProvider,
-  codexAccountOption,
   fetchAnthropicModels,
   fetchOpenAiCompatModelsDetailed,
   fetchProviderBalance,

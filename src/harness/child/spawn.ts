@@ -33,7 +33,7 @@ import { buildChildDispatchExtension } from "./contract";
 import type { CanonicalSubagentResult, ChildContractExtension } from "./contract";
 import { childProvenance, inheritBudget, inheritPolicy } from "./isolation";
 import type { BudgetReservation, ParentRemainingBudget } from "./isolation";
-import { providerClass, resolveChildModel } from "./model";
+import { providerClass, resolveChildModel, type ProviderClass } from "./model";
 import type { ChildModelRequest, ModelSelection, ParentModelContext } from "./model";
 
 /** A parent's request to spawn one bounded child attempt. */
@@ -76,6 +76,12 @@ export interface SpawnChildInput {
   modelTiers?: Record<string, ModelSelection>;
   /** Parsed `KERYX_SUBAGENT_MODEL` override (undefined when unset / `inherit`). */
   modelEnvOverride?: ModelSelection;
+  /**
+   * Classifies a provider id for the model gate. Default {@link providerClass}
+   * (accounts of the user data dir); a host with its own config dir binds
+   * `providerClassIn(dir)` so an account id is resolved there (flow 542).
+   */
+  providerClass?: (id: string) => ProviderClass;
   /**
    * Fail-closed structural caps (flow 090). When absent the pre-Phase-3 behavior
    * is unchanged. Depth is read from `parentProvenance.taintIds.length` (the
@@ -155,7 +161,7 @@ export function spawnChild(input: SpawnChildInput, deps: SpawnChildDeps): ChildS
     const model = resolveChildModel(input.parentModel, input.childRequest.modelRequest, {
       allowedProviders: input.allowedProviders ?? new Set<string>(),
       policy: policy.policy,
-      providerClass,
+      providerClass: input.providerClass ?? providerClass,
       ...(input.modelTiers !== undefined ? { tiers: input.modelTiers } : {}),
       ...(input.modelEnvOverride !== undefined ? { envOverride: input.modelEnvOverride } : {}),
     });

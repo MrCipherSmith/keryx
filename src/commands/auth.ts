@@ -6,16 +6,14 @@ import { loginDeviceCode, logoutProvider, type DeviceLoginResult } from "../lib/
 import { openVerificationUrl } from "../lib/oauth/open-url";
 import { positionalArgs } from "../lib/positional-args";
 import {
-  addProviderAccount,
   formatAccountRow,
   isAccountableType,
-  ProviderAccountError,
   providerAccountName,
   providerAccountRef,
-  removeProviderAccount,
   validateAccountName,
   withAccountRef,
 } from "../lib/provider-accounts";
+import { withNewProviderAccount } from "../lib/provider-account-rules";
 
 /** Seams for `keryx auth` tests: production passes none. */
 export interface AuthCommandDeps {
@@ -180,44 +178,41 @@ export async function authLoginNewAccount(type: string, name: string | undefined
       return;
     }
   }
-  let id: string;
-  try {
-    // Refuses a type that cannot have accounts before writing anything.
-    id = addProviderAccount(type, name !== undefined ? { name } : {}, dir);
-  } catch (error) {
-    if (error instanceof ProviderAccountError) {
-      console.error(error.message);
+  // The account layer refuses a type that cannot have accounts before writing
+  // anything; a login that fails, is cancelled or throws removes the account.
+  const run = await withNewProviderAccount(
+    type,
+    name !== undefined ? { name } : {},
+    async (id) => {
+      const result = await runDeviceLogin(id, deps);
+      return { ok: result.ok, value: result };
+    },
+    dir,
+  );
+  switch (run.kind) {
+    case "refused":
+      console.error(run.reason);
       process.exitCode = 1;
       return;
-    }
-    throw error;
+    case "threw":
+      reportLeftover(run.id, run.leftover);
+      throw run.error;
+    case "removed":
+      reportLeftover(run.id, run.leftover);
+      if (!run.value.ok) console.error(run.value.error);
+      process.exitCode = 1;
+      return;
+    case "kept":
+      applyOAuthAccessToEnv(dir);
+      console.log(`Signed in as ${run.id} (${providerAccountName(run.id, dir)}).`);
   }
-  let result: DeviceLoginResult;
-  try {
-    result = await runDeviceLogin(id, deps);
-  } catch (error) {
-    discardAccount(id, dir);
-    throw error;
-  }
-  if (!result.ok) {
-    discardAccount(id, dir);
-    console.error(result.error);
-    process.exitCode = 1;
-    return;
-  }
-  applyOAuthAccessToEnv(dir);
-  console.log(`Signed in as ${id} (${providerAccountName(id, dir)}).`);
 }
 
-/** Remove an account whose login did not complete; a failed removal is said, never swallowed. */
-function discardAccount(id: string, dir?: string): void {
-  try {
-    removeProviderAccount(id, dir);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    console.error(`${id} could not be removed (${reason}). Remove it with \`keryx providers remove ${id} --yes\`.`);
-    process.exitCode = 1;
-  }
+/** An account whose login did not complete and could not be removed: said, never swallowed. */
+function reportLeftover(id: string, leftover: string | undefined): void {
+  if (leftover === undefined) return;
+  console.error(`${id} could not be removed (${leftover}). Remove it with \`keryx providers remove ${id} --yes\`.`);
+  process.exitCode = 1;
 }
 
 /** Run the device login of `provider` (a type or an account id), cancellable with Ctrl+C or `deps.signal`. */

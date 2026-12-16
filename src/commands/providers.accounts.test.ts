@@ -19,7 +19,8 @@ import {
 } from "../lib/provider-accounts";
 import { loadShellConfig, saveApiKey } from "../lib/shell-config";
 import { authCommand, type AuthCommandDeps } from "./auth";
-import { disconnectProvider, providersCommand, type ProvidersCommandDeps } from "./providers";
+import { classifyProviderConnection, configuredProviders, disconnectProvider, providersCommand, type ProvidersCommandDeps } from "./providers";
+import { furtherAccountHasCredential } from "../lib/provider-account-rules";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -383,6 +384,27 @@ describe("keryx providers rename", () => {
     const result = await capture(() => providersCommand(["rename", "deepseek-2"], { dir: configDir() }));
     expect(result.exitCode).toBe(1);
     expect(result.err).toContain("Usage: keryx providers rename <id> <name>");
+  });
+});
+
+describe("a further account's connection state is one rule (ARC-W1-F-003)", () => {
+  test("status, the configured list and the shared rule agree for keyed, keyless and signed-in accounts", () => {
+    const dir = configDir();
+    saveApiKey("DEEPSEEK_API_KEY", "test-only-first", dir);
+    const keyed = addProviderAccount("deepseek", { apiKey: "test-only-second" }, dir);
+    const keyless = addProviderAccount("deepseek", {}, dir);
+    const grokGrant = addProviderAccount("grok", {}, dir);
+    saveOAuthGrant(grokGrant, { method: "device-code", access: "test-only-grok", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
+    // A grant saved under a key-type account by hand: status already calls it signed in.
+    const handGrant = addProviderAccount("deepseek", {}, dir);
+    saveOAuthGrant(handGrant, { method: "device-code", access: "test-only-hand", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
+    const configured = new Set(configuredProviders({}, dir).map((entry) => entry.name));
+    const expected: Record<string, boolean> = { [keyed]: true, [keyless]: false, [grokGrant]: true, [handGrant]: true };
+    for (const [id, held] of Object.entries(expected)) {
+      expect([id, furtherAccountHasCredential(id, dir)]).toEqual([id, held]);
+      expect([id, classifyProviderConnection(id, {}, dir).kind !== "no-credential"]).toEqual([id, held]);
+      expect([id, configured.has(id)]).toEqual([id, held]);
+    }
   });
 });
 

@@ -11,7 +11,7 @@ import { externalBlockReason, loadExternalProvidersConfig } from "../lib/externa
 import { resolveExternalSetting } from "../lib/external-switch";
 import { envWithOAuthAccess, loadOAuthGrant } from "../lib/oauth/grants";
 import { envWithSavedApiKeys, loadShellConfig } from "../lib/shell-config";
-import { listProviderAccounts, providerTypeOf } from "../lib/provider-accounts";
+import { listFurtherAccounts, providerTypeOf } from "../lib/provider-accounts";
 
 export function makeDeskReviewProvider(provider: string, model: string, configDir?: string, sourceEnv = process.env) {
   const saved = loadShellConfig(configDir);
@@ -40,7 +40,7 @@ export async function resolveDeskReviewModel(cwd: string, configDir?: string, en
   if (!provider && !model) {
     const credentials = envWithOAuthAccess(envWithSavedApiKeys(env, configDir), configDir);
     // Further accounts count once they hold their own credential (`hasCredential` reads only theirs).
-    const accounts = listProviderAccounts(configDir).filter(account => account.id !== account.type).map(account => account.id);
+    const accounts = listFurtherAccounts(configDir).map(account => account.id);
     const connected = new Set([...keyedProviderCandidates(), "openai-codex", ...accounts].filter(name => hasCredential(name, credentials, configDir)));
     for (const custom of customCompatProviders(configDir)) {
       if (custom.apiKey || custom.requiresApiKey === false || (custom.envKey && credentials[custom.envKey])) connected.add(custom.name);

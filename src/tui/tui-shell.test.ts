@@ -94,6 +94,7 @@ import type { SearchFieldDescriptor } from "../harness/search/types";
 // instead of just tui-shell.ts, so they keep covering the code once the
 // god-file is split into src/tui/shell/*.ts.
 import { listSourceFiles } from "../lib/import-policy";
+import { addProviderAccount } from "../lib/provider-accounts";
 
 async function loadOpenTui(): Promise<{
   core: typeof import("@opentui/core");
@@ -851,6 +852,33 @@ test("recordTurnTaskCostBestEffort: cacheReadTokens is billed at the cached-inpu
     expect(store[key]).toHaveLength(1);
     // 600k full-price tokens @ $1.25/M + 400k cached tokens @ $1.25/M * 50% = 0.75 + 0.25 = $1.00.
     // Treating every token as full price (the pre-fix behaviour) would be $1.25 — strictly more.
+    expect(store[key]![0]!.costUsd).toBeCloseTo(1.0, 6);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// Flow 542 (review ARC-W3-F-011): a further openai account in THIS config dir
+// is billed like its type. The account and its aliased curated profile live in
+// `userConfigDir` only, so the type must be resolved there, not from the
+// default auth.json.
+test("recordTurnTaskCostBestEffort: a further openai account of userConfigDir gets the openai cached-input rate", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "keryx-task-cost-cache-account-"));
+  try {
+    const account = addProviderAccount("openai", {}, dir);
+    await recordTurnTaskCostBestEffort({
+      providerId: account,
+      modelId: "gpt-5.6",
+      inputTokens: 1_000_000,
+      outputTokens: 0,
+      cacheReadTokens: 400_000,
+      success: true,
+      userConfigDir: dir,
+    });
+    const store = readTaskCostStore(dir);
+    const key = taskCostKey(account, "gpt-5.6", "default");
+    expect(store[key]).toHaveLength(1);
+    // Same price as the first account's row above: $1.00, never the full-rate $1.25.
     expect(store[key]![0]!.costUsd).toBeCloseTo(1.0, 6);
   } finally {
     await rm(dir, { recursive: true, force: true });

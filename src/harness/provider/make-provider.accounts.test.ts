@@ -10,6 +10,7 @@ import { addProviderAccount } from "../../lib/provider-accounts";
 import { envWithSavedApiKeys, loadShellConfig, saveApiKey, saveProviderBaseUrl } from "../../lib/shell-config";
 import { AnthropicProvider } from "./anthropic/anthropic-provider";
 import { FakeProvider } from "./fake-provider";
+import { GeminiProvider } from "./gemini/gemini-provider";
 import { makeProvider, providerDescriptorId } from "./make-provider";
 import type { NormalizedRequest, ProviderPort } from "./types";
 
@@ -94,6 +95,28 @@ describe("makeProvider — API-key accounts", () => {
     expect(provider).toBeInstanceOf(FakeProvider);
     expect(provider.describe().descriptor.providerId).toBe("fake-provider");
     expect(capture.calls).toEqual([]);
+  });
+
+  test("a further gemini account with no key of its own is offline, never built from GEMINI_API_KEY or the GOOGLE_API_KEY fallback", () => {
+    const dir = configDir();
+    const second = addProviderAccount("gemini", {}, dir);
+    for (const env of [{ GOOGLE_API_KEY: FIRST_KEY }, { GEMINI_API_KEY: FIRST_KEY, GOOGLE_API_KEY: FIRST_KEY }]) {
+      const capture = capturingFetch();
+      const provider = makeProvider(second, "gemini-2.5-flash", { fetch: capture.fetch, configDir: dir, env });
+      expect(provider).toBeInstanceOf(FakeProvider);
+      expect(capture.calls).toEqual([]);
+    }
+  });
+
+  test("a further gemini account with its own key sends that key, not GOOGLE_API_KEY", async () => {
+    const dir = configDir();
+    const second = addProviderAccount("gemini", { apiKey: SECOND_KEY }, dir);
+    const capture = capturingFetch();
+    const provider = makeProvider(second, "gemini-2.5-flash", { fetch: capture.fetch, configDir: dir, env: { GOOGLE_API_KEY: FIRST_KEY } });
+    expect(provider).toBeInstanceOf(GeminiProvider);
+    await drain(provider, request(second, "gemini-2.5-flash"));
+    expect(capture.calls).toHaveLength(1);
+    expect(capture.calls[0]!.headers.get("x-goog-api-key")).toBe(SECOND_KEY);
   });
 
   test("an anthropic second account uses its own key", async () => {

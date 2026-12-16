@@ -8,7 +8,7 @@
 // `openai-codex`-type account. `provider-accounts` imports this module back, so
 // its helpers are called inside functions only, never at module top level.
 import { codexTokenMetadata } from "./openai-token";
-import { providerTypeOf } from "../provider-accounts";
+import { providerTypeOf } from "../provider-account-records";
 import { loadShellConfig, noteSavedCredentialEnv, updateShellConfig } from "../shell-config";
 
 export type OAuthGrantMethod = "device-code" | "oauth-pkce-loopback";

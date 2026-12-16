@@ -364,7 +364,6 @@ import type { ModelsFailure, ModelsResolveResult } from "../commands/providers";
 import {
   MODELS_FETCH_TIMEOUT_MS,
   classifyProviderConnection,
-  codexAccountOption,
   disconnectProvider,
   fetchOpenAiCompatModelsDetailed,
   formatProfileSummarySuffix,
@@ -395,7 +394,7 @@ import { loginDeviceCode } from "../lib/oauth/login";
 import { openVerificationUrl } from "../lib/oauth/open-url";
 import { envWithSavedApiKeys, loadShellConfig, noteSavedCredentialEnv, saveApiKey, saveProviderBaseUrl, saveShellConfig, updateShellConfig } from "../lib/shell-config";
 import { saveCustomCompatProvider } from "../lib/provider-config";
-import { isFurtherAccount, nextAccountId, providerAccountName, providerTypeOf, setProviderAccountKey } from "../lib/provider-accounts";
+import { codexAccountOption, isFurtherAccount, nextAccountId, providerAccountName, providerTypeOf, setProviderAccountKey } from "../lib/provider-accounts";
 import {
   customProviderAccountRefusal,
   furtherAccountCredential,
@@ -833,7 +832,9 @@ export async function filterConnectedDetectedProviders(
     // the env or the saved slot, which hold the first account's.
     const type = providerTypeOf(prov.name, options.configDir);
     const ownKey = (key: string): string | undefined =>
-      type === prov.name ? env[key] ?? loadShellConfig(options.configDir).apiKeys?.[key] : furtherAccountCredential(prov.name, options.configDir);
+      isFurtherAccount(prov.name, options.configDir)
+        ? furtherAccountCredential(prov.name, options.configDir)
+        : env[key] ?? loadShellConfig(options.configDir).apiKeys?.[key];
     if (type === "openai-codex") {
       if (oauthAccessToken(prov.name, options.configDir) === undefined) continue;
       const result = await fetchOpenAiCodexModels(fetchFn, {
@@ -1603,7 +1604,8 @@ export async function recordTurnTaskCostBestEffort(input: {
   try {
     const profiles = loadModelProfiles(input.userConfigDir);
     const profile = profiles[profileKey(input.providerId, input.modelId)];
-    const costUsd = estimateTaskCostUsd(profile, input.providerId, input.inputTokens, input.outputTokens, input.cacheReadTokens, input.cacheWriteTokens);
+    const providerType = providerTypeOf(input.providerId, input.userConfigDir);
+    const costUsd = estimateTaskCostUsd(profile, providerType, input.inputTokens, input.outputTokens, input.cacheReadTokens, input.cacheWriteTokens);
     await appendTaskCostRecord(
       {
         providerId: input.providerId,
@@ -3896,7 +3898,7 @@ async function runProviderConnectSequence(
   // not from typing api.githubcopilot.com — that origin 404s on /v1/models.
   // Decided by TYPE (flow 542): every account of a type locks the same way.
   const type = providerTypeOf(prov.name, deps.configDir);
-  const furtherAccount = type !== prov.name;
+  const furtherAccount = isFurtherAccount(prov.name, deps.configDir);
   const lockDiscoveredHost = isEndpointLockedType(type);
   let selectedBaseUrl =
     !setup || prov.baseUrl === undefined || lockDiscoveredHost

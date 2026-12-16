@@ -134,6 +134,14 @@ describe("import layering (no account-layer cycle through the commands layer)", 
     expect(imports).not.toContain("./provider-accounts");
   });
 
+  test("the grant store, the auth catalogue and the login flow resolve a type through the record leaf, never the account layer", () => {
+    for (const file of ["grants.ts", "catalog.ts", "login.ts"]) {
+      const imports = runtimeImports(path.join("oauth", file));
+      expect(imports).toContain("../provider-account-records");
+      expect(imports).not.toContain("../provider-accounts");
+    }
+  });
+
   test("commands/providers re-exports the registry it no longer defines", () => {
     expect(REEXPORTED_REGISTRY).toBe(OPENAI_COMPAT_PROVIDERS);
   });

@@ -45,6 +45,7 @@ import {
   validateAccountName,
   withAccountRef,
 } from "../lib/provider-accounts";
+import { furtherAccountHasCredential } from "../lib/provider-account-rules";
 import { positionalArgs } from "../lib/positional-args";
 import {
   parseModelProfileFieldsFromBody,
@@ -1091,10 +1092,8 @@ export function classifyProviderConnection(
  * a shared env var: nothing is shared, and nothing in `process.env` is its.
  */
 function classifyFurtherAccount(name: string, dir?: string): ProviderConnectionClassification {
-  if (loadOAuthGrant(name, dir) !== undefined) return { kind: "oauth-grant", sharedWith: [] };
-  // Over an empty env, the only value `accountCredentialEnv` can set is the account's own key.
-  const ownKey = Object.values(accountCredentialEnv(name, {}, dir)).some((value) => value !== undefined && value.length > 0);
-  return { kind: ownKey ? "saved-api-key" : "no-credential", sharedWith: [] };
+  if (!furtherAccountHasCredential(name, dir)) return { kind: "no-credential", sharedWith: [] };
+  return { kind: loadOAuthGrant(name, dir) !== undefined ? "oauth-grant" : "saved-api-key", sharedWith: [] };
 }
 
 /**
@@ -1260,10 +1259,7 @@ function configuredFurtherAccounts(dir?: string): Array<{ name: string; models: 
   for (const account of listFurtherAccounts(dir)) {
     const entry = account.type === "openai-codex" ? connectionProviderByName(account.id, dir) : providerByName(account.id, dir);
     if (entry === undefined || !isProviderPlatformSupported(entry)) continue;
-    const held = account.type === "openai-codex"
-      ? loadOAuthGrant(account.id, dir) !== undefined
-      : providerApiKey(entry, accountCredentialEnv(account.id, {}, dir)) !== undefined;
-    if (held) out.push({ name: account.id, models: [...entry.models] });
+    if (furtherAccountHasCredential(account.id, dir)) out.push({ name: account.id, models: [...entry.models] });
   }
   return out;
 }

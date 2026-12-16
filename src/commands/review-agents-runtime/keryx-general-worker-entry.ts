@@ -4,7 +4,7 @@ import { makeProvider } from "../../harness/provider/make-provider";
 import { loadShellConfig } from "../../lib/shell-config";
 import { providerByName } from "../providers";
 import { oauthEnvKeyFor } from "../../lib/oauth/grants";
-import { providerTypeOf } from "../../lib/provider-accounts";
+import { isFurtherAccount, providerEnvKeys, providerTypeOf } from "../../lib/provider-accounts";
 import { furtherAccountCredential } from "../../lib/provider-account-rules";
 import type { ReviewAgentAdapterRequest } from "../../review/agents/types";
 import { createExternalBridgeClientFromEnv } from "../../review/agents/external-transport";
@@ -52,13 +52,9 @@ export function scopedProviderCredentials(provider: string, configDir: string): 
   const type = providerTypeOf(provider, configDir);
   if (type === "openai-codex" || type === "ollama") return {};
   const saved = loadShellConfig(configDir);
-  const envKey = providerByName(provider, configDir)?.envKey ?? ({
-    anthropic: "ANTHROPIC_API_KEY",
-    openai: "OPENAI_API_KEY",
-    gemini: "GEMINI_API_KEY",
-  } as const)[type as "anthropic" | "openai" | "gemini"];
+  const envKey = providerByName(provider, configDir)?.envKey ?? providerEnvKeys(type)[0];
   if (envKey === undefined) return {};
-  if (type !== provider) {
+  if (isFurtherAccount(provider, configDir)) {
     // The account's own key or access token only, never the first account's.
     const own = furtherAccountCredential(provider, configDir);
     return own !== undefined ? { [envKey]: own } : {};
