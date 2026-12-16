@@ -12,9 +12,7 @@
 // races that same check against its own deadline instead of starting another, and the entry is dropped once the
 // check settles. However many calls arrive, a path that does not answer holds at most one worker.
 
-import { stat } from "node:fs/promises";
-import path from "node:path";
-import { loadProjectRegistry, type ProjectEntry } from "../lib/project-registry";
+import { isInitializedProjectAsync, loadProjectRegistry, type ProjectEntry } from "../lib/project-registry";
 
 /** How long the assistant tools wait, in all, for the registered paths to answer. */
 export const PROJECT_REFRESH_TIMEOUT_MS = 2_000;
@@ -23,18 +21,10 @@ export const PROJECT_REFRESH_TIMEOUT_MS = 2_000;
 export type AssistantProjectRow = ProjectEntry & { readonly stale?: true };
 
 export interface ProjectRefreshSeams {
-  /** True when `<projectPath>/.metaproject` is a directory. `fs.promises.stat` otherwise. */
+  /** True when `<projectPath>/.metaproject` is a directory. the registry's `isInitializedProjectAsync` otherwise. */
   readonly initialized?: (projectPath: string) => Promise<boolean>;
   /** `PROJECT_REFRESH_TIMEOUT_MS` otherwise. */
   readonly timeoutMs?: number;
-}
-
-async function isInitialized(projectPath: string): Promise<boolean> {
-  try {
-    return (await stat(path.join(projectPath, ".metaproject"))).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 type PathCheck = (projectPath: string) => Promise<boolean>;
@@ -76,7 +66,7 @@ export async function listProjectsBounded(
   seams: ProjectRefreshSeams = {},
 ): Promise<readonly AssistantProjectRow[]> {
   const entries = loadProjectRegistry(dir, onWarn).projects;
-  const initialized = seams.initialized ?? isInitialized;
+  const initialized = seams.initialized ?? isInitializedProjectAsync;
   const waitMs = seams.timeoutMs ?? PROJECT_REFRESH_TIMEOUT_MS;
   const TIMED_OUT = Symbol("timed-out");
   let timer: ReturnType<typeof setTimeout> | undefined;

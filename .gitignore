@@ -182,3 +182,6 @@ opencode.json
 # Personal runtime state, written 0o600.
 .metaproject/data/decisions/
 # keryx:end
+
+# Flow review screenshots (flow 541 review r1 F-081): local evidence, never committed.
+.metaproject/flows/*/screenshots/

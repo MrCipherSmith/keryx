@@ -106,6 +106,23 @@ describe("validation (pure)", () => {
     expect(parseRights("text").ok).toBe(false);
   });
 
+  // Review r1 F-094: only the writer's tests used a valid revision; nothing pinned what the loader refuses.
+  test("a revision that is not a whole number from 1 to MAX_SAFE_INTEGER is refused by the loader, and a valid one is returned", () => {
+    for (const revision of [0, -1, 1.5, "2", null, Number.MAX_SAFE_INTEGER + 1]) {
+      const parsed = parseRights({ version: 1, revision });
+      expect({ revision, ok: parsed.ok }).toEqual({ revision, ok: false });
+      expect(parsed.ok ? "" : parsed.reason).toContain("revision");
+      putRights({ version: 1, revision });
+      expect(loadRights(dir)).toMatchObject({ ok: false, reason: "invalid" });
+    }
+    putRights({ version: 1, revision: 3 });
+    expect(loadRights(dir)).toMatchObject({ ok: true, rights: { revision: 3 } });
+    expect(parseRights({ version: 1, revision: Number.MAX_SAFE_INTEGER })).toMatchObject({ ok: true, rights: { revision: Number.MAX_SAFE_INTEGER } });
+    expect(parseRights({ version: 1 })).toMatchObject({ ok: true });
+    const none = parseRights({ version: 1 });
+    expect(none.ok && none.rights.revision).toBeUndefined();
+  });
+
   test("the defaults give every class suggest-only", () => {
     const rights = defaultRights();
     for (const cls of REQUEST_CLASSES) expect(effectiveRight(rights, cls)).toBe("suggest-only");

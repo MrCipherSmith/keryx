@@ -64,6 +64,7 @@ pub enum SettingsAction {
     Start,
     Stop,
     /// `config set`; with `expected` (the value the tab read, review r1 F-011) keryx refuses a value changed since.
+    /// Never `chat.provider` or `chat.model` alone: that pair is [`SettingsAction::ConfigSetChatModel`].
     #[serde(rename_all = "camelCase")]
     ConfigSet {
         key: String,
@@ -77,9 +78,9 @@ pub enum SettingsAction {
     ConfigSetChatModel { provider: String, model: String, expected_provider: String, expected_model: String },
     /// `config show --json`: the settings as the assistant loads them (never the token, which is not in config.json).
     ConfigShow,
-    /// The token goes to the CLI on stdin; it is never in argv, a log or an error.
+    /// The token goes to the CLI on stdin; it is never in argv, a log or an error (its `Debug` is redacted).
     #[serde(rename_all = "camelCase")]
-    TelegramSetToken { token: String },
+    TelegramSetToken { token: BotToken },
     /// The Telegram writes carry what the tab read (review r1 F-011), so keryx refuses one whose stored values moved:
     /// a null chat id, an empty user list and an empty topic are "not set".
     #[serde(rename_all = "camelCase")]
@@ -99,14 +100,51 @@ pub enum SettingsAction {
     },
 }
 
+/// The Telegram bot token as the Settings tab sends it. Its `Debug` prints [`REDACTED`], so a debug log, a panic
+/// message or a failing assert on an action never writes the token out (review r1 F-036).
+#[derive(Deserialize, Clone, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct BotToken(String);
+
+impl std::fmt::Debug for BotToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(REDACTED)
+    }
+}
+
 /// What one action runs: the argv after the executable, and what is piped to stdin.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct CliCall {
     pub args: Vec<String>,
     pub stdin: Option<Vec<u8>>,
     /// Redacted from everything the CLI prints.
     pub secret: Option<String>,
     pub timeout: Duration,
+}
+
+/// Shows the argv and the timeout; stdin (the token, or a rights document) only by its size, and the secret as
+/// [`REDACTED`] (review r1 F-036).
+impl std::fmt::Debug for CliCall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CliCall")
+            .field("args", &self.args)
+            .field("stdin", &self.stdin.as_ref().map(|bytes| format!("<{} bytes>", bytes.len())))
+            .field("secret", &self.secret.as_ref().map(|_| REDACTED))
+            .field("timeout", &self.timeout)
+            .finish()
+    }
+}
+
+/// `config set` of one half of the chat's provider and model pair: refused, in keryx's own words
+/// (`setAssistantConfigValue` in src/assistant/config-write.ts), because a lone one leaves the chat on a pair nobody
+/// chose (owner decision on review r2 F-014/F-032). The pair is written by `config set-chat-model` only.
+fn lone_chat_pair_key(key: &str) -> Result<(), String> {
+    if key == "chat.provider" || key == "chat.model" {
+        return Err(format!(
+            "{key} is not written on its own: the chat's provider and model are one choice; use `keryx assistant config set-chat-model <provider> <model>`"
+        ));
+    }
+    Ok(())
 }
 
 /// The longest any one write verb may take. `start` waits up to 5 s for the process to report ready.
@@ -170,13 +208,9 @@ pub(crate) fn settings_call(action: &SettingsAction) -> Result<CliCall, String> 
         SettingsAction::ConfigSet { key, value, expected } => {
             let mut c = call(&["assistant", "config", "set"]);
             let key = word("The setting name", key)?;
-            // chat.provider and chat.model accept an empty value: "not chosen" (review r1 F-064).
-            let value = if key.starts_with("chat.") && value.is_empty() { String::new() } else { word("The value", value)? };
-            let expected = match expected {
-                Some(read) if key.starts_with("chat.") => Some(chat_name("The expected value", read)?),
-                Some(read) => Some(word("The expected value", read)?),
-                None => None,
-            };
+            lone_chat_pair_key(&key)?;
+            let value = word("The value", value)?;
+            let expected = expected.as_deref().map(|read| word("The expected value", read)).transpose()?;
             c.args.push(key);
             c.args.push(value);
             // The `=` spelling keeps an empty expected value one argument the CLI reads as "".
@@ -195,7 +229,7 @@ pub(crate) fn settings_call(action: &SettingsAction) -> Result<CliCall, String> 
             c
         }
         SettingsAction::ConfigShow => call(&["assistant", "config", "show", "--json"]),
-        SettingsAction::TelegramSetToken { token } => {
+        SettingsAction::TelegramSetToken { token: BotToken(token) } => {
             let token = token.trim();
             if token.is_empty() {
                 return Err("The bot token is empty.".into());
@@ -425,8 +459,6 @@ mod tests {
         let refused = |json| settings_call(&action(json)).unwrap_err();
         assert!(refused(serde_json::json!({"type": "configSet", "key": "--dir", "value": "x"})).contains("--"));
         assert!(refused(serde_json::json!({"type": "configSet", "key": "deadlineSeconds", "value": ""})).contains("empty"));
-        assert_eq!(settings_call(&action(serde_json::json!({"type": "configSet", "key": "chat.model", "value": ""}))).unwrap().args, ["assistant", "config", "set", "chat.model", ""]);
-        assert!(refused(serde_json::json!({"type": "configSet", "key": "chat.model", "value": "  "})).contains("empty"));
         assert!(refused(serde_json::json!({"type": "telegramSetTopic", "name": "a\nb", "expectedTopic": ""})).contains("control"));
         assert!(refused(serde_json::json!({"type": "telegramSetChat", "chatId": 0, "userIds": [1], "expectedChatId": null, "expectedUserIds": []})).contains("chat id"));
         assert!(refused(serde_json::json!({"type": "telegramSetUsers", "userIds": [], "expectedUserIds": []})).contains("at least one"));
@@ -434,6 +466,50 @@ mod tests {
         assert!(refused(serde_json::json!({"type": "telegramSetToken", "token": "  "})).contains("empty"));
         assert!(refused(serde_json::json!({"type": "rightsSet", "rights": ""})).contains("empty"));
         assert!(serde_json::from_value::<SettingsAction>(serde_json::json!({"type": "revoke"})).is_err(), "only the table's verbs");
+    }
+
+    /// Owner decision on review r2 F-014/F-032: a lone `chat.provider` or `chat.model` write is refused before anything
+    /// runs, in keryx's own words (`setAssistantConfigValue` in src/assistant/config-write.ts), as `keryx assistant
+    /// config set` and the dev bridge refuse it. The pair is written by `configSetChatModel` only.
+    #[test]
+    fn assistant_settings_refuse_a_lone_chat_provider_or_model_write_as_keryx_does() {
+        let refused = |key: &str, value: &str, expected: Option<&str>| {
+            settings_call(&action(serde_json::json!({"type": "configSet", "key": key, "value": value, "expected": expected}))).unwrap_err()
+        };
+        for key in ["chat.provider", "chat.model"] {
+            let wording = format!("{key} is not written on its own: the chat's provider and model are one choice; use `keryx assistant config set-chat-model <provider> <model>`");
+            assert_eq!(refused(key, "ollama", None), wording);
+            assert_eq!(refused(key, "", None), wording, "\"not chosen\" alone is a lone write too");
+            assert_eq!(refused(key, "ollama", Some("anthropic")), wording);
+            assert_eq!(refused(key, "  ", None), wording);
+        }
+        // The same sentence keryx prints: its template with the key left as `${key}`.
+        let keryx_source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/assistant/config-write.ts");
+        let keryx = std::fs::read_to_string(&keryx_source)
+            .unwrap_or_else(|e| panic!("keryx's config writer {} cannot be read: {e}", keryx_source.display()))
+            // The TypeScript template literal escapes its backticks.
+            .replace("\\`", "`");
+        let template = refused("chat.model", "x", None).replacen("chat.model", "${key}", 1);
+        assert!(keryx.contains(&template), "keryx no longer refuses a lone chat key with: {template}");
+        // Any other key is no half of the pair.
+        assert!(settings_call(&action(serde_json::json!({"type": "configSet", "key": "chat.providers", "value": "x"}))).is_ok());
+    }
+
+    /// Review r1 F-036: a `{:?}` of the token action, or of the call it becomes, never prints the bot token (a debug
+    /// log, a panic message or a failing assert would otherwise write it out).
+    #[test]
+    fn assistant_settings_debug_never_prints_the_bot_token() {
+        let set_token = action(serde_json::json!({"type": "telegramSetToken", "token": TOKEN}));
+        let shown = format!("{set_token:?}");
+        assert!(!shown.contains(TOKEN) && shown.contains(REDACTED), "{shown}");
+        let call = settings_call(&set_token).unwrap();
+        let shown = format!("{call:?}");
+        assert!(!shown.contains(TOKEN), "{shown}");
+        assert!(!shown.contains(&format!("{:?}", TOKEN.as_bytes())), "the stdin bytes are the token too: {shown}");
+        assert!(shown.contains("set-token") && shown.contains(REDACTED), "the argv is still shown: {shown}");
+        // The token is still what goes to the CLI.
+        assert_eq!(call.stdin.as_deref(), Some(TOKEN.as_bytes()));
+        assert_eq!(call.secret.as_deref(), Some(TOKEN));
     }
 
     /// Review r2 F-018 and r1 F-011: the chat pair is one `config set-chat-model` over the pair the tab read, and a

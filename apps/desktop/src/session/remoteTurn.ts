@@ -32,20 +32,27 @@ export function sameRemoteTurn(a: RemoteTurn, b: RemoteTurn): boolean {
   return b.source === "hub" && a.turnId === b.turnId;
 }
 
+/**
+ * Where a user message came from when it was not typed in this window: a remote turn's side, or `assistant`, a text the
+ * operator's assistant chat sent to this session (flow 542, review r1 F-024).
+ */
+export type MessageSource = RemoteTurn["source"] | "assistant";
+
 /** One mark per source: a new source is a compile error here until it has its own wording. */
-const SOURCE_MARK: Readonly<Record<RemoteTurn["source"], string>> = {
+const SOURCE_MARK: Readonly<Record<MessageSource, string>> = {
   telegram: "Via Telegram",
   hub: "Via Team Hub",
+  assistant: "From the assistant",
 };
 
 /** Whether a value keryx stored with a message names a source this window has a mark for. */
-export function isRemoteSource(value: unknown): value is RemoteTurn["source"] {
+export function isMessageSource(value: unknown): value is MessageSource {
   return typeof value === "string" && Object.hasOwn(SOURCE_MARK, value);
 }
 
 /** The mark of a message another side sent; none for no source or one this window does not know. */
 export function sourceMark(source: string | undefined): string | null {
-  return source !== undefined && Object.hasOwn(SOURCE_MARK, source) ? SOURCE_MARK[source as RemoteTurn["source"]] : null;
+  return source !== undefined && isMessageSource(source) ? SOURCE_MARK[source] : null;
 }
 
 /** The message id of the text that started the turn, when keryx sent none. */

@@ -23,10 +23,10 @@ import { keryxPlanStatus } from "./planStaleness";
 import { readTelegramAttachment, TELEGRAM_SESSION, TELEGRAM_TURN, type TelegramAttachment } from "./telegramSession";
 import { HUB_SHARE, HUB_SHARE_IDLE, HUB_SHARE_TURN, readHubShareState, type HubShareDirection, type HubShareView } from "./hubShare";
 import { SESSION_SYNC, readSessionSyncState, sameSessionSync, type SessionSyncView } from "./sessionSync";
-import { isRemoteSource, readRemoteTurn, remoteTurnMessageId, sameRemoteTurn, type RemoteTurn } from "./remoteTurn";
+import { isMessageSource, readRemoteTurn, remoteTurnMessageId, sameRemoteTurn, type MessageSource as SourceOfMessage, type RemoteTurn } from "./remoteTurn";
 
-/** Where a user message was typed when not in this window. */
-export type MessageSource = RemoteTurn["source"];
+/** Where a user message came from when not typed in this window (`remoteTurn.ts`). */
+export type MessageSource = SourceOfMessage;
 
 export type Item =
   | { kind: "user"; id: number; text: string; messageId?: string | null; context?: import("./userPrompt").UserPromptContext; failed?: boolean; sendId?: number; source?: MessageSource | undefined }
@@ -184,6 +184,8 @@ export interface QueuedPrompt {
   editDraft?: string;
   issueLaunchId?: string;
   resumeIssueQuestions?: true;
+  /** The assistant chat sent this text (flow 542, review r1 F-024); dropped when the operator rewords it. */
+  source?: "assistant";
   id: number;
   text: string;
 }
@@ -622,7 +624,7 @@ function applyUpdate(d: ConvState, u: SessionUpdate, at: number): boolean {
       // On a replay there is no live turn: the mark comes from what keryx stored with the message, for every source
       // the window can name. keryx stores it for Telegram today; a Hub mark is replayed once keryx stores that too.
       const stored = (c._meta as { keryx?: { source?: unknown } } | undefined)?.keryx?.source;
-      const source = d.remoteTurn?.source ?? (isRemoteSource(stored) ? stored : undefined);
+      const source = d.remoteTurn?.source ?? (isMessageSource(stored) ? stored : undefined);
       const messageId = c.messageId ?? (d.remoteTurn ? remoteTurnMessageId(d.remoteTurn) : undefined);
       return appendChunk(d, "user", blockText(c.content), messageId, source);
     }
@@ -757,7 +759,7 @@ export const initialState: WindowState = {
 export type Action =
   /** Session updates coalesced into one render, each routed to the session it names. */
   | { t: "updates"; updates: readonly RoutedUpdate[] }
-  | { t: "userSent"; sessionId: string; text: string; context?: import("./userPrompt").UserPromptContext; replaces?: number; sendId?: number }
+  | { t: "userSent"; sessionId: string; text: string; context?: import("./userPrompt").UserPromptContext; replaces?: number; sendId?: number; source?: "assistant" }
   /** session/prompt was rejected: flags the optimistic user item (`itemId`, default the last user item) as failed. */
   | { t: "userSendFailed"; sessionId: string; itemId?: number; sendId?: number; busyRefusal?: boolean }
   | { t: "notice"; sessionId: string; level: "info" | "warn" | "error"; text: string }
@@ -785,7 +787,7 @@ export type Action =
   /** keryx stored nothing of a results prompt (busy, refused, wait): the turn `terminalSent` counted did not start. */
   | { t: "terminalUnsent"; sessionId: string }
   | { t: "command"; sessionId: string; card: Omit<CommandItem, "kind" | "id">; replaceId?: number }
-  | { t: "queueAdd"; sessionId: string; text: string; issueLaunchId?: string; resumeIssueQuestions?: true }
+  | { t: "queueAdd"; sessionId: string; text: string; issueLaunchId?: string; resumeIssueQuestions?: true; source?: "assistant" }
   | { t: "queueEdit"; sessionId: string; id: number; edit: QueueEdit }
   | { t: "queueRemove"; sessionId: string; index: number }
   | { t: "queuePause"; sessionId: string; paused: boolean }
@@ -930,7 +932,7 @@ export function reducer(state: WindowState, a: Action): WindowState {
             return rest;
           }),
           { kind: "user", id: c.nextId, text: a.text, ...(a.context ? { context: a.context } : {}),
-            ...(a.sendId === undefined ? {} : { sendId: a.sendId }) },
+            ...(a.sendId === undefined ? {} : { sendId: a.sendId }), ...(a.source ? { source: a.source } : {}) },
         ],
       }));
     case "userSendFailed":
@@ -993,7 +995,8 @@ export function reducer(state: WindowState, a: Action): WindowState {
     case "queueAdd":
       return withConv(state, a.sessionId, c => {
         if (!a.text.trim() || (a.issueLaunchId && c.queue.some(prompt => prompt.issueLaunchId === a.issueLaunchId)) || (a.resumeIssueQuestions && c.queue.some(prompt => prompt.resumeIssueQuestions))) return c;
-        const prompt: QueuedPrompt = { id: c.nextId, text: a.text, ...(a.issueLaunchId ? { issueLaunchId: a.issueLaunchId } : {}), ...(a.resumeIssueQuestions ? { resumeIssueQuestions: true as const } : {}) };
+        const prompt: QueuedPrompt = { id: c.nextId, text: a.text, ...(a.issueLaunchId ? { issueLaunchId: a.issueLaunchId } : {}), ...(a.resumeIssueQuestions ? { resumeIssueQuestions: true as const } : {}),
+          ...(a.source ? { source: a.source } : {}) };
         return { ...c, nextId: c.nextId + 1, queue: [...c.queue, prompt] };
       });
     case "queueEdit":
@@ -1010,7 +1013,11 @@ export function reducer(state: WindowState, a: Action): WindowState {
           if (editDraft === undefined) return c;
           if (typeof a.edit === "object") queue[index] = { ...entry, editDraft: a.edit.draft };
           else if (a.edit === "cancel") queue[index] = original;
-          else if (editDraft.trim()) queue[index] = { ...original, text: editDraft };
+          else if (editDraft.trim()) {
+            // Reworded by the operator, the text is no longer the assistant's: its mark goes.
+            const { source: _assistant, ...operator } = original;
+            queue[index] = editDraft === original.text ? original : { ...operator, text: editDraft };
+          }
           else return c;
         }
         return { ...c, queue };

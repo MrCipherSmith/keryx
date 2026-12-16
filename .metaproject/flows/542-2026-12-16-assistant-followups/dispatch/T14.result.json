@@ -1,0 +1,67 @@
+{
+  "task_id": "task-14",
+  "task_name": "Settings and Telegram section UI (Desktop)",
+  "task_type": "fix",
+  "status": "partial",
+  "description": "r1:F-037: the Assistant tab of Settings shows the Keryx mark (BrandMark, as the rail and the palette do) instead of the sparkle icon. r1:F-038: TelegramSection takes statusError from AssistantSettings; a failed status read shows 'The Telegram status could not be read: <error>' with a Retry that re-reads the status, instead of the endless 'Checking the Telegram status' spinner. r1:F-046: SettingsField now renders one label.field wrapper holding the label text, the control, the hint and the error, so the .field grid spacing applies to the hint and the error (as ProvidersDialog does); the control is named by aria-labelledby pointing at the label text (FieldControlProps gains aria-labelledby) so the hint and the error inside the label do not pollute its accessible name; the duplicated .field-error rule in components.css is removed. r2-delta F-038 (acp.ts rememberModel wiring) is a core item outside T14's files and was not touched.",
+  "files_modified": [
+    "apps/desktop/src/shell/SettingsView.tsx",
+    "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+    "apps/desktop/src/assistant/settings/AssistantSettings.tsx",
+    "apps/desktop/src/assistant/settings/SettingsField.tsx",
+    "apps/desktop/src/styles/components.css",
+    "apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx",
+    "apps/desktop/src/test/settings-view.fixture.tsx"
+  ],
+  "files_created": [
+    ".metaproject/flows/542-2026-12-16-assistant-followups/dispatch/T14.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "not run separately (Desktop has no lint script beyond tsc in the build)",
+  "type_check_result": "tsc --noEmit in `bun run build` fails on one error outside my files: src/assistant/AssistantChat.dom.test.tsx(766,40) TS2551 toBeDefined does not exist on Matchers (another lane's test). My own toBeDefined at AssistantSettings.dom.test.tsx was fixed to not.toBeUndefined. vite build was therefore not reached.",
+  "test_result": "cd apps/desktop && bun test src/assistant src/shell: 193 pass, 0 fail (includes src/shell/SettingsView.dom.test.tsx, which runs src/test/settings-view.fixture.tsx). RED before the fixes: F-038 test 'a failed status read ends the Telegram section's spinner and offers a retry that reads it again' failed (spinner shown, no error); F-046 test 'a field's hint and its error sit inside the .field label, so the grid spacing applies' failed (.field-hint not inside label.field); F-037 fixture check 'The Assistant tab carries the Keryx mark like the rail and the palette' failed with the sparkle icon restored (re-verified by temporarily reverting the icon, then restored). cargo test/clippy not run: no Rust file touched.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "partial: the three T14 items are fixed and green; the Desktop `bun run build` pass (AC4) is blocked by another lane's type error in AssistantChat.dom.test.tsx",
+  "skill_drift": "none",
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "read" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "read" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "read" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "read" },
+    { "path": ".metaproject/rules/core/async-patterns.mdc", "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa", "how": "read" }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "src/assistant/AssistantChat.dom.test.tsx line 766 uses toBeDefined, which bun's Matchers type lacks; it breaks `tsc --noEmit` and so `bun run build` for the whole app.",
+      "where": "apps/desktop/src/assistant/AssistantChat.dom.test.tsx"
+    },
+    {
+      "what": "RightsEditor.dom.test.tsx (new, untracked, another lane) test 'F-028: the project picker has a visible label and a hint' expected a label[for] whose text is exactly 'Project path'; it failed against both the old and the new SettingsField mid-edit, and passed in the final run of src/assistant.",
+      "where": "apps/desktop/src/assistant/settings/RightsEditor.dom.test.tsx"
+    },
+    {
+      "what": "r2-delta F-038 (extract the acp serve option builder and test it per profile) is a core item in src/commands/acp.ts, not in T14's files.",
+      "where": "src/commands/acp.ts"
+    }
+  ],
+  "assumptions": [
+    "The settings-view fixture (src/test/settings-view.fixture.tsx) is the SettingsView test (SettingsView.dom.test.tsx only spawns it), so the F-037 check lives there; it is outside the owned list and is named here.",
+    "Every SettingsField consumer spreads the control props onto its control (checked), so adding aria-labelledby is safe."
+  ],
+  "behavior_changes": [
+    {
+      "description": "Settings > Assistant tab shows the Keryx mark; Telegram section shows a status error with Retry instead of an endless spinner; field hints and errors are spaced by the .field grid.",
+      "user_visible": true,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [
+    {
+      "path": "docs/",
+      "reason": "no docs change needed for these UI fixes"
+    }
+  ],
+  "notes": "No commits, no stash, no git add. Not verified: vite build (blocked by the foreign tsc error above), the live Desktop window, and the visual spacing of the .field grid (covered by DOM structure only). docs_needed: none."
+}
