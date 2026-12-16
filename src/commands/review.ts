@@ -212,7 +212,7 @@ import { detectProviders } from "./select";
 import { resolveCallerSession, type SessionSource } from "../lib/caller-session";
 import { envWithSavedApiKeys } from "../lib/shell-config";
 import { readCallerCatalogue } from "../lib/caller-catalogue";
-import { providerClass, resolveChildModel } from "../harness/child/model";
+import { providerClassIn, resolveChildModel } from "../harness/child/model";
 import { shellChildReadOnlyProfile } from "../harness/policy/profiles";
 import {
   decideDispatchModel,
@@ -1901,9 +1901,11 @@ async function resolveReviewRouting(
   planned?: ModelClass,
   /** `catalog` is the session host's own: a provider it lists is one the host can reach, as the dispatcher reads it. */
   hostCatalogue = false,
+  /** The config dir the plan classifies and reads credentials in; the user data dir when omitted. */
+  configDir?: string,
 ): Promise<RoutingDecisionReceipt> {
   const observedAt = new Date().toISOString();
-  const env = envWithSavedApiKeys();
+  const env = envWithSavedApiKeys(process.env, configDir);
   const external = await resolveExternalSetting({ cwd });
   const { config: externalConfig } = loadExternalProvidersConfig();
   if (session.providerId === "" || session.modelId === "") {
@@ -1935,17 +1937,17 @@ async function resolveReviewRouting(
     { fetch, env },
   ).describe());
   const listed = new Set(catalog.map(provider => provider.name));
-  const credentialsAvailable = (target: ModelRef): boolean => hostCatalogue ? listed.has(target.providerId) : hasCredential(target.providerId, env);
+  const credentialsAvailable = (target: ModelRef): boolean => hostCatalogue ? listed.has(target.providerId) : hasCredential(target.providerId, env, configDir);
   const policyAllowed = (target: ModelRef): boolean => externalPolicyAllowed(target.providerId, target.modelId);
   // Planning for a session's dispatcher: a model it would refuse a child is not offered here either.
-  const parentAllowed = (target: ModelRef): boolean => !hostCatalogue || childModelAuthorized(baseline, listed, target);
+  const parentAllowed = (target: ModelRef): boolean => !hostCatalogue || childModelAuthorized(baseline, listed, target, configDir);
   const policyRevision = routingPolicyRevision(targets, (target) => ({
     credentialsAvailable: credentialsAvailable(target),
     policyAllowed: policyAllowed(target),
     parentAllowed: parentAllowed(target),
     cooldown: false,
   }));
-  const profiles = loadModelProfiles();
+  const profiles = loadModelProfiles(configDir);
   let request: RoutingRequest = {
     requestId: `review:${randomUUID()}`,
     category,
@@ -2025,9 +2027,10 @@ async function applyReviewRoutingCategory(
   category: "review" | "subagents" = "review",
   planned?: ModelClass,
   hostCatalogue = false,
+  configDir?: string,
 ): Promise<ReviewRoutingResult> {
   const resolve = (candidate?: DeskReviewModel) => resolveReviewRouting(
-    cwd, catalog, session, routingConfig, routingTask, routingRequirements, undefined, candidate, category, planned, hostCatalogue,
+    cwd, catalog, session, routingConfig, routingTask, routingRequirements, undefined, candidate, category, planned, hostCatalogue, configDir,
   );
   let receipt = await resolve(pool[0]);
   for (let i = 1; i < pool.length && receipt.decision.status !== "selected"; i++) receipt = await resolve(pool[i]);
@@ -2316,11 +2319,11 @@ export function sessionModelFromArgs(
  * every candidate (`resolveChildModel`), over the same inputs. The provider is one the host lists (the session's own
  * when it lists none), it is a provider keryx can classify, and the child's read-only policy permits its class.
  */
-export function childModelAuthorized(session: ModelRef, listedProviders: ReadonlySet<string>, target: ModelRef): boolean {
+export function childModelAuthorized(session: ModelRef, listedProviders: ReadonlySet<string>, target: ModelRef, configDir?: string): boolean {
   return resolveChildModel(
     session,
     { kind: "explicit", providerId: target.providerId, modelId: target.modelId },
-    { allowedProviders: listedProviders.size > 0 ? listedProviders : new Set([session.providerId]), policy: shellChildReadOnlyProfile(), providerClass },
+    { allowedProviders: listedProviders.size > 0 ? listedProviders : new Set([session.providerId]), policy: shellChildReadOnlyProfile(), providerClass: providerClassIn(configDir) },
   ).ok;
 }
 
@@ -2334,7 +2337,7 @@ function readsHostCatalogue(args: string[], env: NodeJS.ProcessEnv = process.env
     && ((env.KERYX_REVIEW_SESSION_ID ?? "") !== "" || readCallerCatalogue(env) !== undefined);
 }
 
-async function tierCatalog(args: string[], session: SessionModelContext): Promise<readonly DiscoveredProvider[]> {
+async function tierCatalog(args: string[], session: SessionModelContext, configDir?: string): Promise<readonly DiscoveredProvider[]> {
   const file = optionValue(args, "--catalog");
   if (file !== undefined) {
     // The two guards below name the flag, the file and the shape. These two
@@ -2390,14 +2393,14 @@ async function tierCatalog(args: string[], session: SessionModelContext): Promis
     return sessionRoutingCatalogue(await loadRoutingProviders(false), session.providerId)
       .map(row => ({ ...row, models: [...(row.models ?? [])] }));
   }
-  const env = envWithSavedApiKeys();
-  const detected = await detectProviders({ fetch, env });
+  const env = envWithSavedApiKeys(process.env, configDir);
+  const detected = await detectProviders({ fetch, env, ...(configDir === undefined ? {} : { configDir }) });
   // Anthropic rows (the first account and every further one) only with their own key.
-  const catalog = detected.filter(d => providerTypeOf(d.name) !== "anthropic" || hasCredential(d.name, env));
+  const catalog = detected.filter(d => providerTypeOf(d.name, configDir) !== "anthropic" || hasCredential(d.name, env, configDir));
   // A Desktop coordinator already authenticated on its own model. Its router
   // still checks credentials, capabilities and project policy for every request.
-  if (deskReviewRoutingRoot() && providerTypeOf(session.providerId) === "openai-codex" &&
-      !catalog.some(entry => entry.name === session.providerId) && hasCredential(session.providerId, env)) {
+  if (deskReviewRoutingRoot() && providerTypeOf(session.providerId, configDir) === "openai-codex" &&
+      !catalog.some(entry => entry.name === session.providerId) && hasCredential(session.providerId, env, configDir)) {
     return await withLiveCodexModels([...catalog, { name: session.providerId }]);
   }
   return await withLiveCodexModels(catalog);

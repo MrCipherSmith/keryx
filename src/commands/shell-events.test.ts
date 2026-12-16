@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setModelProfileField } from "../harness/routing/model-profile";
+import { addProviderAccount } from "../lib/provider-accounts";
 import type { ProviderPort } from "../harness/provider/types";
 import { clip, createFileEventSink, FIELD_LIMIT, observeReviewProvider, serializeShellEvent, type ShellEvent } from "./shell-events";
 
@@ -49,6 +50,57 @@ test("review estimates reuse the observed model's price and preserve provider-re
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+// TST-R2-W1-F-007: the account's TYPE decides both the subscription rule and the cached-input rate.
+describe("observeReviewProvider prices an account by its type", () => {
+  async function usageOf(providerId: string, directory: string): Promise<readonly unknown[]> {
+    const modelId = "account-pricing-fixture";
+    const usage = { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 1_000_000 };
+    await setModelProfileField(providerId, modelId, { field: "priceInputPerMillion", value: 2 }, directory);
+    await setModelProfileField(providerId, modelId, { field: "priceOutputPerMillion", value: 3 }, directory);
+    const events: ShellEvent[] = [];
+    const port: ProviderPort = {
+      describe() { throw new Error("this test only streams usage"); },
+      async *stream(_request, { attemptId }) {
+        yield { kind: "usage_update", usage, attemptId, sequence: 1 };
+      },
+    };
+    const observed = observeReviewProvider(port, { emit: event => events.push(event) }, { participant: "coordinator" }, providerId, modelId, directory);
+    const request = {
+      providerId, modelId, systemInstruction: "", messages: [], stream: true,
+      budget: { maxOutputTokens: 10, runReservation: 100 }, requestId: "account-pricing", parentRunId: "review",
+    };
+    for await (const _event of observed.stream(request, { attemptId: "account-pricing" })) {
+      // Exhaust the measured stream.
+    }
+    return events.flatMap(event => event.type === "request_usage" ? [event.usage] : []);
+  }
+
+  test("a further openai account is billed at the cached-input rate of its type", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "keryx-review-account-openai-"));
+    try {
+      const account = addProviderAccount("openai", { apiKey: "test-only-second" }, directory);
+      // 1M cached input at half of $2, plus 1M output at $3.
+      expect(await usageOf(account, directory)).toEqual([
+        { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 1_000_000, estimatedCost: { amount: 4, currency: "USD" } },
+      ]);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test("a further openai-codex account is a subscription: no per-token estimate", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "keryx-review-account-codex-"));
+    try {
+      const account = addProviderAccount("openai-codex", {}, directory);
+      expect(await usageOf(account, directory)).toEqual([
+        { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 1_000_000 },
+      ]);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("serializeShellEvent", () => {

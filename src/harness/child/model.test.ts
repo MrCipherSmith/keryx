@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { OPENAI_COMPAT_PROVIDERS } from "../../commands/providers";
 import { addProviderAccount } from "../../lib/provider-accounts";
+import { saveCustomCompatProvider } from "../../lib/provider-config";
 import type { PolicyProfile, PolicyOutcome, PolicyTrustMode } from "../policy/types";
 import {
   classifyProvider,
@@ -264,6 +265,14 @@ describe("provider classification of accounts — the config dir is an explicit 
     expect(classify(deepseek)).toBe("network");
     expect(classify("ollama")).toBe("local");
     expect(classify("deepseek-7")).toBe("unknown");
+  });
+
+  // TST-R2-W2-F-004: a custom provider is read from the dir the classifier is bound to.
+  test("providerClassIn(dir) classifies a custom provider defined in that dir as network, and in no other dir as unknown", () => {
+    const dir = tempDir();
+    saveCustomCompatProvider({ name: "my-gw", baseUrl: "http://127.0.0.1:9000", models: [] }, dir);
+    expect(providerClassIn(dir)("my-gw")).toBe("network");
+    expect(providerClassIn(tempDir())("my-gw")).toBe("unknown");
   });
 
   test("an account id stored only in another dir stays unknown", () => {

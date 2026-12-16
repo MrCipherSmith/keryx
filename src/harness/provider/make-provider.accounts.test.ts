@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { saveOAuthGrant } from "../../lib/oauth/grants";
 import { addProviderAccount } from "../../lib/provider-accounts";
+import { saveCustomCompatProvider } from "../../lib/provider-config";
 import { envWithSavedApiKeys, loadShellConfig, saveApiKey, saveProviderBaseUrl } from "../../lib/shell-config";
 import { AnthropicProvider } from "./anthropic/anthropic-provider";
 import { FakeProvider } from "./fake-provider";
@@ -180,6 +181,22 @@ describe("makeProvider — API-key accounts", () => {
     );
     expect(capture.calls[0]!.url.startsWith(`${EXPLICIT_ENDPOINT}/`)).toBe(true);
   });
+
+  // TST-R2-W2-F-005: the first account keeps the type's own endpoint resolution (AC11), env override included.
+  test("the first account built without a baseUrl takes the type's env endpoint override, not the registry default", async () => {
+    const dir = configDir();
+    const capture = capturingFetch();
+    await drain(
+      makeProvider("deepseek", "deepseek-chat", {
+        fetch: capture.fetch,
+        configDir: dir,
+        env: { DEEPSEEK_API_KEY: FIRST_KEY, KERYX_DEEPSEEK_BASE_URL: "https://proxy.example.test" },
+      }),
+      request("deepseek", "deepseek-chat"),
+    );
+    expect(capture.calls).toHaveLength(1);
+    expect(capture.calls[0]!.url.startsWith("https://proxy.example.test/")).toBe(true);
+  });
 });
 
 describe("makeProvider — ChatGPT subscription accounts", () => {
@@ -318,5 +335,13 @@ describe("providerDescriptorId", () => {
     const gemini = addProviderAccount("gemini", {}, dir);
     expect(providerDescriptorId("ollama", dir)).toBe("ollama");
     expect(providerDescriptorId(gemini, dir)).toBe("gemini");
+  });
+
+  // TST-R2-W5-F-002: a custom provider is looked up in the caller's config dir, not the default one.
+  test("a custom provider defined only in the given config dir is served by the ollama identity", () => {
+    const dir = configDir();
+    saveCustomCompatProvider({ name: "my-gateway", baseUrl: "http://127.0.0.1:9000", models: [] }, dir);
+    expect(providerDescriptorId("my-gateway", dir)).toBe("ollama");
+    expect(providerDescriptorId("my-gateway", configDir())).toBeUndefined();
   });
 });

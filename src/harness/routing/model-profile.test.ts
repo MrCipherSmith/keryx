@@ -705,3 +705,35 @@ test("a correction on a model the further account's type does not list still kee
   expect(after).toHaveLength(aliased + 1);
   expect(after.find((p) => p.modelId === "claude-not-curated")?.priority).toEqual({ value: 5, source: "operator" });
 });
+
+// Round 2 (TST-R2-W2-F-006): `aliasesToMaterialize` is empty for the first account of a type, so a
+// correction on `anthropic/<model>` stores exactly that one profile, never the whole curated list.
+test("a correction on the first account of a type stores only the corrected profile", async () => {
+  const dir = await tempDir("keryx-model-profile-first-set-");
+  const model = Object.values(curatedSeedProfiles(new Date(0).toISOString())).find((p) => p.providerId === "anthropic")!.modelId;
+  await setModelProfileField("anthropic", model, { field: "priority", value: 5 }, dir);
+  const stored = loadStoredModelProfiles(dir);
+  expect(Object.keys(stored).filter((key) => stored[key]!.providerId === "anthropic")).toEqual([profileKey("anthropic", model)]);
+});
+
+// Round 2 (LOG-R2-W2-F-002): a live refresh of a further account fills the fields the gateway omits
+// from its TYPE's curated seed, like the first account does.
+test("a live refresh of a further openai account keeps the type's curated price, context and tier", async () => {
+  const dir = await tempDir("keryx-model-profile-account-refresh-");
+  const curated = Object.values(curatedSeedProfiles(new Date(0).toISOString())).find(
+    (p) => p.providerId === "openai" && p.priceInputPerMillion.value !== "unknown",
+  )!;
+  const account = addProviderAccount("openai", { apiKey: "test-only-second" }, dir);
+  await refreshModelProfiles("openai", [curated.modelId], {}, { dir });
+  await refreshModelProfiles(account, [curated.modelId], {}, { dir });
+  const stored = loadStoredModelProfiles(dir);
+  const first = stored[profileKey("openai", curated.modelId)]!;
+  const second = stored[profileKey(account, curated.modelId)]!;
+  expect(second.priceInputPerMillion.value).toBe(curated.priceInputPerMillion.value);
+  expect(second.priceInputPerMillion).toEqual(first.priceInputPerMillion);
+  expect(second.contextLength).toEqual(first.contextLength);
+  expect(second.strengthTier).toEqual(first.strengthTier);
+  // A second refresh (the update path) keeps it too.
+  await refreshModelProfiles(account, [curated.modelId], {}, { dir });
+  expect(loadStoredModelProfiles(dir)[profileKey(account, curated.modelId)]!.priceInputPerMillion).toEqual(first.priceInputPerMillion);
+});

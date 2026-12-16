@@ -13,8 +13,7 @@ import { keryxConfigDir, readConfigFile, readTurnFile, writeOwnerOnlyFileAtomic 
 import { loadOAuthGrant } from "../../lib/oauth/grants";
 import { ensureOpenAiCodexGrant, refreshOpenAiCodexGrant } from "../../lib/oauth/openai-subscription";
 import { providerByName } from "../providers";
-import { accountApiKey, codexAccountOption, isFurtherAccount, providerTypeOf } from "../../lib/provider-accounts";
-import { loadShellConfig } from "../../lib/shell-config";
+import { codexAccountOption, providerTypeOf } from "../../lib/provider-accounts";
 import type {
   ExternalBridgeAuthorityRequest,
   ExternalBridgeControllerPort,
@@ -26,7 +25,7 @@ import {
   type KeryxExternalGeneralHost,
   type KeryxProviderPreflightEvidence,
 } from "./keryx-general-host";
-import { scopedProviderCredentials } from "./keryx-general-worker-entry";
+import { scopedProviderCredential } from "./keryx-general-worker-entry";
 import { createReviewAgentNativeAdapter } from "./native-adapter";
 import { createReviewAgentEntityPolicyResolver } from "../../review/agents/entity-admission";
 import {
@@ -519,7 +518,7 @@ async function externalInstructions(
   ].filter((value): value is string => value !== undefined && value.length > 0).join("\n\n");
 }
 
-async function preflightExternalProvider(
+export async function preflightExternalProvider(
   input: { readonly provider: string; readonly model: string; readonly configDir: string },
   requiredLifetimeMs: number,
 ): Promise<KeryxProviderPreflightEvidence> {
@@ -538,21 +537,14 @@ async function preflightExternalProvider(
     }
   } else if (type !== "ollama") {
     const descriptor = providerByName(input.provider, input.configDir);
-    const credentials = scopedProviderCredentials(input.provider, input.configDir);
+    const credential = scopedProviderCredential(input.provider, input.configDir);
     const keyless = descriptor?.requiresApiKey === false;
     const embeddedCustomCredential = typeof descriptor?.apiKey === "string" && descriptor.apiKey.length > 0;
-    if (!keyless && !embeddedCustomCredential && Object.keys(credentials).length !== 1) {
+    if (!keyless && !embeddedCustomCredential && credential === undefined) {
       throw new Error(`External Keryx provider ${input.provider} has no selected durable credential in the canonical Keryx state directory`);
     }
-    const credentialKey = Object.keys(credentials)[0];
-    // A further account's key lives in its own record, never in `apiKeys`; the
-    // account layer says where (`accountApiKey`).
-    const savedApiKey = credentialKey === undefined
-      ? undefined
-      : isFurtherAccount(input.provider, input.configDir)
-        ? accountApiKey(input.provider, input.configDir)
-        : loadShellConfig(input.configDir).apiKeys?.[credentialKey];
-    const oauth = savedApiKey === undefined ? loadOAuthGrant(input.provider, input.configDir) : undefined;
+    // Where the credential comes from is the worker resolver's answer: a grant's lifetime is checked here.
+    const oauth = credential?.source === "api-key" ? undefined : loadOAuthGrant(input.provider, input.configDir);
     if (oauth?.expires !== undefined && oauth.expires <= Date.now() + requiredLifetimeMs) {
       throw new Error(`External Keryx provider ${input.provider} OAuth grant cannot cover the coordinator lifetime and cannot refresh inside the child`);
     }

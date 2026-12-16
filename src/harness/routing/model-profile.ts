@@ -47,8 +47,9 @@ import { ensureKeryxConfigDir, keryxConfigDir, readConfigFile, writeOwnerOnlyFil
 import { updateConfigFile } from "../../lib/config-update";
 import { withFileLock } from "../../lib/fs";
 import { loadShellConfig, shellConfigPath } from "../../lib/shell-config";
-// Import cycle (through `commands/providers`): used only inside functions.
+// The account layer (no `commands/` import).
 import { listFurtherAccounts } from "../../lib/provider-accounts";
+import { providerTypeOf } from "../../lib/provider-account-records";
 import { MODEL_RANK_HINTS, TIER_RANK_HINTS, pinHintsFor, rankModelId, type ModelRankHint } from "../../gdskills/model-tier";
 import type { AvailablePredicate } from "./table";
 
@@ -801,16 +802,19 @@ export async function refreshModelProfiles(
       let unavailable = 0;
       const next: Record<string, ModelProfile> = { ...store };
       const seeds = curatedSeedProfiles(nowIso);
+      // The curated seed is keyed by provider TYPE: a further account (`openai-2`) reads its type's entry.
+      const seedType = providerTypeOf(providerId, deps.dir);
 
       for (const modelId of liveSet) {
         const key = profileKey(providerId, modelId);
+        const seed = seeds[profileKey(seedType, modelId)];
         const existing = store[key];
         if (existing === undefined) {
-          next[key] = freshProfile(providerId, modelId, parsedFields[modelId], nowIso, seeds[key]);
+          next[key] = freshProfile(providerId, modelId, parsedFields[modelId], nowIso, seed);
           added += 1;
           continue;
         }
-        const updated = updateProfile(existing, parsedFields[modelId], nowIso, seeds[key]);
+        const updated = updateProfile(existing, parsedFields[modelId], nowIso, seed);
         if (!profilesEqualIgnoringTimestamps(existing, updated) || existing.available !== true) {
           changed += 1;
         }
