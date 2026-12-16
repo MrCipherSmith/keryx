@@ -33,6 +33,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  restoreTimers();
   await React.act(() => root.unmount());
   await unregisterDom();
 });
@@ -51,12 +52,31 @@ async function waitFor(done: () => boolean, timeoutMs = 2000) {
     await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
   }
 }
-/** A short real pause for a negative check (nothing may happen); the positive cases use `waitFor`. */
-const pause = (ms: number) => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+/**
+ * The view's poll timer, held by the test: a tick runs when the test says so, so a check that nothing happens needs no
+ * real delay. `install` replaces window.setInterval for the view mounted next; `restore` puts the real one back.
+ */
+let realSetInterval: typeof window.setInterval | null = null;
+let realClearInterval: typeof window.clearInterval | null = null;
+let timers = new Map<number, () => void>();
+function installManualTimers() {
+  realSetInterval ??= window.setInterval;
+  realClearInterval ??= window.clearInterval;
+  timers = new Map();
+  let next = 1;
+  window.setInterval = ((callback: () => void) => { timers.set(next, callback); return next++; }) as typeof window.setInterval;
+  window.clearInterval = ((id: number) => { timers.delete(id); }) as typeof window.clearInterval;
+}
+function restoreTimers() {
+  if (realSetInterval) window.setInterval = realSetInterval;
+  if (realClearInterval) window.clearInterval = realClearInterval;
+}
+/** One poll interval passes. */
+const tick = () => React.act(async () => { for (const callback of [...timers.values()]) callback(); await Promise.resolve(); });
 function setVisibility(state: "visible" | "hidden") {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
 }
-beforeEach(() => { setVisibility("visible"); });
+beforeEach(() => { restoreTimers(); setVisibility("visible"); });
 async function mount(load: () => Promise<AssistantStatusView>, pollMs = LONG, visible = true) {
   await React.act(async () => { root.render(<AssistantStatus load={load} pollMs={pollMs} visible={visible} />); });
   await React.act(async () => { await Promise.resolve(); });
@@ -111,10 +131,12 @@ test("a failed read shows an error with Retry, and Retry loads the status", asyn
 
 test("Refresh reads again and the view polls on its interval", async () => {
   let calls = 0;
+  installManualTimers();
   await mount(async () => { calls += 1; return status; }, 20);
   const first = calls;
   expect(first).toBeGreaterThan(0);
-  await waitFor(() => calls > first);
+  await tick();
+  expect(calls).toBe(first + 1);
   const before = calls;
   await React.act(async () => { button("Refresh")!.click(); });
   expect(calls).toBeGreaterThan(before);
@@ -123,19 +145,26 @@ test("Refresh reads again and the view polls on its interval", async () => {
 test("a poll tick is skipped while the previous read is still in flight", async () => {
   let calls = 0;
   let release: (view: AssistantStatusView) => void = () => {};
+  installManualTimers();
   await mount(() => { calls += 1; return new Promise<AssistantStatusView>((resolve) => { release = resolve; }); }, 10);
-  await pause(80); // several ticks fire while the first read is pending
+  // Several ticks fire while the first read is pending.
+  await tick();
+  await tick();
+  await tick();
   expect(calls).toBe(1);
   await React.act(async () => { release(status); });
-  await waitFor(() => calls > 1);
+  await tick();
+  expect(calls).toBe(2);
 });
 
 test("polling pauses while the window is hidden and refreshes once when it becomes visible", async () => {
   let calls = 0;
   setVisibility("hidden");
+  installManualTimers();
   await mount(async () => { calls += 1; return status; }, 10);
   const afterMount = calls;
-  await pause(80);
+  await tick();
+  await tick();
   expect(calls).toBe(afterMount);
   setVisibility("visible");
   await React.act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
@@ -183,9 +212,11 @@ test("the side section only reads: no form fields, no action beyond Refresh and 
 test("a hidden (retained) view does not poll, and showing it again reads once", async () => {
   let calls = 0;
   const load = async () => { calls += 1; return status; };
+  installManualTimers();
   await mount(load, 10, false);
   const afterMount = calls;
-  await pause(80);
+  await tick();
+  await tick();
   expect(calls).toBe(afterMount);
   await React.act(() => root.render(null));
   // No poll can fire (LONG): only the view being shown again reads.
