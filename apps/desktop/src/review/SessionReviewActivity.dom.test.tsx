@@ -332,3 +332,113 @@ test("the expanded card names the review it follows and opens it on the Reviews 
   await act(() => facts.querySelector<HTMLButtonElement>('[aria-label="Open review of pull request #12 in Reviews"]')!.click());
   expect(opened).toEqual([key]);
 });
+
+// Review control (stage 2): Stop, Continue and Restart for a review that runs as turns in a session.
+const sessionRunning: DeskRun = { ...partial, source: "session", state: "running", phase: "Session review", reason: "", finishedAt: null };
+const sessionPaused: DeskRun = { ...partial, source: "session", phase: "Session review paused", reason: "", result: null };
+
+function buttonLabelled(label: string, scope: ParentNode = document) {
+  return [...scope.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === label || item.getAttribute("aria-label") === label);
+}
+
+async function renderControls(run: DeskRun, controls: {
+  stops?: string[]; restarts?: Array<[string, unknown]>; turns?: Array<{ link: SessionReviewLink; note: string }>; target?: SessionReviewLink;
+}) {
+  await act(() => root.render(null));
+  const rig = harness(true, run);
+  await act(() => root.render(createElement(SessionReviewActivity, {
+    cwd: "/dev/project", links: [controls.target ?? link], visible: true, runCommand: rig.runCommand, key: JSON.stringify(run),
+    onContinueTurn: (target, note) => { controls.turns?.push({ link: target, note }); return true; },
+    onStopSession: async sessionId => { controls.stops?.push(sessionId); },
+    onRestartReview: async (target, options) => { controls.restarts?.push([target.id, options]); },
+  })));
+  await flush();
+  return rig;
+}
+
+test("Stop on a running session round cancels that session's turn, never desk-run cancel", async () => {
+  const stops: string[] = [];
+  const rig = await renderControls(sessionRunning, { stops });
+  const stop = buttonLabelled("Stop review #12", host);
+  expect(stop).not.toBeUndefined();
+  await act(async () => { stop!.click(); });
+  await flush();
+  expect(stops).toEqual(["session-1"]);
+  expect(rig.actions.some(action => action.kind === "cancel")).toBe(false);
+  // Nothing to restart while it runs.
+  expect(buttonLabelled("Restart review", host)).toBeUndefined();
+});
+
+test("a paused session round offers Continue on its card, marked Action required, and the turn goes to the session", async () => {
+  const turns: Array<{ link: SessionReviewLink; note: string }> = [];
+  const rig = await renderControls(sessionPaused, { turns });
+  expect(host.textContent).toContain("Action required");
+  expect(host.textContent).toContain("This round is paused.");
+  expect(buttonLabelled("Stop review #12", host)).toBeUndefined();
+  // Offered without expanding the card.
+  const button = buttonLabelled("Continue review", host);
+  expect(button).not.toBeUndefined();
+  await act(async () => { button!.click(); });
+  await flush();
+  expect(turns).toEqual([{ link, note: "" }]);
+  expect(rig.actions.some(action => action.kind === "continue")).toBe(false);
+});
+
+test("an abandoned or published session round offers neither Continue nor Restart", async () => {
+  for (const run of [{ ...sessionPaused, state: "skipped" as const, phase: "Session review abandoned" },
+    { ...sessionPaused, state: "completed" as const, publication: "published" as const,
+      result: { reviewed: link.revision, verdict: "comment", coverage: "complete" as const, findings: { blocker: 0, major: 0, minor: 0, info: 0 }, report: "" } }]) {
+    await renderControls(run, {});
+    expect(buttonLabelled("Continue review", host)).toBeUndefined();
+    expect(buttonLabelled("Restart review", host)).toBeUndefined();
+  }
+});
+
+test("Restart asks first that the current round will be abandoned, then restarts with the round's settings", async () => {
+  const restarts: Array<[string, unknown]> = [];
+  const options: DeskRun["options"] = { mode: "auto", adaptive: true, modelPools: { strong: [], middle: [], light: [] } };
+  await renderControls({ ...sessionPaused, options }, { restarts });
+  await act(async () => { buttonLabelled("Restart review", host)!.click(); });
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain("abandons the current round");
+  expect(restarts).toEqual([]);
+  // Cancel sends nothing.
+  await act(async () => { buttonLabelled("Cancel", dialog!)!.click(); });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(restarts).toEqual([]);
+  await act(async () => { buttonLabelled("Restart review", host)!.click(); });
+  await act(async () => { buttonLabelled("Abandon round and restart", document.querySelector('[role="dialog"]')!)!.click(); });
+  await flush();
+  expect(restarts).toEqual([["run-1", options]]);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+test("a saved review.json round: Stop while it runs, Continue and Restart once paused, with the round's own target", async () => {
+  const saved: ReviewAttemptSummary = {
+    ...link.revision, id: "org-project-12-me#3", round: 3, savedRound: 3, previousRunId: null, source: "session", state: "running",
+    sessionId: "session-1", reviewed: null, coverage: null, findings: null, verdict: null, publication: null, decision: null, flowId: null,
+    tokens: null, awaitingAnswer: false, archived: false, createdAt: new Date().toISOString(), finishedAt: null, sessionBudget: {},
+  };
+  const target: SessionReviewLink = { ...link, id: saved.id, round: 3, savedRound: saved };
+  const stops: string[] = [];
+  await renderControls(partial, { stops, target });
+  await act(async () => { buttonLabelled("Stop review #12", host)!.click(); });
+  await flush();
+  expect(stops).toEqual(["session-1"]);
+
+  const turns: Array<{ link: SessionReviewLink; note: string }> = [];
+  const restarts: Array<[string, unknown]> = [];
+  const paused = { ...target, savedRound: { ...saved, state: "cancelled" as const } };
+  await renderControls(partial, { turns, restarts, target: paused });
+  expect(host.textContent).toContain("Paused");
+  expect(host.textContent).toContain("Action required");
+  expect(buttonLabelled("Stop review #12", host)).toBeUndefined();
+  await act(async () => { buttonLabelled("Continue review", host)!.click(); });
+  await flush();
+  expect(turns).toEqual([{ link: paused, note: "" }]);
+  await act(async () => { buttonLabelled("Restart review", host)!.click(); });
+  await act(async () => { buttonLabelled("Abandon round and restart", document.querySelector('[role="dialog"]')!)!.click(); });
+  await flush();
+  expect(restarts).toEqual([[saved.id, undefined]]);
+  await act(() => root.render(null));
+});

@@ -137,6 +137,48 @@ test("a timed round keeps its original deadline after restart, including time sp
 });
 
 
+test("Continue on a paused (stopped) session round sends a managed review turn naming the round, so a Stop pauses it again", async () => {
+  const paused = { ...attempt, sessionId: "original", state: "cancelled" } as ReviewAttemptSummary;
+  const stopped = { ...review, state: "stopped", rounds: [{ ...review.rounds[0]!, attempts: [paused] }] } as ReviewSummary;
+  const current = fixture(stopped);
+  const sent: unknown[] = [];
+  await resumeReviewRound({ ...current.session, sendManagedReviewPrompt: (text, sessionId, target) => {
+    current.messages.push(text);
+    sent.push({ sessionId, target });
+    return true;
+  } }, key, stopped, current.read);
+  expect(sent).toEqual([{ sessionId: "original", target: { reviewId: "org-repo-42-operator", round: 3, baseSha: paused.baseSha, headSha: paused.headSha } }]);
+  expect(current.messages[0]).toContain("Resume round 3");
+  expect(current.holds).toEqual([]);
+});
+
+test("a paused round the run store holds continues under the pull request's review id with its saved budget from settings", async () => {
+  const stored = { ...attempt, sessionId: "original", id: "1b4e28ba-2fa1-11d2-883f-0016d3cca427", state: "partial", reviewed: null, sessionBudget: undefined,
+    settings: { mode: "auto", adaptive: true, modelPools: { strong: [], middle: [], light: [] } } } as unknown as ReviewAttemptSummary;
+  const stopped = { ...review, state: "stopped", runId: stored.id, rounds: [{ ...review.rounds[0]!, attempts: [stored] }] } as ReviewSummary;
+  const current = fixture(stopped);
+  const sent: unknown[] = [];
+  await resumeReviewRound({ ...current.session, sendManagedReviewPrompt: (_text, sessionId, target) => { sent.push({ sessionId, target }); return true; } },
+    key, stopped, current.read);
+  expect(sent).toEqual([{ sessionId: "original", target: { reviewId: "org-repo-42-operator", baseSha: stored.baseSha, headSha: stored.headSha } }]);
+});
+
+test("a stopped round that is abandoned, finished or running again cannot be continued", async () => {
+  for (const state of ["skipped", "completed", "running"] as const) {
+    const other = { ...attempt, sessionId: "original", state } as ReviewAttemptSummary;
+    const stopped = { ...review, state: "stopped", rounds: [{ ...review.rounds[0]!, attempts: [other] }] } as ReviewSummary;
+    const current = fixture(stopped);
+    expect(await rejection(resumeReviewRound(current.session, key, stopped, current.read))).toContain("cannot be resumed");
+    expect(current.messages).toEqual([]);
+  }
+  // The round was continued or restarted elsewhere in the meantime.
+  const paused = { ...attempt, sessionId: "original", state: "cancelled" } as ReviewAttemptSummary;
+  const stopped = { ...review, state: "stopped", rounds: [{ ...review.rounds[0]!, attempts: [paused] }] } as ReviewSummary;
+  const moved = fixture({ ...stopped, state: "running" });
+  expect(await rejection(resumeReviewRound(moved.session, key, stopped, moved.read))).toContain("round changed");
+  expect(moved.messages).toEqual([]);
+});
+
 test("the deadline minted before the initial turn takes precedence over the round creation timestamp", async () => {
   const opened = Date.now() - 10_000;
   const originalDeadline = opened + 60_000;
