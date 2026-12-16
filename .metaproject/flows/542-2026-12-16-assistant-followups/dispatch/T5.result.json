@@ -1,0 +1,149 @@
+{
+  "task_id": "task-5",
+  "task_name": "Rights and config writers (core)",
+  "task_type": "fix",
+  "status": "partial",
+  "description": "r1 F-030 (input revision dropped before validation), F-031 (written:true after-rename failure, CLI says written-but-not-verified), F-063 (restart note on rights set), F-065 (staleMs 3s under 5s timeout), F-094/F-095 (loader and revisionOnDisk tests), F-047 (0444 chmod on win32 and destination made writable before rename), F-054 (TelegramStatus.tokenSet, display.ts no longer opens the token file), F-055 (saveAssistantTelegramConfig moved into config-write.ts, importer-pinning test), F-057 (typed kind unreadable|invalid on LoadConfigResult). Owner decision r2 F-014/F-032: config set chat.provider|chat.model refused with a hint to config set-chat-model; Settings (ChatModelSection) refuses a provider without a model before anything runs.",
+  "files_modified": [
+    "src/assistant/rights-write.ts",
+    "src/assistant/config-write.ts",
+    "src/assistant/config.ts",
+    "src/assistant/telegram-config.ts",
+    "src/assistant/display.ts",
+    "src/commands/assistant.ts",
+    "src/lib/config-dir.ts",
+    "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+    "docs/docs/cli-reference.md",
+    "docs/requirements/keryx-operator-assistant/specification.md",
+    "docs/requirements/keryx-operator-assistant/prd.md",
+    "src/assistant/rights-write.test.ts",
+    "src/assistant/rights-file.test.ts",
+    "src/assistant/display.test.ts",
+    "src/assistant/telegram-config.test.ts",
+    "src/commands/assistant.test.ts",
+    "apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx",
+    "src/assistant/telegram-live-fake.test.ts",
+    "src/assistant/chat-relay.test.ts",
+    "src/assistant/telegram-callbacks.test.ts"
+  ],
+  "files_created": [
+    "src/assistant/config-write.test.ts",
+    ".metaproject/flows/542-2026-12-16-assistant-followups/dispatch/T5.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass: eslint on every touched src file. Full bun run check:static fails on another lane's files: src/assistant/process.ts unused import assistantTelegramStatePath (lint) and src/assistant/callbacks.ts(495,35) TS2379 (typecheck).",
+  "type_check_result": "pass for my files; the only tsc error is callbacks.ts(495,35), another lane's.",
+  "test_result": "Root: bun test src/assistant src/acp src/commands/assistant.test.ts src/commands/acp.test.ts 147 pass 0 fail; docs:check pass. Desktop: AssistantSettings.dom.test.tsx 44 pass; bun run build exit 0. RED before the fix (tests written first, run on unmodified sources): rights-write.test.ts 11 failing (F-030 x6, F-031 x2, F-063, F-047, F-065 timed out 5 s); config-write.test.ts and telegram-config.test.ts failed to load (no saveAssistantTelegramConfig export in config-write); Desktop dom F-014 2 failing; the assistant.test.ts help test fails while the keys list holds chat.*. Test-only items with a control: F-094 passes with the loader intact and fails when positiveInt is bypassed in rights.ts (restored); F-095 fails when revisionOnDisk drops its `> 0` check (restored). Not run: apps/desktop bun test src whole suite, cargo test and clippy (no Rust change), full check:static green because of other lanes' errors.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "partial: AC3 and AC4 not fully green here because of other lanes' lint and type errors and unrun cargo; the T5 items and the F-014/F-032 decision are done.",
+  "skill_drift": "none",
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
+      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/cli-interface-design.mdc",
+      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+      "how": "read"
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "config set-chat-model still accepts a provider with an empty model, so a half pair can be written through the CLI; the owner decision named only config set and Settings.",
+      "where": "src/assistant/config-write.ts setAssistantChatModel"
+    },
+    {
+      "what": "F-047 on a real Windows runner is untested; the platform is stubbed to win32 on posix.",
+      "where": "src/lib/config-dir.ts"
+    },
+    {
+      "what": "docs/requirements/keryx-operator-assistant/README.md not given the F-063 restart note; specification.md and cli-reference.md carry it.",
+      "where": "docs/requirements/keryx-operator-assistant/README.md"
+    },
+    {
+      "what": "src/commands/acp.ts comments still mention `config set chat.*`.",
+      "where": "src/commands/acp.ts"
+    }
+  ],
+  "assumptions": [
+    "Settings refuses a provider without a model (half pair) in the client before calling keryx; a pair with both empty stays a valid clear.",
+    "chat.* keys are removed from SETTABLE_CONFIG_KEYS and refused by name with a hint, rather than stay settable.",
+    "Other files touched (smallest change): test imports of saveAssistantTelegramConfig in chat-relay, telegram-callbacks and telegram-live-fake tests, because the function moved."
+  ],
+  "behavior_changes": [
+    {
+      "description": "config set chat.provider / chat.model refused (exit 1, file unchanged) with a hint to config set-chat-model.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "rights set: success adds a restart note for an older running assistant; a failure after the rename reads 'Rights written but not verified'; any input revision is replaced.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "Settings refuses a chat provider without a model.",
+      "user_visible": true,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [
+    {
+      "path": "src/assistant/callbacks.ts",
+      "reason": "another lane; owns a type error at line 495"
+    },
+    {
+      "path": "src/assistant/process.ts",
+      "reason": "another lane; owns an unused import lint error"
+    }
+  ],
+  "notes": "No commit, stash or add. Rust not run."
+}

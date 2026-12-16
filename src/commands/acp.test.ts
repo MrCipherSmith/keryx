@@ -19,6 +19,7 @@ import { enqueueOutboxEntry, recordOutboxFailure } from "../session/sync/outbox"
 import type { SessionSyncSenderOptions, startSessionSyncSender } from "../session/sync/sender";
 import { resetSessionSyncStatusFeed, subscribeSessionSyncStatus } from "../session/sync/status";
 import {
+  acpProfileServeOptions,
   parseAcpArgs,
   readAssistantChatChoice,
   readAssistantChatSelection,
@@ -554,10 +555,66 @@ describe("session sync of the agent server process", () => {
     expect(order).toEqual(["start", "flush:3000", "stop"]);
   });
 
+  test("assistant profile: its turns are recorded too, so it gets the shell's sender, flushed and stopped the same way", async () => {
+    const dataDir = configDir();
+    const order: string[] = [];
+    const { start, options } = recordingSender(order);
+    await serveWithSessionSync({ profile: "assistant", dataDir }, async () => { order.push("served"); }, start);
+    expect(order).toEqual(["start", "served", "flush:3000", "stop"]);
+    expect(options()?.dataDir).toBe(dataDir);
+  });
+
   test("editor profile: its turns are not recorded, so no sender is started and the exit waits on nothing", async () => {
     const order: string[] = [];
     const { start } = recordingSender(order);
     await serveWithSessionSync({ profile: "editor", dataDir: configDir() }, async () => { order.push("served"); }, start);
     expect(order).toEqual(["served"]);
+  });
+});
+
+describe("the profile-dependent options acpCommand hands the server (review r2 F-038, r1 F-097)", () => {
+  const ready = { source: "shell-config" } as const;
+
+  test("assistant: a model switch is saved to chat.*, a new session reads chat.* again, and the routing catalogue is offered", () => {
+    const dir = configDir({ provider: "ollama", model: "shell-model" });
+    const options = acpProfileServeOptions("assistant", ready, {}, { shellConfigDir: dir, assistantDir: dir, configDir: dir });
+    options.rememberModel(acpModelChoice("deepseek", "deepseek-chat"));
+    const shell = JSON.parse(readFileSync(path.join(dir, "auth.json"), "utf8")) as Record<string, unknown>;
+    expect([shell["provider"], shell["model"]]).toEqual(["ollama", "shell-model"]);
+    expect(options.newSessionModel?.()).toEqual(acpModelChoice("deepseek", "deepseek-chat"));
+    expect(options.routingProviders).toBeFunction();
+  });
+
+  test("shell: a model switch is the shell's own selection, no chat model is read, and the routing catalogue is offered", () => {
+    const dir = configDir({ provider: "ollama", model: "shell-model" });
+    const options = acpProfileServeOptions("shell", ready, {}, { shellConfigDir: dir, assistantDir: dir });
+    options.rememberModel(acpModelChoice("deepseek", "deepseek-chat"));
+    const shell = JSON.parse(readFileSync(path.join(dir, "auth.json"), "utf8")) as Record<string, unknown>;
+    expect([shell["provider"], shell["model"]]).toEqual(["deepseek", "deepseek-chat"]);
+    expect(options.newSessionModel).toBeUndefined();
+    expect(options.routingProviders).toBeFunction();
+  });
+
+  test("editor: no chat model and no routing catalogue", () => {
+    const options = acpProfileServeOptions("editor", ready, {}, { shellConfigDir: configDir(), assistantDir: configDir() });
+    expect(options.newSessionModel).toBeUndefined();
+    expect(options.routingProviders).toBeUndefined();
+  });
+
+  test("a fixture run gets no routing catalogue in any profile", () => {
+    for (const profile of ["assistant", "shell", "editor"] as const) {
+      const options = acpProfileServeOptions(profile, { source: "fixture" }, {}, { shellConfigDir: configDir(), assistantDir: configDir() });
+      expect(options.routingProviders).toBeUndefined();
+    }
+  });
+
+  test("saving a chat model keeps the other config keys and refuses to throw away an unusable file", () => {
+    const dir = configDir();
+    const file = path.join(dir, "assistant", "config.json");
+    rememberModelFor("assistant", { assistantDir: dir })(acpModelChoice("deepseek", "deepseek-chat"));
+    expect(JSON.parse(readFileSync(file, "utf8"))["chat"]).toEqual({ provider: "deepseek", model: "deepseek-chat" });
+    writeFileSync(file, "{ not json");
+    expect(() => rememberModelFor("assistant", { assistantDir: dir })(acpModelChoice("openai", "gpt-x"))).toThrow();
+    expect(readFileSync(file, "utf8")).toBe("{ not json");
   });
 });

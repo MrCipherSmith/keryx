@@ -9,16 +9,11 @@
 
 import { existsSync } from "node:fs";
 import { keryxDataDir } from "../lib/config-dir";
+import { PROJECT_ROOT_PIN_FILE } from "../lib/project-root-pin";
 export { keryxDataDir } from "../lib/config-dir";
 import path from "node:path";
 
-/**
- * A file that makes its directory a project root even inside a git work tree
- * above it. Flow 541: the assistant workspace (`~/.keryx/assistant`) holds one,
- * so a home directory that is a git repository never captures the assistant's
- * sessions, hooks or store key. Nothing else writes it.
- */
-export const PROJECT_ROOT_PIN_FILE = ".keryx-root";
+export { PROJECT_ROOT_PIN_FILE };
 
 /**
  * Resolve the project root for session scoping: the nearest directory at or

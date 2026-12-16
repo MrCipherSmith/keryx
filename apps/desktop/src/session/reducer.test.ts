@@ -679,3 +679,35 @@ describe("Team Hub share", () => {
     expect(shownView(run(hub, { t: "released", sessionId: "s1" })).busy).toBe(false);
   });
 });
+
+// Flow 542 T10 (review r1 F-024, owner decision 2026-12-16): a text the assistant chat sent to a project's session
+// is marked as from the assistant, as it is sent, while it waits in the queue, and when the session is loaded again.
+describe("a text the assistant sent carries its mark", () => {
+  const users = (s: WindowState, sid: string) =>
+    (s.convs[sid]?.items ?? []).filter((item) => item.kind === "user").map((item) => [item.text, (item as { source?: string }).source]);
+
+  test("sent at once: the user row is marked; an operator's row is not", () => {
+    const s = run(twoHeld, { t: "userSent", sessionId: "s1", text: "relayed", source: "assistant" }, { t: "userSent", sessionId: "s1", text: "typed" });
+    expect(users(s, "s1")).toEqual([["relayed", "assistant"], ["typed", undefined]]);
+  });
+
+  test("queued behind a turn: the queued prompt keeps the mark until it is sent; an edit by the operator drops it", () => {
+    const queued = run(twoHeld, { t: "queueAdd", sessionId: "s1", text: "relayed", source: "assistant" }, { t: "queueAdd", sessionId: "s1", text: "typed" });
+    expect(queued.convs.s1?.queue.map((prompt) => [prompt.text, prompt.source])).toEqual([["relayed", "assistant"], ["typed", undefined]]);
+    const id = queued.convs.s1!.queue[0]!.id;
+    const edited = run(queued, { t: "queueEdit", sessionId: "s1", id, edit: "begin" }, { t: "queueEdit", sessionId: "s1", id, edit: { draft: "relayed, reworded" } },
+      { t: "queueEdit", sessionId: "s1", id, edit: "save" });
+    expect(edited.convs.s1?.queue[0]).toMatchObject({ text: "relayed, reworded" });
+    expect(edited.convs.s1?.queue[0]?.source).toBeUndefined();
+    // Saved unchanged, it is still the assistant's text.
+    const kept = run(queued, { t: "queueEdit", sessionId: "s1", id, edit: "begin" }, { t: "queueEdit", sessionId: "s1", id, edit: "save" });
+    expect(kept.convs.s1?.queue[0]?.source).toBe("assistant");
+  });
+
+  test("replayed: keryx's stored `source: assistant` marks the row", () => {
+    const stored = u({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "relayed" }, _meta: { keryx: { source: "assistant" } } });
+    const replayed = run(twoHeld, { t: "loadStart", sessionId: "s3" }, { t: "updates", updates: [routed("s3", stored), routed("s3", chunk("ok"))] },
+      { t: "loadDone", sessionId: "s3", modes: { currentModeId: "ask", availableModes: [] }, show: true });
+    expect(users(replayed, "s3")).toEqual([["relayed", "assistant"]]);
+  });
+});
