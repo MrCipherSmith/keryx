@@ -13,7 +13,9 @@
 //! machinery project views already have.
 //!
 //! **Ownership.** The chat's ACP client runs in one project view at a time, the
-//! *owner*: the view that last called `assistant_acp_start`. Agent lines go to
+//! *owner*: the view of the newest `assistant_acp_start` (numbered as invoked,
+//! the order launches follow too; an older start that comes late takes
+//! nothing and its view is told it is detached). Agent lines go to
 //! the owner only; only the owner may send. When another view takes the chat,
 //! the previous owner gets [`DETACHED_EVENT`]. keryx allows a second
 //! `initialize` on a live connection and `session/load` of a session it already
@@ -104,6 +106,9 @@ const CANCELLED: &str = "cancelled: the send was withdrawn before the project's 
 const CLOSED_UNTAKEN: &str = "closed: the project was closed before its session took the text; nothing was sent";
 const CLOSED_TAKEN: &str = "closed: the project was closed after its session took the text; whether it was sent is unknown";
 const CHAT_ENDED_TAKEN: &str = "closed: the assistant chat ended after the project's session took the text; it is not submitted if it was not yet";
+const RELOADED_TAKEN: &str = "closed: the project view reloaded after its session took the text; whether it was sent is unknown";
+/// The start answer of a start a newer one overtook; its view was told it is detached.
+const START_OVERTAKEN: &str = "A newer start of the assistant chat took it over.";
 
 /// The top-level fields that tell a request, a response and a notification apart.
 #[derive(Deserialize)]
@@ -123,6 +128,40 @@ struct CancelParams {
     request_id: Option<Value>,
 }
 
+/// What one agent line is to the chat, read before the chat's lock is taken (review r1 F-023): a line can be as large
+/// as a frame, and the sync commands that send and report wait on that lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AgentLine {
+    /// An agent → client request, kept until answered.
+    Request { key: String, method: String },
+    /// `$/cancel_request`: the request with this id key is withdrawn.
+    Cancel { key: String },
+    /// keryx's answer to one of the client's own requests.
+    Response { key: String },
+    /// A notification, or a line that is no JSON-RPC message.
+    Other,
+}
+
+impl AgentLine {
+    pub(crate) fn classify(line: &str) -> Self {
+        // A request and a response carry a top-level `"id"` and a withdrawal names its method; a line with neither,
+        // the bulk of a stream (`session/update`), is a notification, known without parsing it.
+        if !line.contains("\"id\"") && !line.contains(CANCEL_REQUEST_METHOD) {
+            return Self::Other;
+        }
+        let Ok(envelope) = serde_json::from_str::<Envelope>(line) else { return Self::Other };
+        match (envelope.method, envelope.id) {
+            (Some(method), Some(id)) => Self::Request { key: id.to_string(), method },
+            (None, Some(id)) => Self::Response { key: id.to_string() },
+            (Some(method), None) if method == CANCEL_REQUEST_METHOD => serde_json::from_str::<CancelNotice>(line)
+                .ok()
+                .and_then(|notice| notice.params?.request_id)
+                .map_or(Self::Other, |id| Self::Cancel { key: id.to_string() }),
+            _ => Self::Other,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct PendingRequest {
     key: String,
@@ -137,31 +176,29 @@ pub(crate) struct PendingRequests {
 }
 
 impl PendingRequests {
-    /// An agent line: a request is kept until answered; `$/cancel_request` withdraws one, whose id key is returned.
-    pub fn note_agent_line(&mut self, line: &str) -> Option<String> {
-        // Cheap precheck: most lines are notifications without a top-level id.
-        if !line.contains("\"method\"") {
-            return None;
-        }
-        let envelope = serde_json::from_str::<Envelope>(line).ok()?;
-        match (envelope.method, envelope.id) {
-            (Some(method), Some(id)) => {
-                let key = id.to_string();
-                self.answered(&key);
+    /// An agent line `kind` (see [`AgentLine::classify`]): a request is kept until answered; `$/cancel_request`
+    /// withdraws one, whose id key is returned.
+    fn note(&mut self, kind: &AgentLine, line: &str) -> Option<String> {
+        match kind {
+            AgentLine::Request { key, method } => {
+                self.answered(key);
                 if self.lines.len() >= MAX_PENDING_REQUESTS {
                     self.lines.remove(0);
                 }
-                self.lines.push(PendingRequest { key, method, line: line.to_string() });
+                self.lines.push(PendingRequest { key: key.clone(), method: method.clone(), line: line.to_string() });
                 None
             }
-            (Some(method), None) if method == CANCEL_REQUEST_METHOD => {
-                let id = serde_json::from_str::<CancelNotice>(line).ok()?.params?.request_id?;
-                let key = id.to_string();
-                self.answered(&key);
-                Some(key)
+            AgentLine::Cancel { key } => {
+                self.answered(key);
+                Some(key.clone())
             }
-            _ => None,
+            AgentLine::Response { .. } | AgentLine::Other => None,
         }
+    }
+
+    #[cfg(test)]
+    fn note_agent_line(&mut self, line: &str) -> Option<String> {
+        self.note(&AgentLine::classify(line), line)
     }
 
     /// The request with id `key` was answered (or withdrawn).
@@ -208,8 +245,14 @@ pub struct DeliveryRequest {
 struct Delivery {
     request: DeliveryRequest,
     reply: SyncSender<DeliveryReport>,
-    /// The view took it: it may be out, so it is never dropped as "nothing was sent".
-    taken: bool,
+    /// The page (mount) of the view that took it: it may be out, so it is never dropped as "nothing was sent".
+    taken_by: Option<String>,
+}
+
+impl Delivery {
+    fn taken(&self) -> bool {
+        self.taken_by.is_some()
+    }
 }
 
 /// The result of `_keryx/assistant/send_to_project`, exactly as keryx reads it.
@@ -316,6 +359,9 @@ pub struct Attention {
 #[derive(Default)]
 struct ChatInner {
     owner: Option<String>,
+    /// The start (`bridge::AppState::begin_start`) that made `owner` the owner: an older start never takes the chat
+    /// from it, so ownership and launch follow the same order (review r1 F-026).
+    owner_start: u64,
     info: Option<StartInfo>,
     pending: PendingRequests,
     /// By target project view label: the texts waiting for that view, oldest first.
@@ -333,10 +379,25 @@ struct ChatInner {
     attention: Attention,
 }
 
+/// What [`ChatInner::attach`] did with a start.
+#[derive(Debug, PartialEq, Eq)]
+enum Attach {
+    /// The start's view drives the chat now; `previous` is the other view it replaced.
+    Owner { previous: Option<String> },
+    /// A newer start owns the chat: this one is over, and its view (when it is not `owner`) is told it is detached.
+    Superseded { owner: String },
+}
+
 impl ChatInner {
-    /// `label` drives the chat from now on; returns the view it replaces.
-    fn attach(&mut self, label: &str) -> Option<String> {
-        self.owner.replace(label.to_string()).filter(|previous| previous != label)
+    /// Start `start` (from `bridge::AppState::begin_start`) of view `label` asks for the chat. Starts are numbered as
+    /// they were invoked and only the newest one launches (an older one is refused as superseded), so the chat goes to
+    /// the newest start whatever order their workers reach it in; an older one that comes late takes nothing.
+    fn attach(&mut self, label: &str, start: u64) -> Attach {
+        if let Some(owner) = self.owner.as_ref().filter(|_| start < self.owner_start) {
+            return Attach::Superseded { owner: owner.clone() };
+        }
+        self.owner_start = start;
+        Attach::Owner { previous: self.owner.replace(label.to_string()).filter(|previous| previous != label) }
     }
 
     /// A new process runs: nothing of the last one is answered or handed over, and what it asked for is withdrawn.
@@ -374,17 +435,20 @@ impl ChatInner {
         }
     }
 
-    /// An agent line: requests and withdrawals (see [`PendingRequests`]), and the answer that ends a turn.
-    fn note_agent_line(&mut self, line: &str) {
-        // Only a response can end a turn; most lines are notifications.
-        if !self.turns.is_empty() && (line.contains("\"result\"") || line.contains("\"error\"")) {
-            if let Ok(Envelope { method: None, id: Some(id) }) = serde_json::from_str::<Envelope>(line) {
-                self.turns.remove(&id.to_string());
-            }
+    /// An agent line, classified before the lock was taken: requests and withdrawals (see [`PendingRequests`]), and
+    /// the answer that ends a turn.
+    fn apply_agent_line(&mut self, kind: &AgentLine, line: &str) {
+        if let AgentLine::Response { key } = kind {
+            self.turns.remove(key);
         }
-        if let Some(key) = self.pending.note_agent_line(line) {
+        if let Some(key) = self.pending.note(kind, line) {
             self.withdraw(&key);
         }
+    }
+
+    #[cfg(test)]
+    fn note_agent_line(&mut self, line: &str) {
+        self.apply_agent_line(&AgentLine::classify(line), line);
     }
 
     /// A client line: a response answers the request with its id; a `session/prompt` starts a turn.
@@ -435,7 +499,7 @@ impl ChatInner {
         flight.withdrawn = true;
         let Some((target, id)) = flight.delivery.clone() else { return };
         let Some(waiting) = self.deliveries.get_mut(&target) else { return };
-        let Some(at) = waiting.iter().position(|d| d.request.id == id && !d.taken) else { return };
+        let Some(at) = waiting.iter().position(|d| d.request.id == id && !d.taken()) else { return };
         if let Some(delivery) = waiting.remove(at) {
             let _ = delivery.reply.try_send(DeliveryReport::Failed { reason: CANCELLED.into() });
         }
@@ -466,6 +530,15 @@ impl ChatInner {
         Some(flight.id)
     }
 
+    /// The send of `key` claimed under `generation` is over: keryx's id and the process to write the answer to, or None
+    /// when the process it came from no longer runs. `running` (the channel's process) is looked up under the chat's
+    /// lock, which a launch takes to move the generation on before its process is registered, so a process launched
+    /// after the claim is never the one answered (review r2 F-017).
+    fn answer_to<P>(&mut self, key: &str, generation: u64, running: impl FnOnce() -> Option<P>) -> Option<(Value, P)> {
+        let id = self.finish_send(key, generation)?;
+        Some((id, running()?))
+    }
+
     /// Queue a text for `target`, behind any text already waiting for it.
     fn queue_delivery(&mut self, target: &str, text: String, new_session: bool) -> Result<(u64, Receiver<DeliveryReport>), SendOutcome> {
         let waiting = self.deliveries.entry(target.to_string()).or_default();
@@ -477,17 +550,30 @@ impl ChatInner {
         self.next_delivery += 1;
         let id = self.next_delivery;
         let (reply, waiter) = mpsc::sync_channel(1);
-        waiting.push_back(Delivery { request: DeliveryRequest { id, text, new_session }, reply, taken: false });
+        waiting.push_back(Delivery { request: DeliveryRequest { id, text, new_session }, reply, taken_by: None });
         Ok((id, waiter))
     }
 
-    /// The oldest text waiting for `label`, now taken by it; None while the view still has one taken.
-    fn take_delivery(&mut self, label: &str) -> Option<DeliveryRequest> {
-        let front = self.deliveries.get_mut(label)?.front_mut()?;
-        if front.taken {
+    /// The oldest text waiting for `label`, now taken by its page `mount`; None while that page still has one taken.
+    /// A text an earlier page of the view took is settled first: that page reloaded (the label stays, so
+    /// [`Self::view_closed`] never ran), so its report will not come, and the texts behind it must not wait for the
+    /// sender's long wait to run out (review r2 F-016). It may have gone out, so it is answered as unknown.
+    fn take_delivery(&mut self, label: &str, mount: &str) -> Option<DeliveryRequest> {
+        let waiting = self.deliveries.get_mut(label)?;
+        while waiting.front().is_some_and(|d| d.taken_by.as_deref().is_some_and(|by| by != mount)) {
+            if let Some(lost) = waiting.pop_front() {
+                let _ = lost.reply.try_send(DeliveryReport::Unknown { reason: RELOADED_TAKEN.into() });
+            }
+        }
+        if waiting.is_empty() {
+            self.deliveries.remove(label);
             return None;
         }
-        front.taken = true;
+        let front = waiting.front_mut()?;
+        if front.taken() {
+            return None;
+        }
+        front.taken_by = Some(mount.to_string());
         Some(front.request.clone())
     }
 
@@ -515,7 +601,7 @@ impl ChatInner {
     /// The sender's first wait for delivery `id` ran out. A text the view took is waited for further (true);
     /// one it never took leaves the line (false), so the view never takes it.
     fn expire_delivery(&mut self, label: &str, id: u64) -> bool {
-        let taken = self.deliveries.get(label).and_then(|waiting| waiting.iter().find(|d| d.request.id == id)).is_some_and(|d| d.taken);
+        let taken = self.deliveries.get(label).and_then(|waiting| waiting.iter().find(|d| d.request.id == id)).is_some_and(Delivery::taken);
         if !taken {
             self.drop_delivery(label, id);
         }
@@ -540,7 +626,7 @@ impl ChatInner {
             self.owner = None;
         }
         for delivery in self.deliveries.remove(label).unwrap_or_default() {
-            let report = if delivery.taken {
+            let report = if delivery.taken() {
                 DeliveryReport::Unknown { reason: CLOSED_TAKEN.into() }
             } else {
                 DeliveryReport::Failed { reason: CLOSED_UNTAKEN.into() }
@@ -605,6 +691,15 @@ fn await_report(
     })
 }
 
+/// The launch `start_or_attach` runs for the chat, under the channel's start lock: the chat moves to a new generation
+/// before the process exists, so by the time `start_or_attach` registers it, nothing the replaced process asked for can
+/// be answered (review r2 F-017; [`ChatInner::answer_to`] looks the process up under the chat's lock). The replaced
+/// process was stopped before this runs.
+fn launch_with<P, T>(chat: &Mutex<ChatInner>, launch: impl FnOnce() -> Result<(P, T), String>) -> Result<(P, T), String> {
+    chat.lock().unwrap().launched();
+    launch()
+}
+
 #[derive(Default)]
 pub struct AssistantChat {
     inner: Mutex<ChatInner>,
@@ -630,10 +725,12 @@ fn emit_attention(app: &AppHandle, change: Option<Attention>) {
 // ---- process events (from `bridge::spawn_bridge`, Route::Assistant) ----
 
 pub(crate) fn agent_line(app: &AppHandle, line: String) {
+    // Read before the lock: the sync send and report commands wait on it, and a line can be as large as a frame.
+    let kind = AgentLine::classify(&line);
     let chat = app.state::<AssistantChat>();
     let (owner, change) = {
         let mut inner = chat.inner.lock().unwrap();
-        inner.note_agent_line(&line);
+        inner.apply_agent_line(&kind, &line);
         (inner.owner.clone(), inner.attention_change())
     };
     emit_attention(app, change);
@@ -686,15 +783,24 @@ pub async fn assistant_acp_start(app: AppHandle, webview: Webview) -> Result<Ass
     tauri::async_runtime::spawn_blocking(move || {
         let chat = app.state::<AssistantChat>();
         // The owner is set before a launch so the first lines already reach it.
-        let previous = chat.inner.lock().unwrap().attach(&label);
-        if let Some(previous) = previous {
-            let _ = app.emit_to(previous.as_str(), DETACHED_EVENT, serde_json::json!({ "owner": label }));
+        let attached = chat.inner.lock().unwrap().attach(&label, start);
+        match attached {
+            Attach::Owner { previous: Some(previous) } => {
+                let _ = app.emit_to(previous.as_str(), DETACHED_EVENT, serde_json::json!({ "owner": label }));
+            }
+            Attach::Owner { previous: None } => {}
+            Attach::Superseded { owner } => {
+                if owner != label {
+                    let _ = app.emit_to(label.as_str(), DETACHED_EVENT, serde_json::json!({ "owner": owner }));
+                }
+                return Err(START_OVERTAKEN.to_string());
+            }
         }
-        let launched = app.state::<AppState>().start_or_attach(CHANNEL, start, || bridge::launch_assistant(&app))?;
+        let launched = app.state::<AppState>().start_or_attach(CHANNEL, start, || launch_with(&chat.inner, || bridge::launch_assistant(&app)))?;
         let mut inner = chat.inner.lock().unwrap();
         let answer = match launched {
+            // `launch_with` moved the chat to the new process's generation before it was registered.
             Some(info) => {
-                inner.launched();
                 inner.info = Some(info.clone());
                 AssistantStartInfo { start: info, attached: false, pending_requests: Vec::new() }
             }
@@ -808,17 +914,16 @@ async fn send_claimed(app: &AppHandle, webview: Webview, key: &str, project: Str
 
 /// Write keryx's answer to the claimed request `key`, unless the process it came from no longer runs.
 async fn answer_keryx(app: &AppHandle, key: &str, generation: u64, answer: &SendAnswer) {
-    let id = app.state::<AssistantChat>().inner.lock().unwrap().finish_send(key, generation);
-    let Some(id) = id else { return };
-    let Some(proc) = app.state::<AppState>().session(CHANNEL) else { return };
+    let target = app.state::<AssistantChat>().inner.lock().unwrap().answer_to(key, generation, || app.state::<AppState>().session(CHANNEL));
+    let Some((id, proc)) = target else { return };
     let line = answer.line(&id);
     let _ = tauri::async_runtime::spawn_blocking(move || proc.send_response(line)).await;
 }
 
 /// The oldest delivery waiting for the calling project view, now taken by it (it stays until reported).
 #[tauri::command]
-pub fn assistant_take_delivery(webview: Webview, chat: State<'_, AssistantChat>) -> Option<DeliveryRequest> {
-    chat.inner.lock().unwrap().take_delivery(webview.label())
+pub fn assistant_take_delivery(webview: Webview, chat: State<'_, AssistantChat>, mount: Option<String>) -> Option<DeliveryRequest> {
+    chat.inner.lock().unwrap().take_delivery(webview.label(), mount.as_deref().unwrap_or(""))
 }
 
 /// Whether delivery `id`, which the calling view took, is still wanted: false once the chat that asked for it ended.
@@ -853,6 +958,9 @@ pub fn assistant_delivery_result(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The page (mount) of a project view that takes deliveries in these tests.
+    const PAGE: &str = "page-1";
 
     /// The result keryx gets, for a wait that produced one.
     fn outcome(waited: Result<DeliveryReport, RecvTimeoutError>, timeout: Duration) -> SendOutcome {
@@ -911,9 +1019,9 @@ mod tests {
     #[test]
     fn assistant_ownership_moves_to_the_last_view_and_closing_the_owner_releases_it() {
         let mut inner = ChatInner::default();
-        assert_eq!(inner.attach("project-1"), None);
-        assert_eq!(inner.attach("project-1"), None, "re-attaching the owner detaches nobody");
-        assert_eq!(inner.attach("project-2").as_deref(), Some("project-1"));
+        assert_eq!(inner.attach("project-1", 1), Attach::Owner { previous: None });
+        assert_eq!(inner.attach("project-1", 2), Attach::Owner { previous: None }, "re-attaching the owner detaches nobody");
+        assert_eq!(inner.attach("project-2", 3), Attach::Owner { previous: Some("project-1".into()) });
         inner.view_closed("project-1");
         assert_eq!(inner.owner.as_deref(), Some("project-2"));
         inner.view_closed("project-2");
@@ -924,8 +1032,8 @@ mod tests {
     fn assistant_delivery_is_taken_by_its_view_and_answered_once() {
         let mut inner = ChatInner::default();
         let (id, waiter) = inner.queue_delivery("project-3", "run the tests".into(), true).unwrap();
-        assert_eq!(inner.take_delivery("project-4"), None, "another view gets nothing");
-        assert_eq!(inner.take_delivery("project-3"), Some(DeliveryRequest { id, text: "run the tests".into(), new_session: true }));
+        assert_eq!(inner.take_delivery("project-4", PAGE), None, "another view gets nothing");
+        assert_eq!(inner.take_delivery("project-3", PAGE), Some(DeliveryRequest { id, text: "run the tests".into(), new_session: true }));
         let sent = || DeliveryReport::Delivered { session_id: "s-9".into(), queued: false, paused: false };
         assert!(!inner.finish_delivery("project-3", id + 1, sent()));
         assert!(inner.finish_delivery("project-3", id, sent()));
@@ -943,7 +1051,7 @@ mod tests {
         let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
         assert_eq!(serde_json::to_value(&outcome).unwrap(), json!({ "opened": true, "sessionId": "s-1", "queued": true }));
         // The text now waits in the view's own queue: closing the view drops it and says nothing more.
-        assert_eq!(inner.take_delivery("project-3"), None, "the view does not take it again");
+        assert_eq!(inner.take_delivery("project-3", PAGE), None, "the view does not take it again");
         inner.view_closed("project-3");
         assert!(waiter.try_recv().is_err(), "no second answer");
     }
@@ -953,13 +1061,13 @@ mod tests {
         let mut inner = ChatInner::default();
         let (first, first_waiter) = inner.queue_delivery("project-3", "a".into(), false).unwrap();
         let (second, second_waiter) = inner.queue_delivery("project-3", "b".into(), false).unwrap();
-        assert_eq!(inner.take_delivery("project-3").map(|d| d.id), Some(first));
+        assert_eq!(inner.take_delivery("project-3", PAGE).map(|d| d.id), Some(first));
         assert!(!inner.finish_delivery("project-3", second, DeliveryReport::Failed { reason: "x".into() }), "only the oldest is answered");
         assert!(inner.finish_delivery("project-3", first, DeliveryReport::Delivered { session_id: "s".into(), queued: false, paused: false }));
         assert!(first_waiter.try_recv().is_ok());
         // A timed-out text the view never took leaves the line; the view never takes it.
         assert!(!inner.expire_delivery("project-3", second));
-        assert_eq!(inner.take_delivery("project-3"), None);
+        assert_eq!(inner.take_delivery("project-3", PAGE), None);
         assert!(second_waiter.try_recv().is_err());
 
         for n in 0..MAX_DELIVERIES_PER_VIEW {
@@ -995,7 +1103,7 @@ mod tests {
         let timeout = outcome(waiter.recv_timeout(Duration::from_millis(1)), DELIVERY_TIMEOUT);
         assert!(!timeout.opened && timeout.reason.unwrap().starts_with("timeout:"));
         inner.drop_delivery("project-3", id);
-        assert_eq!(inner.take_delivery("project-3"), None);
+        assert_eq!(inner.take_delivery("project-3", PAGE), None);
 
         // A dropped reply channel reads as closed.
         let (tx, rx) = mpsc::sync_channel::<DeliveryReport>(1);
@@ -1025,7 +1133,7 @@ mod tests {
     fn assistant_send_to_project_is_claimed_so_a_takeover_never_delivers_twice() {
         let mut inner = ChatInner::default();
         inner.launched();
-        inner.attach("project-1");
+        inner.attach("project-1", 4);
         let permission = permission_line(json!(9));
         let send = send_line(json!("100"), "run the tests");
         inner.note_agent_line(&permission);
@@ -1036,14 +1144,14 @@ mod tests {
         let (_, waiter) = inner.queue_send(&key, "project-3", "run the tests".into(), false).unwrap();
 
         // Another view takes the chat: it is handed the approval, not the send the host is running.
-        assert_eq!(inner.attach("project-2").as_deref(), Some("project-1"));
+        assert_eq!(inner.attach("project-2", 5), Attach::Owner { previous: Some("project-1".into()) });
         assert_eq!(inner.handover(), vec![permission.clone()]);
         // A replay of the send (a snapshot taken before the claim, or the same line seen live) runs nothing.
         assert_eq!(inner.claim_send(&key, json!("100")), None);
         assert_eq!(inner.deliveries.get("project-3").map(VecDeque::len), Some(1), "one delivery for one request");
 
         // The project's session takes it; the host answers keryx with the request's own id.
-        let taken = inner.take_delivery("project-3").unwrap();
+        let taken = inner.take_delivery("project-3", PAGE).unwrap();
         assert!(inner.finish_delivery("project-3", taken.id, DeliveryReport::Delivered { session_id: "p-9".into(), queued: false, paused: false }));
         let answer = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
         let id = inner.finish_send(&key, generation).expect("the process it came from still runs");
@@ -1074,8 +1182,8 @@ mod tests {
     fn assistant_taken_delivery_is_answered_from_the_real_report_after_the_first_wait() {
         let chat = Arc::new(Mutex::new(ChatInner::default()));
         let (id, waiter) = chat.lock().unwrap().queue_delivery("project-3", "run the tests".into(), true).unwrap();
-        assert_eq!(chat.lock().unwrap().take_delivery("project-3").map(|d| d.id), Some(id));
-        assert_eq!(chat.lock().unwrap().take_delivery("project-3"), None, "a taken text is not handed out again");
+        assert_eq!(chat.lock().unwrap().take_delivery("project-3", PAGE).map(|d| d.id), Some(id));
+        assert_eq!(chat.lock().unwrap().take_delivery("project-3", PAGE), None, "a taken text is not handed out again");
         // The first wait running out leaves a taken text in line, so its report is still accepted.
         assert!(chat.lock().unwrap().expire_delivery("project-3", id));
         let waiting = Arc::clone(&chat);
@@ -1093,7 +1201,7 @@ mod tests {
     fn assistant_taken_delivery_without_a_report_is_never_answered_as_nothing_sent() {
         let chat = Mutex::new(ChatInner::default());
         let (id, waiter) = chat.lock().unwrap().queue_delivery("project-3", "a".into(), false).unwrap();
-        chat.lock().unwrap().take_delivery("project-3");
+        chat.lock().unwrap().take_delivery("project-3", PAGE);
         let silent = outcome_of(await_report(&chat, "project-3", id, waiter, Duration::ZERO, Duration::ZERO), DELIVERY_TIMEOUT);
         let SendAnswer::Unknown(reason) = &silent else { panic!("expected unknown, got {silent:?}") };
         assert!(reason.starts_with("timeout:") && !reason.contains("nothing was sent"), "{reason}");
@@ -1104,7 +1212,7 @@ mod tests {
 
         // The view closes after taking it.
         let (_, waiter) = chat.lock().unwrap().queue_delivery("project-4", "b".into(), false).unwrap();
-        chat.lock().unwrap().take_delivery("project-4");
+        chat.lock().unwrap().take_delivery("project-4", PAGE);
         chat.lock().unwrap().view_closed("project-4");
         let closed = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
         assert_eq!(closed, SendAnswer::Unknown(CLOSED_TAKEN.into()));
@@ -1113,7 +1221,7 @@ mod tests {
         let (id, waiter) = chat.lock().unwrap().queue_delivery("project-5", "c".into(), false).unwrap();
         let untaken = outcome(await_report(&chat, "project-5", id, waiter, Duration::ZERO, Duration::from_secs(5)), DELIVERY_TIMEOUT);
         assert!(untaken.reason.unwrap().ends_with("nothing was sent"));
-        assert_eq!(chat.lock().unwrap().take_delivery("project-5"), None);
+        assert_eq!(chat.lock().unwrap().take_delivery("project-5", PAGE), None);
     }
 
     /// F-020: keryx's `$/cancel_request` for a send drops a text no view took yet, answered `cancelled`; one already
@@ -1130,7 +1238,7 @@ mod tests {
         inner.claim_send(&key, json!("1")).unwrap();
         let (_, waiter) = inner.queue_send(&key, "project-3", "stopped prompt".into(), false).unwrap();
         inner.note_agent_line(&cancel("1"));
-        assert_eq!(inner.take_delivery("project-3"), None, "the project never gets it");
+        assert_eq!(inner.take_delivery("project-3", PAGE), None, "the project never gets it");
         let answer = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
         assert!(answer.reason.unwrap().starts_with("cancelled:"));
         assert!(inner.handover().is_empty());
@@ -1141,14 +1249,14 @@ mod tests {
         inner.claim_send(&key, json!("2")).unwrap();
         inner.note_agent_line(&cancel("2"));
         assert!(inner.queue_send(&key, "project-3", "too late".into(), false).unwrap_err().reason.unwrap().starts_with("cancelled:"));
-        assert_eq!(inner.take_delivery("project-3"), None);
+        assert_eq!(inner.take_delivery("project-3", PAGE), None);
 
         // Already taken: it stays, and its report is the answer.
         let key = json!("3").to_string();
         inner.note_agent_line(&send_line(json!("3"), "on its way"));
         inner.claim_send(&key, json!("3")).unwrap();
         let (id, waiter) = inner.queue_send(&key, "project-4", "on its way".into(), false).unwrap();
-        inner.take_delivery("project-4").unwrap();
+        inner.take_delivery("project-4", PAGE).unwrap();
         inner.note_agent_line(&cancel("3"));
         assert!(inner.finish_delivery("project-4", id, DeliveryReport::Delivered { session_id: "s-4".into(), queued: false, paused: false }));
         assert!(outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).opened);
@@ -1171,7 +1279,7 @@ mod tests {
         let generation = inner.claim_send(&key, json!("7")).unwrap();
         let (_, waiter) = inner.queue_send(&key, "project-3", "run the tests".into(), false).unwrap();
         inner.ended();
-        assert_eq!(inner.take_delivery("project-3"), None, "the project never gets it");
+        assert_eq!(inner.take_delivery("project-3", PAGE), None, "the project never gets it");
         let answer = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
         assert!(answer.reason.unwrap().starts_with("cancelled:"));
         assert_eq!(inner.finish_send(&key, generation), None, "nothing is answered for a process that ended");
@@ -1189,7 +1297,7 @@ mod tests {
         inner.ended();
         let refused = inner.queue_send(&key, "project-3", "late".into(), false).unwrap_err();
         assert!(refused.reason.unwrap().starts_with("cancelled:"));
-        assert_eq!(inner.take_delivery("project-3"), None);
+        assert_eq!(inner.take_delivery("project-3", PAGE), None);
     }
 
     /// R2 F-015: a relaunch (Restart) withdraws what the last process asked for, even with no exit noticed first.
@@ -1201,7 +1309,7 @@ mod tests {
         inner.claim_send(&key, json!("9")).unwrap();
         let (_, waiter) = inner.queue_send(&key, "project-4", "x".into(), false).unwrap();
         inner.launched();
-        assert_eq!(inner.take_delivery("project-4"), None);
+        assert_eq!(inner.take_delivery("project-4", PAGE), None);
         assert!(outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).reason.unwrap().starts_with("cancelled:"));
     }
 
@@ -1214,7 +1322,7 @@ mod tests {
         let key = json!("10").to_string();
         let generation = inner.claim_send(&key, json!("10")).unwrap();
         let (id, _waiter) = inner.queue_send(&key, "project-5", "in a new session".into(), true).unwrap();
-        assert_eq!(inner.take_delivery("project-5").map(|d| d.id), Some(id));
+        assert_eq!(inner.take_delivery("project-5", PAGE).map(|d| d.id), Some(id));
         assert!(inner.delivery_wanted("project-5", id), "wanted while the chat that asked runs");
         inner.ended();
         assert!(!inner.delivery_wanted("project-5", id), "the view does not submit it");
@@ -1267,5 +1375,118 @@ mod tests {
         inner.ended();
         assert_eq!(inner.attention_change(), Some(Attention::default()));
         assert_eq!(serde_json::to_value(Attention { pending: 2, turn: true }).unwrap(), json!({ "pending": 2, "turn": true }));
+    }
+
+    // ---- flow 542 (T8): deferred minors of the flow 541 review ----
+
+    /// R1 F-023/F-078: an agent line is read without the chat's lock (a streamed line can be as large as a frame, and
+    /// the sync send and report commands wait on that lock); under it the line is only applied. A notification is no
+    /// request even when its params carry an `id`.
+    #[test]
+    fn assistant_agent_lines_are_classified_without_the_chat_lock() {
+        let chat = Mutex::new(ChatInner::default());
+        let lines = [
+            permission_line(json!(7)),
+            json!({"jsonrpc":"2.0","method":CANCEL_REQUEST_METHOD,"params":{"requestId":"s1"}}).to_string(),
+            json!({"jsonrpc":"2.0","id":"c:3","result":{"stopReason":"end_turn"}}).to_string(),
+            json!({"jsonrpc":"2.0","id":"c:4","error":{"code":-32603,"message":"x"}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk"}}}).to_string(),
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"id":3}}).to_string(),
+            "not json".to_string(),
+        ];
+        let held = chat.lock().unwrap();
+        let kinds: Vec<AgentLine> = lines.iter().map(|line| AgentLine::classify(line)).collect();
+        drop(held);
+        assert_eq!(
+            kinds,
+            vec![
+                AgentLine::Request { key: "7".into(), method: "session/request_permission".into() },
+                AgentLine::Cancel { key: "\"s1\"".into() },
+                AgentLine::Response { key: "\"c:3\"".into() },
+                AgentLine::Response { key: "\"c:4\"".into() },
+                AgentLine::Other,
+                AgentLine::Other,
+                AgentLine::Other,
+            ]
+        );
+        // Applied under the lock, a classified line does what reading it there did.
+        let mut inner = chat.lock().unwrap();
+        inner.launched();
+        inner.note_client_line(&json!({"jsonrpc":"2.0","id":"c:3","method":"session/prompt","params":{}}).to_string());
+        for (kind, line) in kinds.iter().zip(&lines) {
+            inner.apply_agent_line(kind, line);
+        }
+        assert_eq!(inner.handover(), vec![lines[0].clone()]);
+        assert_eq!(inner.attention_now(), Attention { pending: 1, turn: false }, "the turn's own answer ended it");
+    }
+
+    /// R1 F-026/F-069: two views start the chat at about the same moment. The chat goes to the newest start, the one
+    /// whose launch goes through, whatever order their workers reach it in; an older start that comes late takes
+    /// nothing and its view is told it is detached. A view's own older start detaches nobody.
+    #[test]
+    fn assistant_ownership_follows_the_newest_start_whatever_order_the_workers_attach_in() {
+        let mut inner = ChatInner::default();
+        assert_eq!(inner.attach("project-2", 2), Attach::Owner { previous: None });
+        assert_eq!(inner.attach("project-1", 1), Attach::Superseded { owner: "project-2".into() });
+        assert_eq!(inner.owner.as_deref(), Some("project-2"), "the view whose start launches keeps the chat");
+
+        let mut inner = ChatInner::default();
+        assert_eq!(inner.attach("project-1", 1), Attach::Owner { previous: None });
+        assert_eq!(inner.attach("project-2", 2), Attach::Owner { previous: Some("project-1".into()) });
+        // A later start (Use here) takes it back; that view's own older start, landing late, changes nothing.
+        assert_eq!(inner.attach("project-1", 4), Attach::Owner { previous: Some("project-2".into()) });
+        assert_eq!(inner.attach("project-1", 3), Attach::Superseded { owner: "project-1".into() });
+        assert_eq!(inner.attach("project-2", 3), Attach::Superseded { owner: "project-1".into() });
+        // Once the owner's view closed, any start takes the chat.
+        inner.view_closed("project-1");
+        assert_eq!(inner.attach("project-2", 3), Attach::Owner { previous: None });
+    }
+
+    /// R2 F-016: a text an earlier page of a view took and never reported on (the page reloaded, or its report was lost)
+    /// no longer holds up the texts behind it: the view's next page answers it as unknown (it may have gone out, so
+    /// never "nothing was sent"), and takes the next one. The same page still waits for its own report.
+    #[test]
+    fn assistant_reloaded_view_settles_the_text_its_earlier_page_took_and_takes_the_next() {
+        let mut inner = ChatInner::default();
+        let (first, first_waiter) = inner.queue_delivery("project-3", "a".into(), false).unwrap();
+        let (second, second_waiter) = inner.queue_delivery("project-3", "b".into(), false).unwrap();
+        assert_eq!(inner.take_delivery("project-3", "page-1").map(|d| d.id), Some(first));
+        assert_eq!(inner.take_delivery("project-3", "page-1"), None, "the page that took it waits for its own report");
+        assert_eq!(inner.take_delivery("project-3", "page-2").map(|d| d.id), Some(second), "a reloaded page moves the line on");
+        let answer = outcome_of(first_waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+        assert_eq!(answer, SendAnswer::Unknown(RELOADED_TAKEN.into()));
+        assert!(!RELOADED_TAKEN.contains("nothing was sent"));
+        assert!(!inner.delivery_wanted("project-3", first));
+        assert!(!inner.finish_delivery("project-3", first, DeliveryReport::Failed { reason: "late".into() }), "the lost page's late report is refused");
+        assert!(inner.finish_delivery("project-3", second, DeliveryReport::Delivered { session_id: "s-1".into(), queued: false, paused: false }));
+        assert!(outcome(second_waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).opened);
+        // A page with nothing taken before it changes nothing for a text no page took.
+        let (third, _third_waiter) = inner.queue_delivery("project-3", "c".into(), false).unwrap();
+        assert_eq!(inner.take_delivery("project-3", "page-3").map(|d| d.id), Some(third));
+    }
+
+    /// R2 F-017: a restart registers the new process as soon as its launch returns. A send the replaced process asked
+    /// for whose report lands right then is not answered to the new process: the chat moved on before the new one could
+    /// be found, and the process to answer is looked up under the chat's lock.
+    #[test]
+    fn assistant_send_of_a_replaced_process_is_never_answered_to_the_process_that_replaced_it() {
+        let chat = Mutex::new(ChatInner::default());
+        let running: Mutex<Option<&str>> = Mutex::new(None);
+        let register = |launched: Result<(&'static str, ()), String>| *running.lock().unwrap() = Some(launched.unwrap().0);
+        register(launch_with(&chat, || Ok(("p1", ()))));
+        let key = json!(4).to_string();
+        let generation = chat.lock().unwrap().claim_send(&key, json!(4)).unwrap();
+
+        register(launch_with(&chat, || Ok(("p2", ()))));
+        assert_eq!(chat.lock().unwrap().answer_to(&key, generation, || *running.lock().unwrap()), None);
+
+        let key = json!(5).to_string();
+        let generation = chat.lock().unwrap().claim_send(&key, json!(5)).unwrap();
+        assert_eq!(chat.lock().unwrap().answer_to(&key, generation, || *running.lock().unwrap()), Some((json!(5), "p2")));
+        // A launch that fails still leaves nothing of the replaced process to answer.
+        let key = json!(6).to_string();
+        let generation = chat.lock().unwrap().claim_send(&key, json!(6)).unwrap();
+        assert!(launch_with::<&str, ()>(&chat, || Err("spawn failed".into())).is_err());
+        assert_eq!(chat.lock().unwrap().answer_to(&key, generation, || *running.lock().unwrap()), None);
     }
 }

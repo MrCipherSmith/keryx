@@ -123,8 +123,12 @@ export interface AssistantDelivery {
  */
 export type AssistantDeliveryReport = { sessionId: string; queued?: true; paused?: true } | { error: string };
 
-/** The oldest delivery waiting for this view, if any. It stays until `assistantDeliveryResult` reports on it. */
-export const assistantTakeDelivery = () => invoke<AssistantDelivery | null>("assistant_take_delivery");
+/**
+ * The oldest delivery waiting for this view, if any, taken by page `mount`. It stays until `assistantDeliveryResult`
+ * reports on it; a take from another page of the view (it reloaded) settles it as unknown and takes the next.
+ */
+export const assistantTakeDelivery = (mount?: string) =>
+  invoke<AssistantDelivery | null>("assistant_take_delivery", mount === undefined ? undefined : { mount });
 /**
  * Whether delivery `id`, which this view took, is still wanted: false once the assistant chat that sent it ended (its
  * process exited, was stopped or restarted). Asked just before the text is submitted.
