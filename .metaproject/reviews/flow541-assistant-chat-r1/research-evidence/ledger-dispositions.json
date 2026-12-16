@@ -932,6 +932,20 @@
    "reason": "consolidation renumbered the raw finding to the canonical id"
   },
   {
+   "id": "review-architecture-w6:F-003",
+   "status": "finding",
+   "finding": "F-134",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w6/F-003 to canonical F-134",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-architecture-w6:F-004",
+   "status": "finding",
+   "finding": "F-135",
+   "evidence": "research-evidence/finding-provenance.json maps review-architecture-w6/F-004 to canonical F-135",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
    "id": "review-degradation-w1:F-003",
    "status": "finding",
    "finding": "F-136",
@@ -1027,6 +1041,41 @@
    "status": "finding",
    "finding": "F-149",
    "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-008 to canonical F-149",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w5:F-005",
+   "status": "finding",
+   "finding": "F-150",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w5/F-005 to canonical F-150",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w5:F-006",
+   "status": "finding",
+   "finding": "F-151",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w5/F-006 to canonical F-151",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w5:F-007",
+   "status": "finding",
+   "finding": "F-152",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w5/F-007 to canonical F-152",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w6:I-001",
+   "status": "finding",
+   "finding": "F-153",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w6/I-001 to canonical F-153",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-logic-w6:I-002",
+   "status": "finding",
+   "finding": "F-154",
+   "evidence": "research-evidence/finding-provenance.json maps review-logic-w6/I-002 to canonical F-154",
    "reason": "consolidation renumbered the raw finding to the canonical id"
   },
   {
@@ -1167,6 +1216,41 @@
    "status": "finding",
    "finding": "F-174",
    "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w4/F-004 to canonical F-174",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-frontend-w6:W6-F1",
+   "status": "finding",
+   "finding": "F-175",
+   "evidence": "research-evidence/finding-provenance.json maps review-frontend-w6/W6-F1 to canonical F-175",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-frontend-w2:W2-F3",
+   "status": "finding",
+   "finding": "F-176",
+   "evidence": "research-evidence/finding-provenance.json maps review-frontend-w2/W2-F3 to canonical F-176",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-frontend-w2:W2-F2",
+   "status": "finding",
+   "finding": "F-177",
+   "evidence": "research-evidence/finding-provenance.json maps review-frontend-w2/W2-F2 to canonical F-177",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-frontend-w6:W6-F2",
+   "status": "finding",
+   "finding": "F-178",
+   "evidence": "research-evidence/finding-provenance.json maps review-frontend-w6/W6-F2 to canonical F-178",
+   "reason": "consolidation renumbered the raw finding to the canonical id"
+  },
+  {
+   "id": "review-frontend-w6:W6-F3",
+   "status": "finding",
+   "finding": "F-179",
+   "evidence": "research-evidence/finding-provenance.json maps review-frontend-w6/W6-F3 to canonical F-179",
    "reason": "consolidation renumbered the raw finding to the canonical id"
   }
  ]

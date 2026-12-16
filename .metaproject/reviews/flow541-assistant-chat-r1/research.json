@@ -2,5 +2,1949 @@
   "version": 1,
   "scopeReviewed": false,
   "rawReconciled": false,
-  "obligations": []
+  "obligations": [
+    {
+      "id": "review-architecture-w1:F-001",
+      "source": "raw/review-architecture-w1.txt",
+      "question": "Is review-architecture finding F-001 (The journal leaves open a cross-boundary copy of a core domain constant. apps/desktop/src/assistant/) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w1/F-001 to canonical F-048",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-048"
+    },
+    {
+      "id": "review-architecture-w1:F-002",
+      "source": "raw/review-architecture-w1.txt",
+      "question": "Is review-architecture finding F-002 (The journal records, without resolving it, a dependency that runs from the generic approval race to ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w1/F-002 to canonical F-124",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-124"
+    },
+    {
+      "id": "review-architecture-w1:F-003",
+      "source": "raw/review-architecture-w1.txt",
+      "question": "Is review-architecture finding F-003 (The plan's risk calls for parity between the two root resolvers. The implementation never asks the R) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w1/F-003 to canonical F-125",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-125"
+    },
+    {
+      "id": "review-architecture-w2:F-001",
+      "source": "raw/review-architecture-w2.txt",
+      "question": "Is review-architecture finding F-001 (Inverted dependency and a new module cycle. bridge.rs is the shared host that spawns and routes ever) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w2/F-001 to canonical F-049",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-049"
+    },
+    {
+      "id": "review-architecture-w2:F-002",
+      "source": "raw/review-architecture-w2.txt",
+      "question": "Is review-architecture finding F-002 (This change copies into dev/bridge.ts the Rust host's input contract for the assistant: check_send i) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w2/F-002 to canonical F-050",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-050"
+    },
+    {
+      "id": "review-architecture-w2:F-003",
+      "source": "raw/review-architecture-w2.txt",
+      "question": "Is review-architecture finding F-003 (This change adds a projects <-> assistant_chat edge pair. assistant_chat.rs calls crate::projects::s) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w2/F-003 to canonical F-126",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-126"
+    },
+    {
+      "id": "review-architecture-w3:F-001",
+      "source": "raw/review-architecture-w3.txt",
+      "question": "Is review-architecture finding F-001 (The assistant's keryx <-> Desktop contract is re-declared by hand on the Desktop side instead of bei) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w3/F-001 to canonical F-051",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-051"
+    },
+    {
+      "id": "review-architecture-w3:F-002",
+      "source": "raw/review-architecture-w3.txt",
+      "question": "Is review-architecture finding F-002 (assistantChatModel.ts describes itself as 'the assistant chat's rules that need no React', and its s) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w3/F-002 to canonical F-127",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-127"
+    },
+    {
+      "id": "review-architecture-w3:F-003",
+      "source": "raw/review-architecture-w3.txt",
+      "question": "Is review-architecture finding F-003 (The hook injects the session through DeliveryHost, but it calls the host I/O (assistantTakeDelivery,) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w3/F-003 to canonical F-128",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-128"
+    },
+    {
+      "id": "review-architecture-w3:F-004",
+      "source": "raw/review-architecture-w3.txt",
+      "question": "Is review-architecture finding F-004 (Two ACP client handshake rules now live in two modules. The 'keryx refused --profile' detection is t) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w3/F-004 to canonical F-129",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-129"
+    },
+    {
+      "id": "review-architecture-w4:F-001",
+      "source": "raw/review-architecture-w4.txt",
+      "question": "Is review-architecture finding F-001 (The assistant profile's rule that every session is bound to the workspace whatever `cwd` the client ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w4/F-001 to canonical F-052",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-052"
+    },
+    {
+      "id": "review-architecture-w4:F-002",
+      "source": "raw/review-architecture-w4.txt",
+      "question": "Is review-architecture finding F-002 (The ACP assistant leg is loaded by every `keryx acp` connection, any profile (server.ts imports it).) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w4/F-002 to canonical F-130",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-130"
+    },
+    {
+      "id": "review-architecture-w4:F-003",
+      "source": "raw/review-architecture-w4.txt",
+      "question": "Is review-architecture finding F-003 (The send port hands the tool the raw JSON-RPC outcome type, and the tool decodes Desktop's answer sh) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w4/F-003 to canonical F-131",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-131"
+    },
+    {
+      "id": "review-architecture-w5:F-001",
+      "source": "raw/review-architecture-w5.txt",
+      "question": "Is review-architecture finding F-001 (Dependency direction / module boundary: the relay probe is placed in the assistant daemon's lifecycl) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w5/F-001 to canonical F-053",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-053"
+    },
+    {
+      "id": "review-architecture-w5:F-002",
+      "source": "raw/review-architecture-w5.txt",
+      "question": "Is review-architecture finding F-002 (Layering: buildStatusView is the view mapper over the assistantStatus snapshot (process.ts), but the) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w5/F-002 to canonical F-054",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-054"
+    },
+    {
+      "id": "review-architecture-w5:F-003",
+      "source": "raw/review-architecture-w5.txt",
+      "question": "Is review-architecture finding F-003 (Module boundary stated but not held: the header declares config-write an operator-only writer that t) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w5/F-003 to canonical F-055",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-055"
+    },
+    {
+      "id": "review-architecture-w5:F-004",
+      "source": "raw/review-architecture-w5.txt",
+      "question": "Is review-architecture finding F-004 (escalatePending decides the outcome of a class of rows itself instead of through its AnswerProvider ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w5/F-004 to canonical F-132",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-132"
+    },
+    {
+      "id": "review-architecture-w5:F-005",
+      "source": "raw/review-architecture-w5.txt",
+      "question": "Is review-architecture finding F-005 (A second module now lists the inbox directory by file name (readdirSync + existsSync); store.ts:217 ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w5/F-005 to canonical F-133",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-133"
+    },
+    {
+      "id": "review-architecture-w6:F-001",
+      "source": "raw/review-architecture-w6.txt",
+      "question": "Is review-architecture finding F-001 (Module boundary / parallel resolver: the repository has two project-root resolvers, src/session/path) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w6/F-001 to canonical F-056",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-056"
+    },
+    {
+      "id": "review-architecture-w6:F-002",
+      "source": "raw/review-architecture-w6.txt",
+      "question": "Is review-architecture finding F-002 (Cross-module coupling through message text: the CLI verb layer derives the config show outcome (and ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w6/F-002 to canonical F-057",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-057"
+    },
+    {
+      "id": "review-architecture-w6:F-003",
+      "source": "raw/review-architecture-w6.txt",
+      "question": "Is review-architecture finding F-003 (Placement: the file header (assistant.ts:3-4) says it is 'only the thin verb layer', and the status/) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w6/F-003 to canonical F-134",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-134"
+    },
+    {
+      "id": "review-architecture-w6:F-004",
+      "source": "raw/review-architecture-w6.txt",
+      "question": "Is review-architecture finding F-004 (isShellBehaviourProfile (src/acp/profile.ts:40-41) is defined negatively as `profile !== \"editor\"`, ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-architecture-w6/F-004 to canonical F-135",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-135"
+    },
+    {
+      "id": "review-degradation-w1:F-001",
+      "source": "raw/review-degradation-w1.txt",
+      "question": "Is review-degradation finding F-001 (The dev bridge's answer to send_to_project is described as mirroring src-tauri/src/assistant_chat.rs) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-degradation-w1/F-001 to canonical F-058",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-058"
+    },
+    {
+      "id": "review-degradation-w1:F-002",
+      "source": "raw/review-degradation-w1.txt",
+      "question": "Is review-degradation finding F-002 (assistantWorkspace() re-derives keryx's assistant workspace rule (KERYX_HOME else home, then .keryx/) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-degradation-w1/F-002 to canonical F-059",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-059"
+    },
+    {
+      "id": "review-degradation-w1:F-003",
+      "source": "raw/review-degradation-w1.txt",
+      "question": "Is review-degradation finding F-003 (The bridge's header lists assistant://error among the events it sends, but the bridge's assistant ch) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-degradation-w1/F-003 to canonical F-136",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-136"
+    },
+    {
+      "id": "review-degradation-w2:F-001",
+      "source": "raw/review-degradation-w2.txt",
+      "question": "Is review-degradation finding F-001 (Four session-client rules that had one copy on base (useAcpSession.ts) now have two, copied verbatim) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-degradation-w2/F-001 to canonical F-060",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-060"
+    },
+    {
+      "id": "review-degradation-w2:F-002",
+      "source": "raw/review-degradation-w2.txt",
+      "question": "Is review-degradation finding F-002 (Desktop restates three keryx contracts by hand with nothing that fails when they drift: SHELL_BEHAVI) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-degradation-w2/F-002 to canonical F-061",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-061"
+    },
+    {
+      "id": "review-degradation-w2:F-003",
+      "source": "raw/review-degradation-w2.txt",
+      "question": "Is review-degradation finding F-003 (deliveryReadiness reads every `fatal` as terminal, but useAcpSession's `leased` fatal is not: it is ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-degradation-w2/F-003 to canonical F-137",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-137"
+    },
+    {
+      "id": "review-degradation-w3:F-001",
+      "source": "raw/review-degradation-w3.txt",
+      "question": "Is review-degradation finding F-001 (In askClientFor, the ask path tells the assistant leg the desktop 'answered' for every JSON-RPC resu) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-degradation-w3/F-001 to canonical F-062",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-062"
+    },
+    {
+      "id": "review-degradation-w3:F-002",
+      "source": "raw/review-degradation-w3.txt",
+      "question": "Is review-degradation finding F-002 (On base telegram-approval.ts (the generic projection race) had only type imports plus ./telegram-dec) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-degradation-w3/F-002 to canonical F-138",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-138"
+    },
+    {
+      "id": "review-degradation-w4:F-001",
+      "source": "raw/review-degradation-w4.txt",
+      "question": "Is review-degradation finding F-001 (closeSettledInChat retries a failed final-state edit on every sweep, with no cap and no way to tell ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-degradation-w4/F-001 to canonical F-001",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-001"
+    },
+    {
+      "id": "review-degradation-w4:F-002",
+      "source": "raw/review-degradation-w4.txt",
+      "question": "Is review-degradation finding F-002 (The branch rewrote the `keryx assistant telegram` usage line and its description, added three usage ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-degradation-w4/F-002 to canonical F-014",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-014"
+    },
+    {
+      "id": "review-degradation-w4:F-003",
+      "source": "raw/review-degradation-w4.txt",
+      "question": "Is review-degradation finding F-003 (The new writer always adds `revision` (rights-write.ts withRevision), but the base loader's closed k) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-degradation-w4/F-003 to canonical F-063",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-063"
+    },
+    {
+      "id": "review-degradation-w5:F-001",
+      "source": "raw/review-degradation-w5.txt",
+      "question": "Is review-degradation finding F-001 (The assistant profile inherits rememberModel. The Desktop assistant chat's model picker (AssistantCh) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-degradation-w5/F-001 to canonical F-064",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-064"
+    },
+    {
+      "id": "review-degradation-w5:F-002",
+      "source": "raw/review-degradation-w5.txt",
+      "question": "Is review-degradation finding F-002 (`keryx assistant telegram set-token --dir=<path>` was accepted on base (rejectUnknownFlags with valu) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-degradation-w5/F-002 to canonical F-139",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-139"
+    },
+    {
+      "id": "review-degradation-w5:F-003",
+      "source": "raw/review-degradation-w5.txt",
+      "question": "Is review-degradation finding F-003 (A second copy of writeOwnerOnlyFileAtomic (config-dir.ts:461): the same temp-write, chmod, rename an) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-degradation-w5/F-003 to canonical F-140",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-140"
+    },
+    {
+      "id": "review-degradation-w5:F-004",
+      "source": "raw/review-degradation-w5.txt",
+      "question": "Is review-degradation finding F-004 (set-chat used an unlocked read-validate-write on base. Now set-chat, set-users, set-topic and config) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-degradation-w5/F-004 to canonical F-141",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-141"
+    },
+    {
+      "id": "review-degradation-w5:fu1",
+      "source": "raw/review-degradation-w5.txt",
+      "question": "Is the parent follow-up from review-degradation done or ruled out, and where is that recorded? Owner decision for F-001: should a model switch in the assistant chat persist as the default for project sessions?",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-degradation-w5:fu2",
+      "source": "raw/review-degradation-w5.txt",
+      "question": "Is the parent follow-up from review-degradation done or ruled out, and where is that recorded? conduct.txt in the package is not the agent-conduct Dispatch form; regenerate it.",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-frontend-w2:W2-F1",
+      "source": "raw/review-frontend-w2.txt",
+      "question": "Is review-frontend finding W2-F1 (Two Settings sections take their draft once, from the first config read, but compare it with the liv) real, and where is it reported?",
+      "status": "finding",
+      "finding": "flow541-assistant-chat-r1#F-175",
+      "evidence": "raw/review-frontend-w2.txt#sha256:10729f9d705d",
+      "reason": "reported by review-frontend as W2-F1; review ingest merged it as a duplicate into canonical flow541-assistant-chat-r1#F-175"
+    },
+    {
+      "id": "review-frontend-w2:W2-F2",
+      "source": "raw/review-frontend-w2.txt",
+      "question": "Is review-frontend finding W2-F2 (The rights editor's conflict path reloads the draft (`await read()`, line 104) but does not touch `s) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-frontend-w2/W2-F2 to canonical F-177",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-177"
+    },
+    {
+      "id": "review-frontend-w2:W2-F3",
+      "source": "raw/review-frontend-w2.txt",
+      "question": "Is review-frontend finding W2-F3 (`restart` awaits `host.stop()` and then always calls `connect()`, without checking that the view is ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-frontend-w2/W2-F3 to canonical F-176",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-176"
+    },
+    {
+      "id": "review-frontend-w3:W3-F1",
+      "source": "raw/review-frontend-w3.txt",
+      "question": "Is review-frontend finding W3-F1 (`restart` (Restart, and Check again in the tooOld state) bumps the generation, awaits `host.stop()`,) real, and where is it reported?",
+      "status": "finding",
+      "finding": "flow541-assistant-chat-r1#F-176",
+      "evidence": "raw/review-frontend-w3.txt#sha256:bab4a067584c",
+      "reason": "reported by review-frontend as W3-F1; review ingest merged it as a duplicate into canonical flow541-assistant-chat-r1#F-176"
+    },
+    {
+      "id": "review-frontend-w6:W6-F1",
+      "source": "raw/review-frontend-w6.txt",
+      "question": "Is review-frontend finding W6-F1 (Model and timing can write back values it never re-read. Its draft is filled once from `config` (Mod) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-frontend-w6/W6-F1 to canonical F-175",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-175"
+    },
+    {
+      "id": "review-frontend-w6:W6-F2",
+      "source": "raw/review-frontend-w6.txt",
+      "question": "Is review-frontend finding W6-F2 (The rights editor can save a document it can never read back. `rights set` takes up to 256 KiB on bo) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-frontend-w6/W6-F2 to canonical F-178",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-178"
+    },
+    {
+      "id": "review-frontend-w6:W6-F3",
+      "source": "raw/review-frontend-w6.txt",
+      "question": "Is review-frontend finding W6-F3 (The `config show` and `rights show` views are external JSON, and they are cast to their types instea) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-frontend-w6/W6-F3 to canonical F-179",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-179"
+    },
+    {
+      "id": "review-highload-w2:F-001",
+      "source": "raw/review-highload-w2.txt",
+      "question": "Is review-highload finding F-001 (Takeover re-executes a non-idempotent `send_to_project` that the previous owner is still running. `P) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w2/F-001 to canonical F-006",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-006"
+    },
+    {
+      "id": "review-highload-w2:F-002",
+      "source": "raw/review-highload-w2.txt",
+      "question": "Is review-highload finding F-002 (A delivery the view has already taken is still timed out as if nobody took it. `take_delivery` leave) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w2/F-002 to canonical F-025",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-025"
+    },
+    {
+      "id": "review-highload-w2:F-003",
+      "source": "raw/review-highload-w2.txt",
+      "question": "Is review-highload finding F-003 (Two orders disagree when two views start the chat at once. Ownership follows which blocking worker r) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w2/F-003 to canonical F-026",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-026"
+    },
+    {
+      "id": "review-highload-w2:F-004",
+      "source": "raw/review-highload-w2.txt",
+      "question": "Is review-highload finding F-004 (Every agent line is deserialised while the chat mutex is held. `agent_line` takes `inner` and calls ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w2/F-004 to canonical F-023",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-023"
+    },
+    {
+      "id": "review-highload-w2:F-005",
+      "source": "raw/review-highload-w2.txt",
+      "question": "Is review-highload finding F-005 (Each waiting `send_to_project` holds one blocking-pool thread for up to 45 s. The cap is 16 per targ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w2/F-005 to canonical F-108",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-108"
+    },
+    {
+      "id": "review-highload-w2:F-006",
+      "source": "raw/review-highload-w2.txt",
+      "question": "Is review-highload finding F-006 (Showing the project and queuing the text are not one step. A view released after `show_project_for_a) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w2/F-006 to canonical F-107",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-107"
+    },
+    {
+      "id": "review-highload-w3:F-001",
+      "source": "raw/review-highload-w3.txt",
+      "question": "Is review-highload finding F-001 (On a takeover, agent→client requests that arrive before the chat's session id is set are answered `c) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w3/F-001 to canonical F-012",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-012"
+    },
+    {
+      "id": "review-highload-w3:F-002",
+      "source": "raw/review-highload-w3.txt",
+      "question": "Is review-highload finding F-002 (Settings → Assistant writes whole values built from what it read when the tab loaded, with no check ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w3/F-002 to canonical F-011",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-011"
+    },
+    {
+      "id": "review-highload-w3:F-003",
+      "source": "raw/review-highload-w3.txt",
+      "question": "Is review-highload finding F-003 (This is the view-side half of slice-03's assistant-takeover-replays-inflight-send-to-project, and it) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w3/F-003 to canonical F-120",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-120"
+    },
+    {
+      "id": "review-highload-w3:F-004",
+      "source": "raw/review-highload-w3.txt",
+      "question": "Is review-highload finding F-004 (While a turn another view started is still running, `session/load` is retried every `busyRetryMs` (2) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w3/F-004 to canonical F-098",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-098"
+    },
+    {
+      "id": "review-highload-w3:F-005",
+      "source": "raw/review-highload-w3.txt",
+      "question": "Is review-highload finding F-005 (A delivery to a project session that is running a turn goes into that session's composer queue and i) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w3/F-005 to canonical F-106",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-106"
+    },
+    {
+      "id": "review-highload-w3:fu1",
+      "source": "raw/review-highload-w3.txt",
+      "question": "Is the parent follow-up from review-highload done or ruled out, and where is that recorded? slice-03 F-002 (delivery timer after take), view half confirmed. useAssistantDeliveries.ts runs take, then `await deliverToSession`, then `await assistantDeliveryResult`, and ignores its boolean. Taki",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-highload-w3:fu2",
+      "source": "raw/review-highload-w3.txt",
+      "question": "Is the parent follow-up from review-highload done or ruled out, and where is that recorded? slice-03 F-003 (owner vs start epoch), view half: `onDetached` → `drop` + `detached` and a start error → `exited` are as described there. The view adds no mitigation and nothing new to file.",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-highload-w4:F-001",
+      "source": "raw/review-highload-w4.txt",
+      "question": "Is review-highload finding F-001 (keryx's wait for `_keryx/assistant/send_to_project` is not derived from the counterpart's bound, and) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w4/F-001 to canonical F-034",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-034"
+    },
+    {
+      "id": "review-highload-w4:F-002",
+      "source": "raw/review-highload-w4.txt",
+      "question": "Is review-highload finding F-002 (`prepareSend` resolves one project by calling `listProjects`, which runs a synchronous `statSync(<pa) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w4/F-002 to canonical F-027",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-027"
+    },
+    {
+      "id": "review-highload-w4:F-003",
+      "source": "raw/review-highload-w4.txt",
+      "question": "Is review-highload finding F-003 (`sendResult` ignores the `queued: true` that Desktop adds when the target session is running a turn ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w4/F-003 to canonical F-115",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-115"
+    },
+    {
+      "id": "review-highload-w4:fu1",
+      "source": "raw/review-highload-w4.txt",
+      "question": "Is the parent follow-up from review-highload done or ruled out, and where is that recorded? research-evidence/verify-tests-to-run-1.txt was not present when this reviewer looked: tests-to-run output not yet available. No tests were run (read-only).",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-highload-w5:F-001",
+      "source": "raw/review-highload-w5.txt",
+      "question": "Is review-highload finding F-001 (This change makes deadlineSeconds a live write verb: `keryx assistant config set deadlineSeconds`, a) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w5/F-001 to canonical F-015",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-015"
+    },
+    {
+      "id": "review-highload-w5:F-002",
+      "source": "raw/review-highload-w5.txt",
+      "question": "Is review-highload finding F-002 (The new relay probe decides \"can a relayed request reach the operator now\" from files: the pid file ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w5/F-002 to canonical F-016",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-016"
+    },
+    {
+      "id": "review-highload-w5:F-003",
+      "source": "raw/review-highload-w5.txt",
+      "question": "Is review-highload finding F-003 (Both new interactive locks pass `timeoutMs: 5_000` and keep the default `staleMs` of LOCK_STALE_MS =) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w5/F-003 to canonical F-065",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-065"
+    },
+    {
+      "id": "review-highload-w5:F-004",
+      "source": "raw/review-highload-w5.txt",
+      "question": "Is review-highload finding F-004 (The rightsVersion stored in the escalation record and journal comes from its own loadRights (escalat) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w5/F-004 to canonical F-142",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-142"
+    },
+    {
+      "id": "review-highload-w6:F-001",
+      "source": "raw/review-highload-w6.txt",
+      "question": "Is review-highload finding F-001 (`readPipedStdin` (rights set) keeps every stdin chunk in memory until EOF, with no byte cap and no t) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-highload-w6/F-001 to canonical F-102",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-102"
+    },
+    {
+      "id": "review-highload-w6:fu1",
+      "source": "raw/review-highload-w6.txt",
+      "question": "Is the parent follow-up from review-highload done or ruled out, and where is that recorded? Test evidence research-evidence/verify-tests-to-run-1.txt is present and records exit 0 for the tests-to-run command (it includes src/commands/assistant.test.ts, src/lib/config-dir.*.test.ts and src/c",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-layout-w1:LY-001",
+      "source": "raw/review-layout-w1.txt",
+      "question": "Is review-layout finding LY-001 (The status column reuses `.settings-row` (flex, flex-wrap: wrap, gap 16px) with `.settings-row-text ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-layout-w1/LY-001 to canonical F-040",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-040"
+    },
+    {
+      "id": "review-layout-w1:LY-002",
+      "source": "raw/review-layout-w1.txt",
+      "question": "Is review-layout finding LY-002 (Unverified. Below 900px, a width the native app reaches (tauri.conf.json minWidth 720, minHeight 480) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-layout-w1/LY-002 to canonical F-101",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-101"
+    },
+    {
+      "id": "review-layout-w1:LY-003",
+      "source": "raw/review-layout-w1.txt",
+      "question": "Is review-layout finding LY-003 (Unverified. The status rows print project paths (Sessions rows, Pending rows), pending ids and, when) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-layout-w1/LY-003 to canonical F-119",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-119"
+    },
+    {
+      "id": "review-layout-w1:LY-004",
+      "source": "raw/review-layout-w1.txt",
+      "question": "Is review-layout finding LY-004 (Evidence gap rather than a defect: the screenshots supplied for this round are labelled 'viewport 80) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-layout-w1/LY-004 to canonical F-143",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-143"
+    },
+    {
+      "id": "review-layout-w2:LY-001",
+      "source": "raw/review-layout-w2.txt",
+      "question": "Is review-layout finding LY-001 (SettingsField puts the hint and the error after the `<label className=\"field\">`, inside a classless ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-layout-w2/LY-001 to canonical F-046",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-046"
+    },
+    {
+      "id": "review-layout-w2:LY-002",
+      "source": "raw/review-layout-w2.txt",
+      "question": "Is review-layout finding LY-002 (Unverified. `.select-compact` caps the control at `max-width: 180px` with `padding: 0 24px 0 8px` (c) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-layout-w2/LY-002 to canonical F-123",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-123"
+    },
+    {
+      "id": "review-layout-w2:LY-003",
+      "source": "raw/review-layout-w2.txt",
+      "question": "Is review-layout finding LY-003 (Unverified. `.field-row` is `display: flex` with no `flex-wrap` (styles.css:787). Its children canno) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-layout-w2/LY-003 to canonical F-122",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-122"
+    },
+    {
+      "id": "review-layout-w2:LY-004",
+      "source": "raw/review-layout-w2.txt",
+      "question": "Is review-layout finding LY-004 (Unverified. Below 900px the status column stacks under the chat and takes up to 40vh. Every window w) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-layout-w2/LY-004 to canonical F-118",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-118"
+    },
+    {
+      "id": "review-layout-w2:LY-005",
+      "source": "raw/review-layout-w2.txt",
+      "question": "Is review-layout finding LY-005 (The 320px status column reuses `.settings-row`, which was designed for the 780px settings panel. Ins) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-layout-w2/LY-005 to canonical F-117",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-117"
+    },
+    {
+      "id": "review-logic-w1:F-001",
+      "source": "raw/review-logic-w1.txt",
+      "question": "Is review-logic finding F-001 () real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w1/F-001 to canonical F-017",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-017"
+    },
+    {
+      "id": "review-logic-w1:F-002",
+      "source": "raw/review-logic-w1.txt",
+      "question": "Is review-logic finding F-002 () real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w1/F-002 to canonical F-066",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-066"
+    },
+    {
+      "id": "review-logic-w1:F-003",
+      "source": "raw/review-logic-w1.txt",
+      "question": "Is review-logic finding F-003 () real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w1/F-003 to canonical F-144",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-144"
+    },
+    {
+      "id": "review-logic-w1:F-004",
+      "source": "raw/review-logic-w1.txt",
+      "question": "Is review-logic finding F-004 () real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w1/F-004 to canonical F-145",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-145"
+    },
+    {
+      "id": "review-logic-w2:F-001",
+      "source": "raw/review-logic-w2.txt",
+      "question": "Is review-logic finding F-001 (The README says the bridge delivers send_to_project only to a project open in *another* tab. The bri) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w2/F-001 to canonical F-146",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-146"
+    },
+    {
+      "id": "review-logic-w2:F-002",
+      "source": "raw/review-logic-w2.txt",
+      "question": "Is review-logic finding F-002 (None of T5-T14 records `acRefs` or `evidenceRefs`, although each dispatch names its criteria (for ex) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w2/F-002 to canonical F-147",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-147"
+    },
+    {
+      "id": "review-logic-w3:F-001",
+      "source": "raw/review-logic-w3.txt",
+      "question": "Is review-logic finding F-001 (assistant_take_delivery hands the view a copy of the oldest delivery without claiming it; on the 45 ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-001 to canonical F-018",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-018"
+    },
+    {
+      "id": "review-logic-w3:F-002",
+      "source": "raw/review-logic-w3.txt",
+      "question": "Is review-logic finding F-002 (switch_project_view finds an existing view with label_of(cwd, webview.label()), which excludes the c) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-002 to canonical F-019",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-019"
+    },
+    {
+      "id": "review-logic-w3:F-003",
+      "source": "raw/review-logic-w3.txt",
+      "question": "Is review-logic finding F-003 (keryx withdraws send_to_project with $/cancel_request when the turn is stopped or its 60 s wait ends) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-003 to canonical F-020",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-020"
+    },
+    {
+      "id": "review-logic-w3:F-004",
+      "source": "raw/review-logic-w3.txt",
+      "question": "Is review-logic finding F-004 (attach sets the new owner before start_or_attach and the snapshot; a request line arriving in betwee) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-004 to canonical F-067",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-067"
+    },
+    {
+      "id": "review-logic-w3:F-005",
+      "source": "raw/review-logic-w3.txt",
+      "question": "Is review-logic finding F-005 (The switch hides the owner view and then activate_project runs close_over_cap(MAX_BACKGROUND=6), whi) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-005 to canonical F-068",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-068"
+    },
+    {
+      "id": "review-logic-w3:F-006",
+      "source": "raw/review-logic-w3.txt",
+      "question": "Is review-logic finding F-006 (Ownership moves before start_or_attach. With no process running, an older start whose blocking work ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-006 to canonical F-069",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-069"
+    },
+    {
+      "id": "review-logic-w3:F-007",
+      "source": "raw/review-logic-w3.txt",
+      "question": "Is review-logic finding F-007 (The bridge mirror lacks the 256 KiB MAX_SEND_TEXT_BYTES check Rust check_send applies.) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-007 to canonical F-148",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-148"
+    },
+    {
+      "id": "review-logic-w3:F-008",
+      "source": "raw/review-logic-w3.txt",
+      "question": "Is review-logic finding F-008 (read_capped sends only after EOF or the cap, so with a pipe-holding grandchild the output is empty, ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w3/F-008 to canonical F-149",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-149"
+    },
+    {
+      "id": "review-logic-w4:F-001",
+      "source": "raw/review-logic-w4.txt",
+      "question": "Is review-logic finding F-001 (deliverToSession reports a delivery as taken (`{ sessionId }`, which the host turns into `{opened: t) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w4/F-001 to canonical F-021",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-021"
+    },
+    {
+      "id": "review-logic-w4:F-002",
+      "source": "raw/review-logic-w4.txt",
+      "question": "Is review-logic finding F-002 (`queuePrompt` adds the delivery to the session's queue even when that queue is paused (`queuePaused`) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w4/F-002 to canonical F-070",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-070"
+    },
+    {
+      "id": "review-logic-w4:F-003",
+      "source": "raw/review-logic-w4.txt",
+      "question": "Is review-logic finding F-003 (deliveryReadiness treats every `fatal` as 'the project's keryx session could not start'. useAcpSessi) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w4/F-003 to canonical F-071",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-071"
+    },
+    {
+      "id": "review-logic-w4:F-004",
+      "source": "raw/review-logic-w4.txt",
+      "question": "Is review-logic finding F-004 (The change does nothing. `restart` dispatches this warning when `host.stop()` fails ('said, not hidd) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w4/F-004 to canonical F-072",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-072"
+    },
+    {
+      "id": "review-logic-w4:F-005",
+      "source": "raw/review-logic-w4.txt",
+      "question": "Is review-logic finding F-005 (`dirty` compares serialized drafts, so key order counts. `withLevel` removes a class and re-adds it ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w4/F-005 to canonical F-073",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-073"
+    },
+    {
+      "id": "review-logic-w4:F-006",
+      "source": "raw/review-logic-w4.txt",
+      "question": "Is review-logic finding F-006 (When rights.json is unusable, `read()` sets both `saved` and `draft` to `draftOf(null)` (suggest-onl) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w4/F-006 to canonical F-074",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-074"
+    },
+    {
+      "id": "review-logic-w5:F-001",
+      "source": "raw/review-logic-w5.txt",
+      "question": "Is review-logic finding F-001 (A `_keryx/assistant/send_to_project` request that the old owner is still forwarding is handed to the) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w5/F-001 to canonical F-007",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-007"
+    },
+    {
+      "id": "review-logic-w5:F-002",
+      "source": "raw/review-logic-w5.txt",
+      "question": "Is review-logic finding F-002 (The test 'a turn another view started keeps running: ... loads the whole chat when it ends' cannot f) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w5/F-002 to canonical F-075",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-075"
+    },
+    {
+      "id": "review-logic-w5:F-003",
+      "source": "raw/review-logic-w5.txt",
+      "question": "Is review-logic finding F-003 (This assertion cannot fail for the regression it names. The old view's client could only answer 'can) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w5/F-003 to canonical F-076",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-076"
+    },
+    {
+      "id": "review-logic-w5:F-004",
+      "source": "raw/review-logic-w5.txt",
+      "question": "Is review-logic finding F-004 (The test pins `servesAssistantChat` to accept `profile: \"shell\"` as a keryx that serves the assistan) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w5/F-004 to canonical F-077",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-077"
+    },
+    {
+      "id": "review-logic-w5:F-005",
+      "source": "raw/review-logic-w5.txt",
+      "question": "Is review-logic finding F-005 (AssistantChat/AssistantView never render the project window's noShell fatal, so this negative check ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w5/F-005 to canonical F-150",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-150"
+    },
+    {
+      "id": "review-logic-w5:F-006",
+      "source": "raw/review-logic-w5.txt",
+      "question": "Is review-logic finding F-006 ('showing it again reads once' is checked with `waitFor`, which passes the first time `calls` equals ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w5/F-006 to canonical F-151",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-151"
+    },
+    {
+      "id": "review-logic-w5:F-007",
+      "source": "raw/review-logic-w5.txt",
+      "question": "Is review-logic finding F-007 (The scenario builds both 'window shapes' by hand around `SettingsView` with `assistant={<AssistantSe) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w5/F-007 to canonical F-152",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-152"
+    },
+    {
+      "id": "review-logic-w6:F-001",
+      "source": "raw/review-logic-w6.txt",
+      "question": "Is review-logic finding F-001 (The roadmap table row and its 0.29.47 changelog line say A3 is planned and 'Nothing of A3 is built y) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w6/F-001 to canonical F-032",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-032"
+    },
+    {
+      "id": "review-logic-w6:I-001",
+      "source": "raw/review-logic-w6.txt",
+      "question": "Is review-logic finding I-001 (This slice renumbered the specification's 'Data contracts' from section 6 to section 7 (section 6 is) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w6/I-001 to canonical F-153",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-153"
+    },
+    {
+      "id": "review-logic-w6:I-002",
+      "source": "raw/review-logic-w6.txt",
+      "question": "Is review-logic finding I-002 (cli-reference gives the client's answer to _keryx/assistant/send_to_project twice with different sha) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w6/I-002 to canonical F-154",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-154"
+    },
+    {
+      "id": "review-logic-w6:I-003",
+      "source": "raw/review-logic-w6.txt",
+      "question": "Is review-logic finding I-003 (README.md:33 and implementation-plan.md:117 (operator decision 5) say every send has an approval. Th) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w6/I-003 to canonical F-114",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-114"
+    },
+    {
+      "id": "review-logic-w7:F-001",
+      "source": "raw/review-logic-w7.txt",
+      "question": "Is review-logic finding F-001 (`storeCwd` routes `session/list`, `_keryx/session_flags` and `_keryx/session_trash` (through `organi) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w7/F-001 to canonical F-041",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-041"
+    },
+    {
+      "id": "review-logic-w7:F-002",
+      "source": "raw/review-logic-w7.txt",
+      "question": "Is review-logic finding F-002 (`ensureAssistantWorkspace` returns `dir` exactly as it was given, and `AcpSessionRegistry.create` st) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w7/F-002 to canonical F-044",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-044"
+    },
+    {
+      "id": "review-logic-w7:F-003",
+      "source": "raw/review-logic-w7.txt",
+      "question": "Is review-logic finding F-003 (`projects_list` returns `name: sanitizeForDisplay(entry.displayName)` and `path: sanitizeForDisplay() real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w7/F-003 to canonical F-033",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-033"
+    },
+    {
+      "id": "review-logic-w7:fu1",
+      "source": "raw/review-logic-w7.txt",
+      "question": "Is the parent follow-up from review-logic done or ruled out, and where is that recorded? src/commands/acp.ts:566 still gates the Telegram session preview on `profile === \"shell\"` (outside this slice); confirm with the slice owner that excluding the assistant profile is intended.",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-logic-w8:F-001",
+      "source": "raw/review-logic-w8.txt",
+      "question": "Is review-logic finding F-001 (`SweepReport` gains `settledInChat`, and `sweep()` fills it on every tick. Its only production calle) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w8/F-001 to canonical F-042",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-042"
+    },
+    {
+      "id": "review-logic-w8:F-002",
+      "source": "raw/review-logic-w8.txt",
+      "question": "Is review-logic finding F-002 (The module's contract (line 13) says '`revision` is one above the file it replaces; any `revision` i) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w8/F-002 to canonical F-030",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-030"
+    },
+    {
+      "id": "review-logic-w8:F-003",
+      "source": "raw/review-logic-w8.txt",
+      "question": "Is review-logic finding F-003 (The new header paragraph (lines 47-50) says a chat row 'skips the provider: no rights file is read f) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w8/F-003 to canonical F-100",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-100"
+    },
+    {
+      "id": "review-logic-w8:fu1",
+      "source": "raw/review-logic-w8.txt",
+      "question": "Is the parent follow-up from review-logic done or ruled out, and where is that recorded? The tick loop (process.ts) and the poller run concurrently, so `handleCallback` and `closeSettledInChat` can both edit the same chat-row message. That is the mechanism behind the already-filed 'messag",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-logic-w9:F-001",
+      "source": "raw/review-logic-w9.txt",
+      "question": "Is review-logic finding F-001 (runRightsSet prints 'Nothing was written.' for every failure from replaceRightsFile. But rights-writ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w9/F-001 to canonical F-031",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-031"
+    },
+    {
+      "id": "review-logic-w9:F-002",
+      "source": "raw/review-logic-w9.txt",
+      "question": "Is review-logic finding F-002 (writeReadOnlyFileAtomic copies writeOwnerOnlyFileAtomic's `if (process.platform !== \"win32\")` guard ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w9/F-002 to canonical F-047",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-047"
+    },
+    {
+      "id": "review-logic-w9:F-003",
+      "source": "raw/review-logic-w9.txt",
+      "question": "Is review-logic finding F-003 (`config show` refuses extra words with its usage line (assistant.ts runConfigShow: `positionals(...)) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w9/F-003 to canonical F-113",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-113"
+    },
+    {
+      "id": "review-logic-w9:F-004",
+      "source": "raw/review-logic-w9.txt",
+      "question": "Is review-logic finding F-004 (`config set <key> <value>` and `telegram set-topic <name>` take the value as a positional through `p) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-logic-w9/F-004 to canonical F-103",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-103"
+    },
+    {
+      "id": "review-performance-w1:F-001",
+      "source": "raw/review-performance-w1.txt",
+      "question": "Is review-performance finding F-001 (The precheck skips only lines without a top-level \"method\", i.e. responses; every ACP notification () real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-performance-w1/F-001 to canonical F-078",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-078"
+    },
+    {
+      "id": "review-performance-w1:F-002",
+      "source": "raw/review-performance-w1.txt",
+      "question": "Is review-performance finding F-002 (Each in-flight send_to_project holds one blocking-pool thread for up to DELIVERY_TIMEOUT (45 s).) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-performance-w1/F-002 to canonical F-155",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-155"
+    },
+    {
+      "id": "review-performance-w1:F-003",
+      "source": "raw/review-performance-w1.txt",
+      "question": "Is review-performance finding F-003 (open_identity (canonicalize of the target and each open local view's cwd) and check_send's Path::is_) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-performance-w1/F-003 to canonical F-156",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-156"
+    },
+    {
+      "id": "review-performance-w2:F-001",
+      "source": "raw/review-performance-w2.txt",
+      "question": "Is review-performance finding F-001 (The chat's session id is persisted in localStorage (CHAT_SESSION_KEY) and session/load-ed by every v) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-performance-w2/F-001 to canonical F-079",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-079"
+    },
+    {
+      "id": "review-performance-w2:F-002",
+      "source": "raw/review-performance-w2.txt",
+      "question": "Is review-performance finding F-002 (App.tsx keeps AssistantView mounted after its first visit (RetainedView, hidden attribute). While hi) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-performance-w2/F-002 to canonical F-157",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-157"
+    },
+    {
+      "id": "review-performance-w2:F-003",
+      "source": "raw/review-performance-w2.txt",
+      "question": "Is review-performance finding F-003 (If one of the four listen calls rejects, Promise.all rejects and the unlisten functions of the liste) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-performance-w2/F-003 to canonical F-158",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-158"
+    },
+    {
+      "id": "review-performance-w3:PERF-W3-001",
+      "source": "raw/review-performance-w3.txt",
+      "question": "Is review-performance finding PERF-W3-001 (sessions_list calls listLiveSessions (wired in server.ts assistantToolsFor), which for each active r) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-performance-w3/PERF-W3-001 to canonical F-159",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-159"
+    },
+    {
+      "id": "review-performance-w4:F-001",
+      "source": "raw/review-performance-w4.txt",
+      "question": "Is review-performance finding F-001 (closeSettledInChat marks a row (settledChecked, closedAt) only when editClosed succeeds and otherwis) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-performance-w4/F-001 to canonical F-002",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-002"
+    },
+    {
+      "id": "review-performance-w4:F-002",
+      "source": "raw/review-performance-w4.txt",
+      "question": "Is review-performance finding F-002 (Every 1 s tick now also readdirSync's the whole (never-pruned) inbox and sorts it (escalation.ts:268) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-performance-w4/F-002 to canonical F-080",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-080"
+    },
+    {
+      "id": "review-performance-w4:F-003",
+      "source": "raw/review-performance-w4.txt",
+      "question": "Is review-performance finding F-003 (In-memory set gains one id per escalated row for the process lifetime with no eviction; its bound is) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-performance-w4/F-003 to canonical F-160",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-160"
+    },
+    {
+      "id": "review-performance-w4:F-004",
+      "source": "raw/review-performance-w4.txt",
+      "question": "Is review-performance finding F-004 (The importer guard walks src/ recursively and reads every non-test source file to run one regex.) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-performance-w4/F-004 to canonical F-161",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-161"
+    },
+    {
+      "id": "review-performance-w5:F-001",
+      "source": "raw/review-performance-w5.txt",
+      "question": "Is review-performance finding F-001 (resolveProjectRoot now performs two existsSync calls per non-root directory level (\".git\" and \".kery) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-performance-w5/F-001 to canonical F-162",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-162"
+    },
+    {
+      "id": "review-regression-w1:fu1",
+      "source": "raw/review-regression-w1.txt",
+      "question": "Is the parent follow-up from review-regression done or ruled out, and where is that recorded? conduct.txt in the package does not contain the agent-conduct Dispatch form that brief.md says it holds. Its whole content is a commit message carrying a Co-Authored-By: Claude trailer and a 'Generate",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-regression-w1:fu2",
+      "source": "raw/review-regression-w1.txt",
+      "question": "Is the parent follow-up from review-regression done or ruled out, and where is that recorded? Code-slice regression waves (slice-09): check whether the new `.keryx-root` stop in src/session/paths.ts resolveProjectRoot changes the root for any existing dependent in the set (store.ts, lease.ts, ",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-regression-w1:fu3",
+      "source": "raw/review-regression-w1.txt",
+      "question": "Is the parent follow-up from review-regression done or ruled out, and where is that recorded? Code-slice regression waves (slice-09): check that the `refuseBeforeApproval` branch added to the write path in src/commands/agent.ts leaves the existing write tools unchanged for every agent.ts depen",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-regression-w2:fu1",
+      "source": "raw/review-regression-w2.txt",
+      "question": "Is the parent follow-up from review-regression done or ruled out, and where is that recorded? The blast-radius graph links src/tui/modal-host.ts, shell-chrome.ts, ask-user-bridge.ts, composer-choice.ts, src/harness/tool/builtin/ask-user-tool.ts, apps/desktop/src/project/GitHubSettings.tsx and ",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-security-code-w1:F-001",
+      "source": "raw/review-security-code-w1.txt",
+      "question": "Is review-security-code finding F-001 (Screenshots that the journal itself says contain the operator's real session titles and home paths s) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w1/F-001 to canonical F-081",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-081"
+    },
+    {
+      "id": "review-security-code-w1:F-002",
+      "source": "raw/review-security-code-w1.txt",
+      "question": "Is review-security-code finding F-002 (The plan's mitigation claim is broader than the implemented behaviour. src/acp/assistant-tools.ts:9-) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w1/F-002 to canonical F-163",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-163"
+    },
+    {
+      "id": "review-security-code-w2:SEC-001",
+      "source": "raw/review-security-code-w2.txt",
+      "question": "Is review-security-code finding SEC-001 (An in-flight `_keryx/assistant/send_to_project` stays in the pending-request snapshot. When another ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w2/SEC-001 to canonical F-008",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-008"
+    },
+    {
+      "id": "review-security-code-w2:SEC-002",
+      "source": "raw/review-security-code-w2.txt",
+      "question": "Is review-security-code finding SEC-002 (SettingsAction (TelegramSetToken { token }) and CliCall (stdin, secret; assistant.rs:85) derive Debu) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w2/SEC-002 to canonical F-036",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-036"
+    },
+    {
+      "id": "review-security-code-w3:SEC-W3-001",
+      "source": "raw/review-security-code-w3.txt",
+      "question": "Is review-security-code finding SEC-W3-001 (On attach, the new owner replays every pending agent request from the host's snapshot. That snapshot) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w3/SEC-W3-001 to canonical F-009",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-009"
+    },
+    {
+      "id": "review-security-code-w3:SEC-W3-002",
+      "source": "raw/review-security-code-w3.txt",
+      "question": "Is review-security-code finding SEC-W3-002 (A delivered text is submitted through the same sendPrompt and queuePrompt the operator's composer us) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w3/SEC-W3-002 to canonical F-105",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-105"
+    },
+    {
+      "id": "review-security-code-w4:SEC-W4-001",
+      "source": "raw/review-security-code-w4.txt",
+      "question": "Is review-security-code finding SEC-W4-001 (The assistant profile receives the full keryx shell roster plus its three tools. shell_exec (cwd onl) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w4/SEC-W4-001 to canonical F-022",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-022"
+    },
+    {
+      "id": "review-security-code-w4:SEC-W4-002",
+      "source": "raw/review-security-code-w4.txt",
+      "question": "Is review-security-code finding SEC-W4-002 (sessions_list results are not flagged untrusted, but session names come from bus-presence and remote) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w4/SEC-W4-002 to canonical F-082",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-082"
+    },
+    {
+      "id": "review-security-code-w4:SEC-W4-003",
+      "source": "raw/review-security-code-w4.txt",
+      "question": "Is review-security-code finding SEC-W4-003 (project_session_send auto-approves in trust/auto, while the analogous action of handing a prompt to ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w4/SEC-W4-003 to canonical F-164",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-164"
+    },
+    {
+      "id": "review-security-code-w4:SEC-W4-004",
+      "source": "raw/review-security-code-w4.txt",
+      "question": "Is review-security-code finding SEC-W4-004 (The operator approves the model's project string (e.g. a display name) without seeing the resolved p) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w4/SEC-W4-004 to canonical F-165",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-165"
+    },
+    {
+      "id": "review-security-code-w4:SEC-W4-005",
+      "source": "raw/review-security-code-w4.txt",
+      "question": "Is review-security-code finding SEC-W4-005 (sessionId (session-supplied via remote registry and bus presence) and sources[].reason are not sanit) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w4/SEC-W4-005 to canonical F-166",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-166"
+    },
+    {
+      "id": "review-security-code-w4:fu1",
+      "source": "raw/review-security-code-w4.txt",
+      "question": "Is the parent follow-up from review-security-code done or ruled out, and where is that recorded? research-evidence/verify-tests-to-run-1.txt was not present when reviewed; test results were not checked.",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-security-code-w5:F-001",
+      "source": "raw/review-security-code-w5.txt",
+      "question": "Is review-security-code finding F-001 (The operator write verbs this change adds or reuses (keryx assistant telegram set-chat|set-users|set) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w5/F-001 to canonical F-110",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-110"
+    },
+    {
+      "id": "review-security-code-w5:F-002",
+      "source": "raw/review-security-code-w5.txt",
+      "question": "Is review-security-code finding F-002 (The session that writes the inbox row declares `asker` itself. store.ts:64 checks only that it is a ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w5/F-002 to canonical F-167",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-167"
+    },
+    {
+      "id": "review-security-code-w6:F-001",
+      "source": "raw/review-security-code-w6.txt",
+      "question": "Is review-security-code finding F-001 (The .keryx-root pin is honoured only by session/paths.ts resolveProjectRoot. src/lib/contained-path.) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w6/F-001 to canonical F-045",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-045"
+    },
+    {
+      "id": "review-security-code-w6:F-002",
+      "source": "raw/review-security-code-w6.txt",
+      "question": "Is review-security-code finding F-002 (ensureAssistantWorkspace creates the parent ~/.keryx with the umask-dependent default mode. On EEXIS) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w6/F-002 to canonical F-043",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-043"
+    },
+    {
+      "id": "review-security-code-w6:F-003",
+      "source": "raw/review-security-code-w6.txt",
+      "question": "Is review-security-code finding F-003 (Nothing restricts which .keryx-root the walk honours. Any file of that name, including one committed) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w6/F-003 to canonical F-121",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-121"
+    },
+    {
+      "id": "review-security-code-w6:F-004",
+      "source": "raw/review-security-code-w6.txt",
+      "question": "Is review-security-code finding F-004 (config show prints the Telegram allowlist ids and chat id verbatim, in text and in --json. status an) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-security-code-w6/F-004 to canonical F-104",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-104"
+    },
+    {
+      "id": "review-testing-practices-w1:F-001",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-001 (The delivery hook and the production queuePrompt have no test. sendToProject.test.ts builds its own ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w1/F-001 to canonical F-083",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-083"
+    },
+    {
+      "id": "review-testing-practices-w1:F-002",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-002 (Absence checks wait a fixed real 20 ms (settle, used after Stop, after losing the chat and after Use) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w1/F-002 to canonical F-084",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-084"
+    },
+    {
+      "id": "review-testing-practices-w1:F-003",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-003 (No fixture separates the exit.code === 2 clause from the regex clause: every positive stderr also ma) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w1/F-003 to canonical F-168",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-168"
+    },
+    {
+      "id": "review-testing-practices-w1:F-004",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-004 (Branches with no assertion in slice 05: the stop-reason notices (max_tokens, max_turn_requests, refu) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w1/F-004 to canonical F-169",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-169"
+    },
+    {
+      "id": "review-testing-practices-w1:fu1",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is the parent follow-up from review-testing-practices done or ruled out, and where is that recorded? Main session: write mutant_candidates to research-evidence/mutants.json and run them with keryx review mutate against the nearest suite (cd apps/desktop && bun test src/assistant src/shell src/acp/cli",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-testing-practices-w1:fu2",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is the parent follow-up from review-testing-practices done or ruled out, and where is that recorded? Mutation not run by this reviewer (exec_budget_s 0): 0 of 38 candidates reached.",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-testing-practices-w4:F-001",
+      "source": "raw/review-testing-practices-w4.txt",
+      "question": "Is review-testing-practices finding F-001 () real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w4/F-001 to canonical F-096",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-096"
+    },
+    {
+      "id": "review-testing-practices-w4:F-002",
+      "source": "raw/review-testing-practices-w4.txt",
+      "question": "Is review-testing-practices finding F-002 () real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w4/F-002 to canonical F-097",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-097"
+    },
+    {
+      "id": "review-testing-practices-w4:F-003",
+      "source": "raw/review-testing-practices-w4.txt",
+      "question": "Is review-testing-practices finding F-003 () real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w4/F-003 to canonical F-173",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-173"
+    },
+    {
+      "id": "review-testing-practices-w4:F-004",
+      "source": "raw/review-testing-practices-w4.txt",
+      "question": "Is review-testing-practices finding F-004 () real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-testing-practices-w4/F-004 to canonical F-174",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-174"
+    },
+    {
+      "id": "review-ui-ux-w1:UX-001",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is review-ui-ux finding UX-001 (send_to_project shows the target project from the chat owner's view 'exactly as a rail switch from t) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w1/UX-001 to canonical F-005",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-005"
+    },
+    {
+      "id": "review-ui-ux-w1:UX-002",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is review-ui-ux finding UX-002 (The side section moved beside the chat keeps the old labels: heading 'Assistant', row 'Process', val) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w1/UX-002 to canonical F-039",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-039"
+    },
+    {
+      "id": "review-ui-ux-w1:UX-003",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is review-ui-ux finding UX-003 (A text the assistant sends to a project is submitted through the project session's ordinary sendProm) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w1/UX-003 to canonical F-024",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-024"
+    },
+    {
+      "id": "review-ui-ux-w1:UX-004",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is review-ui-ux finding UX-004 (Two failure states offer a retry that cannot change the outcome in the native app. tooOld: the lead ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w1/UX-004 to canonical F-099",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-099"
+    },
+    {
+      "id": "review-ui-ux-w1:UX-005",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is review-ui-ux finding UX-005 (The ownership error that can reach the transcript (a send racing a detach surfaces through errMessag) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w1/UX-005 to canonical F-109",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-109"
+    },
+    {
+      "id": "review-ui-ux-w1:fu1",
+      "source": "raw/review-ui-ux-w1.txt",
+      "question": "Is the parent follow-up from review-ui-ux done or ruled out, and where is that recorded? t14-4: the approval for project_session_send is titled 'Allow keryx to run a command?' with an 'execute' chip, although the action sends text to another project. The tool's permission kind/title is se",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-ui-ux-w2:UX-101",
+      "source": "raw/review-ui-ux-w2.txt",
+      "question": "Is review-ui-ux finding UX-101 (Desktop distinguishes a text the project session took now from one it put in its queue behind a runn) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-101 to canonical F-004",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-004"
+    },
+    {
+      "id": "review-ui-ux-w2:UX-102",
+      "source": "raw/review-ui-ux-w2.txt",
+      "question": "Is review-ui-ux finding UX-102 (A blank field is deliberately not a change (the verbs cannot clear a value), but the screen does not) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-102 to canonical F-010",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-010"
+    },
+    {
+      "id": "review-ui-ux-w2:UX-103",
+      "source": "raw/review-ui-ux-w2.txt",
+      "question": "Is review-ui-ux finding UX-103 (A per-project override is keyed by whatever path is typed. Nothing checks it against the projects De) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-103 to canonical F-003",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-003"
+    },
+    {
+      "id": "review-ui-ux-w2:UX-104",
+      "source": "raw/review-ui-ux-w2.txt",
+      "question": "Is review-ui-ux finding UX-104 (The section shows the loading row whenever `status` is null. When `api.status()` rejects, AssistantS) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-104 to canonical F-038",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-038"
+    },
+    {
+      "id": "review-ui-ux-w2:UX-105",
+      "source": "raw/review-ui-ux-w2.txt",
+      "question": "Is review-ui-ux finding UX-105 (The Assistant tab carries four primary buttons in one panel: Start, Save Telegram, Save model and ti) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-105 to canonical F-035",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-035"
+    },
+    {
+      "id": "review-ui-ux-w2:UX-106",
+      "source": "raw/review-ui-ux-w2.txt",
+      "question": "Is review-ui-ux finding UX-106 (The Settings tab for the assistant uses the generic `sparkle` glyph, while this change gives every o) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-106 to canonical F-037",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-037"
+    },
+    {
+      "id": "review-ui-ux-w2:UX-107",
+      "source": "raw/review-ui-ux-w2.txt",
+      "question": "Is review-ui-ux finding UX-107 (The add-project input has no visible label; its placeholder is the only visible description and disa) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-107 to canonical F-028",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-028"
+    },
+    {
+      "id": "review-ui-ux-w2:UX-108",
+      "source": "raw/review-ui-ux-w2.txt",
+      "question": "Is review-ui-ux finding UX-108 (The select's visible label is the row title 'Projects' (an unassociated div), its accessible name is) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-108 to canonical F-029",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-029"
+    },
+    {
+      "id": "review-ui-ux-w2:UX-109",
+      "source": "raw/review-ui-ux-w2.txt",
+      "question": "Is review-ui-ux finding UX-109 (The rights rows show raw identifiers (`escalated-by-permission-layer`, `agent-launch-unbounded`, `qu) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-109 to canonical F-112",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-112"
+    },
+    {
+      "id": "review-ui-ux-w2:UX-110",
+      "source": "raw/review-ui-ux-w2.txt",
+      "question": "Is review-ui-ux finding UX-110 (When `config show` fails (config null, loaded true), the Chat id and Allowed user ids fields render ) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-110 to canonical F-116",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-116"
+    },
+    {
+      "id": "review-ui-ux-w2:UX-111",
+      "source": "raw/review-ui-ux-w2.txt",
+      "question": "Is review-ui-ux finding UX-111 (The mark on the rail is AC9's explicit choice (exempt). Its execution: a full-colour 256px raster ti) real, and where is it reported?",
+      "status": "finding",
+      "evidence": "research-evidence/finding-provenance.json maps review-ui-ux-w2/UX-111 to canonical F-111",
+      "reason": "consolidation renumbered the raw finding to the canonical id",
+      "finding": "F-111"
+    },
+    {
+      "id": "review-ui-ux-w2:fu1",
+      "source": "raw/review-ui-ux-w2.txt",
+      "question": "Is the parent follow-up from review-ui-ux done or ruled out, and where is that recorded? UX-101's keryx-side fix lands in src/acp/assistant-tools.ts (slice-07 if it holds that file); the reviewer of that slice should not refile it.",
+      "status": "unresolved"
+    },
+    {
+      "id": "review-ui-ux-w2:fu2",
+      "source": "raw/review-ui-ux-w2.txt",
+      "question": "Is the parent follow-up from review-ui-ux done or ruled out, and where is that recorded? RightsEditor 'Rights saved. The assistant uses them from its next request.' stays on screen after the operator edits again (notice cleared only on the next save); polish, not filed separately.",
+      "status": "unresolved"
+    }
+  ],
+  "dispatch": {
+    "version": 1,
+    "mode": "all",
+    "superseded": [
+      {
+        "reviewer": "review-frontend-conventions",
+        "reason": "overlap group frontend: review-frontend reads the same lines"
+      }
+    ],
+    "depth": "full",
+    "selected": [
+      "review-architecture",
+      "review-degradation",
+      "review-frontend",
+      "review-highload",
+      "review-layout",
+      "review-logic",
+      "review-performance",
+      "review-regression",
+      "review-security-code",
+      "review-testing-practices",
+      "review-ui-ux"
+    ],
+    "unresolvedRules": [],
+    "runs": [
+      {
+        "reviewer": "review-architecture",
+        "executionId": "review-architecture:a2bcbaaa1195",
+        "rawEvidence": "raw/review-architecture-w6.txt#sha256:a2bcbaaa1195",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-architecture/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-03",
+          "slice-04",
+          "slice-07",
+          "slice-08",
+          "slice-09"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-degradation",
+        "executionId": "review-degradation:bb4a28f3cd7f",
+        "rawEvidence": "raw/review-degradation-w5.txt#sha256:bb4a28f3cd7f",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-degradation/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-03",
+          "slice-04",
+          "slice-07",
+          "slice-08",
+          "slice-09"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-frontend",
+        "executionId": "review-frontend:10729f9d705d",
+        "rawEvidence": "raw/review-frontend-w2.txt#sha256:10729f9d705d",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-frontend/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-03",
+          "slice-04",
+          "slice-05"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": false
+      },
+      {
+        "reviewer": "review-highload",
+        "executionId": "review-highload:e63d2de33e62",
+        "rawEvidence": "raw/review-highload-w6.txt#sha256:e63d2de33e62",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-highload/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-03",
+          "slice-04",
+          "slice-07",
+          "slice-08",
+          "slice-09"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-layout",
+        "executionId": "review-layout:fdd15e90fa8c",
+        "rawEvidence": "raw/review-layout-w2.txt#sha256:fdd15e90fa8c",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-layout/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-03",
+          "slice-04"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-logic",
+        "executionId": "review-logic:ea228322e460",
+        "rawEvidence": "raw/review-logic-w9.txt#sha256:ea228322e460",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-logic/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-02",
+          "slice-03",
+          "slice-04",
+          "slice-05",
+          "slice-06",
+          "slice-07",
+          "slice-08",
+          "slice-09"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-performance",
+        "executionId": "review-performance:ca0e64be9bc2",
+        "rawEvidence": "raw/review-performance-w5.txt#sha256:ca0e64be9bc2",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-performance/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-03",
+          "slice-04",
+          "slice-07",
+          "slice-08",
+          "slice-09"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-regression",
+        "executionId": "review-regression:d39009c29042",
+        "rawEvidence": "raw/review-regression-w6.txt#sha256:d39009c29042",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-regression/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-03",
+          "slice-04",
+          "slice-07",
+          "slice-08",
+          "slice-09"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-security-code",
+        "executionId": "review-security-code:d6e3fd47764c",
+        "rawEvidence": "raw/review-security-code-w6.txt#sha256:d6e3fd47764c",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-security-code/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-03",
+          "slice-04",
+          "slice-07",
+          "slice-08",
+          "slice-09"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-testing-practices",
+        "executionId": "review-testing-practices:53940b36c355",
+        "rawEvidence": "raw/review-testing-practices-w4.txt#sha256:53940b36c355",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-testing-practices/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-05",
+          "slice-08",
+          "slice-09"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": false
+      },
+      {
+        "reviewer": "review-ui-ux",
+        "executionId": "review-ui-ux:7e15b47f09dc",
+        "rawEvidence": "raw/review-ui-ux-w2.txt#sha256:7e15b47f09dc",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-ui-ux/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-03",
+          "slice-04"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      }
+    ]
+  },
+  "audit": {
+    "slices": [
+      "slice-01"
+    ],
+    "caught": [
+      {
+        "slice": "slice-01",
+        "findings": [
+          "review-architecture:F-001",
+          "review-architecture:F-002",
+          "review-architecture:F-003",
+          "review-security-code:F-001",
+          "review-security-code:F-002"
+        ]
+      }
+    ],
+    "catchRate": 1
+  },
+  "usage": {
+    "dispatches": 57,
+    "known": 0,
+    "unknown": 57,
+    "tokens_in": 0,
+    "tokens_out": 0,
+    "complete": false
+  },
+  "setAside": [
+    "raw/review-premise-a.txt",
+    "raw/review-premise-b.txt"
+  ]
 }

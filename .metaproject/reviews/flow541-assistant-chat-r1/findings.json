@@ -47,8 +47,8 @@
     "severity": "major",
     "problem": "closeSettledInChat marks a row (settledChecked, closedAt) only when editClosed succeeds and otherwise retries on the next sweep with no cap, backoff or failure classification. Permanent edit failures never clear: 400 'message is not modified' (deterministic when the operator presses between the chat's close and the next sweep, because handleCallback at callbacks.ts:290-291 edits to the same sessionClosure text but writes no closedAt) and 400 'message to edit not found' (message or topic deleted). Both are modelled by the in-repo FakeBotApi (fake-bot-api.ts:713-714, :737) and mapped to BotApiError 'rejected' by bot-api-http.ts:126.",
     "impact": "The sweep runs every DEFAULT_POLL_MS = 1_000 ms (process.ts:39, :263), so each stuck row costs one outbound editMessageText to api.telegram.org plus one edit-failed event per second for the life of the process and after every restart; stuck rows accumulate. Likely effect (external Telegram rate-limit behaviour, not pinned): sustained per-second edits to the escalation chat draw 429s that then make new escalation posts fail and be recorded undelivered.",
-    "suggested_fix": "Classify the edit failure: on BotApiError kind 'rejected' (not-modified, message-to-edit-not-found) treat the row as closed — add to settledChecked and write closedAt; retry only network/server/rate-limited, with an attempt cap or backoff. Also have handleCallback write closedAt after it closes a non-pending row's message, so the sweep never re-sends identical text. Add a chat-relay test for press-before-sweep asserting api.edits stops growing over repeated sweeps.",
-    "evidence": "callbacks.ts:183-211 at head 170188e4: `if (!(await editClosed(...))) continue;` precedes `settledChecked.add(id)` and the closedAt write. callbacks.ts:290-291: `if (record !== undefined && record.closedAt === undefined && status.status !== \"answered\") { await editClosed(record, closure.label, closure.closing); }` — no closedAt write after. fake-bot-api.ts:713-714 throws 'Bad Request: message is not modified' for identical text and keyboard; :737 'message to edit not found'. bot-api-http.ts:126 throws BotApiError('rejected') for any other 4xx. process.ts:39 DEFAULT_POLL_MS = 1_000; process.ts:263 calls sweep() each tick. chat-relay.test.ts covers only press-after-sweep.",
+    "suggested_fix": "Classify the edit failure: on BotApiError kind 'rejected' (not-modified, message-to-edit-not-found) treat the row as closed \u2014 add to settledChecked and write closedAt; retry only network/server/rate-limited, with an attempt cap or backoff. Also have handleCallback write closedAt after it closes a non-pending row's message, so the sweep never re-sends identical text. Add a chat-relay test for press-before-sweep asserting api.edits stops growing over repeated sweeps.",
+    "evidence": "callbacks.ts:183-211 at head 170188e4: `if (!(await editClosed(...))) continue;` precedes `settledChecked.add(id)` and the closedAt write. callbacks.ts:290-291: `if (record !== undefined && record.closedAt === undefined && status.status !== \"answered\") { await editClosed(record, closure.label, closure.closing); }` \u2014 no closedAt write after. fake-bot-api.ts:713-714 throws 'Bad Request: message is not modified' for identical text and keyboard; :737 'message to edit not found'. bot-api-http.ts:126 throws BotApiError('rejected') for any other 4xx. process.ts:39 DEFAULT_POLL_MS = 1_000; process.ts:263 calls sweep() each tick. chat-relay.test.ts covers only press-after-sweep.",
     "confidence": "high",
     "file": "src/assistant/callbacks.ts",
     "line": 203,
@@ -228,14 +228,14 @@
       "reasoning": "The operator explicitly kept the same-window open, which is what hides the chat view; the finding's main fix (keep the chat in front, open the target in the background or its own window) reverses that decision. Its second half (an attention state on the rail Assistant item while a card or turn is pending in a hidden chat) does not conflict with the decision and is the part the code cannot settle without the owner choosing between them.",
       "question": "send_to_project switches the chat's own window to the target project, as you decided, so the chat and its next approval card are hidden. Keep the same-window switch and only add an attention mark on the rail Assistant item, or keep the chat in front and open the target elsewhere?",
       "options": [
-        "uphold (narrowed) — keep the same-window switch; add an attention state to the rail Assistant item while the hidden chat has a pending card or running turn",
-        "uphold (as written) — keep the chat in front: open the target in the background or in a window of its own",
-        "dismiss — the same-window switch was decided; the operator returns to Assistant by hand"
+        "uphold (narrowed) \u2014 keep the same-window switch; add an attention state to the rail Assistant item while the hidden chat has a pending card or running turn",
+        "uphold (as written) \u2014 keep the chat in front: open the target in the background or in a window of its own",
+        "dismiss \u2014 the same-window switch was decided; the operator returns to Assistant by hand"
       ],
       "operator": {
         "answer": "uphold",
-        "reason": "uphold (narrowed) — keep the same-window switch; add an attention state to the rail Assistant item while the hidden chat has a pending card or running turn",
-        "quote": "Mark on rail (Recommended) — uphold (narrowed) — keep the same-window switch; add an attention state to the rail Assistant item while the hidden chat has a pending card or running turn",
+        "reason": "uphold (narrowed) \u2014 keep the same-window switch; add an attention state to the rail Assistant item while the hidden chat has a pending card or running turn",
+        "quote": "Mark on rail (Recommended) \u2014 uphold (narrowed) \u2014 keep the same-window switch; add an attention state to the rail Assistant item while the hidden chat has a pending card or running turn",
         "at": "2026-12-16T05:09:33.670Z",
         "actor": "operator",
         "confirmedVia": "host-question",
@@ -243,7 +243,7 @@
           "source": "claude-code",
           "ref": "flow541-r1-premise-F-005",
           "questionText": "F-005: send_to_project switches the chat's own window to the target project, as you decided, so the chat and its next approval card are hidden. Keep the same-window switch and only add an attention mark on the rail Assistant item, or keep the chat in front and open the target elsewhere?",
-          "answerText": "Mark on rail (Recommended) — uphold (narrowed) — keep the same-window switch; add an attention state to the rail Assistant item while the hidden chat has a pending card or running turn",
+          "answerText": "Mark on rail (Recommended) \u2014 uphold (narrowed) \u2014 keep the same-window switch; add an attention state to the rail Assistant item while the hidden chat has a pending card or running turn",
           "time": "2026-12-16T05:09:33.670Z"
         }
       }
@@ -379,7 +379,7 @@
     "severity": "major",
     "problem": "On attach, the new owner replays every pending agent request from the host's snapshot. That snapshot still holds a `_keryx/assistant/send_to_project` the previous owner is still executing: its host call passed the owner check at entry and keeps waiting on delivery d1, and the detached view can never send its answer. `client.onRequest` routes SEND_TO_PROJECT_METHOD straight to `answerSendToProject(params, host.sendToProject)`. There is no dialog and no request-id dedupe, so a second `assistant_send_to_project` queues delivery d2 with the same text, and `useAssistantDeliveries` takes both in FIFO order.",
     "impact": "Trigger: while an approved project_session_send waits for the target's session (up to 45 s, typically the target project's keryx start-up), the operator opens the Assistant view in another webview. That webview is often the target project itself, which show_project_for_assistant has just brought forward. AssistantView auto-attaches a visible detached view. Outcome: the project session receives the prompt twice. The second submission runs with no operator approval, and keryx reports one send.",
-    "suggested_fix": "Pass the JSON-RPC request id (already the third onRequest argument) through answerSendToProject → Forward → assistantSendToProject → assistant_send_to_project. The host then keeps an in-flight map from request id to a shared outcome, so a replay joins the first wait and queues no new delivery. Alternatively, drop in-flight send_to_project lines from pendingRequests and have the host answer keryx itself when the delivery reports. Add a hook test: a fake host whose start() returns an in-flight send_to_project line must produce exactly one sendToProject call per request id. Mirror the fix in dev/bridge.ts.",
+    "suggested_fix": "Pass the JSON-RPC request id (already the third onRequest argument) through answerSendToProject \u2192 Forward \u2192 assistantSendToProject \u2192 assistant_send_to_project. The host then keeps an in-flight map from request id to a shared outcome, so a replay joins the first wait and queues no new delivery. Alternatively, drop in-flight send_to_project lines from pendingRequests and have the host answer keryx itself when the delivery reports. Add a hook test: a fake host whose start() returns an in-flight send_to_project line must produce exactly one sendToProject call per request id. Mirror the fix in dev/bridge.ts.",
     "evidence": "Head 170188e42. useAssistantChat.ts:228 routes SEND_TO_PROJECT_METHOD to answerSendToProject with no admit or dialog step. useAssistantChat.ts:308 replays start.pendingRequests. AssistantView.tsx calls attach() when a detached view becomes visible. assistant_chat.rs:378 returns pending.snapshot() to the new owner. assistant_chat.rs:392 refuses sends from a non-owner, so the old answer never reaches keryx and the line stays pending. assistant_chat.rs:422 checks ownership once, at entry. assistant_chat.rs:432 queue_delivery mints a new delivery id with no request-id key. Every other handed-over request goes through agentRequests.ts answerAgentRequest, which raises a dialog or answers cancelled or method-not-found, so replaying it is idempotent. This is the same defect as review-security-code-w2 SEC-001.",
     "confidence": "medium",
     "file": "apps/desktop/src/assistant/useAssistantChat.ts",
@@ -459,7 +459,7 @@
     "id": "F-011",
     "reviewer": "review-highload",
     "severity": "major",
-    "problem": "Settings → Assistant writes whole values built from what it read when the tab loaded, with no check that the file is still at that revision. The rights editor sends `rightsDocument(draft, base)`: the draft, plus the non-edited keys (breaker, deadlineSeconds) copied from the loaded `view.rights`, and no revision. rights-write.ts replaces the file and sets `revision` one above whatever is on disk: \"any `revision` in the input is replaced\". Its lock serialises the counter, not the content. The editor already holds `view.revision` but never sends it. Telegram has the same shape: a chat id change calls `api.setChat(chatId, users)` with `users` taken from the draft initialised at load, even when the operator did not touch that field (TelegramSection.tsx:112).",
+    "problem": "Settings \u2192 Assistant writes whole values built from what it read when the tab loaded, with no check that the file is still at that revision. The rights editor sends `rightsDocument(draft, base)`: the draft, plus the non-edited keys (breaker, deadlineSeconds) copied from the loaded `view.rights`, and no revision. rights-write.ts replaces the file and sets `revision` one above whatever is on disk: \"any `revision` in the input is replaced\". Its lock serialises the counter, not the content. The editor already holds `view.revision` but never sends it. Telegram has the same shape: a chat id change calls `api.setChat(chatId, users)` with `users` taken from the draft initialised at load, even when the operator did not touch that field (TelegramSection.tsx:112).",
     "impact": "Trigger: two editors of the same file. The tab exists in every project window's Settings and on the welcome screen, so Desktop alone can have two open, and `keryx assistant rights set` / `telegram set-users` from a terminal is another. Window A saves a change: for example a class set to `never` for a project, or a user id removed from the allowed list. Window B, loaded earlier, then saves any other edit. A's change is overwritten without notice: the class goes back to its old level, or the removed user is put back in `allowedUserIds` and can press approval buttons again. The breaker and deadline keys in rights.json revert the same way. B reads back its own document and reports success; A still shows its now-false view.",
     "suggested_fix": "Make the writes conditional. Send the loaded revision (rights: `view.revision`) and have `rights set` refuse when the file is not at that revision (a new `expectRevision` field or flag, checked inside the existing lock in rights-write.ts). Show the refusal as \"The rights changed since this tab loaded\" with a reload. For set-chat, re-read `config show` right before the write and send the stored `allowedUserIds` unless the operator changed that field, or add a CLI verb that sets the chat id alone. Add a test in which the fake api's stored revision moves between load and save and the save is refused.",
     "evidence": "RightsEditor.tsx:717-724 loads `view`, `saved` and `draft` once, plus after its own save. :86 writes without a revision. rightsDraft.ts:70-76 drops `revision` and keeps `base`'s other keys. src/assistant/rights-write.ts:13-15 (revision one above the file it replaces, input revision replaced) and :104 (`withFileLock` covers the read-modify-write of the counter only). keryx ctx rg for `expect|if-revision|base-revision|--revision` in src/commands/assistant.ts and rights-write.ts: no match. TelegramSection.tsx:984-994 initialises the draft once (`initialized`), and :1023/:112 sends `userIdsOf(draft.users)` with the chat id. The plan and acceptance criteria do not address concurrent editors (no match for revision, stale or concurrent).",
@@ -499,10 +499,10 @@
     "id": "F-012",
     "reviewer": "review-highload",
     "severity": "minor",
-    "problem": "On a takeover, agent→client requests that arrive before the chat's session id is set are answered `cancelled`. `connect` subscribes and calls `host.start()`. In the host, `attach` makes this view the owner, so every agent line from that moment is emitted to it, and `onMessage` hands each one to `client.handleLine` straight away (line 238). `l.sessionId` is assigned only after `initialize` answers: line 278 (`l.sessionId = stored`) and line 301 are the only assignments, both after the `await` at line 263. For a view that never held the chat, or that last held another session id, `l.sessionId` is null or stale in that window. So `admit` returns null, and `answerAgentRequest` answers `session/request_permission` with `{outcome: cancelled}` and `_keryx/ask_user` with `cancelled`. This view is now the owner, so `assistant_acp_send` passes the reply to keryx.",
+    "problem": "On a takeover, agent\u2192client requests that arrive before the chat's session id is set are answered `cancelled`. `connect` subscribes and calls `host.start()`. In the host, `attach` makes this view the owner, so every agent line from that moment is emitted to it, and `onMessage` hands each one to `client.handleLine` straight away (line 238). `l.sessionId` is assigned only after `initialize` answers: line 278 (`l.sessionId = stored`) and line 301 are the only assignments, both after the `await` at line 263. For a view that never held the chat, or that last held another session id, `l.sessionId` is null or stale in that window. So `admit` returns null, and `answerAgentRequest` answers `session/request_permission` with `{outcome: cancelled}` and `_keryx/ask_user` with `cancelled`. This view is now the owner, so `assistant_acp_send` passes the reply to keryx.",
     "impact": "Trigger: a second window opens the Assistant view, or a view presses Use here, while the chat's turn runs, and keryx raises a permission or ask_user request between the attach and the `initialize` answer. That is one round trip normally, and up to `initializeTimeoutMs` (30 s) when keryx is slow. Outcome: the request is refused as if the operator had cancelled it. No card is ever shown: the reply also removes it from the host's pending set, so the `pendingRequests` replay at line 308 cannot bring it back. The turn goes on without the approved tool, or ends on the cancelled question. This is a different failure from slice-03's attach-window duplicate (assistant-takeover-replays-inflight-send-to-project): there the line is handled twice, here it is refused once.",
-    "suggested_fix": "Know the session before any request can arrive. Read `host.sessions.read()` and set `l.sessionId` to it before `host.listen`/`host.start` (a fresh session is created only when there is no stored one, so no turn can be running then). Or buffer every agent→client request that arrives while `!l.initialized || !l.sessionId`, and replay the buffer after the load, before the `start.pendingRequests` loop, dropping ids already in the snapshot. Add a test: a fake host emits a `session/request_permission` for the stored session between `start()` and the `initialize` reply; assert that a card is raised and no `cancelled` reply is written.",
-    "evidence": "useAssistantChat.ts:221-226 (admit compares with `l.sessionId`); :236-239 (`onMessage` handles lines as soon as the listener is up); :261 `host.start()`; :263 `await client.request(\"initialize\" …)`; :278 and :301 are the only writes of `l.sessionId`. agentRequests.ts:33-41: `if (!sid) return { outcome: CANCELLED }` / `{ outcome: \"cancelled\" }`. assistant_chat.rs:364 `attach(&label)` runs before `start_or_attach`, and `agent_line` (:312-321) emits every line to the current owner. `assistant_acp_send` (:390-399) accepts the owner's reply and `note_client_line` clears the pending entry.",
+    "suggested_fix": "Know the session before any request can arrive. Read `host.sessions.read()` and set `l.sessionId` to it before `host.listen`/`host.start` (a fresh session is created only when there is no stored one, so no turn can be running then). Or buffer every agent\u2192client request that arrives while `!l.initialized || !l.sessionId`, and replay the buffer after the load, before the `start.pendingRequests` loop, dropping ids already in the snapshot. Add a test: a fake host emits a `session/request_permission` for the stored session between `start()` and the `initialize` reply; assert that a card is raised and no `cancelled` reply is written.",
+    "evidence": "useAssistantChat.ts:221-226 (admit compares with `l.sessionId`); :236-239 (`onMessage` handles lines as soon as the listener is up); :261 `host.start()`; :263 `await client.request(\"initialize\" \u2026)`; :278 and :301 are the only writes of `l.sessionId`. agentRequests.ts:33-41: `if (!sid) return { outcome: CANCELLED }` / `{ outcome: \"cancelled\" }`. assistant_chat.rs:364 `attach(&label)` runs before `start_or_attach`, and `agent_line` (:312-321) emits every line to the current owner. `assistant_acp_send` (:390-399) accepts the owner's reply and `note_client_line` clears the pending entry.",
     "confidence": "high",
     "file": "apps/desktop/src/assistant/useAssistantChat.ts",
     "line": 225,
@@ -552,7 +552,7 @@
     "id": "F-013",
     "reviewer": "review-orchestrator",
     "severity": "major",
-    "problem": "src/cli.test.ts 'flow 303 AC5 (amended)… flat --help block is the pre-flow fixture plus exactly those lines' fails at head and passes at base: T9/T12 rewrote the assistant telegram usage line and the assistant summary row and added config set/config show/rights lines (src/cli-registry.ts:456-460,573) that NEW_LINES at src/cli.test.ts:288-295 pins to the flow-540 text.",
+    "problem": "src/cli.test.ts 'flow 303 AC5 (amended)\u2026 flat --help block is the pre-flow fixture plus exactly those lines' fails at head and passes at base: T9/T12 rewrote the assistant telegram usage line and the assistant summary row and added config set/config show/rights lines (src/cli-registry.ts:456-460,573) that NEW_LINES at src/cli.test.ts:288-295 pins to the flow-540 text.",
     "impact": "The branch is red on src/cli.test.ts; CI test:core fails until the pin is updated.",
     "suggested_fix": "Update NEW_LINES in src/cli.test.ts to the new usage text and add the three new lines.",
     "evidence": "research-evidence/verify-tests-to-run-1.txt (fails at head); base run in a scratch base worktree passed",
@@ -655,7 +655,7 @@
     "verification": {
       "verdict": "confirmed",
       "method": "execution",
-      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/daemon-start-state.test.ts -> pass. Live runAssistant against FakeBotApi with deadlineSeconds 600 at start; a row raised 300 s ago is escalated; setAssistantConfigValue('deadlineSeconds','60') while running (loadAssistantConfig now returns 60, the value askViaAssistant would use per request); after several ticks the operator presses Deny. Printed: 'press notice: Denied. | row: {\"status\":\"answered\",\"resolution\":{\"answer\":{\"decision\":\"deny\"},\"decidedBy\":\"operator\",\"reason\":\"telegram\"}}' — the daemon judged the row by the start-time 600 s. Control (-t control): same 300 s-old row with 60 s already in config at daemon start -> 'dropped', reason 'deadline-passed-before-send', nothing sent. The raise direction was not exercised.",
+      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/daemon-start-state.test.ts -> pass. Live runAssistant against FakeBotApi with deadlineSeconds 600 at start; a row raised 300 s ago is escalated; setAssistantConfigValue('deadlineSeconds','60') while running (loadAssistantConfig now returns 60, the value askViaAssistant would use per request); after several ticks the operator presses Deny. Printed: 'press notice: Denied. | row: {\"status\":\"answered\",\"resolution\":{\"answer\":{\"decision\":\"deny\"},\"decidedBy\":\"operator\",\"reason\":\"telegram\"}}' \u2014 the daemon judged the row by the start-time 600 s. Control (-t control): same 300 s-old row with 60 s already in config at daemon start -> 'dropped', reason 'deadline-passed-before-send', nothing sent. The raise direction was not exercised.",
       "verifier": "review-verifier"
     },
     "premise": {
@@ -762,15 +762,15 @@
       "operator": {
         "answer": "uphold",
         "reason": "uphold: add the chat id to the status --json view so AC15 holds as written",
-        "quote": "Uphold — chat id",
+        "quote": "Uphold \u2014 chat id",
         "at": "2026-12-16T05:10:52.376Z",
         "actor": "operator",
         "confirmedVia": "host-question",
         "hostQuestion": {
           "source": "claude-code",
           "ref": "flow541-r1-premise-F-017-b",
-          "questionText": "F-017 (AC15): ты выбрал добавить chat id в `assistant status --json`. Подтверди выбор словом.",
-          "answerText": "Uphold — chat id",
+          "questionText": "F-017 (AC15): \u0442\u044b \u0432\u044b\u0431\u0440\u0430\u043b \u0434\u043e\u0431\u0430\u0432\u0438\u0442\u044c chat id \u0432 `assistant status --json`. \u041f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\u0438 \u0432\u044b\u0431\u043e\u0440 \u0441\u043b\u043e\u0432\u043e\u043c.",
+          "answerText": "Uphold \u2014 chat id",
           "time": "2026-12-16T05:10:52.376Z"
         }
       }
@@ -900,7 +900,7 @@
     "problem": "deliverToSession reports a delivery as taken (`{ sessionId }`, which the host turns into `{opened: true, sessionId}`) as soon as the project's `sendPrompt` returns true. That `true` means only that the prompt request was sent. `useAcpSession.sendPrompt` lets a prompt through on `reg.held` and `reg.hasTurn` alone (useAcpSession.ts:528). It does not check `reg.commands` (a /compact or /rewind in flight, which holds keryx's turn slot) or `reg.heldForCaller` (a load whose caller holds the slot for its own turn). The one other turn-starting path that must not collide with those, `sendTerminalResults`, does check both (useAcpSession.ts:561-562). When keryx then refuses the turn with session-busy, `runTurn`'s onFailed marks the bubble failed and shows \"This session is already running a turn. Edit your message to retry once it finishes.\" in the project. By then the report has already gone out as a success.",
     "impact": "Silent wrong result with a named trigger. The operator approves `project_session_send` while the target project's shown session is compacting, or was just loaded for an issue flow with a hold. The assistant chat tool says the text was sent, but nothing ran in the project. The text sits there as a failed bubble that someone has to notice and resend. Nothing corrects the assistant's answer later, because the delivery report is final (sendToProject.ts doc comment). The queued path (`queuePrompt`) is not hit, because `sendPrompt` returned true first.",
     "suggested_fix": "Give the delivery surface the same gate that `sendTerminalResults` uses. Expose something like `canStartTurn(sessionId)` from useAcpSession: `held && !reg.hasTurn(sid) && !reg.commands.has(sid) && !reg.heldForCaller.has(sid)`. In deliverToSession, queue whenever it is false (`queuePrompt`, answer `queued: true`). The arbiter already passes over heldForCaller and drains the queue when the slot frees. A stricter alternative is to make the delivery's send await keryx's acceptance of the turn before reporting, but ACP gives no early acceptance, so the gate is the practical fix. Add a sendToProject/useAssistantDeliveries test with a surface whose session has a command in flight.",
-    "evidence": "sendToProject.ts:111 returns `{ sessionId }` on `surface.sendPrompt(...)` being true. useAssistantDeliveries.ts builds the surface as `sendPrompt: (text, sessionId) => latest.current.sendPrompt(text, sessionId)`, which is useAcpSession's `sendPrompt` (App.tsx:275 `useAssistantDeliveries(s)`). Its gate at useAcpSession.ts:528 is `!client || !l.initialized || !sessionId || !l.reg.held.has(sessionId) || l.reg.hasTurn(sessionId) || ...`. sessionRegistry.ts:194-196 shows hasTurn = turns ∪ remoteTurns ∪ wakeTurns, with no commands and no heldForCaller. The sibling gate at useAcpSession.ts:561-562 adds `l.reg.commands.has(sessionId) || l.reg.heldForCaller.has(sessionId)`, and its doc comment (useAcpSession.ts:551-553) says keryx holds the session's turn slot for /compact and /rewind. In runTurn (useAcpSession.ts:473-513), the session/prompt request is awaited inside an un-awaited async block, so sendPrompt returns true before keryx answers.",
+    "evidence": "sendToProject.ts:111 returns `{ sessionId }` on `surface.sendPrompt(...)` being true. useAssistantDeliveries.ts builds the surface as `sendPrompt: (text, sessionId) => latest.current.sendPrompt(text, sessionId)`, which is useAcpSession's `sendPrompt` (App.tsx:275 `useAssistantDeliveries(s)`). Its gate at useAcpSession.ts:528 is `!client || !l.initialized || !sessionId || !l.reg.held.has(sessionId) || l.reg.hasTurn(sessionId) || ...`. sessionRegistry.ts:194-196 shows hasTurn = turns \u222a remoteTurns \u222a wakeTurns, with no commands and no heldForCaller. The sibling gate at useAcpSession.ts:561-562 adds `l.reg.commands.has(sessionId) || l.reg.heldForCaller.has(sessionId)`, and its doc comment (useAcpSession.ts:551-553) says keryx holds the session's turn slot for /compact and /rewind. In runTurn (useAcpSession.ts:473-513), the session/prompt request is awaited inside an un-awaited async block, so sendPrompt returns true before keryx answers.",
     "confidence": "medium",
     "file": "apps/desktop/src/assistant/sendToProject.ts",
     "line": 111,
@@ -934,9 +934,9 @@
     "id": "F-022",
     "reviewer": "review-security-code",
     "severity": "major",
-    "problem": "The assistant profile receives the full keryx shell roster plus its three tools. shell_exec (cwd only, no path confinement), shell_job_*, external spawn_subagent runs and MCP use_tool reach any directory, so the chat can edit any project's files directly. R21 says 'The agent never edits a project's files itself' and spec §6.1 says it 'edits no project's files. It acts in a project only through project_session_send.' Nothing enforces that.",
+    "problem": "The assistant profile receives the full keryx shell roster plus its three tools. shell_exec (cwd only, no path confinement), shell_job_*, external spawn_subagent runs and MCP use_tool reach any directory, so the chat can edit any project's files directly. R21 says 'The agent never edits a project's files itself' and spec \u00a76.1 says it 'edits no project's files. It acts in a project only through project_session_send.' Nothing enforces that.",
     "impact": "In trust (non-destructive commands) or auto mode the assistant chat writes, commits or deletes in a registered or unregistered project with no approval, bypassing the project's session, lease, hooks and journal; the PRD injection mitigation (prd.md:185) assumes otherwise.",
-    "suggested_fix": "Either enforce the boundary for the assistant profile (deny shell_exec/shell_job_* and external spawn_subagent runs via a profile-aware acpShellDeniedTools or a reduced roster when input.assistant is set, or force every non-read tool to ask regardless of mode), or amend R21/§6.1 to state that the chat may act outside its workspace under approval and that trust/auto lift it.",
+    "suggested_fix": "Either enforce the boundary for the assistant profile (deny shell_exec/shell_job_* and external spawn_subagent runs via a profile-aware acpShellDeniedTools or a reduced roster when input.assistant is set, or force every non-read tool to ask regardless of mode), or amend R21/\u00a76.1 to state that the chat may act outside its workspace under approval and that trust/auto lift it.",
     "evidence": "shell-roster.ts:128-160 (acpShellDeniedTools denies only ask_user; assistant tools are pushed onto the full buildInteractiveAgentTools roster); interactive-agent-tools.ts:249 shellExecTool(input.cwd, ...); permission-mode.ts:150-153 trust auto-approves non-destructive actions; root confinement only in file tools (interactive-tools.ts:297/409, apply-patch-tool.ts:155); prd.md:133 R21; specification.md:138.",
     "confidence": "medium",
     "file": "src/acp/shell-roster.ts",
@@ -999,15 +999,15 @@
       "operator": {
         "answer": "dismiss",
         "reason": "dismiss: amend R21 and spec 6.1; the chat may act outside its workspace under the permission mode, trust/auto lift approval",
-        "quote": "Dismiss — amend R21",
+        "quote": "Dismiss \u2014 amend R21",
         "at": "2026-12-16T05:11:37.608Z",
         "actor": "operator",
         "confirmedVia": "host-question",
         "hostQuestion": {
           "source": "claude-code",
           "ref": "flow541-r1-premise-F-022-c",
-          "questionText": "F-022: в первом ответе ты выбрал Enforce, во втором — Dismiss (amend R21). Dismiss значит: чат ассистента остаётся с shell_exec без ограничения папки и в режимах trust/auto без вопроса меняет файлы любого проекта и настройки ассистента (в т.ч. Telegram-чат и список допущенных), а R21 и spec 6.1 переписываются. Uphold значит: ограничить эти инструменты в профиле assistant. Какой ответ окончательный?",
-          "answerText": "Dismiss — amend R21",
+          "questionText": "F-022: \u0432 \u043f\u0435\u0440\u0432\u043e\u043c \u043e\u0442\u0432\u0435\u0442\u0435 \u0442\u044b \u0432\u044b\u0431\u0440\u0430\u043b Enforce, \u0432\u043e \u0432\u0442\u043e\u0440\u043e\u043c \u2014 Dismiss (amend R21). Dismiss \u0437\u043d\u0430\u0447\u0438\u0442: \u0447\u0430\u0442 \u0430\u0441\u0441\u0438\u0441\u0442\u0435\u043d\u0442\u0430 \u043e\u0441\u0442\u0430\u0451\u0442\u0441\u044f \u0441 shell_exec \u0431\u0435\u0437 \u043e\u0433\u0440\u0430\u043d\u0438\u0447\u0435\u043d\u0438\u044f \u043f\u0430\u043f\u043a\u0438 \u0438 \u0432 \u0440\u0435\u0436\u0438\u043c\u0430\u0445 trust/auto \u0431\u0435\u0437 \u0432\u043e\u043f\u0440\u043e\u0441\u0430 \u043c\u0435\u043d\u044f\u0435\u0442 \u0444\u0430\u0439\u043b\u044b \u043b\u044e\u0431\u043e\u0433\u043e \u043f\u0440\u043e\u0435\u043a\u0442\u0430 \u0438 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438 \u0430\u0441\u0441\u0438\u0441\u0442\u0435\u043d\u0442\u0430 (\u0432 \u0442.\u0447. Telegram-\u0447\u0430\u0442 \u0438 \u0441\u043f\u0438\u0441\u043e\u043a \u0434\u043e\u043f\u0443\u0449\u0435\u043d\u043d\u044b\u0445), \u0430 R21 \u0438 spec 6.1 \u043f\u0435\u0440\u0435\u043f\u0438\u0441\u044b\u0432\u0430\u044e\u0442\u0441\u044f. Uphold \u0437\u043d\u0430\u0447\u0438\u0442: \u043e\u0433\u0440\u0430\u043d\u0438\u0447\u0438\u0442\u044c \u044d\u0442\u0438 \u0438\u043d\u0441\u0442\u0440\u0443\u043c\u0435\u043d\u0442\u044b \u0432 \u043f\u0440\u043e\u0444\u0438\u043b\u0435 assistant. \u041a\u0430\u043a\u043e\u0439 \u043e\u0442\u0432\u0435\u0442 \u043e\u043a\u043e\u043d\u0447\u0430\u0442\u0435\u043b\u044c\u043d\u044b\u0439?",
+          "answerText": "Dismiss \u2014 amend R21",
           "time": "2026-12-16T05:11:37.608Z"
         }
       }
@@ -1073,10 +1073,10 @@
     "id": "F-025",
     "reviewer": "review-highload",
     "severity": "minor",
-    "problem": "A delivery the view has already taken is still timed out as if nobody took it. `take_delivery` leaves the delivery at the head and does not mark it claimed. The 45 s timer starts at queue time and also covers opening the project and starting its keryx. The view takes the text once its session is ready. If it then awaits `newSession()` (deliverToSession, `newSession: true`) or is slow to report, the timer can fire first. The host then drops the delivery and answers keryx `timeout: … nothing was sent`. The view still submits the text, and its `assistant_delivery_result` returns false, which useAssistantDeliveries ignores.",
+    "problem": "A delivery the view has already taken is still timed out as if nobody took it. `take_delivery` leaves the delivery at the head and does not mark it claimed. The 45 s timer starts at queue time and also covers opening the project and starting its keryx. The view takes the text once its session is ready. If it then awaits `newSession()` (deliverToSession, `newSession: true`) or is slow to report, the timer can fire first. The host then drops the delivery and answers keryx `timeout: \u2026 nothing was sent`. The view still submits the text, and its `assistant_delivery_result` returns false, which useAssistantDeliveries ignores.",
     "impact": "Trigger: a cold project open plus a slow `session/new`, together past 45 s. keryx is told the text was not sent although the project session received it. A retry by the agent or operator, which the reason invites, delivers it a second time. The dev bridge has the same shape (`leaveLine(target, id)` in the timer).",
     "suggested_fix": "Mark a delivery claimed in `take_delivery` (store `taken_at`). When the timer fires for a claimed delivery, wait for the view's report for a short grace period. If none comes, answer with a reason that does not claim `nothing was sent`, for example `unknown: the project's session took the text but did not confirm`. Alternatively, start the 45 s clock at the view's take rather than at queue time, and keep a separate open-and-ready deadline. Mirror the change in dev/bridge.ts.",
-    "evidence": "assistant_chat.rs: `take_delivery(&self, …)` clones the front request without changing state. In `assistant_send_to_project`, `if waited.is_err() { … drop_delivery(&target, id); }` follows `waiter.recv_timeout(DELIVERY_TIMEOUT)`, and `outcome_of` maps Timeout to `timeout: … nothing was sent`. useAssistantDeliveries.ts:57-66 runs take, then `await deliverToSession(...)`, then `await assistantDeliveryResult(delivery.id, report)`, and ignores the boolean result. sendToProject.ts:101 has `await surface.newSession()` with no deadline of its own.",
+    "evidence": "assistant_chat.rs: `take_delivery(&self, \u2026)` clones the front request without changing state. In `assistant_send_to_project`, `if waited.is_err() { \u2026 drop_delivery(&target, id); }` follows `waiter.recv_timeout(DELIVERY_TIMEOUT)`, and `outcome_of` maps Timeout to `timeout: \u2026 nothing was sent`. useAssistantDeliveries.ts:57-66 runs take, then `await deliverToSession(...)`, then `await assistantDeliveryResult(delivery.id, report)`, and ignores the boolean result. sendToProject.ts:101 has `await surface.newSession()` with no deadline of its own.",
     "confidence": "medium",
     "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
     "line": 442,
@@ -1102,7 +1102,7 @@
     "problem": "Two orders disagree when two views start the chat at once. Ownership follows which blocking worker reaches `attach` last. Which start may launch follows `begin_start` epochs, numbered when each command was invoked. `start_or_attach` treats a lower epoch as superseded: `stop_older` refuses it with START_SUPERSEDED, even though for the shared channel the newer start is the same process. The bad interleaving: view B (epoch 2) attaches, view A (epoch 1) attaches and becomes owner, then A reaches the start lock first and gets START_SUPERSEDED. B launches the process and is answered `attached: false`, but B has already been sent DETACHED.",
     "impact": "Trigger: two views mount AssistantView with no process running, for example two windows opening the assistant view at about the same moment. The process ends up running with no view driving it. The owner shows `exited` with \"A newer keryx start for this window replaced this one\". The other view shows `detached`. The operator has to press Restart, which kills and relaunches, or Use here. Nothing is lost, but the chat is unusable until then.",
     "suggested_fix": "For the app-wide channel, a superseded start should attach rather than fail. In `start_or_attach`, if the refusal is START_SUPERSEDED, wait for the newer start under the start lock and return `Ok(None)`. Or skip the epoch check for this key and order only by the start lock. Also call `attach` while holding the key's start lock, so ownership and launch are ordered the same way.",
-    "evidence": "assistant_chat.rs:364 calls attach in the spawn_blocking body, before line 368's `start_or_attach(CHANNEL, start, …)`. `start` comes from `begin_start(CHANNEL)`, called in the async command before spawn_blocking. bridge.rs `refusal` returns START_SUPERSEDED when `e.started > start`, and `start_or_attach` calls `stop_older` only after the `session(key)` check, so the first worker to reach the lock with the older epoch is refused. useAssistantChat.ts:250-253 drops the client on DETACHED, and lines 311-314 surface a start error as `exited` only when still current.",
+    "evidence": "assistant_chat.rs:364 calls attach in the spawn_blocking body, before line 368's `start_or_attach(CHANNEL, start, \u2026)`. `start` comes from `begin_start(CHANNEL)`, called in the async command before spawn_blocking. bridge.rs `refusal` returns START_SUPERSEDED when `e.started > start`, and `start_or_attach` calls `stop_older` only after the `session(key)` check, so the first worker to reach the lock with the older epoch is refused. useAssistantChat.ts:250-253 drops the client on DETACHED, and lines 311-314 surface a start error as `exited` only when still current.",
     "confidence": "medium",
     "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
     "line": 364,
@@ -1166,8 +1166,8 @@
       "question": "This tool uses the shared listProjects refresh like serve and the session feed do. A hung network mount stalls all of them alike. Keep it consistent, or special-case this tool anyway?",
       "operator": {
         "answer": "uphold",
-        "reason": "uphold — bound or special-case the refresh in this tool anyway",
-        "quote": "Special-case it — uphold — bound or special-case the refresh in this tool anyway",
+        "reason": "uphold \u2014 bound or special-case the refresh in this tool anyway",
+        "quote": "Special-case it \u2014 uphold \u2014 bound or special-case the refresh in this tool anyway",
         "at": "2026-12-16T05:09:34.789Z",
         "actor": "operator",
         "confirmedVia": "host-question",
@@ -1175,7 +1175,7 @@
           "source": "claude-code",
           "ref": "flow541-r1-premise-F-027",
           "questionText": "F-027: This tool uses the shared listProjects refresh like serve and the session feed do. A hung network mount stalls all of them alike. Keep it consistent, or special-case this tool anyway?",
-          "answerText": "Special-case it — uphold — bound or special-case the refresh in this tool anyway",
+          "answerText": "Special-case it \u2014 uphold \u2014 bound or special-case the refresh in this tool anyway",
           "time": "2026-12-16T05:09:34.789Z"
         }
       }
@@ -1316,7 +1316,7 @@
     "reviewer": "review-logic",
     "severity": "minor",
     "problem": "`projects_list` returns `name: sanitizeForDisplay(entry.displayName)` and `path: sanitizeForDisplay(entry.path)` (line 169), and `sessions_list` returns a sanitized `project` (line 194). `resolveProject` matches only the raw `entry.path` and `entry.displayName`. A registered path or name that holds a control character is therefore shown to the model in a form `project_session_send` cannot match.",
-    "impact": "Trigger: a registered project whose directory name contains a control character. This is the case the sanitizing was added for (project-registry.ts:628-634). The model copies the path from `projects_list`, as the tool description tells it to, and gets '\"…\" is not in the project registry'. If the name is also shared, the ambiguity error tells it to 'pass the project's path', which fails in the same way. Only the projectId still works.",
+    "impact": "Trigger: a registered project whose directory name contains a control character. This is the case the sanitizing was added for (project-registry.ts:628-634). The model copies the path from `projects_list`, as the tool description tells it to, and gets '\"\u2026\" is not in the project registry'. If the name is also shared, the ambiguity error tells it to 'pass the project's path', which fails in the same way. Only the projectId still works.",
     "suggested_fix": "Also match `sanitizeForDisplay(entry.path) === requested` and `sanitizeForDisplay(entry.displayName).toLowerCase() === wanted`, keeping the ambiguity check. Or tell the model to use `projectId` and make the ambiguity error name the projectIds rather than the paths.",
     "evidence": "src/acp/assistant-tools.ts:98-114 (resolveProject), 169, 194; src/lib/project-registry.ts:635 (sanitizeForDisplay strips C0/C1 controls).",
     "confidence": "high",
@@ -1384,7 +1384,7 @@
     "confidence": "high",
     "file": "apps/desktop/src/assistant/settings/AssistantSettings.tsx",
     "line": 58,
-    "quote": "<Button variant=\"primary\" type=\"button\" disabled={busy !== null} onClick={() => void run(\"start\")}>{busy === \"start\" ? \"Starting…\" : \"Start\"}</Button>",
+    "quote": "<Button variant=\"primary\" type=\"button\" disabled={busy !== null} onClick={() => void run(\"start\")}>{busy === \"start\" ? \"Starting\u2026\" : \"Start\"}</Button>",
     "locator": {
       "state": "derived",
       "method": "exact",
@@ -1399,7 +1399,7 @@
       "intent_signals": [
         {
           "ref": "apps/desktop/src/project/TelegramServeSettings.tsx:108",
-          "says": "existing Integrations → Telegram section renders its Start service button as variant=\"primary\""
+          "says": "existing Integrations \u2192 Telegram section renders its Start service button as variant=\"primary\""
         },
         {
           "ref": "apps/desktop/src/project/TelegramBotSettings.tsx:211",
@@ -1412,28 +1412,28 @@
       ],
       "practice_sources": [
         {
-          "name": "apps/desktop/DESIGN.md:62 — How many primaries",
+          "name": "apps/desktop/DESIGN.md:62 \u2014 How many primaries",
           "says": "one primary per dialog or panel; read with the existing Settings tabs, a settings section has been treated as the panel"
         }
       ],
-      "reasoning": "The Assistant tab follows the per-section save pattern the existing Settings tabs already use: Integrations → Telegram shows a primary Start beside a primary Connect bot, all predating this branch. Demoting only this tab's saves would make it differ from its siblings; if the rule is to be read per tab, that is a Settings-wide change, not this tab's defect.",
-      "question": "The Assistant tab has one primary per section, as Integrations → Telegram and GitHub settings already do. Keep the per-section primaries, or demote them here (and later in the sibling tabs) to one primary per tab?",
+      "reasoning": "The Assistant tab follows the per-section save pattern the existing Settings tabs already use: Integrations \u2192 Telegram shows a primary Start beside a primary Connect bot, all predating this branch. Demoting only this tab's saves would make it differ from its siblings; if the rule is to be read per tab, that is a Settings-wide change, not this tab's defect.",
+      "question": "The Assistant tab has one primary per section, as Integrations \u2192 Telegram and GitHub settings already do. Keep the per-section primaries, or demote them here (and later in the sibling tabs) to one primary per tab?",
       "options": [
-        "dismiss — per-section primaries, as the sibling Settings tabs",
-        "uphold — one primary per tab here; the sibling tabs follow separately"
+        "dismiss \u2014 per-section primaries, as the sibling Settings tabs",
+        "uphold \u2014 one primary per tab here; the sibling tabs follow separately"
       ],
       "operator": {
         "answer": "dismiss",
         "reason": "dismiss: per-section primaries, as the sibling Settings tabs",
-        "quote": "Dismiss — per section",
+        "quote": "Dismiss \u2014 per section",
         "at": "2026-12-16T05:10:53.186Z",
         "actor": "operator",
         "confirmedVia": "host-question",
         "hostQuestion": {
           "source": "claude-code",
           "ref": "flow541-r1-premise-F-035-b",
-          "questionText": "F-035 (кнопки на вкладке Assistant): ты выбрал оставить по одной основной кнопке на секцию, как в соседних вкладках. Подтверди выбор словом.",
-          "answerText": "Dismiss — per section",
+          "questionText": "F-035 (\u043a\u043d\u043e\u043f\u043a\u0438 \u043d\u0430 \u0432\u043a\u043b\u0430\u0434\u043a\u0435 Assistant): \u0442\u044b \u0432\u044b\u0431\u0440\u0430\u043b \u043e\u0441\u0442\u0430\u0432\u0438\u0442\u044c \u043f\u043e \u043e\u0434\u043d\u043e\u0439 \u043e\u0441\u043d\u043e\u0432\u043d\u043e\u0439 \u043a\u043d\u043e\u043f\u043a\u0435 \u043d\u0430 \u0441\u0435\u043a\u0446\u0438\u044e, \u043a\u0430\u043a \u0432 \u0441\u043e\u0441\u0435\u0434\u043d\u0438\u0445 \u0432\u043a\u043b\u0430\u0434\u043a\u0430\u0445. \u041f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\u0438 \u0432\u044b\u0431\u043e\u0440 \u0441\u043b\u043e\u0432\u043e\u043c.",
+          "answerText": "Dismiss \u2014 per section",
           "time": "2026-12-16T05:10:53.186Z"
         }
       }
@@ -1501,13 +1501,13 @@
     "reviewer": "review-ui-ux",
     "severity": "minor",
     "problem": "The section shows the loading row whenever `status` is null. When `api.status()` rejects, AssistantSettings keeps `status` null and sets `statusError`, so the Telegram section spins with aria-busy indefinitely; only the Process section above carries the error and Retry.",
-    "impact": "With no bundled keryx or a timed-out status read, the Telegram block reads 'Checking the Telegram status…' forever and screen readers hear a busy region that never settles. State: error shown as loading (ui-anti-slop: missing error state, secondary view).",
+    "impact": "With no bundled keryx or a timed-out status read, the Telegram block reads 'Checking the Telegram status\u2026' forever and screen readers hear a busy region that never settles. State: error shown as loading (ui-anti-slop: missing error state, secondary view).",
     "suggested_fix": "Pass `statusError` to TelegramSection and render 'Telegram status unavailable (see Process above)' instead of the spinner when it is set; keep the editable fields usable.",
     "evidence": "AssistantSettings.tsx readStatus catch sets statusError only; TelegramSection receives `status` but not `statusError` and branches `{!status ? (<loading row>) : (...)}`.",
     "confidence": "high",
     "file": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
     "line": 170,
-    "quote": "<div className=\"loading-row\" role=\"status\" aria-busy=\"true\"><Spinner /> Checking the Telegram status…</div>",
+    "quote": "<div className=\"loading-row\" role=\"status\" aria-busy=\"true\"><Spinner /> Checking the Telegram status\u2026</div>",
     "locator": {
       "state": "derived",
       "method": "exact",
@@ -1743,9 +1743,9 @@
     "reviewer": "review-layout",
     "severity": "minor",
     "problem": "SettingsField puts the hint and the error after the `<label className=\"field\">`, inside a classless `<div>`. In the sibling pattern (ProvidersDialog.tsx:486-495) they sit inside the label, so `.field`'s grid (`gap: 6px`) stacks them 6px under the control. Here they fall out of that grid, which has two effects. (1) Spacing: the hint starts after the label's `margin: 0 0 var(--sp-3)` (12px), and the next field starts after `.settings-group`'s `gap: var(--sp-3)` (12px). The hint is therefore as close to the next field's label as to its own input. (2) Flow: `.field-hint` and `.field-error` set no `display` (components.css:78-80), so both are inline spans in one line box, with no whitespace between them in the JSX.",
-    "impact": "Every field of Settings → Assistant (Bot token, Chat id, Allowed user ids, Topic name, Triage tier, Judgement tier, Deadline) shows help text that reads as belonging equally to the field below it. In the refusal state of ModelTimingSection and TelegramSection, a refused field keeps its edit, so `changed(key)` stays true. The hint then reads `Saved: …` and renders on the same line as the error, glued together, e.g. `Saved: not setChat id: …` (muted and danger colours, no separator).",
+    "impact": "Every field of Settings \u2192 Assistant (Bot token, Chat id, Allowed user ids, Topic name, Triage tier, Judgement tier, Deadline) shows help text that reads as belonging equally to the field below it. In the refusal state of ModelTimingSection and TelegramSection, a refused field keeps its edit, so `changed(key)` stays true. The hint then reads `Saved: \u2026` and renders on the same line as the error, glued together, e.g. `Saved: not setChat id: \u2026` (muted and danger colours, no separator).",
     "suggested_fix": "Keep the hint and the error outside the label (that keeps them out of the accessible name) but give them a grid. For example, make the wrapper `<div className=\"settings-field\">` with `.settings-field { display: grid; gap: 6px; }` and set `.settings-field > .field { margin: 0; }`, the same move `.field-row .field { margin: 0; }` makes. Hint and error then each take a 6px-spaced row under the control.",
-    "evidence": "CSS arithmetic from the declared rules: components.css:76 `.field { display: grid; gap: 6px; margin: 0 0 var(--sp-3); }`, styles.css:773 `.settings-group { display: grid; gap: var(--sp-3); }`, tokens.css:21 `--sp-3: 12px`. That gives input bottom → hint 12px and hint → next label 12px. In the sibling pattern it is 6px and 12px. Rendered check: screenshot t14-8-settings-telegram-saved.jpg (Desktop dev:browser, WebKit, downscaled). In image pixels, Chat id input bottom → hint text top ≈13px and hint text bottom → \"Allowed user ids\" label top ≈13px. The 1:1 ratio does not depend on the unknown scale. The inline run-together in the refusal state follows from the markup and the missing `display` rule. No screenshot of the error state exists, so that half is unverified. Settle with `bun run dev:browser` at 800x600, Settings → Assistant, enter chat id `0x`, Save Telegram, then read the rects of `.field-hint` and `.field-error` in that field: same `top` means one line.",
+    "evidence": "CSS arithmetic from the declared rules: components.css:76 `.field { display: grid; gap: 6px; margin: 0 0 var(--sp-3); }`, styles.css:773 `.settings-group { display: grid; gap: var(--sp-3); }`, tokens.css:21 `--sp-3: 12px`. That gives input bottom \u2192 hint 12px and hint \u2192 next label 12px. In the sibling pattern it is 6px and 12px. Rendered check: screenshot t14-8-settings-telegram-saved.jpg (Desktop dev:browser, WebKit, downscaled). In image pixels, Chat id input bottom \u2192 hint text top \u224813px and hint text bottom \u2192 \"Allowed user ids\" label top \u224813px. The 1:1 ratio does not depend on the unknown scale. The inline run-together in the refusal state follows from the markup and the missing `display` rule. No screenshot of the error state exists, so that half is unverified. Settle with `bun run dev:browser` at 800x600, Settings \u2192 Assistant, enter chat id `0x`, Save Telegram, then read the rects of `.field-hint` and `.field-error` in that field: same `top` means one line.",
     "confidence": "medium",
     "file": "apps/desktop/src/assistant/settings/SettingsField.tsx",
     "line": 30,
@@ -2291,16 +2291,16 @@
       ],
       "operator": {
         "answer": "uphold",
-        "reason": "uphold: the assistant gets its own provider and model, chosen in Settings → Assistant; no rememberModel into the shell config",
-        "quote": "Uphold — own model",
+        "reason": "uphold: the assistant gets its own provider and model, chosen in Settings \u2192 Assistant; no rememberModel into the shell config",
+        "quote": "Uphold \u2014 own model",
         "at": "2026-12-16T05:10:52.781Z",
         "actor": "operator",
         "confirmedVia": "host-question",
         "hostQuestion": {
           "source": "claude-code",
           "ref": "flow541-r1-premise-F-064-b",
-          "questionText": "F-064 (модель чата): ты ответил «Отдельно выбирать в сеттингах провайдер и модель» — у ассистента свои провайдер и модель, выбираются в Settings → Assistant, выбор в чате не меняет модель shell и проектов. Подтверди выбор словом.",
-          "answerText": "Uphold — own model",
+          "questionText": "F-064 (\u043c\u043e\u0434\u0435\u043b\u044c \u0447\u0430\u0442\u0430): \u0442\u044b \u043e\u0442\u0432\u0435\u0442\u0438\u043b \u00ab\u041e\u0442\u0434\u0435\u043b\u044c\u043d\u043e \u0432\u044b\u0431\u0438\u0440\u0430\u0442\u044c \u0432 \u0441\u0435\u0442\u0442\u0438\u043d\u0433\u0430\u0445 \u043f\u0440\u043e\u0432\u0430\u0439\u0434\u0435\u0440 \u0438 \u043c\u043e\u0434\u0435\u043b\u044c\u00bb \u2014 \u0443 \u0430\u0441\u0441\u0438\u0441\u0442\u0435\u043d\u0442\u0430 \u0441\u0432\u043e\u0438 \u043f\u0440\u043e\u0432\u0430\u0439\u0434\u0435\u0440 \u0438 \u043c\u043e\u0434\u0435\u043b\u044c, \u0432\u044b\u0431\u0438\u0440\u0430\u044e\u0442\u0441\u044f \u0432 Settings \u2192 Assistant, \u0432\u044b\u0431\u043e\u0440 \u0432 \u0447\u0430\u0442\u0435 \u043d\u0435 \u043c\u0435\u043d\u044f\u0435\u0442 \u043c\u043e\u0434\u0435\u043b\u044c shell \u0438 \u043f\u0440\u043e\u0435\u043a\u0442\u043e\u0432. \u041f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\u0438 \u0432\u044b\u0431\u043e\u0440 \u0441\u043b\u043e\u0432\u043e\u043c.",
+          "answerText": "Uphold \u2014 own model",
           "time": "2026-12-16T05:10:52.781Z"
         }
       }
@@ -2382,8 +2382,8 @@
       "question": "The host forwards stale replies, but each owner's unique id prefix makes the client drop them. Dismiss, or also require the Rust host to drop them?",
       "operator": {
         "answer": "dismiss",
-        "reason": "dismiss — the client already drops stale replies by the owner's unique id prefix",
-        "quote": "Dismiss — dismiss — the client already drops stale replies by the owner's unique id prefix",
+        "reason": "dismiss \u2014 the client already drops stale replies by the owner's unique id prefix",
+        "quote": "Dismiss \u2014 dismiss \u2014 the client already drops stale replies by the owner's unique id prefix",
         "at": "2026-12-16T05:09:35.144Z",
         "actor": "operator",
         "confirmedVia": "host-question",
@@ -2391,14 +2391,14 @@
           "source": "claude-code",
           "ref": "flow541-r1-premise-F-066",
           "questionText": "F-066: The host forwards stale replies, but each owner's unique id prefix makes the client drop them. Dismiss, or also require the Rust host to drop them?",
-          "answerText": "Dismiss — dismiss — the client already drops stale replies by the owner's unique id prefix",
+          "answerText": "Dismiss \u2014 dismiss \u2014 the client already drops stale replies by the owner's unique id prefix",
           "time": "2026-12-16T05:09:35.144Z"
         }
       }
     },
     "disposition": {
       "state": "dismissed-incorrect",
-      "evidence": "operator (host-question claude-code:flow541-r1-premise-F-066, 2026-12-16T05:09:35.144Z) on the premise question: dismiss — the client already drops stale replies by the owner's unique id prefix"
+      "evidence": "operator (host-question claude-code:flow541-r1-premise-F-066, 2026-12-16T05:09:35.144Z) on the premise question: dismiss \u2014 the client already drops stale replies by the owner's unique id prefix"
     }
   },
   {
@@ -2740,13 +2740,13 @@
       "reasoning": "The growth is by construction: one stored session id, loaded forever, with no New chat. Whether the assistant is one perpetual conversation or offers new ones (or rotates after a bound) is a product choice the spec leaves open; the suggested fix is a new user-facing action, not a correction of code that contradicts a requirement.",
       "question": "The assistant chat is one conversation for the life of the install, replayed in full on every attach. Add a New chat action (or a rotation bound), or keep one perpetual conversation for now?",
       "options": [
-        "uphold — add a New chat action (or a stated rotation bound) in this flow",
-        "dismiss — one perpetual conversation is intended for this phase; revisit when the transcript size is measured"
+        "uphold \u2014 add a New chat action (or a stated rotation bound) in this flow",
+        "dismiss \u2014 one perpetual conversation is intended for this phase; revisit when the transcript size is measured"
       ],
       "operator": {
         "answer": "uphold",
-        "reason": "uphold — add a New chat action (or a stated rotation bound) in this flow",
-        "quote": "Add New chat — uphold — add a New chat action (or a stated rotation bound) in this flow",
+        "reason": "uphold \u2014 add a New chat action (or a stated rotation bound) in this flow",
+        "quote": "Add New chat \u2014 uphold \u2014 add a New chat action (or a stated rotation bound) in this flow",
         "at": "2026-12-16T05:09:34.072Z",
         "actor": "operator",
         "confirmedVia": "host-question",
@@ -2754,7 +2754,7 @@
           "source": "claude-code",
           "ref": "flow541-r1-premise-F-079",
           "questionText": "F-079: The assistant chat is one conversation for the life of the install, replayed in full on every attach. Add a New chat action (or a rotation bound), or keep one perpetual conversation for now?",
-          "answerText": "Add New chat — uphold — add a New chat action (or a stated rotation bound) in this flow",
+          "answerText": "Add New chat \u2014 uphold \u2014 add a New chat action (or a stated rotation bound) in this flow",
           "time": "2026-12-16T05:09:34.072Z"
         }
       }
@@ -3277,7 +3277,7 @@
     "id": "F-101",
     "reviewer": "review-layout",
     "severity": "info",
-    "problem": "Unverified. Below 900px, a width the native app reaches (tauri.conf.json minWidth 720, minHeight 480), assistant.css stacks the status panel under the chat at `max-height: 40vh`. The chat's transcript is the only flexible item (`.transcript-wrap { flex: 1; min-height: 0 }`). Arithmetic for the standalone view at 720x480: 480 − 40 titlebar − 52 head − 192 status panel ≈ 196px for the chat column. The composer dock alone is about 76px (from the screenshots). That leaves about 120px for banners and transcript. A status banner (tooOld or exited, with a button) plus an inline AskUserCard or a QueuePanel in the composer dock would push the transcript to 0px while those surfaces show.",
+    "problem": "Unverified. Below 900px, a width the native app reaches (tauri.conf.json minWidth 720, minHeight 480), assistant.css stacks the status panel under the chat at `max-height: 40vh`. The chat's transcript is the only flexible item (`.transcript-wrap { flex: 1; min-height: 0 }`). Arithmetic for the standalone view at 720x480: 480 \u2212 40 titlebar \u2212 52 head \u2212 192 status panel \u2248 196px for the chat column. The composer dock alone is about 76px (from the screenshots). That leaves about 120px for banners and transcript. A status banner (tooOld or exited, with a button) plus an inline AskUserCard or a QueuePanel in the composer dock would push the transcript to 0px while those surfaces show.",
     "impact": "In a small native window, the assistant's conversation may be invisible while the user answers an inline ask or reads a status banner. This is a claim with no measurement.",
     "suggested_fix": "Measure first. If the collapse is real, give the stacked status panel a smaller cap (for example `max-height: min(40vh, 160px)`), or let it collapse to its head below a height threshold. That keeps a minimum transcript height. Another option is a `min-height` on the transcript wrap in the assistant chat.",
     "evidence": "No layout engine was run (read-only dispatch, exec_budget_s 0). The figures are CSS arithmetic: assistant.css `@media (max-width: 899px) { ... .assistant-side { max-height: 40vh; ... } }`, styles.css `.settings-head { min-height: 52px }`, `--titlebar-h: 40px`, styles.css `.transcript-wrap { flex: 1; min-height: 0; position: relative; }`. The screenshots do not cover the stacked layout. They are labelled 800x600 but show the two-column layout, which the 899px query should not produce at an 800 CSS-px viewport. Most likely they were downscaled from about 1024 px wide, since the 320px column measures about 250px in the 800px image. To settle it: in dev:browser, at a CSS viewport of 720x480 and 800x600, show the tooOld banner and an inline ask, then read `getBoundingClientRect().height` of `.assistant-chat .transcript-wrap`.",
@@ -3300,7 +3300,7 @@
     "problem": "`readPipedStdin` (rights set) keeps every stdin chunk in memory until EOF, with no byte cap and no time limit. The rights document is a few KB. Nothing stops `keryx assistant rights set` from buffering an endless or very large pipe before JSON.parse ever runs. The token path at line 161 has the same shape.",
     "impact": "Trigger: the operator pipes the wrong thing, for example a log, `yes`, or a stream that never closes. The CLI process grows memory until it is killed, or it waits forever. No shared state is damaged: the lock is taken only after the read, so a hung reader blocks no other writer. Both Desktop callers bound it from outside: assistant.rs runs the CLI with SETTINGS_TIMEOUT 30 s and writes a fixed buffer, then closes stdin, and bridge.ts aborts after 30 s. So only a hand-typed misuse reaches it. Info: no concurrent or load trigger, and the damage stays inside one operator's own process.",
     "suggested_fix": "Cap the read: stop and throw once the buffered total passes a fixed limit, for example 256 KB for rights and 4 KB for a token. Report it as \"the rights document is larger than N KB; nothing was written\" (exit 2). Optional: share one bounded reader between readPipedStdin and the piped branch of readSecretFromStdin.",
-    "evidence": "assistant.ts:382-388 readPipedStdin: `const chunks: Buffer[] = []; for await (...) chunks.push(...)`, then `Buffer.concat(chunks)`, with no size check. runRightsSet calls `(deps.readInput ?? readPipedStdin)()` before replaceRightsFile takes the lock (rights-write.ts replaceRightsFile → withFileLock). assistant.ts:161 has the same loop for the token. Counterparts: apps/desktop/src-tauri/src/assistant.rs:95 SETTINGS_TIMEOUT 30 s, :256-264 stdin piped then dropped (closed); apps/desktop/dev/bridge.ts:812 AbortSignal.timeout(30_000).",
+    "evidence": "assistant.ts:382-388 readPipedStdin: `const chunks: Buffer[] = []; for await (...) chunks.push(...)`, then `Buffer.concat(chunks)`, with no size check. runRightsSet calls `(deps.readInput ?? readPipedStdin)()` before replaceRightsFile takes the lock (rights-write.ts replaceRightsFile \u2192 withFileLock). assistant.ts:161 has the same loop for the token. Counterparts: apps/desktop/src-tauri/src/assistant.rs:95 SETTINGS_TIMEOUT 30 s, :256-264 stdin piped then dropped (closed); apps/desktop/dev/bridge.ts:812 AbortSignal.timeout(30_000).",
     "confidence": "high",
     "file": "src/commands/assistant.ts",
     "line": null,
@@ -3427,7 +3427,7 @@
     "severity": "info",
     "problem": "Each waiting `send_to_project` holds one blocking-pool thread for up to 45 s. The cap is 16 per target view times the open views, which is well under the tokio blocking pool's default of 512, so this does not exhaust the pool. A `tokio::sync::oneshot` with `tokio::time::timeout` would wait without holding a thread.",
     "impact": "No failure at any load the code allows. Each waiting send costs one parked OS thread.",
-    "suggested_fix": "Optional: replace the `mpsc::sync_channel(1)` reply with `tokio::sync::oneshot` and await it under `tokio::time::timeout(DELIVERY_TIMEOUT, …)`.",
+    "suggested_fix": "Optional: replace the `mpsc::sync_channel(1)` reply with `tokio::sync::oneshot` and await it under `tokio::time::timeout(DELIVERY_TIMEOUT, \u2026)`.",
     "evidence": "assistant_chat.rs queue_delivery creates `mpsc::sync_channel(1)`; assistant_send_to_project waits on it via spawn_blocking; MAX_DELIVERIES_PER_VIEW = 16.",
     "confidence": "high",
     "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
@@ -3605,7 +3605,7 @@
     "id": "F-117",
     "reviewer": "review-layout",
     "severity": "info",
-    "problem": "The 320px status column reuses `.settings-row`, which was designed for the 780px settings panel. Inside the column, a row's content box is 320 − 1 (inline-start border) − 2×12 (`.assistant-side-body` padding) − 2×16 − 2 (row padding and border) = 261px. `.settings-row-text` has `flex: 1 1 220px`, so 220 + 16 (gap) + any badge wider than 25px exceeds 261. Every row with a badge (Process, each session's `N pending`, each pending request's status) wraps the badge onto a line of its own.",
+    "problem": "The 320px status column reuses `.settings-row`, which was designed for the 780px settings panel. Inside the column, a row's content box is 320 \u2212 1 (inline-start border) \u2212 2\u00d712 (`.assistant-side-body` padding) \u2212 2\u00d716 \u2212 2 (row padding and border) = 261px. `.settings-row-text` has `flex: 1 1 220px`, so 220 + 16 (gap) + any badge wider than 25px exceeds 261. Every row with a badge (Process, each session's `N pending`, each pending request's status) wraps the badge onto a line of its own.",
     "impact": "Each status card is one line taller than its content needs, so the column fits fewer sessions on screen. t14-1 shows this for `stopped` and each `0 pending`. It is a flex-wrap fallback working as written, not a clip, so it is no defect under the table. Reported for review-ui-ux.",
     "suggested_fix": "Under `.assistant-side`, give `.settings-row-text` a smaller basis (`flex: 1 1 0`) so the badge stays on the title's line, or place the badge in the title row.",
     "evidence": "Arithmetic from assistant.css:9/12-14/21 and styles.css:775-776. Confirmed visually in t14-1-chat-connected.jpg, where every badge sits on its own line under the row's text. No rects were read.",
@@ -3625,7 +3625,7 @@
     "id": "F-118",
     "reviewer": "review-layout",
     "severity": "info",
-    "problem": "Unverified. Below 900px the status column stacks under the chat and takes up to 40vh. Every window width the app allows from 720px to 899px lands here. At the 720x480 window floor, inside a project window: 480 − ~38 (project top bar, t14-8) − 52 (`.settings-head` min-height) − 192 (40vh) leaves ~198px for `.assistant-chat`. The composer dock (~87px box in t14-1 at its scale, plus `padding-bottom: 8px`) and `.session-banners` top padding (12px) leave the transcript about 90-100px, roughly four lines.",
+    "problem": "Unverified. Below 900px the status column stacks under the chat and takes up to 40vh. Every window width the app allows from 720px to 899px lands here. At the 720x480 window floor, inside a project window: 480 \u2212 ~38 (project top bar, t14-8) \u2212 52 (`.settings-head` min-height) \u2212 192 (40vh) leaves ~198px for `.assistant-chat`. The composer dock (~87px box in t14-1 at its scale, plus `padding-bottom: 8px`) and `.session-banners` top padding (12px) leave the transcript about 90-100px, roughly four lines.",
     "impact": "At the smallest window the app permits, the chat (the view's main surface) shows about four lines of transcript, while the status list keeps 192px. Nothing is clipped (both regions scroll), so the layout-rendering table rates this as no defect. It is reported for review-ui-ux and for the author's choice of 40vh.",
     "suggested_fix": "If it measures as cramped, cap the stacked status at a smaller share (`max-height: min(40vh, 160px)`), or make the status section collapsible in the stacked layout.",
     "evidence": "assistant.css:9 and :23-26, styles.css:452 (`.composer-dock`), styles.css:305 (`.session-banners`), tauri.conf.json `minWidth 720 / minHeight 480`. Heights of the top bar and composer are read off downscaled screenshots, so they are estimates. Settle with `bun run dev:browser` at 720x480: read the `.assistant-chat` rect and the rect of the transcript scroller inside it.",
@@ -3652,7 +3652,7 @@
     "confidence": "low",
     "file": "apps/desktop/src/assistant/AssistantStatus.tsx",
     "line": 130,
-    "quote": "<div className=\"settings-row-help\">{s.project} · {s.source}</div>",
+    "quote": "<div className=\"settings-row-help\">{s.project} \u00b7 {s.source}</div>",
     "locator": {
       "state": "derived",
       "method": "exact",
@@ -3665,10 +3665,10 @@
     "id": "F-120",
     "reviewer": "review-highload",
     "severity": "info",
-    "problem": "This is the view-side half of slice-03's assistant-takeover-replays-inflight-send-to-project, and it adds a trigger. Once the chat's client is closed, an `answerSendToProject` that is still running has its reply discarded (`reply` returns when closed). The host keeps the request in its pending set until a reply passes through `assistant_acp_send`. A takeover is one way to close the client. Unmounting the view is another: the welcome screen's Back button unmounts AssistantView, and its cleanup calls `l.client?.close`. So is `connect` re-entered on the same view (`scheduleReload` → \"gone\" → `connectRef.current()`, which calls `drop`).",
+    "problem": "This is the view-side half of slice-03's assistant-takeover-replays-inflight-send-to-project, and it adds a trigger. Once the chat's client is closed, an `answerSendToProject` that is still running has its reply discarded (`reply` returns when closed). The host keeps the request in its pending set until a reply passes through `assistant_acp_send`. A takeover is one way to close the client. Unmounting the view is another: the welcome screen's Back button unmounts AssistantView, and its cleanup calls `l.client?.close`. So is `connect` re-entered on the same view (`scheduleReload` \u2192 \"gone\" \u2192 `connectRef.current()`, which calls `drop`).",
     "impact": "Trigger: Back on the welcome Assistant view while an approved send_to_project waits for its project's session. The delivery still completes, but keryx never gets the answer and times out at 60 s. The request also stays pending, so the next view that attaches, even minutes later, replays it from `pendingRequests` and the project receives the text a second time.",
     "suggested_fix": "Same remedy as slice-03 F-001 option A: the host answers send_to_project to keryx itself, keyed by request id, and keeps in-progress ids out of the snapshot. Add the unmount case to that fix's test.",
-    "evidence": "client.ts:140-155 (`reply` gives up while closed). useAssistantChat.ts:319-334 (unmount closes the client), :144-155 (`drop` closes it), :187-189 (`gone` → reconnect). App.tsx:165 (welcome Back unmounts AssistantView). assistant_chat.rs:378 hands `inner.pending.snapshot()` to the next attach.",
+    "evidence": "client.ts:140-155 (`reply` gives up while closed). useAssistantChat.ts:319-334 (unmount closes the client), :144-155 (`drop` closes it), :187-189 (`gone` \u2192 reconnect). App.tsx:165 (welcome Back unmounts AssistantView). assistant_chat.rs:378 hands `inner.pending.snapshot()` to the next attach.",
     "confidence": "medium",
     "file": "apps/desktop/src/acp/client.ts",
     "line": null,
@@ -3712,10 +3712,10 @@
     "id": "F-122",
     "reviewer": "review-layout",
     "severity": "info",
-    "problem": "Unverified. `.field-row` is `display: flex` with no `flex-wrap` (styles.css:787). Its children cannot shrink: the bare `<input className=\"mono\">` sits outside `.field`, so it gets no `width: 100%` and its automatic minimum is its intrinsic ~20ch width, and `.btn` is `flex: none; white-space: nowrap` (components.css:14-19). With a project scope selected, the row holds input (~165px) + `Add project` (~96px) + `Remove project overrides` (~186px) + 2×8px gap, an estimated ~460px. At the 720px window floor of a project window, the panel's content box is 720 − 60 (rail) − 164 (settings tabs) − 2×24 (panel padding) = 448px.",
+    "problem": "Unverified. `.field-row` is `display: flex` with no `flex-wrap` (styles.css:787). Its children cannot shrink: the bare `<input className=\"mono\">` sits outside `.field`, so it gets no `width: 100%` and its automatic minimum is its intrinsic ~20ch width, and `.btn` is `flex: none; white-space: nowrap` (components.css:14-19). With a project scope selected, the row holds input (~165px) + `Add project` (~96px) + `Remove project overrides` (~186px) + 2\u00d78px gap, an estimated ~460px. At the 720px window floor of a project window, the panel's content box is 720 \u2212 60 (rail) \u2212 164 (settings tabs) \u2212 2\u00d724 (panel padding) = 448px.",
     "impact": "If the estimate holds, at the minimum window the row overflows the Rights section by about 10px, and `.settings-content`'s `overflow-y: auto` turns that into a sideways scroll of the whole Settings panel. At 320px it overflows by about 170px, but no shipped host reaches 320 (Tauri minWidth 720), so that is info under iron law 3.",
     "suggested_fix": "Add `flex-wrap: wrap` to this row (or a modifier class), and give the input `flex: 1 1 200px; min-width: 0`, or use `.text-input` so it takes the theme input box. Then measure at 720px.",
-    "evidence": "Arithmetic from styles.css:767/775/787, components.css:14-19, tokens.css:37 (`--rail-w: 60px`), styles.css settings-layout `164px` column, tauri.conf.json `minWidth: 720`. Button and input widths are estimates; the margin (~12px) is inside their error. Settle with `bun run dev:browser` at 720x480 in a project window: open Settings → Assistant, add a project, then compare `.settings-content` `scrollWidth` and `clientWidth`.",
+    "evidence": "Arithmetic from styles.css:767/775/787, components.css:14-19, tokens.css:37 (`--rail-w: 60px`), styles.css settings-layout `164px` column, tauri.conf.json `minWidth: 720`. Button and input widths are estimates; the margin (~12px) is inside their error. Settle with `bun run dev:browser` at 720x480 in a project window: open Settings \u2192 Assistant, add a project, then compare `.settings-content` `scrollWidth` and `clientWidth`.",
     "confidence": "low",
     "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
     "line": 136,
@@ -3732,10 +3732,10 @@
     "id": "F-123",
     "reviewer": "review-layout",
     "severity": "info",
-    "problem": "Unverified. `.select-compact` caps the control at `max-width: 180px` with `padding: 0 24px 0 8px` (components.css:90-93). That leaves about 146px for the selected value at `--fs-md` 13px. In the Rights editor that value is what carries the information. The scope select shows an absolute project path, which the cap cuts to its common prefix (e.g. `/Users/<name>/…`), so two projects under one root look identical when closed. The class-row selects in a project scope show `All projects (suggest-only)` (27 characters, an estimated 160-175px at 13px), which loses the inherited level, the part that matters.",
+    "problem": "Unverified. `.select-compact` caps the control at `max-width: 180px` with `padding: 0 24px 0 8px` (components.css:90-93). That leaves about 146px for the selected value at `--fs-md` 13px. In the Rights editor that value is what carries the information. The scope select shows an absolute project path, which the cap cuts to its common prefix (e.g. `/Users/<name>/\u2026`), so two projects under one root look identical when closed. The class-row selects in a project scope show `All projects (suggest-only)` (27 characters, an estimated 160-175px at 13px), which loses the inherited level, the part that matters.",
     "impact": "In the closed control, the operator cannot tell which project's overrides are on screen, or what a row inherits, without opening each select. Rule 2 rates content clipped at a supported width as major when measured. Here it is an estimate.",
     "suggested_fix": "For the scope select, show the project's basename in the option text and keep the path in `title`, or drop `select-compact` for a full-width select in its own row. For the inherited option, shorten it to `Inherit (suggest-only)`, or lift the cap on these selects (`max-width: none` under `.settings-row`), then measure.",
-    "evidence": "Estimated from components.css:90-93 and the option text built in RightsEditor.tsx (`inherited(cls)`, `Object.keys(draft.projects)`). No engine measurement. Settle with `bun run dev:browser`, Settings → Assistant → Rights: add project `/Users/example/work/some-project`, select it, then compare `scrollWidth` and `clientWidth` of the scope select and of the `publish right` select.",
+    "evidence": "Estimated from components.css:90-93 and the option text built in RightsEditor.tsx (`inherited(cls)`, `Object.keys(draft.projects)`). No engine measurement. Settle with `bun run dev:browser`, Settings \u2192 Assistant \u2192 Rights: add project `/Users/example/work/some-project`, select it, then compare `scrollWidth` and `clientWidth` of the scope select and of the `publish right` select.",
     "confidence": "low",
     "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
     "line": 131,
@@ -3939,6 +3939,44 @@
     "global_id": "flow541-assistant-chat-r1#F-133"
   },
   {
+    "id": "F-134",
+    "reviewer": "review-architecture",
+    "severity": "info",
+    "problem": "Placement: the file header (assistant.ts:3-4) says it is 'only the thin verb layer', and the status/pending view shapes that Desktop also renders live in src/assistant/display.ts. The new ConfigShowView/RightsShowView types, their builders (configShowView) and text renderers (renderConfigText, renderRightsText) are defined in the command module instead, although Desktop consumes the same JSON (apps/desktop/src/platform/assistant.ts:165-224).",
+    "impact": "Defensible today since the CLI is the only producer, but the assistant's view contracts now live in two layers; a Shell /assistant config view would have to import from commands/. Distinct from the already-filed hand-copied contract finding, which is about the Desktop copies.",
+    "suggested_fix": "Optional: move the two view types and builders into src/assistant/display.ts next to the status/pending views and keep only argument parsing and printing in commands/assistant.ts.",
+    "evidence": "src/commands/assistant.ts:283-345 and :391-450; src/assistant/display.ts holds buildStatusView/buildPendingView used by the same command.",
+    "confidence": "medium",
+    "file": "src/commands/assistant.ts",
+    "line": 283,
+    "quote": "export type ConfigShowView =",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": 283
+    },
+    "global_id": "flow541-assistant-chat-r1#F-134"
+  },
+  {
+    "id": "F-135",
+    "reviewer": "review-architecture",
+    "severity": "info",
+    "problem": "isShellBehaviourProfile (src/acp/profile.ts:40-41) is defined negatively as `profile !== \"editor\"`, and this slice routes two more capabilities through it: the Hub session-sync sender (acp.ts:97) and the routing-providers loader (acp.ts:142). Any profile added later inherits session upload, routing and every shell extension by default instead of opting in; the assistant profile itself now starts a session-sync sender, which the plan does not mention (plan.md has no Hub/sync line).",
+    "impact": "No defect now; the cost is that the shell-behaviour switch fails open for new profiles.",
+    "suggested_fix": "Optional: define it positively (`profile === \"shell\" || profile === \"assistant\"`) so a new profile opts in.",
+    "evidence": "src/acp/profile.ts:40-41; src/commands/acp.ts:97 and :142; acp.ts:140 keeps `profile === \"shell\"` for the Telegram preview by design (journal T6 concern c). The sender only uploads checkouts with a Hub binding (src/session/sync/sender.ts:77), so the workspace is unlikely to upload anything today.",
+    "confidence": "medium",
+    "file": "src/commands/acp.ts",
+    "line": 475,
+    "quote": "if (!isShellBehaviourProfile(run.profile)) {",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": 97
+    },
+    "global_id": "flow541-assistant-chat-r1#F-135"
+  },
+  {
     "id": "F-136",
     "reviewer": "review-degradation",
     "severity": "info",
@@ -4089,7 +4127,7 @@
     "problem": "Evidence gap rather than a defect: the screenshots supplied for this round are labelled 'viewport 800x600', yet they render the two-column assistant layout. assistant.css switches to one column below 900px, so either the capture was downscaled from a wider viewport, or the media query did not apply. Neither the stacked layout, which every native window from 720 to 899px wide gets, nor 320px has any visual evidence.",
     "impact": "Layout claims in this round about the narrow layout rest on arithmetic only.",
     "suggested_fix": "Record the CSS viewport (`innerWidth x innerHeight`) with each capture. Add one capture at 720x480 (the native minimum) and one at 320 wide in dev:browser.",
-    "evidence": "In t14-1-chat-connected.jpg the status column is about 250 of 800 image pixels. At a true 800 CSS px the 899px query would stack it. 320 × 800 / 250 ≈ 1024 CSS px suggests a downscaled capture.",
+    "evidence": "In t14-1-chat-connected.jpg the status column is about 250 of 800 image pixels. At a true 800 CSS px the 899px query would stack it. 320 \u00d7 800 / 250 \u2248 1024 CSS px suggests a downscaled capture.",
     "confidence": "medium",
     "global_id": "flow541-assistant-chat-r1#F-143"
   },
@@ -4100,7 +4138,7 @@
     "problem": "Package hygiene only.",
     "impact": "Package hygiene only.",
     "suggested_fix": "Regenerate conduct.txt from agent-conduct.mdc.",
-    "evidence": "The file holds a commit message with an AI attribution trailer, while brief.md says it is paste-identical to agent-conduct.mdc § Dispatch form. I did not open agent-conduct.mdc to compare.",
+    "evidence": "The file holds a commit message with an AI attribution trailer, while brief.md says it is paste-identical to agent-conduct.mdc \u00a7 Dispatch form. I did not open agent-conduct.mdc to compare.",
     "confidence": "medium",
     "file": ".metaproject/reviews/flow541-assistant-chat-r1/conduct.txt",
     "line": null,
@@ -4207,6 +4245,101 @@
       "reported_line": null
     },
     "global_id": "flow541-assistant-chat-r1#F-149"
+  },
+  {
+    "id": "F-150",
+    "reviewer": "review-logic",
+    "severity": "info",
+    "problem": "AssistantChat/AssistantView never render the project window's noShell fatal, so this negative check cannot fail. It is the AC16 'instead of the project noShell fatal' clause, so the positive checks before it ('Update keryx', '--profile assistant') carry the criterion. Also, the fake answers `initialize` even after the usage-error exit. The test therefore exercises only the order exit-then-send, not the real host's other order: the send is refused with 'The assistant chat is not running.' and the exit arrives afterwards. Production handles that order (`onExit` is read by generation only), but no test covers it.",
+    "impact": "None at runtime; the AC16 test proves less than its wording says.",
+    "suggested_fix": "Optional: make the fake's transport throw 'The assistant chat is not running.' while `usageError` is set, and deliver the exit after one microtask hop, so the send-fails-first order is the one tested.",
+    "evidence": "AssistantChat.tsx StatusBanner has no noShell case. FakeAssistant.start (usageError) queues onExit but leaves `receive` answering. assistant_chat.rs:395 refuses a send to a process that is not running.",
+    "confidence": "high",
+    "file": "apps/desktop/src/assistant/AssistantChat.dom.test.tsx",
+    "line": 387,
+    "quote": "expect(text(a.el)).not.toContain(\"has no shell profile\");",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "global_id": "flow541-assistant-chat-r1#F-150"
+  },
+  {
+    "id": "F-151",
+    "reviewer": "review-logic",
+    "severity": "info",
+    "problem": "'showing it again reads once' is checked with `waitFor`, which passes the first time `calls` equals hidden+1. A second read straight after it (for example from both the visibility effect and a re-run of the mount effect) would not be caught.",
+    "impact": "Coverage gap only.",
+    "suggested_fix": "After the waitFor, `await pause(30)` and `expect(calls).toBe(hidden + 1)`.",
+    "evidence": "AssistantStatus.tsx: the mount effect refreshes unconditionally, and the visible effect refreshes on false->true. The test has no check after the wait.",
+    "confidence": "high",
+    "file": "apps/desktop/src/assistant/AssistantStatus.dom.test.tsx",
+    "line": 194,
+    "quote": "await waitFor(() => calls === hidden + 1);",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "global_id": "flow541-assistant-chat-r1#F-151"
+  },
+  {
+    "id": "F-152",
+    "reviewer": "review-logic",
+    "severity": "info",
+    "problem": "The scenario builds both 'window shapes' by hand around `SettingsView` with `assistant={<AssistantSettings />}`. It shows that SettingsView renders an Assistant tab when given the prop, not that the welcome screen and the project window pass it. AC10's 'in both the project window and the welcome screen' holds today only because App.tsx passes the prop at both sites (lines 159 and 1069), and no test reads them.",
+    "impact": "No defect today; dropping the prop at either App site would not fail this test, and the tab would then show 'not available in this window'.",
+    "suggested_fix": "Optional: assert the tab's content (not the fallback paragraph) through App in one of the App fixtures, or pull the prop into a shared constant used at both sites.",
+    "evidence": "App.tsx:159 and :1069 both pass `assistant={<AssistantSettings />}`; SettingsView.tsx falls back to 'The assistant settings are not available in this window.'",
+    "confidence": "high",
+    "file": "apps/desktop/src/test/settings-view.fixture.tsx",
+    "line": 183,
+    "quote": "await check(\"The Assistant tab is in both windows' Settings and loads from the bundled keryx alone, with no project\", async () => {",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "global_id": "flow541-assistant-chat-r1#F-152"
+  },
+  {
+    "id": "F-153",
+    "reviewer": "review-logic",
+    "severity": "info",
+    "problem": "This slice renumbered the specification's 'Data contracts' from section 6 to section 7 (section 6 is now 'Chat agent and settings'); types.ts:76 and :111 still cite 'specification section 6' for AssistantRequest and AssistantDecision.",
+    "impact": "A reader following the citation lands in the chat-agent section, not the data contracts.",
+    "suggested_fix": "Change both citations to 'specification section 7'.",
+    "evidence": "specification.md diff: '-## 6. Data contracts' '+## 7. Data contracts'; keryx ctx rg 'section [0-9]' over src/assistant, src/acp/assistant-leg.ts, src/commands/assistant.ts: only types.ts:76 and :111 cite the renumbered section; paths.ts, rights.ts, rights-write.ts (sections 2, 4), types.ts:9 (3.1) and assistant-tools.ts (6.2) are still correct.",
+    "confidence": "high",
+    "file": "src/assistant/types.ts",
+    "line": 111,
+    "quote": "/** The audit record of specification section 6. Written by the journal (A1.6), declared here. */",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "global_id": "flow541-assistant-chat-r1#F-153"
+  },
+  {
+    "id": "F-154",
+    "reviewer": "review-logic",
+    "severity": "info",
+    "problem": "cli-reference gives the client's answer to _keryx/assistant/send_to_project twice with different shapes: '{opened: true, sessionId?}' (lines 600-601) and '{opened: true, sessionId, queued?: true}' (line 607).",
+    "impact": "A client implementer cannot tell from the reference whether sessionId is optional or whether queued exists.",
+    "suggested_fix": "State one shape: {opened: true, sessionId?, queued?: true} | {opened: false, reason}, noting Desktop always sets sessionId on success.",
+    "evidence": "apps/desktop/src/platform/assistant.ts:84 (SendToProjectAnswer with sessionId?: string, queued?: true); apps/desktop/src-tauri/src/assistant_chat.rs:172-183 (opened() always sets session_id).",
+    "confidence": "high",
+    "file": "docs/docs/cli-reference.md",
+    "line": 607,
+    "quote": "Desktop answers `{opened: true, sessionId, queued?: true}` or `{opened: false,",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "global_id": "flow541-assistant-chat-r1#F-154"
   },
   {
     "id": "F-155",
@@ -4387,7 +4520,7 @@
     "problem": "project_session_send auto-approves in trust/auto, while the analogous action of handing a prompt to another agent (hc agent launch) is a hard floor in resolveApprovalDecision. R21/AC3 say 'under the session's permission mode' and the test pins trust-unasked; prd.md:185 says 'every send to a project ... is approval-gated'.",
     "impact": "A model-written prompt reaches another project's session (possibly in auto) with no human approval when the chat runs in trust; the PRD's stated mitigation overstates the code.",
     "suggested_fix": "Owner decision: either make the send a floor (approval meta flag like hcAgentLaunch; change the trust-mode test to expect one approval) or correct prd.md:185.",
-    "evidence": "permission-mode.ts:142; assistant-tools.test.ts 'trust mode lets it run unasked'; prd.md:133, prd.md:185; specification.md §6.2.",
+    "evidence": "permission-mode.ts:142; assistant-tools.test.ts 'trust mode lets it run unasked'; prd.md:133, prd.md:185; specification.md \u00a76.2.",
     "confidence": "high",
     "file": "src/acp/assistant-tools.ts",
     "line": 221,
@@ -4597,5 +4730,118 @@
       "reported_line": 384
     },
     "global_id": "flow541-assistant-chat-r1#F-174"
+  },
+  {
+    "id": "F-175",
+    "reviewer": "review-frontend",
+    "severity": "major",
+    "problem": "Model and timing can write back values it never re-read. Its draft is filled once from `config` (ModelTimingSection.tsx:47 `if (config && !initialized) {`), but `saved` follows the shared `config` prop. Any other section's save, or the banner's Retry, calls the shared `readConfig` (TelegramSection.tsx:144 and :172, ChatModelSection.tsx:108 and :125) and refreshes that prop. If another window or the CLI changed `deadlineSeconds` or a tier in the meantime, the old draft value now differs from `saved`, so `changed()` is true for a field the operator never touched. `save()` then runs `config set` for every changed key (line 65-67 `await api.configSet(key, draft[key].trim());`), with no re-read and no baseline check before writing. The other three writers on this tab got that check in T18/T19: RightsEditor.tsx:93-110, TelegramSection.tsx:143-157 and ChatModelSection.tsx:108-117 (`changed elsewhere`). This section did not, and no test covers it (AssistantSettings.dom.test.tsx has conflict tests only for rights, Chat id and Chat provider). Same defect at TelegramSection.tsx:163 for the topic (review-frontend W2-F1).",
+    "impact": "Steps: (1) Open Settings \u2192 Assistant; the deadline field shows 120. (2) In a terminal run `keryx assistant config set deadlineSeconds 600`. (3) Back in Settings, change the Telegram topic and press Save Telegram. That re-reads config.json, so Model and timing now has saved=600 while its field still holds 120, and its Save button turns on with no edit. (4) Change the Triage tier and press Save model and timing. Desktop runs `config set tiers.triage \u2026` and also `config set deadlineSeconds 120`, silently reverting the CLI change. The assistant reads the deadline live, so sessions now give up after 120 s instead of 600 s. The same happens for a tier that another window changed.",
+    "suggested_fix": "Give the section the same guard as its siblings. Keep a `baseline` set from each read. Before writing, call `readConfig()`; if any of the three keys differs from the baseline, refuse with the same 'changed elsewhere \u2026 reloaded' error and update only the baseline, keeping the draft (see r2 F-043). Also write only the keys whose draft differs from the baseline, not from the live `saved`, so a refresh by another section never turns an untouched field into a write. Add a dom test like the Chat provider conflict test.",
+    "evidence": "apps/desktop/src/assistant/settings/ModelTimingSection.tsx:47 `if (config && !initialized) {`; :53 `const saved = config ? valuesOf(config) : EMPTY;`; :55 `const changed = (key: AssistantConfigKey) => draft[key].trim() !== \"\" && draft[key].trim() !== saved[key];`; :67 `await api.configSet(key, draft[key].trim());`. Guarded siblings: ChatModelSection.tsx:117 `The chat model changed elsewhere`, TelegramSection.tsx:154 `The Telegram settings changed elsewhere`, RightsEditor.tsx:102 `The rights changed since this tab loaded`. Shared refresher: AssistantSettings.tsx:97 `setConfig(view.config);`.",
+    "confidence": "high",
+    "file": "apps/desktop/src/assistant/settings/ModelTimingSection.tsx",
+    "line": 54,
+    "quote": "const changed = (key: AssistantConfigKey) => draft[key].trim() !== \"\" && draft[key].trim() !== saved[key];",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": 55
+    },
+    "class_scope": {
+      "sites": [
+        "apps/desktop/src/assistant/settings/ModelTimingSection.tsx:55 (unguarded)",
+        "apps/desktop/src/assistant/settings/TelegramSection.tsx:143 (guarded, T18)",
+        "apps/desktop/src/assistant/settings/ChatModelSection.tsx:108 (guarded, T19)",
+        "apps/desktop/src/assistant/settings/RightsEditor.tsx:93 (guarded, T18)"
+      ],
+      "enumeration_method": "Every write in Settings \u2192 Assistant goes through AssistantSettingsApi (settings/api.ts:37-51). keryx ctx rg for `readConfig\\(|changed elsewhere|baseline` over apps/desktop/src/assistant/settings found re-read guards in Chat model, Telegram and Rights, and none in ModelTimingSection, the only other writer (configSet for tiers.* and deadlineSeconds). setToken and setTopic write a single value that is not derived from a read, so they are not in the class."
+    },
+    "global_id": "flow541-assistant-chat-r1#F-175",
+    "merged_from": [
+      "review-frontend-w2:W2-F1"
+    ]
+  },
+  {
+    "id": "F-176",
+    "reviewer": "review-frontend",
+    "severity": "minor",
+    "problem": "`restart` awaits `host.stop()` and then always calls `connect()`, without checking that the view is still mounted. The unmount cleanup (lines 323-337) bumps `l.gen`, unlistens and closes the client. But `connect` starts a new generation of its own. So if the view unmounts during the stop, `connect` subscribes again (`l.unlisten = off`, line 264, which nothing will ever call), calls `host.start()`, and holds the chat for a view that no longer exists.",
+    "impact": "Steps: on the welcome screen, open Assistant. When the chat shows 'stopped' (or failed to start), press Restart, then press Back before the stop returns (a stuck keryx takes a while to stop). The restarted chat is now owned by the unmounted view. An Assistant view open in another window is detached ('open in another window'), though no visible view holds the chat. The unmounted view's four `assistant://` listeners and its AcpClient leak in this webview, and they keep handling every agent line after the next Assistant view mounts here.",
+    "suggested_fix": "Keep a mounted flag, or the generation from before the stop, and return if it changed after `await host.stop()`: for example `const gen = l.gen; await host.stop(); if (l.gen !== gen) return; await connect();`. The cleanup's `l.gen++` then stops the reconnect. Any other path that reaches `connect` after an await needs the same guard.",
+    "evidence": "apps/desktop/src/assistant/useAssistantChat.ts:355-362 `await host.stop();` ... `await connect();`, with no generation or mounted check. At :195-197 `connect` runs `const gen = ++l.gen;`, which overrides the bump the unmount cleanup made at :327. apps/desktop/src/App.tsx:166: the welcome Assistant's Back button can unmount the view at any time.",
+    "confidence": "medium",
+    "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+    "line": 358,
+    "quote": "await connect();",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": 362
+    },
+    "global_id": "flow541-assistant-chat-r1#F-176",
+    "merged_from": [
+      "review-frontend-w3:W3-F1"
+    ]
+  },
+  {
+    "id": "F-177",
+    "reviewer": "review-frontend",
+    "severity": "minor",
+    "problem": "The rights editor's conflict path reloads the draft (`await read()`, line 104) but does not touch `scope`. The successful-save path resets a scope the file no longer has (line 122); this path does not. When the scope names a project that only the draft held (added with Add project), or one the other writer removed, the scope select (line 157, `value={scope}`) has no option for it. The rows show that project's empty levels, the Default row is hidden, and 'Remove project overrides' is offered, so the next level the operator picks recreates an override for that path.",
+    "impact": "Steps: in Settings > Assistant > Rights, type /tmp/p, press Add project, and set a level for a class. Save rights from another window (or run `keryx assistant rights set`). Press Save rights here. The conflict message appears and the project is gone from the list, but the editor is still scoped to /tmp/p. The select shows no matching entry, and new edits go to a project the operator no longer sees in the list.",
+    "suggested_fix": "After the conflict reload, apply the same rule as after a save: `const loaded = await read(); if (scope !== ALL_PROJECTS && !(scope in loaded.projects)) setScope(ALL_PROJECTS);`. Or put the check inside `read()`, so every reload keeps the scope valid.",
+    "evidence": "apps/desktop/src/assistant/settings/RightsEditor.tsx:101-110, the conflict branch: `setError(`The rights changed since this tab loaded ...`)`, then `await read();` with no scope check. :122 `if (scope !== ALL_PROJECTS && !(scope in loaded.projects)) setScope(ALL_PROJECTS);` runs only on the save path. :157 `<select ... value={scope}`.",
+    "confidence": "high",
+    "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+    "line": null,
+    "quote": "The rights changed since this tab loaded",
+    "locator": {
+      "state": "unlocatable",
+      "reason": "the quote does not appear in the file",
+      "reported_line": 102
+    },
+    "quote_unlocated": {
+      "reason": "absent"
+    },
+    "global_id": "flow541-assistant-chat-r1#F-177"
+  },
+  {
+    "id": "F-178",
+    "reviewer": "review-frontend",
+    "severity": "minor",
+    "problem": "The rights editor can save a document it can never read back. `rights set` takes up to 256 KiB on both hosts: src-tauri/src/assistant.rs:98 `const MAX_RIGHTS: usize = 256 * 1024;` and dev/bridge.ts:936 `if (rights.length > 256 * 1024)`. Every `rights show --json` read is cut at 64 KiB: assistant.rs:243 `.take(MAX_OUTPUT as u64)` with MAX_OUTPUT 65_536 (:23), and bridge.ts:963 `stdout.slice(0, 65_536)`. Neither cut is reported as a truncation. Exit code 0 still yields `ok: true`, so `assistantRightsShow` parses half a document and throws 'returned an invalid response'. `rights show` also nests the rights one level deeper and adds path, floorClasses and the rest, so its output is larger than the document Desktop sent.",
+    "impact": "After the operator saves a rights file above about 60 KiB (on the order of a hundred project overrides), RightsEditor.tsx:125 says 'The rights were saved but could not be read back'. From then on every load shows only the error banner with Retry, and the editor never renders until the file is shrunk from the CLI. This is unlikely at today's sizes, but it follows from the two limits the change set itself.",
+    "suggested_fix": "Make the read limit cover the write limit. Give `rightsShow` (and `configShow`) an output cap above MAX_RIGHTS plus the view's overhead in both settings_call/read_capped and the bridge. Or lower MAX_RIGHTS, and the bridge's 256 KiB check, below what a 64 KiB read can return. Either way, report a cut output as truncated rather than letting it reach JSON.parse.",
+    "evidence": "apps/desktop/src-tauri/src/assistant.rs:98 `const MAX_RIGHTS: usize = 256 * 1024;`; :243 `let _ = (&mut source).take(MAX_OUTPUT as u64).read_to_end(&mut kept);`; apps/desktop/dev/bridge.ts:936 `if (rights.length > 256 * 1024) throw new Error(\"The rights document is larger than 256 KiB.\");`; :963 `stdout: redactAssistantOutput(stdout.slice(0, 65_536), call.secret),`; apps/desktop/src/platform/assistant.ts:229 `return JSON.parse(stdout) as AssistantRightsView;`; apps/desktop/src/assistant/settings/RightsEditor.tsx:125 `setError(`The rights were saved but could not be read back: ${errMessage(cause)}`);`",
+    "confidence": "medium",
+    "file": "apps/desktop/src/platform/assistant.ts",
+    "line": 200,
+    "quote": "return JSON.parse(stdout) as AssistantRightsView;",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": 229
+    },
+    "global_id": "flow541-assistant-chat-r1#F-178"
+  },
+  {
+    "id": "F-179",
+    "reviewer": "review-frontend",
+    "severity": "info",
+    "problem": "The `config show` and `rights show` views are external JSON, and they are cast to their types instead of being narrowed. This breaks the ts-js-node rule 'an untyped external payload (parsed JSON) is unknown \u2026 narrow it with a type guard'. Neither `schemaVersion` nor `outcome` is checked before the sections dereference `config.tiers.triage` (ModelTimingSection.tsx:20), `config.telegram.allowedUserIds.join` (TelegramSection.tsx:32) or `Object.entries(rights.projects)` (rightsDraft.ts:62) during render. Desktop bundles its own keryx, so no current input reaches a missing field. That makes this info, not a bug.",
+    "impact": "None today. If the CLI view drifts (a renamed key, or a schemaVersion 2), the throw happens inside render and blanks the Settings tab, instead of producing the 'returned an invalid response' error the parse path already has.",
+    "suggested_fix": "Accept the parsed value as `unknown`. Check `schemaVersion === 1` and the `outcome` discriminant, plus the fields the sections read, and throw the existing AssistantCliError('\u2026 returned an invalid response.') when they are missing.",
+    "evidence": "apps/desktop/src/platform/assistant.ts:229 `return JSON.parse(stdout) as AssistantRightsView;`; :267 `return JSON.parse(stdout) as AssistantConfigView;`",
+    "confidence": "high",
+    "file": "apps/desktop/src/platform/assistant.ts",
+    "line": 236,
+    "quote": "return JSON.parse(stdout) as AssistantConfigView;",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": 267
+    },
+    "global_id": "flow541-assistant-chat-r1#F-179"
   }
 ]

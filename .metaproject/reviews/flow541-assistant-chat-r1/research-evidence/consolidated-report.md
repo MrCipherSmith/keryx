@@ -131,6 +131,15 @@ Totals: blocker 0, major 22, minor 75, info 77 (174 findings; duplicates linked 
 ## Info
 77 info findings, listed in the keryx:findings block.
 
+## Added after review-frontend (operator asked to run it over the whole branch; keryx's required set had left it out)
+
+- F-175 (major): Model and timing can write back values it never re-read. Its draft is filled once from `config` (ModelTimingSection.tsx:47 `if (config && !initialized) {`), but `saved` follows the shared `config` prop. Any other section's save, or the banner's Retry, calls th
+- F-176 (minor): `restart` awaits `host.stop()` and then always calls `connect()`, without checking that the view is still mounted. The unmount cleanup (lines 323-337) bumps `l.gen`, unlistens and closes the client. But `connect` starts a new generation of its own. So if the v
+- F-177 (minor): The rights editor's conflict path reloads the draft (`await read()`, line 104) but does not touch `scope`. The successful-save path resets a scope the file no longer has (line 122); this path does not. When the scope names a project that only the draft held (a
+- F-178 (minor): The rights editor can save a document it can never read back. `rights set` takes up to 256 KiB on both hosts: src-tauri/src/assistant.rs:98 `const MAX_RIGHTS: usize = 256 * 1024;` and dev/bridge.ts:936 `if (rights.length > 256 * 1024)`. Every `rights show --js
+- F-179 (info): The `config show` and `rights show` views are external JSON, and they are cast to their types instead of being narrowed. This breaks the ts-js-node rule 'an untyped external payload (parsed JSON) is unknown … narrow it with a type guard'. Neither `schemaVersio
+- Merged: W2-F1 into F-175, W3-F1 into F-176. Waves 1, 4 and 5: no findings.
+
 ```json keryx:findings
 [
  {
@@ -2850,6 +2859,86 @@ Totals: blocker 0, major 22, minor 75, info 77 (174 findings; duplicates linked 
   "global_id": "flow541-assistant-chat-r1#F-174",
   "file": "src/commands/assistant.ts",
   "problem": "A change that makes a `rights set` typed at a prompt hang instead of failing would pass the suite."
+ },
+ {
+  "id": "F-175",
+  "reviewer": "review-frontend",
+  "severity": "major",
+  "file": "apps/desktop/src/assistant/settings/ModelTimingSection.tsx",
+  "line": 55,
+  "quote": "const changed = (key: AssistantConfigKey) => draft[key].trim() !== \"\" && draft[key].trim() !== saved[key];",
+  "problem": "Model and timing can write back values it never re-read. Its draft is filled once from `config` (ModelTimingSection.tsx:47 `if (config && !initialized) {`), but `saved` follows the shared `config` prop. Any other section's save, or the banner's Retry, calls the shared `readConfig` (TelegramSection.tsx:144 and :172, ChatModelSection.tsx:108 and :125) and refreshes that prop. If another window or the CLI changed `deadlineSeconds` or a tier in the meantime, the old draft value now differs from `saved`, so `changed()` is true for a field the operator never touched. `save()` then runs `config set` for every changed key (line 65-67 `await api.configSet(key, draft[key].trim());`), with no re-read and no baseline check before writing. The other three writers on this tab got that check in T18/T19: RightsEditor.tsx:93-110, TelegramSection.tsx:143-157 and ChatModelSection.tsx:108-117 (`changed elsewhere`). This section did not, and no test covers it (AssistantSettings.dom.test.tsx has conflict tests only for rights, Chat id and Chat provider). Same defect at TelegramSection.tsx:163 for the topic (review-frontend W2-F1).",
+  "impact": "Steps: (1) Open Settings \u2192 Assistant; the deadline field shows 120. (2) In a terminal run `keryx assistant config set deadlineSeconds 600`. (3) Back in Settings, change the Telegram topic and press Save Telegram. That re-reads config.json, so Model and timing now has saved=600 while its field still holds 120, and its Save button turns on with no edit. (4) Change the Triage tier and press Save model and timing. Desktop runs `config set tiers.triage \u2026` and also `config set deadlineSeconds 120`, silently reverting the CLI change. The assistant reads the deadline live, so sessions now give up after 120 s instead of 600 s. The same happens for a tier that another window changed.",
+  "suggested_fix": "Give the section the same guard as its siblings. Keep a `baseline` set from each read. Before writing, call `readConfig()`; if any of the three keys differs from the baseline, refuse with the same 'changed elsewhere \u2026 reloaded' error and update only the baseline, keeping the draft (see r2 F-043). Also write only the keys whose draft differs from the baseline, not from the live `saved`, so a refresh by another section never turns an untouched field into a write. Add a dom test like the Chat provider conflict test.",
+  "evidence": "apps/desktop/src/assistant/settings/ModelTimingSection.tsx:47 `if (config && !initialized) {`; :53 `const saved = config ? valuesOf(config) : EMPTY;`; :55 `const changed = (key: AssistantConfigKey) => draft[key].trim() !== \"\" && draft[key].trim() !== saved[key];`; :67 `await api.configSet(key, draft[key].trim());`. Guarded siblings: ChatModelSection.tsx:117 `The chat model changed elsewhere`, TelegramSection.tsx:154 `The Telegram settings changed elsewhere`, RightsEditor.tsx:102 `The rights changed since this tab loaded`. Shared refresher: AssistantSettings.tsx:97 `setConfig(view.config);`.",
+  "confidence": "high",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/assistant/settings/ModelTimingSection.tsx:55 (unguarded)",
+    "apps/desktop/src/assistant/settings/TelegramSection.tsx:143 (guarded, T18)",
+    "apps/desktop/src/assistant/settings/ChatModelSection.tsx:108 (guarded, T19)",
+    "apps/desktop/src/assistant/settings/RightsEditor.tsx:93 (guarded, T18)"
+   ],
+   "enumeration_method": "Every write in Settings \u2192 Assistant goes through AssistantSettingsApi (settings/api.ts:37-51). keryx ctx rg for `readConfig\\(|changed elsewhere|baseline` over apps/desktop/src/assistant/settings found re-read guards in Chat model, Telegram and Rights, and none in ModelTimingSection, the only other writer (configSet for tiers.* and deadlineSeconds). setToken and setTopic write a single value that is not derived from a read, so they are not in the class."
+  },
+  "merged_from": [
+   "review-frontend-w2:W2-F1"
+  ]
+ },
+ {
+  "id": "F-176",
+  "reviewer": "review-frontend",
+  "severity": "minor",
+  "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+  "line": 362,
+  "quote": "await connect();",
+  "problem": "`restart` awaits `host.stop()` and then always calls `connect()`, without checking that the view is still mounted. The unmount cleanup (lines 323-337) bumps `l.gen`, unlistens and closes the client. But `connect` starts a new generation of its own. So if the view unmounts during the stop, `connect` subscribes again (`l.unlisten = off`, line 264, which nothing will ever call), calls `host.start()`, and holds the chat for a view that no longer exists.",
+  "impact": "Steps: on the welcome screen, open Assistant. When the chat shows 'stopped' (or failed to start), press Restart, then press Back before the stop returns (a stuck keryx takes a while to stop). The restarted chat is now owned by the unmounted view. An Assistant view open in another window is detached ('open in another window'), though no visible view holds the chat. The unmounted view's four `assistant://` listeners and its AcpClient leak in this webview, and they keep handling every agent line after the next Assistant view mounts here.",
+  "suggested_fix": "Keep a mounted flag, or the generation from before the stop, and return if it changed after `await host.stop()`: for example `const gen = l.gen; await host.stop(); if (l.gen !== gen) return; await connect();`. The cleanup's `l.gen++` then stops the reconnect. Any other path that reaches `connect` after an await needs the same guard.",
+  "evidence": "apps/desktop/src/assistant/useAssistantChat.ts:355-362 `await host.stop();` ... `await connect();`, with no generation or mounted check. At :195-197 `connect` runs `const gen = ++l.gen;`, which overrides the bump the unmount cleanup made at :327. apps/desktop/src/App.tsx:166: the welcome Assistant's Back button can unmount the view at any time.",
+  "confidence": "medium",
+  "merged_from": [
+   "review-frontend-w3:W3-F1"
+  ]
+ },
+ {
+  "id": "F-177",
+  "reviewer": "review-frontend",
+  "severity": "minor",
+  "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+  "line": 102,
+  "quote": "The rights changed since this tab loaded",
+  "problem": "The rights editor's conflict path reloads the draft (`await read()`, line 104) but does not touch `scope`. The successful-save path resets a scope the file no longer has (line 122); this path does not. When the scope names a project that only the draft held (added with Add project), or one the other writer removed, the scope select (line 157, `value={scope}`) has no option for it. The rows show that project's empty levels, the Default row is hidden, and 'Remove project overrides' is offered, so the next level the operator picks recreates an override for that path.",
+  "impact": "Steps: in Settings > Assistant > Rights, type /tmp/p, press Add project, and set a level for a class. Save rights from another window (or run `keryx assistant rights set`). Press Save rights here. The conflict message appears and the project is gone from the list, but the editor is still scoped to /tmp/p. The select shows no matching entry, and new edits go to a project the operator no longer sees in the list.",
+  "suggested_fix": "After the conflict reload, apply the same rule as after a save: `const loaded = await read(); if (scope !== ALL_PROJECTS && !(scope in loaded.projects)) setScope(ALL_PROJECTS);`. Or put the check inside `read()`, so every reload keeps the scope valid.",
+  "evidence": "apps/desktop/src/assistant/settings/RightsEditor.tsx:101-110, the conflict branch: `setError(`The rights changed since this tab loaded ...`)`, then `await read();` with no scope check. :122 `if (scope !== ALL_PROJECTS && !(scope in loaded.projects)) setScope(ALL_PROJECTS);` runs only on the save path. :157 `<select ... value={scope}`.",
+  "confidence": "high"
+ },
+ {
+  "id": "F-178",
+  "reviewer": "review-frontend",
+  "severity": "minor",
+  "file": "apps/desktop/src/platform/assistant.ts",
+  "line": 229,
+  "quote": "return JSON.parse(stdout) as AssistantRightsView;",
+  "problem": "The rights editor can save a document it can never read back. `rights set` takes up to 256 KiB on both hosts: src-tauri/src/assistant.rs:98 `const MAX_RIGHTS: usize = 256 * 1024;` and dev/bridge.ts:936 `if (rights.length > 256 * 1024)`. Every `rights show --json` read is cut at 64 KiB: assistant.rs:243 `.take(MAX_OUTPUT as u64)` with MAX_OUTPUT 65_536 (:23), and bridge.ts:963 `stdout.slice(0, 65_536)`. Neither cut is reported as a truncation. Exit code 0 still yields `ok: true`, so `assistantRightsShow` parses half a document and throws 'returned an invalid response'. `rights show` also nests the rights one level deeper and adds path, floorClasses and the rest, so its output is larger than the document Desktop sent.",
+  "impact": "After the operator saves a rights file above about 60 KiB (on the order of a hundred project overrides), RightsEditor.tsx:125 says 'The rights were saved but could not be read back'. From then on every load shows only the error banner with Retry, and the editor never renders until the file is shrunk from the CLI. This is unlikely at today's sizes, but it follows from the two limits the change set itself.",
+  "suggested_fix": "Make the read limit cover the write limit. Give `rightsShow` (and `configShow`) an output cap above MAX_RIGHTS plus the view's overhead in both settings_call/read_capped and the bridge. Or lower MAX_RIGHTS, and the bridge's 256 KiB check, below what a 64 KiB read can return. Either way, report a cut output as truncated rather than letting it reach JSON.parse.",
+  "evidence": "apps/desktop/src-tauri/src/assistant.rs:98 `const MAX_RIGHTS: usize = 256 * 1024;`; :243 `let _ = (&mut source).take(MAX_OUTPUT as u64).read_to_end(&mut kept);`; apps/desktop/dev/bridge.ts:936 `if (rights.length > 256 * 1024) throw new Error(\"The rights document is larger than 256 KiB.\");`; :963 `stdout: redactAssistantOutput(stdout.slice(0, 65_536), call.secret),`; apps/desktop/src/platform/assistant.ts:229 `return JSON.parse(stdout) as AssistantRightsView;`; apps/desktop/src/assistant/settings/RightsEditor.tsx:125 `setError(`The rights were saved but could not be read back: ${errMessage(cause)}`);`",
+  "confidence": "medium"
+ },
+ {
+  "id": "F-179",
+  "reviewer": "review-frontend",
+  "severity": "info",
+  "file": "apps/desktop/src/platform/assistant.ts",
+  "line": 267,
+  "quote": "return JSON.parse(stdout) as AssistantConfigView;",
+  "problem": "The `config show` and `rights show` views are external JSON, and they are cast to their types instead of being narrowed. This breaks the ts-js-node rule 'an untyped external payload (parsed JSON) is unknown \u2026 narrow it with a type guard'. Neither `schemaVersion` nor `outcome` is checked before the sections dereference `config.tiers.triage` (ModelTimingSection.tsx:20), `config.telegram.allowedUserIds.join` (TelegramSection.tsx:32) or `Object.entries(rights.projects)` (rightsDraft.ts:62) during render. Desktop bundles its own keryx, so no current input reaches a missing field. That makes this info, not a bug.",
+  "impact": "None today. If the CLI view drifts (a renamed key, or a schemaVersion 2), the throw happens inside render and blanks the Settings tab, instead of producing the 'returned an invalid response' error the parse path already has.",
+  "suggested_fix": "Accept the parsed value as `unknown`. Check `schemaVersion === 1` and the `outcome` discriminant, plus the fields the sections read, and throw the existing AssistantCliError('\u2026 returned an invalid response.') when they are missing.",
+  "evidence": "apps/desktop/src/platform/assistant.ts:229 `return JSON.parse(stdout) as AssistantRightsView;`; :267 `return JSON.parse(stdout) as AssistantConfigView;`",
+  "confidence": "high"
  }
 ]
 ```

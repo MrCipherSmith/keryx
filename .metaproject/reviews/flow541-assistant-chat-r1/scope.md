@@ -4,7 +4,7 @@ target: report
 ref: 2fb767a16c6c571836fd94727429693900f66730
 mode: ingest
 flow: 541 (explicit-flow-id)
-created_at: 2026-12-16T00:50:36.751Z
+created_at: 2026-12-16T07:34:00.751Z
 context_mode: light
 
 ## Stage counts
@@ -36,13 +36,13 @@ verdicts_capped_to_unverifiable: 0
 confirmed: 21
 refuted: 0
 unverifiable: 1
-unverified: 152
+unverified: 157
 
 ### Retained
 
-findings_in: 174
+findings_in: 179
 findings_removed_by_verifier: 0
-findings_retained: 174
+findings_retained: 179
 
 ### Verification claims discarded
 
@@ -57,19 +57,14 @@ cap that dropped nothing are different facts.
 
 ### Findings cap
 
-limit_per_reviewer: 10
-findings_seen: 174
-findings_retained: 167
-findings_truncated: 7
-blockers_exempt: 97
-reviewers_truncated: 2
+limit_per_reviewer: 200
+findings_seen: 179
+findings_retained: 179
+findings_truncated: 0
+blockers_exempt: 101
+reviewers_truncated: 0
 
-| reviewer | seen | retained | truncated | exempt | truncated ids |
-|---|---|---|---|---|---|
-| review-logic | 41 | 36 | 5 | 26 | F-150, F-151, F-152, F-153, F-154 |
-| review-architecture | 22 | 20 | 2 | 10 | F-134, F-135 |
-
-Truncated findings are removed from `findings.json`. The ids above are the whole of what was dropped — a truncating cap that named no ids would read as "there was nothing more".
+_the findings cap ran and truncated nothing_
 
 ### Spend ceiling
 
@@ -105,20 +100,19 @@ The machine-readable copy is `filter_stats` in `manifest.json`; this block is
 rendered from the same record, never re-parsed out of the prose above.
 `null` means the stage did not run. It never means `0`.
 
-total: 174
+total: 179
 dropped_prefilter: 0
 dropped_low_confidence: null — this pipeline has no confidence threshold: `confidence` is recorded on every finding and no stage filters on it. The field is declared because the roadmap names it, and reports `null` so that a threshold added later cannot be mistaken for one that had always dropped nothing.
 dropped_refuted: 0
 dropped_scope_b: 0
-dropped_findings_cap: 7
+dropped_findings_cap: 0
 dismissed_by_round: null — the round recorded no dismissals channel (`--refuted` was not supplied). This is NOT `dismissed 0`: what survives to findings.json is then the survivors of an unlogged triage, which is why measuring such a corpus returns 100% precision by construction.
 merged_duplicates: 0
-retained: 167
+retained: 179
 
 ### by_reason
 
-findings_cap:review-architecture: 2
-findings_cap:review-logic: 5
+_no drop was attributed to a reason; every stage that ran removed nothing_
 
 `dropped_prefilter` counts diff material — whole files and change blocks removed
 before any reviewer read them. Every other count is findings, and only those are
@@ -132,11 +126,12 @@ summed against `retained`.
 
 ## Quotes not located at the reviewed head
 
-3 finding(s) quote code that could not be placed in their file. They are kept with no line (never relocated by similarity), flagged `quote_unlocated` in findings.json, and readiness item `quotes-located` lists them until each has a disposition or the operator waives it.
+4 finding(s) quote code that could not be placed in their file. They are kept with no line (never relocated by similarity), flagged `quote_unlocated` in findings.json, and readiness item `quotes-located` lists them until each has a disposition or the operator waives it.
 
 - flow541-assistant-chat-r1#F-102 (review-highload): src/commands/assistant.ts: the quote is ambiguous (candidate lines 161, 386, and the scan stopped there)
 - flow541-assistant-chat-r1#F-120 (review-highload): apps/desktop/src/acp/client.ts: the quote is ambiguous (candidate lines 80, 143, and the scan stopped there)
 - flow541-assistant-chat-r1#F-170 (review-testing-practices): src/acp/shell-profile.test.ts: the quote is ambiguous (candidate lines 474, 535, and the scan stopped there)
+- flow541-assistant-chat-r1#F-177 (review-frontend): apps/desktop/src/assistant/settings/RightsEditor.tsx: the quote is absent from the file
 
 ## Premise check
 

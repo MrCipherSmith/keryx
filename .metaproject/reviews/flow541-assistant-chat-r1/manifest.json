@@ -27,19 +27,16 @@
   ],
   "filter_stats": {
     "schema_version": 1,
-    "total": 174,
+    "total": 179,
     "dropped_prefilter": 0,
     "dropped_low_confidence": null,
     "dropped_refuted": 0,
     "dropped_scope_b": 0,
-    "dropped_findings_cap": 7,
+    "dropped_findings_cap": 0,
     "merged_duplicates": 0,
-    "retained": 167,
+    "retained": 179,
     "dismissed_by_round": null,
-    "by_reason": {
-      "findings_cap:review-logic": 5,
-      "findings_cap:review-architecture": 2
-    },
+    "by_reason": {},
     "not_measured": [
       {
         "stage": "low_confidence",
@@ -54,8 +51,8 @@
   "report_fields": [
     "evidence-level"
   ],
-  "createdAt": "2026-12-16T00:50:36.751Z",
-  "updatedAt": "2026-12-16T00:50:36.751Z",
+  "createdAt": "2026-12-16T07:34:00.751Z",
+  "updatedAt": "2026-12-16T07:34:00.751Z",
   "flow": {
     "id": "541",
     "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr"
