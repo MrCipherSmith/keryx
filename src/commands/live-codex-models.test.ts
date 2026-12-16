@@ -85,7 +85,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-const REGISTRY_URL = "https://registry.npmjs.org/@openai%2\Fcodex/latest";
+const REGISTRY_URL = "https://registry.npmjs.org/@openai%2Fcodex/latest";
 
 function signIn(id: string, accountId: string, dir: string): void {
   const payload = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: accountId } })).toString("base64url");

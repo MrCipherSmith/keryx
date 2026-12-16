@@ -842,6 +842,11 @@ describe("Add tab — another account of a connected provider", () => {
     }
   });
 
+  /** A frame's text with the box border and scrollbar glyphs dropped and every run of whitespace collapsed, so a notice that wrapped inside the box reads as one line whatever the terminal width. */
+  function unwrapped(frame: string): string {
+    return frame.replace(/[\u2500-\u259f]/g, " ").replace(/\s+/g, " ");
+  }
+
   /** Run the add flow up to the key step of a new DeepSeek account named `typed` (the suggested id when omitted). */
   async function reachKeyStep(h: Mounted, typed?: string): Promise<void> {
     await openAddAnotherAccount(h, "DeepSeek");
@@ -872,9 +877,10 @@ describe("Add tab — another account of a connected provider", () => {
       h.mockInput.pressEnter();
       const notice = await waitFor(h, (f) => f.includes("could not finish, and could not remove"));
       // The account layer's own words for the failed removal, then where to clear it.
-      expect(notice).toContain("deepseek-2 (DeepSeek): could not finish, and could not remove deepseek-");
-      expect(notice).toContain("kept changing or could not be written");
-      expect(notice).toContain("providers remove deepseek-2 clears it");
+      const text = unwrapped(notice);
+      expect(text).toContain("deepseek-2 (DeepSeek): could not finish, and could not remove deepseek-");
+      expect(text).toContain("kept changing or could not be written");
+      expect(text).toContain("providers remove deepseek-2 clears it");
       // The record the removal could not take is still there, and the notice said so.
       expect(listProviderAccounts(configDir).map((a) => a.id)).toEqual(["deepseek-2"]);
 
@@ -938,7 +944,7 @@ describe("Add tab — another account of a connected provider", () => {
       unlock = lockAuthJson(configDir);
       await pressEscape(h);
       const notice = await waitFor(h, (f) => f.includes("not connected, and could not remove"));
-      expect(notice).toContain("openai-codex-2 (ChatGPT / Codex): not connected, and could not remove");
+      expect(unwrapped(notice)).toContain("openai-codex-2 (ChatGPT / Codex): not connected, and could not remove");
       // The record the removal could not take is still there, and the notice said so.
       expect(listProviderAccounts(configDir).map((a) => a.id)).toEqual(["openai-codex-2"]);
 
