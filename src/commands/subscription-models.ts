@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { keryxConfigDir } from "../lib/config-dir";
+import { OPENAI_CODEX_TYPE } from "../lib/codex-type";
 import { ensureOpenAiCodexGrant } from "../lib/oauth/openai-subscription";
 import { resolveCodexCatalogVersion } from "../lib/oauth/codex-catalog-version";
 import type { ModelsResolveResult, OpenAiCompatProvider } from "./providers";
@@ -37,8 +38,6 @@ export interface OpenAiCodexCatalogOpts {
   refreshCatalogVersion?: boolean;
 }
 
-const FIRST_ACCOUNT = "openai-codex";
-
 export async function fetchOpenAiCodexModels(
   fetchFn: typeof fetch,
   opts: OpenAiCodexCatalogOpts = {},
@@ -56,6 +55,8 @@ export function fetchOpenAiCodexCatalog(
   fetchFn: typeof fetch,
   opts: OpenAiCodexCatalogOpts = {},
 ): Promise<OpenAiCodexCatalog> {
+  // Normalised once: the in-flight key and the grant lookup agree on who the first account is.
+  const account = opts.account ?? OPENAI_CODEX_TYPE;
   let requests = catalogInFlight.get(fetchFn);
   if (requests === undefined) {
     requests = new Map();
@@ -63,14 +64,14 @@ export function fetchOpenAiCodexCatalog(
   }
   const key = JSON.stringify([
     resolve(keryxConfigDir(opts.configDir)),
-    opts.account ?? FIRST_ACCOUNT,
+    account,
     opts.timeoutMs ?? 8_000,
     opts.refreshCatalogVersion ?? false,
   ]);
   const existing = requests.get(key);
   if (existing !== undefined) return existing;
   const scope = requests;
-  const request = requestOpenAiCodexCatalog(fetchFn, opts).finally(() => scope.delete(key));
+  const request = requestOpenAiCodexCatalog(fetchFn, { ...opts, account }).finally(() => scope.delete(key));
   scope.set(key, request);
   return request;
 }
@@ -79,7 +80,7 @@ async function requestOpenAiCodexCatalog(
   fetchFn: typeof fetch,
   opts: OpenAiCodexCatalogOpts = {},
 ): Promise<OpenAiCodexCatalog> {
-  const account = opts.account ?? FIRST_ACCOUNT;
+  const account = opts.account ?? OPENAI_CODEX_TYPE;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 8_000);
   let authenticated = false;

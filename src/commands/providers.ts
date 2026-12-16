@@ -68,6 +68,8 @@ import {
 } from "../lib/shell-config";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { readStdinBounded } from "../lib/bounded-stdin";
+import { readHiddenLine } from "../lib/hidden-input";
+import { flagWithoutValue } from "../lib/name-flag";
 import { confirm as ttyConfirm } from "../lib/prompt";
 import type { AuthCommandDeps } from "./auth";
 import {
@@ -762,8 +764,13 @@ export async function modelsForCandidateKey(
   env: Record<string, string | undefined>,
   opts?: { timeoutMs?: number; configDir?: string },
 ): Promise<ModelsResolveResult> {
-  const probeEnv = typeRow.envKey === undefined ? { ...env } : { ...env, [typeRow.envKey]: apiKey };
-  return resolveModelsForPicker(fetchFn, typeRow, probeEnv, opts);
+  // The helper keeps its own promise: with no env key the candidate would ride
+  // nowhere, and the probe would answer for whichever stored key it found instead
+  // (review finding SEC-R3-W1-F-002). Refused, nothing is sent.
+  if (typeRow.envKey === undefined) {
+    return { models: [], source: "fallback", failure: { kind: "unreachable", detail: "no env key to check the candidate key on" } };
+  }
+  return resolveModelsForPicker(fetchFn, typeRow, { ...env, [typeRow.envKey]: apiKey }, opts);
 }
 
 
@@ -1196,9 +1203,14 @@ export function disconnectProvider(
   if (classification.kind === "oauth-grant" || classification.kind === "saved-api-key") {
     // A first account renamed away from its id has a name record: it goes with
     // the credential (AC8), or a later credential would wear the removed name.
+    // The providers sharing the env key lose their credential in the same call,
+    // so their name records go too (LOG-R3-W7-F-004); a further account of the
+    // same type never shares it and is left alone.
     // Removed first, so a failed write leaves the credential in place too.
-    const refused = removeFirstAccountRecord(name, classification, dir);
-    if (refused !== undefined) return refused;
+    for (const owner of [name, ...classification.sharedWith.filter((sibling) => !isFurtherAccount(sibling, dir))]) {
+      const refused = removeFirstAccountRecord(owner, classification, dir);
+      if (refused !== undefined) return refused;
+    }
   }
   switch (classification.kind) {
     case "custom":
@@ -1664,6 +1676,10 @@ const KEY_STDIN_DEADLINE_MS = 10_000;
  */
 async function runProvidersAdd(args: string[], deps: ProvidersCommandDeps): Promise<void> {
   rejectUnknownFlags(args, ["--name", "--key-stdin"], "providers add", { valueFlags: ["--name"] });
+  if (flagWithoutValue(args, "--name")) {
+    failCommand(`--name needs a value. ${ADD_USAGE}`);
+    return;
+  }
   const [type, extra] = positionalArgs(args, ["--name"]);
   if (type === undefined || extra !== undefined) {
     failCommand(ADD_USAGE);
@@ -1801,30 +1817,7 @@ export async function readApiKeyInput(source: ApiKeySource, question: string): P
     if (text === null) throw new Error("stdin could not be read");
     return text;
   }
-  const input = process.stdin;
-  process.stderr.write(question);
-  return new Promise<string>((resolve, reject) => {
-    let text = "";
-    const finish = (error?: Error): void => {
-      input.setRawMode(false);
-      input.off("data", onData);
-      input.pause();
-      process.stderr.write("\n");
-      if (error === undefined) resolve(text);
-      else reject(error);
-    };
-    const onData = (chunk: Buffer): void => {
-      for (const char of chunk.toString("utf8")) {
-        if (char === "\r" || char === "\n" || char === "\u0004") return finish();
-        if (char === "\u0003") return finish(new Error("cancelled"));
-        if (char === "\u007f" || char === "\b") text = text.slice(0, -1);
-        else text += char;
-      }
-    };
-    input.setRawMode(true);
-    input.resume();
-    input.on("data", onData);
-  });
+  return readHiddenLine({ question });
 }
 
 /** `keryx providers rename <id> <name>` (flow 542): rename an account, the first one of a type included. */

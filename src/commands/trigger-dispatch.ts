@@ -293,9 +293,14 @@ export function makeScheduleProvider(dispatch: TriggerDispatch): ProviderPort | 
   return provider;
 }
 
-/** Default provider construction for a `flow-next` dispatch: fails closed on a missing credential and on unknown usage reporting. */
-export function defaultMakeProvider(dispatch: TriggerDispatch): ProviderPort | { error: string; code?: DispatchRefusalCode } {
-  if (!providerReportsUsage(dispatch.provider)) {
+/**
+ * Default provider construction for a `flow-next` dispatch: fails closed on a
+ * missing credential and on unknown usage reporting. `dir` is the config dir an
+ * account id is resolved in, for the usage rule and the credential alike
+ * (`DispatchDeps.routingConfigDir` on the dispatch path); the user dir when omitted.
+ */
+export function defaultMakeProvider(dispatch: TriggerDispatch, dir?: string): ProviderPort | { error: string; code?: DispatchRefusalCode } {
+  if (!providerReportsUsage(dispatch.provider, dir)) {
     return {
       code: "provider-usage-unknown",
       error:
@@ -304,10 +309,11 @@ export function defaultMakeProvider(dispatch: TriggerDispatch): ProviderPort | {
         "provider whose registry entry sets streamUsage.",
     };
   }
-  const env = envWithSavedApiKeys(process.env);
+  const env = envWithSavedApiKeys(process.env, dir);
   const provider = makeProvider(dispatch.provider, dispatch.model, {
     fetch: globalThis.fetch,
     env,
+    ...(dir !== undefined ? { configDir: dir } : {}),
     ...(dispatch.baseUrl !== undefined ? { baseUrl: dispatch.baseUrl } : {}),
   });
   const reason = credentialProblem(dispatch.provider, provider);
@@ -774,7 +780,8 @@ async function dispatchLocked(
     : `none (${sandbox.reason}) — "ask" mode, every shell_exec refused`;
 
   // --- 4. provider (AC14) ------------------------------------------------------
-  const built = (deps.makeProvider ?? defaultMakeProvider)(dispatch);
+  const makeDispatchProvider = deps.makeProvider ?? ((entry: TriggerDispatch) => defaultMakeProvider(entry, deps.routingConfigDir));
+  const built = makeDispatchProvider(dispatch);
   if ("error" in built) {
     if (built.code !== undefined) return refusal(runId, flow, built.code, built.error, task);
     return {
@@ -788,7 +795,7 @@ async function dispatchLocked(
 
   const baselineProvider: ProviderPort = built;
   const routingTools = [...buildUnattendedRoster(worktree, unattendedRunner(worktree, sandbox)), ...(deps.extraTools ?? [])];
-  const providerFor = cachedRoutingProviders(dispatch, baselineProvider, deps.makeProvider ?? defaultMakeProvider);
+  const providerFor = cachedRoutingProviders(dispatch, baselineProvider, makeDispatchProvider);
   const flowDir = (await service.list({ cwd: projectRoot })).find((candidate) => candidate.id === state.id)?.dir;
   const taskPrompt = buildTaskPrompt(state.id, state.title, flowDir, task);
   const currentBudget = await evaluateTriggerBudget(projectRoot, "flow-next", {}, dispatch.ceilingUsd === undefined ? undefined : { name: triggerName, ceilingUsd: dispatch.ceilingUsd });

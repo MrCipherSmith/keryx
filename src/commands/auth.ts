@@ -1,4 +1,5 @@
 import { optionValue, rejectUnknownFlags } from "../lib/args";
+import { flagWithoutValue } from "../lib/name-flag";
 import { catalogAllows, catalogRefusal, deviceCodeMethodLabel, PROVIDER_AUTH_CATALOG } from "../lib/oauth/catalog";
 import type { OAuthFetch } from "../lib/oauth/device-code";
 import { applyOAuthAccessToEnv, listOAuthGrantProviders, oauthGrantStatus } from "../lib/oauth/grants";
@@ -123,6 +124,11 @@ async function runAuthLogin(args: string[], deps: AuthCommandDeps): Promise<void
   // `--new` picks a new account over the type's first one, so a spelling this
   // does not read (`-new`, `--New`, `--new=1`) is refused, never dropped.
   rejectUnknownFlags(args, ["--new", "--name"], "auth login", { shortFlags: true, valueFlags: ["--name"] });
+  if (flagWithoutValue(args, "--name")) {
+    console.error(`--name needs a value. ${LOGIN_USAGE}`);
+    process.exitCode = 1;
+    return;
+  }
   const name = optionValue(args, "--name");
   if (args.includes("--new")) {
     // `--new` names a provider TYPE, and `openai` is a type of its own (the

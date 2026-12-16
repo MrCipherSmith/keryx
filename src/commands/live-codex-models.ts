@@ -1,8 +1,7 @@
+import { OPENAI_CODEX_TYPE } from "../lib/codex-type";
 import { loadOAuthGrant } from "../lib/oauth/grants";
 import { accountsOfType } from "../lib/provider-accounts";
 import { fetchOpenAiCodexModels } from "./subscription-models";
-
-const CODEX_TYPE = "openai-codex";
 
 interface DetectedLike {
   readonly name: string;
@@ -25,12 +24,12 @@ export interface LiveCodexModelsDeps {
 }
 
 /**
- * The first `openai-codex`-type account that holds a grant (flow 542). The live
- * list is the same for every account of the type, so one signed-in account is
- * enough, and an account is only ever asked with its own grant.
+ * The `openai-codex`-type accounts that hold a grant, in order (flow 542). The
+ * live list is the same for every account of the type, so one account that
+ * answers is enough, and an account is only ever asked with its own grant.
  */
-function codexAccountWithGrant(configDir?: string): string | undefined {
-  return accountsOfType(CODEX_TYPE, configDir).find((id) => loadOAuthGrant(id, configDir) !== undefined);
+function codexAccountsWithGrant(configDir?: string): string[] {
+  return accountsOfType(OPENAI_CODEX_TYPE, configDir).filter((id) => loadOAuthGrant(id, configDir) !== undefined);
 }
 
 /**
@@ -41,13 +40,18 @@ function codexAccountWithGrant(configDir?: string): string | undefined {
  */
 export function createLiveCodexModels(configDir?: string, deps: LiveCodexModelsDeps = {}): LiveCodexModels {
   const hasGrant =
-    deps.hasGrant ?? (() => process.env.NODE_ENV !== "test" && codexAccountWithGrant(configDir) !== undefined);
+    deps.hasGrant ?? (() => process.env.NODE_ENV !== "test" && codexAccountsWithGrant(configDir).length > 0);
   const fetchModels =
     deps.fetchModels ??
     (async () => {
-      const account = codexAccountWithGrant(configDir);
-      if (account === undefined) return { models: [], source: "fallback" };
-      return fetchOpenAiCodexModels(fetch, { account, ...(configDir === undefined ? {} : { configDir }) });
+      // A grant that is stored but revoked or unrefreshable must not hide a healthy
+      // account behind it: ask each in order until one answers live (LOG-R3-W7-F-003).
+      let last: { models: readonly string[]; source: string } = { models: [], source: "fallback" };
+      for (const account of codexAccountsWithGrant(configDir)) {
+        last = await fetchOpenAiCodexModels(fetch, { account, ...(configDir === undefined ? {} : { configDir }) });
+        if (last.source === "live" && last.models.length > 0) return last;
+      }
+      return last;
     });
   let live: readonly string[] | undefined;
   let observedAt: string | undefined;
@@ -82,13 +86,19 @@ export function startLiveCodexModels(): LiveCodexModels {
   return shared;
 }
 
-/** `detected` with a freshly fetched live Codex list merged in; for one-shot CLI callers that have no shell-lifetime fetch. */
+/**
+ * `detected` with a freshly fetched live Codex list merged in; for one-shot CLI
+ * callers that have no shell-lifetime fetch. `configDir` scopes both the fetch
+ * (when `live` is not given) and the account lookup of the merge.
+ */
 export async function withLiveCodexModels(
   detected: readonly DetectedLike[],
-  live: LiveCodexModels = createLiveCodexModels(),
+  live?: LiveCodexModels,
+  configDir?: string,
 ): Promise<(DetectedLike & { models: readonly string[] })[]> {
-  await live.start();
-  return mergeLiveCodexModels(detected, live.models(), live.observedAt?.());
+  const source = live ?? createLiveCodexModels(configDir);
+  await source.start();
+  return mergeLiveCodexModels(detected, source.models(), source.observedAt?.(), configDir);
 }
 
 /**
@@ -104,6 +114,6 @@ export function mergeLiveCodexModels(
 ): (DetectedLike & { models: readonly string[] })[] {
   const out = detected.map((d) => ({ ...d, models: d.models ?? [] }));
   if (live === undefined || live.length === 0) return out;
-  const codexIds = new Set(accountsOfType(CODEX_TYPE, configDir));
+  const codexIds = new Set(accountsOfType(OPENAI_CODEX_TYPE, configDir));
   return out.map((d) => (codexIds.has(d.name) ? { ...d, models: live, ...(observedAt === undefined ? {} : { observedAt }) } : d));
 }
