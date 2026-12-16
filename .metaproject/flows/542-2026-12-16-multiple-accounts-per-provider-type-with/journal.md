@@ -96,3 +96,20 @@
 - 2026-12-16T20:49:30.486Z - task-added: T26: Verify: re-run every AC command after the round-2 review fixes (T21-T25)
 - 2026-12-16T20:49:30.810Z - task-attempt: T26: started (attempt 1)
 - 2026-12-16T20:49:31.131Z - task-done: T26: Verify: re-run every AC command after the round-2 review fixes (T21-T25)
+- 2026-12-16T22:10:53.000Z - review round 3 (2026-12-16-review-flow-mrciphersmith-keryx-pr-1546-r06) operator decisions: LOG-R3-W3-F-003 and LOG-R3-W4-F-001 (generated flow-tool output) dismissed ("dismiss"). AC3 and plan.md to be amended to 'the next n >= 2 never issued for that type' in fix round 4 ("Да, поправить (Recommended)"), matching the never-reuse decision (LOG-R3-W3-F-001).
+- 2026-12-16T22:18:42.041Z - task-added: T27: Round-3 fix A: Desktop — the retry after a failed new-account attempt keeps its own id as its name
+- 2026-12-16T22:18:42.408Z - task-added: T28: Round-3 fix B: ACP — the new account's endpoint written with the account, ACP findings
+- 2026-12-16T22:18:42.986Z - task-added: T29: Round-3 fix C: TUI — one new-account lifecycle, endpoint written with the account, TUI test gaps
+- 2026-12-16T22:18:43.359Z - task-added: T30: Round-3 fix D: CLI — one raw key reader, option parsing, auth and providers test gaps, CLI reference
+- 2026-12-16T22:18:43.695Z - task-added: T31: Round-3 fix E: lib and harness — registry edge into commands, grant rules, round-2 remainders
+- 2026-12-16T22:19:02.742Z - ac-updated: AC3: "A new account's default name is its id (`<type>-<n>`, smallest free `n ≥ 2`); the operator can set a name when adding and rename later from the CLI, Keryx Desktop and the TUI; a duplicate, empty or control-character name is refused with a message; the name is what the provider lists and model pickers show. [verify: exec `bun test src/lib/provider-accounts.test.ts src/commands/providers.accounts.test.ts src/acp/shell-providers.test.ts src/tui/connect-accounts.test.ts && cd apps/desktop && bun test src/session/ProvidersDialog.dom.test.tsx src/session/Composer.dom.test.tsx`]" -> "A new account's default name is its id (`<type>-<n>`, the next `n ≥ 2` never issued for that type: a removed account's id is never reused); the operator can set a name when adding and rename later from the CLI, Keryx Desktop and the TUI; a duplicate, empty or control-character name is refused with a message; the name is what the provider lists and model pickers show. [verify: exec `bun test src/lib/provider-accounts.test.ts src/commands/providers.accounts.test.ts src/acp/shell-providers.test.ts src/tui/connect-accounts.test.ts && cd apps/desktop && bun test src/session/ProvidersDialog.dom.test.tsx src/session/Composer.dom.test.tsx`]" (Operator decision in review round 2 (never reuse an account id, LOG-W1-F-002) and round 3 (amend AC3 to match, LOG-R3-W3-F-001, answer 'Да, поправить (Recommended)').)
+- 2026-12-16T22:19:08.241Z - task-attempt: T27: started (attempt 1)
+- 2026-12-16T22:19:08.499Z - task-attempt: T28: started (attempt 1)
+- 2026-12-16T22:19:08.790Z - task-attempt: T29: started (attempt 1)
+- 2026-12-16T22:19:09.047Z - task-attempt: T30: started (attempt 1)
+- 2026-12-16T22:19:09.304Z - task-attempt: T31: started (attempt 1)
+- 2026-12-16T22:22:32.536Z - task-done: T27: Round-3 fix A: Desktop — the retry after a failed new-account attempt keeps its own id as its name
+- 2026-12-16T22:23:14.947Z - task-done: T28: Round-3 fix B: ACP — the new account's endpoint written with the account, ACP findings
+- 2026-12-16T22:29:18.722Z - task-done: T29: Round-3 fix C: TUI — one new-account lifecycle, endpoint written with the account, TUI test gaps
+- 2026-12-16T22:33:38.835Z - task-done: T30: Round-3 fix D: CLI — one raw key reader, option parsing, auth and providers test gaps, CLI reference
+- 2026-12-16T22:33:39.254Z - task-done: T31: Round-3 fix E: lib and harness — registry edge into commands, grant rules, round-2 remainders

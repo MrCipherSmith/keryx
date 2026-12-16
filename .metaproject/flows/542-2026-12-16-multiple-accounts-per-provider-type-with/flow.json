@@ -11,12 +11,12 @@
   "title": "Multiple accounts per provider type with names and seamless switching",
   "status": "in-progress",
   "createdAt": "2026-12-16T07:19:58.433Z",
-  "updatedAt": "2026-12-16T20:49:31.131Z",
+  "updatedAt": "2026-12-16T22:33:39.254Z",
   "source": {
     "type": "description",
     "ref": null
   },
-  "acChecksum": "sha256:3421a54b33afaa2bef25bb3c16abbb408e7f563543b29de85b6df8826af4eed2",
+  "acChecksum": "sha256:f950997339f6cdcb10c79cd9143e84135f018ccf03e5d8973d2cacc15f91aad6",
   "acConfirmed": {},
   "pr": {
     "url": null
@@ -566,6 +566,106 @@
       "evidenceRefs": [],
       "budget": {},
       "disposition": "completed"
+    },
+    {
+      "id": "T27",
+      "title": "Round-3 fix A: Desktop — the retry after a failed new-account attempt keeps its own id as its name",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T22:19:08.241Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T28",
+      "title": "Round-3 fix B: ACP — the new account's endpoint written with the account, ACP findings",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T22:19:08.499Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T29",
+      "title": "Round-3 fix C: TUI — one new-account lifecycle, endpoint written with the account, TUI test gaps",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T22:19:08.790Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T30",
+      "title": "Round-3 fix D: CLI — one raw key reader, option parsing, auth and providers test gaps, CLI reference",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T22:19:09.046Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T31",
+      "title": "Round-3 fix E: lib and harness — registry edge into commands, grant rules, round-2 remainders",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T22:19:09.304Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -931,6 +1031,86 @@
       "at": "2026-12-16T20:49:31.131Z",
       "event": "task-done",
       "detail": "T26: Verify: re-run every AC command after the round-2 review fixes (T21-T25)"
+    },
+    {
+      "at": "2026-12-16T22:18:42.041Z",
+      "event": "task-added",
+      "detail": "T27: Round-3 fix A: Desktop — the retry after a failed new-account attempt keeps its own id as its name"
+    },
+    {
+      "at": "2026-12-16T22:18:42.408Z",
+      "event": "task-added",
+      "detail": "T28: Round-3 fix B: ACP — the new account's endpoint written with the account, ACP findings"
+    },
+    {
+      "at": "2026-12-16T22:18:42.986Z",
+      "event": "task-added",
+      "detail": "T29: Round-3 fix C: TUI — one new-account lifecycle, endpoint written with the account, TUI test gaps"
+    },
+    {
+      "at": "2026-12-16T22:18:43.359Z",
+      "event": "task-added",
+      "detail": "T30: Round-3 fix D: CLI — one raw key reader, option parsing, auth and providers test gaps, CLI reference"
+    },
+    {
+      "at": "2026-12-16T22:18:43.695Z",
+      "event": "task-added",
+      "detail": "T31: Round-3 fix E: lib and harness — registry edge into commands, grant rules, round-2 remainders"
+    },
+    {
+      "at": "2026-12-16T22:19:02.742Z",
+      "event": "ac-updated",
+      "detail": "AC3: \"A new account's default name is its id (`<type>-<n>`, smallest free `n ≥ 2`); the operator can set a name when adding and rename later from the CLI, Keryx Desktop and the TUI; a duplicate, empty or control-character name is refused with a message; the name is what the provider lists and model pickers show. [verify: exec `bun test src/lib/provider-accounts.test.ts src/commands/providers.accounts.test.ts src/acp/shell-providers.test.ts src/tui/connect-accounts.test.ts && cd apps/desktop && bun test src/session/ProvidersDialog.dom.test.tsx src/session/Composer.dom.test.tsx`]\" -> \"A new account's default name is its id (`<type>-<n>`, the next `n ≥ 2` never issued for that type: a removed account's id is never reused); the operator can set a name when adding and rename later from the CLI, Keryx Desktop and the TUI; a duplicate, empty or control-character name is refused with a message; the name is what the provider lists and model pickers show. [verify: exec `bun test src/lib/provider-accounts.test.ts src/commands/providers.accounts.test.ts src/acp/shell-providers.test.ts src/tui/connect-accounts.test.ts && cd apps/desktop && bun test src/session/ProvidersDialog.dom.test.tsx src/session/Composer.dom.test.tsx`]\" (Operator decision in review round 2 (never reuse an account id, LOG-W1-F-002) and round 3 (amend AC3 to match, LOG-R3-W3-F-001, answer 'Да, поправить (Recommended)').)"
+    },
+    {
+      "at": "2026-12-16T22:19:08.241Z",
+      "event": "task-attempt",
+      "detail": "T27: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T22:19:08.499Z",
+      "event": "task-attempt",
+      "detail": "T28: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T22:19:08.790Z",
+      "event": "task-attempt",
+      "detail": "T29: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T22:19:09.047Z",
+      "event": "task-attempt",
+      "detail": "T30: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T22:19:09.304Z",
+      "event": "task-attempt",
+      "detail": "T31: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T22:22:32.536Z",
+      "event": "task-done",
+      "detail": "T27: Round-3 fix A: Desktop — the retry after a failed new-account attempt keeps its own id as its name"
+    },
+    {
+      "at": "2026-12-16T22:23:14.947Z",
+      "event": "task-done",
+      "detail": "T28: Round-3 fix B: ACP — the new account's endpoint written with the account, ACP findings"
+    },
+    {
+      "at": "2026-12-16T22:29:18.722Z",
+      "event": "task-done",
+      "detail": "T29: Round-3 fix C: TUI — one new-account lifecycle, endpoint written with the account, TUI test gaps"
+    },
+    {
+      "at": "2026-12-16T22:33:38.835Z",
+      "event": "task-done",
+      "detail": "T30: Round-3 fix D: CLI — one raw key reader, option parsing, auth and providers test gaps, CLI reference"
+    },
+    {
+      "at": "2026-12-16T22:33:39.254Z",
+      "event": "task-done",
+      "detail": "T31: Round-3 fix E: lib and harness — registry edge into commands, grant rules, round-2 remainders"
     }
   ],
   "origin": {

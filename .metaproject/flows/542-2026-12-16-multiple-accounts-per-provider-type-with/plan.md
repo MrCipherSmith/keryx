@@ -4,7 +4,7 @@ Status: approved by the operator in session (2026-12-16) before init.
 
 ## Approach
 
-**An account is a provider id.** The first account of a type keeps the type id (`openai-codex`) with no record. Every further account gets its own id `<type>-<n>` (smallest free `n ≥ 2`, not taken by an account, a built-in or a custom provider) and a stored record naming its type. Everything that already keys on provider id — the saved selection, the Desktop picker, TUI `/connect` → pick, `keryx routing set`, model tiers, review pools, the catalogue cache, `baseUrls`, `oauthGrants` — then carries accounts with no change. The work is to make every place that assumes "id == type" ask a single resolver.
+**An account is a provider id.** The first account of a type keeps the type id (`openai-codex`) with no record. Every further account gets its own id `<type>-<n>` (the next `n ≥ 2` never issued for that type — a per-type counter in auth.json, so a removed account's id is never reused — and not taken by an account, a built-in or a custom provider) and a stored record naming its type. Everything that already keys on provider id — the saved selection, the Desktop picker, TUI `/connect` → pick, `keryx routing set`, model tiers, review pools, the catalogue cache, `baseUrls`, `oauthGrants` — then carries accounts with no change. The work is to make every place that assumes "id == type" ask a single resolver.
 
 Rejected alternatives:
 - An account segment inside the model value (`openai-codex/work/gpt-5.6`): every parser of `<provider>/<model>` (routing, review pools, ACP wire, saved selection) would change.

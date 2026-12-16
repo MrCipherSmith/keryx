@@ -22,5 +22,5 @@ Every provider type holds exactly one credential. An API key is stored by its en
 ## Out of Scope
 
 - Multiple accounts of `ollama` (instances differ by endpoint) and of custom providers (already multiple by name). Both refuse with a clear message.
-- Per-account model profiles, sampling parameters and limits: an account uses its type's.
+- Per-account model profiles, sampling parameters and limits: an account uses its type's. Exception (operator decision, LOG-W4-F-013): a profile correction on a further account stores that account's whole alias set on its first write, and those stored copies no longer follow later changes to the type's profiles.
 - Migrating existing configs: nothing changes for a config without accounts.
