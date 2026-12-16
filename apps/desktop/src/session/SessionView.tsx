@@ -101,6 +101,13 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   const [floating, setFloating] = useState<"pinned" | "hover" | null>(null);
   const narrowSidebar = floating !== null;
   const setNarrowSidebar = useCallback((open: boolean) => setFloating(open ? "pinned" : null), []);
+  // Pin in the floating sidebar docks it again. The floating copy unmounts with its Pin button, so focus
+  // moves to the docked sidebar's Hide button, which takes that button's place.
+  const dockSidebar = useCallback(() => {
+    setFloating(null);
+    setPrefs({ sessionSidebar: true });
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(".session-sidebar .sidebar-dock-toggle")?.focus());
+  }, []);
   // Session group panes: Agents keeps which subagent is open; the shown group and sub-tab are the side panel's own,
   // resolved once for both (a remembered Tasks or Schedules this session lacks shows Overview).
   const [subagentId, setSubagentId] = useState<string | null>(null);
@@ -451,6 +458,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
         }
       }}
       onCollapse={() => (sidebarOpen ? setPrefs({ sessionSidebar: false }) : setNarrowSidebar(false))}
+      onPin={!sidebarOpen && !narrow ? dockSidebar : undefined}
       resizable={sidebarOpen}
       onSetFlags={(id, change) => void s.setFlags(id, change)}
       onTrash={s.trashSession}
