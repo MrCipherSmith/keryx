@@ -1,0 +1,96 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "summary": "Wave 1 (slice-01: Desktop host, dev bridge, chat/settings UI). The claim-by-request-id design closes the takeover double delivery (F-006..F-009): the host claims a send before any await, leaves claimed ids out of the handover, and dedupes replays through in_flight/settled; the NOT_OWNER and attach interleavings were traced and each runs the send once. Taken deliveries are no longer answered 'nothing was sent' (F-018), $/cancel_request drops an untaken text (F-020), the owner's own project is reused (F-019), deliveries respect /compact and caller holds (F-021), the rail shows chat attention (F-005), blank Settings fields say they keep the saved value (F-010) and stale Telegram/rights writes are refused (F-011). Two new defects: a process stop, restart or exit does not withdraw queued deliveries, so a text is still submitted to the project after the operator restarted the chat (the F-020 class, process-end sibling); and New chat does not block a send started during its session/new round trip.",
+  "slices": [
+    { "id": "slice-01", "status": "DONE", "coverage": "read in full (2531 lines); head files opened: useAssistantChat.ts, useAssistantDeliveries.ts, RightsEditor.tsx, TelegramSection.tsx, useAcpSession.ts arbitrate/queuePrompt, projects.rs label_of/show_project_for_assistant, acp/client.ts id prefix" }
+  ],
+  "inputs_unreadable": [],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "    /// The process exited or was stopped: no request waits and no turn runs.\n    fn ended(&mut self) {\n        self.pending.clear();\n        self.turns.clear();\n    }",
+      "problem": "When the assistant chat's keryx exits, is stopped or is restarted, nothing withdraws the deliveries its sends queued. `ended()` (agent_exited, assistant_acp_stop) clears only `pending` and `turns`; `launched()` clears `in_flight` and `settled` but not `deliveries`. A text still waiting for its project view stays in `deliveries`, the view takes it on its next nudge and submits it to the project's session; the answer is then dropped (`answer_keryx` finds no session or a newer generation). The dev bridge mirrors it: its stop and exit handlers and its launch reset `pending`/`turns`/`inFlight` but never `deliveries`. After a relaunch the old send's `queue_send(key, ...)` can even look up a NEW process's in-flight entry under a reused id key, attach its delivery to that flight, and let the new request's withdrawal drop the old text.",
+      "impact": "The operator presses Restart (or the chat's keryx crashes) while a send waits for a project whose session is still opening or busy: the text is submitted to the project anyway, up to 45 s later, by a process that no longer exists and with no turn left to report it. The round-1 fix made keryx's own withdrawal ($/cancel_request) drop such a text; the stronger withdrawal, the end of the process, does not.",
+      "suggested_fix": "On `ended()` and `launched()`, walk `in_flight` (and in the bridge `assistantChat.inFlight`) and, for each flight whose delivery is not taken, remove it from `deliveries` and `try_send(DeliveryReport::Failed { reason: CANCELLED })` exactly as `withdraw` does; mark the flights withdrawn so a send still opening its project queues nothing (queue_send already refuses a withdrawn flight). Key the withdrawn check on generation too, so an old send never reads a new process's flight under a reused id.",
+      "evidence": "Round-1 F-020 class (withdrawal of a send nobody will answer). assistant_chat.rs `ended()` / `launched()` (diff hunk @@ 329,440 @@) touch neither `deliveries` nor the flights' deliveries; `queue_send` reads `self.in_flight.get(key)` with no generation check; `finish_send` returns None for an old generation, so the text is delivered and nobody is told. bridge.ts: launch at line 683 (`pending.clear(); inFlight.clear(); settled = []; turns.clear()`), exit at 720 and stop at 759 (`pending.clear(); turns.clear()`), none touches `deliveries`.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src-tauri/src/assistant_chat.rs:ChatInner::ended (called from agent_exited and assistant_acp_stop)",
+          "apps/desktop/src-tauri/src/assistant_chat.rs:ChatInner::launched (assistant_acp_start, new process)",
+          "apps/desktop/src-tauri/src/assistant_chat.rs:ChatInner::queue_send (in_flight lookup without generation)",
+          "apps/desktop/dev/bridge.ts:683 (launch reset)",
+          "apps/desktop/dev/bridge.ts:720 (process exit reset)",
+          "apps/desktop/dev/bridge.ts:759 (stop reset)"
+        ],
+        "enumeration_method": "Every place the host or the bridge resets chat state on a process end or launch: grep `ended()`/`launched()` in assistant_chat.rs (2 methods, 3 callers) and `assistantChat.pending.clear()` in dev/bridge.ts (3 sites). None of the 5 resets drops or withdraws a queued delivery; `withdraw` is the only code that does, and it runs only on $/cancel_request."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "major",
+      "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+      "line": null,
+      "quote": "if (startingChat.current || !client || !l.initialized || l.turn || (previous && winRef.current.convs[previous]?.busy)) return false;",
+      "problem": "New chat checks for a running turn only before it awaits `session/new`. Neither `sendPrompt` nor `submit` (nor the queue arbiter effect) checks `startingChat`, and the composer is not disabled while `newChatBusy`. A message sent during the round trip starts a turn on the previous session (`l.sessionId` still names it); when `session/new` answers, newChat removes that conversation (`dialogs.dropSession(previous)`, `removed`) and switches `l.sessionId` to the new session while the turn keeps running in keryx.",
+      "impact": "Operator clicks New chat and presses Enter before keryx answers session/new: the message disappears from the view, its turn runs in an abandoned session whose streamed updates have no conversation to land in, and any approval it raises is answered `cancelled` because `admit` now compares against the new session id. `l.turn` stays true until that hidden turn ends, so the new chat cannot send meanwhile either.",
+      "suggested_fix": "Refuse (or queue on the new session) in `sendPrompt`/`submit` while `startingChat.current` is true, and/or disable the composer while `newChatBusy`; after the `session/new` await, re-check `l.turn` and, if a turn started meanwhile, keep the previous session instead of removing it.",
+      "evidence": "useAssistantChat.ts newChat (head lines ~380-406): guard before `await client.request(\"session/new\", ...)`, no re-check after; sendPrompt (409-443) guards only `l.turn` and `convs[sessionId]?.busy`; AssistantView passes `canStartNewChat` only to the New chat button; AssistantChat.tsx wires `onSend={(text) => chat.submit(text)}` with no busy gate.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src/assistant/useAssistantChat.ts:457 (submit -> sendPrompt)",
+          "apps/desktop/src/assistant/useAssistantChat.ts:481 (queue arbiter effect -> sendPrompt)"
+        ],
+        "enumeration_method": "grep `sendPrompt(` in useAssistantChat.ts: the two callers that can start a turn on `l.sessionId`; neither reads `startingChat`/`newChatBusy`."
+      }
+    }
+  ],
+  "prior_dispositions": [
+    { "id": "F-005", "disposition": "closed" },
+    { "id": "F-006", "disposition": "closed" },
+    { "id": "F-007", "disposition": "closed" },
+    { "id": "F-008", "disposition": "closed" },
+    { "id": "F-009", "disposition": "closed" },
+    { "id": "F-010", "disposition": "closed" },
+    { "id": "F-011", "disposition": "closed" },
+    { "id": "F-018", "disposition": "closed" },
+    { "id": "F-019", "disposition": "closed" },
+    { "id": "F-020", "disposition": "partial" },
+    { "id": "F-021", "disposition": "closed" },
+    { "id": "F-079", "disposition": "closed" }
+  ],
+  "stats": { "blocker": 0, "major": 2, "minor": 0, "info": 0 }
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Parent ref: round-1 head 170188e4238f
+- Scope mode: explicit-hash-range 170188e4238f..77c422b46 (slice-01 as supplied)
+- Spec compliance gate: skipped (round-1 closures checked instead)
+
+### Summary
+The host-owned answer with per-id claiming closes the takeover double delivery; traced the old-owner/new-owner interleavings (claim before attach, attach before claim with NOT_OWNER, live line plus snapshot replay) and each runs one send. Taken deliveries, cancel_request, own-view reuse, slot-held queuing, rail attention and the Settings blank/stale handling are closed. Two new defects: process end does not withdraw queued deliveries (F-020 sibling) and New chat races a send.
+
+### Stats
+- blocker: 0  |  major: 2  |  minor: 0  |  info: 0
+
+### Async & Concurrency
+- [F-001] Process stop/restart/exit leaves queued deliveries live.
+- [F-002] New chat vs a send during its session/new.
+
+### Round-1 closures checked
+F-005, F-006..F-009, F-010, F-011 (known deferred rights race not re-raised), F-018, F-019, F-021, F-079 closed; F-020 partial (see F-001).

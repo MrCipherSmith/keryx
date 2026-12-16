@@ -1,0 +1,82 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "541",
+  "dispatch_id": "541-T10",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Desktop Rust: assistant ACP process, send_to_project forwarding, settings commands, bridge mirror",
+    "description": "Core is done: `keryx acp --profile assistant` (T6, commit 6e1669438) pins every session to ~/.keryx/assistant and reports `_meta.keryx.profile: \"assistant\"` in initialize (so never check `profile === \"shell\"` for it; treat shell and assistant as shell behaviour). T7 (commit 6e3a88bce; server wiring arrives with T8) adds tools and the agent->client request `_keryx/assistant/send_to_project` {sessionId, project (registry path), text, newSession}; the client must answer {opened: true, sessionId?} or {opened: false, reason}, and it is only sent to a client that sets `_meta.keryx.assistantSendToProject: true` in initialize. T9 (commit 75c6a4e01) adds CLI verbs: `keryx assistant config set <key> <value>` (deadlineSeconds, tiers.triage, tiers.judgement, telegram.topicName), `telegram set-token` (stdin only, refuses argv), `telegram set-chat`, `telegram set-users <ids>`, `telegram set-topic <name>`, `rights show --json`, `rights set` (JSON on stdin), plus existing `start`, `stop`, `status --json`. Read src/commands/assistant.ts for exact shapes and exit codes.\n\nYour task (plumbing only; T11 builds the chat UI and T12 the Settings tab on top of what you expose):\n1. Run the assistant chat ACP process apart from project sessions: one singleton for the app, launched with the BUNDLED keryx (never the project's) as `acp --profile assistant`, not registered as a project and not shown in the projects rail. Choose the smaller of (a) a dedicated non-project child webview labelled e.g. `assistant`, or (b) a channel key on the bridge (acp_start/acp_send/events keyed by channel) \u2014 read bridge.rs 335-432, projects.rs 525-569, and record the choice and why in your summary. The assistant view must work from a project window and from the welcome screen (App.tsx 153-160).\n2. Expose TS platform functions (apps/desktop/src/platform/assistant.ts) the UI can call: start/stop/send for the assistant session, plus settings calls: status, config set, telegram set-token (token passed to the child on stdin only; never in argv, logs or error text), set-chat, set-users, set-topic, rights show, rights set (stdin), start, stop. Every CLI failure returns its exit code and stderr message (redacted of the token) so the UI can show it inline.\n3. Implement the client side of `_keryx/assistant/send_to_project`: the assistant session advertises `assistantSendToProject: true`; on the request, Desktop opens the target project (or focuses its window if open, via the existing projects.rs open/switch path), waits until that project's ACP session is ready, submits the text as a user prompt to it (newSession: true starts a new session there first), and answers {opened: true, sessionId} or {opened: false, reason} (project path missing, open failed, timeout). Put the request handling in a small TS module (e.g. apps/desktop/src/assistant/sendToProject.ts) with a unit test, and the cross-window forwarding in Rust.\n4. Mirror every new Tauri command in apps/desktop/dev/bridge.ts (see apps/desktop/README.md 93-102) and add it to the fixtures that fake invoke (apps/desktop/src/test/*.fixture.tsx) so existing Desktop tests still pass.\n5. Rust tests: `cargo test assistant` in apps/desktop/src-tauri must cover the launch args (`acp --profile assistant`, bundled binary, not a project), the settings commands building argv without the token and piping it on stdin, and the forwarding command's error mapping.\nDo not build the chat panel or the Settings tab UI (T11/T12).",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC12: The Rust side launches the assistant ACP process apart from project sessions without registering it as a project, forwards `send_to_project` to the target project's window (opening it when closed), and exposes the settings commands; each new command has its `dev/bridge.ts` mirror. [verify: exec `cd apps/desktop/src-tauri && cargo test assistant`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T10.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "apps/desktop/src-tauri/src/bridge.rs",
+    "apps/desktop/src-tauri/src/assistant.rs",
+    "apps/desktop/src-tauri/src/projects.rs",
+    "apps/desktop/src-tauri/src/lib.rs",
+    "apps/desktop/dev/bridge.ts",
+    "apps/desktop/README.md",
+    "apps/desktop/src/platform/assistant.ts",
+    "apps/desktop/src/platform/commands.ts",
+    "apps/desktop/src/session/useAcpSession.ts",
+    "apps/desktop/src/App.tsx",
+    "apps/desktop/src/assistant/AssistantView.tsx",
+    "src/commands/assistant.ts",
+    "src/acp/assistant-tools.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T10.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
+    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`.",
+    "Another worker (T8) edits src/acp/server.ts, src/acp/assistant-leg.ts and src/assistant/* at the same time; you work only under apps/desktop/ and must not touch src/.",
+    "Desktop tests: `cd apps/desktop && bun test src`; type build: `cd apps/desktop && bun run build`; Rust: `cd apps/desktop/src-tauri && cargo test`. Run them through `keryx ctx run --`."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-15T20:37:48Z",
+    "created_by": "flow-orchestrator"
+  }
+}

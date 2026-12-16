@@ -1,0 +1,132 @@
+STATUS: DONE_WITH_CONCERNS
+
+## Architecture Review — flow 541 round 2, wave 1 (slice-01)
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Range: `170188e4238f..77c422b46` (fix commits T15–T18), head 77c422b46
+- Scope mode: explicit-hash-range, supplied slice `slice-01.diff` read in full
+- Stack detected: fullstack — React (hooks, no MobX) + Tauri/Rust host + Bun dev bridge mirror
+
+### Summary
+The fix moves the answer to `_keryx/assistant/send_to_project` from the owner's client into the host (Rust `ChatInner` claim/settle registry, mirrored in `dev/bridge.ts`), adds a host-computed attention state broadcast to every view, a taken/unknown delivery state, a `canStartTurn` session predicate, and a Settings section for the chat's own provider/model. The host/bridge counterparts were compared line for line and agree (claim, handover filter, withdraw, generation check, taken-vs-untaken timeouts, close reports). One new defect: the new Chat model section writes a two-key value per key from a snapshot taken when the tab loaded, while the chat itself now writes the same pair, so the two writers can leave a mismatched provider/model pair. Two structural notes (minor, info).
+
+### Stats
+- blocker: 0  |  major: 1  |  minor: 1  |  info: 1
+
+### Round-1 closures checked (slice-01 sites)
+- F-005 closed (host `Attention` + `ATTENTION_EVENT` to every view; rail dot when the chat is not on screen).
+- F-006/F-007/F-008/F-009 closed (`claim_send`/`handover` leave a claimed send out of `pendingRequests`; replays return false; host writes the answer once per generation).
+- F-010 closed (Telegram and timing fields say "a blank field keeps it", placeholder shows the saved value).
+- F-011 closed for its named sites (rights re-read + revision compare; Telegram chat/users re-read + baseline compare). The new Chat model section repeats the class — see W1-F1.
+- F-018 closed (`take_delivery` marks taken; `await_report` waits further and answers Unknown as a JSON-RPC error, never "nothing was sent").
+- F-019 closed (`show_project_for_assistant` reuses the owner's own view).
+- F-020 closed (`$/cancel_request` → `withdraw` drops an untaken delivery, answers `cancelled`).
+- F-021 closed (`deliverToSession` sends only when `canStartTurn`, else queues; `arbitrate` skips a session with a command in flight and the command's end runs the arbiter).
+- F-079 closed (New chat button, session id rewritten for every view).
+
+### Layer Violations
+None detected.
+
+### Dependency Direction
+None detected. (`assistant/useAssistantAttention.ts` imports the type `ProjectActivity` from `shell/projectRail`; `shell/` imports nothing from `assistant/`, so no cycle; App composes both.)
+
+### Module Boundary Violations
+[W1-F1] major — Chat model section and the chat's own model switch are two writers of one provider/model pair with different granularity; Settings writes per key from a load-time snapshot.
+
+### Design Pattern Misuse
+[W1-F2] minor — the "turn slot is free" rule is restated a third time instead of being owned by the session layer.
+
+### Dependency Inversion
+None detected.
+
+### Framework-Specific (React / Tauri host)
+[W1-F3] info — host attention classifies operator requests by exclusion.
+
+REVIEW_RESULT:
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-architecture",
+  "summary": "Wave 1 (slice-01): host-owned send_to_project answer, attention broadcast, taken/unknown deliveries, canStartTurn and the Chat model Settings section. Rust host and dev bridge counterparts agree. One major: the provider/model pair now has two writers (Settings per-key from a load-time snapshot, the chat's model switch as a pair), so a mismatched pair can be saved. One minor (slot-free predicate restated in three places), one info (attention counts operator requests by exclusion). Round-1 F-005..F-011, F-018..F-021, F-079 closed at their named sites.",
+  "slices": [{ "id": "slice-01", "status": "DONE" }],
+  "findings": [
+    {
+      "id": "W1-F1",
+      "severity": "major",
+      "file": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+      "line": null,
+      "quote": "for (const key of order.filter(changed)) {",
+      "problem": "The assistant chat's provider and model are one value split over two config keys, and this round gives them two writers with different granularity: Settings → Assistant writes `chat.provider` and `chat.model` one `config set` at a time, choosing which keys to write by comparing the draft with `saved`, which is the `config` read when the tab loaded; the chat's own model switch (`rememberModelFor(\"assistant\")` → `rememberAssistantChatModel`, src/commands/acp.ts) writes both keys as a pair. Nothing re-reads before the Settings write (unlike the T18 fixes for rights and the Telegram chat/users), and there is no pair-write verb.",
+      "impact": "Trigger: Settings → Assistant is open (provider P0 loaded), the operator picks provider P1/model M1 in the assistant chat, then in Settings changes only the model to M2 (a P0 model) and saves. `changed(\"chat.provider\")` is false against the stale `saved`, so only `chat.model` is written. Outcome: config.json holds `chat.provider: P1, chat.model: M2`, a pair neither surface chose; the next chat process starts on it (readAssistantChatSelection takes it when both are set) and its first prompt fails on an unknown model, while the tab shows P0.",
+      "suggested_fix": "Give the pair one write path: a config-write function (and CLI verb, e.g. `config set-chat-model <provider> <model>` or `config set chat <provider>/<model>`) that writes both keys in one locked edit, used by Settings, the Rust/bridge `configSet` mirrors and `rememberAssistantChatModel`. Until then, re-read the config before the Settings write and refuse with the same \"changed elsewhere, reloaded\" message T18 uses for the Telegram chat when either key differs from what the tab loaded.",
+      "evidence": "ChatModelSection.tsx: `saved = config ? valuesOf(config) : EMPTY`; `changed = (key) => draft[key].trim() !== saved[key]`; `for (const key of order.filter(changed)) { await api.configSet(key, ...) }` with no re-read. src/commands/acp.ts `rememberAssistantChatModel` writes `{ ...previous, provider: choice.providerId, model: choice.modelId }`; src/acp/server.ts:1983 calls it on every explicit model switch. Same stale-snapshot class as round-1 F-011, whose fix covered only RightsEditor and TelegramSection.",
+      "confidence": "medium",
+      "reviewer": "review-architecture",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src/assistant/settings/ChatModelSection.tsx (save: per-key configSet from load-time saved)",
+          "src/commands/acp.ts rememberAssistantChatModel (pair write from the chat's model switch)",
+          "src/assistant/config-write.ts setAssistantConfigValue (per-key path behind `config set chat.provider|chat.model`)",
+          "apps/desktop/src-tauri/src/assistant.rs SettingsAction::ConfigSet (per-key mirror)",
+          "apps/desktop/dev/bridge.ts case \"configSet\" (per-key mirror)"
+        ],
+        "enumeration_method": "keryx ctx rg -n 'chat\\.provider|chat\\.model|chat: \\{|\"chat\"\\]' over src, apps/desktop/src, apps/desktop/src-tauri/src, apps/desktop/dev (tests and docs excluded), keeping only writes of the assistant config's chat block (Telegram `chat:` objects in src/remote are unrelated); every writer is one of the per-key `config set` path (CLI, Rust, bridge, Settings) or rememberAssistantChatModel. ModelTimingSection writes independent single keys (no pair), so it is not in the class."
+      }
+    },
+    {
+      "id": "W1-F2",
+      "severity": "minor",
+      "file": "apps/desktop/src/session/useAcpSession.ts",
+      "line": null,
+      "quote": "return reg.held.has(sessionId) && !reg.hasTurn(sessionId) && !reg.commands.has(sessionId) && !reg.heldForCaller.has(sessionId);",
+      "problem": "The session layer's rule \"the turn slot is free\" (held, no turn, no keryx command in flight, no load holding it for its caller) now exists in three hand-written copies in useAcpSession.ts: `sendTerminalResults` (the `l.reg.commands.has(sessionId) || l.reg.heldForCaller.has(sessionId)` guard), the `arbitrate` filter, and the new `canStartTurn`. The public `sendPrompt` still enforces only the first two parts, and its doc comment tells callers to call `canStartTurn` first, so the invariant is pushed out to each caller (now `deliverToSession` in the assistant module).",
+      "impact": "Structural: the next rule added to the slot (another command kind, another hold) has to be added in three places and remembered by every caller of `sendPrompt` that must not be refused by keryx; a miss reproduces F-021 for that caller. No current defect.",
+      "suggested_fix": "Extract one `slotFree(reg, sessionId)` predicate in the session registry (or the hook) and use it in `sendTerminalResults`, `arbitrate` and `canStartTurn`; consider a `sendPromptIfFree` (or a flag on `sendPrompt`) so callers cannot forget the check.",
+      "evidence": "useAcpSession.ts: sendTerminalResults `if (!client || !l.initialized || !l.reg.held.has(sessionId) || l.reg.hasTurn(sessionId) || l.reg.commands.has(sessionId) || l.reg.heldForCaller.has(sessionId)) return null;`; arbitrate `&& !l.reg.heldForCaller.has(c.sessionId) && !l.reg.commands.has(c.sessionId)`; canStartTurn doc: \"`sendPrompt` checks only the first two, so a caller that must not have its prompt refused by keryx ... checks this first\".",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src/session/useAcpSession.ts sendTerminalResults guard",
+          "apps/desktop/src/session/useAcpSession.ts arbitrate filter",
+          "apps/desktop/src/session/useAcpSession.ts canStartTurn",
+          "apps/desktop/src/assistant/sendToProject.ts deliverToSession (caller that must remember the check)"
+        ],
+        "enumeration_method": "keryx ctx rg `reg\\.commands\\.has|heldForCaller\\.has` in apps/desktop/src/session/useAcpSession.ts: three matches (562, 645, 1586)."
+      }
+    },
+    {
+      "id": "W1-F3",
+      "severity": "info",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "self.lines.iter().filter(|r| r.method != SEND_TO_PROJECT_METHOD).count()",
+      "problem": "The host's attention count (\"approval cards and questions waiting for the operator\") is computed by exclusion: every pending agent → client request except `send_to_project`. The list of requests that actually raise an operator dialog lives in the client (`session/agentRequests.ts`: `session/request_permission`, `_keryx/ask_user`; `_keryx/prepare_review` is answered without a dialog). The bridge repeats the same exclusion (`method !== SEND_TO_PROJECT`).",
+      "impact": "Today every other agent → client request is answered at once, so the count is right. A future non-operator agent → client request that waits (or `prepare_review` while it is pending) would light the rail's \"an approval waits for you\".",
+      "suggested_fix": "Count by inclusion (an explicit set of operator-dialog methods shared by host and bridge, named next to `answerAgentRequest`), or leave a comment at `answerAgentRequest` that a new waiting method must be added to the host's exclusion.",
+      "evidence": "assistant_chat.rs `operator_requests`; dev/bridge.ts `assistantAttentionNow`; apps/desktop/src/session/agentRequests.ts lines 24-43.",
+      "confidence": "medium",
+      "reviewer": "review-architecture"
+    }
+  ],
+  "prior_dispositions": [
+    { "id": "F-005", "disposition": "closed" },
+    { "id": "F-006", "disposition": "closed" },
+    { "id": "F-007", "disposition": "closed" },
+    { "id": "F-008", "disposition": "closed" },
+    { "id": "F-009", "disposition": "closed" },
+    { "id": "F-010", "disposition": "closed" },
+    { "id": "F-011", "disposition": "closed" },
+    { "id": "F-018", "disposition": "closed" },
+    { "id": "F-019", "disposition": "closed" },
+    { "id": "F-020", "disposition": "closed" },
+    { "id": "F-021", "disposition": "closed" },
+    { "id": "F-079", "disposition": "closed" }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 1, "info": 1 },
+  "inputs_unreadable": []
+}
+```
+
+Notes: history (git log/blame) was not read; no tests were run (read-only brief). Prior dispositions are from reading the code at head, not from executing it.

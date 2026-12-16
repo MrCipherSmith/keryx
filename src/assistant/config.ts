@@ -8,6 +8,10 @@
 //
 // Unknown keys are rejected for the same reason: a `model` key would be a model id stored in the
 // assistant directory, which AC2 forbids.
+//
+// The one exception is the `chat` block (flow 541, review r1 F-064): the provider and model the operator
+// chose for the assistant's own chat session in Settings → Assistant. It is the operator's choice for that
+// session only; the request decider never reads it and still resolves its model from `tiers`.
 
 import { isDefiniteAbsence, readConfigFile } from "../lib/config-dir";
 import { assistantConfigPath } from "./paths";
@@ -23,7 +27,32 @@ export function defaultAssistantConfig(): AssistantConfig {
     deadlineSeconds: DEFAULT_DEADLINE_SECONDS,
     breaker: { consecutive: 3, flood: 20 },
     tiers: { triage: "light", judgement: "standard" },
+    chat: { provider: null, model: null },
   };
+}
+
+/**
+ * The session deadline in ms as config.json holds it NOW. Read again on every call, by the sessions when they ask
+ * (answer-provider.ts) and by the running assistant on every press and poll (process.ts), so a `config set
+ * deadlineSeconds` holds for both at once (review r1 F-015). A file that cannot be used gives the default, the
+ * same value on both sides.
+ */
+export function currentDeadlineMs(dir?: string): number {
+  const config = loadAssistantConfig(dir);
+  return (config.ok ? config.config.deadlineSeconds : DEFAULT_DEADLINE_SECONDS) * 1000;
+}
+
+/** Longest `chat.provider` / `chat.model` value. */
+export const CHAT_NAME_MAX = 200;
+
+/** A provider or model name: empty or null is "not chosen"; otherwise no whitespace, no control character. */
+function chatName(value: unknown, where: string): { ok: true; value: string | null } | { ok: false; reason: string } {
+  if (value === null || value === "") return { ok: true, value: null };
+  // eslint-disable-next-line no-control-regex -- a control character is exactly what is refused here
+  if (typeof value !== "string" || value.length > CHAT_NAME_MAX || /[\s\u0000-\u001f\u007f]/.test(value)) {
+    return { ok: false, reason: `${where} must be empty or a name of at most ${CHAT_NAME_MAX} characters with no spaces` };
+  }
+  return { ok: true, value };
 }
 
 export type LoadConfigResult =
@@ -56,7 +85,7 @@ function tier(value: unknown, where: string): { ok: true; value: AssistantTier }
 export function parseAssistantConfig(raw: unknown): LoadConfigResult {
   if (!isRecord(raw)) return { ok: false, reason: "config.json must be a JSON object" };
   const config = defaultAssistantConfig();
-  const top = unknownKeys(raw, ["telegram", "deadlineSeconds", "breaker", "tiers"], "config.json");
+  const top = unknownKeys(raw, ["telegram", "deadlineSeconds", "breaker", "tiers", "chat"], "config.json");
   if (top !== undefined) return { ok: false, reason: top };
 
   if (raw.deadlineSeconds !== undefined) {
@@ -114,6 +143,18 @@ export function parseAssistantConfig(raw: unknown): LoadConfigResult {
       const parsed = tier(raw.tiers[key], `tiers.${key}`);
       if (!parsed.ok) return parsed;
       config.tiers[key] = parsed.value;
+    }
+  }
+
+  if (raw.chat !== undefined) {
+    if (!isRecord(raw.chat)) return { ok: false, reason: "chat must be an object" };
+    const extra = unknownKeys(raw.chat, ["provider", "model"], "chat");
+    if (extra !== undefined) return { ok: false, reason: extra };
+    for (const key of ["provider", "model"] as const) {
+      if (raw.chat[key] === undefined) continue;
+      const parsed = chatName(raw.chat[key], `chat.${key}`);
+      if (!parsed.ok) return parsed;
+      config.chat[key] = parsed.value;
     }
   }
 

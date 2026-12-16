@@ -1,0 +1,71 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "summary": "Wave 3 (slice-03: src/commands/acp.ts, src/commands/assistant.ts). F-064 is closed: the assistant profile's rememberModel now writes chat.provider/chat.model and never the shell's saved selection, and a launch with no flags starts on the chat's own pair. New defect: the chat's selection is read once, when the chat's keryx process starts (readAssistantChatSelection at startup feeds the launch model; server.ts starts every new session on that launch model or the in-process remembered one), yet `config set` and Settings tell the operator it applies at the chat's next session. A minor: a provider saved without a model is silently ignored, and the Settings hint names the fallback wrongly.",
+  "slices": [
+    { "id": "slice-03", "status": "DONE", "coverage": "read in full (221 lines); head files opened: src/acp/server.ts launchModel/switchSessionModel/startOnRememberedModel, dev/bridge.ts and src-tauri bridge.rs assistant launch args" }
+  ],
+  "inputs_unreadable": [],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "src/commands/assistant.ts",
+      "line": null,
+      "quote": "\"The assistant chat reads it when it starts a chat session.\"",
+      "problem": "`chat.provider`/`chat.model` are read once per process: acp.ts calls `readAssistantChatSelection` while resolving the provider at startup, and the result becomes `options.providerId/modelId`. In server.ts a new session starts on `launchChoice` or on `rememberedValue` (the last in-process switch); nothing re-reads the assistant config. The Desktop assistant chat's process is long-lived (shared by every view, kept across views, ended only by Restart or app exit), so a value saved in Settings or with `config set` does not reach the chat's next session, including one opened with New chat. Both texts say it does: `config set` prints 'The assistant chat reads it when it starts a chat session.' and Settings says 'Saving takes effect on the chat's next session.'",
+      "impact": "Operator saves a new chat model in Settings, clicks New chat: the new session runs on the old model (or on whatever was last picked in the chat), while the screen and the CLI said the next session would use the saved one. The DOM test asserts the 'next session' text, not the behaviour.",
+      "suggested_fix": "Either resolve the launch selection per `session/new` in the assistant profile (re-read chat.* and bind that choice, falling back to the launch model), or change both texts to 'applies after the assistant chat restarts' and offer Restart from Settings. Note that `rememberedValue` also overrides a later Settings save for new sessions in the same process.",
+      "evidence": "acp.ts (slice hunk @@ 558,564 @@): `assistantChat: readAssistantChatSelection(...)` passed to resolveAcpProvider once; server.ts:1736 `const launchChoice = acpModelChoice(options.providerId, options.modelId)`, launchModel() and startOnRememberedModel() choose a new session's model without reading config; useAssistantChat.ts newChat sends `session/new` to the same process; ChatModelSection.tsx help text; AssistantSettings.dom.test.tsx asserts `text()` contains 'next session'.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "class_scope": {
+        "sites": [
+          "src/commands/assistant.ts:configSet success message for chat.*",
+          "apps/desktop/src/assistant/settings/ChatModelSection.tsx:help paragraph ('Saving takes effect on the chat's next session.')",
+          "src/commands/acp.ts:readAssistantChatSelection call at startup (the only read)",
+          "src/acp/server.ts:launchModel / startOnRememberedModel (new-session model choice)"
+        ],
+        "enumeration_method": "grep `readAssistantChatSelection` (1 production call, at process startup) and `chat.provider`/`next session`/`starts a chat session` across src/ and apps/desktop/src: the two operator-facing texts that promise per-session pickup and the two server paths that pick a new session's model."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/commands/acp.ts",
+      "line": null,
+      "quote": "return provider !== null && model !== null ? { provider, model } : undefined;",
+      "problem": "The chat uses its own selection only when both keys are set; a provider saved alone is ignored without a word, and Settings allows saving exactly that (choosing a provider clears the model to 'Not chosen', and Save is enabled). The Settings hint then says 'Not chosen: the chat starts on keryx's default model', while the code falls back to keryx shell's saved selection.",
+      "impact": "An operator who saves only a provider sees it stored and shown as saved, and the chat keeps running on the shell's model; the hint names a different fallback than the one used.",
+      "suggested_fix": "Refuse saving a provider without a model in ChatModelSection (as it already refuses a model without a provider), or warn in the hint that both are needed; word the fallback as 'keryx shell's current model'.",
+      "evidence": "ChatModelSection.tsx save() refuses only `model !== \"\" && provider === \"\"`; provider select onChange calls `edit(\"chat.model\", \"\")`; acp.ts help text and PRD R20 say 'when both are set ... the shell's current selection otherwise'.",
+      "confidence": "high",
+      "reviewer": "review-logic"
+    }
+  ],
+  "prior_dispositions": [
+    { "id": "F-064", "disposition": "closed" }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 1, "info": 0 }
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Scope mode: explicit-hash-range 170188e4238f..77c422b46 (slice-03 as supplied)
+- Spec compliance gate: skipped (round-1 closures checked instead)
+
+### Summary
+The assistant profile no longer writes the shell's saved model (F-064 closed), and flags still win over the chat's pair. The chat's own selection is fixed at process start, contrary to the 'next session' promise in the CLI and Settings; a provider-only save is silently ignored.
+
+### Stats
+- blocker: 0  |  major: 1  |  minor: 1  |  info: 0
+
+### Round-1 closures checked
+F-064 closed.

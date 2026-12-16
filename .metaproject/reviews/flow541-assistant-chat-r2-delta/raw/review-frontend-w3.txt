@@ -1,0 +1,25 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "summary": "Wave 3 (slice-03). This slice holds only src/commands/acp.ts and src/commands/assistant.ts, which are CLI and server code. It has no frontend hunks (nothing in apps/desktop/src/** or dev/bridge.ts), so it is outside the review-frontend lens. I read it in full only to confirm that. Zero findings.",
+  "slices": [
+    {
+      "id": "slice-03",
+      "status": "DONE",
+      "coverage": "read in full (221 lines); no frontend hunks"
+    }
+  ],
+  "findings": [],
+  "needs_context": [],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 0
+  }
+}
+```

@@ -128,6 +128,40 @@ impl AppState {
         e.started
     }
 
+    /// Start `key`'s process unless one is running: a running process is
+    /// attached to (`Ok(None)`, nothing is launched), otherwise `launch` runs
+    /// as in `start_session` (`Ok(Some(info))`). The check and the launch hold
+    /// the key's start lock, so two callers racing get one process between
+    /// them. For the app-wide assistant chat (`assistant_chat::CHANNEL`).
+    pub(crate) fn start_or_attach<T>(
+        &self,
+        key: &str,
+        start: u64,
+        launch: impl FnOnce() -> Result<(Arc<AcpProcess>, T), String>,
+    ) -> Result<Option<T>, String> {
+        let start_lock = self.start_lock(key).ok_or(WINDOW_CLOSED)?;
+        let _starting = start_lock.lock().unwrap();
+        if self.session(key).is_some_and(|p| !p.is_stopped()) {
+            return Ok(None);
+        }
+        self.stop_older(key, start)?;
+        let (proc, info) = launch()?;
+        self.install(key, start, proc)?;
+        Ok(Some(info))
+    }
+
+    /// `proc` exited on its own: forget it, when it is still the one
+    /// installed for `key`, so the next start launches a new one. True when
+    /// it was: false for a process a stop or a newer start already replaced.
+    pub(crate) fn forget_exited(&self, key: &str, proc: &Arc<AcpProcess>) -> bool {
+        let mut sessions = self.sessions.lock().unwrap();
+        if sessions.live.get(key).is_some_and(|i| Arc::ptr_eq(&i.proc, proc)) {
+            sessions.live.remove(key);
+            return true;
+        }
+        false
+    }
+
     /// Start session `start` (from `begin_start`) for `label`: stop the process
     /// an older start installed, run `launch`, and install what it returns.
     /// Serialised per window; blocking, so callers run it off the async
@@ -251,7 +285,7 @@ impl AppState {
         });
     }
 
-    fn session(&self, label: &str) -> Option<Arc<AcpProcess>> {
+    pub(crate) fn session(&self, label: &str) -> Option<Arc<AcpProcess>> {
         self.sessions.lock().unwrap().live.get(label).map(|i| i.proc.clone())
     }
 
@@ -263,7 +297,7 @@ impl AppState {
     }
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct StartInfo {
     keryx_path: String,
@@ -277,7 +311,7 @@ pub struct StartInfo {
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-struct ExitPayload {
+pub(crate) struct ExitPayload {
     code: Option<i32>,
     stderr_tail: String,
 }
@@ -409,7 +443,7 @@ fn launch(app: &AppHandle, label: &str, cwd: &str, no_profile: bool, prefer_bund
 
     let proc = spawn_bridge(
         app,
-        label,
+        Route::View(label.to_string()),
         SpawnConfig {
             program: located.path.clone(),
             args,
@@ -450,21 +484,111 @@ fn launch_ssh(app: &AppHandle, label: &str, host: &str, cwd: &str) -> Result<(Ar
     let local_cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let proc = spawn_bridge(
         app,
-        label,
+        Route::View(label.to_string()),
         SpawnConfig { program, args, cwd: local_cwd, env, log_path: Some(log_path), ssh_supervised: true },
         None,
     )?;
     Ok((proc, info))
 }
 
+/// The argv of the assistant chat's process: always the assistant profile (flow 541, R20).
+pub(crate) const ASSISTANT_ACP_ARGS: [&str; 3] = ["acp", "--profile", "assistant"];
+
+/// How the assistant chat's keryx is started: the app's bundled executable,
+/// never the project's or PATH's, with its directory first on PATH (like a
+/// bundled project launch), working in the assistant workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AssistantLaunch {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    /// `~/.keryx/assistant` (keryx's `assistantWorkspaceDir`): `KERYX_HOME`, else `HOME`.
+    pub workspace: PathBuf,
+    pub env: HashMap<String, String>,
+}
+
+/// The launch for the assistant chat, from the app's own directory and the
+/// login environment. Refuses when the app has no bundled keryx: the profile
+/// needs the CLI the app ships with (a PATH keryx may predate it).
+pub(crate) fn assistant_launch(exe_dir: Option<&Path>, login_env: &HashMap<String, String>) -> Result<AssistantLaunch, String> {
+    let program = locator::bundled(exe_dir)
+        .ok_or("The assistant chat runs on the keryx bundled with Keryx Desktop, and this app has none. Reinstall Keryx Desktop.")?;
+    let home = ["KERYX_HOME", "HOME"]
+        .iter()
+        .find_map(|key| login_env.get(*key).filter(|v| !v.is_empty()))
+        .ok_or("The assistant workspace cannot be placed: neither KERYX_HOME nor HOME is set.")?;
+    let workspace = Path::new(home).join(".keryx").join("assistant");
+    let mut env = login_env.clone();
+    if let Some(dir) = program.parent() {
+        let inherited = env.get("PATH").map(String::as_str).unwrap_or_default();
+        let paths = std::iter::once(dir.to_owned()).chain(std::env::split_paths(inherited));
+        let joined = std::env::join_paths(paths).map_err(|e| e.to_string())?;
+        env.insert("PATH".into(), joined.to_string_lossy().into_owned());
+    }
+    Ok(AssistantLaunch { program, args: ASSISTANT_ACP_ARGS.iter().map(|a| a.to_string()).collect(), workspace, env })
+}
+
+/// Spawn the assistant chat's keryx; the caller installs it under
+/// `assistant_chat::CHANNEL`. Not a project view: nothing is registered in
+/// `projects`, and its events go to whichever view drives the chat.
+pub(crate) fn launch_assistant(app: &AppHandle) -> Result<(Arc<AcpProcess>, StartInfo), String> {
+    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    let spec = assistant_launch(exe_dir.as_deref(), app.state::<AppState>().environment())?;
+    // keryx creates the workspace (owner-only, with its root pin) on the first
+    // `session/new`; the process needs it as its directory before that.
+    create_private_dir(&spec.workspace)
+        .map_err(|e| format!("The assistant workspace {} cannot be created: {e}", spec.workspace.display()))?;
+    let log_path = app.path().app_log_dir().map(|d| d.join("keryx-acp-assistant.log")).map_err(|e| e.to_string())?;
+    let proc = spawn_bridge(
+        app,
+        Route::Assistant,
+        SpawnConfig {
+            program: spec.program.clone(),
+            args: spec.args,
+            cwd: spec.workspace.clone(),
+            env: spec.env,
+            log_path: Some(log_path.clone()),
+            ssh_supervised: false,
+        },
+        Some(FsPool::new(spec.workspace)),
+    )?;
+    let info = StartInfo {
+        keryx_path: spec.program.display().to_string(),
+        source: KeryxSource::Bundled,
+        note: None,
+        log_path: log_path.display().to_string(),
+        min_keryx_version: version::MIN_KERYX_VERSION,
+        can_fall_back: false,
+    };
+    Ok((proc, info))
+}
+
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Where a process's events go: the project view that started it, or the
+/// view that drives the app-wide assistant chat at the time of each event.
+enum Route {
+    View(String),
+    Assistant,
+}
+
 fn spawn_bridge(
     app: &AppHandle,
-    label: &str,
+    route: Route,
     config: SpawnConfig,
     fs_pool: Option<FsPool>,
 ) -> Result<Arc<AcpProcess>, String> {
     let emit_app = app.clone();
-    let emit_label = label.to_string();
     let program = config.program.display().to_string();
     AcpProcess::spawn(
         config,
@@ -478,22 +602,25 @@ fn spawn_bridge(
                     if let Some((fs_pool, request)) = local_request {
                         fs_pool.submit(proc, request);
                     } else {
-                        let _ = emit_app.emit_to(emit_label.as_str(), "acp://message", line);
+                        match &route {
+                            Route::View(label) => { let _ = emit_app.emit_to(label.as_str(), "acp://message", line); }
+                            Route::Assistant => crate::assistant_chat::agent_line(&emit_app, line),
+                        }
                     }
                 }
                 ProcessEvent::Oversized => {
-                    let _ = emit_app.emit_to(
-                        emit_label.as_str(),
-                        "acp://error",
-                        "keryx sent a message larger than 16 MiB; it was dropped",
-                    );
+                    let message = "keryx sent a message larger than 16 MiB; it was dropped";
+                    match &route {
+                        Route::View(label) => { let _ = emit_app.emit_to(label.as_str(), "acp://error", message); }
+                        Route::Assistant => crate::assistant_chat::agent_error(&emit_app, message),
+                    }
                 }
                 ProcessEvent::Exit { code, stderr_tail } => {
-                    let _ = emit_app.emit_to(
-                        emit_label.as_str(),
-                        "acp://exit",
-                        ExitPayload { code, stderr_tail },
-                    );
+                    let payload = ExitPayload { code, stderr_tail };
+                    match &route {
+                        Route::View(label) => { let _ = emit_app.emit_to(label.as_str(), "acp://exit", payload); }
+                        Route::Assistant => crate::assistant_chat::agent_exited(&emit_app, proc, payload),
+                    }
                 }
             }
         },
@@ -737,6 +864,80 @@ mod tests {
         });
         assert_eq!(late.unwrap_err(), START_SUPERSEDED);
         assert!(!launched);
+    }
+
+    #[test]
+    fn assistant_start_or_attach_launches_once_and_attaches_to_the_running_process() {
+        let state = AppState::default();
+        let first = sleeper();
+        let launched = state.start_or_attach("assistant", state.begin_start("assistant"), || Ok((first.clone(), "first"))).unwrap();
+        assert_eq!(launched, Some("first"));
+        let mut relaunched = false;
+        let again = state.start_or_attach("assistant", state.begin_start("assistant"), || {
+            relaunched = true;
+            Ok((sleeper(), "second"))
+        });
+        assert_eq!(again.unwrap(), None, "a running assistant is attached to");
+        assert!(!relaunched, "no second assistant process is started");
+        assert!(alive(&first));
+        state.stop_session("assistant", state.begin_stop("assistant"));
+        assert!(first.is_stopped());
+    }
+
+    #[test]
+    fn assistant_process_that_exited_is_forgotten_and_the_next_start_launches_one() {
+        let state = AppState::default();
+        let first = sleeper();
+        state.start_or_attach("assistant", state.begin_start("assistant"), || Ok((first.clone(), ()))).unwrap();
+        // A process from another start is never forgotten in its place.
+        assert!(!state.forget_exited("assistant", &sleeper()));
+        assert!(state.session("assistant").is_some_and(|p| Arc::ptr_eq(&p, &first)));
+        assert!(state.forget_exited("assistant", &first), "the installed process is the one that ended");
+        assert!(state.session("assistant").is_none());
+        let second = sleeper();
+        let launched = state.start_or_attach("assistant", state.begin_start("assistant"), || Ok((second.clone(), ()))).unwrap();
+        assert_eq!(launched, Some(()));
+        assert!(state.session("assistant").is_some_and(|p| Arc::ptr_eq(&p, &second)));
+        first.kill();
+        state.stop_all();
+        assert!(second.is_stopped(), "app quit stops the assistant chat too");
+    }
+
+    #[test]
+    fn assistant_launch_runs_the_bundled_keryx_with_the_assistant_profile_in_its_workspace() {
+        let app_dir = tempfile::tempdir().unwrap();
+        let bundled = app_dir.path().join(locator::SIDECAR_NAME);
+        std::fs::write(&bundled, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bundled, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // A keryx on PATH (a project's) is never chosen.
+        let path_dir = tempfile::tempdir().unwrap();
+        let env: HashMap<String, String> = [
+            ("HOME".to_string(), "/home/op".to_string()),
+            ("PATH".to_string(), path_dir.path().display().to_string()),
+        ]
+        .into();
+        let launch = assistant_launch(Some(app_dir.path()), &env).unwrap();
+        assert_eq!(launch.program, bundled);
+        assert_eq!(launch.args, vec!["acp", "--profile", "assistant"]);
+        assert_eq!(launch.workspace, Path::new("/home/op/.keryx/assistant"));
+        let path: Vec<PathBuf> = std::env::split_paths(&launch.env["PATH"]).collect();
+        assert_eq!(path[0], app_dir.path(), "the bundled directory comes first on PATH");
+        assert_eq!(path[1], path_dir.path());
+
+        let with_home: HashMap<String, String> = [("HOME".into(), "/home/op".into()), ("KERYX_HOME".into(), "/data/k".into())].into();
+        assert_eq!(assistant_launch(Some(app_dir.path()), &with_home).unwrap().workspace, Path::new("/data/k/.keryx/assistant"));
+    }
+
+    #[test]
+    fn assistant_launch_refuses_without_a_bundled_keryx_or_a_home() {
+        let empty = tempfile::tempdir().unwrap();
+        let env: HashMap<String, String> = [("HOME".to_string(), "/home/op".to_string())].into();
+        assert!(assistant_launch(Some(empty.path()), &env).unwrap_err().contains("bundled"));
+        assert!(assistant_launch(None, &env).unwrap_err().contains("bundled"));
     }
 
     #[test]

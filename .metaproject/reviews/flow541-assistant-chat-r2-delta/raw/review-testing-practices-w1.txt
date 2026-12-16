@@ -1,0 +1,89 @@
+STATUS: DONE_WITH_CONCERNS
+
+Mutation pass: not run. The brief forbids running tests or anything that writes, so no `run-tests` and no `keryx review mutate`. The candidates are listed in `mutant_candidates`; none was run and none is reported as a result. 0 of 6 reached (no execution allowed).
+
+Round-1 closure by reading (does the new test fail on pre-fix code and pin the finding):
+- F-001/F-002 (src/assistant/chat-relay.test.ts): pinned. Each of press-first, "not modified", "not found", lasting network failure and transient recovery asserts the edit-call count stays flat across repeated sweeps and a fresh handler. The pre-fix per-sweep resend would raise `editCalls`. Closed.
+- F-004 (assistant-tools.test.ts): wire test drives `queued: true` end to end and asserts `sent: false`. Pinned. The sent-now case asserts `queued` undefined.
+- F-010/F-011/F-064 (AssistantSettings.dom.test.tsx): pinned. The pre-fix blank-field overwrite and the stale write would fail. The two F-011 tests assert the write verb count is 0 and the reloaded value.
+- F-013/F-014 (cli.test.ts, assistant.test.ts): exact line pins, pinned.
+- F-015 (telegram-live-fake.test.ts): pinned both directions (lowered and raised) plus the recorded-deadline row. A pre-fix start-time deadline fails the lowered case.
+- F-016: pinned for state `not-configured` / `active` / `lock-held`. The pid-match gate is unpinned (T-002).
+- F-017: pinned for before and after the token.
+- F-021 (sendToProject.test.ts plus the assistant-delivery fixture): pinned. The fixture asserts the `queued` report, no `session/prompt` during the command, and one send after it. The `newSession` guard on line 126 of sendToProject.ts is pinned by the pre-existing "refusing" case.
+- F-005 (ProjectNavigation.dom.test.tsx): the AppShell prop and the pure mapping are pinned. The hook and the App wiring are not (T-003).
+- F-006..F-009 (AssistantChat.dom.test.tsx, sendToProject.test.ts): the client side (hands the id over, writes no answer, no second forward from a taking view) fails pre-fix by signature. The replay filter and once-per-id rule are implemented by the test's own FakeAssistant (T-004).
+- F-027: pinned (bounded read, stale mark, wire). F-018, F-019 and F-020 have no test in this slice; they live in the Rust host (not in slice-02).
+
+REVIEW_RESULT
+{
+  "reviewer": "review-testing-practices",
+  "status": "DONE_WITH_CONCERNS",
+  "slices": [{"id": "slice-02", "status": "DONE"}],
+  "mutant_candidates": [
+    {"id": "m1", "file": "src/commands/acp.ts", "anchor": "rememberModel: rememberModelFor(profile),", "replacement": "rememberModel: (choice) => rememberAcpModel(choice),", "kind": "behavior"},
+    {"id": "m2", "file": "src/commands/acp.ts", "anchor": "...(profile === \"assistant\" ? { assistantChat: readAssistantChatSelection(undefined, (line) => logError(`keryx: ${line}`)) } : {}),", "replacement": "", "kind": "behavior"},
+    {"id": "m3", "file": "src/assistant/process.ts", "anchor": "runtime !== undefined && runtime.pid === pid && runtime.state === \"active\"", "replacement": "runtime !== undefined && runtime.state === \"active\"", "kind": "behavior"},
+    {"id": "m4", "file": "apps/desktop/src/assistant/useAssistantAttention.ts", "anchor": "if (alive && !heard && now) setAttention(now);", "replacement": "if (alive && now) setAttention(now);", "kind": "behavior"},
+    {"id": "m5", "file": "apps/desktop/src/App.tsx", "anchor": "assistantAttention={assistantAttention}", "replacement": "assistantAttention=\"idle\"", "kind": "behavior"},
+    {"id": "m6", "file": "apps/desktop/src/assistant/sendToProject.ts", "anchor": "return NO_REPLY;", "replacement": "return { opened: true };", "kind": "behavior"}
+  ],
+  "mutation_table": "not run: no execution allowed in this read-only round; 0 of 6 candidates reached",
+  "findings": [
+    {
+      "id": "T-001",
+      "path": "src/commands/acp.ts",
+      "line": 609,
+      "quote": "rememberModel: rememberModelFor(profile),",
+      "severity": "minor",
+      "evidence": "Round-1 F-064 is closed in the helpers: the new tests in src/commands/acp.test.ts call `rememberModelFor(...)` and `resolveAcpProvider({}, { assistantChat })` directly with injected deps. The two production call sites that connect them to the server are not driven by any test: acp.ts:609 (`rememberModel: rememberModelFor(profile)`) and acp.ts:561 (`assistantChat: readAssistantChatSelection(...)` for `profile === \"assistant\"`). Replacing line 609 with `rememberAcpModel` (the pre-fix behaviour) or dropping the line-561 spread leaves all new tests green, since none builds the serve options. Searched src/commands/acp.test.ts and src/acp/server.test.ts for rememberModel / assistantChat: only the direct helper calls match.",
+      "impact": "The next edit to the serve wiring can send the assistant chat's model choice back into keryx shell's auth.json, the exact defect F-064 reported, with the suite green.",
+      "suggested_fix": "Add one test that builds the assistant-profile server options with a stub, performs a model switch, and asserts `chat.model` is written and auth.json is untouched; and that a session started with `chat.*` set uses it.",
+      "confidence": "medium"
+    },
+    {
+      "id": "T-002",
+      "path": "src/assistant/process.ts",
+      "line": 400,
+      "quote": "return runtime !== undefined && runtime.pid === pid && runtime.state === \"active\";",
+      "severity": "minor",
+      "evidence": "The F-016 tests pin `state` (not-configured, active, lock-held all asserted) and the missing runtime file. No fixture builds a runtime file whose pid differs from the pid file: the daemon tests start `runAssistant` with pid 4242 and write both consistently, and the static test writes no runtime file at all. Deleting `runtime.pid === pid` leaves chat-relay.test.ts green.",
+      "impact": "A telegram-state.json left `active` by a daemon that died, read next to a newer daemon's pid file, would make the relay claim availability and swallow a request into a row nobody posts; the next edit to this gate is unprotected.",
+      "suggested_fix": "Add a case writing a runtime file `{ pid: 1, state: \"active\" }` next to a pid file for another live pid and asserting `assistantRelayAvailable` is false.",
+      "confidence": "medium"
+    },
+    {
+      "id": "T-003",
+      "path": "apps/desktop/src/assistant/useAssistantAttention.ts",
+      "line": 32,
+      "quote": "if (alive && !heard && now) setAttention(now);",
+      "severity": "minor",
+      "evidence": "Round-1 F-005 (rail attention) is pinned only for the pure `railAttention` mapping and for AppShell given an `assistantAttention` prop (ProjectNavigation.dom.test.tsx). Nothing renders `useAssistantAttention` or App. The hook's initial read, the `heard` newer-wins race and the unlisten cleanup, and App.tsx:278/983 passing the hook's value into AppShell, are unpinned. Replacing App's value with a constant `\"idle\"`, or dropping `!heard`, leaves every test green. Only the platform fixture asserts that `assistantAttention()` is callable.",
+      "impact": "The rail can silently stop showing an approval that waits while the chat view is hidden, which is the F-005 outcome, with no failing test.",
+      "suggested_fix": "A small DOM test for the hook with the platform mocked: an initial `{pending:1}` read shows `action`; an event heard before the read resolves wins over the stale read; unmount unlistens.",
+      "confidence": "medium"
+    },
+    {
+      "id": "T-004",
+      "path": "apps/desktop/src/assistant/AssistantChat.dom.test.tsx",
+      "line": 131,
+      "quote": "pendingRequests: [...this.pending].filter(([id]) => !this.inFlight.has(id)).map(([, line]) => line)",
+      "severity": "minor",
+      "evidence": "The F-006..F-009 test asserts one forward and one answer, but the rules that make that true (a request in flight is not handed to the taking view, a request id runs once, the host settles and deletes the pending entry) are implemented inside the test's own FakeAssistant (`inFlight`, `settled`, the filter above, `this.pending.delete(key)`). The real counterpart is the Rust `claim_send`, covered by cargo tests outside this slice. The DOM test therefore pins only the client's half (passes the request id, writes no answer, forwards what it is handed). Its closing negative check waits a fixed 20 ms (line 398), where tdd-workflow asks for a wait on a state.",
+      "impact": "If the real host drifts from the fake, this test still passes; the double-delivery guard rests on the Rust tests alone. Not a defect in the fix.",
+      "suggested_fix": "State in the test comment that the host rule is pinned by the cargo test (and name it), and replace the 20 ms sleep with a wait on a state (for example that b's mount finished replaying).",
+      "confidence": "low"
+    },
+    {
+      "id": "T-005",
+      "path": "apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx",
+      "line": 379,
+      "quote": "expect(cli.count(\"configShow\")).toBe(4);",
+      "severity": "info",
+      "evidence": "The count pins how many times the editor re-reads the config (load, two re-reads before chat id writes, one read back). It is the F-011 mechanism, but a harmless extra or dropped re-read breaks it, while the F-011 behaviour is already pinned by the two dedicated tests. Also: round-1 F-018, F-019 and F-020 have no regression test in slice-02; they depend on the Rust host tests, which this slice does not contain.",
+      "impact": "Maintenance cost only.",
+      "suggested_fix": "Assert the observable (the saved value, the verb sequence) rather than the read count, or keep the count with a comment tying it to F-011.",
+      "confidence": "medium"
+    }
+  ]
+}

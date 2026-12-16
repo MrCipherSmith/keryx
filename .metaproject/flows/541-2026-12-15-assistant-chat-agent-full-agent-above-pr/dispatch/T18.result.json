@@ -1,0 +1,102 @@
+{
+  "task_id": "task-18",
+  "task_name": "Fix review r1: Desktop Settings -> Assistant - clearable fields, stale overwrite, own chat model picker",
+  "task_type": "fix",
+  "status": "success",
+  "description": "F-010: a blank topic/chat id/users/deadline field is not a change (no CLI verb clears them, telegram.topicName rejects empty), so the field now says so: hint 'Saved: X. A blank field keeps it', the saved value as placeholder, and after a save every field the operator did not edit is refreshed to what keryx holds; a blank users field with a chat id change sends the saved list. The topic help no longer promises that blanking resets it. F-011: rights save re-reads rights show first and refuses when the revision is not the one the tab loaded (shows 'changed since this tab loaded', reloads, nothing written; breaker/deadline keys come from the fresh read); a chat id save re-reads config show and refuses when chat/users/topic differ from what the tab loaded (shows it, reloads the fields, nothing written). F-064 Settings half: new ChatModelSection (Settings -> Assistant) with Chat provider and Chat model, reading/writing chat.provider and chat.model through config show/config set; choices are the app's model picker list (reviewModels, passed from App.tsx to AssistantSettings via a new models prop) and become typed fields when there is no list (welcome screen); clearing sends an empty value, which the Rust command and dev/bridge.ts now allow for chat.* keys only. Types: AssistantStatusView.chatId, AssistantConfigView config.chat (both optional for older keryx).",
+  "files_modified": [
+    "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+    "apps/desktop/src/assistant/settings/ModelTimingSection.tsx",
+    "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+    "apps/desktop/src/assistant/settings/AssistantSettings.tsx",
+    "apps/desktop/src/assistant/settings/api.ts",
+    "apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx",
+    "apps/desktop/src/platform/assistant.ts",
+    "apps/desktop/src/App.tsx",
+    "apps/desktop/dev/bridge.ts",
+    "apps/desktop/src-tauri/src/assistant.rs"
+  ],
+  "files_created": [
+    "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+    ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T18.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "not run (no lint step in the dispatch)",
+  "type_check_result": "pass (cd apps/desktop && bunx tsc --noEmit -p ., no output)",
+  "test_result": "cd apps/desktop && bun test src/assistant: 78 passed, 0 failed (7 files); bun test src: 2202 passed, 0 failed (170 files); bun run build: ok; cargo test assistant_settings (src-tauri): 6 passed. RED evidence: the new test file run against HEAD copies of the settings components failed 8 tests (all 7 new F-010/F-011/F-064 tests plus the re-pinned configShow count) and passed 12.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "AC10 and AC11 exec checks pass (src/assistant green; SettingsView.dom.test.tsx part of the green full src run); AC11 retry paths unchanged and still pinned.",
+  "skill_drift": "none",
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/cli-interface-design.mdc",
+      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+      "how": "read"
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "rights set has no expectRevision; the revision compare is a client re-read before write, so a write between the re-read and rights set can still be lost (small window). A real fix is a revision check inside the lock in src/assistant/rights-write.ts.",
+      "where": "src/assistant/rights-write.ts, src/commands/assistant.ts (rights set)"
+    },
+    {
+      "what": "No CLI verb clears a saved Telegram topic, chat id, users or deadline; blank-keeps is stated on screen instead.",
+      "where": "src/assistant/config-write.ts"
+    },
+    {
+      "what": "Chat provider/model choices come from the open project session's model list; the welcome screen has none, so both fields are typed there.",
+      "where": "apps/desktop/src/App.tsx"
+    }
+  ],
+  "assumptions": [
+    "The model list the app's picker offers is the session's model option (reviewModels in App.tsx); the Settings tab in the project window gets it, the welcome screen does not.",
+    "An empty chat.provider/chat.model value is allowed through the bridge only for keys starting with chat. (checked: the CLI accepts it and stores null)."
+  ],
+  "notes": "Shared files touched additively: [\"apps/desktop/src/platform/assistant.ts (two optional type fields)\", \"apps/desktop/src/App.tsx (one prop on the AssistantSettings in the project window)\", \"apps/desktop/dev/bridge.ts (configSet case)\", \"apps/desktop/src-tauri/src/assistant.rs (configSet empty value for chat.* + test)\"]"
+}

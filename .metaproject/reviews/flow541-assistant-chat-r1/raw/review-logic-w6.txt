@@ -1,0 +1,159 @@
+STATUS: DONE
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Parent ref: `main`
+- Merge-base: `2fb767a16c6c571836fd94727429693900f66730` (head `170188e4238fa16bfd3d4846eac451d056da0d2f`)
+- Scope mode: `explicit-hash-range`, slice-06 only (docs: `docs/docs/cli-reference.md`, `docs/requirements/keryx-operator-assistant/{README,implementation-plan,prd,specification}.md`, `docs/requirements/roadmap.md`)
+- Spec compliance gate: ran. The slice is the documentation of the flow's own contract, so each new claim was checked against the code at head.
+- Tests: `research-evidence/verify-tests-to-run-1.txt` is present; this docs slice does not depend on it and no test was run.
+
+### Summary
+Slice-06 is docs only. I checked each contract claim it adds against the code at head and found them correct:
+- `config set` keys and bounds: deadlineSeconds 1..3600, tiers light/standard, topicName at most 128 characters (`src/assistant/config.ts`, `config-write.ts`).
+- `set-users` and `set-chat` validation.
+- `config show` / `rights show` JSON shapes and exit codes 1/2 (`src/commands/assistant.ts:282-449`).
+- `rights set`: mode 0444, revision one above the previous file, exit 2 for unparseable input and 1 for a refusal (`rights-write.ts`, `assistant.ts:451-473`).
+- `status --json` `tokenSet` (`src/assistant/display.ts:95`).
+- Workspace pin and owner-only create (`assistant-workspace.ts`, `server.ts:476-488`).
+- Extension listed only in the assistant profile (`profile.ts:198`).
+- Refusal before approval for a missing capability or an unregistered project (`assistant-tools.ts:223-227`); the 60 s keryx wait.
+- Desktop delivery: 16 per view, 45 s, and the refusal words (`assistant_chat.rs:62-64, 193-240, 430`).
+- Relay: unavailable when the process is down or Telegram is not configured (`process.ts:328-335`); `deadline-passed` close with the "Expired" edit (`callbacks.ts:217-227`); the `answered-in-chat` edit on sweep (`callbacks.ts:181-214`).
+
+No blocker or major. One minor: the roadmap contradicts the package about A3. Three info items: stale section references left by the renumbering, two answer shapes for the same request, and more sites of an already-filed overclaim.
+
+Not refiled (already reported by other lenses this round):
+- `queued: true` dropped by `sendResult` (assistant-tools.ts:149), filed by review-ui-ux w2 (dedupe `assistant-send-queued-reported-as-sent`) and review-highload w4 F-003.
+- Docs say every send is approval-gated, but `trust`/`auto` modes run the send without asking. Filed by review-security-code w1 F-002 (plan.md) and w4 (prd.md:185). Two more doc sites of that defect are in I-003 so the fix covers the whole class.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 1  |  info: 3
+
+### Spec Gaps (blocker)
+None detected.
+
+### Logic Bugs
+#### [F-001] Roadmap says A3 is planned and "Nothing of A3 is built yet"; the package in the same change says A3 is implemented
+- **Severity**: minor
+- **File**: docs/requirements/roadmap.md (changelog 0.29.47, line 16, and the package table row, line 816)
+- **Problem**: The 0.29.47 changelog line says "A3 planned (flow 541)" and "Nothing of A3 is built yet." The table row says "A3 planned (flow 541; package 0.3.0)". The same diff sets README, PRD, specification and implementation plan to "A3 implemented (flow 541)". The PRD marks R17, R18 and R20-R26 "implemented (flow 541)", and the code for them is in this branch.
+- **Why it matters**: The roadmap is the index that says which packages are runtime-backed ("Runtime claims must be backed by source, tests, or a verification report"). A reader of the roadmap is told nothing exists while the package claims everything does. One of the two statements is wrong at merge.
+- **Fix**: Bring the roadmap changelog line and table row in line with the package: A3 implemented in flow 541, with the live Desktop run (release criterion 7 / AC15) named as still open if it has not been run. Remove "Nothing of A3 is built yet."
+
+### Async & Concurrency
+None detected in the slice. The delivery and relay timing claims match `assistant_chat.rs` and `callbacks.ts`. The open races on that path were already filed this round (takeover replay, cancel_request, timeout of a taken delivery).
+
+### Error Handling
+None detected. The documented exit codes match `runConfigShow`, `runRightsShow` and `runRightsSet`.
+
+### Null / Undefined Safety
+Not applicable (docs slice).
+
+### Type Contract Violations
+#### [I-002] cli-reference gives two different shapes for Desktop's answer to `send_to_project`
+- **Severity**: info
+- **File**: docs/docs/cli-reference.md:600-601 and :607
+- **Problem**: Lines 600-601 say the client answers `{opened: true, sessionId?}`. A paragraph later, line 607 says "Desktop answers `{opened: true, sessionId, queued?: true}`". The code (`assistant_chat.rs:172-183`, `platform/assistant.ts:84`) has `sessionId` optional in the TS type, always set by Rust on success, and `queued` optional.
+- **Fix**: State one shape, `{opened: true, sessionId?, queued?: true} | {opened: false, reason}`, and say once that Desktop always sets `sessionId` on success.
+
+### Edge Cases
+None detected.
+
+### Other (doc drift caused by the renumbering)
+#### [I-001] `src/assistant/types.ts` still points at "specification section 6" for the data contracts, which this slice renumbered to section 7
+- **Severity**: info
+- **File**: src/assistant/types.ts:76, :111 (sites created by docs/requirements/keryx-operator-assistant/specification.md's renumbering of "## 6. Data contracts" to "## 7. Data contracts")
+- **Problem**: The `AssistantRequest` and `AssistantDecision` doc comments cite "specification section 6". After this diff, section 6 is "Chat agent and settings" and the data contracts are section 7. The other code citations into this spec (sections 2, 3.1 and 4 in paths.ts, rights.ts, rights-write.ts and types.ts:9, plus 6.2 in assistant-tools.ts) still point at the right sections. The flow journal (`journal.md:80`) also says "Spec section 7 still says the asker field is planned", in the new numbering.
+- **Fix**: Change both comments to "specification section 7".
+
+#### [I-003] More doc sites of the already-filed overclaim "an approval per send"
+- **Severity**: info
+- **File**: docs/requirements/keryx-operator-assistant/README.md:33 and docs/requirements/keryx-operator-assistant/implementation-plan.md:117
+- **Problem**: README says "with an approval per send". Operator decision 5 says "visible in the UI with an approval per send". `src/acp/assistant-tools.ts:9-13` gates `project_session_send` by permission mode: `trust` and `auto` run it without asking unless the turn holds untrusted content. AC3 says "under the session's permission mode", which matches the code. PRD R21 and cli-reference:594-596 word this correctly. This is the defect review-security-code w1 F-002 and w4 filed for plan.md and prd.md:185. These are the remaining sites, so one fix can cover the whole class.
+- **Fix**: Reword the README non-goal and decision 5 to "approval-gated under the chat session's permission mode (`ask` asks every send)". If an approval for every send is really what the operator decided, make the send a floor in code instead (the security finding's option).
+
+### Suggested Patches
+```diff
+--- a/src/assistant/types.ts
+- * One request an opted-in session hands to the assistant (specification section 6).
++ * One request an opted-in session hands to the assistant (specification section 7).
+- /** The audit record of specification section 6. Written by the journal (A1.6), declared here. */
++ /** The audit record of specification section 7. Written by the journal (A1.6), declared here. */
+```
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "slice-06 (docs) checked claim by claim against head: CLI verbs, bounds, JSON shapes, exit codes, rights write mode/revision, tokenSet, workspace pin, send-to-project capability/refusal/limits/timeouts and the relay's unavailable/expiry/answered-in-chat behaviour all match the code. One minor (roadmap says A3 planned and unbuilt while the package says implemented) and three info (stale 'section 6' citations after renumbering, two answer shapes in cli-reference, two more sites of the already-filed 'approval per send' overclaim). The queued-reported-as-sent and trust/auto approval findings were already filed by other lenses and are not refiled.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "docs/requirements/roadmap.md",
+      "line": null,
+      "quote": "A0-A1 implemented (flow 540, PR 1529); A3 planned (flow 541; package 0.3.0); A2 and A4 future.",
+      "problem": "The roadmap table row and its 0.29.47 changelog line say A3 is planned and 'Nothing of A3 is built yet', while README, PRD, specification and implementation plan in the same diff say A3 is implemented in flow 541 (R17, R18, R20-R26 'implemented (flow 541)'), and the code is on the branch.",
+      "impact": "The roadmap, which tracks which packages are runtime-backed, contradicts the package at merge; a reader is told nothing of A3 exists.",
+      "suggested_fix": "Update the 0.29.47 changelog line and the table row to 'A3 implemented (flow 541)', drop 'Nothing of A3 is built yet', and name the live Desktop run (release criterion 7 / AC15) as open if it is.",
+      "evidence": "docs/requirements/roadmap.md:16 ('A3 planned (flow 541) ... Nothing of A3 is built yet. Package 0.3.0') and :816; vs docs/requirements/keryx-operator-assistant/README.md:4 ('A3 implemented (flow 541)'), prd.md:4, specification.md:4, implementation-plan.md:4.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "assistant-roadmap-a3-status-contradiction",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "I-001",
+      "severity": "info",
+      "file": "src/assistant/types.ts",
+      "line": null,
+      "quote": "/** The audit record of specification section 6. Written by the journal (A1.6), declared here. */",
+      "problem": "This slice renumbered the specification's 'Data contracts' from section 6 to section 7 (section 6 is now 'Chat agent and settings'); types.ts:76 and :111 still cite 'specification section 6' for AssistantRequest and AssistantDecision.",
+      "impact": "A reader following the citation lands in the chat-agent section, not the data contracts.",
+      "suggested_fix": "Change both citations to 'specification section 7'.",
+      "evidence": "specification.md diff: '-## 6. Data contracts' '+## 7. Data contracts'; keryx ctx rg 'section [0-9]' over src/assistant, src/acp/assistant-leg.ts, src/commands/assistant.ts: only types.ts:76 and :111 cite the renumbered section; paths.ts, rights.ts, rights-write.ts (sections 2, 4), types.ts:9 (3.1) and assistant-tools.ts (6.2) are still correct.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "I-002",
+      "severity": "info",
+      "file": "docs/docs/cli-reference.md",
+      "line": null,
+      "quote": "Desktop answers `{opened: true, sessionId, queued?: true}` or `{opened: false,",
+      "problem": "cli-reference gives the client's answer to _keryx/assistant/send_to_project twice with different shapes: '{opened: true, sessionId?}' (lines 600-601) and '{opened: true, sessionId, queued?: true}' (line 607).",
+      "impact": "A client implementer cannot tell from the reference whether sessionId is optional or whether queued exists.",
+      "suggested_fix": "State one shape: {opened: true, sessionId?, queued?: true} | {opened: false, reason}, noting Desktop always sets sessionId on success.",
+      "evidence": "apps/desktop/src/platform/assistant.ts:84 (SendToProjectAnswer with sessionId?: string, queued?: true); apps/desktop/src-tauri/src/assistant_chat.rs:172-183 (opened() always sets session_id).",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "I-003",
+      "severity": "info",
+      "file": "docs/requirements/keryx-operator-assistant/README.md",
+      "line": null,
+      "quote": "- The chat agent editing a project's files itself. It acts in a project only by sending a message to that project's session through Desktop, with an approval per send.",
+      "problem": "README.md:33 and implementation-plan.md:117 (operator decision 5) say every send has an approval. The code gates project_session_send by permission mode, so trust/auto run it unasked unless the turn holds untrusted content. These are further sites of the overclaim already filed by review-security-code w1 F-002 (plan.md) and w4 (prd.md:185).",
+      "impact": "Readers believe every send is approved; one fix that rewords only plan.md and prd.md would leave these two sites behind.",
+      "suggested_fix": "Reword both to 'approval-gated under the chat session's permission mode (ask asks every send)', or make the send a floor in code if an approval per send is the operator's intent.",
+      "evidence": "src/acp/assistant-tools.ts:9-13 ('`ask` asks; `trust` and `auto` let it run unless the turn holds untrusted content'); flow 541 acceptance-criteria.md AC3 ('under the session's permission mode'); class sites: plan.md (sec w1), prd.md:185 (sec w4), README.md:33, implementation-plan.md:117.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "assistant-send-approval-overclaim",
+      "location_class": "in-diff",
+      "publication": "omit"
+    }
+  ],
+  "slices": [
+    { "id": "slice-06", "status": "DONE", "coverage": "read in full; every new contract claim cross-checked against the code at head" }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 3 }
+}
+```

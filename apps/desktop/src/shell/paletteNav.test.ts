@@ -72,9 +72,9 @@ describe("AC2: the palette's navigation items (spec §6.2)", () => {
     }
   });
 
-  test("Assistant is a global Go to item that opens the assistant view", () => {
+  test("Assistant is a global Go to item with the Keryx mark that opens the assistant view", () => {
     const { items, run } = palette(false);
-    expect(items[5]).toMatchObject({ id: "v-assistant", group: "Go to", label: "Assistant", icon: "bell" });
+    expect(items[5]).toMatchObject({ id: "v-assistant", group: "Go to", label: "Assistant", icon: "keryx" });
     expect(run("Assistant")).toEqual([["go", "assistant"]]);
   });
 

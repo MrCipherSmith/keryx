@@ -290,9 +290,14 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
     "                                               hands the requests of opted-in sessions to you in its own Telegram topic\n",
     '  keryx assistant revoke <request-id> --reason "<why>"\n',
     "                                               Mark a recorded operator answer as revoked in the assistant's journal\n",
-    "  keryx assistant telegram set-token|set-chat <chatId> <userId,...>\n",
-    "                                               Set the assistant's own bot token and its chat and allowed users\n",
-    "  assistant The operator assistant: start, stop, status, pending requests, revoke an answer, its Telegram setup\n",
+    // Flow 541: set-users and set-topic join the telegram line; config set/show and rights are new lines; the
+    // chat's own provider and model (review r1 F-064) are among the config set keys.
+    "  keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>\n",
+    "                                               Set the assistant's own bot token, its chat, allowed users and topic\n",
+    "  keryx assistant config set <key> <value>     Change one assistant setting (deadline, tiers, topic name, chat model), validated\n",
+    "  keryx assistant config show [--json]         Print the assistant settings as it loads them (never the bot token)\n",
+    "  keryx assistant rights show [--json]|set     Show the rights file, or replace it from JSON on stdin (floor checked)\n",
+    "  assistant The operator assistant: start, stop, status, pending requests, revoke an answer, its Telegram setup, config and rights\n",
   ];
 
   // R700-09: lines the pre-flow fixture already had, whose TEXT changed

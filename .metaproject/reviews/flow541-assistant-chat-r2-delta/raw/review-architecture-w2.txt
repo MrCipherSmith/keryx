@@ -1,0 +1,114 @@
+STATUS: DONE
+
+## Architecture Review — flow 541 round 2, wave 2 (slice-02)
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Range: `170188e4238f..77c422b46` (fix commits T15–T18), head 77c422b46
+- Scope mode: explicit-hash-range, supplied slice `slice-02.diff` read in full
+- Stack detected: generic TS (Bun CLI / ACP server / assistant daemon) + Desktop tests + requirements docs
+
+### Summary
+The slice adds a bounded, assistant-only registry refresh (`src/acp/assistant-project-refresh.ts`) behind an optional `refreshProjects` seam, reports `queued` sends as not sent, makes the daemon's deadline and Telegram start live (`currentDeadlineMs`, `connectTelegram` retried per poll), publishes the daemon's own Telegram loop state in `telegram-state.json` (writer and reader in one module, keyed by pid), bounds the closing edit with an outcome kept on the escalation record, adds the `chat` block to the assistant config and `chatId` to status. Dependency direction is sound: `src/acp` → `src/lib` and `src/assistant`; `src/assistant` → `src/remote` (existing). No blocker or major. Two minors: the "initialized project" rule now has a second, async definition outside `lib/project-registry.ts`, and the requirements package still states the pre-fix send_to_project answer contract.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 2  |  info: 0
+
+### Round-1 closures checked (slice-02 sites)
+- F-001/F-002 closed (`editClosed` classifies edited/unchanged/refused/failed; `markClosed` on the record; capped doubling retry with the count persisted; a press that closes marks too).
+- F-004 closed (`queued: true` → `sent: false, queued: true` with a note; the tool description tells the model).
+- F-013/F-014 closed (`NEW_LINES` in src/cli.test.ts updated to the new usage lines).
+- F-015 closed (`currentDeadlineMs` shared by `askViaAssistant` and the daemon; `isExpired` takes the shorter of the recorded and live deadline).
+- F-016 closed (relay probe reads the running pid's own `telegram-state.json`, `active` only; Telegram start retried per poll).
+- F-017 closed (`chatId` in `status --json`, `Telegram chat:` line in text).
+- F-027 closed (assistant tools read the registry file and stat paths asynchronously under one deadline; `stale` rows).
+- F-022 docs amendment matches the code (R21, spec 6.1, README non-goals now say the chat keeps the full roster under the permission mode).
+
+### Layer Violations
+None detected.
+
+### Dependency Direction
+None detected.
+
+### Module Boundary Violations
+[W2-F1] minor — the registry's "initialized project" rule duplicated in `src/acp`.
+
+### Design Pattern Misuse
+None detected.
+
+### Dependency Inversion
+None detected. (`refreshProjects` is an optional seam on `AcpAssistantToolsInput`, wired in `server.ts`; tests inject `ProjectRefreshSeams`.)
+
+### Framework-Specific
+N/A — no framework-specific structure in this slice.
+
+### Contract docs
+[W2-F2] minor — R21 / spec 6.2 still describe the pre-fix answer contract of `send_to_project`.
+
+REVIEW_RESULT:
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "Wave 2 (slice-02): assistant-only bounded registry refresh, queued-vs-sent tool result, live deadline and Telegram start in the daemon, daemon-owned telegram-state.json read by the relay probe, bounded closing edit, chat block in the assistant config, chatId in status. Dependency direction sound. Two minors: a second (async) definition of the registry's initialized-project rule in src/acp, and R21/spec 6.2 still describing the pre-fix send_to_project answer contract (no `cancelled`, no unknown-outcome JSON-RPC error, 45 s as the whole wait, the client as the answerer). Round-1 F-001, F-002, F-004, F-013..F-017, F-027 closed.",
+  "slices": [{ "id": "slice-02", "status": "DONE" }],
+  "findings": [
+    {
+      "id": "W2-F1",
+      "severity": "minor",
+      "file": "src/acp/assistant-project-refresh.ts",
+      "line": null,
+      "quote": "return (await stat(path.join(projectPath, \".metaproject\"))).isDirectory();",
+      "problem": "What makes a registered path an initialized keryx project (`<path>/.metaproject` is a directory) is a project-registry rule owned by `src/lib/project-registry.ts` (`isInitializedProject`, private, synchronous). The bounded refresh restates it in `src/acp/assistant-project-refresh.ts` as its own async `isInitialized`, and also re-derives `state: active|missing` from it, instead of the registry module exporting an async/bounded check that both the shared helper and the assistant tools use.",
+      "impact": "Structural: a change to the rule (another marker file, a symlink policy, a different `missing` meaning) has to be made in two modules, and the assistant's `projects_list` would silently disagree with `serve`, the session feed and the shell about a project's state if only one is changed. No current defect: the two definitions agree today.",
+      "suggested_fix": "Export an async `isInitializedProjectAsync(path)` (or `refreshProjectStateBounded`) from `src/lib/project-registry.ts`, keep `isInitializedProject` beside it, and have `listProjectsBounded` call the exported one; the operator's decision (only the assistant tools use the bounded read) is unaffected.",
+      "evidence": "src/lib/project-registry.ts:581-582 `function isInitializedProject(projectPath: string): boolean { return statSync(path.join(projectPath, \".metaproject\"), { throwIfNoEntry: false })?.isDirectory() === true;`; src/acp/assistant-project-refresh.ts `isInitialized` and `return { ...entry, state: answer ? \"active\" : \"missing\" };`.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "class_scope": {
+        "sites": [
+          "src/lib/project-registry.ts isInitializedProject",
+          "src/acp/assistant-project-refresh.ts isInitialized"
+        ],
+        "enumeration_method": "keryx ctx rg -n '\\.metaproject\"\\)' in src/lib/project-registry.ts and the slice's src/acp files: one definition in each."
+      }
+    },
+    {
+      "id": "W2-F2",
+      "severity": "minor",
+      "file": "docs/requirements/keryx-operator-assistant/prd.md",
+      "line": null,
+      "quote": "The refusal words are `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`, `closed` and `timeout`.",
+      "problem": "T17 changed the `_keryx/assistant/send_to_project` answer contract: the host (not the client) answers keryx; `cancelled` is a new refusal word (a withdrawn, untaken send); a text the project view took but never reported on is answered with a JSON-RPC error (-32000) saying the outcome is unknown, after 45 s + 120 s, not with `timeout ... nothing was sent` at 45 s. R21 was amended in this round (T16) but still lists the old seven words and \"Desktop gives up after 45 s with `timeout`\"; specification section 6.2 (`Desktop delivery`) still says \"The client answers ...\", lists the seven words and \"Desktop waits 45 s ... then answers `timeout`\". The code comments (assistant_chat.rs module doc, platform/assistant.ts `SendToProjectAnswer`) carry the new contract.",
+      "impact": "The requirements package is the contract between keryx (`src/acp/assistant-tools.ts`) and Desktop's answer; a reader implementing or testing against it misses `cancelled` and the unknown-outcome error. No runtime effect: keryx's `sendResult` already handles an error answer and any `opened: false` reason.",
+      "suggested_fix": "Amend R21 and spec 6.2: the host answers once per request id; add `cancelled`; state that a taken text without a report is answered as a JSON-RPC error with an unknown outcome (never \"nothing was sent\") after the further 120 s wait, usually after keryx's own 60 s wait has ended.",
+      "evidence": "prd.md R21 (this round's text); specification.md:155 and :158 (`The client answers ...`, `Desktop waits 45 s for the project's session to take the text, then answers timeout`); apps/desktop/src-tauri/src/assistant_chat.rs module doc and `CANCELLED`, `UNKNOWN_OUTCOME_CODE`, `TAKEN_REPORT_TIMEOUT`; apps/desktop/src/platform/assistant.ts `SendToProjectAnswer` doc lists `cancelled`.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "class_scope": {
+        "sites": [
+          "docs/requirements/keryx-operator-assistant/prd.md R21",
+          "docs/requirements/keryx-operator-assistant/specification.md:155",
+          "docs/requirements/keryx-operator-assistant/specification.md:158"
+        ],
+        "enumeration_method": "keryx ctx rg -n 'queue-full' docs/requirements/keryx-operator-assistant: prd.md R21 and specification.md 155/157; 157 (16 per view) is still correct."
+      }
+    }
+  ],
+  "prior_dispositions": [
+    { "id": "F-001", "disposition": "closed" },
+    { "id": "F-002", "disposition": "closed" },
+    { "id": "F-004", "disposition": "closed" },
+    { "id": "F-013", "disposition": "closed" },
+    { "id": "F-014", "disposition": "closed" },
+    { "id": "F-015", "disposition": "closed" },
+    { "id": "F-016", "disposition": "closed" },
+    { "id": "F-017", "disposition": "closed" },
+    { "id": "F-027", "disposition": "closed" }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 0 },
+  "inputs_unreadable": []
+}
+```
+
+Notes: history (git log/blame) was not read; no tests were run (read-only brief). Prior dispositions are from reading the code at head, not from executing it.

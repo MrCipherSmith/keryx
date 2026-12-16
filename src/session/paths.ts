@@ -13,16 +13,24 @@ export { keryxDataDir } from "../lib/config-dir";
 import path from "node:path";
 
 /**
- * Resolve the project root for session scoping: git toplevel if this cwd is
- * inside a work tree, otherwise the absolute cwd.
+ * A file that makes its directory a project root even inside a git work tree
+ * above it. Flow 541: the assistant workspace (`~/.keryx/assistant`) holds one,
+ * so a home directory that is a git repository never captures the assistant's
+ * sessions, hooks or store key. Nothing else writes it.
+ */
+export const PROJECT_ROOT_PIN_FILE = ".keryx-root";
+
+/**
+ * Resolve the project root for session scoping: the nearest directory at or
+ * above this cwd that is a git toplevel or holds {@link PROJECT_ROOT_PIN_FILE},
+ * otherwise the absolute cwd.
  */
 export function resolveProjectRoot(cwd: string): string {
   const abs = path.resolve(cwd);
-  // Walk up looking for .git (dir or file — worktrees use a gitfile).
+  // Walk up looking for .git (dir or file — worktrees use a gitfile) or the root pin.
   let dir = abs;
   for (;;) {
-    const gitPath = path.join(dir, ".git");
-    if (existsSync(gitPath)) {
+    if (existsSync(path.join(dir, ".git")) || existsSync(path.join(dir, PROJECT_ROOT_PIN_FILE))) {
       return dir;
     }
     const parent = path.dirname(dir);

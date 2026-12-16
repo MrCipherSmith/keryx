@@ -1,0 +1,2199 @@
+--- apps/desktop/src/acp/client.test.ts
+@@ 83,124 @@
+     c.onReplyFailed = (m) => (failed = m);
+     c.handleLine(request);
+     for (let i = 0; i < 10; i++) await tick();
+     expect(sent).toHaveLength(1);
+     expect(JSON.parse(sent[0]!)).toEqual({ jsonrpc: "2.0", id: 7, result: { outcome: { outcome: "cancelled" } } });
+     expect(failed).toBe("");
+     c.close();
+   });
+ 
+   test("a reply that never gets through is reported, not swallowed", async () => {
+     const c = new AcpClient({ send: () => Promise.reject(new Error("full")) }, [0, 0]);
+     c.onRequest = async () => ({});
+     const failed: string[] = [];
+     c.onReplyFailed = (m, e) => failed.push(`${m}: ${e}`);
+     c.handleLine(request);
+     for (let i = 0; i < 10; i++) await tick();
+     expect(failed).toEqual(["session/request_permission: full"]);
+     c.close();
+   });
+ });
++
++describe("AcpClient request ids", () => {
++  test("numbers by default; with a prefix, strings that a reply to another client's numbered request cannot match", async () => {
++    const sent: Array<{ id: unknown }> = [];
++    const transport: Transport = { send: async (line) => { sent.push(JSON.parse(line) as { id: unknown }); } };
++    const plain = new AcpClient(transport);
++    void plain.request("initialize").catch(() => {});
++    await tick();
++    expect(sent.at(-1)?.id).toBe(1);
++    plain.close();
++
++    const prefixed = new AcpClient(transport, [0], "view-a:");
++    const answer = prefixed.request<{ ok: boolean }>("session/load");
++    await tick();
++    expect(sent.at(-1)?.id).toBe("view-a:1");
++    // A late reply to another client's request 1 is not this client's.
++    prefixed.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: false } }));
++    prefixed.handleLine(JSON.stringify({ jsonrpc: "2.0", id: "view-a:1", result: { ok: true } }));
++    expect(await answer).toEqual({ ok: true });
++    prefixed.close();
++  });
++});
+
+--- apps/desktop/src/assistant/AssistantChat.dom.test.tsx
+@@ 1,522 @@
++// The assistant chat panel (flow 541, T11): AC9 (one session and one process across views, cards, side section) and
++// AC16 (the version gate and the restart), over a fake of the host channel T10 built. The fake plays both the host
++// (one process, the last view to start it owns it, the others hear `detached`) and keryx (initialize, session/new,
++// session/load with its replay, session/prompt, agent → client requests).
++
++import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
++import type { Root } from "react-dom/client";
++import { registerDom, unregisterDom } from "../test/dom";
++import type { AssistantStatusView, AssistantChatListeners, AssistantStartInfo, SendToProjectAnswer } from "../platform/assistant";
++import type { AssistantChatHost } from "./useAssistantChat";
++
++let React: typeof import("react");
++let createRoot: typeof import("react-dom/client").createRoot;
++let AssistantView: typeof import("./AssistantView").AssistantView;
++
++beforeAll(async () => {
++  registerDom();
++  React = await import("react");
++  createRoot = (await import("react-dom/client")).createRoot;
++  AssistantView = (await import("./AssistantView")).AssistantView;
++});
++
++afterAll(async () => {
++  for (const m of mounted.splice(0)) await m.unmount();
++  await unregisterDom();
++});
++
++const STATUS: AssistantStatusView = {
++  running: true,
++  pid: 7,
++  telegram: "configured",
++  sourcesCovered: ["claude"],
++  sessions: [{ sessionId: "p-1", name: "Fix login", project: "/dev/alpha", source: "claude", pendingCount: 1 }],
++  pending: [{ id: "r1", sessionId: "p-1", project: "/dev/alpha", class: "permission", kind: "tool", tool: "Bash", raisedAt: new Date().toISOString(), status: "waiting" }],
++};
++
++type Json = Record<string, unknown>;
++type Update = Json;
++
++/** The app's one assistant process and the keryx in it. */
++class FakeAssistant {
++  processes = 0;
++  starts = 0;
++  stops = 0;
++  running = false;
++  owner: string | null = null;
++  views = new Map<string, AssistantChatListeners>();
++  /** keryx's stored sessions: their history, replayed by session/load. */
++  sessions = new Map<string, Update[]>();
++  storedId: string | null = null;
++  loads: string[] = [];
++  news = 0;
++  /** Unanswered agent → client requests, handed to a new owner. */
++  pending = new Map<string, string>();
++  answers: Json[] = [];
++  forwarded: Array<{ project: string; text: string; newSession: boolean }> = [];
++  /** The next start fails as an old keryx does: `--profile assistant` is a usage error. */
++  usageError = false;
++  /** session/load is refused while a turn runs. */
++  turnRunning = false;
++  /** Prompts wait for `finishTurn` instead of answering at once. */
++  holdPrompts = false;
++  /** Every prompt text keryx received, in order. */
++  prompts: string[] = [];
++  cancels = 0;
++  private held: Array<(stopReason: string) => void> = [];
++  private nextRequest = 100;
++
++  host(label: string): AssistantChatHost {
++    return {
++      start: () => this.start(label),
++      stop: async () => {
++        this.stops += 1;
++        this.running = false;
++      },
++      transport: { send: async (line) => this.receive(label, line) },
++      listen: async (l) => {
++        this.views.set(label, l);
++        return () => {
++          if (this.views.get(label) === l) this.views.delete(label);
++        };
++      },
++      sendToProject: async (project, text, newSession): Promise<SendToProjectAnswer> => {
++        this.forwarded.push({ project, text, newSession });
++        return { opened: true, sessionId: "p-9" };
++      },
++      sessions: { read: () => this.storedId, write: (id) => { this.storedId = id; } },
++    };
++  }
++
++  private emit(line: Json) {
++    if (!this.owner) return;
++    const l = this.views.get(this.owner);
++    const text = JSON.stringify(line);
++    queueMicrotask(() => l?.onMessage(text));
++  }
++
++  private update(sessionId: string, update: Update) {
++    this.emit({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
++  }
++
++  private async start(label: string): Promise<AssistantStartInfo> {
++    this.starts += 1;
++    const previous = this.owner;
++    this.owner = label;
++    if (previous && previous !== label) this.views.get(previous)?.onDetached(label);
++    const info = { keryxPath: "/app/keryx", source: "bundled" as const, note: null, logPath: "/l", minKeryxVersion: "0.5.0", canFallBack: false };
++    if (this.usageError) {
++      this.processes += 1;
++      const l = this.views.get(label);
++      queueMicrotask(() => l?.onExit({ code: 2, stderrTail: "error: unknown value 'assistant' for option '--profile'" }));
++      return { ...info, attached: false, pendingRequests: [] };
++    }
++    if (this.running) return { ...info, attached: true, pendingRequests: [...this.pending.values()] };
++    this.running = true;
++    this.processes += 1;
++    this.pending.clear();
++    return { ...info, attached: false, pendingRequests: [] };
++  }
++
++  /** The agent process exits under the current owner. */
++  exit(code: number, stderrTail = "") {
++    this.running = false;
++    const l = this.owner ? this.views.get(this.owner) : undefined;
++    l?.onExit({ code, stderrTail });
++  }
++
++  /** keryx asks the client something (an approval, a send to a project). */
++  request(method: string, params: Json): string {
++    const id = String(this.nextRequest++);
++    const line = JSON.stringify({ jsonrpc: "2.0", id, method, params });
++    this.pending.set(id, line);
++    const l = this.owner ? this.views.get(this.owner) : undefined;
++    queueMicrotask(() => l?.onMessage(line));
++    return id;
++  }
++
++  finishTurn(stopReason = "end_turn") {
++    for (const f of this.held.splice(0)) f(stopReason);
++  }
++
++  private reply(id: unknown, result: unknown) {
++    this.emit({ jsonrpc: "2.0", id, result });
++  }
++
++  private receive(label: string, line: string) {
++    if (label !== this.owner) throw new Error("The assistant chat is open in another view; open it here again to continue.");
++    const msg = JSON.parse(line) as { id?: string | number; method?: string; params?: Json; result?: unknown; error?: unknown };
++    if (!msg.method) {
++      this.pending.delete(String(msg.id));
++      this.answers.push(msg as Json);
++      return;
++    }
++    const p = msg.params ?? {};
++    switch (msg.method) {
++      case "initialize":
++        return this.reply(msg.id, { protocolVersion: 1, agentInfo: { version: "0.6.0" }, _meta: { keryx: { profile: "assistant" } } });
++      case "session/new": {
++        this.news += 1;
++        const sessionId = `chat-${this.news}`;
++        this.sessions.set(sessionId, []);
++        return this.reply(msg.id, { sessionId });
++      }
++      case "session/load": {
++        const sessionId = String(p.sessionId);
++        this.loads.push(sessionId);
++        if (this.turnRunning) return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32600, message: "a turn is already running", data: { condition: "session-busy" } } });
++        const history = this.sessions.get(sessionId);
++        if (!history) return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32002, message: `Unknown ACP session: ${sessionId}` } });
++        for (const u of history) this.update(sessionId, u);
++        return this.reply(msg.id, {});
++      }
++      case "session/prompt": {
++        const sessionId = String(p.sessionId);
++        const prompt = p.prompt as Array<{ text?: string }>;
++        const text = prompt.map((b) => b.text ?? "").join("");
++        this.prompts.push(text);
++        const history = this.sessions.get(sessionId) ?? [];
++        const answer = `You said: ${text}`;
++        history.push({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
++        history.push({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: answer } });
++        this.sessions.set(sessionId, history);
++        const done = (stopReason: string) => {
++          this.turnRunning = false;
++          this.update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: answer } });
++          this.reply(msg.id, { stopReason });
++        };
++        this.turnRunning = true;
++        if (this.holdPrompts) this.held.push(done);
++        else done("end_turn");
++        return;
++      }
++      case "session/cancel":
++        this.cancels += 1;
++        return this.finishTurn("cancelled");
++      default:
++        return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } });
++    }
++  }
++}
++
++interface Mounted {
++  root: Root;
++  el: HTMLElement;
++  render(visible?: boolean): Promise<void>;
++  unmount(): Promise<void>;
++}
++
++const mounted: Mounted[] = [];
++
++async function mount(fake: FakeAssistant, label: string, opts: { load?: () => Promise<AssistantStatusView>; visible?: boolean } = {}): Promise<Mounted> {
++  const el = document.createElement("div");
++  document.body.append(el);
++  const root = createRoot(el);
++  const host = fake.host(label);
++  const load = opts.load ?? (async () => STATUS);
++  const render = async (visible = true) => {
++    await React.act(async () => {
++      root.render(<AssistantView chatHost={host} chatOptions={{ busyRetryMs: 5 }} load={load} pollMs={3_600_000} visible={visible} />);
++    });
++  };
++  const m: Mounted = {
++    root, el, render,
++    unmount: async () => {
++      await React.act(async () => root.unmount());
++      el.remove();
++    },
++  };
++  mounted.push(m);
++  await render(opts.visible ?? true);
++  return m;
++}
++
++beforeEach(async () => {
++  for (const m of mounted.splice(0)) await m.unmount();
++  localStorage.clear();
++});
++
++/** Polls `done` until it holds, one real 5 ms step at a time, and fails after `timeoutMs` instead of hanging. */
++async function waitFor(done: () => boolean, timeoutMs = 3000) {
++  const deadline = Date.now() + timeoutMs;
++  while (!done()) {
++    if (Date.now() > deadline) throw new Error("waitFor timed out");
++    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
++  }
++}
++
++const text = (el: Element) => el.textContent ?? "";
++const button = (el: Element, label: string) => Array.from(el.querySelectorAll("button")).find((b) => b.textContent?.trim() === label);
++const composer = (el: Element) => el.querySelector<HTMLTextAreaElement>(".assistant-chat textarea")!;
++
++async function type(el: Element, value: string) {
++  const area = composer(el);
++  await React.act(async () => {
++    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
++    setter.call(area, value);
++    area.dispatchEvent(new Event("input", { bubbles: true }));
++  });
++  await React.act(async () => {
++    area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
++  });
++}
++
++const ready = (m: Mounted) => () => !composer(m.el).disabled && !text(m.el).includes("Starting the assistant chat");
++
++test("AC9: the view shows the chat (transcript and composer) beside the side section with process, sessions and pending", async () => {
++  const fake = new FakeAssistant();
++  const a = await mount(fake, "project-1");
++  await waitFor(ready(a));
++  const side = a.el.querySelector('aside[aria-label="Assistant status"]')!;
++  expect(text(side)).toContain("Running, pid 7");
++  expect(text(side)).toContain("Fix login");
++  expect(text(side)).toContain("Sources covered: claude");
++  expect(side.querySelectorAll('ul[aria-label="Pending requests"] li')).toHaveLength(1);
++  expect(a.el.querySelector(".assistant-chat .transcript")).not.toBeNull();
++  // The read-only line of the first phase is gone.
++  expect(text(a.el)).not.toContain("Read-only");
++  await type(a.el, "hello");
++  await waitFor(() => text(a.el).includes("You said: hello"));
++  expect(fake.storedId).toBe("chat-1");
++});
++
++test("AC9: switching projects and back keeps the same session id and transcript, and starts no second process", async () => {
++  const fake = new FakeAssistant();
++  const a = await mount(fake, "project-1");
++  await waitFor(ready(a));
++  await type(a.el, "remember this");
++  await waitFor(() => text(a.el).includes("You said: remember this"));
++
++  // Another project's window opens the assistant: it attaches to the same process and loads the same session.
++  const b = await mount(fake, "project-2");
++  await waitFor(() => text(b.el).includes("You said: remember this"));
++  expect(fake.processes).toBe(1);
++  expect(fake.loads).toEqual(["chat-1"]);
++  expect(fake.news).toBe(1);
++  // The first window keeps its transcript and says the chat is elsewhere.
++  await waitFor(() => text(a.el).includes("open in another window"));
++  expect(text(a.el)).toContain("You said: remember this");
++  expect(composer(a.el).disabled).toBe(true);
++
++  // Back to the first window: Use here takes the chat back, on the same session, with no new process.
++  await React.act(async () => button(a.el, "Use here")!.click());
++  await waitFor(ready(a));
++  expect(text(a.el)).toContain("You said: remember this");
++  expect(fake.processes).toBe(1);
++  expect(fake.loads).toEqual(["chat-1", "chat-1"]);
++  expect(fake.storedId).toBe("chat-1");
++  await waitFor(() => text(b.el).includes("open in another window"));
++});
++
++test("AC9: opening the view again (from the rail) takes the chat back; a hidden view raises no card", async () => {
++  const fake = new FakeAssistant();
++  const a = await mount(fake, "project-1");
++  await waitFor(ready(a));
++  const b = await mount(fake, "project-2");
++  await waitFor(ready(b));
++  await waitFor(() => text(a.el).includes("open in another window"));
++  await a.render(false);
++  await a.render(true);
++  await waitFor(ready(a));
++  expect(fake.owner).toBe("project-1");
++  expect(fake.processes).toBe(1);
++  // A hidden view holds a card without drawing it.
++  await a.render(false);
++  fake.request("session/request_permission", { sessionId: "chat-1", toolCall: { toolCallId: "t1", title: "Send to alpha", kind: "other" },
++    options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] });
++  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
++  expect(document.body.querySelector(".permission-overlay")).toBeNull();
++  await a.render(true);
++  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
++});
++
++test("AC9: an approval card shows in the chat and its answer goes to keryx; a card left pending is handed to the next view", async () => {
++  const fake = new FakeAssistant();
++  const a = await mount(fake, "project-1");
++  await waitFor(ready(a));
++  fake.request("session/request_permission", { sessionId: "chat-1", toolCall: { toolCallId: "t1", title: "Send to alpha", kind: "other" },
++    options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] });
++  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
++
++  // Another view takes the chat before the operator answers: this view answers nothing (no "cancelled" goes out).
++  const b = await mount(fake, "project-2");
++  await waitFor(ready(b));
++  expect(fake.answers).toHaveLength(0);
++  // The new owner raises the same card from the start answer, and its answer resolves the request once.
++  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
++  const allow = Array.from(document.body.querySelectorAll(".permission-overlay button")).find((el) => el.textContent?.startsWith("Allow once")) as HTMLButtonElement;
++  await React.act(async () => allow.click());
++  await waitFor(() => fake.answers.length === 1);
++  expect(fake.answers[0]).toMatchObject({ id: "100", result: { outcome: { outcome: "selected", optionId: "allow" } } });
++  expect(fake.pending.size).toBe(0);
++});
++
++test("send_to_project is answered through Desktop's forward", async () => {
++  const fake = new FakeAssistant();
++  const a = await mount(fake, "project-1");
++  await waitFor(ready(a));
++  fake.request("_keryx/assistant/send_to_project", { sessionId: "chat-1", project: "/dev/alpha", text: "run the tests", newSession: true });
++  await waitFor(() => fake.answers.length === 1);
++  expect(fake.forwarded).toEqual([{ project: "/dev/alpha", text: "run the tests", newSession: true }]);
++  expect(fake.answers[0]).toMatchObject({ result: { opened: true, sessionId: "p-9" } });
++});
++
++test("a turn another view started keeps running: the new view shows it as running and loads the whole chat when it ends", async () => {
++  const fake = new FakeAssistant();
++  fake.holdPrompts = true;
++  const a = await mount(fake, "project-1");
++  await waitFor(ready(a));
++  await type(a.el, "long job");
++  await waitFor(() => fake.turnRunning);
++  const b = await mount(fake, "project-2");
++  await waitFor(() => text(b.el).includes("still answering a message sent from another window"));
++  expect(composer(b.el).disabled).toBe(false);
++  expect(fake.processes).toBe(1);
++  fake.finishTurn();
++  await waitFor(() => text(b.el).includes("You said: long job") && fake.loads.filter((id) => id === "chat-1").length >= 2);
++  expect(text(b.el)).toContain("long job");
++});
++
++test("AC16: a --profile usage error shows the update keryx message, never the project noShell fatal", async () => {
++  const fake = new FakeAssistant();
++  fake.usageError = true;
++  const a = await mount(fake, "project-1");
++  await waitFor(() => text(a.el).includes("Update keryx"));
++  const alert = a.el.querySelector('.assistant-chat [role="alert"]')!;
++  expect(text(alert)).toContain("--profile assistant");
++  expect(text(a.el)).not.toContain("has no shell profile");
++  expect(composer(a.el).disabled).toBe(true);
++  // After the update, Check again starts the newer keryx: one stop, one new start.
++  fake.usageError = false;
++  await React.act(async () => button(a.el, "Check again")!.click());
++  await waitFor(ready(a));
++  expect(fake.stops).toBe(1);
++  expect(fake.processes).toBe(2);
++});
++
++test("AC16: when the agent process exits the view offers Restart, which starts exactly one new process", async () => {
++  const fake = new FakeAssistant();
++  const a = await mount(fake, "project-1");
++  await waitFor(ready(a));
++  await type(a.el, "before the crash");
++  await waitFor(() => text(a.el).includes("You said: before the crash"));
++  await React.act(async () => fake.exit(1, "panic: out of memory"));
++  await waitFor(() => text(a.el).includes("The assistant chat stopped"));
++  expect(text(a.el)).toContain("exit code 1");
++  expect(text(a.el)).toContain("panic: out of memory");
++  expect(composer(a.el).disabled).toBe(true);
++  // Two quick presses: one restart, one new process.
++  const restart = button(a.el, "Restart")!;
++  await React.act(async () => {
++    restart.click();
++    restart.click();
++  });
++  await waitFor(ready(a));
++  expect(fake.stops).toBe(1);
++  expect(fake.processes).toBe(2);
++  // The restarted chat reopens the same session.
++  expect(fake.loads).toEqual(["chat-1"]);
++  await waitFor(() => text(a.el).includes("You said: before the crash"));
++});
++
++test("a stored session keryx no longer knows opens a new chat quietly", async () => {
++  const fake = new FakeAssistant();
++  fake.storedId = "chat-gone";
++  const a = await mount(fake, "project-1");
++  await waitFor(ready(a));
++  expect(fake.loads).toEqual(["chat-gone"]);
++  expect(fake.storedId).toBe("chat-1");
++  expect(a.el.querySelector('.session-banners [class*="tone-warn"]')).toBeNull();
++});
++
++// The composer queue (operator decision on T11): the project sessions' queue, drained by the same reducer arbiter.
++
++const queueRows = (el: Element) => Array.from(el.querySelectorAll(".queue-panel .queue-row-text")).map((r) => r.textContent);
++const settle = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
++
++async function runningTurn(fake: FakeAssistant, first = "first") {
++  fake.holdPrompts = true;
++  const a = await mount(fake, "project-1");
++  await waitFor(ready(a));
++  await type(a.el, first);
++  await waitFor(() => fake.turnRunning);
++  return a;
++}
++
++test("queue: Enter while the assistant answers queues the message, which is sent once after the turn ends", async () => {
++  const fake = new FakeAssistant();
++  const a = await runningTurn(fake);
++  await type(a.el, "second");
++  await waitFor(() => queueRows(a.el).length === 1);
++  expect(queueRows(a.el)).toEqual(["second"]);
++  expect(composer(a.el).value).toBe("");
++  expect(fake.prompts).toEqual(["first"]);
++  fake.finishTurn();
++  await waitFor(() => fake.prompts.length === 2);
++  await waitFor(() => queueRows(a.el).length === 0);
++  fake.finishTurn();
++  await waitFor(() => text(a.el).includes("You said: second"));
++  await settle();
++  expect(fake.prompts).toEqual(["first", "second"]);
++});
++
++test("queue: a queued message can be edited or removed before it goes", async () => {
++  const fake = new FakeAssistant();
++  const a = await runningTurn(fake);
++  await type(a.el, "drop me");
++  await type(a.el, "fix me");
++  await waitFor(() => queueRows(a.el).length === 2);
++  await React.act(async () => a.el.querySelector<HTMLButtonElement>('button[aria-label="Delete queued message 1"]')!.click());
++  await waitFor(() => queueRows(a.el).length === 1);
++  await React.act(async () => a.el.querySelector<HTMLButtonElement>('button[aria-label="Edit queued message 1"]')!.click());
++  const editor = a.el.querySelector<HTMLTextAreaElement>(".queue-row-editor textarea")!;
++  await React.act(async () => {
++    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "fixed");
++    editor.dispatchEvent(new Event("input", { bubbles: true }));
++  });
++  await React.act(async () => button(a.el, "Save")!.click());
++  await waitFor(() => queueRows(a.el)[0] === "fixed");
++  fake.finishTurn();
++  await waitFor(() => fake.prompts.length === 2);
++  expect(fake.prompts).toEqual(["first", "fixed"]);
++});
++
++test("queue: Stop pauses the queue; nothing goes until Resume queue", async () => {
++  const fake = new FakeAssistant();
++  const a = await runningTurn(fake);
++  await type(a.el, "after stop");
++  await waitFor(() => queueRows(a.el).length === 1);
++  await React.act(async () => a.el.querySelector<HTMLButtonElement>('.assistant-chat button[aria-label="Stop"]')!.click());
++  await waitFor(() => fake.cancels === 1 && button(a.el, "Resume queue") !== undefined);
++  await waitFor(() => a.el.querySelector('.assistant-chat button[aria-label="Stop"]') === null);
++  await settle();
++  expect(fake.prompts).toEqual(["first"]);
++  expect(queueRows(a.el)).toEqual(["after stop"]);
++  await React.act(async () => button(a.el, "Resume queue")!.click());
++  await waitFor(() => fake.prompts.length === 2);
++  expect(fake.prompts).toEqual(["first", "after stop"]);
++});
++
++test("queue: a view that loses the chat keeps its queue unsent; Use here brings it back paused", async () => {
++  const fake = new FakeAssistant();
++  const a = await runningTurn(fake);
++  await type(a.el, "waiting");
++  await waitFor(() => queueRows(a.el).length === 1);
++  // Another window takes the chat while the turn runs: this view keeps the message and sends nothing.
++  const b = await mount(fake, "project-2");
++  await waitFor(() => text(a.el).includes("open in another window"));
++  fake.finishTurn();
++  await waitFor(() => text(b.el).includes("You said: first"));
++  await settle();
++  expect(queueRows(a.el)).toEqual(["waiting"]);
++  expect(fake.prompts).toEqual(["first"]);
++  // Use here: the same message comes back paused, and goes only when the operator resumes the queue.
++  await React.act(async () => button(a.el, "Use here")!.click());
++  await waitFor(() => ready(a)() && button(a.el, "Resume queue") !== undefined);
++  await settle();
++  expect(queueRows(a.el)).toEqual(["waiting"]);
++  expect(fake.prompts).toEqual(["first"]);
++  await React.act(async () => button(a.el, "Resume queue")!.click());
++  await waitFor(() => fake.prompts.length === 2);
++  expect(fake.prompts).toEqual(["first", "waiting"]);
++});
+
+--- apps/desktop/src/assistant/AssistantStatus.dom.test.tsx
+@@ 1,80 @@
+ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+ import type { Root } from "react-dom/client";
+ import { registerDom, unregisterDom } from "../test/dom";
+ import type { AssistantStatusView } from "../platform/assistant";
+ 
+ let root: Root;
+ let host: HTMLElement;
+ let React: typeof import("react");
+-let AssistantView: typeof import("./AssistantView").AssistantView;
++let AssistantStatus: typeof import("./AssistantStatus").AssistantStatus;
+ 
+ const status: AssistantStatusView = {
+   running: true,
+   pid: 4242,
+   telegram: { lastError: { kind: "proxy-blocked", host: "api.telegram.org" } },
+   sourcesCovered: ["claude", "codex"],
+   sessions: [
+     { sessionId: "s1", name: "Fix login", project: "/dev/alpha", source: "claude", pendingCount: 2 },
+     { sessionId: "s2", name: "Docs pass", project: "/dev/beta", source: "codex", pendingCount: 0 },
+   ],
+   pending: [
+     { id: "p1", sessionId: "s1", project: "/dev/alpha", class: "permission", kind: "tool", tool: "Bash", raisedAt: new Date(Date.now() - 120_000).toISOString(), status: "waiting" },
+   ],
+ };
+ 
+ beforeAll(async () => {
+   registerDom();
+   React = await import("react");
+-  AssistantView = (await import("./AssistantView")).AssistantView;
++  AssistantStatus = (await import("./AssistantStatus")).AssistantStatus;
+   host = document.createElement("div");
+   document.body.append(host);
+   root = (await import("react-dom/client")).createRoot(host);
+ });
+ 
+ afterAll(async () => {
+   await React.act(() => root.unmount());
+   await unregisterDom();
+ });
+ 
+ beforeEach(async () => {
+   await React.act(() => root.render(null));
+ });
+ 
+ const LONG = 3_600_000; // no poll fires inside a test unless one asks for it
+ const button = (label: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === label);
+ /** Polls `done` until it holds, one real 5 ms step at a time, and fails after `timeoutMs` instead of hanging. */
+ async function waitFor(done: () => boolean, timeoutMs = 2000) {
+   const deadline = Date.now() + timeoutMs;
+   while (!done()) {
+     if (Date.now() > deadline) throw new Error("waitFor timed out");
+     await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+   }
+ }
+ /** A short real pause for a negative check (nothing may happen); the positive cases use `waitFor`. */
+ const pause = (ms: number) => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+ function setVisibility(state: "visible" | "hidden") {
+   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+ }
+ beforeEach(() => { setVisibility("visible"); });
+-async function mount(load: () => Promise<AssistantStatusView>, pollMs = LONG) {
+-  await React.act(async () => { root.render(<AssistantView load={load} pollMs={pollMs} />); });
++async function mount(load: () => Promise<AssistantStatusView>, pollMs = LONG, visible = true) {
++  await React.act(async () => { root.render(<AssistantStatus load={load} pollMs={pollMs} visible={visible} />); });
+   await React.act(async () => { await Promise.resolve(); });
+ }
+ 
+ test("renders the process, Telegram error, sessions with sources and the pending list", async () => {
+   await mount(async () => status);
+   const text = host.textContent ?? "";
+   expect(text).toContain("Running, pid 4242");
+   expect(text).toContain("Last delivery failed: proxy-blocked at api.telegram.org");
+   expect(text).toContain("Sources covered: claude, codex");
+   const sessions = Array.from(host.querySelectorAll('ul[aria-label="Live sessions"] li'));
+   expect(sessions).toHaveLength(2);
+   expect(sessions[0]!.textContent).toContain("Fix login");
+   expect(sessions[0]!.textContent).toContain("/dev/alpha");
+   expect(sessions[0]!.textContent).toContain("claude");
+   expect(sessions[0]!.textContent).toContain("2 pending");
+   const pending = Array.from(host.querySelectorAll('ul[aria-label="Pending requests"] li'));
+   expect(pending).toHaveLength(1);
+   // The row names the request id and the session (by its name), like the Shell's pending line.
+   for (const part of ["p1", "Fix login", "permission", "tool", "Bash", "/dev/alpha", "waiting"]) expect(pending[0]!.textContent).toContain(part);
+   expect(pending[0]!.querySelector("time")).not.toBeNull();
+
+--- apps/desktop/src/assistant/AssistantStatus.dom.test.tsx
+@@ 153,195 @@
+     expect(text).toContain("Configured");
+     expect(text).not.toContain("Last delivery failed");
+     await React.act(() => root.render(null));
+   }
+ });
+ 
+ test("an invalid configuration reads Configuration invalid, not a delivery failure", async () => {
+   await mount(async () => ({ ...status, telegram: { lastError: { kind: "config-invalid", host: "api.telegram.org" } } }));
+   const text = host.textContent ?? "";
+   expect(text).toContain("Configuration invalid: config-invalid at api.telegram.org");
+   expect(text).not.toContain("Last delivery failed");
+ });
+ 
+ test("a running assistant whose pid is unknown shows Running without a pid", async () => {
+   await mount(async () => ({ ...status, pid: null }));
+   const text = host.textContent ?? "";
+   expect(text).toContain("Running");
+   expect(text).not.toContain("pid");
+ });
+ 
+-test("the view is read-only: no form fields and no action beyond Refresh and Retry", async () => {
++test("the side section only reads: no form fields, no action beyond Refresh and Retry, and no read-only phase note", async () => {
+   await mount(async () => status);
+   expect(host.querySelectorAll("input, textarea, select, form")).toHaveLength(0);
+   const labels = Array.from(host.querySelectorAll("button")).map((b) => b.textContent?.trim());
+   expect(labels).toEqual(["Refresh"]);
+-  expect(host.textContent).toContain("Read-only");
++  expect(host.textContent).not.toContain("Read-only");
++  expect(host.textContent).not.toContain("later phase");
++});
++
++test("a hidden (retained) view does not poll, and showing it again reads once", async () => {
++  let calls = 0;
++  const load = async () => { calls += 1; return status; };
++  await mount(load, 10, false);
++  const afterMount = calls;
++  await pause(80);
++  expect(calls).toBe(afterMount);
++  await React.act(() => root.render(null));
++  // No poll can fire (LONG): only the view being shown again reads.
++  await mount(load, LONG, false);
++  const hidden = calls;
++  await mount(load, LONG, true);
++  await waitFor(() => calls === hidden + 1);
+ });
+
+--- apps/desktop/src/assistant/assistantChatModel.test.ts
+@@ 1,45 @@
++import { expect, test } from "bun:test";
++import {
++  assistantInitializeParams,
++  composerBlock,
++  exitStatus,
++  isProfileUsageError,
++  servesAssistantChat,
++} from "./assistantChatModel";
++
++test("initialize sends the interaction capabilities and the send-to-project flag", () => {
++  const keryx = assistantInitializeParams().clientCapabilities._meta.keryx;
++  expect(keryx).toMatchObject({ askUser: true, operatorCards: true, assistantSendToProject: true });
++  // Project-only capabilities stay off: the chat has no terminal, review or children surface.
++  expect(Object.keys(keryx).sort()).toEqual(["askUser", "assistantSendToProject", "operatorCards"]);
++});
++
++test("the assistant profile serves the chat as shell behaviour; an editor or missing profile does not", () => {
++  expect(servesAssistantChat({ protocolVersion: 1, _meta: { keryx: { profile: "assistant" } } })).toBe(true);
++  expect(servesAssistantChat({ protocolVersion: 1, _meta: { keryx: { profile: "shell" } } })).toBe(true);
++  expect(servesAssistantChat({ protocolVersion: 1, _meta: { keryx: { profile: "editor" } } })).toBe(false);
++  expect(servesAssistantChat({ protocolVersion: 1 })).toBe(false);
++  expect(servesAssistantChat(null)).toBe(false);
++});
++
++test("AC16: a --profile usage error before initialize reads as a keryx too old for the chat", () => {
++  const usage = { code: 2, stderrTail: "error: unknown value 'assistant' for --profile" };
++  expect(isProfileUsageError(usage)).toBe(true);
++  expect(exitStatus(usage, false)).toEqual({ kind: "tooOld", found: null });
++  expect(isProfileUsageError({ code: 1, stderrTail: "Usage: keryx acp [--profile <editor|shell>]" })).toBe(true);
++});
++
++test("AC16: any exit after initialize, or a plain crash, reads as an exit with its code and message", () => {
++  expect(exitStatus({ code: 2, stderrTail: "invalid value" }, true)).toEqual({ kind: "exited", code: 2, detail: "invalid value" });
++  expect(exitStatus({ code: 1, stderrTail: " segfault \n" }, false)).toEqual({ kind: "exited", code: 1, detail: "segfault" });
++  expect(isProfileUsageError({ code: null, stderrTail: "" })).toBe(false);
++});
++
++test("the composer says why it cannot send in every state but a ready chat with a session", () => {
++  expect(composerBlock({ kind: "ready" }, "s1")).toBeNull();
++  expect(composerBlock({ kind: "ready" }, null)).not.toBeNull();
++  expect(composerBlock({ kind: "connecting" }, "s1")).toContain("Starting");
++  expect(composerBlock({ kind: "tooOld", found: null }, "s1")).toContain("Update keryx");
++  expect(composerBlock({ kind: "exited", code: 1, detail: "" }, "s1")).toContain("Restart");
++  expect(composerBlock({ kind: "detached", owner: "project-2" }, "s1")).toContain("another window");
++});
+
+--- apps/desktop/src/assistant/sendToProject.test.ts
+@@ 1,207 @@
++import { describe, expect, test } from "bun:test";
++import { initialState, pendingQueueSend, reducer, type Action, type WindowState } from "../session/reducer";
++import {
++  answerSendToProject,
++  deliverToSession,
++  deliveryReadiness,
++  parseSendToProject,
++  type DeliveryState,
++  type DeliverySurface,
++  type Forward,
++} from "./sendToProject";
++
++describe("answerSendToProject (the assistant chat's side)", () => {
++  test("forwards project, text and newSession and returns the host's answer", async () => {
++    const calls: unknown[][] = [];
++    const forward: Forward = async (...args) => {
++      calls.push(args);
++      return { opened: true, sessionId: "s-7" };
++    };
++    const answer = await answerSendToProject({ sessionId: "chat", project: "/work/app", text: "run the tests", newSession: true }, forward);
++    expect(answer).toEqual({ opened: true, sessionId: "s-7" });
++    expect(calls).toEqual([["/work/app", "run the tests", true]]);
++    await answerSendToProject({ sessionId: "chat", project: "/work/app", text: "again" }, forward);
++    expect(calls[1]).toEqual(["/work/app", "again", false]);
++  });
++
++  test("passes the host's refusal through with its reason", async () => {
++    const answer = await answerSendToProject({ project: "/gone", text: "x" }, async () => ({ opened: false, reason: "path-missing: /gone is not a folder" }));
++    expect(answer).toEqual({ opened: false, reason: "path-missing: /gone is not a folder" });
++  });
++
++  test("a host error becomes opened: false naming it, never a rejection", async () => {
++    const answer = await answerSendToProject({ project: "/work/app", text: "x" }, async () => {
++      throw "The assistant chat is open in another view";
++    });
++    expect(answer.opened).toBe(false);
++    expect(!answer.opened && answer.reason).toBe("open-failed: The assistant chat is open in another view");
++  });
++
++  test("invalid params are refused without forwarding", async () => {
++    let forwarded = false;
++    const forward: Forward = async () => {
++      forwarded = true;
++      return { opened: true };
++    };
++    for (const params of [null, [], { text: "x" }, { project: " ", text: "x" }, { project: "/p", text: "" }, { project: "/p", text: "x", newSession: "yes" }]) {
++      const answer = await answerSendToProject(params, forward);
++      expect(answer.opened).toBe(false);
++      expect(!answer.opened && answer.reason.startsWith("invalid: ")).toBe(true);
++    }
++    expect(forwarded).toBe(false);
++    expect(parseSendToProject({ project: "/p", text: "t" })).toEqual({ sessionId: "", project: "/p", text: "t", newSession: false });
++  });
++});
++
++const ready: DeliveryState = { phase: "ready", sessionId: "s1", held: true, replaying: false, opening: false };
++
++describe("deliveryReadiness (the project's side)", () => {
++  test("waits while the session starts, opens or replays", () => {
++    expect(deliveryReadiness(ready, null)).toEqual({ kind: "ready" });
++    for (const state of [
++      { ...ready, phase: "starting" as const },
++      { ...ready, opening: true },
++      { ...ready, replaying: true },
++      { ...ready, sessionId: null },
++      { ...ready, held: false },
++    ]) expect(deliveryReadiness(state, null)).toEqual({ kind: "wait" });
++  });
++
++  test("fails at once when the project's keryx cannot run", () => {
++    const fatal = deliveryReadiness({ ...ready, phase: "starting" }, { kind: "noShell" });
++    expect(fatal.kind === "failed" && fatal.reason.startsWith("not-ready:")).toBe(true);
++    const exited = deliveryReadiness({ ...ready, phase: "exited" }, null);
++    expect(exited.kind === "failed" && exited.reason.startsWith("not-ready:")).toBe(true);
++  });
++});
++
++function surface(overrides: Partial<DeliverySurface> = {}): DeliverySurface & { sent: Array<[string, string]> } {
++  const sent: Array<[string, string]> = [];
++  return {
++    sent,
++    shownSessionId: () => "shown",
++    newSession: async () => "fresh",
++    sendPrompt: (text, sessionId) => {
++      sent.push([text, sessionId]);
++      return true;
++    },
++    queuePrompt: () => {
++      throw new Error("an idle session is not queued to");
++    },
++    ...overrides,
++  };
++}
++
++describe("deliverToSession", () => {
++  test("submits the text to the shown session", async () => {
++    const s = surface();
++    expect(await deliverToSession({ id: 1, text: "hello", newSession: false }, s)).toEqual({ sessionId: "shown" });
++    expect(s.sent).toEqual([["hello", "shown"]]);
++  });
++
++  test("starts a new session first when asked", async () => {
++    const s = surface();
++    expect(await deliverToSession({ id: 2, text: "hello", newSession: true }, s)).toEqual({ sessionId: "fresh" });
++    expect(s.sent).toEqual([["hello", "fresh"]]);
++  });
++
++  test("reports why nothing was sent", async () => {
++    const unheld = surface({ sendPrompt: () => false, queuePrompt: () => false });
++    const refused = await deliverToSession({ id: 3, text: "hello", newSession: false }, unheld);
++    expect("error" in refused && refused.error.startsWith("not-ready:")).toBe(true);
++
++    const noNew = surface({ newSession: async () => null });
++    const failed = await deliverToSession({ id: 4, text: "hello", newSession: true }, noNew);
++    expect("error" in failed && failed.error.startsWith("not-ready:")).toBe(true);
++    expect(noNew.sent).toEqual([]);
++
++    const throwing = surface({ newSession: async () => { throw new Error("leased"); } });
++    const thrown = await deliverToSession({ id: 5, text: "hello", newSession: true }, throwing);
++    expect("error" in thrown && thrown.error.includes("leased")).toBe(true);
++
++    const none = surface({ shownSessionId: () => null });
++    const noSession = await deliverToSession({ id: 6, text: "hello", newSession: false }, none);
++    expect("error" in noSession && noSession.error.startsWith("not-ready:")).toBe(true);
++    expect(none.sent).toEqual([]);
++  });
++});
++
++/**
++ * A project window over the real session reducer, the one the composer's queue lives in. `drain` is what
++ * useAcpSession's arbiter does when a session's turn slot is free: send the front queued prompt, then shift it.
++ */
++function projectWindow() {
++  let w: WindowState = reducer({ ...initialState, phase: "ready" }, { t: "created", sessionId: "s1", show: true });
++  const sent: string[] = [];
++  const apply = (a: Action) => { w = reducer(w, a); };
++  const surface: DeliverySurface = {
++    shownSessionId: () => w.shownId,
++    newSession: async () => null,
++    sendPrompt: (text, sessionId) => {
++      const conv = w.convs[sessionId];
++      if (!conv?.held || conv.busy) return false;
++      sent.push(text);
++      apply({ t: "busy", sessionId, busy: true });
++      return true;
++    },
++    queuePrompt: (text, sessionId) => {
++      if (!w.convs[sessionId]?.held) return false;
++      apply({ t: "queueAdd", sessionId, text });
++      return true;
++    },
++  };
++  const drain = () => {
++    const conv = w.convs.s1;
++    const next = conv ? pendingQueueSend(conv, false) : null;
++    if (next && surface.sendPrompt(next.text, "s1")) apply({ t: "queueShift", sessionId: "s1" });
++  };
++  return { apply, sent, surface, drain, queue: () => w.convs.s1?.queue.map((q) => q.text) };
++}
++
++describe("a text for a session running a turn", () => {
++  test("is queued, answered at once, and sent when the turn ends", async () => {
++    const p = projectWindow();
++    p.apply({ t: "busy", sessionId: "s1", busy: true });
++    expect(await deliverToSession({ id: 7, text: "run the tests", newSession: false }, p.surface)).toEqual({ sessionId: "s1", queued: true });
++    expect(p.queue()).toEqual(["run the tests"]);
++    p.drain();
++    expect(p.sent).toEqual([]);
++    p.apply({ t: "busy", sessionId: "s1", busy: false });
++    p.drain();
++    expect(p.sent).toEqual(["run the tests"]);
++  });
++
++  test("is sent once", async () => {
++    const p = projectWindow();
++    p.apply({ t: "busy", sessionId: "s1", busy: true });
++    await deliverToSession({ id: 8, text: "once", newSession: false }, p.surface);
++    p.apply({ t: "busy", sessionId: "s1", busy: false });
++    p.drain();
++    p.apply({ t: "busy", sessionId: "s1", busy: false });
++    p.drain();
++    p.drain();
++    expect(p.sent).toEqual(["once"]);
++    expect(p.queue()).toEqual([]);
++  });
++
++  test("is dropped when its session closes before the turn ends", async () => {
++    const p = projectWindow();
++    p.apply({ t: "busy", sessionId: "s1", busy: true });
++    await deliverToSession({ id: 9, text: "never", newSession: false }, p.surface);
++    p.apply({ t: "removed", sessionId: "s1" });
++    p.drain();
++    expect(p.sent).toEqual([]);
++    expect(p.queue()).toBeUndefined();
++  });
++
++  test("with newSession starts a new session instead of queueing", async () => {
++    let queued = false;
++    const s = surface({ queuePrompt: () => (queued = true) });
++    expect(await deliverToSession({ id: 10, text: "fresh start", newSession: true }, s)).toEqual({ sessionId: "fresh" });
++    expect(queued).toBe(false);
++    const refusing = surface({ sendPrompt: () => false, queuePrompt: () => (queued = true) });
++    const failed = await deliverToSession({ id: 11, text: "fresh start", newSession: true }, refusing);
++    expect("error" in failed && failed.error.startsWith("not-ready:")).toBe(true);
++    expect(queued).toBe(false);
++  });
++});
+
+--- apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx
+@@ 1,389 @@
++import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
++import type { Root } from "react-dom/client";
++import { registerDom, unregisterDom } from "../../test/dom";
++import type { AssistantCliOutput, AssistantConfigView, AssistantRightsView } from "../../platform/assistant";
++import type { AssistantConfigValues, AssistantSettingsApi, AssistantSettingsStatus } from "./api";
++
++let root: Root;
++let host: HTMLElement;
++let React: typeof import("react");
++let AssistantSettings: typeof import("./AssistantSettings").AssistantSettings;
++let AssistantCliError: typeof import("../../platform/assistant").AssistantCliError;
++
++beforeAll(async () => {
++  registerDom();
++  React = await import("react");
++  AssistantSettings = (await import("./AssistantSettings")).AssistantSettings;
++  AssistantCliError = (await import("../../platform/assistant")).AssistantCliError;
++  host = document.createElement("div");
++  document.body.append(host);
++  root = (await import("react-dom/client")).createRoot(host);
++});
++
++afterAll(async () => {
++  await React.act(() => root.unmount());
++  await unregisterDom();
++});
++
++beforeEach(async () => {
++  await React.act(() => root.render(null));
++});
++
++// ---- a fake of the platform verbs: the CLI's state, a call log and queued refusals ----
++
++type Verb = keyof AssistantSettingsApi;
++const FLOOR = ["agent-launch-unbounded", "publish", "destructive", "escalated-by-permission-layer", "self-request", "unknown"];
++
++function rightsOk(revision: number | null, rights: Record<string, unknown>, floorClasses = FLOOR): AssistantRightsView {
++  return {
++    schemaVersion: 1, outcome: "ok", path: "/data/assistant/rights.json", source: revision === null ? "defaults" : "file",
++    revision, rightsVersion: 7, floorClasses,
++    rights: { default: "suggest-only", classes: {}, projects: {}, ...rights } as Extract<AssistantRightsView, { outcome: "ok" }>["rights"],
++  };
++}
++
++function defaultConfig(): AssistantConfigValues {
++  return {
++    deadlineSeconds: 120,
++    tiers: { triage: "light", judgement: "standard" },
++    breaker: { consecutive: 3, flood: 20 },
++    telegram: { chatId: null, allowedUserIds: [], topicName: null },
++  };
++}
++
++function fakeCli(initial: { status?: Partial<AssistantSettingsStatus>; rights?: AssistantRightsView; config?: AssistantConfigValues; configView?: AssistantConfigView } = {}) {
++  const state = {
++    status: { running: false, pid: null, telegram: "not-configured", tokenSet: false, sourcesCovered: [], sessions: [], pending: [], ...initial.status } as AssistantSettingsStatus,
++    rights: initial.rights ?? rightsOk(4, { classes: { "project-write": "never" } }),
++    config: initial.config ?? defaultConfig(),
++  };
++  const calls: Array<[Verb, ...unknown[]]> = [];
++  const refusals: Partial<Record<Verb, Array<{ error: Error; when?: unknown }>>> = {};
++  const gates: Partial<Record<Verb, Promise<void>>> = {};
++  const ok: AssistantCliOutput = { ok: true, exitCode: 0, stdout: "", stderr: "" };
++  async function verb<T>(name: Verb, args: unknown[], effect: () => T): Promise<T> {
++    calls.push([name, ...args]);
++    await gates[name];
++    const queue = refusals[name] ?? [];
++    const index = queue.findIndex((r) => r.when === undefined || r.when === args[0]);
++    if (index >= 0) throw queue.splice(index, 1)[0]!.error;
++    return effect();
++  }
++  const api: AssistantSettingsApi = {
++    status: () => verb("status", [], () => structuredClone(state.status)),
++    start: () => verb("start", [], () => { state.status = { ...state.status, running: true, pid: 77 }; return ok; }),
++    stop: () => verb("stop", [], () => { state.status = { ...state.status, running: false, pid: null }; return ok; }),
++    configShow: () => verb("configShow", [], () => initial.configView ?? {
++      schemaVersion: 1 as const, outcome: "ok" as const, path: "/data/assistant/config.json", source: "file" as const, config: structuredClone(state.config),
++    }),
++    configSet: (key, value) => verb("configSet", [key, value], () => {
++      if (key === "deadlineSeconds") state.config.deadlineSeconds = Number(value);
++      else state.config.tiers[key === "tiers.triage" ? "triage" : "judgement"] = value;
++      return ok;
++    }),
++    setToken: (token) => verb("setToken", [token], () => { state.status = { ...state.status, tokenSet: true }; return ok; }),
++    setChat: (chatId, userIds) => verb("setChat", [chatId, userIds], () => {
++      state.config.telegram = { ...state.config.telegram, chatId, allowedUserIds: userIds };
++      state.status = { ...state.status, telegram: state.status.tokenSet ? "configured" : "not-configured" };
++      return ok;
++    }),
++    setUsers: (userIds) => verb("setUsers", [userIds], () => { state.config.telegram = { ...state.config.telegram, allowedUserIds: userIds }; return ok; }),
++    setTopic: (name) => verb("setTopic", [name], () => { state.config.telegram = { ...state.config.telegram, topicName: name }; return ok; }),
++    rightsShow: () => verb("rightsShow", [], () => structuredClone(state.rights)),
++    rightsSet: (text) => verb("rightsSet", [text], () => {
++      const current = state.rights;
++      const revision = (current.outcome === "ok" ? current.revision ?? 0 : 0) + 1;
++      state.rights = rightsOk(revision, { ...(JSON.parse(text) as Record<string, unknown>), revision }, current.outcome === "ok" ? current.floorClasses : FLOOR);
++      return ok;
++    }),
++  };
++  /** The next call of `name` (whose first argument is `when`, if given) fails as the CLI would. */
++  const refuse = (name: Verb, message: string, when?: unknown, exitCode: number | null = 1) => {
++    (refusals[name] ??= []).push({ error: new AssistantCliError(message, exitCode), when });
++  };
++  const hold = (name: Verb) => {
++    let release!: () => void;
++    gates[name] = new Promise<void>((resolve) => { release = resolve; });
++    return () => { delete gates[name]; release(); };
++  };
++  const count = (name: Verb) => calls.filter(([called]) => called === name).length;
++  return { api, state, calls, refuse, hold, count };
++}
++
++// ---- DOM helpers ----
++
++const text = () => host.textContent ?? "";
++const button = (label: string) => {
++  const found = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === label);
++  if (!found) throw new Error(`no button "${label}"`);
++  return found;
++};
++function field(label: string): HTMLInputElement | HTMLSelectElement {
++  const byAria = host.querySelector<HTMLInputElement | HTMLSelectElement>(`[aria-label="${label}"]`);
++  if (byAria) return byAria;
++  const wrapper = Array.from(host.querySelectorAll("label")).find((l) => l.querySelector(".field-label")?.textContent === label);
++  const control = wrapper?.querySelector<HTMLInputElement | HTMLSelectElement>("input, select");
++  if (!control) throw new Error(`no field "${label}"`);
++  return control;
++}
++/** The inline error a field points at through aria-describedby, or "". */
++function errorOf(label: string): string {
++  const control = field(label);
++  const ids = control.getAttribute("aria-describedby")?.split(" ") ?? [];
++  return ids.map((id) => document.getElementById(id)).filter((el) => el?.getAttribute("role") === "alert").map((el) => el!.textContent).join(" ");
++}
++async function setValue(label: string, value: string) {
++  const control = field(label);
++  const proto = control instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
++  await React.act(async () => {
++    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(control, value);
++    control.dispatchEvent(new Event(control instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
++  });
++}
++/** Lets every settled fake call reach the screen (the fake resolves within microtasks; no timer is involved). */
++async function settle() {
++  for (let i = 0; i < 10; i += 1) await React.act(async () => { await Promise.resolve(); });
++}
++async function click(label: string) {
++  await React.act(async () => { button(label).click(); });
++  await settle();
++}
++async function mount(cli: ReturnType<typeof fakeCli>) {
++  await React.act(async () => { root.render(<AssistantSettings api={cli.api} />); });
++  await settle();
++}
++
++// ---- AC10: what the tab shows ----
++
++test("shows a loading state, then the process, Telegram, model and timing, and the rights with their revision", async () => {
++  const cli = fakeCli({
++    status: { running: true, pid: 4242, telegram: { lastError: { kind: "proxy-blocked", host: "api.telegram.org" } }, tokenSet: true },
++    config: { ...defaultConfig(), deadlineSeconds: 300, tiers: { triage: "standard", judgement: "standard" }, telegram: { chatId: -100777, allowedUserIds: [11, 12], topicName: "Ops desk" } },
++  });
++  const release = cli.hold("status");
++  await React.act(async () => { root.render(<AssistantSettings api={cli.api} />); });
++  expect(host.querySelector('[aria-busy="true"]')).not.toBeNull();
++  release();
++  await settle();
++
++  expect(host.querySelector('[aria-busy="true"]')).toBeNull();
++  expect(text()).toContain("Running (pid 4242)");
++  expect(button("Stop").disabled).toBe(false);
++  expect(text()).toContain("the assistant's own bot");
++  expect(text()).toContain("proxy-blocked");
++  expect(text()).toContain("Bot token: set");
++  expect((field("Bot token") as HTMLInputElement).type).toBe("password");
++  expect(field("Bot token").value).toBe("");
++  // Every setting shows what is saved in config.json.
++  expect(field("Chat id").value).toBe("-100777");
++  expect(field("Allowed user ids").value).toBe("11, 12");
++  expect(field("Topic name").value).toBe("Ops desk");
++  expect(field("Triage tier").value).toBe("standard");
++  expect(field("Judgement tier").value).toBe("standard");
++  expect(field("Deadline (seconds)").value).toBe("300");
++  expect(button("Save model and timing").disabled).toBe(true);
++  expect(button("Save Telegram").disabled).toBe(true);
++  expect(text()).toContain("Revision 4");
++  expect(field("project-write right").value).toBe("never");
++  const floorOptions = Array.from((field("publish right") as HTMLSelectElement).options).map((o) => o.value);
++  expect(floorOptions).not.toContain("answer");
++  expect(cli.calls.map(([verb]) => verb).sort()).toEqual(["configShow", "rightsShow", "status"]);
++});
++
++test("the token reads set from status before the chat is configured, and an older keryx falls back to the Telegram state", async () => {
++  const cli = fakeCli({ status: { tokenSet: true } });
++  await mount(cli);
++  expect(text()).toContain("Not configured");
++  expect(text()).toContain("Bot token: set");
++  await React.act(() => root.render(null));
++  const old = fakeCli({ status: { tokenSet: undefined, telegram: "configured" } });
++  await mount(old);
++  expect(text()).toContain("Bot token: set");
++});
++
++test("a config.json the loader refuses is named, and the settings fields stay blank", async () => {
++  const cli = fakeCli({ configView: { schemaVersion: 1, outcome: "invalid", path: "/data/assistant/config.json", detail: 'config.json: unknown key "model"' } });
++  await mount(cli);
++  expect(text()).toContain('unknown key "model"');
++  expect(field("Deadline (seconds)").value).toBe("");
++  expect(field("Chat id").value).toBe("");
++});
++
++test("a stopped assistant with no Telegram set up offers Start and says the token is not set", async () => {
++  const cli = fakeCli();
++  await mount(cli);
++  expect(text()).toContain("Stopped");
++  expect(text()).toContain("Not configured");
++  expect(text()).toContain("Bot token: not set");
++  await click("Start");
++  expect(cli.count("start")).toBe(1);
++  expect(text()).toContain("Running (pid 77)");
++});
++
++test("a rights file the loader refuses is named, and the editor starts from the defaults", async () => {
++  const cli = fakeCli({ rights: { schemaVersion: 1, outcome: "writable", path: "/data/assistant/rights.json", detail: "rights.json has a write bit set" } });
++  await mount(cli);
++  expect(text()).toContain("rights.json has a write bit set");
++  expect(field("Default right").value).toBe("suggest-only");
++});
++
++// ---- AC11: refused saves keep what was saved and a corrected retry saves once ----
++
++test("an invalid config value is refused inline, naming the setting, and the saved value stays on screen", async () => {
++  const cli = fakeCli();
++  await mount(cli);
++  expect(field("Deadline (seconds)").value).toBe("120");
++  await setValue("Deadline (seconds)", "300");
++  await click("Save model and timing");
++  expect(cli.count("configShow")).toBe(2);
++  expect(field("Deadline (seconds)").value).toBe("300");
++  expect(text()).not.toContain("Saved:");
++
++  cli.refuse("configSet", "Not saved: deadlineSeconds must be a whole number from 1 to 3600. config.json is unchanged.");
++  await setValue("Deadline (seconds)", "-3");
++  await click("Save model and timing");
++  expect(errorOf("Deadline (seconds)")).toContain("deadlineSeconds");
++  expect(field("Deadline (seconds)").getAttribute("aria-invalid")).toBe("true");
++  expect(text()).toContain("Saved: 300");
++
++  await setValue("Deadline (seconds)", "600");
++  await click("Save model and timing");
++  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([
++    ["configSet", "deadlineSeconds", "300"],
++    ["configSet", "deadlineSeconds", "-3"],
++    ["configSet", "deadlineSeconds", "600"],
++  ]);
++  expect(errorOf("Deadline (seconds)")).toBe("");
++  expect(field("Deadline (seconds)").value).toBe("600");
++  expect(cli.state.config.deadlineSeconds).toBe(600);
++  expect(text()).not.toContain("Saved:");
++});
++
++test("a partly refused save sends only what is still unsaved on retry", async () => {
++  const cli = fakeCli();
++  await mount(cli);
++  await setValue("Triage tier", "standard");
++  await setValue("Deadline (seconds)", "0");
++  cli.refuse("configSet", "Not saved: deadlineSeconds must be a whole number from 1 to 3600. config.json is unchanged.", "deadlineSeconds");
++  await click("Save model and timing");
++  expect(field("Triage tier").value).toBe("standard");
++  expect(errorOf("Deadline (seconds)")).toContain("deadlineSeconds");
++  expect(errorOf("Triage tier")).toBe("");
++  // The refused edit stays, with the saved value beside it.
++  expect(field("Deadline (seconds)").value).toBe("0");
++  expect(text()).toContain("Saved: 120");
++
++  await setValue("Deadline (seconds)", "90");
++  await click("Save model and timing");
++  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([
++    ["configSet", "tiers.triage", "standard"],
++    ["configSet", "deadlineSeconds", "0"],
++    ["configSet", "deadlineSeconds", "90"],
++  ]);
++});
++
++test("the save button is disabled while a save runs", async () => {
++  const cli = fakeCli();
++  await mount(cli);
++  await setValue("Judgement tier", "light");
++  const release = cli.hold("configSet");
++  await React.act(async () => { button("Save model and timing").click(); });
++  expect(button("Saving…").disabled).toBe(true);
++  release();
++  await settle();
++  expect(button("Save model and timing").disabled).toBe(true);
++  expect(field("Judgement tier").value).toBe("light");
++  expect(cli.state.config.tiers.judgement).toBe("light");
++});
++
++test("a floor class set to answer is refused, naming the class; the revision stays and a corrected retry saves once", async () => {
++  // This keryx's floor is wider than the one Desktop was shown, so the editor offered answer.
++  const cli = fakeCli({ rights: rightsOk(4, {}, ["publish"]) });
++  await mount(cli);
++  await setValue("project-shell right", "answer");
++  cli.refuse("rightsSet", 'Rights not saved: classes.project-shell is a floor class and cannot be set to "answer". Nothing was written.');
++  await click("Save rights");
++
++  const alert = host.querySelector('[data-rights-error][role="alert"]');
++  expect(alert?.textContent).toContain("project-shell");
++  expect(field("project-shell right").getAttribute("aria-invalid")).toBe("true");
++  expect(field("publish right").getAttribute("aria-invalid")).toBeNull();
++  expect(text()).toContain("Revision 4");
++  expect(text()).toContain("Saved: default");
++
++  await setValue("project-shell right", "suggest-only");
++  await click("Save rights");
++  expect(cli.count("rightsSet")).toBe(2);
++  expect(JSON.parse(cli.calls.filter(([verb]) => verb === "rightsSet")[1]![1] as string).classes).toEqual({ "project-shell": "suggest-only" });
++  expect(text()).toContain("Revision 5");
++  expect(host.querySelector('[data-rights-error][role="alert"]')).toBeNull();
++  expect(field("project-shell right").value).toBe("suggest-only");
++});
++
++test("a per-project override is saved under the project and shown when that project is chosen", async () => {
++  const cli = fakeCli({ rights: rightsOk(1, {}) });
++  await mount(cli);
++  await setValue("Project path", "/work/app");
++  await click("Add project");
++  expect(field("Rights scope").value).toBe("/work/app");
++  await setValue("read-only-tool right", "answer");
++  await click("Save rights");
++  const sent = JSON.parse(cli.calls.find(([verb]) => verb === "rightsSet")![1] as string) as { projects: unknown; classes: unknown };
++  expect(sent.projects).toEqual({ "/work/app": { "read-only-tool": "answer" } });
++  expect(sent.classes).toEqual({});
++  expect(text()).toContain("Revision 2");
++  expect(field("Rights scope").value).toBe("/work/app");
++  expect(field("read-only-tool right").value).toBe("answer");
++});
++
++test("an invalid bot token is refused inline at the token field and the token stays not set until a corrected retry", async () => {
++  const cli = fakeCli();
++  await mount(cli);
++  cli.refuse("setToken", "That does not look like a Telegram bot token (digits, a colon, then the secret). Nothing was saved.");
++  await setValue("Bot token", "not-a-token");
++  await click("Save Telegram");
++  expect(errorOf("Bot token")).toContain("bot token");
++  expect(text()).toContain("Bot token: not set");
++  expect(text()).not.toContain("not-a-token");
++
++  await setValue("Bot token", "123456:ABCdef");
++  await click("Save Telegram");
++  expect(cli.calls.filter(([verb]) => verb === "setToken")).toEqual([["setToken", "not-a-token"], ["setToken", "123456:ABCdef"]]);
++  expect(field("Bot token").value).toBe("");
++  expect(errorOf("Bot token")).toBe("");
++  expect(text()).toContain("Bot token: set");
++});
++
++test("the chat id and allowed users are sent together, and a wrong chat id is named before anything runs", async () => {
++  const cli = fakeCli();
++  await mount(cli);
++  await setValue("Chat id", "abc");
++  await setValue("Allowed user ids", "11, 12");
++  await click("Save Telegram");
++  expect(errorOf("Chat id")).toContain("Chat id");
++  expect(cli.count("setChat")).toBe(0);
++
++  await setValue("Chat id", "-1001234");
++  await setValue("Topic name", "Ops");
++  await click("Save Telegram");
++  expect(cli.calls.filter(([verb]) => verb === "setChat" || verb === "setTopic")).toEqual([["setChat", -1001234, [11, 12]], ["setTopic", "Ops"]]);
++  expect(field("Chat id").value).toBe("-1001234");
++  expect(field("Allowed user ids").value).toBe("11, 12");
++  expect(field("Topic name").value).toBe("Ops");
++  expect(button("Save Telegram").disabled).toBe(true);
++  expect(cli.count("configShow")).toBe(2);
++});
++
++test("a start failure is shown inline and the stopped state stays; a retry starts once", async () => {
++  const cli = fakeCli();
++  await mount(cli);
++  cli.refuse("start", "Assistant could not be started: The assistant config is invalid: tiers.triage must be \"light\" or \"standard\".");
++  await click("Start");
++  const alert = host.querySelector('[data-process-error][role="alert"]');
++  expect(alert?.textContent).toContain("tiers.triage");
++  expect(text()).toContain("Stopped");
++  await click("Start");
++  expect(cli.count("start")).toBe(2);
++  expect(text()).toContain("Running (pid 77)");
++  expect(host.querySelector('[data-process-error][role="alert"]')).toBeNull();
++});
+
+--- apps/desktop/src/assistant/settings/rightsDraft.test.ts
+@@ 1,89 @@
++import { describe, expect, test } from "bun:test";
++import { classesNamedIn, classOrder, draftOf, levelsFor, rightsDocument, withLevel } from "./rightsDraft";
++
++const loaded = {
++  default: "suggest-only",
++  classes: { "project-write": "answer", publish: "never" },
++  projects: { "/work/app": { "project-shell": "never" } },
++  revision: 4,
++  breaker: { consecutive: 3, flood: 20 },
++};
++
++describe("draftOf", () => {
++  test("keeps the default, the class levels and the project overrides of a loaded file", () => {
++    expect(draftOf(loaded)).toEqual({
++      default: "suggest-only",
++      classes: { "project-write": "answer", publish: "never" },
++      projects: { "/work/app": { "project-shell": "never" } },
++    });
++  });
++
++  test("an absent file is suggest-only everywhere", () => {
++    expect(draftOf(null)).toEqual({ default: "suggest-only", classes: {}, projects: {} });
++  });
++});
++
++describe("rightsDocument", () => {
++  test("writes version 1 first, keeps keys Desktop does not edit and drops the old revision", () => {
++    const doc = JSON.parse(rightsDocument(draftOf(loaded), loaded)) as Record<string, unknown>;
++    expect(Object.keys(doc)[0]).toBe("version");
++    expect(doc).toEqual({
++      version: 1,
++      breaker: { consecutive: 3, flood: 20 },
++      default: "suggest-only",
++      classes: { "project-write": "answer", publish: "never" },
++      projects: { "/work/app": { "project-shell": "never" } },
++    });
++  });
++
++  test("a project left with no overrides is not written", () => {
++    const cleared = withLevel(draftOf(loaded), "/work/app", "project-shell", "");
++    expect(JSON.parse(rightsDocument(cleared, loaded)).projects).toEqual({});
++  });
++});
++
++describe("withLevel", () => {
++  test("sets and clears a class level for all projects without touching the input", () => {
++    const draft = draftOf(loaded);
++    const next = withLevel(draft, "", "project-shell", "never");
++    expect(next.classes["project-shell"]).toBe("never");
++    expect(draft.classes["project-shell"]).toBeUndefined();
++    expect(withLevel(next, "", "project-shell", "").classes["project-shell"]).toBeUndefined();
++  });
++
++  test("sets a project override and adds the project when it is new", () => {
++    const next = withLevel(draftOf(null), "/work/new", "read-only-tool", "answer");
++    expect(next.projects).toEqual({ "/work/new": { "read-only-tool": "answer" } });
++  });
++});
++
++describe("levelsFor", () => {
++  test("a floor class never offers answer", () => {
++    expect(levelsFor("publish", ["publish"])).toEqual(["never", "suggest-only"]);
++    expect(levelsFor("project-write", ["publish"])).toEqual(["never", "suggest-only", "answer"]);
++  });
++});
++
++describe("classOrder", () => {
++  test("lists the known classes in table order, then a class only the file or the floor names", () => {
++    const order = classOrder(withLevel(draftOf(null), "", "future-class", "never"), ["publish", "floor-only"]);
++    expect(order.slice(0, 3)).toEqual(["read-only-tool", "project-write", "project-shell"]);
++    expect(order.slice(-2)).toEqual(["floor-only", "future-class"]);
++  });
++});
++
++describe("classesNamedIn", () => {
++  const classes = ["project-write", "project-shell", "publish", "unknown"];
++
++  test("finds a class named by a CLI refusal, by key path or in quotes", () => {
++    expect(classesNamedIn('Rights not saved: classes.project-shell is a floor class and cannot be set to "answer". Nothing was written.', classes))
++      .toEqual(["project-shell"]);
++    expect(classesNamedIn('projects["/w"].publish must be "never", "suggest-only" or "answer"', classes)).toEqual(["publish"]);
++    expect(classesNamedIn('class "unknown" is a floor class', classes)).toEqual(["unknown"]);
++  });
++
++  test("does not take a plain word for a class name", () => {
++    expect(classesNamedIn('classes: unknown request class "other"', classes)).toEqual([]);
++    expect(classesNamedIn("classes.project-writer is wrong", classes)).toEqual([]);
++  });
++});
+
+--- apps/desktop/src/platform/assistant.test.ts
+@@ 1,10 @@
++import { expect, test } from "bun:test";
++import { execFileSync } from "node:child_process";
++import { fileURLToPath } from "node:url";
++
++// Run in its own process: the fixture fakes Tauri's invoke for the whole module graph it loads.
++test("assistant host calls map CLI failures to inline errors and carry the chat and send-to-project arguments", () => {
++  expect(() =>
++    execFileSync(process.execPath, [fileURLToPath(new URL("../test/assistant-platform.fixture.tsx", import.meta.url))], { timeout: 10000, stdio: "pipe" }),
++  ).not.toThrow();
++});
+
+--- apps/desktop/src/shell/CommandPalette.dom.test.tsx
+@@ 1,36 @@
++import { afterAll, beforeAll, expect, test } from "bun:test";
++import type { Root } from "react-dom/client";
++import { registerDom, unregisterDom } from "../test/dom";
++
++let root: Root;
++let host: HTMLElement;
++let React: typeof import("react");
++let CommandPalette: typeof import("./CommandPalette").CommandPalette;
++
++beforeAll(async () => {
++  registerDom();
++  React = await import("react");
++  CommandPalette = (await import("./CommandPalette")).CommandPalette;
++  host = document.createElement("div");
++  document.body.append(host);
++  root = (await import("react-dom/client")).createRoot(host);
++});
++
++afterAll(async () => {
++  await React.act(() => root.unmount());
++  await unregisterDom();
++});
++
++test("an item with the keryx icon shows the Keryx mark; other items keep their icon", async () => {
++  await React.act(() => root.render(
++    <CommandPalette onClose={() => {}} items={[
++      { id: "v-settings", group: "Go to", label: "Settings", icon: "settings", run: () => {} },
++      { id: "v-assistant", group: "Go to", label: "Assistant", icon: "keryx", run: () => {} },
++    ]} />,
++  ));
++  const row = (label: string) => Array.from(host.querySelectorAll('[role="option"]')).find((el) => el.textContent?.includes(label))!;
++  expect(row("Assistant").querySelector("img.inline-mark")).not.toBeNull();
++  expect(row("Assistant").querySelector("svg")).toBeNull();
++  expect(row("Settings").querySelector("img")).toBeNull();
++  expect(row("Settings").querySelector("svg")).not.toBeNull();
++});
+
+--- apps/desktop/src/shell/ProjectNavigation.dom.test.tsx
+@@ 141,183 @@
+     await React.act(() => setPrefs({ sidePanel: before }));
+   }
+ });
+ 
+ test("Assistant is a global rail destination: it opens outside the project menu and returns to it", async () => {
+   function Window() {
+     const [view, onView] = React.useState<View>("session");
+     const noop = () => {};
+     return (
+       <AppShell cwd="/dev/alpha" projects={["/dev/alpha"]} view={view} onView={onView} title={view} status={{ tone: "ok", label: "Ready" }}
+         flowsActive={0} activity="idle" recents={[]} live={[]} onRemoveProject={noop} onOpenFolder={noop} onSwitchProject={noop}
+         onNewWindow={noop} onCloseProject={noop} onPalette={noop}>
+         <span>{view}</span>
+       </AppShell>
+     );
+   }
+   await React.act(() => root.render(<Window />));
+   const global = host.querySelector('nav[aria-label="Projects and settings"]')!;
+   const assistant = Array.from(global.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Assistant")!;
+   expect(assistant).not.toBeUndefined();
++  // AC9: the item shows the Keryx mark (BrandMark), not an icon of the set.
++  expect(assistant.querySelector("img.rail-mark")).not.toBeNull();
++  expect(assistant.querySelector("svg")).toBeNull();
+   await React.act(() => assistant.click());
+   expect(host.querySelector("main nav")).toBeNull();
+   expect(assistant.getAttribute("aria-current")).toBe("page");
+   await React.act(() => global.querySelector<HTMLButtonElement>('[aria-label="alpha"]')!.click());
+   expect(host.querySelector("main nav")?.getAttribute("aria-label")).toBe("Project views for alpha");
+ });
+ 
+ test("the project navigation can wrap to keep all its destinations in the visible pane", () => {
+   const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+   const rule = css.match(/^\.project-views\s*\{([^}]*)\}/m)?.[1];
+   expect(rule).toMatch(/(?:^|;)\s*flex-wrap:\s*wrap\s*;/);
+ });
+ 
+ test("App preserves tab state and starts a background review from the originating session; AC16 a PR without Flow and review opens one bound session whose /review run shows on the card", () => {
+   const fixture = fileURLToPath(new URL("../test/app-navigation.fixture.tsx", import.meta.url));
+   execFileSync(process.execPath, ["--loader", ".png:file", fixture], { timeout: 8000, stdio: "pipe" });
+ });
+ 
+ test("AC9 Create Flow in the App: the bound session gets the flow prompt, the one new package is offered and linked only on Link, Dismiss, two packages and a coalesced press link none; one open per PR; AC12 an Issue card counts its bound session", () => {
+   const fixture = fileURLToPath(new URL("../test/app-work-row.fixture.tsx", import.meta.url));
+
+--- apps/desktop/src/shell/SettingsView.dom.test.tsx
+@@ 1,10 @@
+ import { test } from "bun:test";
+ import { execFileSync } from "node:child_process";
+ import { fileURLToPath } from "node:url";
+ 
+-test("Settings tabs, drafts, closure and independent mode palettes work through the project UI", () => {
++// The fixture also holds the Assistant tab's scenario: present in the welcome screen's and the project window's
++// Settings, loading from the bundled keryx's assistant verbs with no project rpc.
++test("Settings tabs, drafts, closure, the Assistant tab and independent mode palettes work through the project UI", () => {
+   const fixture = fileURLToPath(new URL("../test/settings-view.fixture.tsx", import.meta.url));
+   execFileSync(process.execPath, [fixture], { timeout: 5000, stdio: "pipe" });
+ });
+
+--- apps/desktop/src/shell/paletteNav.test.ts
+@@ 55,97 @@
+       expect(labels(items)).not.toContain("Go to Issues");
+       expect(run("Go to Sessions")).toEqual([["go", "session"]]);
+       expect(run("Go to Flows")).toEqual([["go", "flows"]]);
+       expect(run("Go to Reviews")).toEqual([["go", "reviews"]]);
+       expect(run("Go to Metaproject")).toEqual([["go", "metaproject"]]);
+     }
+   });
+ 
+   test("R1-m3: Settings follows the four modules directly, ahead of the Side panel and GitHub groups", () => {
+     for (const connected of [false, true]) {
+       const { items, run } = palette(connected);
+       expect(labels(items).slice(0, 6)).toEqual(["Go to Sessions", "Go to Flows", "Go to Reviews", "Go to Metaproject", "Settings", "Assistant"]);
+       const settings = items[4]!; // five labels asserted above
+       expect(settings).toMatchObject({ id: "v-settings", group: "Go to", icon: "settings", hint: `${MOD},` });
+       expect(run("Settings")).toEqual([["go", "settings"]]);
+       // Every later item belongs to the Side panel or GitHub group.
+       expect(items.slice(6).every(item => item.group === "Side panel" || item.group === "GitHub")).toBe(true);
+     }
+   });
+ 
+-  test("Assistant is a global Go to item that opens the assistant view", () => {
++  test("Assistant is a global Go to item with the Keryx mark that opens the assistant view", () => {
+     const { items, run } = palette(false);
+-    expect(items[5]).toMatchObject({ id: "v-assistant", group: "Go to", label: "Assistant", icon: "bell" });
++    expect(items[5]).toMatchObject({ id: "v-assistant", group: "Go to", label: "Assistant", icon: "keryx" });
+     expect(run("Assistant")).toEqual([["go", "assistant"]]);
+   });
+ 
+   test("Show session panel and Show changed files are always offered and open the Session group and Code · Changes", () => {
+     for (const connected of [false, true]) {
+       const { items, run } = palette(connected);
+       expect(labels(items)).toContain("Show session panel");
+       expect(labels(items)).toContain("Show changed files");
+       expect(run("Show session panel")).toEqual([["side", "session", undefined]]);
+       expect(run("Show changed files")).toEqual([["side", "code", "changes"]]);
+     }
+   });
+ 
+   test("while GitHub is not connected, no GitHub item is offered", () => {
+     const { items } = palette(false);
+     for (const label of GITHUB_ITEMS) expect(labels(items)).not.toContain(label);
+     // Four modules, Settings, Assistant, and the two side-panel items.
+     expect(items).toHaveLength(8);
+   });
+ 
+
+--- apps/desktop/src/test/app-fix-findings.fixture.tsx
+@@ 70,111 @@
+         const entry = stored.get(sessionId);
+         // keryx stores a new session only after its first turn: until then it refuses the flags.
+         if (!entry) throw new Error("no session " + sessionId);
+         entry._meta.keryx = { ...entry._meta.keryx, ...change };
+         result = entry._meta.keryx;
+       } else {
+         result = method === "initialize" ? { agentInfo: { version: "1.0.0" }, _meta: { keryx: { profile: "shell", liveSessions: true } } }
+           : method === "session/new" ? { sessionId: "fresh-" + ++created }
+           : method === "session/list" ? { sessions: [...stored.values()] } : { sessions: [] };
+       }
+       await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", id, result }));
+       return;
+     }
+     case "review_board":
+       if ((args as { reviewsOnly?: boolean }).reviewsOnly) return { version: 1, repo: "org/project", repositories: ["org/project"], repositoryId: "RID",
+         viewer: "me", fetchedAt: time, reviews, warnings: [] };
+       return { version: 1, repo: "org/project", repositories: ["org/project"], repositoryId: "RID", viewer: "me", fetchedAt: time,
+         warnings: [], cards: [card(12), card(14), card(16)] };
+     case "review_run": return { version: 1, runs: [] };
+     case "review_watcher": return { version: 1, state: "disabled", events: [] };
++    // No text from the assistant chat waits for this project view (flow 541).
++    case "assistant_take_delivery": return null;
+     default: return null;
+   }
+ }, { shouldMockEvents: true });
+ 
+ const React = await import("react");
+ const { createRoot } = await import("react-dom/client");
+ const { App } = await import("../App");
+ const { ToastProvider } = await import("../components/Toasts");
+ const { fixFindingsPrompt, fixFindingsTarget } = await import("../reviews/model");
+ const host = document.createElement("div");
+ document.body.append(host);
+ const root = createRoot(host);
+ const key = { repo: "org/project", repositoryId: "RID", viewer: "me" };
+ const promptFor = (item: ReviewSummary, flow?: { id: string; dir: string }) => {
+   const target = fixFindingsTarget(item, key.viewer);
+   assert.ok(target, `Review #${item.number} is eligible for Fix findings`);
+   return fixFindingsPrompt(item, key, target, flow);
+ };
+ const shownComposer = () => [...host.querySelectorAll<HTMLTextAreaElement>('textarea[aria-label="Message keryx"]')].find(t => !t.closest("[hidden]"));
+ const queueEditor = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Queued message 1"]');
+
+--- apps/desktop/src/test/app-navigation.fixture.tsx
+@@ 233,274 @@
+       if (action.kind === "answer") {
+         replies.push(action);
+         if (refuseReply) {
+           refuseReply = false;
+           throw new Error("unavailable: Review reply could not be sent.");
+         }
+         questions = questions.filter(q => q.id !== (action as { questionId?: string }).questionId);
+       }
+       return { version: 1, runs: origin && (action.activityId === runId || action.kind === "answer")
+         ? [{ ...run, sessionId: origin, pendingQuestions: questions, coordinatorActivityBefore: 88 }] : [] };
+     }
+     case "review_watcher": return { version: 1, state:"disabled", events:[] };
+     case "issues_request": {
+       // The GitHub group's Issues list: the account is verified, then the repository's issues are read.
+       const { login, action } = args as { login: string; action: string };
+       if (issuesUnavailable) throw "unavailable: GitHub could not be reached.";
+       issueLogins.push(login);
+       const viewer = { host: "github.com", login, nodeId: "U_" + login };
+       return action === "list" ? { viewer, items: [], nextCursor: null, incomplete: false } : { viewer };
+     }
++    // No text from the assistant chat waits for this project view (flow 541).
++    case "assistant_take_delivery": return null;
+     default: return null;
+   }
+ }, { shouldMockEvents:true });
+ 
+ const React = await import("react");
+ const { createRoot } = await import("react-dom/client");
+ const { App } = await import("../App");
+ const { ToastProvider } = await import("../components/Toasts");
+ const host = document.createElement("div");
+ document.body.append(host);
+ const root = createRoot(host);
+ /** The board modal (Stage 4): the full Pull requests or Issues board over the window. */
+ const boardModal = () => host.querySelector<HTMLElement>(".overlay.github-board-modal");
+ /** Closes the board modal the way a person leaves it: its Close button. */
+ async function closeBoard() {
+   const close = boardModal()?.querySelector<HTMLButtonElement>(".github-board-modal-close");
+   if (close) await React.act(() => close.click());
+   assert.equal(boardModal(), null, "The board modal closes");
+ }
+ async function go(label: string) {
+
+--- apps/desktop/src/test/app-work-row.fixture.tsx
+@@ 85,126 @@
+         entry._meta.keryx = { ...entry._meta.keryx, ...change };
+         result = entry._meta.keryx;
+       } else {
+         if (method === "session/new") await newGate;
+         result = method === "initialize" ? { agentInfo: { version: "1.0.0" }, _meta: { keryx: { profile: "shell", liveSessions: true } } }
+           : method === "session/new" ? { sessionId: "fresh-" + ++created }
+           : method === "session/list" ? { sessions: [...stored.values()] } : { sessions: [] };
+       }
+       await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", id, result }));
+       return;
+     }
+     case "review_board":
+       // The Reviews tab reads its own list (stage 2); this fixture has no Reviews.
+       if ((args as { reviewsOnly?: boolean }).reviewsOnly) return { version: 1, repo: "org/project", repositories: ["org/project"], repositoryId: "RID",
+         viewer: "me", fetchedAt: "2026-11-19T00:00:00Z", reviews: [], warnings: [] };
+       return { version: 1, repo: "org/project", repositories: ["org/project"], repositoryId: "RID", viewer: "me", fetchedAt: "2026-11-19T00:00:00Z",
+         warnings: [], cards: [card(12, "2026-11-19T00:00:00Z"), card(13, "2026-11-18T00:00:00Z"), card(14, "2026-11-17T00:00:00Z"),
+           card(15, "2026-11-16T00:00:00Z"), card(16, "2026-11-15T00:00:00Z")] };
+     case "review_run": return { version: 1, runs: [] };
+     case "review_watcher": return { version: 1, state: "disabled", events: [] };
++    // No text from the assistant chat waits for this project view (flow 541).
++    case "assistant_take_delivery": return null;
+     default: return null;
+   }
+ }, { shouldMockEvents: true });
+ 
+ const React = await import("react");
+ const { createRoot } = await import("react-dom/client");
+ const { App } = await import("../App");
+ const { ToastProvider } = await import("../components/Toasts");
+ const { flowPrompt } = await import("../review/prWork");
+ const host = document.createElement("div");
+ document.body.append(host);
+ const root = createRoot(host);
+ /** Polls until `ok` holds, flushing React between polls; fails with `what` after `ms`. */
+ async function waitFor(what: string, ok: () => boolean, ms = 2000) {
+   const deadline = Date.now() + ms;
+   while (!ok()) {
+     if (Date.now() > deadline) assert.fail(`Timed out waiting for: ${what} (composer: ${JSON.stringify(shownComposer()?.value)}, title: ${host.querySelector(".titlebar")?.textContent}, last calls: ${calls.slice(-6).join(", ")})`);
+     await React.act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+   }
+ }
+
+--- apps/desktop/src/test/assistant-platform.fixture.tsx
+@@ 1,90 @@
++// The assistant chat and Settings → Assistant host calls (flow 541, T10) over a faked Tauri invoke.
++import assert from "node:assert/strict";
++import { registerDom, unregisterDom } from "./dom";
++
++registerDom();
++const { mockIPC, clearMocks } = await import("@tauri-apps/api/mocks");
++const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
++let next: unknown = null;
++let refuse: string | null = null;
++mockIPC((command, args) => {
++  calls.push({ command, args: (args ?? {}) as Record<string, unknown> });
++  if (refuse !== null) {
++    const message = refuse;
++    refuse = null;
++    throw message;
++  }
++  switch (command) {
++    case "assistant_settings":
++    case "assistant_acp_start":
++    case "assistant_send_to_project":
++    case "assistant_take_delivery":
++      return next;
++    case "assistant_acp_send":
++    case "assistant_acp_stop":
++      return null;
++    case "assistant_delivery_result":
++      return true;
++    default:
++      throw new Error(`Unexpected command ${command}`);
++  }
++});
++
++const platform = await import("../platform/assistant");
++const { AssistantCliError } = platform;
++
++async function rejection(promise: Promise<unknown>): Promise<InstanceType<typeof AssistantCliError>> {
++  try {
++    await promise;
++  } catch (error) {
++    assert.ok(error instanceof AssistantCliError, `expected an AssistantCliError, got ${String(error)}`);
++    return error;
++  }
++  throw new Error("expected a rejection");
++}
++
++// A verb the CLI ran and refused: its exit code and its own stderr, for the inline error.
++next = { ok: false, exitCode: 1, stdout: "", stderr: "Not saved: deadlineSeconds must be a positive whole number. config.json is unchanged.\n" };
++const refused = await rejection(platform.assistantConfigSet("deadlineSeconds", "-3"));
++assert.equal(refused.exitCode, 1);
++assert.equal(refused.message, "Not saved: deadlineSeconds must be a positive whole number. config.json is unchanged.");
++assert.deepEqual(calls.at(-1), { command: "assistant_settings", args: { action: { type: "configSet", key: "deadlineSeconds", value: "-3" } } });
++
++// A verb that did not run (Desktop refused the input, no bundled keryx, a timeout): no exit code.
++refuse = "The chat id must be a non-zero whole number.";
++const notRun = await rejection(platform.assistantTelegramSetChat(0, [1]));
++assert.equal(notRun.exitCode, null);
++assert.equal(notRun.message, "The chat id must be a non-zero whole number.");
++
++// Success resolves with the output; the token is only an action field, never anything else.
++next = { ok: true, exitCode: 0, stdout: "Bot token saved (owner-only file). It is not shown again.\n", stderr: "" };
++assert.equal((await platform.assistantTelegramSetToken("123:abc")).ok, true);
++assert.deepEqual(calls.at(-1)?.args, { action: { type: "telegramSetToken", token: "123:abc" } });
++
++// rights show: an unusable file still has a view (exit 1, JSON on stdout).
++const invalid = { schemaVersion: 1, outcome: "invalid", path: "/x/rights.json", detail: "default is not a level" };
++next = { ok: false, exitCode: 1, stdout: JSON.stringify(invalid), stderr: "" };
++assert.deepEqual(await platform.assistantRightsShow(), invalid);
++// A floor refusal names the class.
++next = { ok: false, exitCode: 1, stdout: "", stderr: "Rights not saved: class \"assistant-chat\" is a floor class and cannot be \"answer\". Nothing was written." };
++const floor = await rejection(platform.assistantRightsSet("{}"));
++assert.match(floor.message, /assistant-chat/);
++assert.deepEqual(calls.at(-1)?.args, { action: { type: "rightsSet", rights: "{}" } });
++
++// The chat channel and the send to a project.
++next = { keryxPath: "/app/keryx", source: "bundled", note: null, logPath: "/l", minKeryxVersion: "0.5.0", canFallBack: false, attached: true, pendingRequests: ["{}"] };
++assert.deepEqual((await platform.assistantChatStart()).pendingRequests, ["{}"]);
++await platform.assistantChatTransport.send("{\"jsonrpc\":\"2.0\"}");
++assert.deepEqual(calls.at(-1), { command: "assistant_acp_send", args: { message: "{\"jsonrpc\":\"2.0\"}" } });
++next = { opened: false, reason: "timeout: the project's session did not take the text within 45 s; nothing was sent" };
++assert.equal((await platform.assistantSendToProject("/work/app", "hi", true)).opened, false);
++assert.deepEqual(calls.at(-1)?.args, { project: "/work/app", text: "hi", newSession: true });
++await platform.assistantDeliveryResult(4, { sessionId: "s-1" });
++assert.deepEqual(calls.at(-1)?.args, { id: 4, sessionId: "s-1" });
++await platform.assistantDeliveryResult(5, { error: "not-ready: no session" });
++assert.deepEqual(calls.at(-1)?.args, { id: 5, error: "not-ready: no session" });
++await platform.assistantDeliveryResult(6, { sessionId: "s-2", queued: true });
++assert.deepEqual(calls.at(-1)?.args, { id: 6, sessionId: "s-2", queued: true });
++
++clearMocks();
++unregisterDom();
+
+--- apps/desktop/src/test/reviews-account-error.fixture.tsx
+@@ 33,74 @@
+       if (request.action === "list") throw ghFailure;
+       assert.equal(request.cwd, cwd);
+       return { eligible: true, configured: false, login: null };
+     }
+     case "review_board": {
+       const request = args as { cwd: string; reviewsOnly?: boolean };
+       assert.ok(request.reviewsOnly, "Only the Reviews list reads: nothing reads pull requests while GitHub is not connected");
+       reviewReads.push(request.cwd);
+       return { version: 1, repo: "org/project", repositories: ["org/project"], repositoryId: "RID", viewer: "me",
+         fetchedAt: "2026-12-13T00:00:00Z", reviews: [], warnings: [] };
+     }
+     case "acp_send": {
+       const { method, id } = JSON.parse(String((args as { message: string }).message));
+       if (id === undefined) return;
+       const result = method === "initialize" ? { agentInfo: { version: "1.0.0" }, _meta: { keryx: { profile: "shell", liveSessions: true } } }
+         : method === "session/new" ? { sessionId: "account-error-session" }
+         : method === "session/list" ? { sessions: [] } : {};
+       await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", id, result }));
+       return;
+     }
++    // No text from the assistant chat waits for this project view (flow 541).
++    case "assistant_take_delivery": return null;
+     default: return null;
+   }
+ }, { shouldMockEvents: true });
+ 
+ const React = await import("react");
+ const { createRoot } = await import("react-dom/client");
+ const { App } = await import("../App");
+ const { ToastProvider } = await import("../components/Toasts");
+ const host = document.createElement("div");
+ document.body.append(host);
+ const root = createRoot(host);
+ 
+ /** Polls until `ok` holds, flushing React between polls. */
+ async function waitFor(what: string, ok: () => boolean) {
+   const end = Date.now() + 2000;
+   while (!ok() && Date.now() < end) await React.act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+   assert.ok(ok(), "Timed out waiting for: " + what);
+ }
+ const dialog = (title: string) => [...host.querySelectorAll('[role="dialog"]')].find(item => item.querySelector("h2")?.textContent === title);
+ const githubButton = () => host.querySelector('.side-group-rail button[aria-label^="GitHub"]');
+
+--- apps/desktop/src/test/settings-view.fixture.tsx
+@@ 1,53 @@
+ import assert from "node:assert/strict";
+ import { version as buildVersion } from "../../src-tauri/tauri.conf.json";
+ import { registerDom, unregisterDom } from "./dom";
+ 
+ // Production caches the first host connection. Keep the native mock in its own process.
+ registerDom();
+ const { desktopVersion, settingsGet } = await import("../platform/commands");
+ assert.equal(await desktopVersion(), buildVersion, "Browser builds use the release manifest version");
+ const { mockIPC, clearMocks } = await import("@tauri-apps/api/mocks");
+-mockIPC((cmd) => {
++// The Assistant tab's host commands (the bundled `keryx assistant` verbs), recorded so a scenario can show
++// that the tab asks nothing of a project.
++const assistantCalls: string[] = [];
++const rightsView = {
++  schemaVersion: 1, outcome: "ok", path: "/data/assistant/rights.json", source: "file", revision: 3, rightsVersion: 9,
++  floorClasses: ["publish"], rights: { version: 1, revision: 3, default: "suggest-only", classes: {}, projects: {} },
++};
++const configView = {
++  schemaVersion: 1, outcome: "ok", path: "/data/assistant/config.json", source: "file",
++  config: { deadlineSeconds: 300, tiers: { triage: "light", judgement: "standard" }, breaker: { consecutive: 3, flood: 20 },
++    telegram: { chatId: -100777, allowedUserIds: [11, 12], topicName: "Ops desk" } },
++};
++mockIPC((cmd, args) => {
+   if (cmd === "plugin:app|version") return "4.3.2";
+   if (cmd === "settings_get") return { keryxSource: "auto", customPath: null, recentProjects: [] };
++  if (cmd === "assistant_status") {
++    assistantCalls.push(cmd);
++    return { running: false, pid: null, telegram: "not-configured", tokenSet: true, sourcesCovered: [], sessions: [], pending: [] };
++  }
++  const action = (args as { action?: { type?: string } } | undefined)?.action;
++  if (cmd === "assistant_settings" && (action?.type === "rightsShow" || action?.type === "configShow")) {
++    assistantCalls.push(`${cmd}:${action.type}`);
++    return { ok: true, exitCode: 0, stdout: JSON.stringify(action.type === "rightsShow" ? rightsView : configView), stderr: "" };
++  }
+   throw new Error(`Unexpected host command: ${cmd}`);
+ });
+ 
+ const React = await import("react");
+ const { createRoot } = await import("react-dom/client");
+ const { SettingsView } = await import("../shell/SettingsView");
+ const { Dialog } = await import("../components/ui");
+ const prefs = await import("../lib/prefs");
+ const matchMedia = window.matchMedia;
+ const host = document.body.appendChild(document.createElement("div"));
+ const root = createRoot(host);
+ const { act } = React;
+ 
+ async function check(scenario: string, run: () => Promise<void>) {
+   try {
+     await act(() => root.render(null));
+     window.matchMedia = matchMedia;
+     prefs.setPrefs({ theme: "light", lightPalette: "default", darkPalette: "default" });
+     await run();
+   } catch (cause) {
+
+--- apps/desktop/src/test/settings-view.fixture.tsx
+@@ 77,117 @@
+   return Array.from(activePanel().querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+     .find((el) => el.textContent === name);
+ }
+ 
+ function key(target: Element, name: string) {
+   return act(() => void target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })));
+ }
+ 
+ try {
+   await check("About shows the running Desktop version separately from the CLI", async () => {
+     await act(() => root.render(<SettingsView initialTab="desktop" agentVersion="8.7.6" />));
+     await act(async () => { await settingsGet(); });
+     const about = activePanel().querySelector('[aria-labelledby="s-about"]');
+     assert.deepEqual(Array.from(about!.querySelectorAll("dt + dd"), el => el.textContent),
+       ["4.3.2", "8.7.6", "Keryx.app"]);
+   });
+ 
+   await check("Tabs switch by keyboard and keep the Desktop draft", async () => {
+     await openSettings();
+     assert.deepEqual(Array.from(host.querySelectorAll('[role="tab"]')).map((el) => el.textContent),
+-      ["Appearance", "Projects", "Sessions", "Routing", "Integrations", "Desktop"]);
++      ["Appearance", "Projects", "Sessions", "Routing", "Integrations", "Assistant", "Desktop"]);
+     await key(tab("Appearance"), "ArrowDown");
+     assert.equal(tab("Projects").getAttribute("aria-selected"), "true");
+     assert.equal(document.activeElement, tab("Projects"));
+     await key(tab("Projects"), "ArrowDown");
+     assert.equal(document.activeElement, tab("Sessions"));
+     await act(() => tab("Desktop").click());
+     const custom = Array.from(activePanel().querySelectorAll<HTMLLabelElement>("label"))
+       .find((el) => el.textContent?.includes("Custom executable"));
+     assert.ok(custom);
+     await act(() => custom.querySelector("input")!.click());
+     const executable = 'input[placeholder="/path/to/keryx or a wrapper script"]';
+     assert.ok(activePanel().querySelector(executable));
+     const saveCli = Array.from(activePanel().querySelectorAll("button")).find(button => button.textContent?.trim() === "Save");
+     assert.equal(saveCli?.disabled, true, "A blank custom CLI cannot overwrite working settings");
+     await act(() => tab("Integrations").click());
+     assert.match(activePanel().textContent ?? "", /GitHub connector/);
+     await act(() => tab("Desktop").click());
+     assert.ok(activePanel().querySelector(executable));
+   });
+ 
+
+--- apps/desktop/src/test/settings-view.fixture.tsx
+@@ 163,247 @@
+     await act(() => root.render(<SettingsView initialTab="routing" routing={<RoutingSettings cwd="/work/project" models={[]} rpc={rpc} />} />));
+     await settle();
+     assert.equal(radio("On")?.getAttribute("aria-checked"), "true");
+     await act(() => radio("Off")!.click());
+     await settle();
+     await act(() => save()!.click());
+     await settle();
+     assert.deepEqual(sent, [
+       ["_keryx/routing/get", { cwd: "/work/project" }],
+       ["_keryx/routing/set", { cwd: "/work/project", route: false }],
+       ["_keryx/routing/set", { cwd: "/work/project", tiers: { revision: "r1", modelPools: { strong: [], middle: [], light: [] }, enabled: false, replaceOverrides: false } }],
+     ]);
+     // The next save is made at the revision the last one answered, with no reload in between.
+     refuse = "routing settings revision conflict; read the settings again before writing";
+     await act(() => save()!.click());
+     await settle();
+     assert.equal((sent.at(-1)![1] as { tiers: { revision: string } }).tiers.revision, "r2");
+     assert.equal(activePanel().querySelector('[role="alert"]')?.textContent, "routing settings revision conflict; read the settings again before writingReload saved settings");
+   });
+ 
++  await check("The Assistant tab is in both windows' Settings and loads from the bundled keryx alone, with no project", async () => {
++    const { AssistantSettings } = await import("../assistant/settings/AssistantSettings");
++    const { RoutingSettings } = await import("../shell/RoutingSettings");
++    const settle = async () => {
++      for (let i = 0; i < 5; i += 1) await act(async () => { await new Promise(resolve => setTimeout(resolve)); });
++    };
++    const loaded = () => {
++      const panel = activePanel().textContent ?? "";
++      assert.match(panel, /Stopped/);
++      assert.match(panel, /Telegram: the assistant's own bot/);
++      assert.match(panel, /Bot token: set/);
++      assert.match(panel, /Model and timing/);
++      assert.match(panel, /Revision 3/);
++      const value = (label: string) => Array.from(activePanel().querySelectorAll("label"))
++        .find(el => el.querySelector(".field-label")?.textContent === label)?.querySelector<HTMLInputElement>("input, select")?.value;
++      assert.deepEqual(["Chat id", "Allowed user ids", "Topic name", "Triage tier", "Judgement tier", "Deadline (seconds)"].map(value),
++        ["-100777", "11, 12", "Ops desk", "light", "standard", "300"], "The fields show the saved settings");
++      assert.deepEqual([...assistantCalls].sort(), ["assistant_settings:configShow", "assistant_settings:rightsShow", "assistant_status"]);
++    };
++
++    // The welcome screen's shape: no project, no keryx session, no routing form.
++    assistantCalls.length = 0;
++    await act(() => root.render(<SettingsView onBack={() => {}} projects={<p>Projects</p>} integrations={<p>GitHub connector</p>}
++      assistant={<AssistantSettings />} />));
++    assert.deepEqual(assistantCalls, [], "The tab loads only when it is opened");
++    await act(() => tab("Assistant").click());
++    await settle();
++    loaded();
++
++    // The project window's shape: the same tab, and nothing is asked of the project's keryx.
++    await act(() => root.render(null));
++    assistantCalls.length = 0;
++    const projectRpc: string[] = [];
++    const rpc = async <T,>(method: string): Promise<T> => {
++      projectRpc.push(method);
++      throw new Error(`${method}: no project rpc in this scenario`);
++    };
++    await act(() => root.render(<SettingsView agentVersion="8.7.6" onBack={() => {}} initialTab="assistant"
++      routing={<RoutingSettings cwd="/work/project" models={[]} rpc={rpc} />} projects={<p>Projects</p>}
++      integrations={<p>GitHub connector</p>} assistant={<AssistantSettings />} />));
++    await settle();
++    loaded();
++    assert.deepEqual(projectRpc, []);
++  });
++
+   await check("Close and Escape leave Settings, with initial focus on Close", async () => {
+     let closed = 0;
+     await openSettings(() => closed++);
+     const close = host.querySelector<HTMLButtonElement>('button[aria-label="Close Settings"]');
+     assert.ok(close);
+     assert.equal(document.activeElement, close);
+     await key(close, "Escape");
+     await act(() => close.click());
+     assert.equal(closed, 2);
+   });
+ 
+   await check("Escape leaves Settings open while editing a field or dismissing a nested dialog", async () => {
+     let closed = 0;
+     function Integrations() {
+       const [dialog, setDialog] = React.useState(false);
+       return <>
+         <input aria-label="Account name" />
+         <button onClick={() => setDialog(true)}>Open dialog</button>
+         {dialog ? <Dialog title="Account sign-in" onClose={() => setDialog(false)}><button>Continue</button></Dialog> : null}
+       </>;
+
+--- apps/desktop/src/test/ssh-project.fixture.tsx
+@@ 129,170 @@
+     case "project_remove":
+       removedProjects.push((args as { cwd: string }).cwd);
+       await emit("projects://catalog", { recentProjects: [], removedProjects: [...removedProjects] });
+       return true;
+     case "settings_add_recent": recent.push(args); return;
+     case "version_check": return { ok: true };
+     case "acp_start": starts.push(args); return { keryxPath: "ssh", canFallBack: false };
+     case "local_image": reads.push(cmd); return;
+     case "acp_send": {
+       const { method, params, id } = JSON.parse(String((args as { message: string }).message));
+       if (id === undefined) return;
+       let result: unknown = {};
+       if (method === "initialize") {
+         initialize = params.clientCapabilities;
+         result = { agentInfo: { version: "1.0.0" }, _meta: { keryx: { profile: "shell", liveSessions: true, referenceFolders: true } } };
+       } else if (method === "session/new") { session = params; result = { sessionId: "ssh-round" }; }
+       else if (method === "session/list") result = { sessions: [] };
+       await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", id, result }));
+       return;
+     }
++    // No text from the assistant chat waits for this project view (flow 541).
++    case "assistant_take_delivery": return null;
+     default: return null;
+   }
+ }, { shouldMockEvents: true });
+ 
+ const host = document.createElement("div");
+ document.body.append(host);
+ const root = createRoot(host);
+ async function renderApp() { await React.act(async () => root.render(<ToastProvider><App /></ToastProvider>)); }
+ async function click(selector: string) {
+   const end = Date.now() + 1500;
+   while (!host.querySelector(selector) && Date.now() < end) await React.act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+   const btn = host.querySelector<HTMLButtonElement>(selector);
+   assert.ok(btn, selector);
+   await React.act(async () => btn.click());
+ }
+ async function clickNamed(label: string, selector = "button") {
+   const item = [...host.querySelectorAll<HTMLButtonElement>(selector)].find(el => el.textContent?.trim() === label);
+   assert.ok(item, label);
+   await React.act(async () => item.click());
+ }
+
+--- apps/desktop/src/test/welcome.fixture.tsx
+@@ 59,95 @@
+   assert.equal(button("Recent projects").getAttribute("aria-expanded"), "false");
+   await click("Recent projects");
+ 
+   const remove = button("Remove geekom:/shared from recent projects");
+   remove.focus();
+   await click("Remove geekom:/shared from recent projects");
+   assert.equal(document.activeElement, button("Remove /shared from recent projects"));
+   await reload();
+   assert.equal(rows().some(row => row.title === "geekom:/shared"), false);
+   assert.equal(rows().some(row => row.title === "/shared"), true);
+ 
+   await click("Clear list");
+   await reload();
+   assert.equal(rows().length, 0, "clear includes older entries outside the initial preview");
+   assert.match(host.textContent!, /Projects you open appear here/);
+   assert.deepEqual(configs.projectConfigs(), [ssh, local]);
+ 
+   configs.showRecentProject(configs.projectTarget(ssh));
+   await reload();
+   assert.deepEqual(rows().map(row => row.title), ["geekom:/shared"]);
++
++  // Flow 541: the welcome screen opens the assistant chat, with the Keryx mark; without a handler there is no entry.
++  assert.equal(Array.from(host.querySelectorAll("button")).some(element => element.textContent?.trim() === "Assistant"), false);
++  let assistantOpened = 0;
++  await act(async () => {
++    root.render(<Welcome onAddProject={() => {}} onSettings={() => {}} onAssistant={() => { assistantOpened += 1; }} modalOpen={false}
++      saved={configs.projectConfigs()} onOpen={async () => {}} onOpenConfigured={async () => {}} />);
++    await settingsGet();
++  });
++  assert.ok(button("Assistant").querySelector("img.inline-mark"), "the entry shows the Keryx mark");
++  await click("Assistant");
++  assert.equal(assistantOpened, 1);
+ } finally {
+   await act(() => root.unmount());
+   clearMocks();
+   await unregisterDom();
+ }
+
+--- apps/desktop/src/test/window-title.fixture.tsx
+@@ 55,96 @@
+       } else if (method === "session/list") {
+         await startGate;
+         result = { sessions: knownSession ? [saved, planning, malformed] : [] };
+       } else if (method === "session/load") {
+         loads.push(params.sessionId);
+         await loadGate;
+         if (sessionInOtherWindow) {
+           await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", id,
+             error: { code: -32603, message: "Session held elsewhere", data: { reason: "session-leased" } } }));
+           return;
+         }
+       } else if (method === "session/prompt") {
+         void turnGate?.then(() => emit("acp://message", JSON.stringify({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })));
+         return;
+       } else if (method === "session/new") {
+         result = { sessionId: `new-${++newSessions}` };
+       }
+       await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", id, result }));
+       return;
+     }
++    // No text from the assistant chat waits for this project view (flow 541).
++    case "assistant_take_delivery": return null;
+     default: return null;
+   }
+ }, { shouldMockEvents: true });
+ 
+ const host = document.createElement("div");
+ document.body.append(host);
+ const root = createRoot(host);
+ async function render(targetForWindow: string | null) {
+   await React.act(async () => root.render(null));
+   target = targetForWindow;
+   await React.act(async () => root.render(<ToastProvider><App /></ToastProvider>));
+ }
+ async function click(name: string, selector = "button") {
+   const button = [...host.querySelectorAll<HTMLButtonElement>(selector)].find(el => el.textContent?.trim().startsWith(name));
+   assert.ok(button, name);
+   await React.act(async () => button.click());
+ }
+ async function press(selector: string) {
+   const button = host.querySelector<HTMLButtonElement>(selector);
+   assert.ok(button, selector);

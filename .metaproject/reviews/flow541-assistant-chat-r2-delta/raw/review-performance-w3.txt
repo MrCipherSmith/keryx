@@ -1,0 +1,17 @@
+STATUS: DONE
+
+## Performance Review (flow 541 round 2, slice-03)
+
+Scope: src/commands/acp.ts, src/commands/assistant.ts. Read slice-03 in full.
+
+Checked and clean: `readAssistantChatSelection` runs once at `keryx acp --profile assistant` startup (one sync config read, not per request or per turn); `rememberAssistantChatModel` runs only on an explicit model switch; `resolveAcpProvider` adds no extra provider construction; `config show` and the `config set` message add no per-call work. No round-1 performance major falls in this slice.
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "slices": [{"id": "slice-03", "status": "DONE"}],
+  "summary": "No performance findings: the new config reads happen once at startup or on an explicit model switch.",
+  "findings": [],
+  "stats": {"blocker": 0, "major": 0, "minor": 0, "info": 0}
+}

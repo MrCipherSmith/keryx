@@ -90,6 +90,8 @@ interface Props {
   onAccessLost?: ((reason: string) => void) | undefined;
   onOpenReviewSession?: ((key: DeskRunKey, run: DeskRun) => Promise<void>) | undefined;
   onOpenFlow?: ((dir: string) => void) | undefined;
+  /** Stops a session attempt's turn (the composer's Stop for that session), never `desk-run cancel`. */
+  onStopSession?: ((sessionId: string) => Promise<void>) | undefined;
   /** Re-reads the list the card came from; offered when the PR revision moved. */
   onRefreshBoard?: (() => void) | undefined;
   /** The review moved to Sessions: the surrounding panel closes. */
@@ -104,7 +106,7 @@ interface Props {
  * The Keryx review interface of one PR's current range: the primary action, run history, the latest
  * attempt with its report, answers, cancel, continue, publication and lifecycle actions, and the launch form.
  */
-export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sessionReview, savedResult, flow, projectFlows, reviewModels, runCommand = reviewRun, publishCommand, onRunSnapshot, onAccessLost, onOpenReviewSession, onOpenFlow, onRefreshBoard, onLeave, onIntentConsumed, children }: Props) {
+export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sessionReview, savedResult, flow, projectFlows, reviewModels, runCommand = reviewRun, publishCommand, onRunSnapshot, onAccessLost, onOpenReviewSession, onOpenFlow, onStopSession, onRefreshBoard, onLeave, onIntentConsumed, children }: Props) {
   const toast = useToast();
   // The run hook re-reads whenever its key changes identity, so the key follows the target's fields.
   const { repo, repositoryId, viewer, number } = target;
@@ -206,6 +208,11 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
       });
   }, [card, sessionActive, local.runs, local.request, onRefreshBoard, toast]);
   const publication = { cwd, target: subject, url: card.url, publishCommand, onUpdateReview: updateReview };
+  const stopSession = onStopSession ? (id: string) => {
+    void onStopSession(id).then(() => local.request({ kind: "status" }), reason => {
+      if (mounted.current) toast({ level: "error", title: "Could not stop the review", detail: errMessage(reason) });
+    });
+  } : undefined;
   const start = useCallback(() => {
     if (sessionOwnsAction || local.review?.unavailable) return;
     if (reviewModels) setLaunchCard(card);
@@ -275,7 +282,7 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
     {local.ledger && <ReviewFindingsLedger ledger={local.ledger} />}
     {children}
     {sessionReview && !sessionRun ? sessionReview.result : <ReviewRuns headingRef={latestHeading} attempt={sessionRun} savedResult={savedResult} publication={publication} onAnswer={answerQuestion} onOpenSession={openManagedRun} card={card} {...local} loadAttempt={loadAttempt} onAccessLost={onAccessLost}
-      onCancel={id => void local.request({ kind: "cancel", id })}
+      onCancel={id => void local.request({ kind: "cancel", id })} onStopSession={stopSession}
       onLifecycle={lifecycle}
       onRefresh={() => void local.request({ kind: "status" })} />}
     {session && <ReviewRunDialog
@@ -287,7 +294,7 @@ export function ReviewWorkspace({ cwd, subject: target, card, reviewIntent, sess
         },
       })} key={session.id} publication={publication} run={session} card={card} working={local.working} activity={local.activity}
       error={local.error} loadAttempt={loadAttempt} onAccessLost={onAccessLost} onClose={() => setSessionId(null)}
-      onCancel={id => void local.request({ kind: "cancel", id })}
+      onCancel={id => void local.request({ kind: "cancel", id })} onStopSession={stopSession}
       onLifecycle={lifecycle}
       onRefresh={() => void local.request({ kind: "status" })}
       onAnswer={answerQuestion} />}

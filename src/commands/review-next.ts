@@ -49,7 +49,7 @@ export async function runNext(args: string[], deps: { rejectUnknownFlags: (args:
   guardReviewPaths("next", args);
   const packageDir = resolvePackageDir(args, process.cwd(), "next");
   const { assertPackageWriteAuthorized } = await import("../review/package-write-auth");
-  await assertPackageWriteAuthorized(packageDir, process.env);
+  await assertPackageWriteAuthorized(packageDir, process.env, { cwd: process.cwd() });
   const listed = optionValue(args, "--reviewers");
   const reviewers = listed === undefined ? undefined : listed.split(",").map((item) => item.trim()).filter(Boolean);
   const result = await reviewNext({ packageDir, reviewers, apply: args.includes("--apply") });

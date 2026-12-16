@@ -1,0 +1,133 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-highload",
+  "summary": "slice-04 read in full. It covers the view side: AssistantView, assistantChatModel, sendToProject, useAssistantChat, useAssistantDeliveries, platform/assistant.ts, the Settings → Assistant tab with its api, rightsDraft and sections, useAcpSession.queuePrompt, and the shell wiring. The delivery consumer is single-flight per view and drains its queue, the update batching is bounded, and every settings verb is a CLI write under the file's lock. Two majors. F-001: during a takeover, the new owner answers live agent requests `cancelled` before it knows the chat's session id, so a permission or ask_user raised by the running turn is refused without the operator seeing it. F-002: the rights editor sends a whole document built from what it loaded, with no revision check, and Telegram's set-chat re-sends the allowed-users list as loaded. A second editor (another window, or the CLI) therefore loses its saved change without notice. Three infos: an extra trigger for the slice-03 replay finding, the busy-reload loop, and queued deliveries leaving the host's cap. The view halves of the slice-03 contracts were checked and nothing new is filed for them. The tests-to-run evidence file is present but ends mid-run with no summary line; no tests were run.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+      "line": 225,
+      "quote": "return typeof sid === \"string\" && sid === l.sessionId ? sid : null;",
+      "problem": "On a takeover, agent→client requests that arrive before the chat's session id is set are answered `cancelled`. `connect` subscribes and calls `host.start()`. In the host, `attach` makes this view the owner, so every agent line from that moment is emitted to it, and `onMessage` hands each one to `client.handleLine` straight away (line 238). `l.sessionId` is assigned only after `initialize` answers: line 278 (`l.sessionId = stored`) and line 301 are the only assignments, both after the `await` at line 263. For a view that never held the chat, or that last held another session id, `l.sessionId` is null or stale in that window. So `admit` returns null, and `answerAgentRequest` answers `session/request_permission` with `{outcome: cancelled}` and `_keryx/ask_user` with `cancelled`. This view is now the owner, so `assistant_acp_send` passes the reply to keryx.",
+      "impact": "Trigger: a second window opens the Assistant view, or a view presses Use here, while the chat's turn runs, and keryx raises a permission or ask_user request between the attach and the `initialize` answer. That is one round trip normally, and up to `initializeTimeoutMs` (30 s) when keryx is slow. Outcome: the request is refused as if the operator had cancelled it. No card is ever shown: the reply also removes it from the host's pending set, so the `pendingRequests` replay at line 308 cannot bring it back. The turn goes on without the approved tool, or ends on the cancelled question. This is a different failure from slice-03's attach-window duplicate (assistant-takeover-replays-inflight-send-to-project): there the line is handled twice, here it is refused once.",
+      "suggested_fix": "Know the session before any request can arrive. Read `host.sessions.read()` and set `l.sessionId` to it before `host.listen`/`host.start` (a fresh session is created only when there is no stored one, so no turn can be running then). Or buffer every agent→client request that arrives while `!l.initialized || !l.sessionId`, and replay the buffer after the load, before the `start.pendingRequests` loop, dropping ids already in the snapshot. Add a test: a fake host emits a `session/request_permission` for the stored session between `start()` and the `initialize` reply; assert that a card is raised and no `cancelled` reply is written.",
+      "evidence": "useAssistantChat.ts:221-226 (admit compares with `l.sessionId`); :236-239 (`onMessage` handles lines as soon as the listener is up); :261 `host.start()`; :263 `await client.request(\"initialize\" …)`; :278 and :301 are the only writes of `l.sessionId`. agentRequests.ts:33-41: `if (!sid) return { outcome: CANCELLED }` / `{ outcome: \"cancelled\" }`. assistant_chat.rs:364 `attach(&label)` runs before `start_or_attach`, and `agent_line` (:312-321) emits every line to the current owner. `assistant_acp_send` (:390-399) accepts the owner's reply and `note_client_line` clears the pending entry.",
+      "confidence": "high",
+      "reviewer": "review-highload",
+      "dedupe_key": "assistant-takeover-cancels-live-requests-before-session-known",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src/assistant/useAssistantChat.ts:225",
+          "apps/desktop/src/assistant/useAssistantChat.ts:238",
+          "apps/desktop/src/assistant/useAssistantChat.ts:278",
+          "apps/desktop/src/assistant/useAssistantChat.ts:301"
+        ],
+        "enumeration_method": "keryx ctx rg \"l\\.sessionId =\" over useAssistantChat.ts finds 2 assignments (:278, :301), both after the initialize await at :263. Every request path through `admit`: client.onRequest (:228-230) routes all methods except send_to_project to answerAgentRequest, and in agentRequests.ts both the permission and the ask_user branches cancel on a null admit. The prepare_review branch is not wired here (no prepareReview passed). send_to_project bypasses admit and is covered by slice-03's attach-window finding."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "major",
+      "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+      "line": 86,
+      "quote": "await api.rightsSet(rightsDocument(draft, view.outcome === \"ok\" ? view.rights : null));",
+      "problem": "Settings → Assistant writes whole values built from what it read when the tab loaded, with no check that the file is still at that revision. The rights editor sends `rightsDocument(draft, base)`: the draft, plus the non-edited keys (breaker, deadlineSeconds) copied from the loaded `view.rights`, and no revision. rights-write.ts replaces the file and sets `revision` one above whatever is on disk: \"any `revision` in the input is replaced\". Its lock serialises the counter, not the content. The editor already holds `view.revision` but never sends it. Telegram has the same shape: a chat id change calls `api.setChat(chatId, users)` with `users` taken from the draft initialised at load, even when the operator did not touch that field (TelegramSection.tsx:112).",
+      "impact": "Trigger: two editors of the same file. The tab exists in every project window's Settings and on the welcome screen, so Desktop alone can have two open, and `keryx assistant rights set` / `telegram set-users` from a terminal is another. Window A saves a change: for example a class set to `never` for a project, or a user id removed from the allowed list. Window B, loaded earlier, then saves any other edit. A's change is overwritten without notice: the class goes back to its old level, or the removed user is put back in `allowedUserIds` and can press approval buttons again. The breaker and deadline keys in rights.json revert the same way. B reads back its own document and reports success; A still shows its now-false view.",
+      "suggested_fix": "Make the writes conditional. Send the loaded revision (rights: `view.revision`) and have `rights set` refuse when the file is not at that revision (a new `expectRevision` field or flag, checked inside the existing lock in rights-write.ts). Show the refusal as \"The rights changed since this tab loaded\" with a reload. For set-chat, re-read `config show` right before the write and send the stored `allowedUserIds` unless the operator changed that field, or add a CLI verb that sets the chat id alone. Add a test in which the fake api's stored revision moves between load and save and the save is refused.",
+      "evidence": "RightsEditor.tsx:717-724 loads `view`, `saved` and `draft` once, plus after its own save. :86 writes without a revision. rightsDraft.ts:70-76 drops `revision` and keeps `base`'s other keys. src/assistant/rights-write.ts:13-15 (revision one above the file it replaces, input revision replaced) and :104 (`withFileLock` covers the read-modify-write of the counter only). keryx ctx rg for `expect|if-revision|base-revision|--revision` in src/commands/assistant.ts and rights-write.ts: no match. TelegramSection.tsx:984-994 initialises the draft once (`initialized`), and :1023/:112 sends `userIdsOf(draft.users)` with the chat id. The plan and acceptance criteria do not address concurrent editors (no match for revision, stale or concurrent).",
+      "confidence": "high",
+      "reviewer": "review-highload",
+      "dedupe_key": "assistant-settings-stale-whole-value-overwrite",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src/assistant/settings/RightsEditor.tsx:86",
+          "apps/desktop/src/assistant/settings/rightsDraft.ts:76",
+          "apps/desktop/src/assistant/settings/TelegramSection.tsx:112"
+        ],
+        "enumeration_method": "Every write in AssistantSettingsApi (settings/api.ts:1173-1187), checked for whether it carries values the operator did not change. configSet: one changed key, and the CLI does a locked read-modify-write per key, so not affected. setToken, setTopic, setUsers: the changed field itself, not affected. setChat: chat id plus the loaded user list, affected. rightsSet: the whole document plus the loaded base keys, affected."
+      }
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "apps/desktop/src/acp/client.ts",
+      "line": 143,
+      "quote": "if (this.closed) return;",
+      "problem": "This is the view-side half of slice-03's assistant-takeover-replays-inflight-send-to-project, and it adds a trigger. Once the chat's client is closed, an `answerSendToProject` that is still running has its reply discarded (`reply` returns when closed). The host keeps the request in its pending set until a reply passes through `assistant_acp_send`. A takeover is one way to close the client. Unmounting the view is another: the welcome screen's Back button unmounts AssistantView, and its cleanup calls `l.client?.close`. So is `connect` re-entered on the same view (`scheduleReload` → \"gone\" → `connectRef.current()`, which calls `drop`).",
+      "impact": "Trigger: Back on the welcome Assistant view while an approved send_to_project waits for its project's session. The delivery still completes, but keryx never gets the answer and times out at 60 s. The request also stays pending, so the next view that attaches, even minutes later, replays it from `pendingRequests` and the project receives the text a second time.",
+      "suggested_fix": "Same remedy as slice-03 F-001 option A: the host answers send_to_project to keryx itself, keyed by request id, and keeps in-progress ids out of the snapshot. Add the unmount case to that fix's test.",
+      "evidence": "client.ts:140-155 (`reply` gives up while closed). useAssistantChat.ts:319-334 (unmount closes the client), :144-155 (`drop` closes it), :187-189 (`gone` → reconnect). App.tsx:165 (welcome Back unmounts AssistantView). assistant_chat.rs:378 hands `inner.pending.snapshot()` to the next attach.",
+      "confidence": "medium",
+      "reviewer": "review-highload",
+      "dedupe_key": "assistant-takeover-replays-inflight-send-to-project"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+      "line": 181,
+      "quote": "l.retry = window.setTimeout(() => {",
+      "problem": "While a turn another view started is still running, `session/load` is retried every `busyRetryMs` (2 s), with no cap and no backoff, until keryx stops answering `session-busy`.",
+      "impact": "Trigger: a takeover during a long turn, or one held on an approval card nobody answers. That is one refused load RPC (sync send on the main thread) and two reducer dispatches every 2 s for the length of the turn. No exhaustion and no stall: each refusal is cheap and the loop ends with the turn, the view, or a reconnect. The cost is wasted RPCs.",
+      "suggested_fix": "Optional: back off (2 s doubling to about 30 s). Or reload once when the turn ends: keryx's `session/update` stream carries the end of the turn even though the prompt reply belongs to another client's id.",
+      "evidence": "useAssistantChat.ts:178-191 (`scheduleReload` re-arms on `busy`); :285-292 (busy path). reducer.ts:1085-1092 / :1132-1134 (`loadStart`/`loadFailed` touch only `loading`, so a retry does not wipe the streamed transcript).",
+      "confidence": "high",
+      "reviewer": "review-highload",
+      "dedupe_key": "assistant-busy-reload-fixed-interval"
+    },
+    {
+      "id": "F-005",
+      "severity": "info",
+      "file": "apps/desktop/src/session/useAcpSession.ts",
+      "line": 1583,
+      "quote": "dispatch({ t: \"queueAdd\", sessionId, text });",
+      "problem": "A delivery to a project session that is running a turn goes into that session's composer queue and is reported `queued` at once. The host then frees the delivery's slot, so its cap (MAX_DELIVERIES_PER_VIEW, 16) bounds only texts still waiting to be taken. It does not bound the session queue they end up in, which has no cap of its own.",
+      "impact": "What grows it: approved send_to_project calls to a project whose turn keeps running. Each send needs the operator's approval (assistant-tools.ts: \"The operator approves the send\"), so growth is at human pace. No failure at any rate the code admits.",
+      "suggested_fix": "Optional: cap the delivered texts waiting in one session's queue (for example the same 16) and answer `queue-full` above that.",
+      "evidence": "useAcpSession.ts:1580-1585 (`queuePrompt`), sendToProject.ts:425-426 (`queued: true` reported as final), assistant_chat.rs:256-267 (`finish_delivery` pops the slot).",
+      "confidence": "medium",
+      "reviewer": "review-highload",
+      "dedupe_key": "assistant-delivered-queue-unbounded"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [
+    "slice-03 F-002 (delivery timer after take), view half confirmed. useAssistantDeliveries.ts runs take, then `await deliverToSession`, then `await assistantDeliveryResult`, and ignores its boolean. Taking does not claim, and `newSession()` has no deadline of its own. Nothing new to file; the fix there should also surface a `false` result.",
+    "slice-03 F-003 (owner vs start epoch), view half: `onDetached` → `drop` + `detached` and a start error → `exited` are as described there. The view adds no mitigation and nothing new to file."
+  ],
+  "slices": ["slice-04"],
+  "stats": { "blocker": 0, "major": 2, "minor": 0, "info": 3 }
+}
+```
+
+## High-Load Review
+Scope: branch feat/assistant-chat-agent, base 2fb767a16, head 170188e42, diff mode, slice-04 read in full. Opened at head for counterpart checks: apps/desktop/src-tauri/src/assistant_chat.rs (attach, agent_line, delivery queue, commands), apps/desktop/src-tauri/src/projects.rs (show_project_for_assistant, release), apps/desktop/src/App.tsx (mount points of AssistantView and useAssistantDeliveries), apps/desktop/src/acp/client.ts (reply, close), apps/desktop/src/session/agentRequests.ts, apps/desktop/src/session/reducer.ts (load and queue), src/assistant/rights-write.ts and config-write.ts (locking), src/acp/assistant-tools.ts (approval). Load profile: not provided. The concrete triggers used are a takeover during a running turn, two settings editors of the same file, an unmount during an in-flight send, a long turn held by another view, and repeated approved sends to a busy project.
+Test evidence: research-evidence/verify-tests-to-run-1.txt is present but ends mid-run with no pass/fail summary. The visible failures are the known local git-template refusals in src/commands/agents-external-*.test.ts. No tests were run (exec_budget_s 0).
+
+Summary: The view side keeps its own queues bounded and single-flight. It breaks in two places. The takeover handoff refuses agent requests that arrive before the session id is known (F-001). The settings tab overwrites another editor's saved rights or allowed users, because its writes are not conditional on what it loaded (F-002). Stats: blocker 0 | major 2 | minor 0 | info 3.
+
+Findings:
+- CLI / Multi-Session: F-002 (major): stale whole-value writes from Settings → Assistant overwrite a concurrent editor's saved change.
+- Concurrency & Races: F-001 (major): live permission and ask_user requests are answered `cancelled` during a takeover; F-003 (info): a closed client drops the send_to_project answer, so the slice-03 replay also follows an unmount.
+- Resources: None detected.
+- Caching: None detected (no cache in the slice).
+- Lock Contention: None detected. The settings writes run as separate CLI processes under the file locks, and the view only awaits them.
+- Async / Queues: F-005 (info): delivered texts leave the host's cap and join the session's queue, which has no cap.
+- Retry / Timeout / Circuit Breaker: F-004 (info): the busy reload retries every 2 s with no cap.
+- Idempotency & Distributed Invariants: F-003 (info, same root as slice-03 F-001).
+
+Clean Areas:
+- Part 0: one listener set per connection. `connect` unlistens the previous set, a superseded `listen` unsubscribes itself, and unmount and restart clear it. Restart is single-flight (`restarting`). The settings Start/Stop button is disabled while running, and the CLI daemon is a singleton under `assistant.lock`. `listen` is window-scoped by default, so the chat's events reach only the owning webview.
+- Part A: the delivery consumer runs one at a time per view (`running`/`missed`). It re-takes after every report and stops on an empty take. `finish_delivery` answers only the head with the matching id, so a late report cannot settle the wrong text. Prompt sends are guarded by `l.turn` and `busy` synchronously, and the queue arbiter shifts only after `sendPrompt` returns true. ModelTiming writes one changed key at a time, and config-write.ts does each read-modify-write under its lock.
+- Part B: session/update batching is bounded (one frame or 250 ms), and timers are cleared on unmount. The take keeps no reference to a closed view's surface beyond `latest`.
+- Part E: the host caps waiting deliveries (16 per view) and pending requests (256); see F-005 for the session queue.
+- Part F: `initialize` has a 30 s deadline, and each settings verb has a host timeout (slice-03). No unbounded retry other than F-004.
+- Parts C and D: not applicable.
+
+Routing audit: graph_used: no (not-relevant: the slice and its counterparts are named files); wiki_used: no (not-relevant: the brief, the flow's plan and acceptance criteria give the contract); ctx_used: yes (keryx ctx rg/read for every search and the evidence read); raw_rg_used: no. One `awk` for exact quote line numbers and one `tail` of the evidence file's end were run raw, each marked `keryx:raw`.

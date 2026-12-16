@@ -7,9 +7,30 @@ registerDom();
 const { desktopVersion, settingsGet } = await import("../platform/commands");
 assert.equal(await desktopVersion(), buildVersion, "Browser builds use the release manifest version");
 const { mockIPC, clearMocks } = await import("@tauri-apps/api/mocks");
-mockIPC((cmd) => {
+// The Assistant tab's host commands (the bundled `keryx assistant` verbs), recorded so a scenario can show
+// that the tab asks nothing of a project.
+const assistantCalls: string[] = [];
+const rightsView = {
+  schemaVersion: 1, outcome: "ok", path: "/data/assistant/rights.json", source: "file", revision: 3, rightsVersion: 9,
+  floorClasses: ["publish"], rights: { version: 1, revision: 3, default: "suggest-only", classes: {}, projects: {} },
+};
+const configView = {
+  schemaVersion: 1, outcome: "ok", path: "/data/assistant/config.json", source: "file",
+  config: { deadlineSeconds: 300, tiers: { triage: "light", judgement: "standard" }, breaker: { consecutive: 3, flood: 20 },
+    telegram: { chatId: -100777, allowedUserIds: [11, 12], topicName: "Ops desk" } },
+};
+mockIPC((cmd, args) => {
   if (cmd === "plugin:app|version") return "4.3.2";
   if (cmd === "settings_get") return { keryxSource: "auto", customPath: null, recentProjects: [] };
+  if (cmd === "assistant_status") {
+    assistantCalls.push(cmd);
+    return { running: false, pid: null, telegram: "not-configured", tokenSet: true, sourcesCovered: [], sessions: [], pending: [] };
+  }
+  const action = (args as { action?: { type?: string } } | undefined)?.action;
+  if (cmd === "assistant_settings" && (action?.type === "rightsShow" || action?.type === "configShow")) {
+    assistantCalls.push(`${cmd}:${action.type}`);
+    return { ok: true, exitCode: 0, stdout: JSON.stringify(action.type === "rightsShow" ? rightsView : configView), stderr: "" };
+  }
   throw new Error(`Unexpected host command: ${cmd}`);
 });
 
@@ -73,7 +94,7 @@ try {
   await check("Tabs switch by keyboard and keep the Desktop draft", async () => {
     await openSettings();
     assert.deepEqual(Array.from(host.querySelectorAll('[role="tab"]')).map((el) => el.textContent),
-      ["Appearance", "Projects", "Sessions", "Routing", "Integrations", "Desktop"]);
+      ["Appearance", "Projects", "Sessions", "Routing", "Integrations", "Assistant", "Desktop"]);
     await key(tab("Appearance"), "ArrowDown");
     assert.equal(tab("Projects").getAttribute("aria-selected"), "true");
     assert.equal(document.activeElement, tab("Projects"));
@@ -157,6 +178,51 @@ try {
     await settle();
     assert.equal((sent.at(-1)![1] as { tiers: { revision: string } }).tiers.revision, "r2");
     assert.equal(activePanel().querySelector('[role="alert"]')?.textContent, "routing settings revision conflict; read the settings again before writingReload saved settings");
+  });
+
+  await check("The Assistant tab is in both windows' Settings and loads from the bundled keryx alone, with no project", async () => {
+    const { AssistantSettings } = await import("../assistant/settings/AssistantSettings");
+    const { RoutingSettings } = await import("../shell/RoutingSettings");
+    const settle = async () => {
+      for (let i = 0; i < 5; i += 1) await act(async () => { await new Promise(resolve => setTimeout(resolve)); });
+    };
+    const loaded = () => {
+      const panel = activePanel().textContent ?? "";
+      assert.match(panel, /Stopped/);
+      assert.match(panel, /Telegram: the assistant's own bot/);
+      assert.match(panel, /Bot token: set/);
+      assert.match(panel, /Model and timing/);
+      assert.match(panel, /Revision 3/);
+      const value = (label: string) => Array.from(activePanel().querySelectorAll("label"))
+        .find(el => el.querySelector(".field-label")?.textContent === label)?.querySelector<HTMLInputElement>("input, select")?.value;
+      assert.deepEqual(["Chat id", "Allowed user ids", "Topic name", "Triage tier", "Judgement tier", "Deadline (seconds)"].map(value),
+        ["-100777", "11, 12", "Ops desk", "light", "standard", "300"], "The fields show the saved settings");
+      assert.deepEqual([...assistantCalls].sort(), ["assistant_settings:configShow", "assistant_settings:rightsShow", "assistant_status"]);
+    };
+
+    // The welcome screen's shape: no project, no keryx session, no routing form.
+    assistantCalls.length = 0;
+    await act(() => root.render(<SettingsView onBack={() => {}} projects={<p>Projects</p>} integrations={<p>GitHub connector</p>}
+      assistant={<AssistantSettings />} />));
+    assert.deepEqual(assistantCalls, [], "The tab loads only when it is opened");
+    await act(() => tab("Assistant").click());
+    await settle();
+    loaded();
+
+    // The project window's shape: the same tab, and nothing is asked of the project's keryx.
+    await act(() => root.render(null));
+    assistantCalls.length = 0;
+    const projectRpc: string[] = [];
+    const rpc = async <T,>(method: string): Promise<T> => {
+      projectRpc.push(method);
+      throw new Error(`${method}: no project rpc in this scenario`);
+    };
+    await act(() => root.render(<SettingsView agentVersion="8.7.6" onBack={() => {}} initialTab="assistant"
+      routing={<RoutingSettings cwd="/work/project" models={[]} rpc={rpc} />} projects={<p>Projects</p>}
+      integrations={<p>GitHub connector</p>} assistant={<AssistantSettings />} />));
+    await settle();
+    loaded();
+    assert.deepEqual(projectRpc, []);
   });
 
   await check("Close and Escape leave Settings, with initial focus on Close", async () => {

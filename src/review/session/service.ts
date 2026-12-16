@@ -3,13 +3,17 @@ import path from "node:path";
 import { verifyVisiblePullNumbers } from "../board-badge-read";
 import { boardGraphql, projectGithubConnection, verifyGithubBindingUnchanged, type GithubConnection } from "../board-github";
 import { readDeskReviewerProgress } from "../desk-reviewer-progress";
-import { DeskRunStore, deskRunRoot } from "../desk-run-store";
+import { DeskRunStore, deskRunRoot, type Attempt } from "../desk-run-store";
+import { finalizeSettledSessionAttempts } from "../session-progress-comment";
 import type { DeskRun, DeskRunKey } from "../desk-run-types";
 import type { SessionReviewSummary } from "./contract";
 import { listReviewStates, type ReviewRecord } from "../review-state";
 import { recordMatches, roundAttempts } from "../review-state-rows";
 
-export { hasReadySoloReview, listReviewStates, stopManagedReviewRound } from "../review-state";
+import { resumeManagedReviewRound } from "../review-state";
+import type { ManagedReviewTarget } from "../review-state-id";
+
+export { hasReadySoloReview, listReviewStates, resumeManagedReviewRound, stopManagedReviewRound } from "../review-state";
 // The launch settings a host sends with a session review's turn, for the ACP server that receives and keeps them.
 export { parseDeskReviewOptions, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../desk-run-options";
 
@@ -97,14 +101,61 @@ export function reviewBelongsToSession(cwd: string, sessionId: string, attemptId
   }
 }
 
-/** Session teardown must succeed even if its optional review registry is unavailable. */
-export function settleSessionReviews(cwd: string, sessionId: string, activeTokens?: readonly string[]): void {
+/**
+ * Session teardown must succeed even if its optional review registry is unavailable. The PR progress comment of each
+ * draft it settles is finalized in the background (KER-18); the returned promise is for callers and tests that wait.
+ */
+export function settleSessionReviews(cwd: string, sessionId: string, activeTokens?: readonly string[],
+  finalize: SettledSessionFinalizer = finalizeSettledSessionAttempts): Promise<void> {
+  let settled: Attempt[] = [];
+  let directory: (id: string) => string = () => "";
   try {
-    if (!existsSync(path.join(deskRunRoot(), "runs.sqlite"))) return;
+    if (!existsSync(path.join(deskRunRoot(), "runs.sqlite"))) return Promise.resolve();
     const store = new DeskRunStore();
-    try { store.settleSessionDrafts(cwd, sessionId, undefined, activeTokens); } finally { store.close(); }
+    try {
+      settled = store.settleSessionDrafts(cwd, sessionId, undefined, activeTokens);
+      const root = store.root;
+      directory = (id) => path.join(root, "attempts", id);
+    } finally { store.close(); }
   } catch { /* Review tracking is best effort at turn and task completion. */ }
+  if (!settled.length) return Promise.resolve();
+  return finalize(settled, directory).then(() => undefined, () => undefined);
 }
+
+/**
+ * An operator continued a managed review: its paused review.json round goes back to work and the session's settled
+ * runs.sqlite draft for the range runs again, so Desktop stops showing the review as paused. Best effort and
+ * independent: neither a failure nor a round another session owns is an error. The PR progress comment the settle
+ * finalized as paused goes back to in progress (KER-18) in the background: the turn never waits on GitHub. Returns
+ * what it resumed, and the comment update, for callers and tests.
+ */
+export async function resumeSessionReview(cwd: string, sessionId: string, target: ManagedReviewTarget, ownsSession: () => boolean,
+  logError: (message: string) => void = () => undefined,
+  mirror: SettledSessionFinalizer = finalizeSettledSessionAttempts): Promise<{ round: boolean; drafts: string[]; progress: Promise<void> }> {
+  const failed = (what: string) => (error: unknown) => logError(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+  let round = false;
+  try { round = await resumeManagedReviewRound(cwd, sessionId, target, ownsSession); }
+  catch (error) { failed("could not resume the session review round")(error); }
+  let drafts: string[] = [];
+  let resumed: Attempt[] = [];
+  let directory: (id: string) => string = () => "";
+  try {
+    if (ownsSession() && existsSync(path.join(deskRunRoot(), "runs.sqlite"))) {
+      const store = new DeskRunStore();
+      try {
+        drafts = store.resumeSessionDrafts(cwd, sessionId, { baseSha: target.baseSha, headSha: target.headSha });
+        resumed = drafts.flatMap((id) => store.byId(id) ?? []);
+        const root = store.root;
+        directory = (id) => path.join(root, "attempts", id);
+      } finally { store.close(); }
+    }
+  } catch (error) { failed("could not resume the session review draft")(error); }
+  // A running attempt mirrors as `in_progress`; the same entry point finalizes the settled ones.
+  const progress = resumed.length ? mirror(resumed, directory).then(() => undefined, () => undefined) : Promise.resolve();
+  return { round, drafts, progress };
+}
+
+export type SettledSessionFinalizer = (attempts: Attempt[], directory: (attemptId: string) => string) => Promise<unknown>;
 
 export async function readVisibleSessionReviews(cwd: string, sessionId: string, detailed = false,
   connection = () => projectGithubConnection(cwd),

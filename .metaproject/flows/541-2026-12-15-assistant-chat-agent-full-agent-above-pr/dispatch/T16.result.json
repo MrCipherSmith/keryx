@@ -1,0 +1,133 @@
+{
+  "task_id": "task-16",
+  "task_name": "Fix review r1: assistant ACP queued delivery result, bounded project refresh, own chat model, R21/spec 6.1 amendment",
+  "task_type": "fix",
+  "status": "success",
+  "description": "F-004: project_session_send reports a queued delivery as sent:false, queued:true with a note. F-027: the assistant tools read the registry through a bounded async refresh (src/acp/assistant-project-refresh.ts); a path that does not answer in 2 s keeps its last recorded state and is marked stale; the pre-approval refusal reads the registry file without any stat. F-064: assistant profile starts on chat.provider/chat.model when set (flags win) and saves a picked model there, never to the shell's saved selection. F-022: R21, spec 6.1, PRD risk and non-goal, README and plan decision 2 amended to say the chat keeps the full shell roster under the permission mode; package docs bumped to 0.3.1.",
+  "files_modified": [
+    "src/acp/assistant-tools.ts",
+    "src/acp/assistant-tools.test.ts",
+    "src/acp/server.ts",
+    "src/commands/acp.ts",
+    "src/commands/acp.test.ts",
+    "docs/requirements/keryx-operator-assistant/README.md",
+    "docs/requirements/keryx-operator-assistant/implementation-plan.md",
+    "docs/requirements/keryx-operator-assistant/prd.md",
+    "docs/requirements/keryx-operator-assistant/specification.md"
+  ],
+  "files_created": [
+    "src/acp/assistant-project-refresh.ts"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "not run separately; tsc clean",
+  "type_check_result": "pass (bun run typecheck, tsc --noEmit, exit 0)",
+  "test_result": "targeted: src/acp/assistant-tools.test.ts + src/commands/acp.test.ts 48 passed, 0 failed (F-004 x2, F-027 x3, F-064 x4 new). Full bun test src/acp: 875 passed, 69 failed: 67 are 'git commit refusing: author email' from the ~/.git-templates hook (environmental, child-channel tempRepo tests); the other 2 (flow 296 AC1, T14 revive) timed out under load and pass in isolation (7 passed). bun run docs:check: 67 passed, 0 failed, links ok.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all",
+  "skill_drift": "none",
+  "noticed_not_touched": [
+    {
+      "what": "src/acp/child-channel*.test.ts tempRepo tests fail locally on the git template hook refusing the test author email; 67 failures, environmental",
+      "where": "src/acp/child-channel.test-helpers.ts:155"
+    }
+  ],
+  "assumptions": [
+    "chat.provider and chat.model are used only as a pair (the Desktop and rememberModel always write both); a half-set pair falls back to the shell's selection",
+    "A model picked in the chat does not save its baseUrl: the config has no key for it, so the provider's endpoint comes from the shell's saved per-provider settings as for any flag-less start"
+  ],
+  "behavior_changes": [
+    {
+      "description": "project_session_send's pre-approval refusal (project missing on disk) now reads the registry's last recorded state without checking the path; a project that vanished since it was recorded is refused after the approval (before anything is sent) instead of before it.",
+      "user_visible": true,
+      "needs_operator": false,
+      "alternatives": [
+        "keep a synchronous stat in the pre-approval check (rejected: it is the call F-027 bounds, and refuseBeforeApproval is synchronous in the harness)"
+      ]
+    },
+    {
+      "description": "projects_list rows may carry stale: true and a warning when a registered path did not answer within 2 s; the row keeps its last recorded state.",
+      "user_visible": true,
+      "needs_operator": false,
+      "alternatives": [
+        "report the state as 'unknown' (rejected: a third state value would change the row contract Desktop reads)"
+      ]
+    }
+  ],
+  "not_touched": [
+    {
+      "path": "src/acp/session.ts",
+      "reason": "no change needed: the roster and root pin are untouched by these findings"
+    },
+    {
+      "path": "src/acp/profile.ts",
+      "reason": "no change needed"
+    },
+    {
+      "path": "src/acp/shell-roster.ts",
+      "reason": "F-022 was dismissed by the operator (amend the docs, keep the roster); no code change"
+    },
+    {
+      "path": "src/acp/assistant-profile.test.ts",
+      "reason": "no change needed: the root pin is not part of these findings"
+    }
+  ],
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
+      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
+      "how": "read"
+    }
+  ],
+  "notes": "Tests pin findings: F-004 -> assistant-tools.test.ts 'F-004' describe (wire test queued:true, plus sent:true control); F-027 -> 'F-027' describe (listProjectsBounded stale + missing, wire test with a hanging path through the assistantProjectRefresh seam); F-064 -> src/commands/acp.test.ts 'F-064' describe (rememberModelFor writes chat keys not auth.json, shell/editor unchanged, unset selection, start on chat keys with flags winning); F-022 -> docs only, docs:check green. Red check: with the F-004 branch disabled and the refresh seam bypassed, both wire tests fail; the F-064 and bounded-refresh unit tests fail on head by importing symbols that did not exist. suggested_fix diverged: F-027 - the verifier suggested loadProjectRegistry plus a stat of only the matched entry; refuseBeforeApproval is synchronous in the harness (src/commands/agent.ts), so the pre-approval lookup reads the registry file with no stat and invoke does the bounded async refresh. suggested_fix diverged: F-004 - Desktop-side refusal of a paused queue is out of scope (apps/desktop owned by another task); only the keryx half was done. Tests use 50 ms deadlines through the timeoutMs seam, the deadline being the behaviour under test. The abandoned stat of a hung path holds one libuv thread until the mount answers. The 'rules read' entries: all eleven must_read files were opened (excerpts of the longer ones)."
+}

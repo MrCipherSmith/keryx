@@ -28,10 +28,10 @@ import type { BotApi } from "../remote/types";
 import { createAssistantProvider, type AnswerProvider } from "./answer-provider";
 import { listPending, recoverPending } from "./broker";
 import { readLiveTelegram, startTelegramPoller } from "./callbacks";
-import { loadAssistantConfig } from "./config";
+import { currentDeadlineMs, loadAssistantConfig } from "./config";
 import { escalatePending, type EscalationReport } from "./escalation";
 import { resolveAssistantModel, type AssistantModelDeps, type AssistantModelResolution } from "./model-tier";
-import { assistantLockPath, assistantPidPath, ensureAssistantDir } from "./paths";
+import { assistantLockPath, assistantPidPath, assistantTelegramStatePath, ensureAssistantDir } from "./paths";
 import { listLiveSessions, type FeedRow, type FeedSource, type FeedSourceReport, type SessionFeedDeps } from "./session-feed";
 import { loadAssistantBot, telegramStatus, type TelegramStatus } from "./telegram-config";
 import type { AssistantRequest } from "./types";
@@ -202,23 +202,34 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
   const pollMs = Math.max(1, options.pollMs ?? DEFAULT_POLL_MS);
   let ticks = 0;
   let telegram: TelegramRuntime | undefined;
-  let telegramBase: TelegramTick;
+  let telegramBase: TelegramTick = { state: "not-configured" };
+  let reportedState: TelegramTick["state"] | undefined;
   try {
     writeOwnerOnlyFileAtomic(assistantPidPath(options.dir), `${pid}\n`);
 
-    const bot = loadAssistantBot(options.dir, {
-      ...(options.bot === undefined ? {} : { api: options.bot }),
-      ...(options.hostname === undefined ? {} : { hostname: options.hostname }),
-    });
     // The chat and the allowlist are re-read from config.json on every press and every tick, never held
     // from start: `keryx assistant telegram set-chat` takes effect in a running assistant at once, and a
     // config that cannot be read allows no press and posts nothing (fail closed).
     const liveTelegram = () => readLiveTelegram(options.dir, options.hostname);
-    if (bot.ok) {
+    // The deadline too, the way every session reads it when it asks (review r1 F-015).
+    const liveDeadlineMs = (): number => currentDeadlineMs(options.dir);
+    /**
+     * Start the Telegram loop, or say why it cannot run now. Tried at start and on every later poll while it is
+     * not running, so a token, chat or poller lock that appears after the start needs no restart (review r1 F-016).
+     */
+    const connectTelegram = (): void => {
+      const bot = loadAssistantBot(options.dir, {
+        ...(options.bot === undefined ? {} : { api: options.bot }),
+        ...(options.hostname === undefined ? {} : { hostname: options.hostname }),
+      });
+      if (!bot.ok) {
+        telegramBase = { state: bot.reason === "invalid" ? "invalid" : "not-configured", detail: bot.detail };
+        return;
+      }
       const started = startTelegramPoller({
         bot: bot.bot,
         telegram: liveTelegram,
-        deadlineMs: config.config.deadlineSeconds * 1000,
+        deadlineMs: liveDeadlineMs,
         pid,
         isAlive,
         ...(options.dir === undefined ? {} : { dir: options.dir }),
@@ -231,12 +242,28 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
       } else {
         telegramBase = { state: "lock-held", detail: started.reason };
       }
-    } else {
-      telegramBase = { state: bot.reason === "invalid" ? "invalid" : "not-configured", detail: bot.detail };
-    }
+    };
+    /** Publish the Telegram state for the relay probe when it changes; a write that fails is retried next poll. */
+    const reportTelegramState = (state: TelegramTick["state"]): void => {
+      if (state === reportedState) return;
+      try {
+        writeTelegramRuntime(options.dir, { pid, state });
+        reportedState = state;
+      } catch {
+        options.onTelegramEvent?.("state-write-failed", state);
+      }
+    };
     const provider = options.provider ?? createAssistantProvider({ ...(options.dir === undefined ? {} : { dir: options.dir }), isStopped: aborted });
 
     while (!aborted()) {
+      if (telegram === undefined) {
+        try {
+          connectTelegram();
+        } catch (error) {
+          // Retried next poll; the loop keeps recovering rows meanwhile.
+          telegramBase = { state: "invalid", detail: `the Telegram loop could not start: ${error instanceof Error ? error.message : String(error)}` };
+        }
+      }
       const first = ticks === 0;
       let tick: AssistantTick;
       try {
@@ -255,7 +282,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
                   bot: telegram.bot,
                   telegram: current,
                   provider,
-                  deadlineMs: config.config.deadlineSeconds * 1000,
+                  deadlineMs: liveDeadlineMs(),
                   isStopped: aborted,
                   ...(options.dir === undefined ? {} : { dir: options.dir }),
                   ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
@@ -275,6 +302,8 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
           tick.error = error instanceof Error ? error.message : String(error);
         }
       }
+      // A poll that failed before Telegram ran says nothing about it being live.
+      reportTelegramState(tick.error === undefined ? (tick.telegram?.state ?? "not-configured") : "not-configured");
       ticks += 1;
       options.onTick?.(tick);
       await sleep(pollMs, options.signal);
@@ -283,8 +312,45 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
   } finally {
     // The Telegram loop stops first: it holds its own lock, and no press may land after this process is gone.
     await telegram?.started.stop();
+    removeTelegramRuntimeIfOwnedBy(options.dir, pid);
     removeIfOwnedBy(assistantPidPath(options.dir), pid);
     removeIfOwnedBy(assistantLockPath(options.dir), pid);
+  }
+}
+
+/** What the running assistant's Telegram loop is doing, as that process last wrote it. */
+interface TelegramRuntimeState {
+  pid: number;
+  state: TelegramTick["state"];
+}
+
+const TELEGRAM_TICK_STATES: readonly TelegramTick["state"][] = ["not-configured", "invalid", "lock-held", "active", "conflict"];
+
+function writeTelegramRuntime(dir: string | undefined, runtime: TelegramRuntimeState): void {
+  writeOwnerOnlyFileAtomic(assistantTelegramStatePath(dir), `${JSON.stringify(runtime)}\n`);
+}
+
+/** The state file, or undefined when it is absent or not one this module wrote. */
+function readTelegramRuntime(dir: string | undefined): TelegramRuntimeState | undefined {
+  const read = readConfigFile(assistantTelegramStatePath(dir));
+  if (!read.ok) return undefined;
+  try {
+    const value: unknown = JSON.parse(read.text);
+    if (typeof value !== "object" || value === null || !("pid" in value) || !("state" in value)) return undefined;
+    const { pid, state } = value;
+    if (typeof pid !== "number" || !Number.isInteger(pid) || !(TELEGRAM_TICK_STATES as readonly unknown[]).includes(state)) return undefined;
+    return { pid, state: state as TelegramTick["state"] };
+  } catch {
+    return undefined;
+  }
+}
+
+function removeTelegramRuntimeIfOwnedBy(dir: string | undefined, pid: number): void {
+  if (readTelegramRuntime(dir)?.pid !== pid) return;
+  try {
+    unlinkSync(assistantTelegramStatePath(dir));
+  } catch {
+    // Already gone.
   }
 }
 
@@ -318,6 +384,24 @@ export interface AssistantStatus {
 function runningPid(dir: string | undefined, isAlive: (pid: number) => boolean): number | null {
   const pid = readPid(assistantPidPath(dir));
   return Number.isInteger(pid) && isAlive(pid) ? pid : null;
+}
+
+/**
+ * Whether a relayed request can reach the operator now (flow 541, R22): the assistant process is running for
+ * this directory and that process reports its own Telegram loop `active` (review r1 F-016). Configured files
+ * are not enough: a loop that is not running, lost its lock, or ended on a conflict posts nothing. Anything
+ * unreadable counts as unavailable, so the chat card alone decides (R6).
+ */
+export function assistantRelayAvailable(dir?: string, isAlive: (pid: number) => boolean = processIsAlive): boolean {
+  try {
+    const pid = runningPid(dir, isAlive);
+    if (pid === null) return false;
+    const runtime = readTelegramRuntime(dir);
+    return runtime !== undefined && runtime.pid === pid && runtime.state === "active";
+  } catch {
+    // An unreadable pid or config file: nobody is there to post the request, so the relay stays out of the race.
+    return false;
+  }
 }
 
 /** Read-only snapshot: is it running, which sessions it sees, from which sources, and what is pending. */

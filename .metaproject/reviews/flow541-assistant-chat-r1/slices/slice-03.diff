@@ -1,0 +1,2989 @@
+--- apps/desktop/dev/bridge.ts
+@@ 1,40 @@
+ // Browser dev mode bridge: a local stand-in for the Tauri Rust core.
+ //
+ // `bun run dev:browser` starts this next to Vite. The web view (only in a Vite
+ // dev build, outside Tauri) connects to ws://127.0.0.1:1421 and calls the same
+ // commands the Rust core exposes:
+ //
+ //   acp_start(cwd, noProfile) / acp_send(message) / acp_stop()
+ //   settings_get / settings_set / settings_add_recent / version_check(found)
+ //   app_update_check (always null: dev mode runs no Keryx.app) / app_update_run (refused)
+ //   flows_list(cwd) / flows_get(cwd, dir) / flows_action(cwd, dir, action) / flows_watch(cwd)
++//   assistant_status / assistant_settings(action)
++//   assistant_acp_start / assistant_acp_send(message) / assistant_acp_stop
++//   assistant_send_to_project(project, text, newSession) / assistant_take_delivery / assistant_delivery_result(id, ...)
+ //
+ // and receives the same events: acp://message, acp://exit, acp://error,
+-// flows://changed. One WebSocket connection is one "window" with its own
+-// keryx process. Development only: it listens on loopback and is never bundled.
++// flows://changed, assistant://message|exit|error|detached|delivery. One
++// WebSocket connection is one "window" with its own keryx process; the
++// assistant chat is one process for the whole bridge, driven by the
++// connection that last started it (src-tauri/src/assistant_chat.rs).
++// Development only: it listens on loopback and is never bundled.
+ 
+ import { readGitInfo } from "./gitInfo";
+ import { reviewBoardArgs } from "./reviewBoard";
+ import { existsSync, readdirSync, readFileSync, realpathSync, statSync, mkdirSync, writeFileSync } from "node:fs";
+ import { rmSync } from "node:fs";
+ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+ import { execFile } from "node:child_process";
+ import { promisify } from "node:util";
+ import { homedir, tmpdir } from "node:os";
+ import { basename, isAbsolute, join, resolve, sep } from "node:path";
+ import type { ServerWebSocket, Subprocess } from "bun";
+ import { createChatAttachmentStore, type ChatOwner } from "./chatAttachments";
+ import { githubRepositoryFromOrigin } from "../src/lib/githubPr";
+ 
+ import { reviewWatcherArgs, reviewRuleArgs } from "./reviewWatcher";
+ import { reviewRunArgs } from "./reviewRun";
+ import { parsePublicationRequest, publicationArgs } from "../../../src/commands/review-desk-publish";
+ import { SAFE_BUN_SPAWN_ARGS } from "../../../src/lib/safe-exec";
+ import { parseExplorerRequest } from "../../../src/integrations/metaproject-explorer-contract";
+ 
+
+--- apps/desktop/dev/bridge.ts
+@@ 547,847 @@
+   void pumpLines(proc.stderr, (line) => {
+     process.stderr.write(`[keryx] ${line}\n`);
+     stderrTail = `${stderrTail}${line}\n`.slice(-4000);
+   });
+   void proc.exited.then((code) => {
+     if (conn.gen !== gen) return;
+     conn.proc = null;
+     emit(ws, "acp://exit", { code, stderrTail });
+   });
+ 
+   return {
+     keryxPath: cmd.join(" "),
+     source: settings.keryxSource,
+     note: "Browser dev mode: keryx runs under dev/bridge.ts, not the Tauri core.",
+     logPath: "(bridge stderr)",
+     minKeryxVersion: MIN_KERYX_VERSION,
+     canFallBack: false,
+   };
+ }
+ 
++// ---- the assistant chat (flow 541, T10): one `keryx acp --profile assistant` for the bridge ------------------
++//
++// Mirrors src-tauri/src/assistant_chat.rs: the connection that last called assistant_acp_start drives the process
++// (receives its lines, may send); unanswered agent → client requests are handed to a new driver. The native app runs
++// the bundled keryx; the bridge runs KERYX_DEV_CMD like every other dev session.
++
++const connections = new Set<ServerWebSocket<Conn>>();
++
++const assistantChat = {
++  proc: null as Subprocess<"pipe", "pipe", "pipe"> | null,
++  gen: 0,
++  owner: null as ServerWebSocket<Conn> | null,
++  pending: new Map<string, string>(),
++  info: null as Json | null,
++};
++
++const NOT_ASSISTANT_OWNER = "The assistant chat is open in another view; open it here again to continue.";
++
++function assistantWorkspace(): string {
++  const home = process.env.KERYX_HOME || homedir();
++  return join(home, ".keryx", "assistant");
++}
++
++/** The JSON-RPC id of `msg` as a map key, when it has one. */
++function rpcKey(msg: Json): string | null {
++  return msg.id === undefined || msg.id === null ? null : JSON.stringify(msg.id);
++}
++
++function trackAgentLine(msg: Json | null, line: string): void {
++  if (!msg || typeof msg.method !== "string") return;
++  const key = rpcKey(msg);
++  if (key !== null) {
++    assistantChat.pending.delete(key);
++    if (assistantChat.pending.size >= 256) assistantChat.pending.delete(assistantChat.pending.keys().next().value as string);
++    assistantChat.pending.set(key, line);
++  } else if (msg.method === "$/cancel_request") {
++    const id = (msg.params as Json | undefined)?.requestId;
++    if (id !== undefined) assistantChat.pending.delete(JSON.stringify(id));
++  }
++}
++
++function assistantChatStart(ws: ServerWebSocket<Conn>): Json {
++  const previous = assistantChat.owner;
++  assistantChat.owner = ws;
++  if (previous && previous !== ws) emit(previous, "assistant://detached", { owner: "another browser tab" });
++  if (assistantChat.proc && assistantChat.info) {
++    return { ...assistantChat.info, attached: true, pendingRequests: [...assistantChat.pending.values()] };
++  }
++  const workspace = assistantWorkspace();
++  mkdirSync(workspace, { recursive: true, mode: 0o700 });
++  const proc = Bun.spawn([...KERYX_CMD, "acp", "--profile", "assistant"], { cwd: workspace, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
++  const gen = ++assistantChat.gen;
++  assistantChat.proc = proc;
++  assistantChat.pending.clear();
++  let stderrTail = "";
++  void pumpLines(proc.stdout, (line) => {
++    if (assistantChat.gen !== gen) return;
++    let msg: Json | null = null;
++    try {
++      msg = JSON.parse(line) as Json;
++    } catch {
++      /* not JSON: forwarded as is */
++    }
++    if (msg && msg.method === "fs/read_text_file" && msg.id !== undefined) {
++      let reply: Json;
++      try {
++        reply = { jsonrpc: "2.0", id: msg.id, result: readTextFile(realpathSync(workspace), (msg.params ?? {}) as Json) };
++      } catch (e) {
++        const err = e as Error & { code?: number };
++        reply = { jsonrpc: "2.0", id: msg.id, error: { code: err.code ?? -32603, message: err.message } };
++      }
++      proc.stdin.write(`${JSON.stringify(reply)}\n`);
++      proc.stdin.flush();
++      return;
++    }
++    trackAgentLine(msg, line);
++    if (assistantChat.owner) emit(assistantChat.owner, "assistant://message", line);
++  });
++  void pumpLines(proc.stderr, (line) => {
++    process.stderr.write(`[keryx assistant] ${line}\n`);
++    stderrTail = `${stderrTail}${line}\n`.slice(-4000);
++  });
++  void proc.exited.then((code) => {
++    if (assistantChat.gen !== gen) return;
++    assistantChat.proc = null;
++    assistantChat.pending.clear();
++    if (assistantChat.owner) emit(assistantChat.owner, "assistant://exit", { code, stderrTail });
++  });
++  assistantChat.info = {
++    keryxPath: KERYX_CMD.join(" "),
++    source: "bundled",
++    note: "Browser dev mode: the assistant chat runs KERYX_DEV_CMD, not the bundled keryx.",
++    logPath: "(bridge stderr)",
++    minKeryxVersion: MIN_KERYX_VERSION,
++    canFallBack: false,
++  };
++  return { ...assistantChat.info, attached: false, pendingRequests: [] };
++}
++
++function assistantChatSend(ws: ServerWebSocket<Conn>, message: string): null {
++  if (assistantChat.owner !== ws) throw new Error(NOT_ASSISTANT_OWNER);
++  const proc = assistantChat.proc;
++  if (!proc) throw new Error("The assistant chat is not running.");
++  proc.stdin.write(`${message}\n`);
++  proc.stdin.flush();
++  try {
++    const msg = JSON.parse(message) as Json;
++    const key = rpcKey(msg);
++    if (typeof msg.method !== "string" && key !== null) assistantChat.pending.delete(key);
++  } catch {
++    /* not JSON: nothing to track */
++  }
++  return null;
++}
++
++function assistantChatStop(ws: ServerWebSocket<Conn>): null {
++  if (assistantChat.owner && assistantChat.owner !== ws) throw new Error(NOT_ASSISTANT_OWNER);
++  assistantChat.gen++;
++  assistantChat.proc?.kill();
++  assistantChat.proc = null;
++  assistantChat.pending.clear();
++  return null;
++}
++
++// ---- assistant send_to_project: deliveries to the connection showing the project -------------------------------
++
++const DELIVERY_TIMEOUT_MS = 45_000;
++const MAX_DELIVERIES_PER_VIEW = 16;
++let nextDelivery = 0;
++type Delivery = { id: number; text: string; newSession: boolean; finish: (answer: Json) => void };
++/** By target connection: the texts waiting for it, oldest first (src-tauri/src/assistant_chat.rs ChatInner). */
++const deliveries = new Map<ServerWebSocket<Conn>, Delivery[]>();
++
++function leaveLine(target: ServerWebSocket<Conn>, id: number): void {
++  const waiting = (deliveries.get(target) ?? []).filter((d) => d.id !== id);
++  if (waiting.length) deliveries.set(target, waiting);
++  else deliveries.delete(target);
++}
++
++async function assistantSendToProject(ws: ServerWebSocket<Conn>, args: Json): Promise<Json> {
++  if (assistantChat.owner !== ws) throw new Error(NOT_ASSISTANT_OWNER);
++  const project = typeof args.project === "string" ? args.project : "";
++  const text = typeof args.text === "string" ? args.text : "";
++  if (!isAbsolute(project)) return { opened: false, reason: "invalid: the project must be an absolute path" };
++  if (!text.trim()) return { opened: false, reason: "invalid: the text is empty" };
++  let real: string;
++  try {
++    real = realpathSync(project);
++    if (!statSync(real).isDirectory()) throw new Error("not a folder");
++  } catch {
++    return { opened: false, reason: `path-missing: ${project} is not a folder on this machine` };
++  }
++  const target = [...connections].find((c) => c.data.root === real);
++  if (!target) {
++    return { opened: false, reason: `open-failed: browser dev mode cannot open project windows; open ${project} in another tab and ask again` };
++  }
++  const waiting = deliveries.get(target) ?? [];
++  if (waiting.length >= MAX_DELIVERIES_PER_VIEW) {
++    return { opened: false, reason: `queue-full: ${MAX_DELIVERIES_PER_VIEW} texts already wait for this project; nothing was sent` };
++  }
++  const id = ++nextDelivery;
++  const answer = new Promise<Json>((resolve) => {
++    const timer = setTimeout(() => {
++      leaveLine(target, id);
++      resolve({ opened: false, reason: `timeout: the project's session did not take the text within ${DELIVERY_TIMEOUT_MS / 1000} s; nothing was sent` });
++    }, DELIVERY_TIMEOUT_MS);
++    deliveries.set(target, [...waiting, {
++      id, text, newSession: args.newSession === true,
++      finish: (result) => {
++        clearTimeout(timer);
++        leaveLine(target, id);
++        resolve(result);
++      },
++    }]);
++  });
++  emit(target, "assistant://delivery", null);
++  return answer;
++}
++
++function assistantDeliveryResult(ws: ServerWebSocket<Conn>, args: Json): boolean {
++  const delivery = deliveries.get(ws)?.[0];
++  if (!delivery || delivery.id !== args.id) return false;
++  const sessionId = typeof args.sessionId === "string" && args.sessionId ? args.sessionId : null;
++  const error = typeof args.error === "string" && args.error ? args.error : null;
++  // `queued`: the session was running a turn and the text waits in its queue. The answer is final.
++  delivery.finish(sessionId && !error ? { opened: true, sessionId, ...(args.queued === true ? { queued: true } : {}) }
++    : { opened: false, reason: error ?? "not-ready: the project's session gave no answer; nothing was sent" });
++  return true;
++}
++
++// ---- Settings → Assistant: the same fixed argv table as src-tauri/src/assistant.rs (settings_call) ------------
++
++function settingsWord(what: string, value: unknown): string {
++  if (typeof value !== "string" || !value.trim()) throw new Error(`${what} is empty.`);
++  if (value.startsWith("--")) throw new Error(`${what} cannot start with "--".`);
++  // eslint-disable-next-line no-control-regex
++  if (value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`${what} is too long or contains control characters.`);
++  return value;
++}
++
++function settingsUsers(ids: unknown): string {
++  if (!Array.isArray(ids) || ids.length === 0) throw new Error("List at least one Telegram user id.");
++  if (ids.some((id) => !Number.isSafeInteger(id) || id <= 0)) throw new Error("Every Telegram user id must be a positive whole number.");
++  return ids.join(",");
++}
++
++function assistantSettingsCall(action: Json): { argv: string[]; stdin?: string; secret?: string } {
++  switch (action.type) {
++    case "start": return { argv: ["assistant", "start"] };
++    case "stop": return { argv: ["assistant", "stop"] };
++    case "configSet": return { argv: ["assistant", "config", "set", settingsWord("The setting name", action.key), settingsWord("The value", action.value)] };
++    case "configShow": return { argv: ["assistant", "config", "show", "--json"] };
++    case "telegramSetToken": {
++      const token = typeof action.token === "string" ? action.token.trim() : "";
++      if (!token) throw new Error("The bot token is empty.");
++      // eslint-disable-next-line no-control-regex
++      if (token.length > 512 || /[\u0000-\u001f\u007f]/.test(token)) throw new Error("The bot token is too long or contains control characters.");
++      return { argv: ["assistant", "telegram", "set-token"], stdin: token, secret: token };
++    }
++    case "telegramSetChat": {
++      if (!Number.isSafeInteger(action.chatId) || action.chatId === 0) throw new Error("The chat id must be a non-zero whole number.");
++      return { argv: ["assistant", "telegram", "set-chat", String(action.chatId), settingsUsers(action.userIds)] };
++    }
++    case "telegramSetUsers": return { argv: ["assistant", "telegram", "set-users", settingsUsers(action.userIds)] };
++    case "telegramSetTopic": return { argv: ["assistant", "telegram", "set-topic", settingsWord("The topic name", action.name)] };
++    case "rightsShow": return { argv: ["assistant", "rights", "show", "--json"] };
++    case "rightsSet": {
++      const rights = typeof action.rights === "string" ? action.rights : "";
++      if (!rights.trim()) throw new Error("The rights document is empty.");
++      if (rights.length > 256 * 1024) throw new Error("The rights document is larger than 256 KiB.");
++      return { argv: ["assistant", "rights", "set"], stdin: rights };
++    }
++    default:
++      throw new Error(`Assistant action not allowed: ${String(action.type)}`);
++  }
++}
++
++/** The secret, and anything shaped like a Telegram bot token, never leave the bridge. */
++function redactAssistantOutput(text: string, secret?: string): string {
++  const withoutSecret = secret && secret.length >= 4 ? text.split(secret).join("[redacted]") : text;
++  return withoutSecret.replace(/(?<![A-Za-z0-9_-])\d{5,}:[A-Za-z0-9_-]{30,}/g, "[redacted]");
++}
++
++async function assistantSettings(action: Json): Promise<Json> {
++  const call = assistantSettingsCall(action);
++  const signal = AbortSignal.timeout(30_000);
++  const proc = Bun.spawn([...KERYX_CMD, ...call.argv], {
++    cwd: REPO_ROOT,
++    stdin: call.stdin === undefined ? "ignore" : new TextEncoder().encode(call.stdin),
++    stdout: "pipe", stderr: "pipe", signal,
++  });
++  const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
++  if (signal.aborted) throw new Error(`\`keryx ${call.argv.slice(0, 3).join(" ")}\` did not finish within 30 s and was stopped.`);
++  return {
++    ok: exitCode === 0,
++    exitCode,
++    stdout: redactAssistantOutput(stdout.slice(0, 65_536), call.secret),
++    stderr: redactAssistantOutput(stderr.slice(0, 65_536), call.secret),
++  };
++}
++
+ // ---- temporary chat images ---------------------------------------------------
+ 
+ const chatStore = createChatAttachmentStore({
+   onRoot(dir) { process.once("exit", () => rmSync(dir, { recursive: true, force: true })); },
+ });
+ 
+ const execGitFile = promisify(execFile);
+ const MAX_GIT_REPOSITORY_CHILDREN = 4;
+ let gitRepositoryChildren = 0;
+ 
+ async function gitRepository(cwd: string): Promise<string | null> {
+   if (gitRepositoryChildren >= MAX_GIT_REPOSITORY_CHILDREN) throw new Error("busy: too many repository lookups; try again");
+   gitRepositoryChildren++;
+   try {
+     const { stdout } = await execGitFile("git", ["config", "--local", "--get", "remote.origin.url"], {
+       cwd,
+       encoding: "utf8",
+       timeout: 3000,
+       maxBuffer: 16 * 1024,
+       killSignal: "SIGKILL",
+
+--- apps/desktop/dev/bridge.ts
+@@ 957,1012 @@
+       return null;
+     }
+     case "acp_stop":
+       stopProc(ws.data);
+       return null;
+     case "save_chat_file":
+       if (!ws.data.root) throw new Error("Open a project before attaching files.");
+       return chatStore.saveChatFile(ws.data.attachmentOwner, args);
+     case "save_chat_image":
+       if (!ws.data.root) throw new Error("Open a project before pasting images.");
+       return chatStore.saveChatImage(ws.data.attachmentOwner, args);
+     case "discard_chat_attachment":
+       return chatStore.discardChatAttachment(ws.data.attachmentOwner, args.path);
+     case "commit_chat_attachments":
+       return chatStore.commitChatAttachments(ws.data.attachmentOwner, args.paths, ws.data.root);
+     case "local_image": {
+       return chatStore.localImage(ws.data.attachmentOwner, ws.data.root, args.path);
+     }
+     case "assistant_status":
+       return assistantRead("status");
++    case "assistant_settings":
++      return assistantSettings((args.action ?? {}) as Json);
++    case "assistant_acp_start":
++      return assistantChatStart(ws);
++    case "assistant_acp_send":
++      return assistantChatSend(ws, String(args.message));
++    case "assistant_acp_stop":
++      return assistantChatStop(ws);
++    case "assistant_send_to_project":
++      return assistantSendToProject(ws, args);
++    case "assistant_take_delivery": {
++      const delivery = deliveries.get(ws)?.[0];
++      return delivery ? { id: delivery.id, text: delivery.text, newSession: delivery.newSession } : null;
++    }
++    case "assistant_delivery_result":
++      return assistantDeliveryResult(ws, args);
+     case "settings_get":
+       return loadSettings();
+     case "settings_set": {
+       const next = args.settings as Settings;
+       if (next.keryxSource === "custom") {
+         const raw = next.customPath?.trim();
+         if (!raw) throw new Error("Choose a keryx executable.");
+         const path = raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw;
+         if (!Bun.which(path) || !isAbsolute(path) || !(await Bun.file(path).stat()).isFile()) {
+           throw new Error("The custom keryx path is not an executable file.");
+         }
+       }
+       return saveSettings({ ...next, recentProjects: loadSettings().recentProjects });
+     }
+     case "settings_add_recent": {
+       const s = loadSettings();
+       const project = String(args.project);
+       return saveSettings({ ...s, recentProjects: [project, ...s.recentProjects.filter((p) => p !== project)].slice(0, 10) });
+     }
+     case "version_check": {
+
+--- apps/desktop/dev/bridge.ts
+@@ 1185,1245 @@
+     checksPending: pending,
+     unresolvedThreads,
+   };
+ }
+ 
+ Bun.serve<Conn>({
+   hostname: "127.0.0.1",
+   port: PORT,
+   fetch(req, server) {
+     // Only the Vite dev origin may drive keryx through this bridge.
+     const origin = req.headers.get("origin") ?? "";
+     if (!/^http:\/\/(localhost|127\.0\.0\.1):1420$/.test(origin)) {
+       return new Response("forbidden origin", { status: 403 });
+     }
+     if (server.upgrade(req, { data: { proc: null, root: null, gen: 0, rootWaiters: [], attachmentOwner: { closed: false } } })) return undefined;
+     return new Response("keryx desktop dev bridge", { status: 426 });
+   },
+   websocket: {
+     // 5 MiB attachment as base64 (~6.7 MiB) plus JSON overhead fits comfortably.
+     maxPayloadLength: 12 * 1024 * 1024,
++    open(ws) {
++      connections.add(ws);
++    },
+     async message(ws, raw) {
+       let msg: { id?: number; cmd?: string; args?: Json };
+       try {
+         msg = JSON.parse(String(raw));
+       } catch {
+         return;
+       }
+       const id = msg.id ?? 0;
+       try {
+         const result = await handle(ws, String(msg.cmd), msg.args ?? {});
+         ws.send(JSON.stringify({ id, ok: true, result: result ?? null }));
+       } catch (e) {
+         ws.send(JSON.stringify({ id, ok: false, error: e instanceof Error ? e.message : String(e) }));
+       }
+     },
+     close(ws) {
+       void chatStore.cleanupChatOwner(ws.data.attachmentOwner).catch((error) => {
+         console.error("[bridge] chat attachment cleanup failed", error);
+       });
+       stopProc(ws.data);
+       for (const w of watched.values()) w.sockets.delete(ws);
++      connections.delete(ws);
++      // The assistant chat keeps running; this tab only stops driving it, and a text waiting for it fails.
++      if (assistantChat.owner === ws) assistantChat.owner = null;
++      for (const delivery of deliveries.get(ws) ?? []) {
++        delivery.finish({ opened: false, reason: "closed: the project was closed before its session took the text; nothing was sent" });
++      }
+     },
+   },
+ });
+ 
+ // These signals skip the "exit" event by default; exiting explicitly runs the chat image root cleanup.
+ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
+   process.on(signal, () => process.exit(code));
+ }
+ 
+ console.log(`[bridge] keryx desktop dev bridge on ws://127.0.0.1:${PORT}`);
+ console.log(`[bridge] keryx command: ${KERYX_CMD.join(" ")}`);
+
+--- apps/desktop/src-tauri/src/assistant.rs
+@@ 1,403 @@
+-//! Read-only bridge to the bundled `keryx assistant status|pending --json`. No input, no write actions, no credentials.
++//! The bundled `keryx assistant` CLI for the Desktop. Always the executable bundled with the app, never
++//! a project's or PATH's.
++//!
++//! - `assistant_status`: the read-only `status --json` reader the Assistant view polls. No input, no
++//!   credentials, and its errors carry no process output.
++//! - `assistant_settings` (flow 541, T10, AC12): the Settings → Assistant tab's verbs: `start`, `stop`,
++//!   `config set|show`, `telegram set-token|set-chat|set-users|set-topic` and `rights show|set`. Desktop builds
++//!   the argv from a fixed table ([`settings_call`]); free text never becomes a flag. The bot token and
++//!   the rights document travel on stdin only, never in argv. The answer carries the CLI's exit code,
++//!   stdout and stderr, with the token (and anything shaped like a bot token) redacted, so the tab can
++//!   show the CLI's own message inline.
++use serde::{Deserialize, Serialize};
+ use serde_json::Value;
+-use std::{io::Read, process::{Command, Stdio}, sync::mpsc, thread, time::{Duration, Instant}};
++use std::collections::HashMap;
++use std::io::{Read, Write};
++use std::path::Path;
++use std::process::{Command, Stdio};
++use std::sync::mpsc;
++use std::thread;
++use std::time::{Duration, Instant};
++use tauri::{AppHandle, Manager};
+ 
+ const MAX_OUTPUT: usize = 65_536;
+ const TIMEOUT: Duration = Duration::from_secs(20);
+ 
+ fn run(subcommand: &'static str) -> Result<Value, String> {
+     let exe = std::env::current_exe().map_err(|_| "Cannot locate the bundled Keryx executable.")?;
+     let executable = crate::locator::bundled(exe.parent()).ok_or("The bundled Keryx executable is unavailable.")?;
+     let mut child = Command::new(executable).args(["assistant", subcommand, "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| "Cannot start the assistant status reader.")?;
+     let stdout = child.stdout.take().ok_or("Cannot read the assistant status.")?;
+     let (tx, rx) = mpsc::channel();
+     thread::spawn(move || {
+         let mut output = Vec::new();
+         let result = stdout.take((MAX_OUTPUT + 1) as u64).read_to_end(&mut output).map(|_| output);
+         let _ = tx.send(result);
+     });
+     let deadline = Instant::now() + TIMEOUT;
+     let status = loop {
+         match child.try_wait() {
+             Ok(Some(status)) => break status,
+             Err(_) => { let _ = child.kill(); let _ = child.wait(); return Err("Cannot confirm the assistant status reader exit.".into()); }
+             Ok(None) => {}
+         }
+         if Instant::now() >= deadline { let _ = child.kill(); let _ = child.wait(); return Err("The assistant status reader timed out; retry.".into()); }
+         thread::sleep(Duration::from_millis(20));
+     };
+     let output = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).map_err(|_| "Cannot read the assistant status.")?.map_err(|_| "Cannot read the assistant status.")?;
+     if !status.success() || output.len() > MAX_OUTPUT { return Err("The assistant status reader failed.".into()); }
+     serde_json::from_slice(&output).map_err(|_| "The assistant status reader returned an invalid response.".into())
+ }
+ 
+ #[tauri::command]
+ pub async fn assistant_status() -> Result<Value, String> {
+     tauri::async_runtime::spawn_blocking(|| run("status")).await.map_err(|_| "The assistant status reader failed.".to_string())?
+ }
++
++// ---- settings verbs ----
++
++/// One Settings → Assistant action. The argv each one becomes is fixed in [`settings_call`].
++#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
++#[serde(tag = "type", rename_all = "camelCase")]
++pub enum SettingsAction {
++    Start,
++    Stop,
++    #[serde(rename_all = "camelCase")]
++    ConfigSet { key: String, value: String },
++    /// `config show --json`: the settings as the assistant loads them (never the token, which is not in config.json).
++    ConfigShow,
++    /// The token goes to the CLI on stdin; it is never in argv, a log or an error.
++    #[serde(rename_all = "camelCase")]
++    TelegramSetToken { token: String },
++    #[serde(rename_all = "camelCase")]
++    TelegramSetChat { chat_id: i64, user_ids: Vec<i64> },
++    #[serde(rename_all = "camelCase")]
++    TelegramSetUsers { user_ids: Vec<i64> },
++    #[serde(rename_all = "camelCase")]
++    TelegramSetTopic { name: String },
++    RightsShow,
++    /// The whole rights document (JSON text), piped to `rights set`.
++    #[serde(rename_all = "camelCase")]
++    RightsSet { rights: String },
++}
++
++/// What one action runs: the argv after the executable, and what is piped to stdin.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) struct CliCall {
++    pub args: Vec<String>,
++    pub stdin: Option<Vec<u8>>,
++    /// Redacted from everything the CLI prints.
++    pub secret: Option<String>,
++    pub timeout: Duration,
++}
++
++/// The longest any one write verb may take. `start` waits up to 5 s for the process to report ready.
++const SETTINGS_TIMEOUT: Duration = Duration::from_secs(30);
++const MAX_WORD: usize = 4096;
++const MAX_TOKEN: usize = 512;
++const MAX_RIGHTS: usize = 256 * 1024;
++
++/// A word that becomes one positional argument: not empty, no control characters, and never a
++/// flag (the CLI reads a word starting with `--` as one; a negative number like a chat id is fine).
++fn word(what: &str, value: &str) -> Result<String, String> {
++    if value.trim().is_empty() {
++        return Err(format!("{what} is empty."));
++    }
++    if value.starts_with("--") {
++        return Err(format!("{what} cannot start with \"--\"."));
++    }
++    if value.len() > MAX_WORD || value.chars().any(char::is_control) {
++        return Err(format!("{what} is too long or contains control characters."));
++    }
++    Ok(value.to_string())
++}
++
++fn user_list(user_ids: &[i64]) -> Result<String, String> {
++    if user_ids.is_empty() {
++        return Err("List at least one Telegram user id.".into());
++    }
++    if user_ids.iter().any(|id| *id <= 0) {
++        return Err("Every Telegram user id must be a positive whole number.".into());
++    }
++    Ok(user_ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","))
++}
++
++fn call(args: &[&str]) -> CliCall {
++    CliCall { args: args.iter().map(|a| a.to_string()).collect(), stdin: None, secret: None, timeout: SETTINGS_TIMEOUT }
++}
++
++/// The argv (and stdin) of `action`, after Desktop's own input checks. An invalid input is refused
++/// here, before any process runs.
++pub(crate) fn settings_call(action: &SettingsAction) -> Result<CliCall, String> {
++    Ok(match action {
++        SettingsAction::Start => call(&["assistant", "start"]),
++        SettingsAction::Stop => call(&["assistant", "stop"]),
++        SettingsAction::ConfigSet { key, value } => {
++            let mut c = call(&["assistant", "config", "set"]);
++            c.args.push(word("The setting name", key)?);
++            c.args.push(word("The value", value)?);
++            c
++        }
++        SettingsAction::ConfigShow => call(&["assistant", "config", "show", "--json"]),
++        SettingsAction::TelegramSetToken { token } => {
++            let token = token.trim();
++            if token.is_empty() {
++                return Err("The bot token is empty.".into());
++            }
++            if token.len() > MAX_TOKEN || token.chars().any(char::is_control) {
++                return Err("The bot token is too long or contains control characters.".into());
++            }
++            CliCall { stdin: Some(token.as_bytes().to_vec()), secret: Some(token.to_string()), ..call(&["assistant", "telegram", "set-token"]) }
++        }
++        SettingsAction::TelegramSetChat { chat_id, user_ids } => {
++            if *chat_id == 0 {
++                return Err("The chat id must be a non-zero whole number.".into());
++            }
++            let mut c = call(&["assistant", "telegram", "set-chat"]);
++            c.args.push(chat_id.to_string());
++            c.args.push(user_list(user_ids)?);
++            c
++        }
++        SettingsAction::TelegramSetUsers { user_ids } => {
++            let mut c = call(&["assistant", "telegram", "set-users"]);
++            c.args.push(user_list(user_ids)?);
++            c
++        }
++        SettingsAction::TelegramSetTopic { name } => {
++            let mut c = call(&["assistant", "telegram", "set-topic"]);
++            c.args.push(word("The topic name", name)?);
++            c
++        }
++        SettingsAction::RightsShow => call(&["assistant", "rights", "show", "--json"]),
++        SettingsAction::RightsSet { rights } => {
++            if rights.trim().is_empty() {
++                return Err("The rights document is empty.".into());
++            }
++            if rights.len() > MAX_RIGHTS {
++                return Err(format!("The rights document is larger than {} KiB.", MAX_RIGHTS / 1024));
++            }
++            CliCall { stdin: Some(rights.as_bytes().to_vec()), ..call(&["assistant", "rights", "set"]) }
++        }
++    })
++}
++
++/// What the CLI did: `ok` is exit code 0. `stdout` and `stderr` are redacted and capped.
++#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
++#[serde(rename_all = "camelCase")]
++pub struct CliOutput {
++    pub ok: bool,
++    pub exit_code: Option<i32>,
++    pub stdout: String,
++    pub stderr: String,
++}
++
++const REDACTED: &str = "[redacted]";
++
++/// `text` without `secret` and without anything shaped like a Telegram bot token
++/// (`<5+ digits>:<30+ of [A-Za-z0-9_-]>`), whatever the CLI printed.
++pub(crate) fn redact(text: &str, secret: Option<&str>) -> String {
++    let text = match secret.filter(|s| s.len() >= 4) {
++        Some(secret) => text.replace(secret, REDACTED),
++        None => text.to_string(),
++    };
++    let token_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
++    let mut result = String::with_capacity(text.len());
++    let chars: Vec<char> = text.chars().collect();
++    let mut i = 0;
++    while i < chars.len() {
++        let digits_start = i;
++        let mut j = i;
++        while j < chars.len() && chars[j].is_ascii_digit() {
++            j += 1;
++        }
++        let starts_word = digits_start == 0 || !token_char(chars[digits_start - 1]);
++        if starts_word && j - digits_start >= 5 && j < chars.len() && chars[j] == ':' {
++            let mut k = j + 1;
++            while k < chars.len() && token_char(chars[k]) {
++                k += 1;
++            }
++            if k - (j + 1) >= 30 {
++                result.push_str(REDACTED);
++                i = k;
++                continue;
++            }
++        }
++        if j > i {
++            result.extend(&chars[i..j]);
++            i = j;
++        } else {
++            result.push(chars[i]);
++            i += 1;
++        }
++    }
++    result
++}
++
++fn read_capped(mut source: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
++    let (tx, rx) = mpsc::channel();
++    thread::spawn(move || {
++        let mut kept = Vec::new();
++        let _ = (&mut source).take(MAX_OUTPUT as u64).read_to_end(&mut kept);
++        // Drain the rest so the child never blocks on a full pipe.
++        let _ = std::io::copy(&mut source, &mut std::io::sink());
++        let _ = tx.send(kept);
++    });
++    rx
++}
++
++/// Run `program` with `call`, piping its stdin, within its timeout. A process that runs gives a
++/// `CliOutput` whatever its exit code; one that cannot start or does not finish is an `Err`.
++pub(crate) fn run_cli(program: &Path, call: &CliCall, env: &HashMap<String, String>) -> Result<CliOutput, String> {
++    let verb = call.args.iter().skip(1).take(2).cloned().collect::<Vec<_>>().join(" ");
++    let mut child = Command::new(program)
++        .args(&call.args)
++        .env_clear()
++        .envs(env)
++        .stdin(if call.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
++        .stdout(Stdio::piped())
++        .stderr(Stdio::piped())
++        .spawn()
++        .map_err(|e| format!("Cannot start the bundled keryx for `assistant {verb}`: {e}"))?;
++    if let (Some(bytes), Some(mut stdin)) = (call.stdin.clone(), child.stdin.take()) {
++        // Written off this thread so a child that never reads cannot hold up the timeout; dropping stdin closes it.
++        thread::spawn(move || {
++            let _ = stdin.write_all(&bytes);
++        });
++    }
++    let stdout = read_capped(child.stdout.take().ok_or("The CLI's output cannot be read.")?);
++    let stderr = read_capped(child.stderr.take().ok_or("The CLI's errors cannot be read.")?);
++    let deadline = Instant::now() + call.timeout;
++    let status = loop {
++        match child.try_wait() {
++            Ok(Some(status)) => break status,
++            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
++            Ok(None) => {
++                let _ = child.kill();
++                let _ = child.wait();
++                return Err(format!("`keryx assistant {verb}` did not finish within {} s and was stopped.", call.timeout.as_secs()));
++            }
++            Err(e) => {
++                let _ = child.kill();
++                let _ = child.wait();
++                return Err(format!("`keryx assistant {verb}` could not be waited for: {e}"));
++            }
++        }
++    };
++    // A grandchild that kept the pipes open must not hold the answer: read what is there within a second.
++    let text = |rx: mpsc::Receiver<Vec<u8>>| rx.recv_timeout(Duration::from_secs(1)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
++    let secret = call.secret.as_deref();
++    Ok(CliOutput {
++        ok: status.success(),
++        exit_code: status.code(),
++        stdout: redact(&text(stdout), secret),
++        stderr: redact(&text(stderr), secret),
++    })
++}
++
++/// Run one Settings → Assistant action on the bundled keryx, in the login environment.
++#[tauri::command]
++pub async fn assistant_settings(app: AppHandle, action: SettingsAction) -> Result<CliOutput, String> {
++    let call = settings_call(&action)?;
++    tauri::async_runtime::spawn_blocking(move || {
++        let exe = std::env::current_exe().map_err(|_| "Cannot locate the bundled Keryx executable.")?;
++        let program = crate::locator::bundled(exe.parent()).ok_or("The bundled Keryx executable is unavailable.")?;
++        let env = app.state::<crate::bridge::AppState>().environment().clone();
++        run_cli(&program, &call, &env)
++    })
++    .await
++    .map_err(|_| "The assistant settings command failed.".to_string())?
++}
++
++#[cfg(all(test, unix))]
++mod tests {
++    use super::*;
++
++    const TOKEN: &str = "123456789:AAbbCCddEEffGGhhIIjjKKllMMnnOOppQQ";
++
++    fn action(json: serde_json::Value) -> SettingsAction {
++        serde_json::from_value(json).unwrap()
++    }
++
++    #[test]
++    fn assistant_settings_actions_build_fixed_argv() {
++        let argv = |json| settings_call(&action(json)).unwrap().args;
++        assert_eq!(argv(serde_json::json!({"type": "start"})), ["assistant", "start"]);
++        assert_eq!(argv(serde_json::json!({"type": "stop"})), ["assistant", "stop"]);
++        assert_eq!(argv(serde_json::json!({"type": "configSet", "key": "tiers.triage", "value": "small"})), ["assistant", "config", "set", "tiers.triage", "small"]);
++        assert_eq!(
++            argv(serde_json::json!({"type": "telegramSetChat", "chatId": -1001234, "userIds": [11, 22]})),
++            ["assistant", "telegram", "set-chat", "-1001234", "11,22"]
++        );
++        assert_eq!(argv(serde_json::json!({"type": "telegramSetUsers", "userIds": [5]})), ["assistant", "telegram", "set-users", "5"]);
++        assert_eq!(argv(serde_json::json!({"type": "telegramSetTopic", "name": "Keryx desk"})), ["assistant", "telegram", "set-topic", "Keryx desk"]);
++        assert_eq!(argv(serde_json::json!({"type": "rightsShow"})), ["assistant", "rights", "show", "--json"]);
++        assert_eq!(argv(serde_json::json!({"type": "configShow"})), ["assistant", "config", "show", "--json"]);
++        assert!(settings_call(&action(serde_json::json!({"type": "configShow"}))).unwrap().stdin.is_none());
++    }
++
++    #[test]
++    fn assistant_settings_token_goes_on_stdin_never_in_argv() {
++        let c = settings_call(&action(serde_json::json!({"type": "telegramSetToken", "token": format!(" {TOKEN}\n")}))).unwrap();
++        assert_eq!(c.args, ["assistant", "telegram", "set-token"]);
++        assert!(c.args.iter().all(|a| !a.contains(TOKEN)));
++        assert_eq!(c.stdin.as_deref(), Some(TOKEN.as_bytes()));
++        assert_eq!(c.secret.as_deref(), Some(TOKEN));
++        let rights = r#"{"default":"suggest","classes":{},"projects":{}}"#;
++        let r = settings_call(&action(serde_json::json!({"type": "rightsSet", "rights": rights}))).unwrap();
++        assert_eq!(r.args, ["assistant", "rights", "set"]);
++        assert_eq!(r.stdin.as_deref(), Some(rights.as_bytes()));
++    }
++
++    #[test]
++    fn assistant_settings_refuse_flags_and_bad_ids_before_running() {
++        let refused = |json| settings_call(&action(json)).unwrap_err();
++        assert!(refused(serde_json::json!({"type": "configSet", "key": "--dir", "value": "x"})).contains("--"));
++        assert!(refused(serde_json::json!({"type": "configSet", "key": "deadlineSeconds", "value": ""})).contains("empty"));
++        assert!(refused(serde_json::json!({"type": "telegramSetTopic", "name": "a\nb"})).contains("control"));
++        assert!(refused(serde_json::json!({"type": "telegramSetChat", "chatId": 0, "userIds": [1]})).contains("chat id"));
++        assert!(refused(serde_json::json!({"type": "telegramSetUsers", "userIds": []})).contains("at least one"));
++        assert!(refused(serde_json::json!({"type": "telegramSetUsers", "userIds": [3, -1]})).contains("positive"));
++        assert!(refused(serde_json::json!({"type": "telegramSetToken", "token": "  "})).contains("empty"));
++        assert!(refused(serde_json::json!({"type": "rightsSet", "rights": ""})).contains("empty"));
++        assert!(serde_json::from_value::<SettingsAction>(serde_json::json!({"type": "revoke"})).is_err(), "only the table's verbs");
++    }
++
++    #[test]
++    fn assistant_settings_redact_the_token_and_token_shapes() {
++        assert_eq!(redact(&format!("bad token {TOKEN} here"), Some(TOKEN)), "bad token [redacted] here");
++        assert_eq!(redact("echo 987654321:ZZyyXXwwVVuuTTssRRqqPPooNNmmLLkk", None), "echo [redacted]");
++        assert_eq!(redact("chat -1001234 users 11,22 at 12:30", None), "chat -1001234 users 11,22 at 12:30");
++        assert_eq!(redact("pid 12345: done", None), "pid 12345: done");
++    }
++
++    fn sh(script: &str) -> CliCall {
++        CliCall { args: vec!["-c".into(), script.into()], stdin: None, secret: None, timeout: Duration::from_secs(10) }
++    }
++
++    fn env() -> HashMap<String, String> {
++        [("PATH".to_string(), "/usr/bin:/bin".to_string())].into()
++    }
++
++    #[test]
++    fn assistant_settings_report_exit_code_and_redacted_stderr() {
++        // The child echoes its stdin (the token) to stderr and fails: the answer keeps the code, not the token.
++        let mut c = sh("cat 1>&2; echo saved; exit 3");
++        c.stdin = Some(TOKEN.as_bytes().to_vec());
++        c.secret = Some(TOKEN.into());
++        let out = run_cli(Path::new("/bin/sh"), &c, &env()).unwrap();
++        assert_eq!(out.exit_code, Some(3));
++        assert!(!out.ok);
++        assert_eq!(out.stdout.trim(), "saved");
++        assert_eq!(out.stderr, "[redacted]");
++        let ok = run_cli(Path::new("/bin/sh"), &sh("echo '{\"outcome\":\"ok\"}'"), &env()).unwrap();
++        assert!(ok.ok && ok.exit_code == Some(0) && ok.stdout.contains("outcome"));
++    }
++
++    #[test]
++    fn assistant_settings_timeout_and_spawn_failure_are_errors() {
++        let mut slow = sh("sleep 5");
++        slow.timeout = Duration::from_millis(100);
++        assert!(run_cli(Path::new("/bin/sh"), &slow, &env()).unwrap_err().contains("did not finish"));
++        assert!(run_cli(Path::new("/nonexistent/keryx"), &sh("true"), &env()).unwrap_err().contains("Cannot start"));
++    }
++}
+
+--- apps/desktop/src-tauri/src/assistant_chat.rs
+@@ 1,622 @@
++//! The assistant chat (flow 541, T10, AC12): one `keryx acp --profile assistant`
++//! process for the whole app, kept apart from project sessions.
++//!
++//! The process lives on a bridge *channel*, not in a webview of its own: it is
++//! installed in `bridge::AppState` under the key [`CHANNEL`], which no webview
++//! label can take (views are `project-N`, windows `main`/`window-N`, browser
++//! tabs carry their own prefix). Nothing here touches `projects`, so the
++//! assistant is never registered as a project and never shown in the rail.
++//! A dedicated child webview was the other option; it was not taken because it
++//! needs its own native layout over every host window (rail offset, resize,
++//! z-order against the project view's dialogs, reparenting on window switch),
++//! none of which can be tested here, while the channel reuses the start/stop
++//! machinery project views already have.
++//!
++//! **Ownership.** The chat's ACP client runs in one project view at a time, the
++//! *owner*: the view that last called `assistant_acp_start`. Agent lines go to
++//! the owner only; only the owner may send. When another view takes the chat,
++//! the previous owner gets [`DETACHED_EVENT`]. keryx allows a second
++//! `initialize` on a live connection and `session/load` of a session it already
++//! holds replays its transcript, so the new owner rebuilds the transcript from
++//! keryx; the agent → client requests nobody has answered yet (an approval
++//! card, a `send_to_project`) are kept here and handed to the new owner in the
++//! start answer (`pendingRequests`), so a pending approval is never lost.
++//!
++//! **`_keryx/assistant/send_to_project`.** The owner's client answers the agent
++//! request by calling [`assistant_send_to_project`]: the target project is
++//! opened, or its view brought forward, through the same path as a rail switch
++//! (`projects::show_project_for_assistant`), a delivery is queued for that
++//! view (oldest first), and the view's own session submits the text when it is
++//! ready (`assistant_take_delivery` / `assistant_delivery_result`). A session
++//! running a turn takes the text into its queue (the composer's), sent once
++//! that turn ends. The answer is `{opened: true, sessionId, queued?: true}` or
++//! `{opened: false, reason}`, where the reason starts with a stable word:
++//! `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`,
++//! `closed` or `timeout`. The answer is final: a queued text the view drops
++//! later (it or its session closed first) is not reported again.
++
++use crate::bridge::{self, AppState, ExitPayload, StartInfo};
++use crate::process::AcpProcess;
++use serde::{Deserialize, Serialize};
++use serde_json::Value;
++use std::collections::{HashMap, VecDeque};
++use std::path::Path;
++use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
++use std::sync::{Arc, Mutex};
++use std::time::Duration;
++use tauri::{AppHandle, Emitter, Manager, State, Webview};
++
++/// The `bridge::AppState` key of the assistant chat's process.
++pub const CHANNEL: &str = "assistant";
++
++pub const MESSAGE_EVENT: &str = "assistant://message";
++pub const EXIT_EVENT: &str = "assistant://exit";
++pub const ERROR_EVENT: &str = "assistant://error";
++/// To the view that drove the chat until another view took it: `{ owner }`.
++pub const DETACHED_EVENT: &str = "assistant://detached";
++/// To a project view with a delivery waiting: take it with `assistant_take_delivery`.
++pub const DELIVERY_EVENT: &str = "assistant://delivery";
++
++/// How long `send_to_project` waits for the project's session to take the text.
++/// Below keryx's own 60 s wait (`SEND_TO_PROJECT_TIMEOUT_MS`), so keryx gets a reason, not a silence.
++pub const DELIVERY_TIMEOUT: Duration = Duration::from_secs(45);
++/// Texts that may wait for one project view at a time; more are refused as `queue-full`.
++pub const MAX_DELIVERIES_PER_VIEW: usize = 16;
++/// Unanswered agent → client requests kept for a new owner.
++const MAX_PENDING_REQUESTS: usize = 256;
++/// The largest text one `send_to_project` carries.
++pub const MAX_SEND_TEXT_BYTES: usize = 256 * 1024;
++const CANCEL_REQUEST_METHOD: &str = "$/cancel_request";
++
++/// The top-level fields that tell a request, a response and a notification apart.
++#[derive(Deserialize)]
++struct Envelope {
++    method: Option<String>,
++    id: Option<Value>,
++}
++
++#[derive(Deserialize)]
++struct CancelNotice {
++    params: Option<CancelParams>,
++}
++
++#[derive(Deserialize)]
++#[serde(rename_all = "camelCase")]
++struct CancelParams {
++    request_id: Option<Value>,
++}
++
++/// The agent → client requests not answered yet, in arrival order, by JSON-RPC id.
++#[derive(Default, Debug)]
++pub(crate) struct PendingRequests {
++    lines: Vec<(String, String)>,
++}
++
++impl PendingRequests {
++    /// An agent line: a request is kept until answered; `$/cancel_request` withdraws one.
++    pub fn note_agent_line(&mut self, line: &str) {
++        // Cheap precheck: most lines are notifications without a top-level id.
++        if !line.contains("\"method\"") {
++            return;
++        }
++        let Ok(envelope) = serde_json::from_str::<Envelope>(line) else { return };
++        match (envelope.method.as_deref(), envelope.id) {
++            (Some(_), Some(id)) => {
++                let key = id.to_string();
++                self.lines.retain(|(k, _)| *k != key);
++                if self.lines.len() >= MAX_PENDING_REQUESTS {
++                    self.lines.remove(0);
++                }
++                self.lines.push((key, line.to_string()));
++            }
++            (Some(CANCEL_REQUEST_METHOD), None) => {
++                let withdrawn = serde_json::from_str::<CancelNotice>(line).ok().and_then(|n| n.params).and_then(|p| p.request_id);
++                if let Some(id) = withdrawn {
++                    let key = id.to_string();
++                    self.lines.retain(|(k, _)| *k != key);
++                }
++            }
++            _ => {}
++        }
++    }
++
++    /// A client line: a response answers the request with its id.
++    pub fn note_client_line(&mut self, line: &str) {
++        let Ok(envelope) = serde_json::from_str::<Envelope>(line) else { return };
++        if let (None, Some(id)) = (envelope.method, envelope.id) {
++            let key = id.to_string();
++            self.lines.retain(|(k, _)| *k != key);
++        }
++    }
++
++    pub fn snapshot(&self) -> Vec<String> {
++        self.lines.iter().map(|(_, line)| line.clone()).collect()
++    }
++
++    pub fn clear(&mut self) {
++        self.lines.clear();
++    }
++}
++
++/// What a project view's session did with a delivery.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) enum DeliveryReport {
++    /// `queued`: the session was running a turn; the text waits in its queue.
++    Delivered { session_id: String, queued: bool },
++    Failed { reason: String },
++}
++
++/// What the project view takes from `assistant_take_delivery`.
++#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
++#[serde(rename_all = "camelCase")]
++pub struct DeliveryRequest {
++    pub id: u64,
++    pub text: String,
++    pub new_session: bool,
++}
++
++struct Delivery {
++    request: DeliveryRequest,
++    reply: SyncSender<DeliveryReport>,
++}
++
++/// The answer to `_keryx/assistant/send_to_project`, exactly as keryx reads it.
++#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
++#[serde(rename_all = "camelCase")]
++pub struct SendOutcome {
++    pub opened: bool,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub session_id: Option<String>,
++    /// Only `Some(true)`: the text waits in the session's queue, sent when its running turn ends.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub queued: Option<bool>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub reason: Option<String>,
++}
++
++impl SendOutcome {
++    fn opened(session_id: String, queued: bool) -> Self {
++        Self { opened: true, session_id: Some(session_id), queued: queued.then_some(true), reason: None }
++    }
++
++    pub(crate) fn refused(reason: impl Into<String>) -> Self {
++        Self { opened: false, session_id: None, queued: None, reason: Some(reason.into()) }
++    }
++}
++
++/// Maps what the wait for the project view produced to the answer keryx gets.
++pub(crate) fn outcome_of(waited: Result<DeliveryReport, RecvTimeoutError>, timeout: Duration) -> SendOutcome {
++    match waited {
++        Ok(DeliveryReport::Delivered { session_id, queued }) => SendOutcome::opened(session_id, queued),
++        Ok(DeliveryReport::Failed { reason }) => SendOutcome::refused(reason),
++        Err(RecvTimeoutError::Timeout) => SendOutcome::refused(format!(
++            "timeout: the project's session did not take the text within {} s; nothing was sent",
++            timeout.as_secs()
++        )),
++        Err(RecvTimeoutError::Disconnected) => {
++            SendOutcome::refused("closed: the project was closed before its session took the text; nothing was sent")
++        }
++    }
++}
++
++/// The checks `send_to_project` makes before opening anything.
++pub(crate) fn check_send(project: &str, text: &str) -> Result<(), SendOutcome> {
++    if project.trim().is_empty() || !Path::new(project).is_absolute() {
++        return Err(SendOutcome::refused("invalid: the project must be an absolute path"));
++    }
++    if text.trim().is_empty() {
++        return Err(SendOutcome::refused("invalid: the text is empty"));
++    }
++    if text.len() > MAX_SEND_TEXT_BYTES {
++        return Err(SendOutcome::refused(format!("invalid: the text is larger than {} KiB", MAX_SEND_TEXT_BYTES / 1024)));
++    }
++    if !Path::new(project).is_dir() {
++        return Err(SendOutcome::refused(format!("path-missing: {project} is not a folder on this machine")));
++    }
++    Ok(())
++}
++
++#[derive(Default)]
++struct ChatInner {
++    owner: Option<String>,
++    info: Option<StartInfo>,
++    pending: PendingRequests,
++    /// By target project view label: the texts waiting for that view, oldest first.
++    deliveries: HashMap<String, VecDeque<Delivery>>,
++    next_delivery: u64,
++}
++
++impl ChatInner {
++    /// `label` drives the chat from now on; returns the view it replaces.
++    fn attach(&mut self, label: &str) -> Option<String> {
++        self.owner.replace(label.to_string()).filter(|previous| previous != label)
++    }
++
++    /// Queue a text for `target`, behind any text already waiting for it.
++    fn queue_delivery(&mut self, target: &str, text: String, new_session: bool) -> Result<(u64, Receiver<DeliveryReport>), SendOutcome> {
++        let waiting = self.deliveries.entry(target.to_string()).or_default();
++        if waiting.len() >= MAX_DELIVERIES_PER_VIEW {
++            return Err(SendOutcome::refused(format!(
++                "queue-full: {MAX_DELIVERIES_PER_VIEW} texts already wait for this project; nothing was sent"
++            )));
++        }
++        self.next_delivery += 1;
++        let id = self.next_delivery;
++        let (reply, waiter) = mpsc::sync_channel(1);
++        waiting.push_back(Delivery { request: DeliveryRequest { id, text, new_session }, reply });
++        Ok((id, waiter))
++    }
++
++    /// The oldest text waiting for `label`.
++    fn take_delivery(&self, label: &str) -> Option<DeliveryRequest> {
++        self.deliveries.get(label).and_then(|waiting| waiting.front()).map(|d| d.request.clone())
++    }
++
++    /// The view reported on delivery `id`; false when it is not the oldest one waiting (or was answered already).
++    fn finish_delivery(&mut self, label: &str, id: u64, report: DeliveryReport) -> bool {
++        let Some(waiting) = self.deliveries.get_mut(label) else { return false };
++        if !waiting.front().is_some_and(|d| d.request.id == id) {
++            return false;
++        }
++        if let Some(delivery) = waiting.pop_front() {
++            let _ = delivery.reply.try_send(report);
++        }
++        if waiting.is_empty() {
++            self.deliveries.remove(label);
++        }
++        true
++    }
++
++    /// The sender stopped waiting for delivery `id` (timed out): the view never takes it.
++    fn drop_delivery(&mut self, label: &str, id: u64) {
++        if let Some(waiting) = self.deliveries.get_mut(label) {
++            waiting.retain(|d| d.request.id != id);
++            if waiting.is_empty() {
++                self.deliveries.remove(label);
++            }
++        }
++    }
++
++    /// A project view closed: it no longer drives the chat, and every text waiting for it fails.
++    /// A text its session already queued was answered when it was queued; nothing more is said about it.
++    fn view_closed(&mut self, label: &str) {
++        if self.owner.as_deref() == Some(label) {
++            self.owner = None;
++        }
++        for delivery in self.deliveries.remove(label).unwrap_or_default() {
++            let _ = delivery.reply.try_send(DeliveryReport::Failed {
++                reason: "closed: the project was closed before its session took the text; nothing was sent".into(),
++            });
++        }
++    }
++}
++
++#[derive(Default)]
++pub struct AssistantChat {
++    inner: Mutex<ChatInner>,
++}
++
++impl AssistantChat {
++    fn owner(&self) -> Option<String> {
++        self.inner.lock().unwrap().owner.clone()
++    }
++
++    /// Called by `projects` whenever a project view is released.
++    pub fn view_closed(&self, label: &str) {
++        self.inner.lock().unwrap().view_closed(label);
++    }
++}
++
++// ---- process events (from `bridge::spawn_bridge`, Route::Assistant) ----
++
++pub(crate) fn agent_line(app: &AppHandle, line: String) {
++    let chat = app.state::<AssistantChat>();
++    let owner = {
++        let mut inner = chat.inner.lock().unwrap();
++        inner.pending.note_agent_line(&line);
++        inner.owner.clone()
++    };
++    if let Some(owner) = owner {
++        let _ = app.emit_to(owner.as_str(), MESSAGE_EVENT, line);
++    }
++}
++
++pub(crate) fn agent_error(app: &AppHandle, message: &str) {
++    if let Some(owner) = app.state::<AssistantChat>().owner() {
++        let _ = app.emit_to(owner.as_str(), ERROR_EVENT, message);
++    }
++}
++
++pub(crate) fn agent_exited(app: &AppHandle, proc: &Arc<AcpProcess>, payload: ExitPayload) {
++    app.state::<AppState>().forget_exited(CHANNEL, proc);
++    let chat = app.state::<AssistantChat>();
++    let owner = {
++        let mut inner = chat.inner.lock().unwrap();
++        inner.pending.clear();
++        inner.owner.clone()
++    };
++    if let Some(owner) = owner {
++        let _ = app.emit_to(owner.as_str(), EXIT_EVENT, payload);
++    }
++}
++
++// ---- commands ----
++
++#[derive(Serialize, Debug)]
++#[serde(rename_all = "camelCase")]
++pub struct AssistantStartInfo {
++    #[serde(flatten)]
++    pub start: StartInfo,
++    /// The process was already running: initialize again and `session/load` the chat's session.
++    pub attached: bool,
++    /// Agent → client requests still unanswered, as keryx sent them: hand each to the client.
++    pub pending_requests: Vec<String>,
++}
++
++/// Start the assistant chat's keryx, or attach the calling view to the running one.
++#[tauri::command]
++pub async fn assistant_acp_start(app: AppHandle, webview: Webview) -> Result<AssistantStartInfo, String> {
++    let label = webview.label().to_string();
++    let start = app.state::<AppState>().begin_start(CHANNEL);
++    tauri::async_runtime::spawn_blocking(move || {
++        let chat = app.state::<AssistantChat>();
++        // The owner is set before a launch so the first lines already reach it.
++        let previous = chat.inner.lock().unwrap().attach(&label);
++        if let Some(previous) = previous {
++            let _ = app.emit_to(previous.as_str(), DETACHED_EVENT, serde_json::json!({ "owner": label }));
++        }
++        let launched = app.state::<AppState>().start_or_attach(CHANNEL, start, || bridge::launch_assistant(&app))?;
++        let mut inner = chat.inner.lock().unwrap();
++        match launched {
++            Some(info) => {
++                inner.pending.clear();
++                inner.info = Some(info.clone());
++                Ok(AssistantStartInfo { start: info, attached: false, pending_requests: Vec::new() })
++            }
++            None => {
++                let info = inner.info.clone().ok_or("The assistant chat is still starting. Try again.")?;
++                Ok(AssistantStartInfo { start: info, attached: true, pending_requests: inner.pending.snapshot() })
++            }
++        }
++    })
++    .await
++    .map_err(|e| format!("The assistant chat could not start: {e}"))?
++}
++
++const NOT_OWNER: &str = "The assistant chat is open in another view; open it here again to continue.";
++
++/// Queue a message for the assistant chat's keryx. Sync, for send order (see `bridge::acp_send`).
++#[tauri::command]
++pub fn assistant_acp_send(webview: Webview, chat: State<'_, AssistantChat>, state: State<'_, AppState>, message: String) -> Result<(), String> {
++    let mut inner = chat.inner.lock().unwrap();
++    if inner.owner.as_deref() != Some(webview.label()) {
++        return Err(NOT_OWNER.into());
++    }
++    let proc = state.session(CHANNEL).ok_or("The assistant chat is not running.")?;
++    proc.send_line(&message)?;
++    inner.pending.note_client_line(&message);
++    Ok(())
++}
++
++/// Stop the assistant chat's keryx (the owner's Stop or restart).
++#[tauri::command]
++pub async fn assistant_acp_stop(app: AppHandle, webview: Webview) -> Result<(), String> {
++    {
++        let chat = app.state::<AssistantChat>();
++        let mut inner = chat.inner.lock().unwrap();
++        if inner.owner.as_deref().is_some_and(|owner| owner != webview.label()) {
++            return Err(NOT_OWNER.into());
++        }
++        inner.pending.clear();
++    }
++    let through = app.state::<AppState>().begin_stop(CHANNEL);
++    tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().stop_session(CHANNEL, through))
++        .await
++        .map_err(|e| format!("The assistant chat could not stop: {e}"))
++}
++
++/// The owner's answer to `_keryx/assistant/send_to_project`: open or bring forward
++/// the project, wait for its session to take the text, and say what happened.
++#[tauri::command]
++pub async fn assistant_send_to_project(app: AppHandle, webview: Webview, project: String, text: String, new_session: Option<bool>) -> Result<SendOutcome, String> {
++    if app.state::<AssistantChat>().owner().as_deref() != Some(webview.label()) {
++        return Err(NOT_OWNER.into());
++    }
++    if let Err(refused) = check_send(&project, &text) {
++        return Ok(refused);
++    }
++    let target = match crate::projects::show_project_for_assistant(app.clone(), webview, project.clone()).await {
++        Ok(label) => label,
++        Err(error) => return Ok(SendOutcome::refused(format!("open-failed: {project} could not be opened: {error}"))),
++    };
++    let queued = app.state::<AssistantChat>().inner.lock().unwrap().queue_delivery(&target, text, new_session.unwrap_or(false));
++    let (id, waiter) = match queued {
++        Ok(queued) => queued,
++        Err(refused) => return Ok(refused),
++    };
++    let _ = app.emit_to(target.as_str(), DELIVERY_EVENT, ());
++    let waited = tauri::async_runtime::spawn_blocking(move || waiter.recv_timeout(DELIVERY_TIMEOUT))
++        .await
++        .map_err(|e| format!("The send to {project} could not be awaited: {e}"))?;
++    if waited.is_err() {
++        app.state::<AssistantChat>().inner.lock().unwrap().drop_delivery(&target, id);
++    }
++    Ok(outcome_of(waited, DELIVERY_TIMEOUT))
++}
++
++/// The delivery waiting for the calling project view, if any (it stays until reported).
++#[tauri::command]
++pub fn assistant_take_delivery(webview: Webview, chat: State<'_, AssistantChat>) -> Option<DeliveryRequest> {
++    chat.inner.lock().unwrap().take_delivery(webview.label())
++}
++
++/// The calling project view's result for delivery `id`: the session that took the text (`queued`: into its queue,
++/// behind the running turn), or why it could not.
++#[tauri::command]
++pub fn assistant_delivery_result(
++    webview: Webview,
++    chat: State<'_, AssistantChat>,
++    id: u64,
++    session_id: Option<String>,
++    queued: Option<bool>,
++    error: Option<String>,
++) -> bool {
++    let report = match (session_id, error) {
++        (Some(session_id), None) if !session_id.is_empty() => DeliveryReport::Delivered { session_id, queued: queued.unwrap_or(false) },
++        (_, Some(reason)) if !reason.is_empty() => DeliveryReport::Failed { reason },
++        _ => DeliveryReport::Failed { reason: "not-ready: the project's session gave no answer; nothing was sent".into() },
++    };
++    chat.inner.lock().unwrap().finish_delivery(webview.label(), id, report)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    #[test]
++    fn assistant_channel_is_no_view_label() {
++        // Views are `project-N`, host windows `main`/`window-N`: none can take the channel's key.
++        assert!(!CHANNEL.starts_with("project-") && CHANNEL != crate::projects::MAIN_WINDOW && !CHANNEL.starts_with("window-"));
++    }
++
++    #[test]
++    fn assistant_pending_requests_are_kept_until_answered_or_withdrawn() {
++        let mut pending = PendingRequests::default();
++        let permission = json!({"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{}}).to_string();
++        let send = json!({"jsonrpc":"2.0","id":"s1","method":"_keryx/assistant/send_to_project","params":{"project":"/p","text":"hi"}}).to_string();
++        pending.note_agent_line(&permission);
++        pending.note_agent_line(&send);
++        // Notifications and responses to the client's own requests are not requests.
++        pending.note_agent_line(&json!({"jsonrpc":"2.0","method":"session/update","params":{"id":3}}).to_string());
++        pending.note_agent_line(&json!({"jsonrpc":"2.0","id":1,"result":{}}).to_string());
++        assert_eq!(pending.snapshot(), vec![permission.clone(), send.clone()]);
++
++        // The client's own request with the same id is not an answer.
++        pending.note_client_line(&json!({"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{}}).to_string());
++        assert_eq!(pending.snapshot().len(), 2);
++        pending.note_client_line(&json!({"jsonrpc":"2.0","id":7,"result":{"outcome":{"outcome":"cancelled"}}}).to_string());
++        assert_eq!(pending.snapshot(), vec![send.clone()]);
++        pending.note_agent_line(&json!({"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":"s1"}}).to_string());
++        assert!(pending.snapshot().is_empty());
++    }
++
++    #[test]
++    fn assistant_pending_requests_are_bounded() {
++        let mut pending = PendingRequests::default();
++        for id in 0..(MAX_PENDING_REQUESTS + 5) {
++            pending.note_agent_line(&json!({"jsonrpc":"2.0","id":id,"method":"x","params":{}}).to_string());
++        }
++        assert_eq!(pending.snapshot().len(), MAX_PENDING_REQUESTS);
++        assert!(pending.snapshot()[0].contains("\"id\":5"), "the oldest are dropped first");
++    }
++
++    #[test]
++    fn assistant_ownership_moves_to_the_last_view_and_closing_the_owner_releases_it() {
++        let mut inner = ChatInner::default();
++        assert_eq!(inner.attach("project-1"), None);
++        assert_eq!(inner.attach("project-1"), None, "re-attaching the owner detaches nobody");
++        assert_eq!(inner.attach("project-2").as_deref(), Some("project-1"));
++        inner.view_closed("project-1");
++        assert_eq!(inner.owner.as_deref(), Some("project-2"));
++        inner.view_closed("project-2");
++        assert_eq!(inner.owner, None);
++    }
++
++    #[test]
++    fn assistant_delivery_is_taken_by_its_view_and_answered_once() {
++        let mut inner = ChatInner::default();
++        let (id, waiter) = inner.queue_delivery("project-3", "run the tests".into(), true).unwrap();
++        assert_eq!(inner.take_delivery("project-4"), None, "another view gets nothing");
++        assert_eq!(inner.take_delivery("project-3"), Some(DeliveryRequest { id, text: "run the tests".into(), new_session: true }));
++        let sent = || DeliveryReport::Delivered { session_id: "s-9".into(), queued: false };
++        assert!(!inner.finish_delivery("project-3", id + 1, sent()));
++        assert!(inner.finish_delivery("project-3", id, sent()));
++        assert!(!inner.finish_delivery("project-3", id, sent()), "answered once");
++        let outcome = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
++        assert_eq!(outcome, SendOutcome { opened: true, session_id: Some("s-9".into()), queued: None, reason: None });
++        assert_eq!(serde_json::to_value(&outcome).unwrap(), json!({ "opened": true, "sessionId": "s-9" }));
++    }
++
++    #[test]
++    fn assistant_text_queued_behind_a_running_turn_is_answered_at_once_and_only_once() {
++        let mut inner = ChatInner::default();
++        let (id, waiter) = inner.queue_delivery("project-3", "after the turn".into(), false).unwrap();
++        assert!(inner.finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-1".into(), queued: true }));
++        let outcome = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
++        assert_eq!(serde_json::to_value(&outcome).unwrap(), json!({ "opened": true, "sessionId": "s-1", "queued": true }));
++        // The text now waits in the view's own queue: closing the view drops it and says nothing more.
++        assert_eq!(inner.take_delivery("project-3"), None, "the view does not take it again");
++        inner.view_closed("project-3");
++        assert!(waiter.try_recv().is_err(), "no second answer");
++    }
++
++    #[test]
++    fn assistant_texts_for_one_view_wait_in_line_oldest_first() {
++        let mut inner = ChatInner::default();
++        let (first, first_waiter) = inner.queue_delivery("project-3", "a".into(), false).unwrap();
++        let (second, second_waiter) = inner.queue_delivery("project-3", "b".into(), false).unwrap();
++        assert_eq!(inner.take_delivery("project-3").map(|d| d.id), Some(first));
++        assert!(!inner.finish_delivery("project-3", second, DeliveryReport::Failed { reason: "x".into() }), "only the oldest is answered");
++        assert!(inner.finish_delivery("project-3", first, DeliveryReport::Delivered { session_id: "s".into(), queued: false }));
++        assert_eq!(inner.take_delivery("project-3").map(|d| d.text), Some("b".into()));
++        assert!(first_waiter.try_recv().is_ok());
++        // A timed-out text leaves the line; the view never takes it.
++        inner.drop_delivery("project-3", second);
++        assert_eq!(inner.take_delivery("project-3"), None);
++        assert!(second_waiter.try_recv().is_err());
++
++        for n in 0..MAX_DELIVERIES_PER_VIEW {
++            inner.queue_delivery("project-4", format!("t{n}"), false).unwrap();
++        }
++        let refused = inner.queue_delivery("project-4", "one too many".into(), false).unwrap_err();
++        assert!(!refused.opened && refused.reason.unwrap().starts_with("queue-full:"));
++        // Closing the view fails every text still waiting for it.
++        let waiters: Vec<_> = (0..2).map(|_| inner.queue_delivery("project-5", "x".into(), false).unwrap().1).collect();
++        inner.view_closed("project-5");
++        for waiter in waiters {
++            assert!(outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).reason.unwrap().starts_with("closed:"));
++        }
++    }
++
++    #[test]
++    fn assistant_send_errors_map_to_opened_false_with_a_reason() {
++        let mut inner = ChatInner::default();
++        // The view reports a failure.
++        let (id, waiter) = inner.queue_delivery("project-3", "a".into(), false).unwrap();
++        inner.finish_delivery("project-3", id, DeliveryReport::Failed { reason: "not-ready: no session".into() });
++        let failed = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
++        assert_eq!(serde_json::to_value(&failed).unwrap(), json!({ "opened": false, "reason": "not-ready: no session" }));
++
++        // The view closes while the text waits.
++        let (_, waiter) = inner.queue_delivery("project-3", "a".into(), false).unwrap();
++        inner.view_closed("project-3");
++        let closed = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
++        assert!(closed.reason.unwrap().starts_with("closed:"));
++
++        // Nobody answers in time; the waiting delivery is dropped so the view never takes it.
++        let (id, waiter) = inner.queue_delivery("project-3", "a".into(), false).unwrap();
++        let timeout = outcome_of(waiter.recv_timeout(Duration::from_millis(1)), DELIVERY_TIMEOUT);
++        assert!(!timeout.opened && timeout.reason.unwrap().starts_with("timeout:"));
++        inner.drop_delivery("project-3", id);
++        assert_eq!(inner.take_delivery("project-3"), None);
++
++        // A dropped reply channel reads as closed.
++        let (tx, rx) = mpsc::sync_channel::<DeliveryReport>(1);
++        drop(tx);
++        assert!(outcome_of(rx.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).reason.unwrap().starts_with("closed:"));
++    }
++
++    #[test]
++    fn assistant_send_checks_the_project_path_and_text_before_opening_anything() {
++        let dir = tempfile::tempdir().unwrap();
++        let project = dir.path().display().to_string();
++        assert!(check_send(&project, "hello").is_ok());
++        let missing = dir.path().join("gone").display().to_string();
++        assert!(check_send(&missing, "hello").unwrap_err().reason.unwrap().starts_with("path-missing:"));
++        assert!(check_send("relative/path", "hello").unwrap_err().reason.unwrap().starts_with("invalid:"));
++        assert!(check_send(&project, "  ").unwrap_err().reason.unwrap().starts_with("invalid:"));
++        let huge = "x".repeat(MAX_SEND_TEXT_BYTES + 1);
++        assert!(check_send(&project, &huge).unwrap_err().reason.unwrap().starts_with("invalid:"));
++    }
++}
+
+--- apps/desktop/src-tauri/src/bridge.rs
+@@ 111,181 @@
+             return 0;
+         }
+         let e = sessions.epochs.entry(label.to_string()).or_default();
+         e.started += 1;
+         e.started
+     }
+ 
+     /// Cancel every start issued so far for `label` and return the newest one:
+     /// the stop applies to those starts and never to a later one. Called by
+     /// `acp_stop` before it leaves for a blocking worker.
+     pub fn begin_stop(&self, label: &str) -> u64 {
+         let mut sessions = self.sessions.lock().unwrap();
+         if sessions.closed.contains(label) {
+             return 0;
+         }
+         let e = sessions.epochs.entry(label.to_string()).or_default();
+         e.stopped_through = e.started;
+         e.started
+     }
+ 
++    /// Start `key`'s process unless one is running: a running process is
++    /// attached to (`Ok(None)`, nothing is launched), otherwise `launch` runs
++    /// as in `start_session` (`Ok(Some(info))`). The check and the launch hold
++    /// the key's start lock, so two callers racing get one process between
++    /// them. For the app-wide assistant chat (`assistant_chat::CHANNEL`).
++    pub(crate) fn start_or_attach<T>(
++        &self,
++        key: &str,
++        start: u64,
++        launch: impl FnOnce() -> Result<(Arc<AcpProcess>, T), String>,
++    ) -> Result<Option<T>, String> {
++        let start_lock = self.start_lock(key).ok_or(WINDOW_CLOSED)?;
++        let _starting = start_lock.lock().unwrap();
++        if self.session(key).is_some_and(|p| !p.is_stopped()) {
++            return Ok(None);
++        }
++        self.stop_older(key, start)?;
++        let (proc, info) = launch()?;
++        self.install(key, start, proc)?;
++        Ok(Some(info))
++    }
++
++    /// `proc` exited on its own: forget it, when it is still the one
++    /// installed for `key`, so the next start launches a new one.
++    pub(crate) fn forget_exited(&self, key: &str, proc: &Arc<AcpProcess>) {
++        let mut sessions = self.sessions.lock().unwrap();
++        if sessions.live.get(key).is_some_and(|i| Arc::ptr_eq(&i.proc, proc)) {
++            sessions.live.remove(key);
++        }
++    }
++
+     /// Start session `start` (from `begin_start`) for `label`: stop the process
+     /// an older start installed, run `launch`, and install what it returns.
+     /// Serialised per window; blocking, so callers run it off the async
+     /// runtime. A start cancelled by a later stop, or overtaken by a newer
+     /// start, installs nothing.
+     fn start_session<T>(
+         &self,
+         label: &str,
+         start: u64,
+         launch: impl FnOnce() -> Result<(Arc<AcpProcess>, T), String>,
+     ) -> Result<T, String> {
+         let start_lock = self.start_lock(label).ok_or(WINDOW_CLOSED)?;
+         let _starting = start_lock.lock().unwrap();
+         self.stop_older(label, start)?;
+         let (proc, info) = launch()?;
+         self.install(label, start, proc)?;
+         Ok(info)
+     }
+ 
+     /// Why start `start` must not go on, if it must not.
+
+--- apps/desktop/src-tauri/src/bridge.rs
+@@ 265,331 @@
+     /// lock, and stop its process on a background thread (callers may be on
+     /// the event loop, which must not wait out the grace period).
+     pub fn view_closed(&self, label: &str) {
+         let proc = {
+             let mut sessions = self.sessions.lock().unwrap();
+             sessions.closed.insert(label.to_string());
+             sessions.epochs.remove(label);
+             self.start_locks.lock().unwrap().remove(label);
+             sessions.live.remove(label).map(|i| i.proc)
+         };
+         self.pending_cwd.lock().unwrap().remove(label);
+         let Some(proc) = proc else { return };
+         self.stopping.lock().unwrap().push(proc.clone());
+         let stopping = self.stopping.clone();
+         std::thread::spawn(move || {
+             proc.kill();
+             stopping.lock().unwrap().retain(|p| !Arc::ptr_eq(p, &proc));
+         });
+     }
+ 
+-    fn session(&self, label: &str) -> Option<Arc<AcpProcess>> {
++    pub(crate) fn session(&self, label: &str) -> Option<Arc<AcpProcess>> {
+         self.sessions.lock().unwrap().live.get(label).map(|i| i.proc.clone())
+     }
+ 
+     /// App quit: stop everything in parallel within one overall deadline.
+     pub fn stop_all(&self) {
+         let mut all: Vec<_> = self.sessions.lock().unwrap().live.drain().map(|(_, i)| i.proc).collect();
+         all.extend(self.stopping.lock().unwrap().iter().cloned());
+         kill_all(all, QUIT_DEADLINE);
+     }
+ }
+ 
+-#[derive(Serialize, Clone)]
++#[derive(Serialize, Clone, Debug)]
+ #[serde(rename_all = "camelCase")]
+ pub struct StartInfo {
+     keryx_path: String,
+     source: KeryxSource,
+     note: Option<String>,
+     log_path: String,
+     min_keryx_version: &'static str,
+     /// Automatic ran the keryx on PATH and a bundled one exists: the app may start again on it.
+     can_fall_back: bool,
+ }
+ 
+ #[derive(Serialize, Clone)]
+ #[serde(rename_all = "camelCase")]
+-struct ExitPayload {
++pub(crate) struct ExitPayload {
+     code: Option<i32>,
+     stderr_tail: String,
+ }
+ 
+ /// Workers answering `fs/read_text_file` for one keryx process.
+ const FS_WORKERS: usize = 2;
+ 
+ /// Answers `fs/read_text_file` off the stdout reader thread (a slow disk must
+ /// not stall the stream of agent messages) on a fixed pool of workers. Excess
+ /// requests wait in the channel as small parsed requests, so a keryx that
+ /// stops reading its stdin holds at most `FS_WORKERS` built replies outside
+ /// the stdin queue: the per-window bound is the queue budget plus
+ /// `FS_WORKERS` x the 16 MiB frame. The workers end once the process's reader
+ /// threads, which own the sender, are gone.
+ struct FsPool {
+     jobs: mpsc::Sender<(Arc<AcpProcess>, fs::FsRequest)>,
+ }
+ 
+ impl FsPool {
+     fn new(root: PathBuf) -> Self {
+
+--- apps/desktop/src-tauri/src/bridge.rs
+@@ 423,463 @@
+             let inherited = env.get("PATH").map(String::as_str).unwrap_or_default();
+             let paths = std::iter::once(dir.to_owned()).chain(std::env::split_paths(inherited));
+             let joined = std::env::join_paths(paths).map_err(|e| e.to_string())?;
+             env.insert("PATH".into(), joined.to_string_lossy().into_owned());
+         }
+     }
+ 
+     let mut args = vec!["acp".to_string()];
+     if !no_profile {
+         args.push("--profile".into());
+         args.push("shell".into());
+     }
+     let log_path = app
+         .path()
+         .app_log_dir()
+         .map(|d| d.join(format!("keryx-acp-{label}.log")))
+         .map_err(|e| e.to_string())?;
+ 
+     let proc = spawn_bridge(
+         app,
+-        label,
++        Route::View(label.to_string()),
+         SpawnConfig {
+             program: located.path.clone(),
+             args,
+             cwd: root,
+             env,
+             log_path: Some(log_path.clone()),
+             ssh_supervised: false,
+         },
+         Some(FsPool::new(fs_root)),
+     )?;
+     let info = StartInfo {
+         keryx_path: located.path.display().to_string(),
+         source: located.source,
+         note: located.note,
+         log_path: log_path.display().to_string(),
+         min_keryx_version: version::MIN_KERYX_VERSION,
+         can_fall_back,
+     };
+     Ok((proc, info))
+ }
+
+--- apps/desktop/src-tauri/src/bridge.rs
+@@ 464,640 @@
+ 
+ fn launch_ssh(app: &AppHandle, label: &str, host: &str, cwd: &str) -> Result<(Arc<AcpProcess>, StartInfo), String> {
+     let args = crate::ssh::ssh_args(host, cwd)?;
+     let env = app.state::<AppState>().environment().clone();
+     let program = locator::which("ssh", env.get("PATH").map(std::ffi::OsStr::new))
+         .ok_or("OpenSSH (ssh) was not found on the desktop PATH.")?;
+     let log_path = app.path().app_log_dir()
+         .map(|dir| dir.join(format!("keryx-ssh-{label}.log")))
+         .map_err(|e| e.to_string())?;
+     let info = StartInfo {
+         keryx_path: format!("{host}:keryx"),
+         source: KeryxSource::Path,
+         note: None,
+         log_path: log_path.display().to_string(),
+         min_keryx_version: version::MIN_KERYX_VERSION,
+         can_fall_back: false,
+     };
+     let local_cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+     let proc = spawn_bridge(
+         app,
+-        label,
++        Route::View(label.to_string()),
+         SpawnConfig { program, args, cwd: local_cwd, env, log_path: Some(log_path), ssh_supervised: true },
+         None,
+     )?;
+     Ok((proc, info))
+ }
+ 
++/// The argv of the assistant chat's process: always the assistant profile (flow 541, R20).
++pub(crate) const ASSISTANT_ACP_ARGS: [&str; 3] = ["acp", "--profile", "assistant"];
++
++/// How the assistant chat's keryx is started: the app's bundled executable,
++/// never the project's or PATH's, with its directory first on PATH (like a
++/// bundled project launch), working in the assistant workspace.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) struct AssistantLaunch {
++    pub program: PathBuf,
++    pub args: Vec<String>,
++    /// `~/.keryx/assistant` (keryx's `assistantWorkspaceDir`): `KERYX_HOME`, else `HOME`.
++    pub workspace: PathBuf,
++    pub env: HashMap<String, String>,
++}
++
++/// The launch for the assistant chat, from the app's own directory and the
++/// login environment. Refuses when the app has no bundled keryx: the profile
++/// needs the CLI the app ships with (a PATH keryx may predate it).
++pub(crate) fn assistant_launch(exe_dir: Option<&Path>, login_env: &HashMap<String, String>) -> Result<AssistantLaunch, String> {
++    let program = locator::bundled(exe_dir)
++        .ok_or("The assistant chat runs on the keryx bundled with Keryx Desktop, and this app has none. Reinstall Keryx Desktop.")?;
++    let home = ["KERYX_HOME", "HOME"]
++        .iter()
++        .find_map(|key| login_env.get(*key).filter(|v| !v.is_empty()))
++        .ok_or("The assistant workspace cannot be placed: neither KERYX_HOME nor HOME is set.")?;
++    let workspace = Path::new(home).join(".keryx").join("assistant");
++    let mut env = login_env.clone();
++    if let Some(dir) = program.parent() {
++        let inherited = env.get("PATH").map(String::as_str).unwrap_or_default();
++        let paths = std::iter::once(dir.to_owned()).chain(std::env::split_paths(inherited));
++        let joined = std::env::join_paths(paths).map_err(|e| e.to_string())?;
++        env.insert("PATH".into(), joined.to_string_lossy().into_owned());
++    }
++    Ok(AssistantLaunch { program, args: ASSISTANT_ACP_ARGS.iter().map(|a| a.to_string()).collect(), workspace, env })
++}
++
++/// Spawn the assistant chat's keryx; the caller installs it under
++/// `assistant_chat::CHANNEL`. Not a project view: nothing is registered in
++/// `projects`, and its events go to whichever view drives the chat.
++pub(crate) fn launch_assistant(app: &AppHandle) -> Result<(Arc<AcpProcess>, StartInfo), String> {
++    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
++    let spec = assistant_launch(exe_dir.as_deref(), app.state::<AppState>().environment())?;
++    // keryx creates the workspace (owner-only, with its root pin) on the first
++    // `session/new`; the process needs it as its directory before that.
++    create_private_dir(&spec.workspace)
++        .map_err(|e| format!("The assistant workspace {} cannot be created: {e}", spec.workspace.display()))?;
++    let log_path = app.path().app_log_dir().map(|d| d.join("keryx-acp-assistant.log")).map_err(|e| e.to_string())?;
++    let proc = spawn_bridge(
++        app,
++        Route::Assistant,
++        SpawnConfig {
++            program: spec.program.clone(),
++            args: spec.args,
++            cwd: spec.workspace.clone(),
++            env: spec.env,
++            log_path: Some(log_path.clone()),
++            ssh_supervised: false,
++        },
++        Some(FsPool::new(spec.workspace)),
++    )?;
++    let info = StartInfo {
++        keryx_path: spec.program.display().to_string(),
++        source: KeryxSource::Bundled,
++        note: None,
++        log_path: log_path.display().to_string(),
++        min_keryx_version: version::MIN_KERYX_VERSION,
++        can_fall_back: false,
++    };
++    Ok((proc, info))
++}
++
++fn create_private_dir(dir: &Path) -> std::io::Result<()> {
++    if dir.is_dir() {
++        return Ok(());
++    }
++    std::fs::create_dir_all(dir)?;
++    #[cfg(unix)]
++    {
++        use std::os::unix::fs::PermissionsExt;
++        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
++    }
++    Ok(())
++}
++
++/// Where a process's events go: the project view that started it, or the
++/// view that drives the app-wide assistant chat at the time of each event.
++enum Route {
++    View(String),
++    Assistant,
++}
++
+ fn spawn_bridge(
+     app: &AppHandle,
+-    label: &str,
++    route: Route,
+     config: SpawnConfig,
+     fs_pool: Option<FsPool>,
+ ) -> Result<Arc<AcpProcess>, String> {
+     let emit_app = app.clone();
+-    let emit_label = label.to_string();
+     let program = config.program.display().to_string();
+     AcpProcess::spawn(
+         config,
+         move |proc, event| {
+             if proc.is_stopped() {
+                 return;
+             }
+             match event {
+                 ProcessEvent::Line(line) => {
+                     let local_request = fs_pool.as_ref().and_then(|pool| fs::parse_request(&line).map(|request| (pool, request)));
+                     if let Some((fs_pool, request)) = local_request {
+                         fs_pool.submit(proc, request);
+                     } else {
+-                        let _ = emit_app.emit_to(emit_label.as_str(), "acp://message", line);
++                        match &route {
++                            Route::View(label) => { let _ = emit_app.emit_to(label.as_str(), "acp://message", line); }
++                            Route::Assistant => crate::assistant_chat::agent_line(&emit_app, line),
++                        }
+                     }
+                 }
+                 ProcessEvent::Oversized => {
+-                    let _ = emit_app.emit_to(
+-                        emit_label.as_str(),
+-                        "acp://error",
+-                        "keryx sent a message larger than 16 MiB; it was dropped",
+-                    );
++                    let message = "keryx sent a message larger than 16 MiB; it was dropped";
++                    match &route {
++                        Route::View(label) => { let _ = emit_app.emit_to(label.as_str(), "acp://error", message); }
++                        Route::Assistant => crate::assistant_chat::agent_error(&emit_app, message),
++                    }
+                 }
+                 ProcessEvent::Exit { code, stderr_tail } => {
+-                    let _ = emit_app.emit_to(
+-                        emit_label.as_str(),
+-                        "acp://exit",
+-                        ExitPayload { code, stderr_tail },
+-                    );
++                    let payload = ExitPayload { code, stderr_tail };
++                    match &route {
++                        Route::View(label) => { let _ = emit_app.emit_to(label.as_str(), "acp://exit", payload); }
++                        Route::Assistant => crate::assistant_chat::agent_exited(&emit_app, proc, payload),
++                    }
+                 }
+             }
+         },
+     )
+     .map_err(|e| format!("Could not start {program}: {e}"))
+ }
+ 
+ /// Queue a message for the window's keryx.
+ ///
+ /// Deliberately a sync command: Tauri runs sync commands on the main thread
+ /// one after another, in the order the web view invoked them, so messages
+ /// reach the stdin queue in send order. An async command runs on a pool of
+ /// workers, and two sends issued back to back could be queued swapped. Sync is
+ /// safe here because `send_line` never waits: it only pushes onto the queue
+ /// under a short lock and fails at once when the queue is full.
+ #[tauri::command]
+ pub fn acp_send(webview: Webview, state: State<'_, AppState>, message: String) -> Result<(), String> {
+     let proc = state.session(webview.label()).ok_or("keryx is not running in this window")?;
+     proc.send_line(&message)
+ }
+
+--- apps/desktop/src-tauri/src/bridge.rs
+@@ 846,959 @@
+         assert_eq!(late.unwrap_err(), START_SUPERSEDED);
+         assert!(!launched);
+         assert!(alive(&current));
+         state.stop_session("w", state.begin_stop("w"));
+     }
+ 
+     #[test]
+     fn an_older_start_is_refused_even_when_the_newer_one_has_not_installed_yet() {
+         let state = AppState::default();
+         let older = state.begin_start("w");
+         let _newer = state.begin_start("w");
+         let mut launched = false;
+         let late = state.start_session("w", older, || {
+             launched = true;
+             Ok((sleeper(), ()))
+         });
+         assert_eq!(late.unwrap_err(), START_SUPERSEDED);
+         assert!(!launched);
+     }
+ 
++    #[test]
++    fn assistant_start_or_attach_launches_once_and_attaches_to_the_running_process() {
++        let state = AppState::default();
++        let first = sleeper();
++        let launched = state.start_or_attach("assistant", state.begin_start("assistant"), || Ok((first.clone(), "first"))).unwrap();
++        assert_eq!(launched, Some("first"));
++        let mut relaunched = false;
++        let again = state.start_or_attach("assistant", state.begin_start("assistant"), || {
++            relaunched = true;
++            Ok((sleeper(), "second"))
++        });
++        assert_eq!(again.unwrap(), None, "a running assistant is attached to");
++        assert!(!relaunched, "no second assistant process is started");
++        assert!(alive(&first));
++        state.stop_session("assistant", state.begin_stop("assistant"));
++        assert!(first.is_stopped());
++    }
++
++    #[test]
++    fn assistant_process_that_exited_is_forgotten_and_the_next_start_launches_one() {
++        let state = AppState::default();
++        let first = sleeper();
++        state.start_or_attach("assistant", state.begin_start("assistant"), || Ok((first.clone(), ()))).unwrap();
++        // A process from another start is never forgotten in its place.
++        state.forget_exited("assistant", &sleeper());
++        assert!(state.session("assistant").is_some_and(|p| Arc::ptr_eq(&p, &first)));
++        state.forget_exited("assistant", &first);
++        assert!(state.session("assistant").is_none());
++        let second = sleeper();
++        let launched = state.start_or_attach("assistant", state.begin_start("assistant"), || Ok((second.clone(), ()))).unwrap();
++        assert_eq!(launched, Some(()));
++        assert!(state.session("assistant").is_some_and(|p| Arc::ptr_eq(&p, &second)));
++        first.kill();
++        state.stop_all();
++        assert!(second.is_stopped(), "app quit stops the assistant chat too");
++    }
++
++    #[test]
++    fn assistant_launch_runs_the_bundled_keryx_with_the_assistant_profile_in_its_workspace() {
++        let app_dir = tempfile::tempdir().unwrap();
++        let bundled = app_dir.path().join(locator::SIDECAR_NAME);
++        std::fs::write(&bundled, "#!/bin/sh\n").unwrap();
++        #[cfg(unix)]
++        {
++            use std::os::unix::fs::PermissionsExt;
++            std::fs::set_permissions(&bundled, std::fs::Permissions::from_mode(0o755)).unwrap();
++        }
++        // A keryx on PATH (a project's) is never chosen.
++        let path_dir = tempfile::tempdir().unwrap();
++        let env: HashMap<String, String> = [
++            ("HOME".to_string(), "/home/op".to_string()),
++            ("PATH".to_string(), path_dir.path().display().to_string()),
++        ]
++        .into();
++        let launch = assistant_launch(Some(app_dir.path()), &env).unwrap();
++        assert_eq!(launch.program, bundled);
++        assert_eq!(launch.args, vec!["acp", "--profile", "assistant"]);
++        assert_eq!(launch.workspace, Path::new("/home/op/.keryx/assistant"));
++        let path: Vec<PathBuf> = std::env::split_paths(&launch.env["PATH"]).collect();
++        assert_eq!(path[0], app_dir.path(), "the bundled directory comes first on PATH");
++        assert_eq!(path[1], path_dir.path());
++
++        let with_home: HashMap<String, String> = [("HOME".into(), "/home/op".into()), ("KERYX_HOME".into(), "/data/k".into())].into();
++        assert_eq!(assistant_launch(Some(app_dir.path()), &with_home).unwrap().workspace, Path::new("/data/k/.keryx/assistant"));
++    }
++
++    #[test]
++    fn assistant_launch_refuses_without_a_bundled_keryx_or_a_home() {
++        let empty = tempfile::tempdir().unwrap();
++        let env: HashMap<String, String> = [("HOME".to_string(), "/home/op".to_string())].into();
++        assert!(assistant_launch(Some(empty.path()), &env).unwrap_err().contains("bundled"));
++        assert!(assistant_launch(None, &env).unwrap_err().contains("bundled"));
++    }
++
+     #[test]
+     fn the_quit_deadline_outlasts_a_graceful_stop() {
+         assert!(QUIT_DEADLINE > GRACEFUL_STOP, "quit must reach the process-group SIGKILL");
+     }
+ 
+     #[test]
+     fn a_stop_for_a_destroyed_window_is_a_no_op() {
+         let state = AppState::default();
+         state.view_closed("w");
+         state.stop_session("w", state.begin_stop("w"));
+         assert!(state.start_lock("w").is_none(), "a stop must not resurrect the start lock");
+         assert!(!state.sessions.lock().unwrap().epochs.contains_key("w"));
+     }
+ 
+     #[test]
+     fn stop_all_stops_every_process_in_parallel_and_includes_background_stops() {
+         let state = AppState::default();
+         let (a, b, c) = (sleeper(), sleeper(), sleeper());
+         state.install("a", state.begin_start("a"), a.clone()).unwrap();
+         state.install("b", state.begin_start("b"), b.clone()).unwrap();
+
+--- apps/desktop/src-tauri/src/lib.rs
+@@ 8,83 @@
+ pub mod files;
+ mod folder_picker;
+ pub mod fs;
+ pub mod images;
+ pub mod gitinfo;
+ pub mod issues;
+ pub mod locator;
+ pub mod metaproject;
+ pub mod navigation;
+ pub mod panel_mcp;
+ pub mod panels;
+ pub mod process;
+ pub mod projects;
+ pub mod pullrequest;
+ pub mod review;
+ pub mod pty;
+ pub mod settings;
+ pub mod telegram_serve;
+ pub mod telegram_channel;
+ pub mod assistant;
++pub mod assistant_chat;
+ pub mod shellenv;
+ #[cfg(target_os = "macos")]
+ mod session_menu;
+ #[cfg(not(target_os = "macos"))]
+ mod session_menu {
+     pub(crate) fn refresh(_: &tauri::AppHandle) {}
+ }
+ mod slots;
+ mod ssh;
+ mod ssh_workspace;
+ pub mod version;
+ pub mod voice;
+ mod voice_mirror;
+ pub mod webkit;
+ 
+ use tauri::menu::{Menu, MenuItem, Submenu};
+ use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+ 
+ const PANEL_MENU_PALETTE: &str = "panel-palette";
+ const PANEL_MENU_TERMINAL: &str = "panel-terminal";
+ const PANEL_MENU_BROWSER: &str = "panel-browser";
+ const QUIT_MENU_ITEM: &str = "quit-keryx";
+ 
+ pub fn run() {
+     // An import interrupted by a crash leaves a private copy of Chrome's cookie database behind.
+     chromium::cookies::remove_stale_copies();
+     #[cfg(target_os = "macos")]
+     let project_windows = projects::ProjectWindows::with_session_observer(session_menu::refresh);
+     #[cfg(not(target_os = "macos"))]
+     let project_windows = projects::ProjectWindows::default();
+     let app = tauri::Builder::default()
+         .plugin(tauri_plugin_dialog::init())
+         .plugin(tauri_plugin_opener::init())
+         .manage(bridge::AppState::default())
++        .manage(assistant_chat::AssistantChat::default())
+         .manage(std::sync::Arc::new(telegram_serve::TelegramServe::default()))
+         .manage(issues::IssueTransfers::default())
+         .manage(flows::watch::FlowWatchers::default())
+         .manage(pty::PtyManager::default())
+         .manage(panels::PanelRoots::default())
+         .manage(images::ChatImages::default())
+         .manage(browser::Browsers::default())
+         .manage(chromium::engine::Engines::default())
+         .manage(chromium::consent::Consents::default())
+         .manage(chromium::external::UserChrome::default())
+         .manage(panel_mcp::PanelMcp::default())
+         .manage(voice::Voice::default())
+         .manage(project_windows)
+         .setup(|app| {
+             // The main window is declared in tauri.conf.json with `create: false`
+             // and built here as a bare host window with one project view (the
+             // welcome screen), like every other window (see `projects`).
+             let handle = app.handle();
+             projects::create_main_window(handle)?;
+ 
+
+--- apps/desktop/src-tauri/src/lib.rs
+@@ 133,179 @@
+         })
+         .on_window_event(|window, event| {
+             if let WindowEvent::CloseRequested { api, .. } = event {
+                 // Only the project in front closes while the window holds another one.
+                 projects::on_close_requested(window.app_handle(), window, api);
+             }
+             if let WindowEvent::Destroyed = event {
+                 projects::on_window_destroyed(window.app_handle(), window.label());
+             }
+         })
+         .invoke_handler(tauri::generate_handler![
+             #[cfg(target_os = "macos")]
+             session_menu::decisions::menu_decision_read,
+             #[cfg(target_os = "macos")]
+             session_menu::decisions::menu_decision_answer,
+             #[cfg(target_os = "macos")]
+             session_menu::decisions::menu_decision_close,
+             telegram_channel::telegram_channel_status,
+             telegram_channel::telegram_channel_action,
+             assistant::assistant_status,
++            assistant::assistant_settings,
++            assistant_chat::assistant_acp_start,
++            assistant_chat::assistant_acp_send,
++            assistant_chat::assistant_acp_stop,
++            assistant_chat::assistant_send_to_project,
++            assistant_chat::assistant_take_delivery,
++            assistant_chat::assistant_delivery_result,
+                 telegram_serve::telegram_serve_status,
+             telegram_serve::telegram_serve_start,
+             telegram_serve::telegram_serve_stop,
+             telegram_serve::telegram_serve_restart,
+             ssh::ssh_list_folders,
+             ssh::ssh_check_folder,
+             #[cfg(target_os = "macos")]
+             ssh::unlock::ssh_unlock_key,
+             bridge::acp_start,
+             bridge::acp_send,
+             bridge::acp_stop,
+             settings::settings_get,
+             settings::settings_set,
+             settings::settings_add_recent,
+             settings::settings_restore_project,
+             bridge::version_check,
+             bridge::window_open_project,
+             bridge::window_initial_cwd,
+             folder_picker::list_local_folders,
+             folder_picker::pick_folder,
+
+--- apps/desktop/src-tauri/src/projects.rs
+@@ 629,670 @@
+     close_over_cap(app, &state);
+     state.broadcast(app);
+     Ok(())
+ }
+ 
+ /// Move hidden view `view` (and its browser tabs) into `window`, filling it.
+ fn move_view(app: &AppHandle, view: &Webview, window: &Window) -> Result<(), String> {
+     view.reparent(window).map_err(|e| e.to_string())?;
+     // bring_to_front recomputes the auto-resize ratios against the new window.
+     app.state::<ProjectWindows>().inner.lock().unwrap().move_to(view.label(), window.label());
+     // After the project view, so the tabs stay above it.
+     browser::reparent_tabs(app, view.label(), window);
+     Ok(())
+ }
+ 
+ /// Drop everything a project view owned. `close_tabs`: also close its browser tab views (false
+ /// when its window is destroyed and took them along).
+ fn release(app: &AppHandle, label: &str, close_tabs: bool) {
+     // Never wait out the stop grace period here.
+     app.state::<bridge::AppState>().view_closed(label);
++    // The assistant chat's process is app-wide and keeps running; this view only stops driving it.
++    app.state::<crate::assistant_chat::AssistantChat>().view_closed(label);
+     // Unsent chat attachments of a closed view go with it; sent ones stay until the app exits.
+     crate::images::release_view(app, label);
+     app.state::<flows::watch::FlowWatchers>().stop_window(label);
+     app.state::<pty::PtyManager>().close_window(label);
+     app.state::<panels::PanelRoots>().remove(label);
+     // The view's Chrome is a separate process: it stops whether or not the window took the tab views along.
+     crate::chromium::engine::close_view(app, label);
+     if close_tabs {
+         browser::close_window(app, label);
+     } else {
+         app.state::<browser::Browsers>().forget_window(label);
+     }
+     app.state::<panel_mcp::PanelMcp>().forget_window(label);
+ }
+ 
+ /// Close one project view and stop its keryx; its window stays.
+ fn close_view(app: &AppHandle, label: &str) {
+     if app.state::<ProjectWindows>().inner.lock().unwrap().remove(label).is_some() {
+         release_and_close_view(app, label);
+     }
+
+--- apps/desktop/src-tauri/src/projects.rs
+@@ 981,1109 @@
+ /// A disconnect returns to a live local project. Without one, the caller displays Welcome.
+ #[tauri::command]
+ pub async fn project_return_local(app: AppHandle, webview: Webview) -> Result<(), String> {
+     switch_project(app, webview, None, false).await
+ }
+ 
+ /// Show project `cwd` in this view's window in its place: the view already running it, or a new
+ /// one. A project in front of another window is brought forward there instead.
+ #[tauri::command]
+ pub async fn project_switch(app: AppHandle, webview: Webview, cwd: String, open_settings: Option<bool>) -> Result<(), String> {
+     switch_project(app, webview, Some(cwd), open_settings.unwrap_or(false)).await
+ }
+ 
+ async fn switch_project(app: AppHandle, webview: Webview, cwd: Option<String>, open_settings: bool) -> Result<(), String> {
+     let switched = project_transition(app.clone(), move |app| {
+         let target = cwd.or_else(|| {
+             let window = webview.window();
+             app.state::<ProjectWindows>().inner.lock().unwrap().last_local(window.label())
+         });
+         let Some(target) = target else { return Ok(None) };
+-        let changed = switch_project_view(app, &webview, &target, open_settings)?;
++        let (changed, _) = switch_project_view(app, &webview, &target, open_settings)?;
+         Ok(changed.then_some(target))
+     }).await?;
+     if let Some(cwd) = switched {
+-        if crate::settings::load_settings(&app).removed_projects.contains(&cwd) {
+-            crate::settings::change_project_catalog(app, cwd, false).await?;
+-        }
++        restore_to_catalog(app, cwd).await?;
++    }
++    Ok(())
++}
++
++async fn restore_to_catalog(app: AppHandle, cwd: String) -> Result<(), String> {
++    if crate::settings::load_settings(&app).removed_projects.contains(&cwd) {
++        crate::settings::change_project_catalog(app, cwd, false).await?;
+     }
+     Ok(())
+ }
+ 
+-fn switch_project_view(app: &AppHandle, webview: &Webview, cwd: &str, open_settings: bool) -> Result<bool, String> {
++/// The assistant chat's `send_to_project` (see `assistant_chat`): show `project` from the view that
++/// drives the chat, exactly as a rail switch from that view would (a project in front of another
++/// window is brought forward there; otherwise it takes the owner's window, opened when closed), and
++/// return the label of the project view now showing it.
++pub(crate) async fn show_project_for_assistant(app: AppHandle, owner: Webview, project: String) -> Result<String, String> {
++    let identity = open_identity(&app, &project);
++    let (changed, label, cwd) = project_transition(app.clone(), move |app| {
++        let (changed, label) = switch_project_view(app, &owner, &identity, false)?;
++        Ok((changed, label, identity))
++    }).await?;
++    if changed {
++        restore_to_catalog(app, cwd).await?;
++    }
++    Ok(label)
++}
++
++/// The identity a project path is open under, when a local view shows the same folder under another
++/// spelling (a symlink, a trailing slash); else the folder's canonical path.
++fn open_identity(app: &AppHandle, project: &str) -> String {
++    let open: Vec<String> = app.state::<ProjectWindows>().inner.lock().unwrap().by_label.values()
++        .filter_map(|entry| entry.cwd.clone())
++        .filter(|cwd| !cwd.starts_with("ssh:"))
++        .collect();
++    same_folder(project, &open, |path| std::fs::canonicalize(path).ok())
++}
++
++fn same_folder(project: &str, open: &[String], canonical: impl Fn(&str) -> Option<std::path::PathBuf>) -> String {
++    if open.iter().any(|cwd| cwd == project) {
++        return project.to_owned();
++    }
++    let Some(wanted) = canonical(project) else { return project.to_owned() };
++    open.iter()
++        .find(|cwd| canonical(cwd).as_ref() == Some(&wanted))
++        .cloned()
++        .unwrap_or_else(|| wanted.display().to_string())
++}
++
++/// Returns whether the window changed, and the label of the view showing `cwd`.
++fn switch_project_view(app: &AppHandle, webview: &Webview, cwd: &str, open_settings: bool) -> Result<(bool, String), String> {
+     let state = app.state::<ProjectWindows>();
+     let window = webview.window();
+     let existing = {
+         let inner = state.inner.lock().unwrap();
+         if !inner.by_label.contains_key(webview.label()) { return Err("This project is already closed.".into()); }
+         if inner.removing.contains(cwd) { return Err("This project is being removed. Try again shortly.".into()); }
+         inner
+             .label_of(cwd, webview.label())
+             .and_then(|l| inner.by_label.get(&l).map(|e| (l.clone(), inner.is_front(&l), e.window.clone())))
+     };
+     let existing = existing.and_then(|(l, front, win)| app.get_webview(&l).map(|v| (v, front, win)));
+     let target = match existing {
+         // On screen in a window of its own: bring that window forward.
+         Some((view, true, win)) => {
+             if let Some(w) = app.get_window(&win) {
+                 let _ = w.unminimize();
+                 w.set_focus().map_err(|e| e.to_string())?;
+             }
+             let _ = view.set_focus();
+             state.inner.lock().unwrap().touch(view.label());
+             if open_settings { request_settings(app, view.label()); }
+-            return Ok(false);
++            return Ok((false, view.label().to_owned()));
+         }
+         Some((view, false, win)) if win == window.label() => view,
+         // In the background of another window: it moves here.
+         Some((view, false, _)) => {
+             move_view(app, &view, &window)?;
+             view
+         }
+         None => add_view(app, &window, Some(cwd.to_owned()))?,
+     };
+     activate_project(app, &window, &target)?;
+     if open_settings { request_settings(app, target.label()); }
+-    Ok(true)
++    Ok((true, target.label().to_owned()))
+ }
+ 
+ fn request_settings(app: &AppHandle, label: &str) {
+     let state = app.state::<ProjectWindows>();
+     if let Some(entry) = state.inner.lock().unwrap().by_label.get_mut(label) {
+         entry.open_settings = true;
+     }
+     let _ = app.emit_to(EventTarget::webview(label), "projects://open-settings", ());
+ }
+ 
+ #[tauri::command]
+ pub fn project_take_settings(webview: Webview, state: State<'_, ProjectWindows>) -> bool {
+     state.inner.lock().unwrap().by_label.get_mut(webview.label())
+         .is_some_and(|entry| std::mem::take(&mut entry.open_settings))
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+ 
+
+--- apps/desktop/src-tauri/src/projects.rs
+@@ 1402,1445 @@
+         drop(close);
+         drop(removal);
+         assert_eq!(visible.into_inner(), [false, true, false, false, false, true]);
+     }
+ 
+     #[test]
+     fn the_snapshot_lists_projects_once_and_marks_those_in_front() {
+         let i = inner(
+             &[("a", "w1", "/p", "busy", 1), ("b", "w2", "/p", "idle", 2), ("c", "w1", "/q", "action", 3), ("d", "w3", "", "idle", 4)],
+             &[("w1", "a"), ("w2", "b"), ("w3", "d")],
+         );
+         assert_eq!(
+             i.snapshot(),
+             vec![
+                 ProjectState { cwd: "/p".into(), activity: "busy".into(), visible: true },
+                 ProjectState { cwd: "/q".into(), activity: "action".into(), visible: false },
+             ]
+         );
+     }
+ 
++    #[test]
++    fn assistant_send_reuses_the_view_open_under_another_spelling_of_the_folder() {
++        let canonical = |path: &str| -> Option<std::path::PathBuf> {
++            match path.trim_end_matches('/') {
++                "/link/app" | "/real/app" => Some("/real/app".into()),
++                "/real/other" => Some("/real/other".into()),
++                _ => None,
++            }
++        };
++        let open = strings(&["/link/app", "/real/other"]);
++        assert_eq!(same_folder("/real/other", &open, canonical), "/real/other", "an exact match wins");
++        assert_eq!(same_folder("/real/app/", &open, canonical), "/link/app", "the open view's identity is reused");
++        assert_eq!(same_folder("/real/app", &strings(&[]), canonical), "/real/app", "a closed project opens under its canonical path");
++        assert_eq!(same_folder("/missing", &open, canonical), "/missing");
++    }
++
+     #[test]
+     fn unknown_activity_counts_as_idle() {
+         assert_eq!(normalize_activity("busy"), "busy");
+         assert_eq!(normalize_activity("action"), "action");
+         assert_eq!(normalize_activity("weird"), "idle");
+         assert!(rank("action") > rank("busy") && rank("busy") > rank("idle"));
+     }
+ }
+
+--- apps/desktop/src/App.tsx
+@@ 2,44 @@
+ import { reviewStateId } from "../../../src/review/review-state-id";
+ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+ import type { DeskRevision, DeskRun, DeskRunKey, DeskRunSnapshot } from "../../../src/review/desk-run-types";
+ import { SESSION_REVIEWS_METHOD, type SessionReviewSummary } from "../../../src/acp/session-reviews-contract";
+ import type { DeskReviewOptions } from "../../../src/review/desk-run-options";
+ import { isTauri } from "./platform/backend";
+ import {
+   setFolderPrompter,
+   setWindowTitle,
+   settingsAddRecent,
+   windowInitialCwd,
+   windowOpenProject,
+ } from "./platform/commands";
+ import { watchAppearance, setPrefs, MOD } from "./lib/prefs";
+ import { basename, errMessage } from "./lib/format";
+ import { Dialog, overlayOpen } from "./components/ui";
+ import { AppShell, PROJECT_VIEWS, projectViewForKey, isGlobalView, type View } from "./shell/AppShell";
+ import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
+ import { globalViewExit, navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
+ import { SettingsView, type SettingsTab } from "./shell/SettingsView";
++import { AssistantSettings } from "./assistant/settings/AssistantSettings";
+ import { AssistantView } from "./assistant/AssistantView";
++import { useAssistantDeliveries } from "./assistant/useAssistantDeliveries";
+ import { ProjectsSettings } from "./shell/ProjectsSettings";
+ import { prepareProjectSettings, restoreProject, useProjectCatalog, watchProjectSettings } from "./shell/projectCatalog";
+ import { Welcome } from "./shell/Welcome";
+ import { AddProject } from "./shell/AddProject";
+ import { projectConfigs, projectTarget, rememberProject, showRecentProject, watchProjectConfigs, type ProjectConfig } from "./shell/projectConfig";
+ import { UpdateBanner } from "./shell/UpdateBanner";
+ import { ProjectReviewBoard } from "./review/ReviewBoard";
+ import type { ReviewIntent } from "./review/ReviewWorkspace";
+ import type { FixFindingsFlow } from "./reviews/model";
+ import { ReviewsView, type ReviewsFocus, type ReviewsTabIndicator } from "./reviews/ReviewsView";
+ import { choosePullRequest, pullRequestsUnavailable, ReviewsGate } from "./reviews/reviewsGate";
+ import { RoutingSettings } from "./shell/RoutingSettings";
+ import { ReviewLaunchDialog, SessionReviewDeadlineSupport, reviewDeadlineUpgrade } from "./review/ReviewLaunchDialog";
+ import { SessionReviewActivity, type ReviewCardMemory } from "./review/SessionReviewActivity";
+ import { oneCardPerRange, reviewCardAnchors, reviewCardGroup, splitReviewCards, withReviewActive } from "./review/reviewPlacement";
+ import { loadSessionReviewTargets, readSessionReviewLinks, reviewFlowId, reviewSessionTitle, type SessionReviewLink } from "./review/sessionReview";
+ import { publishSessionReview, reviewRun } from "./platform/reviewRuns";
+ import { fetchReviews } from "./platform/review";
+ import { resumeReviewRound } from "./review/reviewRecovery";
+ import type { ReviewSummary, ReviewsSnapshot } from "../../../src/review/review-entity";
+
+--- apps/desktop/src/App.tsx
+@@ 76,133 @@
+ import { GitHubPanelContent, GitHubPanelHead } from "./github/GitHubPanel";
+ import { GitHubWorkspaceContext, useGitHubWorkspaceState, type GitHubNavigation } from "./github/workspace";
+ import { requestIssues } from "./platform/issues";
+ import { PROJECT_COMMANDS } from "./project/projectCommands";
+ import { useProjectRunner, useSetupRunner } from "./project/useProjectRunner";
+ import { providersLister, WikiEnrichDialog } from "./project/WikiEnrichDialog";
+ import { supportsProviders, supportsRouting } from "./acp/providers";
+ import { projectRegister, projectSwitch, requestBackgroundProjectClose, requestProjectClose, watchNativeOpenSession, watchNativeProjectSettings } from "./platform/projects";
+ import { activeProjectSessions, projectActivity, useProjectRail } from "./shell/projectRail";
+ 
+ const LazyMetaprojectView = lazy(() => import("./metaproject/MetaprojectView").then(module => ({ default: module.MetaprojectView })));
+ 
+ export function App() {
+   const [cwd, setCwd] = useState<string | null | undefined>(undefined);
+   const [saved, setSaved] = useState(projectConfigs);
+   const catalog = useProjectCatalog();
+   useEffect(() => watchProjectConfigs(() => setSaved(projectConfigs())), []);
+   const [addProject, setAddProject] = useState(false);
+   const showAddProject = useCallback(() => setAddProject(true), []);
+   const [welcomeSettings, setWelcomeSettings] = useState(false);
++  const [welcomeAssistant, setWelcomeAssistant] = useState(false);
+   const [prompt, setPrompt] = useState<{ title: string; resolve: (v: string | null) => void } | null>(null);
+ 
+   useEffect(() => {
+     const stopAppearance = watchAppearance();
+     void windowInitialCwd()
+       .then(target => {
+         const unknownRemote = target?.startsWith("ssh:") && (!isTauri() || !projectConfigs().some(project => projectTarget(project) === target));
+         setCwd(unknownRemote ? null : target ?? null);
+       })
+       .catch(() => setCwd(null));
+     if (!isTauri()) setFolderPrompter((title) => new Promise((resolve) => setPrompt({ title, resolve })));
+     return () => { stopAppearance(); setFolderPrompter(null); };
+   }, []);
+ 
+   useEffect(() => {
+-    if (cwd === null) void setWindowTitle(welcomeSettings ? "Settings — Keryx" : "Choose a project — Keryx");
+-  }, [cwd, welcomeSettings]);
++    if (cwd === null) void setWindowTitle(welcomeSettings ? "Settings — Keryx" : welcomeAssistant ? "Assistant — Keryx" : "Choose a project — Keryx");
++  }, [cwd, welcomeSettings, welcomeAssistant]);
+ 
+   useEffect(() => {
+     if (cwd) showRecentProject(cwd);
+     if (cwd && !cwd.startsWith("ssh:")) void settingsAddRecent(cwd).catch(() => {});
+     if (cwd === null) void projectRegister(null).catch(() => {});
+     if (!isTauri() && cwd !== undefined) {
+       const url = cwd ? `?cwd=${encodeURIComponent(cwd)}` : window.location.pathname;
+       window.history.replaceState(null, "", url);
+     }
+   }, [cwd]);
+ 
+   const openLocal = async (folder: string, configure?: boolean) => {
+     if (isTauri()) await projectSwitch(folder, configure);
+     else {
+       if (configure) prepareProjectSettings(folder);
+       setCwd(folder || null);
+     }
+     if (folder) showRecentProject(folder);
+   };
+   const openConfigured = async (project: ProjectConfig) => {
+
+--- apps/desktop/src/App.tsx
+@@ 139,188 @@
+     setAddProject(false);
+   };
+   const visibleSaved = saved.filter(project => !catalog.removed.includes(projectTarget(project)));
+   const names = new Map(visibleSaved.map(project => [projectTarget(project), project.name]));
+   const manager = (props: { current?: string; onCurrentSettings?: () => void } = {}) => <ProjectsSettings saved={visibleSaved} recent={catalog.recent} removed={catalog.removed} onAdd={showAddProject} onOpen={openLocal} {...props} />;
+   const config = saved.find(project => projectTarget(project) === cwd);
+ 
+   if (cwd === undefined) return null;
+   return (
+     <>
+       {cwd ? (
+         // Keyed by folder so switching folders gets a fresh keryx process.
+         <ProjectLocationProvider key={cwd} cwd={config?.path ?? cwd} host={config?.host} identity={cwd}>
+           <DesktopImagePreviews.Provider value={!config?.host}>
+             <ProjectWindow identity={cwd} cwd={config?.path ?? cwd} config={config} removedProjects={catalog.ready ? catalog.removed : undefined} recentProjects={catalog.recent} projectNames={names} projectsSettings={manager} onAddProject={showAddProject} onOpenProject={setCwd} onCloseProject={() => setCwd(null)} />
+           </DesktopImagePreviews.Provider>
+         </ProjectLocationProvider>
+       ) : welcomeSettings ? (
+         <div className="standalone">
+           <div className="welcome-drag" data-tauri-drag-region />
+-        <SettingsView onBack={() => setWelcomeSettings(false)} projects={manager()} integrations={<GitHubIntegrations />} telegramIntegration={<TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
++        <SettingsView onBack={() => setWelcomeSettings(false)} assistant={<AssistantSettings />} projects={manager()} integrations={<GitHubIntegrations />} telegramIntegration={<TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
++        </div>
++      ) : welcomeAssistant ? (
++        // The assistant chat without a project (flow 541): the same chat any project window shows.
++        <div className="standalone">
++          <div className="welcome-drag" data-tauri-drag-region />
++          <AssistantView actions={<Button size="sm" onClick={() => setWelcomeAssistant(false)}>Back</Button>} />
+         </div>
+       ) : (
+-        <Welcome onOpen={openLocal} onSettings={() => setWelcomeSettings(true)} onAddProject={showAddProject}
++        <Welcome onOpen={openLocal} onSettings={() => setWelcomeSettings(true)} onAssistant={() => setWelcomeAssistant(true)} onAddProject={showAddProject}
+           removed={catalog.removed} saved={visibleSaved.filter(project => !project.host || isTauri())} onOpenConfigured={openConfigured} modalOpen={addProject} />
+       )}
+       {addProject && <AddProject onClose={() => setAddProject(false)} onOpen={openConfigured} allowSsh={isTauri()} />}
+       <UpdateBanner />
+       {prompt ? (
+         <PathPrompt
+           title={prompt.title}
+           onDone={(v) => {
+             prompt.resolve(v);
+             setPrompt(null);
+           }}
+         />
+       ) : null}
+     </>
+   );
+ }
+ 
+ /** Browser dev mode has no native picker: ask for a path. */
+ function PathPrompt({ title, onDone }: { title: string; onDone: (v: string | null) => void }) {
+   const [value, setValue] = useState("");
+
+--- apps/desktop/src/App.tsx
+@@ 254,295 @@
+   useEffect(() => {
+     const mq = window.matchMedia(`(max-width: ${px - 1}px)`);
+     const on = () => setNarrow(mq.matches);
+     on();
+     mq.addEventListener("change", on);
+     return () => mq.removeEventListener("change", on);
+   }, [px]);
+   return narrow;
+ }
+ 
+ type Status = { tone: "ok" | "busy" | "warn" | "danger" | "idle"; label: string; detail?: string };
+ 
+ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects, projectNames, projectsSettings, onAddProject, onOpenProject, onCloseProject }: {
+   identity: string; cwd: string; config?: ProjectConfig; onAddProject: () => void; onOpenProject: (cwd: string) => void; onCloseProject: () => void;
+   removedProjects?: string[]; recentProjects: string[]; projectNames: ReadonlyMap<string, string>;
+   projectsSettings: (props: { current: string; onCurrentSettings: () => void }) => ReactNode;
+ }) {
+   const projectName = config?.name ?? basename(cwd);
+   const host = config?.host;
+   const s = useAcpSession(cwd, host, config?.references, identity);
++  // Texts the assistant chat sends to this project (`_keryx/assistant/send_to_project`) go to its session.
++  useAssistantDeliveries(s);
+   const [confirmClose, setConfirmClose] = useState(false);
+   const [hasDrafts, setHasDrafts] = useState(false);
+   const flows = useFlows(cwd);
+   const providers = useProvidersDialog();
+   const providersApi = useMemo<ProvidersApi>(() => ({ request: s.rpc, extensions: s.extensions, onChallenge: s.onLoginChallenge }), [s.rpc, s.extensions, s.onLoginChallenge]);
+   const [view, setView] = useState<View>("session");
+   // The board modal (spec §7.8): the full Pull requests or Issues board over the window, opened by Expand or the palette.
+   const [board, setBoard] = useState<BoardKind | null>(null);
+   const openBoard = useCallback((kind: BoardKind) => setBoard(kind), []);
+   const closeBoard = useCallback(() => setBoard(null), []);
+   /** Shows a module. Navigating out of the board modal (a session, a Flow, Reviews) closes it. */
+   const showView = useCallback((next: View) => {
+     setBoard(null);
+     setView(next);
+   }, []);
+   const settingsReturn = useRef<Exclude<View, "settings">>("session");
+   const settingsFocus = useRef<HTMLElement | null>(null);
+   const settingsProjectReturn = useRef(false);
+   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+   const [localIntegrations, setLocalIntegrations] = useState(false);
+
+--- apps/desktop/src/App.tsx
+@@ 1043,1089 @@
+       {/* The full boards (§7.8), over the window: the PR board with its one ReviewWatcher, and the Issues board, as their
+           screens drew them before Stage 4. They exist only while GitHub is connected. */}
+       {shownBoard ? (
+         <GitHubBoardModal kind={shownBoard} onClose={closeBoard}>
+           {shownBoard === "pulls" ? (
+             <ProjectReviewBoard key={JSON.stringify([boardViewer, localGitHub])} active cwd={cwd} flows={flows.cards} reviewModels={reviewModels} currentRepairModel={currentReviewModel} runCommand={boardReviewRun} onOpenReviewSession={openOriginReviewSession} onOpenInReviews={localBrowsing ? undefined : openInReviews}
+               sessions={subjectSessions} sessionMarks={s.marks} reviewList={localBrowsing ? null : verifiedReviewList}
+               onOpenSubjectSession={openPrFromBoard} onCreateFlow={createFlowFromBoard} onOpenFlow={openFlow}
+               flowOffers={flowOffers} onLinkFlowOffer={linkFlowOffer} onDismissFlowOffer={dismissFlowOffer} />
+           ) : (
+             <IssuesView key={JSON.stringify(localGitHub)} onViewerChange={issueWork.setViewer} cwd={cwd}
+               preferred={host ? undefined : reviewViewer} projectLogin={host ? boardViewer : undefined} onSettings={host ? openProjectSettings : () => openSettings("integrations")}
+               request={localBrowsing ? issueRequest : undefined} readOnly={localBrowsing}
+               sessions={state.sessions}
+               onWork={(login, action, ref, flowDir, origin) => issueWork.run({login, action, ref, flowDir, origin})} />
+           )}
+         </GitHubBoardModal>
+       ) : null}
+       {/* After the board modal, so the issue work chooser opened from the Issues board is drawn over it. */}
+       {issueWork.chooser}
+-      {view === "assistant" ? <div className="view"><AssistantView /></div> : null}
++      {/* Kept mounted after its first visit: the chat's turn, cards and transcript survive a switch to another view. */}
++      <RetainedView active={view === "assistant"} visible={view === "assistant"}>
++        <AssistantView visible={view === "assistant"} />
++      </RetainedView>
+       {view === "settings" ? (
+         <div className="view">
+-          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
++          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} assistant={<AssistantSettings />} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
+             ? <p className="settings-row-help">Manage the Telegram bot and serve settings on {host} with the remote Keryx CLI.</p>
+             : <TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
+         </div>
+       ) : null}
+ 
+       {view === "session" && draftReview && !topPermission && !topAsk && !providers.request && !projectSettings && !offerGitHub &&
+         <ReviewLaunchDialog key={JSON.stringify([draftReview.nonce, reviewViewer])} flows={flows.cards} defaultFlow={flowId}
+           initialTarget={reviewLaunchTarget(draftReview.target, shownSubject)} models={reviewModels} loadTargets={loadReviewTargets}
+           onApply={async (key, revision, options) => {
+             await startSessionReview(key, revision, options, draftReview.sessionId, draftReview.prompt);
+           }}
+           onClose={() => s.dismissReviewDraftRequest(draftReview.nonce)} />}
+ 
+       {projectSettings || offerGitHub ? (
+         <ProjectGitHubSettings cwd={cwd} account={githubAccount} ssh={sshGitHub} browsing={browsing} effectiveLogin={host ? reviewViewer : undefined}
+           accountError={githubAccountError} onRetryAccount={() => void refreshGitHubAccount()}
+           onboarding={!projectSettings}
+           onSaved={(account) => {
+             github.account.applySaved(account);
+             setProjectSettings(false);
+
+--- apps/desktop/src/acp/client.ts
+@@ 24,78 @@
+   reject: (e: Error) => void;
+   method: string;
+ }
+ 
+ export type NotificationHandler = (method: string, params: unknown) => void;
+ /** Return the result, or throw an RpcError to answer with an error response. */
+ export type RequestHandler = (method: string, params: unknown, id: Id) => Promise<unknown>;
+ 
+ export class AcpClient {
+   private nextId = 1;
+   private pending = new Map<Id, Pending>();
+   private closed = false;
+   private sendChain: Promise<void> = Promise.resolve();
+   onNotification: NotificationHandler = () => {};
+   onRequest: RequestHandler = async (method) => {
+     throw new RpcError(-32601, `Method not found: ${method}`);
+   };
+   /** A reply to one of keryx's requests could not be sent even after retrying. */
+   onReplyFailed: (method: string, error: string) => void = () => {};
+ 
+-  /** Pauses between attempts to send a reply keryx is waiting for (about 6 s in all). */
++  /**
++   * `replyBackoffMs`: pauses between attempts to send a reply keryx is waiting for (about 6 s in all).
++   * `idPrefix`: request ids become `<prefix><n>` strings, for a client that takes over a connection another client
++   * used (the assistant chat), so a late reply to the other client's request never resolves one of this client's.
++   */
+   constructor(
+     private transport: Transport,
+     private readonly replyBackoffMs: readonly number[] = [50, 100, 200, 400, 800, 1600, 3000],
++    private readonly idPrefix?: string,
+   ) {}
+ 
+   request<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
+     if (this.closed) return Promise.reject(new Error("keryx is not running"));
+-    const id = this.nextId++;
++    const n = this.nextId++;
++    const id: Id = this.idPrefix === undefined ? n : `${this.idPrefix}${n}`;
+     return new Promise<T>((resolve, reject) => {
+       const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
+         this.pending.delete(id);
+         reject(new AcpRequestTimeout(method));
+       }, timeoutMs);
+       const fail = (error: Error) => {
+         clearTimeout(timer);
+         reject(error);
+       };
+       this.pending.set(id, { resolve: (value) => {
+         clearTimeout(timer);
+         resolve(value as T);
+       }, reject: fail, method });
+       this.write({ jsonrpc: "2.0", id, method, params }).catch((e) => {
+         this.pending.delete(id);
+         fail(e instanceof Error ? e : new Error(String(e)));
+       });
+     });
+   }
+ 
+
+--- apps/desktop/src/assistant/AssistantChat.tsx
+@@ 1,129 @@
++import { Button, IconButton } from "../components/Button";
++import { Icon } from "../components/Icon";
++import { Banner } from "../components/Status";
++import { Spinner } from "../components/ui";
++import { MOD, usePrefs } from "../lib/prefs";
++import { modelOption } from "../acp/types";
++import { AskUserCard, AskUserDialog, PermissionDialog } from "../session/Approvals";
++import { Composer } from "../session/Composer";
++import { QueuePanel } from "../session/QueuePanel";
++import { Transcript } from "../session/Transcript";
++import { ASSISTANT_DRAFT_IDENTITY, type ChatStatus } from "./assistantChatModel";
++import type { AssistantChat as Chat } from "./useAssistantChat";
++
++/** The banner each state of the chat panel shows above the transcript (plan.md, assistant chat panel matrix). */
++function StatusBanner({ status, restarting, onRestart, onAttach }: {
++  status: ChatStatus; restarting: boolean; onRestart: () => void; onAttach: () => void;
++}) {
++  switch (status.kind) {
++    case "ready":
++      return null;
++    case "connecting":
++      return (
++        <Banner tone="neutral" role="status">
++          <Spinner size={13} />
++          <span>Starting the assistant chat…</span>
++        </Banner>
++      );
++    case "tooOld":
++      // AC16: the project window's noShell fatal never shows here; the chat says what to do instead.
++      return (
++        <Banner tone="warn" role="alert">
++          <Icon name="alert" size={14} />
++          <span>
++            Update keryx to use the assistant chat. The keryx this app runs{status.found ? ` (${status.found})` : ""} does not
++            know <code>--profile assistant</code>; update Keryx Desktop, which bundles a newer keryx, then check again.
++          </span>
++          <Button size="sm" onClick={onRestart} disabled={restarting}>Check again</Button>
++        </Banner>
++      );
++    case "exited":
++      return (
++        <Banner tone="danger" role="alert">
++          <Icon name="alert" size={14} />
++          <span>
++            The assistant chat stopped{status.code !== null ? ` (exit code ${status.code})` : ""}.{status.detail ? ` ${status.detail}` : ""}
++          </span>
++          <Button size="sm" variant="primary" onClick={onRestart} disabled={restarting}>
++            <Icon name="refresh" size={13} /> Restart
++          </Button>
++        </Banner>
++      );
++    case "detached":
++      return (
++        <Banner tone="info" role="status">
++          <Icon name="info" size={14} />
++          <span>The assistant chat is open in another window. What you see is its last state here.</span>
++          <Button size="sm" variant="primary" onClick={onAttach}>Use here</Button>
++        </Banner>
++      );
++  }
++}
++
++/**
++ * The assistant chat (flow 541, R23): the transcript, the composer and the approval cards of the app's one assistant
++ * conversation. `visible`: the view is on screen; a hidden panel keeps its session but raises no dialog.
++ */
++export function AssistantChat({ chat, visible }: { chat: Chat; visible: boolean }) {
++  const prefs = usePrefs();
++  const { state, status } = chat;
++  const permission = visible && status.kind === "ready" ? chat.permissions[0] : undefined;
++  const ask = visible && status.kind === "ready" && !permission ? chat.asks[0] : undefined;
++  const inlineAsk = ask && ask.req._meta?.keryx?.irreversible !== true ? ask : undefined;
++  const modalAsk = ask && !inlineAsk ? ask : undefined;
++  return (
++    <section className="assistant-chat" aria-label="Assistant chat">
++      <div className="session-banners">
++        <StatusBanner status={status} restarting={chat.restarting} onRestart={() => void chat.restart()} onAttach={chat.attach} />
++        {state.banners.map((b) => (
++          <Banner key={b.id} tone={b.level === "error" ? "danger" : b.level === "warn" ? "warn" : "neutral"}>
++            <Icon name={b.level === "info" ? "info" : "alert"} size={14} />
++            <span>{b.text}</span>
++            <IconButton size="sm" onClick={() => chat.dismissBanner(b.id)} label="Dismiss" title="Dismiss">
++              <Icon name="x" size={12} />
++            </IconButton>
++          </Banner>
++        ))}
++      </div>
++      {/* Keyed by session: item ids restart in every session, so rows must not carry state across. */}
++      <Transcript
++        key={state.sessionId ?? ""}
++        sessionId={state.sessionId}
++        items={state.items}
++        busy={state.busy}
++        replaying={state.replaying || (state.sessionId === null && status.kind === "connecting")}
++        empty={status.kind === "ready" ? (
++          <p className="assistant-chat-empty">Ask the assistant about your projects and their sessions, or have it send a message to one of them.</p>
++        ) : null}
++      />
++      <div className="composer-dock">
++        {inlineAsk ? <AskUserCard key={inlineAsk.id} pending={inlineAsk} queued={chat.asks.length - 1} onAnswer={chat.answerAsk} /> : null}
++        {/* The project sessions' queue: Enter while the assistant answers queues the message here; it goes when the turn ends. */}
++        <QueuePanel queue={state.queue} busy={state.busy} paused={state.queuePaused} onResume={chat.resumeQueue}
++          onForce={chat.forceQueued} onRemove={chat.removeQueued} onEdit={chat.editQueued} />
++        <Composer
++          projectIdentity={ASSISTANT_DRAFT_IDENTITY}
++          sessionId={state.sessionId}
++          busy={state.busy}
++          disabledReason={chat.disabledReason}
++          replyPlaceholder={state.busy
++            ? `The assistant is answering. ${prefs.sendKey === "enter" ? "Enter" : `${MOD}Return`} queues your next message`
++            : "Ask the assistant"}
++          commands={state.commands}
++          modes={state.modes}
++          model={modelOption(state.configOptions)}
++          sendKey={prefs.sendKey}
++          onSend={(text) => chat.submit(text)}
++          onStop={chat.cancel}
++          onMode={(id) => void chat.setMode(id)}
++          onModel={(configId, value) => void chat.setModel(configId, value)}
++        />
++      </div>
++      {permission ? (
++        <PermissionDialog key={permission.id} pending={permission} modeId={state.modes?.currentModeId ?? null}
++          queued={chat.permissions.length - 1} onAnswer={chat.answerPermission} />
++      ) : null}
++      {modalAsk ? <AskUserDialog key={modalAsk.id} pending={modalAsk} onAnswer={chat.answerAsk} /> : null}
++    </section>
++  );
++}
+
+--- apps/desktop/src/assistant/AssistantStatus.tsx
+@@ 1,166 @@
++import { useCallback, useEffect, useRef, useState } from "react";
++import { Button } from "../components/Button";
++import { Badge, Banner } from "../components/Status";
++import { Spinner } from "../components/ui";
++import { absoluteTime, errMessage, relativeTime } from "../lib/format";
++import { assistantStatus, type AssistantStatusView, type AssistantTelegramView } from "../platform/assistant";
++
++const POLL_MS = 5000;
++
++function telegramLine(telegram: AssistantTelegramView): { label: string; error?: { kind: string; host: string } } {
++  if (telegram === "not-configured") return { label: "Not configured" };
++  if (telegram === "configured") return { label: "Configured" };
++  if (!telegram.lastError) return { label: "Configured" };
++  // `config-invalid` is the CLI's kind for a configuration that cannot be used; every other kind is a failed delivery.
++  return { label: telegram.lastError.kind === "config-invalid" ? "Configuration invalid" : "Last delivery failed", error: telegram.lastError };
++}
++
++export interface AssistantStatusProps {
++  /** Reads the status; the platform call unless a test or host gives its own. */
++  load?: () => Promise<AssistantStatusView>;
++  pollMs?: number;
++  /** The view is on screen. A retained, hidden view does not poll; showing it again reads once. */
++  visible?: boolean;
++}
++
++/**
++ * The side section beside the assistant chat: whether the operator assistant process runs, its Telegram state, the
++ * live sessions it sees (with the sources it covers) and the requests waiting for an answer. Read on open, every
++ * `pollMs` while the window is visible, and on Refresh. Process control and settings live in Settings → Assistant.
++ */
++export function AssistantStatus({ load = assistantStatus, pollMs = POLL_MS, visible = true }: AssistantStatusProps) {
++  const [status, setStatus] = useState<AssistantStatusView | null>(null);
++  const [failed, setFailed] = useState<string | null>(null);
++  const [busy, setBusy] = useState(true);
++  const alive = useRef(true);
++  const version = useRef(0);
++  const inFlight = useRef(false);
++  const shown = useRef(visible);
++
++  const refresh = useCallback(async () => {
++    const mine = ++version.current;
++    inFlight.current = true;
++    setBusy(true);
++    try {
++      const next = await load();
++      if (!alive.current || mine !== version.current) return;
++      setStatus(next);
++      setFailed(null);
++    } catch (error) {
++      if (!alive.current || mine !== version.current) return;
++      setFailed(errMessage(error) || "The assistant status could not be read.");
++    } finally {
++      if (mine === version.current) inFlight.current = false;
++      if (alive.current && mine === version.current) setBusy(false);
++    }
++  }, [load]);
++
++  useEffect(() => {
++    alive.current = true;
++    void refresh();
++    // A tick is skipped while a read is still in flight or the window or view is hidden; becoming visible refreshes once.
++    const timer = window.setInterval(() => {
++      if (inFlight.current || !shown.current || document.visibilityState !== "visible") return;
++      void refresh();
++    }, pollMs);
++    const onVisible = () => {
++      if (shown.current && document.visibilityState === "visible") void refresh();
++    };
++    document.addEventListener("visibilitychange", onVisible);
++    return () => {
++      alive.current = false;
++      window.clearInterval(timer);
++      document.removeEventListener("visibilitychange", onVisible);
++    };
++  }, [refresh, pollMs]);
++
++  useEffect(() => {
++    const was = shown.current;
++    shown.current = visible;
++    if (visible && !was) void refresh();
++  }, [visible, refresh]);
++
++  const telegram = status ? telegramLine(status.telegram) : null;
++  const sessionLabel = (sessionId: string) => status?.sessions.find((s) => s.sessionId === sessionId)?.name || sessionId;
++  return (
++    <aside className="assistant-side" aria-label="Assistant status">
++      <div className="assistant-side-head">
++        <h2>Status</h2>
++        <Button size="sm" onClick={() => void refresh()} aria-busy={busy}>Refresh</Button>
++      </div>
++      <div className="assistant-side-body">
++        {failed ? (
++          <Banner tone="danger" role="alert">
++            <span>{failed}</span>{" "}
++            <Button size="sm" onClick={() => void refresh()}>Retry</Button>
++          </Banner>
++        ) : null}
++        {!status && !failed ? <p className="settings-row-help"><Spinner label="Reading the assistant status" /> Reading the assistant status</p> : null}
++        {status && telegram ? (
++          <>
++            <section className="settings-group" aria-labelledby="assistant-state">
++              <h3 id="assistant-state">Assistant</h3>
++              <div className="settings-row">
++                <div className="settings-row-text">
++                  <div className="settings-row-title">Process</div>
++                  <div className="settings-row-help">{status.running ? `Running${status.pid !== null ? `, pid ${status.pid}` : ""}` : "Stopped"}</div>
++                </div>
++                <Badge tone={status.running ? "ok" : "neutral"}>{status.running ? "running" : "stopped"}</Badge>
++              </div>
++              <div className="settings-row">
++                <div className="settings-row-text">
++                  <div className="settings-row-title">Telegram</div>
++                  <div className="settings-row-help">
++                    {telegram.label}
++                    {telegram.error ? `: ${telegram.error.kind} at ${telegram.error.host}` : ""}
++                  </div>
++                </div>
++              </div>
++            </section>
++            <section className="settings-group" aria-labelledby="assistant-sessions">
++              <h3 id="assistant-sessions">Sessions</h3>
++              {status.sessions.length === 0 ? (
++                <p className="settings-row-help">No sessions seen.</p>
++              ) : (
++                <ul className="settings-account-list" aria-label="Live sessions">
++                  {status.sessions.map((s) => (
++                    <li key={s.sessionId} className="settings-row">
++                      <div className="settings-row-text">
++                        <div className="settings-row-title">{s.name}</div>
++                        <div className="settings-row-help">{s.project} · {s.source}</div>
++                      </div>
++                      <Badge tone={s.pendingCount > 0 ? "warn" : "neutral"}>{s.pendingCount} pending</Badge>
++                    </li>
++                  ))}
++                </ul>
++              )}
++              <p className="settings-row-help">
++                Sources covered: {status.sourcesCovered.length ? status.sourcesCovered.join(", ") : "none"}
++              </p>
++            </section>
++            <section className="settings-group" aria-labelledby="assistant-pending">
++              <h3 id="assistant-pending">Pending requests</h3>
++              {status.pending.length === 0 ? (
++                <p className="settings-row-help">Nothing is waiting for an answer.</p>
++              ) : (
++                <ul className="settings-account-list" aria-label="Pending requests">
++                  {status.pending.map((p) => (
++                    <li key={p.id} className="settings-row">
++                      <div className="settings-row-text">
++                        <div className="settings-row-title">{p.class} · {p.kind} · {p.tool}</div>
++                        <div className="settings-row-help">
++                          {p.id} · {sessionLabel(p.sessionId)} · {p.project} · <time dateTime={p.raisedAt} title={absoluteTime(p.raisedAt)}>{relativeTime(p.raisedAt)}</time>
++                        </div>
++                      </div>
++                      <Badge tone="info">{p.status}</Badge>
++                    </li>
++                  ))}
++                </ul>
++              )}
++            </section>
++          </>
++        ) : null}
++      </div>
++    </aside>
++  );
++}

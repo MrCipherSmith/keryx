@@ -1,0 +1,90 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "541",
+  "dispatch_id": "541-T22",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Fix the partly fixed findings: conditional rights write, atomic chat-model pair write, keep the operator's draft on a conflict",
+    "description": "Three findings stayed partly fixed after the final recheck at 01b6efbfb. The operator chose to fix all three (2026-12-16).\nRead each finding by `id`:\n- round 1 F-011 in .metaproject/reviews/flow541-assistant-chat-r1/findings.json;\n- round 2 F-018 and F-049 in .metaproject/reviews/flow541-assistant-chat-r2-delta/findings.json.\nEach one has its recheck verdict in that package's research-evidence/recheck-01b6efbfb.json, saying what still reproduces. The recheck scenarios live in /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r1a/ (F-011) and recheck-final/r2/ (f018.dom.test.ts, the f001b scenario for F-049); port the relevant one into a real repo test. Every fix needs a regression test that fails at HEAD 01b6efbfb and passes after; say how you saw it fail.\n\n1. F-011 (major): the rights write must be conditional. `keryx assistant rights set` accepts the revision (version) the caller read, for example `--expected-version <n>`. Inside the existing write lock it refuses with a named error and writes nothing when the file's current version differs. Desktop's RightsEditor (Tauri assistant.rs command and dev/bridge.ts mirror) passes the version it loaded and shows the existing 'changed elsewhere \u2026 reloaded \u2026 Nothing was overwritten' message on that refusal. A caller that omits the flag keeps today's behaviour, so the CLI stays backward compatible. Document the flag in docs/docs/cli-reference.md and in the requirements package where `rights set` is specified.\n2. F-018 (minor): writing the chat model must be atomic. Add one CLI form that writes chat.provider and chat.model together under the config write lock, through the existing validator; it refuses an invalid pair and writes nothing. Pick a form that fits the existing `assistant config set` grammar, such as `keryx assistant config set-chat-model <provider> <model>`, or `config set` taking several key=value pairs; say which you chose and why. It also takes the expected current pair, refusing when either key changed since the caller read it, so Desktop's concurrent-change check moves inside the lock. Settings \u2192 Assistant (ChatModelSection, Tauri and the dev bridge) uses it in place of the two `config set` calls and the restore-on-refusal step. Document it.\n3. F-049 (minor) plus the same behaviour in the other sections: on a 'changed elsewhere' refusal, keep the operator's unsaved draft. Do not replace it with the re-read values. Show the newly read saved values next to it (for example 'Saved elsewhere: X'), so the operator can see the conflict and save again on purpose. A second Save after the conflict writes the operator's value against the newly read revision. Apply this the same way in ChatModelSection, TelegramSection, ModelTimingSection and RightsEditor, and keep the section-level message placement T21 introduced. Remove or adjust the tests that asserted the old reload-replaces-draft behaviour, and name each in the result.\n\nBind to earlier operator decisions: chat.* is read again at every New chat; the chat model is written as a pair; the config set wording says 'applies immediately'. Bump the requirements package version patch (0.3.2 -> 0.3.3) with a changelog line if the package has one.\nRun all of these:\n- root: `bun test src/assistant src/commands/assistant.test.ts src/cli.test.ts`, `bun run check:static`, `bun run docs:check`;\n- apps/desktop: `bun test src`, `bun run build`;\n- apps/desktop/src-tauri: `cargo test assistant`, `cargo clippy --all-targets -- -D warnings`.\nRun no cargo build that writes outside apps/desktop/src-tauri/target: disk space is limited.",
+    "intent": "Close F-011, F-018 and F-049 with a conditional rights write, an atomic chat-model write and kept drafts, each with a red-then-green test"
+  },
+  "acceptance_criteria": [
+    "AC7: `keryx assistant config set` and `keryx assistant telegram set-users|set-topic` write `config.json` through the existing validator, refuse an unknown key or invalid value with a named error and leave the file unchanged; the bot token is accepted on stdin only and never appears in argv or output. [verify: exec `bun test src/commands/assistant.test.ts`]",
+    "AC8: `keryx assistant rights set` (JSON on stdin) refuses a rights file that sets a floor class or the default to `answer`, naming the class, and writes nothing; an accepted file is written with no write bit and a version higher than the previous one, and the decider loads it. [verify: exec `bun test src/assistant/rights-write.test.ts` \u00b7 sensitive: mutation]",
+    "AC10: Settings has an Assistant tab in both the project window and the welcome screen that loads without a project connection and shows process status with start/stop, Telegram (token set or not set, chat id, allowed users, topic, connection error class), tiers, deadline and the rights editor. [verify: exec `cd apps/desktop && bun test src/shell/SettingsView.dom.test.tsx src/assistant`]",
+    "AC11: Failure scenario: in the Assistant tab a save the CLI refuses (invalid config value, floor class set to `answer`, invalid token, start failure) shows an inline error naming the field or class, keeps the previously saved values on screen, and a retry after correction saves once. [verify: exec `cd apps/desktop && bun test src/assistant`]",
+    "AC12: The Rust side launches the assistant ACP process apart from project sessions without registering it as a project, forwards `send_to_project` to the target project's window (opening it when closed), and exposes the settings commands; each new command has its `dev/bridge.ts` mirror. [verify: exec `cd apps/desktop/src-tauri && cargo test assistant`]",
+    "AC13: The requirements package `docs/requirements/keryx-operator-assistant/` is at Version 0.3.0 with R20-R26 each carrying a Status and Verification line, R17/R18 and the implementation plan's A3 updated, and every new CLI verb documented in `docs/docs/cli-reference.md`. [verify: exec `bun run docs:check`]",
+    "AC14: Static checks and the Desktop type build pass on the branch. [verify: exec `bun run check:static && cd apps/desktop && bun run build`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T22.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "src/assistant/rights-write.ts",
+    "src/assistant/config-write.ts",
+    "src/commands/assistant.ts",
+    "src/commands/assistant.test.ts",
+    "src/assistant/rights-write.test.ts",
+    "apps/desktop/src-tauri/src/assistant.rs",
+    "apps/desktop/dev/bridge.ts",
+    "apps/desktop/src/platform/assistant.ts",
+    "apps/desktop/src/assistant/settings/api.ts",
+    "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+    "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+    "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+    "apps/desktop/src/assistant/settings/ModelTimingSection.tsx",
+    "docs/docs/cli-reference.md",
+    "docs/requirements/keryx-operator-assistant/specification.md",
+    "docs/requirements/keryx-operator-assistant/README.md"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T22.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
+    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`.",
+    "No other worker runs in this worktree now; still touch only files this task needs."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-16T08:01:06Z",
+    "created_by": "flow-orchestrator"
+  }
+}

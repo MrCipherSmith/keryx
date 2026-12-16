@@ -1,0 +1,174 @@
+{
+  "task_id": "task-20",
+  "task_name": "Fix review r2: Desktop — withdraw sends when the chat process ends, New chat race, Settings chat-model pair, paused-queue answer",
+  "task_type": "fix",
+  "status": "success",
+  "description": "F-015: the host withdraws every send of a chat process that ends, is stopped or is relaunched (ChatInner::ended/launched -> withdraw_sends, generation bumped in ended), queue_send refuses a request no longer in flight, a stale exit of a replaced process no longer ends the running one (forget_exited returns whether the process was installed), and a new assistant_delivery_wanted command lets the project view ask just before it submits (and before it opens a new session) whether a taken text is still wanted; the dev bridge mirrors all of it (endAssistantSends in stop, exit and launch; assistant_delivery_wanted). F-027: while New chat awaits session/new, sendPrompt and submit refuse (so the queue arbiter sends nothing) and the composer is held with 'Starting a new chat… Send once it opens.'. F-001/F-018: Settings -> Assistant re-reads config before saving the chat model, refuses with a 'changed elsewhere ... reloaded ... Nothing was overwritten' error when either key differs from what the tab last read, writes both keys on every save, and puts the first key back when the second is refused. F-028 (Desktop half): a delivery queued into a paused queue reports paused, and the host answers keryx {opened, sessionId, queued: true, paused: true}; an unpaused queue keeps {queued: true}.",
+  "files_modified": [
+    "apps/desktop/src-tauri/src/assistant_chat.rs",
+    "apps/desktop/src-tauri/src/bridge.rs",
+    "apps/desktop/src-tauri/src/lib.rs",
+    "apps/desktop/dev/bridge.ts",
+    "apps/desktop/src/platform/assistant.ts",
+    "apps/desktop/src/assistant/sendToProject.ts",
+    "apps/desktop/src/assistant/useAssistantDeliveries.ts",
+    "apps/desktop/src/session/useAcpSession.ts",
+    "apps/desktop/src/assistant/useAssistantChat.ts",
+    "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+    "apps/desktop/src/assistant/sendToProject.test.ts",
+    "apps/desktop/src/assistant/AssistantChat.dom.test.tsx",
+    "apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx",
+    "apps/desktop/src/test/assistant-platform.fixture.tsx"
+  ],
+  "files_created": [],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass (keryx health run --changed --source eslint: 0 findings); cargo clippy --all-targets -- -D warnings: clean",
+  "type_check_result": "pass (tsc --noEmit in bun run build); dev/bridge.ts is outside tsconfig include, bundled with bun build to a scratch file to check it parses",
+  "test_result": "bun test src: 2209 passed, 0 failed (170 files); cargo test assistant: 32 passed, 0 failed; bun run build green. New regression tests: Rust 5 (assistant_ended_process_withdraws_its_untaken_sends, assistant_send_still_opening_when_the_process_ends_queues_nothing, assistant_relaunch_withdraws_the_last_process_untaken_sends, assistant_taken_delivery_is_dropped_with_the_process_that_asked, assistant_text_queued_into_a_paused_queue_is_answered_paused) plus forget_exited return asserts; TS 7 new tests (2 in sendToProject.test.ts, 2 in AssistantChat.dom.test.tsx, 3 in AssistantSettings.dom.test.tsx) plus platform fixture asserts. Seen failing before the fix: the three Rust ended/launched tests ran against HEAD code (3 failed, e.g. take_delivery after ended = Some(...)); the two Rust tests using new API (delivery_wanted, paused field) do not compile at HEAD; sendToProject F-028/F-015 tests 2 failed (no paused key; error not cancelled); AssistantChat F-027 tests 2 failed (composer enabled; resumed queue sent 'after stop' into chat-1); AssistantSettings F-001/F-018 tests 3 failed plus the adjusted F-064 refusal test (single chat.model write, mixed pair stored).",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all",
+  "skill_drift": "none",
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
+      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/cli-interface-design.mdc",
+      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+      "how": "n/a"
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "keryx still has no single verb that writes chat.provider and chat.model in one locked edit; Settings now re-reads, writes both and restores the first key on a refusal, but a chat session starting between the two `config set` processes can still read a mixed pair for that moment.",
+      "where": "src/assistant/config-write.ts setAssistantConfigValue; apps/desktop/src/assistant/settings/ChatModelSection.tsx save"
+    },
+    {
+      "what": "A text keryx withdrew with $/cancel_request after a project view already took it stays wanted (r1 F-020 behaviour), so assistant_delivery_wanted says true and the view still submits it.",
+      "where": "apps/desktop/src-tauri/src/assistant_chat.rs ChatInner::withdraw / delivery_wanted"
+    },
+    {
+      "what": "The dev bridge (dev/bridge.ts) runs a server at import, so its send/withdraw state has no unit test; the F-015 mirror there is verified only by reading and by bundling it.",
+      "where": "apps/desktop/dev/bridge.ts endAssistantSends"
+    }
+  ],
+  "assumptions": [
+    "keryx (T19) reads the new `paused: true` field beside `queued: true` in the send_to_project result, as the cross-task contract in the dispatch states; Desktop sends paused only together with queued.",
+    "A host that answers assistant_delivery_wanted with anything but false (an older host, a test mock returning null) leaves the delivery wanted, so only an explicit false withdraws it."
+  ],
+  "behavior_changes": [
+    {
+      "description": "While New chat waits for keryx's session/new, the assistant composer is disabled and its placeholder reads 'Starting a new chat… Send once it opens.'; Enter does nothing and a resumed queue does not send until the new session is stored. The operator sends again once the new chat opens.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": [
+        "Keep the composer enabled and hold the typed message, then send it to the new session once session/new answers",
+        "Queue the message into the new session's queue instead of blocking"
+      ]
+    },
+    {
+      "description": "Settings -> Assistant 'Save chat model' always writes both chat.provider and chat.model, after re-reading config.json. If either key differs from what the tab last read, nothing is written and the Chat provider field shows 'The chat model changed elsewhere (the assistant chat, another window or the CLI) since this tab loaded. It is reloaded: check it and save again. Nothing was overwritten.' with both fields reloaded.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": [
+        "Show the conflict on the Chat model field or as a section banner",
+        "Write only the changed key after the re-read check"
+      ]
+    },
+    {
+      "description": "When the provider was saved but the model is then refused, Settings writes the previous provider back so the stored pair stays the one the tab read; the model error adds 'Nothing changed: the saved pair stays <provider> / <model>.' (or says the provider could not be put back). The refused choice stays in the fields for correction.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": [
+        "Leave the newly saved provider with the old model and only report the refused model (the pre-fix behaviour, a mixed pair)",
+        "Refuse to save until keryx has a pair-write verb"
+      ]
+    },
+    {
+      "description": "When the assistant chat's process exits, is stopped or restarted, a project view that already took one of its texts does not submit it: it asks the host just before submitting (and before opening a new session the text asked for) and reports 'cancelled: the assistant chat that sent the text ended before it was submitted; nothing was sent' (refused by the host, nobody is answered). If the chat ends while that new session is opening, the new empty session stays open in the project.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": [
+        "Submit a text the view already took regardless (the pre-fix behaviour)",
+        "Close the just-opened new session when the text is withdrawn"
+      ]
+    },
+    {
+      "description": "A late exit event of an assistant process that a stop or relaunch already replaced no longer ends the running process's pending requests, turns or sends (agent_exited acts only when the exiting process was the installed one).",
+      "user_visible": false,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [
+    {
+      "path": "apps/desktop/src-tauri/src/projects.rs",
+      "reason": "read for context; the send path through show_project_for_assistant needed no change"
+    },
+    {
+      "path": "apps/desktop/src/assistant/AssistantView.tsx",
+      "reason": "New chat button already disabled while newChatBusy; the composer hold lives in useAssistantChat's disabledReason"
+    },
+    {
+      "path": "apps/desktop/src/assistant/AssistantChat.tsx",
+      "reason": "already passes chat.disabledReason to the Composer and routes onSend through chat.submit, both of which carry the fix"
+    },
+    {
+      "path": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+      "reason": "read as the T18 pattern for the re-read/conflict message; no change needed"
+    }
+  ],
+  "notes": "cli-interface-design.mdc (on_demand) is n/a: no keryx CLI command, flag or --json shape was changed here. Dispatch constraint kept: no src/** or docs/** edits, no git add/stash/commit. keryx health run wrote its usual report under .metaproject/data/health/. The operator decision that chat.provider/chat.model are re-read for every New chat is keryx-side (T19); the Settings copy 'Saving takes effect on the chat's next session' stays accurate."
+}

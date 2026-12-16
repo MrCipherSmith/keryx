@@ -1,0 +1,21 @@
+{
+  "reviewer": "review-logic",
+  "wave": 1,
+  "waves": 9,
+  "slices": [
+    "slice-01"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-01",
+      "path": "/Users/Goodea/goodea/keryx-wt/assistant-chat-agent/.metaproject/reviews/flow541-assistant-chat-r1/slices/slice-01.diff",
+      "bytes": 46355
+    }
+  ],
+  "result": "raw/review-logic-w1.txt",
+  "tier": "middle",
+  "tierReason": "Reviewer skill declares this tier.",
+  "modelClass": "standard",
+  "declaredTier": "standard",
+  "definition": ".metaproject/skills/gdskills/review/review-logic/SKILL.md"
+}

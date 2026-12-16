@@ -1,0 +1,137 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "slice-04 is the Desktop TypeScript side of the assistant chat. It covers AssistantView (now chat plus status), assistantChatModel, sendToProject, useAssistantChat, useAssistantDeliveries, the Settings -> Assistant tab (AssistantSettings, ModelTimingSection, RightsEditor, TelegramSection, SettingsField, api.ts, rightsDraft.ts), platform/assistant.ts, useAcpSession.queuePrompt, and the shell wiring (rail, palette, Welcome, SettingsView slot, CSS). The layering is sound. Pure rules sit in assistantChatModel/sendToProject/rightsDraft. The I/O boundary is an injected port (AssistantChatHost, AssistantSettingsApi, ChatSessionStore, DeliveryHost) with a platform default. The Settings tab reaches keryx only through the platform verbs, so it needs no project connection. App.tsx composes useAssistantDeliveries over useAcpSession's return through the consumer-owned DeliveryHost interface, which leaves no session -> assistant import cycle. I verified the counterparts against the Rust host: the SettingsAction serde tags and camelCase fields (assistant.rs:60-82), assistant_send_to_project(project, text, new_session), assistant_delivery_result, AssistantStartInfo (flatten + attached + pendingRequests, assistant_chat.rs:346-353) and the `{owner}` detached payload (assistant_chat.rs:366). They all match platform/assistant.ts. assistant_status passes the CLI JSON through as Value, so `tokenSet` (src/assistant/display.ts:95) reaches the tab. I found no blocker or major. One minor finding: the assistant's cross-process contract is hand-copied into Desktop in five places instead of shared through a `*-contract` module, which is the pattern Desktop already uses for other ACP extensions. It subsumes wave-1 F-001, which asked to be merged into the slice-04 finding. Three info findings cover a platform dependency pulled into the pure chat model, the delivery hook's hard-wired platform calls, and the ACP handshake rules copied from useAcpSession. Test evidence: research-evidence/verify-tests-to-run-1.txt exists, but no finding here depends on a test result, so it was not consulted.",
+  "slices": ["slice-04"],
+  "inputs_unreadable": [],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/settings/rightsDraft.ts",
+      "line": 22,
+      "quote": "export const REQUEST_CLASSES = [",
+      "problem": "The assistant's keryx <-> Desktop contract is re-declared by hand on the Desktop side instead of being imported from one shared contract module. Desktop already imports its other ACP extension contracts from root src: useAcpSession.ts:4 imports SIDE_QUESTION_METHOD from src/acp/side-question-contract, App.tsx:5 imports SESSION_REVIEWS_METHOD from src/acp/session-reviews-contract, and issues/metaproject import src/integrations/*-contract. This change adds five hand-copied mirrors and no shared module. (1) rightsDraft.ts:22 REQUEST_CLASSES and :37 FLOOR_CLASSES copy src/assistant/types.ts:10 and :27. (2) sendToProject.ts:21 SEND_TO_PROJECT_METHOD copies src/acp/profile.ts:178. (3) sendToProject.ts:24 ASSISTANT_CLIENT_META copies src/acp/assistant-tools.ts:27 ASSISTANT_SEND_TO_PROJECT_CAPABILITY, and SendToProjectParams copies SendToProjectRequest (:41). (4) assistantChatModel.ts:40 SHELL_BEHAVIOUR_PROFILES copies the rule of src/acp/profile.ts:40 isShellBehaviourProfile. (5) settings/api.ts:28 adds `tokenSet` to the status view in a feature module rather than in platform/assistant.ts, mirroring src/assistant/display.ts:49. The comments say \"mirrors ...\", and no test ties any copy to its source.",
+      "impact": "No defect today: every copy matches its source at head. The cost is structural. Suppose a request class is added or reordered, the method or capability flag is renamed, or a profile joins shell behaviour. Desktop then silently lists the wrong rights rows, stops advertising or answering send_to_project, or reads a working keryx as 'tooOld', and no test fails. The CLI still validates rights saves, so the rights case degrades to an incomplete editor, not a wrong file. Rated minor under clean-architecture.mdc Review severities: cross-module coupling with no named runtime defect.",
+      "suggested_fix": "src/assistant/types.ts has no imports, so rightsDraft.ts can import REQUEST_CLASSES and FLOOR_CLASSES from \"../../../../../src/assistant/types\" today and delete its copies. Keep the view's floorClasses as the runtime source, as now. For the ACP side, add a pure src/acp/assistant-chat-contract.ts on the side-question-contract model. It would hold SEND_TO_PROJECT_METHOD, ASSISTANT_SEND_TO_PROJECT_CAPABILITY, the SendToProjectRequest/answer shapes and the shell-behaviour profile list. src/acp/profile.ts and assistant-tools.ts import it, and Desktop's sendToProject.ts, assistantChatModel.ts and platform/assistant.ts import it too. Move `tokenSet?: boolean` onto AssistantStatusView in platform/assistant.ts. This finding supersedes wave-1 F-001 (anchored to the journal), which asked to be merged into the slice-04 finding.",
+      "evidence": "keryx ctx rg REQUEST_CLASSES|FLOOR_CLASSES over apps, src, tests and scripts: Desktop defines them only at rightsDraft.ts:22/:37, and no Desktop test imports src/assistant/types. keryx ctx rg send_to_project|assistantSendToProject|isShellBehaviourProfile over src: the agent side defines them at profile.ts:40/:178 and assistant-tools.ts:27/:41. keryx ctx rg 'from \"(../){3,}src/' over apps/desktop/src lists the existing shared-contract imports (side-question-contract, session-reviews-contract, issues-contract, metaproject-explorer-contract, review/*). keryx ctx rg '^import' src/assistant/types.ts returns nothing, so it is importable from Desktop. keryx ctx rg tokenSet: producer src/assistant/display.ts:49/:95, consumer type settings/api.ts:28, platform type AssistantStatusView without it.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src/assistant/settings/rightsDraft.ts:22",
+          "apps/desktop/src/assistant/settings/rightsDraft.ts:37",
+          "apps/desktop/src/assistant/sendToProject.ts:21",
+          "apps/desktop/src/assistant/sendToProject.ts:24",
+          "apps/desktop/src/assistant/assistantChatModel.ts:40",
+          "apps/desktop/src/assistant/settings/api.ts:28",
+          "apps/desktop/src/platform/assistant.ts:84"
+        ],
+        "enumeration_method": "keryx ctx rg for each agent-side contract symbol (REQUEST_CLASSES, FLOOR_CLASSES, send_to_project, assistantSendToProject, isShellBehaviourProfile, tokenSet) over src and apps/desktop/src, keeping every Desktop re-declaration; plus the 'mirrors' comments in slice-04"
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/assistantChatModel.ts",
+      "line": 7,
+      "quote": "import { ASSISTANT_CLIENT_META } from \"./sendToProject\";",
+      "problem": "assistantChatModel.ts describes itself as 'the assistant chat's rules that need no React', and its siblings import it as the pure model. It takes one constant from sendToProject.ts, which imports the platform module (assistantSendToProject from ../platform/assistant) at load for its default `forward` argument. The pure model therefore loads the Tauri platform layer transitively. sendToProject.ts also holds two halves that run in different windows: the chat-side answer (answerSendToProject) and the project-side delivery (DeliverySurface, deliveryReadiness, deliverToSession).",
+      "impact": "None at runtime. Unit tests of the model load platform/backend, and the module boundary between 'chat rules' and 'platform calls' is blurred for the next editor.",
+      "suggested_fix": "Moving ASSISTANT_CLIENT_META into the shared contract (F-001) removes the edge. Optionally, split sendToProject.ts into the chat-side answer and a projectDelivery.ts for the project side.",
+      "evidence": "slice-04: sendToProject.ts imports `assistantSendToProject` from ../platform/assistant and uses it as the default of answerSendToProject's `forward`; assistantChatModel.ts:7 imports from ./sendToProject.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/useAssistantDeliveries.ts",
+      "line": 24,
+      "quote": "export function useAssistantDeliveries(host: DeliveryHost): void {",
+      "problem": "The hook injects the session through DeliveryHost, but it calls the host I/O (assistantTakeDelivery, assistantDeliveryResult, onAssistantDelivery) directly from platform/assistant. In the same change, useAssistantChat takes an AssistantChatHost port and AssistantSettings takes an AssistantSettingsApi port. This one I/O boundary is left without a port, so the take/report/nudge orchestration (one at a time, the 'missed' re-check, failed readiness reported as an error) is reachable only by mocking the platform module.",
+      "impact": "No defect. The orchestration has no test of its own: keryx ctx rg over apps/desktop/src test files finds no reference to useAssistantDeliveries, assistantTakeDelivery or onAssistantDelivery. Only the pure deliverToSession/deliveryReadiness are tested (sendToProject.test.ts). Most Desktop hooks call platform directly, so this matches the app's majority pattern, not the feature's own.",
+      "suggested_fix": "Optional: add a second parameter `io = { take: assistantTakeDelivery, report: assistantDeliveryResult, listen: onAssistantDelivery }`, as useAssistantChat does with platformChatHost, and cover the queue-behind-queue and failed-readiness paths with a hook test.",
+      "evidence": "slice-04 useAssistantDeliveries.ts imports; keryx ctx rg 'useAssistantDeliveries|onAssistantDelivery|assistantTakeDelivery' --glob '*.test.*' over apps/desktop/src returned no matches.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/assistantChatModel.ts",
+      "line": 53,
+      "quote": "return exit.code === 2 || /usage|unknown (value|option|profile)|unrecognized|invalid (value|profile)|--profile/i.test(exit.stderrTail);",
+      "problem": "Two ACP client handshake rules now live in two modules. The 'keryx refused --profile' detection is the same regex as useAcpSession.ts:951. The initialize parameters (protocolVersion 1, fs caps, askUser/operatorCards, clientInfo with the hard-coded version \"0.2.5\") repeat useAcpSession.ts:965-982. The chat's header says it reuses what the two share; these two rules were copied rather than extracted. The duplication itself belongs to review-clean-code. It is recorded here only so the module-ownership angle is not lost: the new exported isProfileUsageError is the natural shared home.",
+      "impact": "The next keryx usage-message change or Desktop version bump must be made twice, and the assistant chat would be the one left reporting 'tooOld' or an old clientInfo.version.",
+      "suggested_fix": "Have useAcpSession's onExit call isProfileUsageError. Build both initialize payloads from one helper (for example acp/initializeParams.ts taking the extra _meta flags), with clientInfo.version from one constant.",
+      "evidence": "keryx ctx rg 'unknown \\(value\\|option' and 'clientInfo|protocolVersion: 1|operatorCards' over apps/desktop/src (non-test): exactly two sites each, useAcpSession.ts:951/:965/:982 and assistantChatModel.ts:26/:32/:53.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    }
+  ],
+  "needs_context": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 3 }
+}
+```
+
+## Architecture Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Parent ref: `main`
+- Merge-base: `2fb767a16c6c571836fd94727429693900f66730` (head `170188e4238fa16bfd3d4846eac451d056da0d2f`)
+- Scope mode: `explicit-hash-range`, slice-04 only
+- Stack detected: React (hooks + reducer, no MobX) + TS platform layer, checked against the Tauri Rust host
+
+### Summary
+The Desktop assistant chat, Settings → Assistant tab and project-side delivery are structured cleanly. Pure rules are separate from I/O, the I/O sits behind injected ports with platform defaults, and the composition in App.tsx is one-way. The counterpart shapes match the Rust host. The one structural gap is that the assistant's cross-process contract is copied by hand into Desktop in five places, where Desktop's established pattern is a shared `src/**/…-contract.ts` import.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 1  |  info: 3
+
+### Layer Violations
+- [F-002] info: the pure chat model pulls in the platform layer through sendToProject.ts.
+
+### Dependency Direction
+None detected. assistant/ imports session/ (reducer, DialogQueue, agentRequests), and App.tsx composes useAssistantDeliveries over useAcpSession through DeliveryHost. No session → assistant import exists.
+
+### Module Boundary Violations
+- [F-001] minor: the assistant contract (request classes, floor, send_to_project method, capability flag, request/answer shape, shell-behaviour profiles, tokenSet) is hand-mirrored instead of shared through a contract module. It supersedes wave-1 F-001.
+- [F-004] info: the ACP handshake rules (profile usage error, initialize params) are copied from useAcpSession.
+
+### Design Pattern Misuse
+None detected.
+
+### Dependency Inversion
+- [F-003] info: useAssistantDeliveries calls the platform delivery I/O directly, unlike its sibling hooks in this change.
+
+### Framework-Specific (NestJS / React+MobX)
+N/A for NestJS and MobX. React: views render, and the logic lives in hooks and pure modules, which is the app's established pattern (useAcpSession).
+
+### Suggested Patches
+```diff
+--- a/apps/desktop/src/assistant/settings/rightsDraft.ts
++++ b/apps/desktop/src/assistant/settings/rightsDraft.ts
+-/** The request classes in specification table order (mirrors REQUEST_CLASSES in src/assistant/types.ts). */
+-export const REQUEST_CLASSES = [
+-  ...
+-] as const;
+-/** The floor (mirrors FLOOR_CLASSES in src/assistant/types.ts); used only when the CLI's view has none. */
+-export const FLOOR_CLASSES: readonly string[] = [
+-  ...
+-];
++import { FLOOR_CLASSES, REQUEST_CLASSES } from "../../../../../src/assistant/types";
++export { FLOOR_CLASSES, REQUEST_CLASSES };
+```
+
+Routing audit: graph_used: no (it was not needed; importers were enumerated with keryx ctx rg). wiki_used: not-relevant. ctx_used: yes. raw_rg_used: no.

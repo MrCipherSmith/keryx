@@ -1,0 +1,82 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-security-code",
+  "summary": "Wave 2, slice-02 (keryx-side fixes: assistant config/chat model, live deadline, relay probe, bounded registry read, closing-edit cap, docs and tests; HEAD 77c422b46). One major: the F-015 fix records on each escalation the deadline read when the row is POSTED, not the one the session read when it ASKED, so a deadlineSeconds raise between the two lets a Telegram press be recorded as the operator's answer after the session stopped waiting; F-015 is only partly closed. Checked and clean: chat.provider/chat.model validation (no whitespace or control character, at most 200 chars) runs in parseAssistantConfig, which config-write applies before an owner-only atomic write; the relay probe now fails closed (pid file alive AND telegram-state.json written by that same pid saying active; the state file is owner-only, shape-checked, removed only by its owner pid); the closing-edit retry is capped and persisted; status prints the chat id only (operator-accepted), never the token or user ids; listProjectsBounded joins `.metaproject` onto registry paths only; project_session_send still resolves the target from the registry after approval. No injection, secret-logging or authz regression found.",
+  "findings": [
+    {
+      "id": "SEC-R2-W2-001",
+      "severity": "major",
+      "file": "src/assistant/escalation.ts",
+      "line": null,
+      "quote": "...(Number.isSafeInteger(deps.deadlineMs) && deps.deadlineMs > 0 ? { deadlineMs: deps.deadlineMs } : {}),",
+      "problem": "The escalation record's `deadlineMs`, the upper bound a press is judged by (callbacks.ts isExpired: min(record.deadlineMs, deadline now)), is `deps.deadlineMs` of escalatePending, which process.ts fills with `liveDeadlineMs()` at the tick that posts the row. The session's own deadline is read earlier, at ask time (answer-provider.ts `deps.deadlineMs ?? currentDeadlineMs(deps.dir)`), and is not stored on the request (AssistantRequest has no deadline field). The record's doc comment says 'the session read the same value when it asked'; that holds only if config.json did not change between the ask and the post.",
+      "impact": "Trigger: `keryx assistant config set deadlineSeconds` (or Settings -> Assistant) raises the deadline after a session asked but before the running assistant posts that row: within the next poll normally, and for as long as the row waits unposted while the Telegram loop is not active (F-016 now posts such rows once the loop comes up). Outcome: the row is posted with the raised deadline, the session gives up at its own (old) deadline and falls back to its local prompt, and a Telegram press between the old and the new deadline is recorded as an operator answer (resolveRequest 'answered', a decisions.jsonl operator entry) for a request nobody was waiting on. The journal then records a decision that did not take effect, possibly contradicting the answer given at the fallback prompt. This is the exact case the F-015 fix claims to rule out ('a later raise never answers a row whose session already stopped waiting', specification 6.3 and the record's doc comment), so round-1 F-015 is only half-closed.",
+      "suggested_fix": "Carry the session's own deadline on the request: have askViaAssistant put the `deadlineMs` it awaits with on the AssistantRequest it submits (validated like the record field), and have escalatePending record min(request.deadlineMs, live deadline) instead of the post-time read; isExpired then judges by min(request deadline, deadline now). Keep the record field for rows written before. Add a test: submit a row under 60 s, raise to 600 s before the first post, press at 120 s -> 'This request has expired.'",
+      "evidence": "round-1 F-015 still reproduces when the deadline is raised between ask and post. src/assistant/process.ts:285 passes `deadlineMs: liveDeadlineMs(),` to escalatePending at post time; escalation.ts:643 stores it on the record; escalation.ts:225 doc says the session read the same value; src/assistant/types.ts has no deadline on the request (keryx ctx rg 'deadline' src/assistant/types.ts -> only config deadlineSeconds and a comment); src/assistant/broker.ts awaitResolution never writes, so the row stays pending after the session's own deadline. The new test 'raised while the assistant runs' (telegram-live-fake.test.ts) submits the row AFTER the raise, so it does not cover a row asked before the raise.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "flow541-r2:F-015:record-deadline-is-post-time",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/assistant/escalation.ts:643",
+          "src/assistant/process.ts:285",
+          "src/assistant/answer-provider.ts:204",
+          "src/assistant/callbacks.ts:359",
+          "src/assistant/callbacks.ts:416",
+          "src/assistant/callbacks.ts:465"
+        ],
+        "enumeration_method": "keryx ctx rg 'deadline' over src/assistant/types.ts and src/assistant/escalation.ts (the only writer of EscalationRecord.deadlineMs is escalation.ts:643; AssistantRequest carries none), keryx ctx rg 'liveDeadlineMs|escalatePending\\(' over src/assistant/process.ts (the one caller, fed the post-time read), and keryx ctx rg 'isExpired\\(' over src/assistant/callbacks.ts (the three readers: press, 'other' text reply, sweep). answer-provider.ts:204 is the ask-time read that is not persisted."
+      }
+    }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 0, "info": 0 },
+  "slices": [
+    { "id": "slice-02", "status": "DONE", "coverage": "read in full (2542 lines); head files opened: src/assistant/broker.ts 160-178, src/commands/permission-mode.ts 90-170, src/assistant/callbacks.ts record narrowing via rg" }
+  ],
+  "prior_dispositions": [
+    { "id": "F-015", "disposition": "partial" },
+    { "id": "F-016", "disposition": "closed" },
+    { "id": "F-017", "disposition": "closed" },
+    { "id": "F-001", "disposition": "closed" },
+    { "id": "F-002", "disposition": "closed" },
+    { "id": "F-004", "disposition": "closed" }
+  ],
+  "inputs_unreadable": [],
+  "needs_context": [],
+  "follow_ups": []
+}
+```
+
+## Security Review — wave 2 (slice-02)
+
+### Scope
+- Branch: `feat/assistant-chat-agent`, fix delta 170188e4238f..77c422b46
+- Scope mode: explicit-hash-range (supplied slice)
+- Changed files reviewed: 32 (slice-02)
+
+### Summary
+- Blockers: 0
+- Major: 1
+- Minor: 0
+- Info: 0
+
+### Findings
+
+### [SEC-R2-W2-001] Escalation records the post-time deadline, so a raise can still let a press answer a row whose session stopped waiting (F-015 half-closed)
+- **Severity**: major (trigger and wrong outcome named; no attacker, so no attack-vector claim)
+- **File**: src/assistant/escalation.ts (record field), src/assistant/process.ts (post-time read)
+- **Problem**: `deadlineMs` on the record is read when the row is posted, not when the session asked; the request carries no deadline.
+- **Why it matters**: a raise between ask and post lets a later Telegram press be journaled as the operator's answer for a request no session waits on.
+- **Fix**: put the session's deadline on the request and record/judge by the minimum.
+
+### Round-1 closures checked
+- F-015: partial (above). F-016: closed (probe reads the running pid's own `active` state; fails closed). F-017: closed (`chatId` in `--json` and a `Telegram chat:` line). F-001/F-002: closed (outcome classified, capped at 5, persisted, a press marks it). F-004: closed (`queued: true` -> `sent: false, queued: true`).
+- F-022 (dismissed): docs now say the chat keeps the full roster; code matches (`resolveApprovalDecision`: `trust` asks only for destructive, `auto` bypasses all but the hard floors). No mismatch worth a finding.
+
+### Clean areas
+Config value validation and owner-only atomic writes, relay probe state file, secrets in status/config output, registry path handling, approval gating of project_session_send.

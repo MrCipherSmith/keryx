@@ -24,7 +24,7 @@ import { existsSync, linkSync, readdirSync, statSync, unlinkSync } from "node:fs
 import path from "node:path";
 import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
-import { isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
+import { isAssistantAsker, isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
 
 /** A request id is at most 40 bytes of `[A-Za-z0-9_-]`, so `ast:<verb>:<id>` fits a 64 byte callback. */
 export const REQUEST_ID_MAX_BYTES = 40;
@@ -61,7 +61,11 @@ export function requestProblems(value: unknown): string[] {
   if (typeof value.sessionId === "string" && value.sessionId.length === 0) problems.push("sessionId is empty");
   if (!isRequestClass(value.class)) problems.push("class is not a request class");
   if (value.sessionName !== undefined && typeof value.sessionName !== "string") problems.push("sessionName is not a string");
+  if (value.asker !== undefined && !isAssistantAsker(value.asker)) problems.push("asker is not a known asker");
   if (typeof value.raisedAt === "string" && Number.isNaN(Date.parse(value.raisedAt))) problems.push("raisedAt is not a date");
+  if (value.deadlineMs !== undefined && (typeof value.deadlineMs !== "number" || !Number.isSafeInteger(value.deadlineMs) || value.deadlineMs <= 0)) {
+    problems.push("deadlineMs is not a positive whole number");
+  }
   return problems;
 }
 

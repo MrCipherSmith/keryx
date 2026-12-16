@@ -1,0 +1,295 @@
+// The operator assistant's own tools (flow 541, R21; requirements specification §6.2). Offered only to a
+// session of `keryx acp --profile assistant`, beside the shell roster (`shell-roster.ts`):
+//
+//   projects_list         the project registry (`lib/project-registry.ts`), each entry's state refreshed
+//   sessions_list         the machine's live sessions (`assistant/session-feed.ts`) with the sources it covers
+//   project_session_send  asks the client (Keryx Desktop) to submit text to a project's session, through the
+//                         agent → client request `_keryx/assistant/send_to_project`
+//
+// `project_session_send` is `write`-risk, so the session's permission mode gates it exactly as it gates every
+// other mutating tool: `ask` asks; `trust` and `auto` let it run unless the turn holds untrusted content. What it
+// can refuse from its input alone (no client capability, a bad input, a project the registry does not hold) it
+// refuses before anyone is asked (`refuseBeforeApproval`). The request itself is sent only from `invoke`, which
+// the agent loop reaches only once the call was allowed.
+//
+// The rows are the operator's own data (registered projects, the machine's sessions), so the results are not
+// marked untrusted; control characters are stripped from every name a directory or a session supplied.
+
+import path from "node:path";
+import type { SessionFeed } from "../assistant/session-feed";
+import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
+import { projectIdentity, sanitizeForDisplay, type ProjectEntry } from "../lib/project-registry";
+import type { AssistantProjectRow } from "./assistant-project-refresh";
+import type { AcpClientRequestOutcome } from "./client-requests";
+import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
+import type { AcpClientCapabilities } from "./protocol";
+
+/** The `initialize.clientCapabilities._meta.keryx` flag a client sets when it forwards `send_to_project`. */
+export const ASSISTANT_SEND_TO_PROJECT_CAPABILITY = "assistantSendToProject";
+
+/** How long `project_session_send` waits for the client's answer: Desktop may have to open a window first. */
+export const SEND_TO_PROJECT_TIMEOUT_MS = 60_000;
+
+const REASON_MAX = 300;
+
+/** True when the client declared `_meta.keryx.assistantSendToProject: true` at `initialize`. */
+export function clientSendsToProject(capabilities: AcpClientCapabilities | undefined): boolean {
+  const meta = capabilities?._meta?.["keryx"];
+  return typeof meta === "object" && meta !== null && (meta as Record<string, unknown>)[ASSISTANT_SEND_TO_PROJECT_CAPABILITY] === true;
+}
+
+/** What `_keryx/assistant/send_to_project` carries besides the asking session's id. */
+export interface SendToProjectRequest {
+  /** The project's registry path. */
+  readonly project: string;
+  readonly text: string;
+  readonly newSession: boolean;
+}
+
+/** Sends the request to the client; `signal` withdraws it (the turn was cancelled, or the wait ran out). */
+export type SendToProjectFn = (request: SendToProjectRequest, signal: AbortSignal) => Promise<AcpClientRequestOutcome>;
+
+/** The roster seam (`AcpShellRosterInput.assistant`): present only in an assistant-profile session. */
+export interface AcpAssistantToolsInput {
+  /**
+   * The registry's entries as last recorded, read synchronously and without touching any project path: the
+   * pre-approval refusal needs a synchronous answer and a path that does not answer must not stall it.
+   * `onWarn` receives a degraded read.
+   */
+  readonly listProjects: (onWarn: (message: string) => void) => readonly ProjectEntry[];
+  /**
+   * The same rows with each state checked against the filesystem under a deadline; a row whose path did not
+   * answer is `stale` and keeps its last recorded state (review r1 F-027). `listProjects` when absent.
+   */
+  readonly refreshProjects?: (onWarn: (message: string) => void) => Promise<readonly AssistantProjectRow[]>;
+  readonly listSessions: () => Promise<SessionFeed>;
+  /** Present only when the client advertised the capability; absent → `project_session_send` refuses. */
+  readonly sendToProject?: SendToProjectFn;
+  /** `SEND_TO_PROJECT_TIMEOUT_MS` otherwise. */
+  readonly sendTimeoutMs?: number;
+}
+
+const NO_CAPABILITY =
+  "project_session_send refused: this client cannot open project sessions. Keryx Desktop forwards the text to a project's " +
+  `session, and only a client that declares initialize _meta.keryx.${ASSISTANT_SEND_TO_PROJECT_CAPABILITY} does; nothing was sent`;
+
+function failure(output: string): InteractiveToolResult {
+  return { output, isError: true };
+}
+
+function display(value: string): string {
+  const clean = sanitizeForDisplay(value);
+  return clean.length <= REASON_MAX ? clean : `${clean.slice(0, REASON_MAX - 1)}…`;
+}
+
+type Parsed<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string };
+
+interface SendInput {
+  readonly project: string;
+  readonly text: string;
+  readonly newSession: boolean;
+}
+
+function parseSendInput(input: Record<string, unknown>): Parsed<SendInput> {
+  const { project, text, newSession } = input;
+  if (typeof project !== "string" || project.trim().length === 0) {
+    return { ok: false, error: "project_session_send refused: `project` is empty; name a project from projects_list" };
+  }
+  if (typeof text !== "string" || text.trim().length === 0) {
+    return { ok: false, error: "project_session_send refused: `text` is empty; there is nothing to send" };
+  }
+  if (newSession !== undefined && typeof newSession !== "boolean") {
+    return { ok: false, error: "project_session_send refused: `newSession` must be true or false" };
+  }
+  return { ok: true, value: { project: project.trim(), text, newSession: newSession === true } };
+}
+
+/** The one registry entry `requested` names: its path, its projectId, or (when unique) its display name. */
+function resolveProject(projects: readonly ProjectEntry[], requested: string): Parsed<ProjectEntry> {
+  const identity = path.isAbsolute(requested) ? projectIdentity(requested) : undefined;
+  const byAddress = projects.filter((entry) => entry.path === requested || entry.path === identity || entry.projectId === requested);
+  const wanted = requested.toLowerCase();
+  const matches = byAddress.length > 0 ? byAddress : projects.filter((entry) => entry.displayName.toLowerCase() === wanted);
+  const named = `"${display(requested)}"`;
+  const [only] = matches;
+  if (only === undefined) {
+    return { ok: false, error: `project_session_send refused: ${named} is not in the project registry; projects_list shows the registered projects` };
+  }
+  if (matches.length > 1) {
+    const paths = matches.map((entry) => display(entry.path)).join(", ");
+    return { ok: false, error: `project_session_send refused: ${named} names ${matches.length} registered projects (${paths}); pass the project's path` };
+  }
+  if (only.state === "missing") {
+    return { ok: false, error: `project_session_send refused: ${display(only.path)} is registered but missing (no keryx project there any more)` };
+  }
+  return { ok: true, value: only };
+}
+
+/** The input checks and the registry lookup, shared by the pre-approval refusal and `invoke`. */
+function prepareSend(
+  projects: readonly ProjectEntry[],
+  input: Record<string, unknown>,
+): Parsed<{ entry: ProjectEntry; send: SendInput }> {
+  const parsed = parseSendInput(input);
+  if (!parsed.ok) return parsed;
+  // A registry warning is not a refusal here: the lookup below fails by name when the project is absent.
+  const resolved = resolveProject(projects, parsed.value.project);
+  return resolved.ok ? { ok: true, value: { entry: resolved.value, send: parsed.value } } : resolved;
+}
+
+/**
+ * The tool result for the client's answer. Only `opened: true` is a success; `queued: true` marks a text that waits, and
+ * `paused: true` beside it a queue the operator paused, which only the operator's resume sends.
+ */
+function sendResult(outcome: AcpClientRequestOutcome, entry: ProjectEntry, newSession: boolean, timedOut: boolean, waitMs: number): InteractiveToolResult {
+  const where = display(entry.path);
+  if (outcome.kind === "error") {
+    return failure(`project_session_send failed: the client refused the request for ${where} (${outcome.error.code}: ${display(outcome.error.message)})`);
+  }
+  if (outcome.kind === "closed") {
+    return failure(
+      timedOut
+        ? `project_session_send failed: no answer from the client within ${Math.round(waitMs / 1000)} s for ${where}; whether the text reached a session is unknown`
+        : `project_session_send failed: the request for ${where} ended without an answer (${display(outcome.reason)}); whether the text reached a session is unknown`,
+    );
+  }
+  const answer = typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : {};
+  if (answer["opened"] === false) {
+    const reason = typeof answer["reason"] === "string" && answer["reason"].length > 0 ? display(answer["reason"]) : "no reason given";
+    return failure(`project_session_send failed: the client could not open ${where}: ${reason}; nothing was sent`);
+  }
+  if (answer["opened"] !== true) {
+    return failure(`project_session_send failed: the client's answer for ${where} was not understood; whether the text reached a session is unknown`);
+  }
+  const sessionId = typeof answer["sessionId"] === "string" ? display(answer["sessionId"]) : undefined;
+  const sessionPart = sessionId !== undefined ? { sessionId } : {};
+  // A text the project session queued is not sent yet (review r1 F-004): it waits until the session is free (a turn,
+  // a command such as /compact, or a load holds it), and is lost if the view or session closes first. A PAUSED queue
+  // is not drained when the session is free: the text waits until the operator resumes that queue (review r2 F-028).
+  if (answer["queued"] === true) {
+    const paused = answer["paused"] === true;
+    return {
+      output: JSON.stringify({
+        sent: false,
+        queued: true,
+        ...(paused ? { paused: true } : {}),
+        project: entry.path,
+        newSession,
+        ...sessionPart,
+        note: paused
+          ? `waits in the paused queue of the session in ${where}; it is not sent until the operator resumes that project's queue, and is lost if the session closes first`
+          : `waits in the queue of the session in ${where} until that session is free (its running turn or command ends); it is sent then, and is lost if the session closes first`,
+      }),
+      isError: false,
+    };
+  }
+  return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...sessionPart }), isError: false };
+}
+
+function projectsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
+  return {
+    definition: {
+      name: "projects_list",
+      description:
+        "List the keryx projects registered on this machine (the project registry). For each: name, path, projectId, " +
+        "state (active, or missing when its path no longer holds a keryx project), registeredAt and lastSeenAt. " +
+        "A project whose path did not answer in time carries `stale: true`: its state is the last one recorded, not checked now. " +
+        "`warnings` says when the registry could not be read whole. Name a project by its path in project_session_send.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      risk: "read",
+    },
+    invoke: async () => {
+      const warnings: string[] = [];
+      const rows: readonly AssistantProjectRow[] = await (deps.refreshProjects ?? (async (onWarn) => deps.listProjects(onWarn)))((message) =>
+        warnings.push(message),
+      );
+      const projects = [...rows]
+        .sort((a, b) => a.path.localeCompare(b.path))
+        .map((entry) => ({
+          name: sanitizeForDisplay(entry.displayName),
+          path: sanitizeForDisplay(entry.path),
+          projectId: entry.projectId,
+          state: entry.state,
+          registeredAt: entry.registeredAt,
+          ...(entry.lastSeenAt !== undefined ? { lastSeenAt: entry.lastSeenAt } : {}),
+          ...(entry.stale === true ? { stale: true } : {}),
+        }));
+      return { output: JSON.stringify({ projects, warnings }), isError: false };
+    },
+  };
+}
+
+function sessionsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
+  return {
+    definition: {
+      name: "sessions_list",
+      description:
+        "List the live keryx sessions on this machine. For each: sessionId, name, project (its path), source and seenBy " +
+        "(which of remote-registry, session-lease and bus-presence saw it) and pendingCount (requests waiting on the " +
+        "assistant). `sources` reports each source as ok, partial or unavailable with the reason, and `sourcesCovered` " +
+        "lists those that answered: a session only an unavailable source knows of is not listed.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      risk: "read",
+    },
+    invoke: async () => {
+      const feed = await deps.listSessions();
+      const sessions = feed.sessions.map((row) => ({ ...row, name: sanitizeForDisplay(row.name), project: sanitizeForDisplay(row.project) }));
+      return { output: JSON.stringify({ ...feed, sessions }), isError: false };
+    },
+  };
+}
+
+function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
+  const waitMs = deps.sendTimeoutMs ?? SEND_TO_PROJECT_TIMEOUT_MS;
+  return {
+    definition: {
+      name: "project_session_send",
+      description:
+        "Send text to a project's keryx session through Keryx Desktop: { project, text, newSession? }. `project` is a path, " +
+        "name or projectId from projects_list. Desktop opens or focuses that project's window (opening it when closed) and " +
+        "submits the text to its session, or to a new session with newSession: true. The result says `sent: true` when the " +
+        "session took the text now; `sent: false, queued: true` when the session was busy and the text waits in its queue " +
+        "until the session is free; and `paused: true` beside that when the project's queue is paused, so the text is not " +
+        "sent until the operator resumes that queue. A queued text is lost if that session closes first: tell the operator which. " +
+        "The operator approves the send under this session's permission mode. A project not in the registry is refused; so is every send from a client other " +
+        "than Keryx Desktop.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project: { type: "string", description: "The project's path, name or projectId, as projects_list shows it." },
+          text: { type: "string", description: "The message the project's session receives as a prompt." },
+          newSession: { type: "boolean", description: "Start a new session in the project instead of using its current one." },
+        },
+        required: ["project", "text"],
+        additionalProperties: false,
+      },
+      risk: "write",
+    },
+    refuseBeforeApproval: (input) => {
+      if (deps.sendToProject === undefined) return failure(NO_CAPABILITY);
+      const prepared = prepareSend(deps.listProjects(() => undefined), input);
+      return prepared.ok ? undefined : failure(prepared.error);
+    },
+    invoke: async (input, ctx) => {
+      const send = deps.sendToProject;
+      if (send === undefined) return failure(NO_CAPABILITY);
+      // Looked up again: the registry may have changed while the operator was deciding.
+      const projects = deps.refreshProjects !== undefined ? await deps.refreshProjects(() => undefined) : deps.listProjects(() => undefined);
+      const prepared = prepareSend(projects, input);
+      if (!prepared.ok) return failure(prepared.error);
+      const { entry, send: request } = prepared.value;
+      const timeout = AbortSignal.timeout(waitMs);
+      const signal = ctx?.signal !== undefined ? AbortSignal.any([ctx.signal, timeout]) : timeout;
+      const outcome = await send({ project: entry.path, text: request.text, newSession: request.newSession }, signal);
+      return sendResult(outcome, entry, request.newSession, timeout.aborted, waitMs);
+    },
+  };
+}
+
+/** The three tools, in roster order. */
+export function assistantTools(deps: AcpAssistantToolsInput): InteractiveTool[] {
+  return [projectsListTool(deps), sessionsListTool(deps), projectSessionSendTool(deps)];
+}
+
+/** The agent → client request `project_session_send` sends (documented with the other extension methods). */
+export const ASSISTANT_SEND_TO_PROJECT_METHOD = KERYX_ACP_EXTENSION_METHODS.assistantSendToProject;

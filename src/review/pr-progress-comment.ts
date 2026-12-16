@@ -23,16 +23,23 @@ import { parseGhJson } from "./pr-comments";
 // Status + snapshot
 // ---------------------------------------------------------------------------
 
-export const PROGRESS_STATUSES = ["started", "in_progress", "completed", "failed", "cancelled"] as const;
+export const PROGRESS_STATUSES = ["started", "in_progress", "completed", "partial", "failed", "cancelled"] as const;
 export type ProgressStatus = (typeof PROGRESS_STATUSES)[number];
+/** A status after which the run is over: the comment says how it ended. */
+export type ProgressTerminalStatus = "completed" | "partial" | "failed" | "cancelled";
 
 export const PROGRESS_STATUS_LABELS: Record<ProgressStatus, string> = {
   started: "started",
   in_progress: "in progress",
   completed: "completed",
+  partial: "partial",
   failed: "failed",
   cancelled: "cancelled",
 };
+
+export function isTerminalProgressStatus(status: ProgressStatus): status is ProgressTerminalStatus {
+  return status === "completed" || status === "partial" || status === "failed" || status === "cancelled";
+}
 
 export type ProgressFinding = {
   severity: string;
@@ -66,6 +73,8 @@ export type ProgressCommentState = {
   /** Relative package path only when known; never posted to GitHub. */
   packageDir: string | null;
   updatedAt: string | null;
+  /** Throttle key of the last write (the stage without its changing detail). */
+  stageLabel: string | null;
   headSha: string | null;
   /** Soft-skip reason (403 / no token / fork). Cleared on a successful write. */
   skipReason: string | null;
@@ -297,6 +306,7 @@ export function emptyProgressCommentState(repo: string, number: number): Progres
     reviewId: null,
     packageDir: null,
     updatedAt: null,
+    stageLabel: null,
     headSha: null,
     skipReason: null,
     uncertainCreate: false,
@@ -320,6 +330,7 @@ export async function readProgressCommentState(
       reviewId: typeof parsed.reviewId === "string" ? parsed.reviewId : null,
       packageDir: typeof parsed.packageDir === "string" ? parsed.packageDir : null,
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
+      stageLabel: typeof parsed.stageLabel === "string" ? parsed.stageLabel : null,
       headSha: typeof parsed.headSha === "string" ? parsed.headSha : null,
       skipReason: typeof parsed.skipReason === "string" ? parsed.skipReason : null,
       uncertainCreate: parsed.uncertainCreate === true,
@@ -619,6 +630,19 @@ export type EnsureProgressCommentInput = {
   port: ProgressGitHubPort;
   packageDir?: string;
   now?: () => string;
+  /** Throttle key stored with this write; defaults to the stage label. */
+  stageKey?: string;
+  /**
+   * Throttle across processes, for callers with no long-lived {@link ProgressCommentThrottle}
+   * (CLI stage hooks of a session review): skip when the stored write has the same review,
+   * status and stage key and is younger than this. A terminal status already written with the
+   * same key is skipped at any age.
+   */
+  persistentThrottleMs?: number;
+  /** Skip when the stored comment belongs to another review id (a newer round owns it). */
+  onlyOwnReview?: boolean;
+  /** Only update a comment this checkout already posted; never create one. */
+  updateOnly?: boolean;
 };
 
 /**
@@ -644,12 +668,31 @@ export async function ensurePrProgressComment(input: EnsureProgressCommentInput)
     reviewId: scrubbed.reviewId,
   };
   const body = renderProgressCommentBody(scrubbed, marker);
+  const stageKey = input.stageKey ?? scrubbed.stageLabel;
 
   return withProgressStateLock(input.cwd, repo, number, async () => {
     let state = await readProgressCommentState(input.cwd, repo, number);
     if (state.skipReason && (state.skipReason.includes("403") || state.skipReason.includes("401"))) {
       // Durable soft-skip: do not hammer the API every tick.
       return { ok: false, reason: state.skipReason };
+    }
+    if (input.updateOnly === true && state.commentId === null && !state.uncertainCreate) {
+      return { ok: false, reason: "no progress comment to update" };
+    }
+    if (input.onlyOwnReview === true && state.reviewId !== null && state.reviewId !== scrubbed.reviewId) {
+      return { ok: false, reason: "the progress comment belongs to another review" };
+    }
+    if (
+      input.persistentThrottleMs !== undefined &&
+      state.commentId !== null &&
+      state.reviewId === scrubbed.reviewId &&
+      state.status === scrubbed.status &&
+      state.stageLabel === stageKey
+    ) {
+      const age = Date.parse(scrubbed.updatedAt) - Date.parse(state.updatedAt ?? "");
+      if (isTerminalProgressStatus(scrubbed.status) || (Number.isFinite(age) && age >= 0 && age < input.persistentThrottleMs)) {
+        return { ok: false, reason: "throttled" };
+      }
     }
 
     let commentId = state.commentId;
@@ -700,6 +743,7 @@ export async function ensurePrProgressComment(input: EnsureProgressCommentInput)
         reviewId: scrubbed.reviewId,
         packageDir: input.packageDir ?? state.packageDir,
         updatedAt: scrubbed.updatedAt,
+        stageLabel: stageKey,
         headSha: scrubbed.headSha ?? state.headSha,
         skipReason: null,
         uncertainCreate: false,
@@ -722,6 +766,7 @@ export async function ensurePrProgressComment(input: EnsureProgressCommentInput)
           reviewId: scrubbed.reviewId,
           packageDir: input.packageDir ?? state.packageDir,
           updatedAt: scrubbed.updatedAt,
+          stageLabel: stageKey,
           headSha: scrubbed.headSha ?? state.headSha,
           uncertainCreate: true,
           skipReason: null,
@@ -778,8 +823,7 @@ export class ProgressCommentThrottle {
   ) {}
 
   shouldUpdate(status: ProgressStatus, stageLabel: string): ProgressThrottleDecision {
-    const terminal = status === "completed" || status === "failed" || status === "cancelled";
-    if (terminal) {
+    if (isTerminalProgressStatus(status)) {
       this.lastAt = this.now();
       this.lastStatus = status;
       this.lastStage = stageLabel;
@@ -820,13 +864,21 @@ export function findingsFromCounts(
   return out;
 }
 
-/** Map a Desktop finish state onto a progress-comment terminal status. */
-export function progressStatusFromDeskFinish(
-  state: string,
-): "completed" | "failed" | "cancelled" {
+/**
+ * Map a Desktop run state onto a progress-comment terminal status. `partial` is a run that
+ * stopped with part of the review done (a paused session draft, an incomplete desk outcome).
+ */
+export function progressStatusFromDeskFinish(state: string): ProgressTerminalStatus {
   if (state === "completed") return "completed";
-  if (state === "cancelled") return "cancelled";
+  if (state === "partial") return "partial";
+  if (state === "cancelled" || state === "cancelling") return "cancelled";
   return "failed";
+}
+
+/** The stage line, with a detail that changes on every tick (an attempt count) kept out of the throttle key. */
+export function progressStageLine(stageLabel: string, stageDetail?: string): string {
+  const detail = stageDetail?.trim();
+  return detail ? `${stageLabel} (${detail})` : stageLabel;
 }
 
 export type TickProgressCommentInput = {
@@ -834,7 +886,10 @@ export type TickProgressCommentInput = {
   repo: string;
   number: number;
   reviewId: string;
+  /** Throttle key and the stage line's stable part. */
   stageLabel: string;
+  /** Shown after the stage label; a change here alone waits for the throttle interval. */
+  stageDetail?: string;
   findings?: ProgressFinding[];
   headSha?: string;
   packageDir?: string;
@@ -861,9 +916,10 @@ export async function tickPrProgressComment(input: TickProgressCommentInput): Pr
     port: input.port,
     ...(input.packageDir === undefined ? {} : { packageDir: input.packageDir }),
     ...(input.now === undefined ? {} : { now: input.now }),
+    stageKey: input.stageLabel,
     snapshot: {
       status: "in_progress",
-      stageLabel: input.stageLabel,
+      stageLabel: progressStageLine(input.stageLabel, input.stageDetail),
       findings: input.findings ?? [],
       reviewId: input.reviewId,
       ...(input.headSha === undefined ? {} : { headSha: input.headSha }),
@@ -876,7 +932,7 @@ export type FinalizeProgressCommentInput = {
   repo: string;
   number: number;
   reviewId: string;
-  status: "completed" | "failed" | "cancelled";
+  status: ProgressTerminalStatus;
   stageLabel?: string;
   findings?: ProgressFinding[];
   headSha?: string;
@@ -1004,7 +1060,7 @@ export type TerminalProgressHookInput = {
   cwd: string;
   targetRef: string;
   reviewId: string;
-  status: "completed" | "failed" | "cancelled";
+  status: ProgressTerminalStatus;
   stageLabel?: string;
   findings?: ProgressFinding[];
   headSha?: string;
@@ -1088,7 +1144,7 @@ export async function finalizeProgressCommentForPr(input: {
   repo: string;
   number: number;
   reviewId: string;
-  status: "completed" | "failed" | "cancelled";
+  status: ProgressTerminalStatus;
   stageLabel?: string;
   findings?: ProgressFinding[];
   headSha?: string;

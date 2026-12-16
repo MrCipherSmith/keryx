@@ -1,0 +1,111 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-highload",
+  "summary": "slice-07 (keryx side: assistant profile, assistant-tools, assistant-leg relay, workspace pin, session registry pin, roster, telegram-approval abort reason, tests) read in full against base 2fb767a16c. The keryx side has no shared-state race, no unbounded growth and no retry loop of its own: send_to_project runs one call at a time (non-spawn tool calls are sequential in commands/agent.ts), its abort listener is removed in finally, session/cancel reaches withdraw() through the turn signal before cancelTurn's cancel loop, a duplicated answer is dropped by AcpClientRequests.resolve, and the workspace pin is an exclusive create. Two minor gaps. (1) The 60 s wait is not above Desktop's whole bound (window open + 45 s), and a late opened:true to a withdrawn send is dropped without a trace, so a text that reached a session is reported to the model as unknown. (2) projects_list and each project_session_send stat every registered project synchronously on the connection's event loop. One info: the queued answer is read as sent. The cancel that does not stop a Desktop delivery is review-logic w3 F-003, and the takeover replay is review-highload w2 F-001. Neither is refiled here.",
+  "slices": [{ "id": "slice-07", "coverage": "full" }],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "repo": "keryx",
+      "file": "src/acp/assistant-tools.ts",
+      "line": null,
+      "quote": "export const SEND_TO_PROJECT_TIMEOUT_MS = 60_000;",
+      "problem": "keryx's wait for `_keryx/assistant/send_to_project` is not derived from the counterpart's bound, and a late answer to a withdrawn send is thrown away. Desktop's `assistant_send_to_project` first awaits `show_project_for_assistant` (`project_transition`, then `restore_to_catalog`), which has no time limit. Only after that does it wait `DELIVERY_TIMEOUT` (45 s). The Rust comment says 45 s is \"below keryx's own 60 s wait, so keryx gets a reason, not a silence\", but that holds only while the open takes under 15 s. Past that, keryx's `AbortSignal.timeout(waitMs)` fires and `sendToProjectFor` withdraws the request. The tool answers \"no answer ... whether the text reached a session is unknown\". When Desktop then answers `{opened: true, sessionId}`, `AcpClientRequests.resolve` finds the id in `withdrawn` and returns `this.withdrawn.delete(key)`: no log, no session update and no tool record. The same silent drop applies to a send withdrawn by Stop (session/cancel) that Desktop had already delivered before the `$/cancel_request` arrived. That window stays open even after review-logic w3 F-003 makes Desktop honour the withdrawal, because a delivery the view already took cannot be withdrawn.",
+      "impact": "Trigger: an approved project_session_send whose window open takes more than about 15 s (a cold project open, or a transition queued behind another one). Another trigger: the operator presses Stop after the target view took the text. The target project's session runs the prompt, but the assistant chat's model and transcript say only \"unknown\" or \"cancelled\". The confirmation that arrives seconds later is discarded. The natural next step is to send again. In trust or auto mode that runs unasked (assistant-tools.test.ts \"trust mode lets it run unasked\"). The target session then gets the prompt twice and acts on it twice. reserveToolAttempt only stops an identical call in the same turn.",
+      "suggested_fix": "1. Bound Desktop's whole answer, not only the delivery wait: put the 45 s deadline around show_project_for_assistant plus the wait (assistant_chat.rs). Keep keryx's SEND_TO_PROJECT_TIMEOUT_MS strictly above that total, so the keryx timeout is a backstop that never fires first. 2. Keep a per-connection map from withdrawn send_to_project request id to sessionId (only for this method). When `resolve` claims a late answer for such an id, surface it: `options.logError` plus a session update or a system note in the asking session, such as \"the withdrawn send to <project> reached session <id> after all\". The next turn's model then sees that the text landed and does not re-send. 3. Make the \"unknown\" tool output say \"check sessions_list before sending again\".",
+      "evidence": "assistant-tools.ts: `SEND_TO_PROJECT_TIMEOUT_MS = 60_000`, `const timeout = AbortSignal.timeout(waitMs);`, `sendResult(..., timeout.aborted, ...)` gives the \"unknown\" text. server.ts sendToProjectFor: `signal.addEventListener(\"abort\", withdraw, { once: true })` leads to `clientRequests.withdraw(requestId, \"the send to the project was withdrawn\")`. client-requests.ts resolve: `if (settle === undefined) { return this.withdrawn.delete(key); }` drops a late answer silently. apps/desktop/src-tauri/src/assistant_chat.rs:60-62 carries the \"Below keryx's own 60 s wait\" comment on `DELIVERY_TIMEOUT = 45 s`. assistant_chat.rs:429-438 runs `show_project_for_assistant(...).await` (unbounded) before `waiter.recv_timeout(DELIVERY_TIMEOUT)`. projects.rs:1021-1031: show_project_for_assistant awaits project_transition and restore_to_catalog with no deadline. Turn cancel: server.ts cancelTurn calls `turn.controller.abort()` before its `clientRequests.cancel` loop, so withdraw() and its notice run first. commands/agent.ts:6880-6882 passes the turn signal into `tool.invoke`.",
+      "confidence": "medium",
+      "reviewer": "review-highload",
+      "dedupe_key": "assistant-send-to-project-late-answer-dropped",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/acp/assistant-tools.ts:30",
+          "src/acp/assistant-tools.ts:235",
+          "src/acp/server.ts:1051",
+          "src/acp/client-requests.ts:163",
+          "apps/desktop/src-tauri/src/assistant_chat.rs:62"
+        ],
+        "enumeration_method": "`keryx ctx rg -n --all \"\\.withdraw\\(\" src` finds 4 production callers: server.ts:1051 (send_to_project), server.ts:2834, shell-delegate.ts:211 and child-channel-gate.ts:502. The last three withdraw approval or ask cards, where dropping a late answer is correct because a late allow has no effect once the request is settled. send_to_project is the only withdrawn request whose late answer reports a side effect that already happened. Its timeout pair is SEND_TO_PROJECT_TIMEOUT_MS (keryx) and DELIVERY_TIMEOUT (Desktop). Both were read."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "repo": "keryx",
+      "file": "src/acp/assistant-tools.ts",
+      "line": null,
+      "quote": "const resolved = resolveProject(deps.listProjects(() => undefined), parsed.value.project);",
+      "problem": "`prepareSend` resolves one project by calling `listProjects`, which runs a synchronous `statSync(<path>/.metaproject)` (project-registry.ts isInitializedProject) for every registered project. It does this on the ACP connection's single event loop, twice per send (`refuseBeforeApproval` and again in `invoke`). `projects_list` does the same once per call. Only the matched entry's state is used.",
+      "impact": "What grows it: the number of registered projects, times two per send. On a local disk this costs microseconds. When a registered project lives on a hard-mounted network volume that stops answering (the registry keeps such entries on purpose: \"an unmounted disk\"), each stat blocks until the mount times out. For that long, every frame of the assistant connection stalls: streaming, session/cancel and the approval race of every session it holds. Rated minor because the trigger depends on the environment and the count is the size of the registry.",
+      "suggested_fix": "In prepareSend, read the registry without the refresh (loadProjectRegistry) and match by path, id or name. Then stat only the matched entry to decide `missing`. Optionally, have projects_list refresh states with async `fs.promises.stat` under a bounded Promise.all.",
+      "evidence": "assistant-tools.ts prepareSend calls `deps.listProjects(() => undefined)`. server.ts assistantToolsFor wires it as `listProjects: (onWarn) => listProjects(options.shellConfigDir, onWarn)`. project-registry.ts:591-597 has `state: isReachableProject(entry.path) ? \"active\" : \"missing\"` for every entry. project-registry.ts:581-583 is a synchronous `statSync(path.join(projectPath, \".metaproject\"), { throwIfNoEntry: false })`. refuseBeforeApproval and invoke both call prepareSend.",
+      "confidence": "medium",
+      "reviewer": "review-highload",
+      "dedupe_key": "assistant-prepare-send-stats-whole-registry"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "repo": "keryx",
+      "file": "src/acp/assistant-tools.ts",
+      "line": null,
+      "quote": "return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...(sessionId !== undefined ? { sessionId } : {}) }), isError: false };",
+      "problem": "`sendResult` ignores the `queued: true` that Desktop adds when the target session is running a turn (assistant_chat.rs:31-36: `{opened: true, sessionId, queued?: true}`). The profile.ts contract text lists only `{ opened: true, sessionId? }`. A text waiting behind a busy session's turn therefore reaches the model as `sent: true`. Desktop calls that answer final: a queued text dropped later, when the view or session closes first, is not reported again.",
+      "impact": "Trigger: send to a project whose session is mid-turn. The model and the operator are told the prompt was sent, when it has not started and may never start. This is a contract and correctness point for review-logic to rate; here it is info only.",
+      "suggested_fix": "Carry `queued` through: `{ sent: true, queued: true, ... }`, with output text saying the text waits behind the running turn. Add `queued?` to the KERYX_ACP_EXTENSION_METHODS.assistantSendToProject doc.",
+      "evidence": "assistant-tools.ts sendResult reads only `opened`, `reason` and `sessionId`. profile.ts doc: \"answers `{ opened: true, sessionId? }`\". apps/desktop/src-tauri/src/assistant_chat.rs:31-36 and apps/desktop/src/assistant/sendToProject.ts:112 return `{ sessionId, queued: true }`.",
+      "confidence": "high",
+      "reviewer": "review-highload",
+      "dedupe_key": "assistant-send-result-drops-queued"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [
+    "research-evidence/verify-tests-to-run-1.txt was not present when this reviewer looked: tests-to-run output not yet available. No tests were run (read-only)."
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 1 }
+}
+```
+
+## High-Load Review
+Scope: branch feat/assistant-chat-agent, base 2fb767a16c, head 170188e423, diff mode, slice-07 only (keryx side). Load profile: not provided. The concrete triggers used are several sessions held by one assistant connection, a second `keryx acp --profile assistant` process sharing `~/.keryx/assistant`, a send that outlives its wait, Stop during a send, and a duplicated or late client answer. Files reviewed: src/acp/{agent-io,assistant-leg,assistant-tools,assistant-workspace,profile,server,session,shell-roster,telegram-approval}.ts and the tests assistant-profile.test.ts, assistant-tools.test.ts and shell-profile.test.ts. Read for context: src/acp/client-requests.ts, src/lib/project-registry.ts (listProjects, isInitializedProject), src/assistant/process.ts (assistantRelayAvailable), src/commands/agent.ts (tool dispatch and the invoke signal), server.ts cancelTurn, and the counterparts apps/desktop/src-tauri/src/assistant_chat.rs (PendingRequests, assistant_send_to_project), apps/desktop/src-tauri/src/projects.rs (show_project_for_assistant) and apps/desktop/src/assistant/{useAssistantChat,sendToProject}.ts.
+
+Summary: The keryx half answers the orchestrator's questions as follows. A **duplicated answer** to send_to_project is harmless in keryx: the first answer settles the request, and a second is not claimed by `resolve` and is logged as unsolicited. Desktop's re-execution on takeover is review-highload w2 F-001. A **late answer** after a withdraw (timeout or Stop) is dropped silently even when it reports a delivery (F-001). keryx's 60 s budget is not above Desktop's real bound, because the window open runs before Desktop's 45 s and is not limited. **Cancel**: Stop reaches `withdraw()` through the turn signal before cancelTurn's plain `cancel` loop, so `$/cancel_request` is sent. That Desktop does not act on it is review-logic w3 F-003 and is not refiled. **Concurrent sessions**: the workspace pin is an exclusive create, and each session has its own lease. Tool calls other than spawn_subagent run one at a time per turn. Stats: 0 blocker | 0 major | 2 minor | 1 info.
+
+### CLI / Multi-Session
+- F-002 (minor): projects_list and every project_session_send (twice) stat each registered project synchronously on the connection's event loop.
+
+### Concurrency & Races
+None detected. Specifically: `ensureAssistantWorkspace` runs mkdir, then on EEXIST a stat, then a `wx` pin create. Two processes racing both end with one directory and one pin. `AcpSessionRegistry.rootFor` calls it per create/load, which is idempotent. In `raceWithAssistant`, `settledBy` is local to each call. `DESKTOP_ANSWERED` travels as the abort reason of a controller created per call, so concurrent approvals cannot cross. `closeWhenSettledElsewhere` reads `signal.reason` of its own signal only.
+
+### Resources
+None detected. The abort listener in `sendToProjectFor` is removed in `finally`. `AbortSignal.timeout` and `AbortSignal.any` are per call and GC-managed. There is one call at a time, because commands/agent.ts runs non-spawn calls sequentially. `AcpClientRequests.withdrawn` gains one entry per withdrawn send, and Desktop always answers send_to_project eventually (the Rust command returns), so the entry is consumed.
+
+### Caching
+None detected. There are no caches in this slice.
+
+### Lock Contention
+None detected. There are no locks or transactions. Session leases are pre-existing and unchanged.
+
+### Async / Queues
+- F-003 (info): `queued: true` is read as `sent: true`. The unbounded growth of the session queue itself is review-highload w3 info.
+
+### Retry / Timeout / Circuit Breaker
+- F-001 (minor): keryx's 60 s wait does not bound Desktop's open + 45 s. A late `opened: true` to a withdrawn send is discarded without a trace.
+- The relay leg (`relayUnavailable`) does a synchronous pid and Telegram-config read per approval and never retries. That is fine.
+
+### Idempotency & Distributed Invariants
+F-001 covers the keryx half: the dropped late confirmation invites a re-send, and in trust/auto mode the re-send runs unasked. The takeover replay (review-highload w2 F-001) and the withdraw that Desktop does not honour (review-logic w3 F-003) are already filed and are not repeated.
+
+Clean Areas: Part 0 (shared state directory: the workspace pin uses an exclusive create, and sessions are leased), Part A (no shared mutable state across sessions; stateRefOf's counter is set synchronously), Part B, Part C, Part D, Part E (no in-process queue on the keryx side), Part G (no scheduled job or cross-node ordering).
+
+Tests: tests-to-run output not yet available (research-evidence/verify-tests-to-run-1.txt absent); none run.
+
+Routing audit: graph_used: no (not-relevant: the slice and its counterparts were named in the brief) · wiki_used: no (not-relevant: bounded diff review) · ctx_used: yes (`keryx ctx rg`, `keryx ctx read`) · raw_rg_used: yes (several targeted `grep -n -A` reads where `ctx rg -A` printed no body, plus dedupe greps over the package `raw/`, each marked `# keryx:raw` with its reason).

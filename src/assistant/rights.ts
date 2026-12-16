@@ -12,6 +12,9 @@
 //   - the default of every class is `suggest-only`; a missing file means exactly that.
 //   - `rightsVersion` is derived from the file content hash, so a record names the file it was decided
 //     under without anyone maintaining a counter.
+//   - `revision` is the operator-facing counter (flow 541, R25): optional, a positive whole number. The
+//     schema `version` stays 1. The operator-side writer (rights-write.ts) sets `revision` one above the
+//     file it replaces; this loader only validates it.
 //
 // `effectiveRight` is what the policy uses. In phases A0 and A1 the right `answer` is loaded and
 // validated but is treated as `suggest-only`: nothing is answered without a button press. A2 reads
@@ -34,6 +37,8 @@ export type ClassRights = Partial<Record<RequestClass, Right>>;
 
 export interface Rights {
   version: 1;
+  /** The file's revision counter, bumped by every write through `keryx assistant rights set`. Absent: never written that way. */
+  revision?: number;
   default: Exclude<Right, "answer">;
   classes: ClassRights;
   projects: Record<string, ClassRights>;
@@ -77,10 +82,16 @@ function positiveInt(value: unknown, where: string, max: number): { ok: true; va
 /** Validate a parsed `rights.json`. Pure. */
 export function parseRights(raw: unknown): ParseRightsResult {
   if (!isRecord(raw)) return { ok: false, reason: "rights.json must be a JSON object" };
-  const extra = Object.keys(raw).find((key) => !["version", "default", "classes", "projects", "breaker", "deadlineSeconds"].includes(key));
+  const extra = Object.keys(raw).find((key) => !["version", "revision", "default", "classes", "projects", "breaker", "deadlineSeconds"].includes(key));
   if (extra !== undefined) return { ok: false, reason: `rights.json: unknown key "${extra}"` };
   if (raw.version !== 1) return { ok: false, reason: "rights.json: version must be 1" };
   const rights = defaultRights();
+
+  if (raw.revision !== undefined) {
+    const parsed = positiveInt(raw.revision, "revision", Number.MAX_SAFE_INTEGER);
+    if (!parsed.ok) return parsed;
+    rights.revision = parsed.value;
+  }
 
   if (raw.default !== undefined) {
     if (raw.default === "answer") return { ok: false, reason: 'rights.json: "default" cannot be "answer"' };

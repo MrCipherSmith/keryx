@@ -16,6 +16,7 @@ import "./styles/runs.css";
 import "./styles/feed.css";
 import "@xterm/xterm/css/xterm.css";
 import "./styles/panels.css";
+import "./styles/assistant.css";
 
 // No StrictMode: its dev-only double mount would start and stop keryx twice.
 createRoot(document.getElementById("root")!).render(

@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
+import { BrandMark } from "../components/BrandMark";
 import { Icon, type IconName } from "../components/Icon";
 import { useEscape, useFocusTrap } from "../components/ui";
 
@@ -7,7 +8,8 @@ export interface PaletteItem {
   group: string;
   label: string;
   detail?: string;
-  icon: IconName;
+  /** An icon of the set, or `keryx` for the Keryx mark (the Assistant). */
+  icon: IconName | "keryx";
   hint?: ReactNode;
   run: () => void;
 }
@@ -105,7 +107,7 @@ export function CommandPalette({ items, onClose, initialQuery = "" }: { items: P
                   onMouseMove={() => i !== sel && setSel(i)}
                   onClick={() => choose(it)}
                 >
-                  <Icon name={it.icon} size={15} />
+                  {it.icon === "keryx" ? <BrandMark className="inline-mark" /> : <Icon name={it.icon} size={15} />}
                   <span className="palette-label truncate">{it.label}</span>
                   {it.detail ? <span className="palette-detail truncate">{it.detail}</span> : null}
                   {it.hint ? <span className="palette-hint">{it.hint}</span> : null}

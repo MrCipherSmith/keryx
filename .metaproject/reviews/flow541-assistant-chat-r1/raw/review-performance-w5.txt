@@ -1,0 +1,64 @@
+STATUS: DONE
+
+## Performance Review
+
+### Scope
+- Branch feat/assistant-chat-agent, base 2fb767a16c6c571836fd94727429693900f66730, head 170188e4238fa16bfd3d4846eac451d056da0d2f, explicit-hash-range, slice-09 read in full: src/commands/acp.ts, src/commands/agent.ts (refuseBeforeApproval for write-risk tools), src/commands/assistant.ts (+ .test.ts), src/harness/tool/builtin/interactive-tools.ts, src/lib/config-dir.ts (writeReadOnlyFileAtomic), src/lib/group-subcommands.ts, src/lib/keryx-home.ts (assistantWorkspaceDir), src/session/paths.ts (PROJECT_ROOT_PIN_FILE in resolveProjectRoot).
+- Context read at head: src/acp/assistant-tools.ts:200-241 (project_session_send refuseBeforeApproval/invoke, prepareSend → deps.listProjects), src/commands/agent.ts:6660-6690 (the delegate-risk twin of the new pre-approval check), src/session/store.ts:652-660 (listedTitle), src/acp/session.ts:127-129 (binding root), callers of resolveProjectRoot via `keryx ctx rg "resolveProjectRoot\(" src apps` (62 files).
+- Test evidence: research-evidence/verify-tests-to-run-1.txt is present; no finding below rests on it (it carries no timing data for these paths).
+- Layers: gdgraph/wiki not consulted; the slice is CLI verbs and one path-walk change whose callers were enumerated directly with keryx ctx rg.
+
+### Summary
+- blocker: 0 | major: 0 | minor: 0 | info: 1
+
+### Findings
+
+### [F-001] resolveProjectRoot now stats a second path at every directory level it walks
+- Severity: info
+- File: src/session/paths.ts:33
+- Hot path: once per call of resolveProjectRoot; 62 caller files, sampled ones run once per command start (ctx.ts, doctor.ts, review*.ts, sessions.ts), once per session open / prompt binding (acp/session.ts:129, store.ts:879/919), or once per listed session with an injected title (store.ts:655). None found in a per-keystroke, per-frame or per-file-walk loop.
+- Problem: the walk used to do one existsSync(".git") per level; it now does existsSync(".git") || existsSync(".keryx-root"), so every level that is not a git toplevel costs two stat syscalls instead of one. For a cwd D levels below the git root (or a non-git cwd at depth D) that is D extra stats.
+- Why it matters: it does not, at today's call sites: D is single digits and a stat of a missing entry is microseconds, against command starts and session opens that already read files and spawn git. Recorded only because the function has a wide caller set (62 files) and any future per-file caller would pay double.
+- Fix: none needed. If a per-entry caller ever appears, memoize resolveProjectRoot by absolute cwd for the process lifetime (both markers are created rarely), rather than dropping the pin check.
+- Confidence: high
+
+### Clean Areas
+- CLI/TUI hot paths: the new `keryx assistant` verbs (config set/show, telegram set-users/set-topic, rights show/set) are operator one-shot commands; their synchronous loads/writes (loadAssistantConfig, loadRights, replaceRightsFile, writeReadOnlyFileAtomic) are not on an interactive render or keystroke path. The set-token pre-check is two linear scans over argv. No new top-level imports in a module every command loads beyond the assistant command file itself (config/rights/paths/types modules that the verb layer already sat beside).
+- readPipedStdin buffers the whole stdin before parsing: operator-piped rights document, bounded by what the operator pipes; not attacker-reachable, no pagination/size surface. No finding.
+- agent.ts refuseBeforeApproval for write-risk tools: one synchronous call per tool call, before approval; for project_session_send it does one registry read (prepareSend → listProjects) and invoke repeats it deliberately after the operator decides (commented: the registry may have changed). User-paced, once per send. Every other write tool has no refuseBeforeApproval, so the added cost is one optional-chain miss per write call. No finding.
+- acp.ts: assistant profile now gets the session-sync sender and routingProviders like shell — one sender per process and a lazily-called loader; no per-turn cost added. resolveAcpProfile/isShellBehaviourProfile are constant-time.
+- writeReadOnlyFileAtomic: same shape and cost as writeOwnerOnlyFileAtomic (temp write, chmod, rename).
+- N+1 / indexes / pagination / React re-renders / MobX / bundle imports: no database, UI or bundle code in this slice.
+- Memory leaks: no new listeners, timers or subscriptions in production code (runForeground's signal handlers were already removed in finally; unchanged).
+- Tests: assistant.test.ts additions are per-test temp dirs and small loops (≤9 cases); no heavy fixtures.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "summary": "Slice 09 adds operator one-shot CLI verbs, a pre-approval refusal hook for write-risk tools, the assistant ACP profile wiring and a root-pin check in resolveProjectRoot. No hot-path cost was introduced; one info note on the extra stat per walked directory level in resolveProjectRoot, whose callers all run once per command, session open or prompt.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": "src/session/paths.ts",
+      "line": null,
+      "quote": "if (existsSync(path.join(dir, \".git\")) || existsSync(path.join(dir, PROJECT_ROOT_PIN_FILE))) {",
+      "problem": "resolveProjectRoot now performs two existsSync calls per non-root directory level (\".git\" and \".keryx-root\") instead of one.",
+      "impact": "D extra stat syscalls per call for a cwd D levels below its root; microseconds. Callers (62 files) run it once per command start, session open, prompt binding or listed injected-title session; none in a per-keystroke, per-frame or per-file loop, so no measurable cost today.",
+      "suggested_fix": "None needed. If a per-entry caller appears, memoize resolveProjectRoot by absolute cwd rather than dropping the pin check.",
+      "evidence": "slice-09 src/session/paths.ts hunk; caller enumeration `keryx ctx rg \"resolveProjectRoot\\(\" src apps` (62 files; sampled store.ts:655/879/919, acp/session.ts:129, ctx.ts:174/484/513, doctor.ts:268/358/511, shell.ts:4356/4416/5066).",
+      "confidence": "high",
+      "reviewer": "review-performance",
+      "location_class": "in-diff",
+      "publication": "omit"
+    }
+  ],
+  "slices": ["slice-09"],
+  "inputs_unreadable": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 1 }
+}
+```
+
+Routing audit: graph_used: no (not-relevant — callers enumerated directly), wiki_used: no (not-relevant — intent stated in the diff comments), ctx_used: yes (keryx ctx rg), raw_rg_used: no.

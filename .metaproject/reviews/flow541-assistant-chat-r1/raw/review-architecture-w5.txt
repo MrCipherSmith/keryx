@@ -1,0 +1,121 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "Slice 08 (src/assistant/* plus cli-registry) adds the assistant-chat asker to the request shape, keeps the floor in three places (classifier, the provider's effectiveClass, and a skip in escalatePending), adds an operator-side config writer and rights writer, a sweep that closes chat-answered Telegram messages, and a relay availability probe. Direction is mostly sound: the shared reason vocabulary moved into types.ts, rights-write depends on the reader (not the reverse), and rights-write carries a fitness test that pins its single importer. No blocker or major. Three minor structural costs: the session-side ACP seam now imports the assistant daemon's lifecycle module for a two-fact probe, the status view builder reads the secret-token loader past the status snapshot, and the 'operator-only' config writer is reachable from the daemon through telegram-config with the telegram block's writers split across two modules. Two info notes.",
+  "slices": [{ "id": "slice-08", "coverage": "full", "status": "DONE" }],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "reviewer": "review-architecture",
+      "file": "src/assistant/process.ts",
+      "line": 328,
+      "quote": "export function assistantRelayAvailable(dir?: string, isAlive: (pid: number) => boolean = processIsAlive): boolean {",
+      "problem": "Dependency direction / module boundary: the relay probe is placed in the assistant daemon's lifecycle module, and the session-side seam src/acp/assistant-leg.ts:44 now imports it (`import { assistantRelayAvailable } from \"../assistant/process\";`). At base (2fb767a16) assistant-leg imported only answer-provider, broker, classifier, escalation, journal and types; process.ts is the runner (child_process spawn, pid/lock writes, startTelegramPoller from callbacks.ts, escalatePending, session-feed over bus/session/store/project-registry).",
+      "evidence": "keryx ctx run -- git show 2fb767a16c6c:src/acp/assistant-leg.ts shows no ../assistant/process import; head src/acp/assistant-leg.ts:44 adds it; src/assistant/process.ts:23-37 imports node:child_process, ./callbacks (UpdatePoller), ./escalation, ./session-feed (../bus/presence, ../session/store, ../lib/project-registry), ./telegram-config (../remote/bot-api-http). src/acp/server.ts:21 imports assistant-leg, so every ACP session process loads that graph. The probe itself only needs runningPid (assistantPidPath + readPid) and telegramStatus. No cycle back into src/acp was found (keryx ctx rg over those modules: 0 matches).",
+      "impact": "Every agent session (the client side of the assistant) now depends on, and loads at import, the daemon's runner, poller and session feed. A future import from any of those modules into src/acp closes a cycle through server.ts; the probe cannot be reused or tested without the whole runner. No concrete runtime defect today.",
+      "suggested_fix": "Move the read-only probe (runningPid + assistantRelayAvailable) into a small leaf module beside paths.ts (e.g. src/assistant/presence.ts importing only paths, lib/config-dir and telegram-config's telegramStatus), have process.ts and acp/assistant-leg.ts both import it from there.",
+      "confidence": "high",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "reviewer": "review-architecture",
+      "file": "src/assistant/display.ts",
+      "line": 95,
+      "quote": "    tokenSet: loadAssistantBotToken(dir).ok,",
+      "problem": "Layering: buildStatusView is the view mapper over the assistantStatus snapshot (process.ts), but the new field bypasses that snapshot and calls the secret loader directly from the view module. telegram-config.ts:149 telegramStatus already calls loadAssistantBotToken (line 154) inside the status model; the presence fact belongs there, not in the display builder. The display module now imports a function whose success value is the bot token itself.",
+      "evidence": "src/assistant/display.ts:12 `import { loadAssistantBotToken, type TelegramStatus } from \"./telegram-config\";`; display.ts:95 reads it after `await assistantStatus(...)` at line ~90; telegram-config.ts:154 `const token = loadAssistantBotToken(dir);` inside telegramStatus, which is what assistantStatus returns as `telegram`.",
+      "impact": "Two reads of the same files at different moments feed one view (telegram and tokenSet can disagree within one status), the view layer gains I/O and a dependency on a secret-returning API, and any other surface built from AssistantStatus (Shell /assistant text) cannot see tokenSet without repeating the read.",
+      "suggested_fix": "Add `tokenSet: boolean` to TelegramStatus (computed in telegramStatus before the chat check, from loadAssistantBotToken(dir).ok, never the value) and map it in buildStatusView from status.telegram; drop the loadAssistantBotToken import from display.ts.",
+      "confidence": "medium",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "reviewer": "review-architecture",
+      "file": "src/assistant/config-write.ts",
+      "line": 8,
+      "quote": "// Only operator commands write here (`keryx assistant config set`, `telegram set-chat|set-users|",
+      "problem": "Module boundary stated but not held: the header declares config-write an operator-only writer that the assistant process never uses, yet src/assistant/telegram-config.ts:25 now imports editAssistantConfigFile, and telegram-config is imported by process.ts:36, callbacks.ts:63 and display.ts:12, so the writer is in the daemon's import graph. The telegram block's writers are also split: setAssistantTelegramUsers lives in config-write.ts:110, saveAssistantTelegramConfig (chat + users) stays in telegram-config.ts:193; commands/assistant.ts:27 and :35 import from both. rights-write.ts, the sibling operator writer in this same change, is guarded by a test that pins its only importer (rights-write.test.ts:324-347); config-write has no such guard.",
+      "evidence": "keryx ctx rg for saveAssistantTelegramConfig|config-write: the only production caller of saveAssistantTelegramConfig is src/commands/assistant.ts:230; telegram-config.ts:25 `import { editAssistantConfigFile } from \"./config-write\";`.",
+      "impact": "The reader module the daemon depends on carries operator-side write code, so the 'never writes config.json' property rests on discipline; the next telegram verb has two plausible homes. No concrete defect today.",
+      "suggested_fix": "Move saveAssistantTelegramConfig (and AssistantTelegramInput) into config-write.ts next to setAssistantTelegramUsers, have commands/assistant.ts import it from there, so telegram-config.ts is read-only and no longer imports config-write; optionally extend the rights-write importer guard to config-write (allowed importer: commands/assistant.ts).",
+      "confidence": "high",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "reviewer": "review-architecture",
+      "file": "src/assistant/escalation.ts",
+      "line": 572,
+      "quote": "    const outcome: AnswerOutcome = isAssistantChatRequest(row)",
+      "problem": "escalatePending decides the outcome of a class of rows itself instead of through its AnswerProvider seam. The provider already returns floor-class with no model call for these rows (answer-provider.ts effectiveClass returns self-request for the asker; chat-relay.test.ts asserts 0 propose calls), so the skip exists only to carry a different reason string. ASSISTANT_CHAT_REASON (escalation.ts:497) is also kept here while the sibling reasons ANSWERED_IN_CHAT_REASON / SETTLED_BY_SESSION_REASON moved to types.ts, and it has the same value as ASSISTANT_CHAT_ASKER.",
+      "evidence": "escalation.ts:572-574; answer-provider.ts effectiveClass first line `if (isAssistantChatRequest(request)) return \"self-request\";`; chat-relay.test.ts 'the provider never answers or asks the model for an assistant-chat row' expects `{ kind: \"escalate\", reason: \"floor-class\" }`.",
+      "impact": "The policy for the chat floor lives in three modules (classifier, provider, escalation); fail-closed and intentional per the header, so no defect.",
+      "suggested_fix": "Optional: let decidedBeforeModel/the provider return reason \"assistant-chat\" for these rows and drop the branch in escalatePending, or keep it and move ASSISTANT_CHAT_REASON into types.ts with the other reason constants.",
+      "confidence": "medium",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-005",
+      "severity": "info",
+      "reviewer": "review-architecture",
+      "file": "src/assistant/escalation.ts",
+      "line": 268,
+      "quote": "export function listEscalatedIds(dir?: string): string[] {",
+      "problem": "A second module now lists the inbox directory by file name (readdirSync + existsSync); store.ts:217 listRequestIds is the existing owner of inbox listing and its header documents its single readdirSync. The escalation suffix is escalation.ts's own file, so cohesion is defensible.",
+      "evidence": "escalation.ts:268-276 (diff lines 908-919); store.ts header lines 13-17 and listRequestIds at 217.",
+      "impact": "Inbox layout knowledge is spread over two modules; no defect.",
+      "suggested_fix": "None required; if the inbox layout grows, list sidecar files through one store helper.",
+      "confidence": "low",
+      "location_class": "in-diff"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 3, "info": 2 }
+}
+```
+
+## Architecture Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Merge-base: `2fb767a16c6c571836fd94727429693900f66730`, head `170188e42`
+- Scope mode: supplied slice (slice-08.diff, read in full)
+- Stack detected: generic-ts (Node/Bun backend modules)
+
+### Summary
+The slice adds the `assistant-chat` asker, the chat-closure sweep, the operator-side config and rights writers and a relay probe. Direction is mostly sound (shared reason vocabulary in types.ts, writer -> reader, importer guard on rights-write). Three minor coupling costs, no blocker or major.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 3  |  info: 2
+
+### Layer Violations
+- F-002 (minor) display.ts:95 reads the secret token loader past the status snapshot.
+
+### Dependency Direction
+- F-001 (minor) process.ts:328 probe pulls the daemon runner into every ACP session (acp/assistant-leg.ts:44).
+
+### Module Boundary Violations
+- F-003 (minor) config-write.ts "operator-only" writer reachable from the daemon via telegram-config.ts:25; telegram writers split across two modules.
+- F-005 (info) second inbox lister in escalation.ts:268.
+
+### Design Pattern Misuse
+- F-004 (info) escalatePending bypasses its AnswerProvider seam for chat rows.
+
+### Dependency Inversion
+None detected.
+
+### Framework-Specific (NestJS / React+MobX)
+N/A — not detected in stack.
+
+Not refiled (already filed): the keryx<->Desktop contract copies; telegram-approval.ts importing DESKTOP_ANSWERED from assistant-leg.ts.
+
+Routing audit: graph_used: no (import edges enumerated with keryx ctx rg, narrower and current); wiki_used: not-relevant (structural review of a supplied diff); ctx_used: yes (keryx ctx rg, keryx ctx run git show); raw_rg_used: no (short raw grep/sed for exact line numbers and the schema, marked keryx:raw).

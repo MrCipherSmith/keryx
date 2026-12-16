@@ -1,0 +1,181 @@
+{
+  "schemaVersion": 1,
+  "decisions": [
+    {
+      "kind": "premise-question",
+      "finding": "flow541-assistant-chat-r1#F-005",
+      "answer": "uphold",
+      "reason": "uphold (narrowed) — keep the same-window switch; add an attention state to the rail Assistant item while the hidden chat has a pending card or running turn",
+      "quote": "Mark on rail (Recommended) — uphold (narrowed) — keep the same-window switch; add an attention state to the rail Assistant item while the hidden chat has a pending card or running turn",
+      "at": "2026-12-16T05:09:33.670Z",
+      "actor": "operator",
+      "confirmedVia": "host-question",
+      "subject": {
+        "severity": "major",
+        "verdict": "owner-decision",
+        "problemSha256": "d68d88588a132fa51b336838476c9276a46f461bf99a64b14c8edbf75f406b99"
+      },
+      "hostQuestion": {
+        "source": "claude-code",
+        "ref": "flow541-r1-premise-F-005",
+        "questionText": "F-005: send_to_project switches the chat's own window to the target project, as you decided, so the chat and its next approval card are hidden. Keep the same-window switch and only add an attention mark on the rail Assistant item, or keep the chat in front and open the target elsewhere?",
+        "answerText": "Mark on rail (Recommended) — uphold (narrowed) — keep the same-window switch; add an attention state to the rail Assistant item while the hidden chat has a pending card or running turn",
+        "time": "2026-12-16T05:09:33.670Z"
+      }
+    },
+    {
+      "kind": "premise-question",
+      "finding": "flow541-assistant-chat-r1#F-079",
+      "answer": "uphold",
+      "reason": "uphold — add a New chat action (or a stated rotation bound) in this flow",
+      "quote": "Add New chat — uphold — add a New chat action (or a stated rotation bound) in this flow",
+      "at": "2026-12-16T05:09:34.072Z",
+      "actor": "operator",
+      "confirmedVia": "host-question",
+      "subject": {
+        "severity": "minor",
+        "verdict": "owner-decision",
+        "problemSha256": "6a818c5e79b49d9af040241217c590dedb80dd72849766d8362a7e57a50ffe9d"
+      },
+      "hostQuestion": {
+        "source": "claude-code",
+        "ref": "flow541-r1-premise-F-079",
+        "questionText": "F-079: The assistant chat is one conversation for the life of the install, replayed in full on every attach. Add a New chat action (or a rotation bound), or keep one perpetual conversation for now?",
+        "answerText": "Add New chat — uphold — add a New chat action (or a stated rotation bound) in this flow",
+        "time": "2026-12-16T05:09:34.072Z"
+      }
+    },
+    {
+      "kind": "premise-question",
+      "finding": "flow541-assistant-chat-r1#F-027",
+      "answer": "uphold",
+      "reason": "uphold — bound or special-case the refresh in this tool anyway",
+      "quote": "Special-case it — uphold — bound or special-case the refresh in this tool anyway",
+      "at": "2026-12-16T05:09:34.789Z",
+      "actor": "operator",
+      "confirmedVia": "host-question",
+      "subject": {
+        "severity": "minor",
+        "verdict": "challenged",
+        "problemSha256": "c16f324fbceb1c34d0f67b29864a8363c9613fc139e70bb95717e372fd7158a7"
+      },
+      "hostQuestion": {
+        "source": "claude-code",
+        "ref": "flow541-r1-premise-F-027",
+        "questionText": "F-027: This tool uses the shared listProjects refresh like serve and the session feed do. A hung network mount stalls all of them alike. Keep it consistent, or special-case this tool anyway?",
+        "answerText": "Special-case it — uphold — bound or special-case the refresh in this tool anyway",
+        "time": "2026-12-16T05:09:34.789Z"
+      }
+    },
+    {
+      "kind": "premise-question",
+      "finding": "flow541-assistant-chat-r1#F-066",
+      "answer": "dismiss",
+      "reason": "dismiss — the client already drops stale replies by the owner's unique id prefix",
+      "quote": "Dismiss — dismiss — the client already drops stale replies by the owner's unique id prefix",
+      "at": "2026-12-16T05:09:35.144Z",
+      "actor": "operator",
+      "confirmedVia": "host-question",
+      "subject": {
+        "severity": "minor",
+        "verdict": "challenged",
+        "problemSha256": "ad28921223e5c662c4100ae517cbc9a0ff416444d9326cabd3970e46384f4683"
+      },
+      "hostQuestion": {
+        "source": "claude-code",
+        "ref": "flow541-r1-premise-F-066",
+        "questionText": "F-066: The host forwards stale replies, but each owner's unique id prefix makes the client drop them. Dismiss, or also require the Rust host to drop them?",
+        "answerText": "Dismiss — dismiss — the client already drops stale replies by the owner's unique id prefix",
+        "time": "2026-12-16T05:09:35.144Z"
+      }
+    },
+    {
+      "kind": "premise-question",
+      "finding": "flow541-assistant-chat-r1#F-017",
+      "answer": "uphold",
+      "reason": "uphold: add the chat id to the status --json view so AC15 holds as written",
+      "quote": "Uphold — chat id",
+      "at": "2026-12-16T05:10:52.376Z",
+      "actor": "operator",
+      "confirmedVia": "host-question",
+      "subject": {
+        "severity": "major",
+        "verdict": "owner-decision",
+        "problemSha256": "b127c378fe382cfce00cdcddc83bf7fba259980919bfcaf574ddd7d91fd98053"
+      },
+      "hostQuestion": {
+        "source": "claude-code",
+        "ref": "flow541-r1-premise-F-017-b",
+        "questionText": "F-017 (AC15): ты выбрал добавить chat id в `assistant status --json`. Подтверди выбор словом.",
+        "answerText": "Uphold — chat id",
+        "time": "2026-12-16T05:10:52.376Z"
+      }
+    },
+    {
+      "kind": "premise-question",
+      "finding": "flow541-assistant-chat-r1#F-064",
+      "answer": "uphold",
+      "reason": "uphold: the assistant gets its own provider and model, chosen in Settings → Assistant; no rememberModel into the shell config",
+      "quote": "Uphold — own model",
+      "at": "2026-12-16T05:10:52.781Z",
+      "actor": "operator",
+      "confirmedVia": "host-question",
+      "subject": {
+        "severity": "minor",
+        "verdict": "owner-decision",
+        "problemSha256": "34b201c147bc6af958286bc02fb2c3daade7bf94c9057544a463be2d657beabe"
+      },
+      "hostQuestion": {
+        "source": "claude-code",
+        "ref": "flow541-r1-premise-F-064-b",
+        "questionText": "F-064 (модель чата): ты ответил «Отдельно выбирать в сеттингах провайдер и модель» — у ассистента свои провайдер и модель, выбираются в Settings → Assistant, выбор в чате не меняет модель shell и проектов. Подтверди выбор словом.",
+        "answerText": "Uphold — own model",
+        "time": "2026-12-16T05:10:52.781Z"
+      }
+    },
+    {
+      "kind": "premise-question",
+      "finding": "flow541-assistant-chat-r1#F-035",
+      "answer": "dismiss",
+      "reason": "dismiss: per-section primaries, as the sibling Settings tabs",
+      "quote": "Dismiss — per section",
+      "at": "2026-12-16T05:10:53.186Z",
+      "actor": "operator",
+      "confirmedVia": "host-question",
+      "subject": {
+        "severity": "minor",
+        "verdict": "challenged",
+        "problemSha256": "69de12fe688b621ffa950dd00fe784cb243a16749d0fcf4356afd86a7308e9c3"
+      },
+      "hostQuestion": {
+        "source": "claude-code",
+        "ref": "flow541-r1-premise-F-035-b",
+        "questionText": "F-035 (кнопки на вкладке Assistant): ты выбрал оставить по одной основной кнопке на секцию, как в соседних вкладках. Подтверди выбор словом.",
+        "answerText": "Dismiss — per section",
+        "time": "2026-12-16T05:10:53.186Z"
+      }
+    },
+    {
+      "kind": "premise-question",
+      "finding": "flow541-assistant-chat-r1#F-022",
+      "answer": "dismiss",
+      "reason": "dismiss: amend R21 and spec 6.1; the chat may act outside its workspace under the permission mode, trust/auto lift approval",
+      "quote": "Dismiss — amend R21",
+      "at": "2026-12-16T05:11:37.608Z",
+      "actor": "operator",
+      "confirmedVia": "host-question",
+      "subject": {
+        "severity": "major",
+        "verdict": "owner-decision",
+        "problemSha256": "9c722439ba10ea9005e2b78af888804a204701e2ced42a5dbcc86b4615cda56c"
+      },
+      "hostQuestion": {
+        "source": "claude-code",
+        "ref": "flow541-r1-premise-F-022-c",
+        "questionText": "F-022: в первом ответе ты выбрал Enforce, во втором — Dismiss (amend R21). Dismiss значит: чат ассистента остаётся с shell_exec без ограничения папки и в режимах trust/auto без вопроса меняет файлы любого проекта и настройки ассистента (в т.ч. Telegram-чат и список допущенных), а R21 и spec 6.1 переписываются. Uphold значит: ограничить эти инструменты в профиле assistant. Какой ответ окончательный?",
+        "answerText": "Dismiss — amend R21",
+        "time": "2026-12-16T05:11:37.608Z"
+      }
+    }
+  ]
+}

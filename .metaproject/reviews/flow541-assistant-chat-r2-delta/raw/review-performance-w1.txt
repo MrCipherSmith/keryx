@@ -1,0 +1,31 @@
+STATUS: DONE
+
+## Performance Review (flow 541 round 2, slice-01)
+
+Scope: Rust host assistant_chat.rs/projects.rs, dev bridge, Desktop assistant hooks/settings, rail. Read slice-01 in full. No round-1 performance-lens major falls in this slice (F-015/F-016/F-027 are in slice-02/03).
+
+Checked and clean: Rust `note_agent_line` keeps the cheap `"method"` precheck, the new turn-end check only scans when a turn runs; `attention_change` is O(pending <= 256) per line and emits only on change; `operator_requests` reads a method stored at insert, no re-parse; `settled`/`pending`/`in_flight` are bounded (256) or cleared on launch; `await_report` holds one blocking-pool thread per send for at most 165 s, at most 16 queued per view; `useAssistantAttention` listens once per view and invokes once on mount; Settings saves spawn one CLI per changed key, user-initiated; New chat replaces a full-history replay with a fresh session; `rail-dot-busy` pulse is the existing animation.
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "slices": [{"id": "slice-01", "status": "DONE"}],
+  "summary": "One minor in the dev-only browser bridge (attention recomputed with a JSON.parse per pending line on every agent stdout line). Rust host and Desktop client paths are bounded and change-gated.",
+  "findings": [
+    {
+      "id": "F-001",
+      "reviewer": "review-performance",
+      "severity": "minor",
+      "file": "apps/desktop/dev/bridge.ts",
+      "line": 608,
+      "quote": "if ((JSON.parse(line) as Json).method !== SEND_TO_PROJECT) pending++;",
+      "problem": "assistantAttentionNow() re-parses every kept pending line with JSON.parse, and announceAttention() calls it after every agent stdout line (pump callback) and every client send. The change gate (`now.pending === attention.pending`) runs only after the full recompute. The Rust host avoids this: PendingRequest stores `method` once at insert and operator_requests() only filters.",
+      "impact": "Per streamed session/update line (tens to hundreds per second while a turn streams) the bridge does pending-count JSON.parses. The pending map is unbounded in the bridge (the Rust side caps it at 256) and holds approval cards and send lines, normally 0 to a few, so the cost is small. It sits in the browser dev bridge only (apps/desktop/dev), not the shipped Tauri host.",
+      "suggested_fix": "Store the method (or an operator/non-operator flag) next to the line when trackAgentLine sets it, or keep a running operator-pending counter updated in trackAgentLine, and drop the per-line parse. Optionally cap `pending` like the Rust side.",
+      "evidence": "apps/desktop/dev/bridge.ts: announceAttention() is called in the stdout pump after trackAgentLine for each line; assistantAttentionNow() iterates assistantChat.pending.values() and parses each. Compare src-tauri assistant_chat.rs PendingRequest.method / operator_requests().",
+      "confidence": 0.6
+    }
+  ],
+  "stats": {"blocker": 0, "major": 0, "minor": 1, "info": 0}
+}

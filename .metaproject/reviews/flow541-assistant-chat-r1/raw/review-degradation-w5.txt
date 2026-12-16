@@ -1,0 +1,246 @@
+STATUS: DONE_WITH_CONCERNS
+
+review-degradation, flow 541, round 1, wave 5 of 5. Slice read in full: slice-09
+(src/commands/acp.ts, src/commands/agent.ts, src/commands/assistant.ts and its test,
+src/harness/tool/builtin/interactive-tools.ts, src/lib/config-dir.ts, src/lib/group-subcommands.ts,
+src/lib/keryx-home.ts, src/session/paths.ts). Read-only: no tests run, no probes. Evidence is
+base-diff (git show 2fb767a16c:<path>) and consumer-trace (files read at head 170188e423).
+
+Concerns (why DONE_WITH_CONCERNS, not DONE):
+- The blast radius capped consumers at 40 of 399. The 359 dropped consumers were not traced
+  file by file. For this slice's changed shared exports I traced at the symbol level instead
+  (see "Verified clean"): every changed export in this slice is either additive (no existing
+  importer receives anything new) or a narrow behaviour change whose trigger I enumerated.
+- conduct.txt in the package is not the agent-conduct Dispatch form (an earlier wave reported
+  this too). I followed agent-conduct.mdc as I know it: read-only, no commit, stash or add.
+- No acceptance criterion or plan line covers the assistant chat's model choice, so F-001 is
+  measured against the base design (rememberAcpModel's own doc comment), not against a spec.
+
+## Findings
+
+### [F-001] The assistant chat's model switch now moves the saved default model of keryx shell and of Desktop project sessions
+- Severity: minor
+- Class: default-change
+- Evidence kind: consumer-trace
+- File: src/commands/acp.ts:561
+- Problem: the `rememberModel` spread applies to every ready profile, so the new `assistant`
+  profile inherits it. On head the Desktop assistant chat has a model picker
+  (apps/desktop/src/assistant/AssistantChat.tsx:114 and :119, `onModel` calls `chat.setModel`).
+  useAssistantChat.ts:492 sends `session/set_config_option`. src/acp/server.ts:1980 calls
+  `options.rememberModel?.(choice)`. src/commands/acp.ts:561 wires that to `rememberAcpModel`
+  (acp.ts:451), and `rememberAcpModel` writes `provider`/`model` into keryx shell's saved
+  config through `updateShellConfig`. That is the selection `keryx shell` and the Desktop
+  `shell`-profile process start new sessions on (acp.ts:415 `loadShellConfig`, acp.ts:222
+  `resolveTuiStartup`). On base, only the terminal `/model` and a project session's picker
+  wrote this default. On head, picking a model for the operator chat also changes the model
+  every new project session starts on.
+- Why it matters: an operator who runs the assistant on a cheap or local model and project
+  work on a strong one gets project sessions on the assistant's model after any switch in
+  the chat. Nothing in the UI says the switch is global. Nothing is lost: the next project
+  switch moves the default back. That makes it minor.
+- Refute attempt: the base comment on rememberAcpModel (acp.ts:446-450) says it exists "so
+  the terminal and the desktop start new sessions on the same one". That covers project
+  surfaces and says nothing about a chat above projects. The help text calls the assistant
+  "the shell profile" with a pinned workspace, which explains the inheritance but does not
+  decide it. The flow's plan, acceptance-criteria and context mention no model persistence
+  for the chat (keryx ctx rg -i model over the three files: one hit, AC5, unrelated).
+  server-remember-model.test.ts pins the mechanism only for the harness. The finding stands
+  as a design question with a code-traced outcome.
+- Fix: pass `rememberModel` only for `profile !== "assistant"`, or give the assistant its own
+  saved model key. If shared persistence is intended, say so in the chat's model picker and
+  in the `--profile assistant` help paragraph.
+
+### [F-002] `telegram set-token` now refuses the `--dir=<path>` spelling it accepted on base
+- Severity: info
+- Class: behaviour-delta
+- Evidence kind: base-diff
+- File: src/commands/assistant.ts:194
+- Problem: on base (2fb767a16c:src/commands/assistant.ts:177) set-token ran
+  `rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], ..., { valueFlags: [HIDDEN_DIR_FLAG] })`. That
+  check accepts `--dir=<path>` (src/lib/args.ts `unreadableValueFlags` skips a name listed in
+  valueFlags), and `dirOf` read it through `optionValue`'s `--name=` branch. On head,
+  `rest.some((word) => word.startsWith("--") && word !== HIDDEN_DIR_FLAG)` treats
+  `--dir=<path>` as an argument. The call is refused with "takes no arguments ... Nothing was
+  saved". Every other assistant verb still accepts `--dir=<path>`.
+- Why it matters: `--dir` is a hidden test seam. Neither caller uses the `=` spelling: Rust
+  assistant.rs:150 and dev/bridge.ts:784 pass bare `["assistant","telegram","set-token"]`.
+  So no shipped path breaks. The two spellings of one flag now disagree on a single verb.
+- Fix: before the refusal, drop `--dir` and `--dir=` tokens with the same rule `dirOf` uses,
+  e.g. `word === HIDDEN_DIR_FLAG || word.startsWith(`${HIDDEN_DIR_FLAG}=`)`.
+
+### [F-003] writeReadOnlyFileAtomic is a second copy of writeOwnerOnlyFileAtomic that differs in one constant
+- Severity: info
+- Class: debt
+- Evidence kind: base-diff
+- File: src/lib/config-dir.ts:491
+- Problem: config-dir.ts:461-479 (writeOwnerOnlyFileAtomic, base) and :491-509 (new) are the
+  same temp-write, chmod, rename and unlink-on-failure sequence. Only the chmod mode differs
+  (0o600 against 0o444).
+- Why it matters: a later fix to the atomic-write contract, such as an fsync or a Windows
+  rename retry, has to be made twice. This module's own header records fixes that reached
+  one writer and missed another.
+- Fix: one private `writeFileAtomicWithMode(file, body, mode)` with both exports as one-line
+  wrappers.
+
+### [F-004] `telegram set-chat` now takes a lock whose 5 s timeout is shorter than its 10 s stale window
+- Severity: info
+- Class: behaviour-delta
+- Evidence kind: base-diff
+- File: src/assistant/config-write.ts:72
+- Problem: on base, saveAssistantTelegramConfig did an unlocked read-validate-write. On head
+  it goes through editAssistantConfigFile, which uses `withFileLock(..., { timeoutMs: 5_000 })`.
+  LOCK_STALE_MS is 10_000 (src/lib/file-lock.ts:23). If a writer dies inside the critical
+  section, every set-chat, set-users, set-topic and config set in the next 10 s waits 5 s and
+  fails with "another write of ... holds its lock; try again". set-chat never failed this way
+  on base.
+- Why it matters: the trigger is a writer killed mid-write, a window of a few milliseconds,
+  and the message tells the operator to retry. The cost is small. The lock itself fixes a
+  real lost-update race, so the change is a net improvement.
+- Fix: none required. Optionally pass `staleMs` at or below the timeout, as the
+  FileLockOptions doc allows for a short critical section, so one call can break a dead
+  writer's lock.
+
+## Pre-existing
+- None filed.
+
+## Suspicions
+- None.
+
+## Verified clean (one line per thing traced)
+- src/acp/profile.ts `isShellBehaviourProfile` (profile !== "editor") in acp.ts:475 and :567:
+  for `shell` and `editor` it returns exactly what base's `profile === "shell"` /
+  `!== "shell"` returned. No change for either existing profile. The telegramSessionEnabled
+  gate (acp.ts:566) still reads `profile === "shell"` and is unchanged.
+- serveWithSessionSync for `assistant`: a second sender process on the same data dir is the
+  base design. A shell started by `keryx shell` and one by Desktop already run side by side,
+  and sender.ts:13-20 confines each sender to its own checkouts and token.
+- src/commands/agent.ts write-branch `refuseBeforeApproval` (6752-6756): the only definers
+  of refuseBeforeApproval are spawn-subagent-tool.ts:1466 (risk "delegate", already read on
+  base at agent.ts:6674) and assistant-tools.ts:223 (risk "write", new). No existing
+  write-risk tool defines it, so every existing write tool takes the same path as base.
+  `confirmationDeclined` is honoured on the new early return.
+- interactive-tools.ts: a doc comment only.
+- src/session/paths.ts `resolveProjectRoot` + PROJECT_ROOT_PIN_FILE: the only writer of
+  `.keryx-root` is the assistant workspace (keryx ctx rg over src and apps). No existing
+  caller's cwd sits under that pin, so every listed caller resolves the same root as on base
+  (store.ts, lease.ts, slate-lifecycle.ts, sync/restore.ts, sync/hub-picker.ts, bus/paths.ts,
+  ctx.ts, review*.ts, shell.ts, doctor.ts, sessions*.ts, project-sandbox-policy.ts,
+  trust-routine-command.ts, native-runtime-production.ts, acp/session.ts, acp/server.ts).
+  Cost: one extra existsSync per directory level below the root, per call. None of the
+  callers runs per keystroke or per token, so the cost is microseconds per session operation.
+- Other root resolvers that ignore the pin (src/lib/git-toplevel.ts gitToplevelRoot,
+  src/lib/contained-path.ts resolveProjectRoot used by spawn-subagent-tool.ts:1562/1595,
+  security/config.ts, bundle.ts): base behaviour, unchanged. For a home that is a git
+  repository, trustBoundaryRoot already falls back away from $HOME (git-toplevel.ts R3-05).
+  Inside the assistant workspace, spawn_subagent's linked-projects lookup still resolves to
+  the home repo. That path is new, not worse than base, and is left to the logic and
+  architecture lenses (architecture-w1 already raised resolver parity).
+- src/lib/keryx-home.ts `assistantWorkspaceDir`: additive. `~/.keryx/assistant` is distinct
+  from the decider's `keryxConfigDir()/assistant` (`~/.local/share/keryx/assistant` or
+  `%APPDATA%\keryx\assistant`; config-dir.ts:67-80), so the two do not collide.
+- src/lib/config-dir.ts `writeReadOnlyFileAtomic`: additive. No existing importer of
+  config-dir.ts (the 18 config-dir consumers in the payload) receives anything new.
+- src/commands/assistant.ts set-token positional refusal: deliberately stricter. A token in
+  argv used to be ignored and read from stdin; now it is refused unread. The journal records
+  this as a security tightening (regression-w1 lead). Not filed.
+- set-chat through editAssistantConfigFile (telegram-config.ts diff): same validation and the
+  same keep-other-keys merge as base, now under a lock (F-004 is the only delta).
+- AssistantStatusView `tokenSet`: additive key. The Shell renderStatusText does not read it,
+  and Desktop TelegramSection.tsx:80-81 tolerates its absence. No `deny_unknown_fields` parses
+  the status view (Rust review.rs only).
+- group-subcommands.ts: adds config and rights. The one test fallout (src/cli.test.ts help
+  fixture) is already filed and not re-filed.
+- Tests: research-evidence/verify-new-assistant-suites-1.txt has 35 pass, 0 fail. In
+  verify-tests-to-run-1.txt no failure names a slice-09 suite (acp.test, assistant.test,
+  config-dir, keryx-home, session paths/store/lease); the branch-caused failure is
+  src/cli.test.ts, already filed.
+
+Consumers: of the payload's 40, the config-dir.ts (18), keryx-home.ts (1), session/paths.ts and
+session/index.ts (7) and agent.ts (8) importers were traced at the symbol level above. The
+acp/client.ts, useAcpSession.ts, acp/server.ts and assistant/store.ts importers belong to other
+slices' exports. The cap dropped 359 consumers, and none was traced individually. 34 changed
+files are absent from the graph. graph_used: no (consumer list taken verbatim from the
+degradation brief). wiki_used: not-relevant. ctx_used: yes. raw_rg_used: no. Raw git show,
+diff and sed were used with keryx:raw markers for exact base and head lines.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-degradation",
+  "summary": "Slice-09 read in full (acp.ts, agent.ts, assistant.ts and its test, interactive-tools.ts, config-dir.ts, group-subcommands.ts, keryx-home.ts, session/paths.ts). One minor default-change: through the shared rememberModel wiring, the assistant chat's model picker now writes keryx shell's saved provider/model, so the operator chat moves the default for new project sessions. Three info: set-token now refuses the hidden --dir=<path> spelling; writeReadOnlyFileAtomic duplicates writeOwnerOnlyFileAtomic; config writes now lock with a 5 s timeout shorter than the 10 s stale window. Verified clean: isShellBehaviourProfile keeps shell and editor identical to base; the write-branch refuseBeforeApproval reaches no existing write tool; the .keryx-root pin changes no existing caller's root (one extra stat per level); assistantWorkspaceDir does not collide with keryxConfigDir()/assistant; tokenSet is additive and tolerated by Desktop. Concerns: the cap dropped 359 of 399 consumers (traced at symbol level, not per file); 34 changed files are absent from the graph; the flow docs supply no criterion for the chat's model persistence; conduct.txt is not the Dispatch form.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/commands/acp.ts",
+      "line": 561,
+      "quote": "      rememberModel: (choice) => rememberAcpModel(choice),",
+      "problem": "The assistant profile inherits rememberModel. The Desktop assistant chat's model picker (AssistantChat.tsx:119 -> useAssistantChat.ts:492 session/set_config_option -> server.ts:1980 options.rememberModel -> acp.ts:561 -> rememberAcpModel acp.ts:451 updateShellConfig) writes keryx shell's saved provider/model. Keryx shell and the Desktop shell-profile process start new sessions on that model (acp.ts:415 loadShellConfig, acp.ts:222 resolveTuiStartup). On base only project surfaces wrote this default. Now the operator chat above projects moves it too.",
+      "impact": "An operator who runs the chat on one model and projects on another gets project sessions on the chat's model after any switch in the chat. Nothing in the UI says the switch is global. Recoverable by switching back.",
+      "suggested_fix": "Pass rememberModel only when profile !== \"assistant\", or give the assistant its own saved model key. If shared persistence is intended, say so in the chat's model picker and the --profile assistant help paragraph.",
+      "evidence": "consumer-trace, read at head: apps/desktop/src/assistant/AssistantChat.tsx:114,119; apps/desktop/src/assistant/useAssistantChat.ts:486-495; src/acp/server.ts:1978-1983; src/commands/acp.ts:451-458,561,415,222. Refute: the base doc of rememberAcpModel (acp.ts:446-450) scopes the shared default to 'the terminal and the desktop' project sessions. keryx ctx rg -i model over the flow's plan.md, acceptance-criteria.md and context.md finds no decision on the chat's model persistence (one unrelated hit, AC5). The help text calls the assistant 'the shell profile', which explains the inheritance but does not decide it.",
+      "confidence": 0.55,
+      "reviewer": "review-degradation",
+      "location_class": "in-diff",
+      "degradation_class": "default-change",
+      "evidence_kind": "consumer-trace"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "src/commands/assistant.ts",
+      "line": 194,
+      "quote": "    if (positionals(rest, [HIDDEN_DIR_FLAG]).length > 0 || rest.some((word) => word.startsWith(\"--\") && word !== HIDDEN_DIR_FLAG)) {",
+      "problem": "`keryx assistant telegram set-token --dir=<path>` was accepted on base (rejectUnknownFlags with valueFlags [--dir] admits the = spelling, and dirOf reads it through optionValue). On head it is refused as an argument ('takes no arguments ... Nothing was saved'). Every other assistant verb still accepts --dir=<path>.",
+      "impact": "Hidden test seam only. The Rust assistant.rs:150 and dev/bridge.ts:784 callers pass no --dir, so no shipped path breaks. The two spellings of one flag now disagree on a single verb.",
+      "suggested_fix": "Exempt --dir= tokens with the rule dirOf uses: word === HIDDEN_DIR_FLAG || word.startsWith(`${HIDDEN_DIR_FLAG}=`).",
+      "evidence": "base-diff: 2fb767a16c:src/commands/assistant.ts:177 `rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], \"assistant telegram set-token\", { valueFlags: [HIDDEN_DIR_FLAG] });`. Head: assistant.ts:194 as quoted. src/lib/args.ts optionValue (prefixed branch) and unreadableValueFlags (skips valueFlags) read at head.",
+      "confidence": 0.85,
+      "reviewer": "review-degradation",
+      "location_class": "in-diff",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "base-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "src/lib/config-dir.ts",
+      "line": 491,
+      "quote": "export function writeReadOnlyFileAtomic(file: string, body: string): void {",
+      "problem": "A second copy of writeOwnerOnlyFileAtomic (config-dir.ts:461): the same temp-write, chmod, rename and unlink-on-failure body. Only the chmod mode differs (0o444 against 0o600).",
+      "impact": "A later fix to the atomic-write contract has to land twice. This module's header records fixes that reached one writer and missed the others.",
+      "suggested_fix": "One private writeFileAtomicWithMode(file, body, mode). Keep the two exports as one-line wrappers.",
+      "evidence": "base-diff: config-dir.ts:461-479 (base function, unchanged) against :491-509 (added), read at head.",
+      "confidence": 0.7,
+      "reviewer": "review-degradation",
+      "location_class": "in-diff",
+      "degradation_class": "debt",
+      "evidence_kind": "base-diff"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "src/assistant/config-write.ts",
+      "line": 72,
+      "quote": "  const result = withFileLock(`${file}.lock`, () => editLocked(file, edit, dir), { timeoutMs: CONFIG_LOCK_TIMEOUT_MS });",
+      "problem": "set-chat used an unlocked read-validate-write on base. Now set-chat, set-users, set-topic and config set wait at most 5 s (CONFIG_LOCK_TIMEOUT_MS) for a lock judged stale only after 10 s (LOCK_STALE_MS, file-lock.ts:23). For 10 s after a writer dies mid-write, every call fails with 'another write of ... holds its lock; try again'.",
+      "impact": "Negligible. The trigger is a writer killed inside a millisecond critical section, and the message says to retry. The lock fixes a real lost-update race, so the change is a net improvement.",
+      "suggested_fix": "Optional: pass staleMs at or below the timeout (FileLockOptions allows it for a short critical section), so one call can break a dead writer's lock.",
+      "evidence": "base-diff: 2fb767a16c:src/assistant/telegram-config.ts saveAssistantTelegramConfig (readConfigFile ... writeOwnerOnlyFileAtomic, no lock) against head config-write.ts:65-74 and file-lock.ts:23,32,117-118,138-160.",
+      "confidence": 0.6,
+      "reviewer": "review-degradation",
+      "location_class": "in-diff",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "base-diff"
+    }
+  ],
+  "inputs_unreadable": [],
+  "follow_ups": [
+    "Owner decision for F-001: should a model switch in the assistant chat persist as the default for project sessions?",
+    "conduct.txt in the package is not the agent-conduct Dispatch form; regenerate it."
+  ],
+  "slices": ["slice-09"],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 3 }
+}
+```

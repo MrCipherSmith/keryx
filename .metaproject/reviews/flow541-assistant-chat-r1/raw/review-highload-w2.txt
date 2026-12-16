@@ -1,0 +1,136 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-highload",
+  "summary": "slice-03 (dev bridge mirror, Rust assistant.rs settings verbs, assistant_chat.rs channel/ownership/delivery line, bridge.rs start_or_attach + Route, projects.rs show_project_for_assistant, App.tsx wiring, AcpClient idPrefix, AssistantChat/AssistantStatus UI) read in full. The bounded parts hold: 16 texts per view, 256 pending requests, 45 s delivery timeout below keryx's 60 s, settings CLI with a timeout, a capped and drained output and stdin written off-thread, one assistant process under the start lock. The chat takeover is where it breaks. The host hands every unanswered agent→client request to the new owner, and that includes a `_keryx/assistant/send_to_project` the old owner is still running. The new owner runs it again, so the project session gets the same text twice (F-001, major). Three minor issues: a delivery the view took and submitted is reported to keryx as `timeout … nothing was sent` once the 45 s timer fires first; the owner is set outside the epoch-ordered start, so two views starting at once can end with the owner holding a superseded-start error; every agent line is parsed under the chat mutex that the main-thread sync commands also take. tests-to-run output not yet available (research-evidence/verify-tests-to-run-1.txt absent); no tests were run.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "Ok(AssistantStartInfo { start: info, attached: true, pending_requests: inner.pending.snapshot() })",
+      "problem": "Takeover re-executes a non-idempotent `send_to_project` that the previous owner is still running. `PendingRequests` keeps an agent request until a client *response* line passes through `assistant_acp_send`. For `send_to_project`, the old owner's response is only written after `assistant_send_to_project` finishes, which can take up to 45 s. A view that attaches in that window gets the request in `pending_requests`, and useAssistantChat.ts replays it (`for (const line of start.pendingRequests) client.handleLine(line);`). That calls `answerSendToProject`, which calls `assistant_send_to_project` again. Nothing cancels the old owner's call: its owner check passed at entry, and drop(client) only closes the JS client. So the old owner's delivery still completes; its answer is then refused with NOT_OWNER. The new owner queues a second delivery of the same text behind it. Second path to the same duplicate: `attach` sets the new owner before the snapshot is taken. A request line that arrives between the two is emitted live to the new owner, which is already listening, and is also in the snapshot, so the new owner handles it twice.",
+      "impact": "Trigger: a second view opens the assistant view (\"the chat is taken over when the view opens\", journal T11 answer 1) or presses \"Use here\" while a send_to_project is in flight. That window runs from the operator approving the send until the target session takes the text: project open, keryx start, readiness, up to 45 s. Outcome: the target project's session gets the same prompt twice, as two turns or turn plus queue, and acts on it twice (for example \"run the tests\" or a write the operator approved once). keryx gets one answer, so nothing reports the duplicate. The dev bridge mirror has the same defect (`pendingRequests: [...assistantChat.pending.values()]`).",
+      "suggested_fix": "Make send_to_project exactly-once per JSON-RPC id in the host, not in whichever view answers. Option A (preferred): pass the request id to `assistant_send_to_project`. Record it in `ChatInner` as in-progress and leave in-progress ids out of `pending.snapshot()`. On completion the host writes the JSON-RPC response to the process stdin itself (via `state.session(CHANNEL)` and `send_line`) and removes the pending entry, so the answer no longer depends on the current owner. Option B: keep a map from request id to the shared waiter. A second `assistant_send_to_project` for an id already in flight joins the first waiter instead of queuing a new delivery. For the attach window, take the snapshot in the same critical section as `attach`, or dedupe by request id in the client before dispatching `onRequest`. Mirror the fix in dev/bridge.ts. Add a test: attach a second owner while a delivery for request id X waits, replay pendingRequests, and assert the target view's line holds one delivery.",
+      "evidence": "assistant_chat.rs: `note_agent_line` keeps `(Some(_), Some(id))` requests until `note_client_line` sees a response; the only caller of `note_client_line` is `assistant_acp_send` (owner-only). `assistant_send_to_project` checks the owner only at entry (`if app.state::<AssistantChat>().owner().as_deref() != Some(webview.label())`) and then waits on `waiter.recv_timeout(DELIVERY_TIMEOUT)`. In `assistant_acp_start`, `attach(&label)` runs before `start_or_attach` and the snapshot is taken afterwards under a second lock. useAssistantChat.ts:228-230 routes SEND_TO_PROJECT_METHOD to `answerSendToProject(params, host.sendToProject)`. Line 308 replays `start.pendingRequests` through `client.handleLine`, and `onMessage` (line 237) handles live lines from before `host.start()` resolves. `drop()` (line 144) closes the client but cannot cancel the pending Tauri invoke. `queue_delivery` has no dedupe by request id: each call gets a fresh `next_delivery`. dev/bridge.ts:613 hands over `assistantChat.pending` the same way.",
+      "confidence": "high",
+      "reviewer": "review-highload",
+      "dedupe_key": "assistant-takeover-replays-inflight-send-to-project",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src-tauri/src/assistant_chat.rs:378",
+          "apps/desktop/src-tauri/src/assistant_chat.rs:364",
+          "apps/desktop/dev/bridge.ts:613",
+          "apps/desktop/src/assistant/useAssistantChat.ts:308"
+        ],
+        "enumeration_method": "Every producer of the handed-over request set: grep for `pending_requests`/`pendingRequests` across apps/desktop (the Rust snapshot at assistant_chat.rs:378, the bridge mirror at dev/bridge.ts:613, the single consumer at useAssistantChat.ts:308). Every non-idempotent request in that set: grep for `onRequest =` in useAssistantChat.ts, where only SEND_TO_PROJECT_METHOD has a side effect outside the client; permission and ask requests only raise cards. The attach-before-snapshot ordering exists only in assistant_chat.rs:364-378. bridge.ts sets owner and snapshot synchronously in one call, so there the attach window does not apply, only the in-flight replay."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "app.state::<AssistantChat>().inner.lock().unwrap().drop_delivery(&target, id);",
+      "problem": "A delivery the view has already taken is still timed out as if nobody took it. `take_delivery` leaves the delivery at the head and does not mark it claimed. The 45 s timer starts at queue time and also covers opening the project and starting its keryx. The view takes the text once its session is ready. If it then awaits `newSession()` (deliverToSession, `newSession: true`) or is slow to report, the timer can fire first. The host then drops the delivery and answers keryx `timeout: … nothing was sent`. The view still submits the text, and its `assistant_delivery_result` returns false, which useAssistantDeliveries ignores.",
+      "impact": "Trigger: a cold project open plus a slow `session/new`, together past 45 s. keryx is told the text was not sent although the project session received it. A retry by the agent or operator, which the reason invites, delivers it a second time. The dev bridge has the same shape (`leaveLine(target, id)` in the timer).",
+      "suggested_fix": "Mark a delivery claimed in `take_delivery` (store `taken_at`). When the timer fires for a claimed delivery, wait for the view's report for a short grace period. If none comes, answer with a reason that does not claim `nothing was sent`, for example `unknown: the project's session took the text but did not confirm`. Alternatively, start the 45 s clock at the view's take rather than at queue time, and keep a separate open-and-ready deadline. Mirror the change in dev/bridge.ts.",
+      "evidence": "assistant_chat.rs: `take_delivery(&self, …)` clones the front request without changing state. In `assistant_send_to_project`, `if waited.is_err() { … drop_delivery(&target, id); }` follows `waiter.recv_timeout(DELIVERY_TIMEOUT)`, and `outcome_of` maps Timeout to `timeout: … nothing was sent`. useAssistantDeliveries.ts:57-66 runs take, then `await deliverToSession(...)`, then `await assistantDeliveryResult(delivery.id, report)`, and ignores the boolean result. sendToProject.ts:101 has `await surface.newSession()` with no deadline of its own.",
+      "confidence": "medium",
+      "reviewer": "review-highload",
+      "dedupe_key": "assistant-delivery-timeout-after-take"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "let previous = chat.inner.lock().unwrap().attach(&label);",
+      "problem": "Two orders disagree when two views start the chat at once. Ownership follows which blocking worker reaches `attach` last. Which start may launch follows `begin_start` epochs, numbered when each command was invoked. `start_or_attach` treats a lower epoch as superseded: `stop_older` refuses it with START_SUPERSEDED, even though for the shared channel the newer start is the same process. The bad interleaving: view B (epoch 2) attaches, view A (epoch 1) attaches and becomes owner, then A reaches the start lock first and gets START_SUPERSEDED. B launches the process and is answered `attached: false`, but B has already been sent DETACHED.",
+      "impact": "Trigger: two views mount AssistantView with no process running, for example two windows opening the assistant view at about the same moment. The process ends up running with no view driving it. The owner shows `exited` with \"A newer keryx start for this window replaced this one\". The other view shows `detached`. The operator has to press Restart, which kills and relaunches, or Use here. Nothing is lost, but the chat is unusable until then.",
+      "suggested_fix": "For the app-wide channel, a superseded start should attach rather than fail. In `start_or_attach`, if the refusal is START_SUPERSEDED, wait for the newer start under the start lock and return `Ok(None)`. Or skip the epoch check for this key and order only by the start lock. Also call `attach` while holding the key's start lock, so ownership and launch are ordered the same way.",
+      "evidence": "assistant_chat.rs:364 calls attach in the spawn_blocking body, before line 368's `start_or_attach(CHANNEL, start, …)`. `start` comes from `begin_start(CHANNEL)`, called in the async command before spawn_blocking. bridge.rs `refusal` returns START_SUPERSEDED when `e.started > start`, and `start_or_attach` calls `stop_older` only after the `session(key)` check, so the first worker to reach the lock with the older epoch is refused. useAssistantChat.ts:250-253 drops the client on DETACHED, and lines 311-314 surface a start error as `exited` only when still current.",
+      "confidence": "medium",
+      "reviewer": "review-highload",
+      "dedupe_key": "assistant-owner-vs-start-epoch"
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "inner.pending.note_agent_line(&line);",
+      "problem": "Every agent line is deserialised while the chat mutex is held. `agent_line` takes `inner` and calls `note_agent_line`. The `contains(\"\\\"method\\\"\")` precheck is meant to skip notifications, but every `session/update` notification has a top-level `method`, so it skips almost nothing. Each streamed line is scanned twice and parsed into `Envelope` under the lock, and lines can be up to 16 MiB. `assistant_acp_send`, `assistant_take_delivery` and `assistant_delivery_result` take the same mutex. They are sync Tauri commands, which run on the main thread (bridge.rs acp_send doc).",
+      "impact": "Trigger: a fast assistant stream with large tool-call updates, such as a long diff. A send or a delivery report waits for each in-progress parse, which stalls the main thread for the parse time of a multi-MiB line. The result is correct, but the UI is less responsive while the assistant streams.",
+      "suggested_fix": "Classify the line before taking the lock: parse `Envelope` (or a borrowed `serde_json::value::RawValue` id) outside it, then lock only to update `lines`. Make the precheck match what it means to filter, for example skip when the line has no top-level `\"id\"`, or check the parsed envelope. Correct the comment.",
+      "evidence": "assistant_chat.rs:99 precheck `if !line.contains(\"\\\"method\\\"\")`, with the comment \"most lines are notifications without a top-level id\". The check is for `method`, not `id`. Lines 314-318 run the parse inside `chat.inner.lock()`. `assistant_acp_send` (line 390) is a sync `#[tauri::command]` that takes `chat.inner.lock()`.",
+      "confidence": "medium",
+      "reviewer": "review-highload",
+      "dedupe_key": "assistant-agent-line-parse-under-lock"
+    },
+    {
+      "id": "F-005",
+      "severity": "info",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "let waited = tauri::async_runtime::spawn_blocking(move || waiter.recv_timeout(DELIVERY_TIMEOUT))",
+      "problem": "Each waiting `send_to_project` holds one blocking-pool thread for up to 45 s. The cap is 16 per target view times the open views, which is well under the tokio blocking pool's default of 512, so this does not exhaust the pool. A `tokio::sync::oneshot` with `tokio::time::timeout` would wait without holding a thread.",
+      "impact": "No failure at any load the code allows. Each waiting send costs one parked OS thread.",
+      "suggested_fix": "Optional: replace the `mpsc::sync_channel(1)` reply with `tokio::sync::oneshot` and await it under `tokio::time::timeout(DELIVERY_TIMEOUT, …)`.",
+      "evidence": "assistant_chat.rs queue_delivery creates `mpsc::sync_channel(1)`; assistant_send_to_project waits on it via spawn_blocking; MAX_DELIVERIES_PER_VIEW = 16.",
+      "confidence": "high",
+      "reviewer": "review-highload",
+      "dedupe_key": "assistant-delivery-wait-blocking-thread"
+    },
+    {
+      "id": "F-006",
+      "severity": "info",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "let queued = app.state::<AssistantChat>().inner.lock().unwrap().queue_delivery(&target, text, new_session.unwrap_or(false));",
+      "problem": "Showing the project and queuing the text are not one step. A view released after `show_project_for_assistant` returns its label, and before `queue_delivery` runs, has already run `AssistantChat::view_closed`. The text then waits under a dead label until the 45 s timeout, and keryx gets `timeout` instead of `closed`.",
+      "impact": "45 s of waiting and a misleading reason when a project closes in that window. Nothing is sent twice and nothing leaks: the entry is dropped on timeout.",
+      "suggested_fix": "Before queuing, check that the label is still live in ProjectWindows, or mark closed labels in ChatInner so `queue_delivery` refuses them with `closed:`.",
+      "evidence": "projects.rs `release` calls `AssistantChat::view_closed(label)`, which removes `deliveries[label]`. `queue_delivery` re-creates the entry with `entry(target).or_default()` and does not check whether the view is alive.",
+      "confidence": "medium",
+      "reviewer": "review-highload",
+      "dedupe_key": "assistant-delivery-queued-for-closed-view"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [],
+  "slices": ["slice-03"],
+  "stats": { "blocker": 0, "major": 1, "minor": 3, "info": 2 }
+}
+```
+
+## High-Load Review
+Scope: branch feat/assistant-chat-agent, base 2fb767a16, head 170188e42, diff mode, slice-03 read in full. Opened at head for counterpart checks: apps/desktop/src/assistant/useAssistantChat.ts, useAssistantDeliveries.ts, sendToProject.ts, apps/desktop/src-tauri/src/bridge.rs (start/stop epochs), src/assistant/process.ts (the daemon spawns with `stdio: "ignore"`, so no grandchild holds the settings CLI's pipes). Load profile: not provided. The concrete triggers used are two views taking the singleton chat, a takeover during an in-flight send_to_project, concurrent starts from two views, a cold project open past the 45 s delivery timer, and a large-line assistant stream.
+Test evidence: research-evidence/verify-tests-to-run-1.txt was absent, so tests-to-run output is not yet available. No tests were run (exec_budget_s 0).
+
+Summary: The delivery line, the pending-request store and the settings runner are bounded and time-limited. The ownership takeover is not exactly-once. A `send_to_project` the previous owner is still running is handed to the new owner and executed a second time, which sends a duplicate prompt to the project session (F-001). Stats: blocker 0 | major 1 | minor 3 | info 2.
+
+Findings:
+- CLI / Multi-Session: F-003 (minor) — ownership and the epoch-ordered start disagree when two views start at once.
+- Concurrency & Races: F-001 (major) — takeover replays an in-flight send_to_project, so the text is delivered twice; F-006 (info) — a text can be queued for a view released between show and queue.
+- Resources: F-005 (info) — each waiting delivery holds one blocking thread, bounded at 16 per view.
+- Caching: None detected (no cache in the slice).
+- Lock Contention: F-004 (minor) — agent lines are parsed under the chat mutex that main-thread sync commands take.
+- Async / Queues: per-view line capped at 16 with `queue-full`, pending store capped at 256; F-002 is filed under Retry/Timeout.
+- Retry / Timeout / Circuit Breaker: F-002 (minor) — the timer can fire after the view took the text, so keryx hears `nothing was sent` for a text that was sent.
+- Idempotency & Distributed Invariants: F-001 (see above).
+
+Clean Areas:
+- Part 0: one assistant process. `start_or_attach` checks and launches under the channel's start lock (test `assistant_start_or_attach_launches_once…`). `forget_exited` uses ptr_eq, so a newer process is never forgotten. App quit stops the channel (`stop_all`). The settings CLI (`run_cli`) has a 30 s timeout with kill+wait, writes stdin off-thread, caps output at 64 KiB and drains the rest, and reads with a 1 s grace when a grandchild holds the pipes. The dev bridge uses `AbortSignal.timeout(30_000)`.
+- Part A: owner-only send is checked under the same mutex that records the client line. The AcpClient `idPrefix` keeps a stale reply to an earlier owner's request from resolving the new owner's. `finish_delivery` answers only the head, once (`try_send` on a capacity-1 channel). `view_closed` fails every waiting text with `closed:`.
+- Part B: no per-request connections. The workspace dir is created 0700 once. FsPool workers are fixed at 2 per process.
+- Part E: both queues are capped (MAX_DELIVERIES_PER_VIEW, MAX_PENDING_REQUESTS with oldest-first eviction; the bridge keeps the same caps). The delivery consumer runs one at a time per view and re-checks after each report.
+- Part F: the delivery timeout of 45 s is below keryx's 60 s, so keryx gets a reason instead of silence. No retry loops in the slice.
+- Parts C and D: not applicable.
+
+Routing audit: graph_used: no (not-relevant: the slice and its counterparts are named files); wiki_used: no (not-relevant: the flow journal and brief give the spec); ctx_used: yes (keryx ctx rg for every search); raw_rg_used: no. One raw `grep -n`/`sed -n` was used for exact quote line numbers and a journal range, marked `keryx:raw`.

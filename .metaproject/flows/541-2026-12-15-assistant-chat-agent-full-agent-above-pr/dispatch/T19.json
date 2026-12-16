@@ -1,0 +1,84 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "541",
+  "dispatch_id": "541-T19",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Fix review r2: keryx \u2014 deadline recorded at ask, chat model per session with its endpoint, paused-queue wording, in-flight project checks, send_to_project docs",
+    "description": "Review round 2 findings to fix live in .metaproject/reviews/flow541-assistant-chat-r2-delta/findings.json (look each up by `id`: read problem, impact, evidence, suggested_fix and the `verification` and `premise` blocks). The verifiers' reproductions (throwaway tests, with controls) are described in .metaproject/reviews/flow541-assistant-chat-r2-delta/research-evidence/verifications.json, verifier-a-summary.md and verifier-b-summary.md; the scripts are in /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-a/ and /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-b/ \u2014 port the relevant one into a real regression test in the repo. Every fix needs a regression test that fails at HEAD 77c422b46 and passes after; say in the result how you saw it fail. Operator decisions that bind this task: the assistant chat keeps the full shell roster (R21 amended); T15's accepted behaviours (config set says 'applies immediately'; 'Telegram chat:' status line; 5-attempt cap on the settle edit; lowering deadlineSeconds closes posted rows past the new value; chat.* value rule) stay; NEW operator decision 2026-12-16: chat.provider/chat.model are read again for every new assistant chat session (New chat), so a Settings or config set save applies to the next New chat without restarting the process.\n\nFindings: F-020 (+ minor F-029, same defect): record on the escalation row the deadline the session itself waits with (stamped when the session asks, e.g. in the pending record), and judge a press by that, so a raise between ask and post cannot let a press count after the session gave up; keep the accepted min rule for a lowered deadline. F-006: read chat.provider/chat.model for every new session of `keryx acp --profile assistant` (src/commands/acp.ts readAssistantChatSelection, src/acp/server.ts session/new), an in-chat pick still carries over within the process as now, and keep the config set / help wording true. F-037: the chat's saved model keeps its endpoint (baseUrl) so a restarted chat runs on the saved gateway/host; the premise judge points at an existing rule in review-desk-provider.ts:17 that needs no new config key \u2014 check it. F-028 keryx half: Cross-task contract with the parallel task (T19 keryx / T20 Desktop), fixed here so both sides match: when Desktop puts a send_to_project text into a session queue that is PAUSED, its answer is {queued: true, paused: true} (an unpaused queue keeps {queued: true}); keryx's project_session_send then tells the model the text waits until the operator resumes that project's queue, and never says it is sent when the turn ends. F-021 (+ minor F-035): remember a project-path check still in flight (or a path that did not answer) so repeated calls do not start new stat calls on a hung mount; bounded, no new dependency. Docs (minors F-005, F-010, F-031): bring the send_to_project contract in docs/requirements/keryx-operator-assistant (prd R21, specification 6.2) and docs/docs/cli-reference.md in line with head \u2014 refusal word `cancelled`, the unknown-outcome JSON-RPC error (-32000) and its wording, the 45 s + 120 s wait for a taken text, the paused-queue answer; bump the package version; docs:check green.",
+    "intent": "fix review round 2 findings"
+  },
+  "acceptance_criteria": [
+    "AC2: The assistant session's tool roster contains `projects_list` (rows from the project registry) and `sessions_list` (rows from the machine-wide live session feed, with the sources it covers), and a `shell` profile session does not get these tools. [verify: exec `bun test src/acp/assistant-tools.test.ts`]",
+    "AC3: `project_session_send` asks for approval under the session's permission mode and sends the client request `_keryx/assistant/send_to_project` with project and text only after the approval is allowed; a denied approval sends nothing. [verify: exec `bun test src/acp/assistant-tools.test.ts`]",
+    "AC7: `keryx assistant config set` and `keryx assistant telegram set-users|set-topic` write `config.json` through the existing validator, refuse an unknown key or invalid value with a named error and leave the file unchanged; the bot token is accepted on stdin only and never appears in argv or output. [verify: exec `bun test src/commands/assistant.test.ts`]",
+    "AC13: The requirements package `docs/requirements/keryx-operator-assistant/` is at Version 0.3.0 with R20-R26 each carrying a Status and Verification line, R17/R18 and the implementation plan's A3 updated, and every new CLI verb documented in `docs/docs/cli-reference.md`. [verify: exec `bun run docs:check`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T19.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "src/assistant/escalation.ts",
+    "src/assistant/callbacks.ts",
+    "src/assistant/answer-provider.ts",
+    "src/assistant/process.ts",
+    "src/assistant/broker.ts",
+    "src/assistant/types.ts",
+    "src/commands/acp.ts",
+    "src/acp/server.ts",
+    "src/acp/assistant-tools.ts",
+    "src/acp/assistant-project-refresh.ts",
+    "docs/requirements/keryx-operator-assistant/prd.md",
+    "docs/requirements/keryx-operator-assistant/specification.md",
+    "docs/docs/cli-reference.md"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T19.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
+    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`.",
+    "Do not touch apps/desktop/** (T20 runs in parallel)."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-16T06:27:17Z",
+    "created_by": "flow-orchestrator"
+  }
+}

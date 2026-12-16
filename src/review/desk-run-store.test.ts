@@ -6,7 +6,7 @@ import path from "node:path";
 import { readProcessIdentity } from "../lib/hub-machine/process-identity";
 import { deskOptionsKey, type DeskReviewOptions } from "./desk-run-options";
 import { PUBLICATION_DRAFT, PUBLICATION_RECEIPT, PUBLICATION_SKIPPED } from "./desk-publication-types";
-import { DeskRunStore, scheduledRunOutcomes } from "./desk-run-store";
+import { DeskRunStore, scheduledRunOutcomes, SESSION_ATTEMPT_CANCEL, SESSION_ATTEMPT_CONTINUE } from "./desk-run-store";
 import type { DeskFinish } from "./desk-run-types";
 import { applyDeskLifecycle } from "./desk-run-lifecycle";
 
@@ -63,6 +63,78 @@ const finish: DeskFinish = {
     findings: { blocker: 1, major: 0, minor: 0, info: 0 },
   },
 };
+
+/** A session's attempt as `registerSessionPackage` records it (flow 521): no Desktop worker runs it. */
+function sessionAttempt(id: string, state: "running" | "partial", sessionId = "7e3d06ec-76b0-4a08-8110-188a51944032") {
+  store.recordSession("/project", key, {
+    id, source: "session", sessionId, scope: "review-autonomous/fixed-pr/v2", ...revision, state,
+    phase: "Session review in progress", reason: "Review started in an agent session.",
+    createdAt: "2026-12-16T07:23:00.000Z", startedAt: "2026-12-16T07:23:00.000Z", finishedAt: null, result: null,
+  });
+  return store.byId(id)!;
+}
+
+test("desk-run continue of a session's attempt says it runs in a session, not that it is stale", () => {
+  const paused = sessionAttempt("11111111-1111-4111-8111-111111111111", "partial");
+  expect(() => store.continuationSource(key, paused.run.id)).toThrow(SESSION_ATTEMPT_CONTINUE);
+  expect(() => store.continuationSource(key, paused.run.id)).not.toThrow("stale:");
+  // Another account still gets the access refusal first: the session wording never reveals someone else's attempt.
+  expect(() => store.continuationSource(other, paused.run.id)).toThrow("access:");
+});
+
+test("desk-run cancel of a running session attempt is refused instead of leaving it cancelling for good", () => {
+  const running = sessionAttempt("22222222-2222-4222-8222-222222222222", "running");
+  expect(() => store.cancel(key, running.run.id)).toThrow(SESSION_ATTEMPT_CANCEL);
+  expect(store.byId(running.run.id)?.run.state).toBe("running");
+});
+
+test("a session attempt an earlier cancel left cancelling settles at the session's turn end", () => {
+  const sessionId = "7e3d06ec-76b0-4a08-8110-188a51944032";
+  const stuck = sessionAttempt("33333333-3333-4333-8333-333333333333", "running", sessionId);
+  stuck.run.state = "cancelling";
+  store.save(stuck);
+  store.settleSessionDrafts("/project", sessionId);
+  expect(store.byId(stuck.run.id)?.run).toMatchObject({ state: "partial", phase: "Session review paused" });
+});
+
+test("a session draft the turn end paused runs again when the operator continues the review", () => {
+  const sessionId = "7e3d06ec-76b0-4a08-8110-188a51944032";
+  const mine = sessionAttempt("44444444-4444-4444-8444-444444444444", "running", sessionId);
+  const elsewhere = sessionAttempt("55555555-5555-4555-8555-555555555555", "running", "another-session");
+  store.settleSessionDrafts("/project", sessionId);
+  store.settleSessionDrafts("/project", "another-session");
+  expect(store.byId(mine.run.id)?.run).toMatchObject({ state: "partial", phase: "Session review paused" });
+  // Another range, another project and another session are not this review's draft.
+  expect(store.resumeSessionDrafts("/project", sessionId, next)).toEqual([]);
+  expect(store.resumeSessionDrafts("/other", sessionId, revision)).toEqual([]);
+  expect(store.resumeSessionDrafts("/project", "no-session", revision)).toEqual([]);
+  expect(store.resumeSessionDrafts("/project", sessionId, revision)).toEqual([mine.run.id]);
+  const resumed = store.byId(mine.run.id)!;
+  expect(resumed.run).toMatchObject({ state: "running", phase: "Session review in progress" });
+  expect(resumed.run.finishedAt).toBeFalsy();
+  expect(resumed.run.reason).toBeUndefined();
+  expect(store.byId(elsewhere.run.id)?.run).toMatchObject({ state: "partial", phase: "Session review paused" });
+  // Running already: nothing more to resume. A later turn end pauses it again.
+  expect(store.resumeSessionDrafts("/project", sessionId, revision)).toEqual([]);
+  store.settleSessionDrafts("/project", sessionId);
+  expect(store.byId(mine.run.id)?.run).toMatchObject({ state: "partial", phase: "Session review paused" });
+});
+
+test("a paused session draft that has a result or an operator decision is not resumed", () => {
+  const sessionId = "7e3d06ec-76b0-4a08-8110-188a51944032";
+  const done = sessionAttempt("66666666-6666-4666-8666-666666666666", "partial", sessionId);
+  done.run.phase = "Session review paused";
+  done.run.result = finish.result!;
+  store.save(done);
+  expect(store.resumeSessionDrafts("/project", sessionId, revision)).toEqual([]);
+  const decided = sessionAttempt("77777777-7777-4777-8777-777777777777", "running", sessionId);
+  store.settleSessionDrafts("/project", sessionId, decided.run.id);
+  const paused = store.byId(decided.run.id)!;
+  paused.run.decision = { action: "dismiss", at: "2026-12-16T08:00:00.000Z" } as never;
+  store.save(paused);
+  expect(store.resumeSessionDrafts("/project", sessionId, revision)).toEqual([]);
+  expect(store.byId(decided.run.id)?.run.state).toBe("partial");
+});
 
 test("continuing a stopped review preserves its history and keeps private guidance on the new attempt", () => {
   const old = started();

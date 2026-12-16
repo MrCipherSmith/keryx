@@ -32,6 +32,7 @@ import {
   progressStatusFromDeskFinish,
   tickProgressCommentForPr,
 } from "./pr-progress-comment";
+import { finalizeSettledSessionAttempts } from "./session-progress-comment";
 
 const query = (scope: boolean) => `query($owner:String!, $name:String!, $number:Int!) {
   viewer { login } repository(owner:$owner,name:$name) { id pullRequest(number:$number) { title state baseRefOid headRefOid
@@ -286,7 +287,10 @@ export async function requestDeskRun(
       const existing = readExistingReviews(cwd, key);
       store.atomic(() => store.recordExisting(cwd, key, existing));
     }
-    await store.reconcile(key, recoverFinish);
+    let settledSessions: Attempt[] = [];
+    await store.reconcile(key, recoverFinish, undefined, (settled) => { settledSessions = settled; });
+    // KER-18: a session draft whose owner is gone ended here; its PR progress comment says so.
+    if (settledSessions.length) await finalizeSettledSessionAttempts(settledSessions, (attemptId) => store.directory(attemptId)).catch(() => undefined);
     if (input.action === "readiness" || input.action === "decide") {
       const completion = await applyDeskLifecycle(store, cwd, key, input, async () => {
         const pr = await verifyDeskSubject(cwd, key);
@@ -344,6 +348,20 @@ export async function requestDeskRun(
   }
 }
 
+/**
+ * The PR progress comment's stage for a desk tick. A coordinator stuck retrying a failing provider
+ * keeps its phase (often `starting`), so the retry is part of the stage: entering it updates the
+ * comment at once, and the attempt count (the detail) refreshes within the throttle interval.
+ */
+export function deskProgressStage(stage: string, recovering?: { attempt: number; since: string }): { stageLabel: string; stageDetail?: string } {
+  if (recovering === undefined) return { stageLabel: stage };
+  const since = /T(\d{2}:\d{2})/.exec(recovering.since)?.[1];
+  return {
+    stageLabel: `${stage} — coordinator provider failing, retrying`,
+    stageDetail: `attempt ${recovering.attempt}${since === undefined ? "" : `, since ${since} UTC`}`,
+  };
+}
+
 export async function runDeskWorker(
   id: string,
   selectModel: DeskModelSelector,
@@ -377,7 +395,8 @@ export async function runDeskWorker(
           store.save(a);
         }
       });
-    const mirrorProgressTick = (phase: string, packageId?: string, reviewers?: DeskRun["reviewerProgress"]) => {
+    const mirrorProgressTick = (phase: string, packageId?: string, reviewers?: DeskRun["reviewerProgress"],
+      recovering?: { attempt: number; since: string }) => {
       if (packageId && packageId.trim() !== "") progressReviewId = packageId.trim();
       const waveBit =
         reviewers?.wave != null
@@ -385,12 +404,14 @@ export async function runDeskWorker(
             ? ` (wave ${reviewers.wave}; ${reviewers.finished}/${reviewers.planned} reviewers)`
             : ` (wave ${reviewers.wave})`
           : "";
+      const stage = deskProgressStage(`${phase}${waveBit}`, recovering);
       void tickProgressCommentForPr({
         cwd,
         repo: key.repo,
         number: key.number,
         reviewId: progressReviewId,
-        stageLabel: `${phase}${waveBit}`,
+        stageLabel: stage.stageLabel,
+        ...(stage.stageDetail === undefined ? {} : { stageDetail: stage.stageDetail }),
         headSha: run.headSha,
         throttle: progressThrottle,
       }).catch(() => undefined);
@@ -466,7 +487,7 @@ export async function runDeskWorker(
           progress(p.phase, p.usage, reviewers);
           workerRoster.persisted();
           // KER-18: throttled PR progress comment (status=in_progress). Soft-skips; never blocks the worker.
-          mirrorProgressTick(p.phase, p.packageId, reviewers);
+          mirrorProgressTick(p.phase, p.packageId, reviewers, p.recovering);
         },
       }, { selectModel });
       finish = finishExecution(out);

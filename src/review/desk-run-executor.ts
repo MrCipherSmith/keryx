@@ -67,7 +67,7 @@ interface DeskExecutionOptions {
   budgetTokens?: number | null;
   verifyBeforeExecution?: () => Promise<void>;
   authorizeSpawn?: <T>(commit: () => T) => T;
-  onProgress: (progress: Pick<RunProgress, "phase" | "rounds" | "tokens" | "usage" | "reviewerSessions" | "packageId">) => void;
+  onProgress: (progress: Pick<RunProgress, "phase" | "rounds" | "tokens" | "usage" | "reviewerSessions" | "packageId" | "recovering">) => void;
 }
 
 export interface DeskExecutionResult {

@@ -1,0 +1,77 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "541",
+  "dispatch_id": "541-T18",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Fix review r1: Desktop Settings \u2192 Assistant \u2014 clearable fields, stale overwrite, own chat model picker",
+    "description": "Review round 1 findings to fix live in .metaproject/reviews/flow541-assistant-chat-r1/findings.json (look each up by `id`; read problem, evidence, suggested_fix and the `verification` block). The verifiers' reproductions are in .metaproject/reviews/flow541-assistant-chat-r1/research-evidence/verifier-a-summary.md (keryx side) and verifier-b-summary.md (Desktop side); scratch reproduction scripts are under /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/ and /private/tmp/claude-502/s/906515792823/scratchpad/verifier-b/ \u2014 reuse them as the basis for regression tests. Every fixed finding gets a regression test in the project's suites that fails on the current head and passes after the fix (say in your result which test pins which finding id). Do not fix minors or infos that are not listed. Findings, Desktop Settings \u2192 Assistant (apps/desktop/src/assistant/settings/):\n- F-010: a cleared field (topic, chat id, users, deadline) is not saved, yet the screen shows it as Default or Not set. Either make clearing a real change (T15 may add an unset path; if no CLI verb can clear a key, do not invent one), or keep the saved value in the field and say inline that a blank field means no change. Never show a value other than the saved one.\n- F-011: the tab writes whole values built from what it read when it loaded, so a concurrent editor's change (another window, the CLI, rights `revision`) is overwritten. Re-read before write, or use the rights revision and a config compare-before-write. On a conflict, show it and reload instead of overwriting.\n- F-064 Settings half (operator decision: the assistant has its own provider and model, chosen in Settings \u2192 Assistant): add Provider and Model fields to the Assistant tab. They read and write the config keys `chat.provider` and `chat.model` through `keryx assistant config set` and `config show --json` (T15 adds them), and offer the same provider and model choices the app's model picker offers. Saving takes effect on the assistant chat's next session.\nRun `cd apps/desktop && bun test src` and the Desktop build.\n\nT15 landed in commit 34632fcd0: keys chat.provider/chat.model exist (src/assistant/config.ts, config-write.ts; empty = not chosen; no whitespace, at most 200 chars); `config show --json` shows them under `config.chat`; status --json now carries `chatId` (number or null). Also: Desktop's AssistantStatusView type has no chatId \u2014 add it; and the Desktop config-set bridge (Rust command allow-list and apps/desktop/dev/bridge.ts) must let chat.provider and chat.model through. T17 is editing apps/desktop/src-tauri and the chat view at the same time: if the bridge allow-list lives in a file T17 touches (assistant_chat.rs, dev/bridge.ts), make the smallest additive edit and never revert other changes there.",
+    "intent": "fix review round 1 findings"
+  },
+  "acceptance_criteria": [
+    "AC10: Settings has an Assistant tab in both the project window and the welcome screen that loads without a project connection and shows process status with start/stop, Telegram (token set or not set, chat id, allowed users, topic, connection error class), tiers, deadline and the rights editor. [verify: exec `cd apps/desktop && bun test src/shell/SettingsView.dom.test.tsx src/assistant`]",
+    "AC11: Failure scenario: in the Assistant tab a save the CLI refuses (invalid config value, floor class set to `answer`, invalid token, start failure) shows an inline error naming the field or class, keeps the previously saved values on screen, and a retry after correction saves once. [verify: exec `cd apps/desktop && bun test src/assistant`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T18.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "apps/desktop/src/assistant/settings/AssistantSettings.tsx",
+    "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+    "apps/desktop/src/assistant/settings/ModelTimingSection.tsx",
+    "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+    "apps/desktop/src/assistant/settings/rightsDraft.ts",
+    "apps/desktop/src/assistant/settings/api.ts",
+    "apps/desktop/src/assistant/settings/SettingsField.tsx",
+    "apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T18.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
+    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`.",
+    "Do not touch apps/desktop/src/assistant/* outside settings/ (T17), src/** (T15/T16)."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-16T05:33:29Z",
+    "created_by": "flow-orchestrator"
+  }
+}
