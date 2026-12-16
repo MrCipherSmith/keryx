@@ -5,7 +5,7 @@
 // a cancelled or failed device login — leaves nothing behind (AC9), and removing
 // an account touches nothing of the first account (AC8). Temp config dirs, a
 // fake fetch and the commands' own seams only: no network, no TTY, no browser.
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,7 +17,8 @@ import {
   renameProviderAccount,
   validateAccountName,
 } from "../lib/provider-accounts";
-import { loadShellConfig, saveApiKey } from "../lib/shell-config";
+import { loadShellConfig, saveApiKey, saveProviderBaseUrl, saveProviderModelParams } from "../lib/shell-config";
+import { loadModelProfiles, setModelProfileField } from "../harness/routing/model-profile";
 import { authCommand, type AuthCommandDeps } from "./auth";
 import { classifyProviderConnection, configuredProviders, disconnectProvider, providersCommand, type ProvidersCommandDeps } from "./providers";
 import { furtherAccountHasCredential } from "../lib/provider-account-rules";
@@ -181,6 +182,50 @@ describe("keryx providers add (API-key type)", () => {
     // The type's default endpoint: a new id has no endpoint of its own.
     expect(urls).toEqual(["https://api.deepseek.com/v1/models"]);
     expect(loadShellConfig(dir).providerAccounts?.["deepseek-2"]?.apiKey).toBe("sk-second");
+  });
+
+  test("the live check runs at the type's env override, where the new account will be built (TST-R2-W1-F-006)", async () => {
+    const dir = configDir();
+    const urls: string[] = [];
+    const fetch = (async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return Response.json({ data: [{ id: "deepseek-chat" }] });
+    }) as unknown as typeof globalThis.fetch;
+
+    const result = await capture(() =>
+      providersCommand(["add", "deepseek", "--key-stdin"], {
+        dir,
+        env: { KERYX_DEEPSEEK_BASE_URL: "https://gw.example/deepseek" },
+        fetch,
+        ...keyFromStdin("test-only-second"),
+      }),
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(urls).toEqual(["https://gw.example/deepseek/v1/models"]);
+  });
+
+  test("the live check never uses the first account's saved key or saved endpoint", async () => {
+    const dir = configDir();
+    saveApiKey("DEEPSEEK_API_KEY", "test-only-first", dir);
+    saveProviderBaseUrl("deepseek", "https://first.example", dir);
+    const seen: Array<{ url: string; authorization: string | null }> = [];
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push({ url: String(input), authorization: new Headers(init?.headers).get("authorization") });
+      return Response.json({ data: [{ id: "deepseek-chat" }] });
+    }) as unknown as typeof globalThis.fetch;
+
+    const result = await capture(() =>
+      providersCommand(["add", "deepseek", "--key-stdin"], {
+        dir,
+        env: { DEEPSEEK_API_KEY: "test-only-exported" },
+        fetch,
+        ...keyFromStdin("test-only-second"),
+      }),
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(seen).toEqual([{ url: "https://api.deepseek.com/v1/models", authorization: "Bearer test-only-second" }]);
   });
 
   test("an interrupted live check leaves nothing behind: nothing is on disk while it waits", async () => {
@@ -347,6 +392,15 @@ describe("keryx providers add (device-code type)", () => {
   });
 });
 
+describe("the account helpers have one public home (ARC-R2-W5-F-001)", () => {
+  test("commands/providers does not re-export the account-row helpers or positionalArgs", async () => {
+    const commands: Record<string, unknown> = await import("./providers");
+    for (const name of ["formatAccountRow", "positionalArgs", "providerAccountRef", "withAccountRef"]) {
+      expect([name, Object.hasOwn(commands, name)]).toEqual([name, false]);
+    }
+  });
+});
+
 describe("keryx providers rename", () => {
   test("renames a further account and the first account of a type", async () => {
     const dir = configDir();
@@ -395,11 +449,19 @@ describe("a further account's connection state is one rule (ARC-W1-F-003)", () =
     const keyless = addProviderAccount("deepseek", {}, dir);
     const grokGrant = addProviderAccount("grok", {}, dir);
     saveOAuthGrant(grokGrant, { method: "device-code", access: "test-only-grok", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
-    // A grant saved under a key-type account by hand: status already calls it signed in.
-    const handGrant = addProviderAccount("deepseek", {}, dir);
-    saveOAuthGrant(handGrant, { method: "device-code", access: "test-only-hand", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
+    // A ChatGPT subscription account signed in with its own grant: the case keryx
+    // produces whose grant maps onto no env key (TST-R2-W5-F-001), and one not signed in.
+    const codexGrant = addProviderAccount("openai-codex", {}, dir);
+    saveOAuthGrant(codexGrant, { method: "device-code", access: jwt("account-codex"), accountId: "account-codex", obtainedAt: new Date().toISOString() }, dir);
+    const codexSignedOut = addProviderAccount("openai-codex", {}, dir);
     const configured = new Set(configuredProviders({}, dir).map((entry) => entry.name));
-    const expected: Record<string, boolean> = { [keyed]: true, [keyless]: false, [grokGrant]: true, [handGrant]: true };
+    const expected: Record<string, boolean> = {
+      [keyed]: true,
+      [keyless]: false,
+      [grokGrant]: true,
+      [codexGrant]: true,
+      [codexSignedOut]: false,
+    };
     for (const [id, held] of Object.entries(expected)) {
       expect([id, furtherAccountHasCredential(id, dir)]).toEqual([id, held]);
       expect([id, classifyProviderConnection(id, {}, dir).kind !== "no-credential"]).toEqual([id, held]);
@@ -430,6 +492,21 @@ describe("account rows in list, status, test and remove", () => {
       account: { id: "deepseek-2", name: "Work", type: "deepseek" },
     });
     expect(configured.find((row) => row.provider === "deepseek")).not.toHaveProperty("account");
+  });
+
+  test("a first account renamed away from its id carries its account in list and --json (TST-R2-W2-F-003)", async () => {
+    const dir = configDir();
+    saveApiKey("DEEPSEEK_API_KEY", "test-only-first", dir);
+    renameProviderAccount("deepseek", "Personal", dir);
+
+    const text = await capture(() => providersCommand(["list"], { dir, env: {} }));
+    const json = await capture(() => providersCommand(["list", "--json"], { dir, env: {} }));
+
+    expect(text.out).toMatch(/^- deepseek {2}Personal {2}\(deepseek\): family/m);
+    const configured = (JSON.parse(json.out) as { configured: Array<Record<string, unknown>> }).configured;
+    expect(configured.find((row) => row.provider === "deepseek")).toMatchObject({
+      account: { id: "deepseek", name: "Personal", type: "deepseek" },
+    });
   });
 
   test("an account still named by its id is shown as `<id>  (<type>)`", async () => {
@@ -521,6 +598,29 @@ describe("account rows in list, status, test and remove", () => {
     expect(providerAccountName("deepseek", dir)).toBe("Work");
   });
 
+  test("an account added after a removal gets a new id and its type's profiles, never the removed one's (LOG-R2-W4-F-001, LOG-W1-F-002)", async () => {
+    const dir = configDir();
+    await setModelProfileField("deepseek", "deepseek-chat", { field: "contextLength", value: 64_000 }, dir);
+    const removed = addProviderAccount("deepseek", { apiKey: "test-only-removed" }, dir);
+    saveProviderModelParams(removed, { temperature: 0.1 }, dir);
+    // An operator correction stores the removed account's own profile set.
+    await setModelProfileField(removed, "deepseek-chat", { field: "contextLength", value: 1_234 }, dir);
+
+    const result = await capture(() => providersCommand(["remove", removed, "--yes"], { dir, env: {} }));
+    expect(result.exitCode).toBe(0);
+    expect(loadShellConfig(dir).modelParams?.[removed]).toBeUndefined();
+
+    const added = addProviderAccount("deepseek", { apiKey: "test-only-added" }, dir);
+    expect(added).not.toBe(removed);
+    expect(added).toBe("deepseek-3");
+    const profiles = Object.values(loadModelProfiles(dir));
+    const ofType = profiles.filter((profile) => profile.providerId === "deepseek").map((profile) => ({ ...profile, providerId: added }));
+    const ofAdded = profiles.filter((profile) => profile.providerId === added);
+    expect(ofType.length).toBeGreaterThan(0);
+    expect(ofAdded).toEqual(ofType);
+    expect(ofAdded.some((profile) => profile.contextLength.value === 1_234)).toBe(false);
+  });
+
   test("providers remove --json carries the removed account", async () => {
     const dir = twoDeepseekAccounts();
     const result = await capture(() => providersCommand(["remove", "deepseek-2", "--yes", "--json"], { dir, env: {} }));
@@ -583,6 +683,68 @@ describe("keryx auth login --new / <accountId>", () => {
     expect(result.err).toContain("keryx providers add deepseek");
     expect(listProviderAccounts(dir)).toEqual([]);
   });
+
+  test("`auth login openai --new` is a new OpenAI API account: it points at `providers add openai` and starts no ChatGPT login (LOG-R2-W7-F-001)", async () => {
+    const dir = configDir();
+    let called = 0;
+    const fetch: LoginFetch = async (url) => {
+      called += 1;
+      return codexLoginFetch(jwt("account-other"))(url);
+    };
+
+    const result = await capture(() => authCommand(["login", "openai", "--new", "--name", "Work"], loginDeps(dir, fetch)));
+
+    expect(result.exitCode).toBe(1);
+    expect(result.err).toContain("keryx providers add openai");
+    expect(result.err).not.toContain("openai-codex");
+    expect(called).toBe(0);
+    expect(loadShellConfig(dir).providerAccounts).toBeUndefined();
+  });
+
+  for (const signal of ["SIGTERM", "SIGHUP"] as const) {
+    test(`${signal} during a --new login cancels it and leaves no account record (LOG-R2-W4-F-002)`, async () => {
+      // Invoke the production listener directly — never process.emit, which can
+      // kill the whole suite (see the Ctrl+C test in auth.test.ts).
+      const dir = configDir();
+      const before = process.listenerCount(signal);
+      const tracked = new Set<() => void>();
+      const originalOn = process.on.bind(process);
+      const originalOff = process.off.bind(process);
+      const onSpy = spyOn(process, "on").mockImplementation(((event: string | symbol, listener: (...args: unknown[]) => void) => {
+        if (event === signal) tracked.add(listener as () => void);
+        return originalOn(event, listener as never);
+      }) as typeof process.on);
+      const offSpy = spyOn(process, "off").mockImplementation(((event: string | symbol, listener: (...args: unknown[]) => void) => {
+        if (event === signal) tracked.delete(listener as () => void);
+        return originalOff(event, listener as never);
+      }) as typeof process.off);
+      let recordDuringLogin: unknown;
+      let listenersDuringLogin = 0;
+      const fetch: LoginFetch = async (url, init) => {
+        if (url.endsWith("/deviceauth/usercode")) return Response.json({ device_auth_id: "device", user_code: "CODE", interval: 1 });
+        recordDuringLogin = loadShellConfig(dir).providerAccounts?.["openai-codex-2"];
+        listenersDuringLogin = tracked.size;
+        // The signal arrives while the poll waits.
+        for (const listener of [...tracked]) listener();
+        if (init?.signal?.aborted === true) throw new DOMException("The operation was aborted.", "AbortError");
+        // Not cancelled: end the login with a hard failure instead of polling on.
+        return Response.json({ error: "server_error" }, { status: 500 });
+      };
+      try {
+        const result = await capture(() => authCommand(["login", "openai-codex", "--new", "--name", "Work"], loginDeps(dir, fetch)));
+        expect(recordDuringLogin).toMatchObject({ type: "openai-codex", name: "Work" });
+        expect(listenersDuringLogin).toBe(1);
+        expect(result.err).toContain("cancelled");
+        expect(result.exitCode).toBe(1);
+        expect(loadShellConfig(dir).providerAccounts ?? {}).toEqual({});
+        expect(loadShellConfig(dir).oauthGrants ?? {}).toEqual({});
+        expect(process.listenerCount(signal)).toBe(before);
+      } finally {
+        onSpy.mockRestore();
+        offSpy.mockRestore();
+      }
+    });
+  }
 
   test("a misspelt --new or an extra word is refused before any login runs", async () => {
     const dir = configDir();

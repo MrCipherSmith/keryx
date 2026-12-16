@@ -1,7 +1,7 @@
 // The provider-account rules the ACP providers API, the TUI `/connect` dialog
 // and the review worker share (flow 542 review round). Temp config dirs only.
 import { describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { saveOAuthGrant } from "./oauth/grants";
@@ -14,7 +14,7 @@ import {
   isEndpointLockedType,
   withNewProviderAccount,
 } from "./provider-account-rules";
-import { loadShellConfig, saveApiKey, saveProviderBaseUrl } from "./shell-config";
+import { loadShellConfig, saveApiKey, saveProviderBaseUrl, shellConfigPath } from "./shell-config";
 
 const tempDir = (): string => mkdtempSync(path.join(tmpdir(), "keryx-account-rules-"));
 const grant = (access: string) => ({ method: "device-code" as const, access, obtainedAt: "2026-12-16T00:00:00.000Z" });
@@ -98,18 +98,45 @@ describe("withNewProviderAccount", () => {
     expect(listProviderAccounts(dir)).toEqual([]);
   });
 
-  test("a removal that fails is reported as the leftover", async () => {
+  test("an account removed after a failed verification never gives its id to the next add", async () => {
     const dir = tempDir();
-    const spy = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
-      throw new accountLayer.ProviderAccountError("could not remove deepseek-2: the file kept changing");
-    });
-    try {
-      const run = await withNewProviderAccount("deepseek", {}, async () => ({ ok: false, value: undefined }), dir);
-      expect(run).toEqual({ kind: "removed", id: "deepseek-2", value: undefined, leftover: "could not remove deepseek-2: the file kept changing" });
-    } finally {
-      spy.mockRestore();
-    }
+    const failed = await withNewProviderAccount("deepseek", {}, async () => ({ ok: false, value: undefined }), dir);
+    expect(failed).toMatchObject({ kind: "removed", id: "deepseek-2" });
+    const kept = await withNewProviderAccount("deepseek", {}, async () => ({ ok: true, value: undefined }), dir);
+    expect(kept).toMatchObject({ kind: "kept", id: "deepseek-3" });
   });
+
+  // Root ignores directory permissions; Windows has no POSIX modes.
+  test.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+    "a removal that fails at the auth.json write is reported as the leftover, in the account layer's own words",
+    async () => {
+      const dir = tempDir();
+      // auth.json becomes a link into a directory made read-only during the
+      // verification: the account layer reads the record, and its write of the
+      // removal fails at the file system (`ensureKeryxConfigDir` re-opens the
+      // config dir itself, so the read-only directory is the link's target).
+      const locked = path.join(dir, "locked");
+      const run = await withNewProviderAccount(
+        "deepseek",
+        {},
+        async () => {
+          mkdirSync(locked);
+          renameSync(shellConfigPath(dir), path.join(locked, "auth.json"));
+          symlinkSync(path.join(locked, "auth.json"), shellConfigPath(dir));
+          chmodSync(locked, 0o500);
+          return { ok: false, value: undefined };
+        },
+        dir,
+      );
+      try {
+        expect(run).toMatchObject({ kind: "removed", id: "deepseek-2", value: undefined });
+        expect(run.kind === "removed" ? run.leftover : undefined).toStartWith("could not remove deepseek-2: ");
+        expect(listProviderAccounts(dir).map((account) => account.id)).toEqual(["deepseek-2"]);
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+    },
+  );
 
   test("a refused add verifies nothing and saves nothing; any other add failure is thrown", async () => {
     const dir = tempDir();

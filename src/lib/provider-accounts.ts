@@ -4,7 +4,8 @@
 // (`deepseek`, `openai-codex`) and needs no record; every further account gets
 // an id `<type>-<n>` and a record in `auth.json` (`ShellConfig.providerAccounts`)
 // naming its type. The mapping is stored, never derived from the id: a custom
-// provider named `foo-2` is legal and is not an account.
+// provider named `foo-2` is legal and is not an account. An id is never issued
+// twice: `ShellConfig.providerAccountCounters` keeps the highest `n` per type.
 //
 // A non-first account's API key lives only in its record — never in `apiKeys`,
 // never in `process.env` — and reaches a provider through `accountCredentialEnv`,
@@ -74,8 +75,12 @@ function accountableTypes(): ReadonlySet<string> {
   return new Set([...keyed, ...Object.keys(NATIVE_ENV_KEYS)]);
 }
 
-/** Every provider name an account id must never take: built-ins and custom providers. */
-function reservedProviderNames(dir?: string): ReadonlySet<string> {
+/**
+ * Every provider name an account id must never take: built-ins (registry,
+ * native and keyless) and custom providers. Exported so the reservation can be
+ * tested against the registry it is built from (review finding LOG-R2-W9-F-001).
+ */
+export function reservedProviderNames(dir?: string): ReadonlySet<string> {
   return new Set([
     ...OPENAI_COMPAT_PROVIDERS.map((p) => p.name),
     ...Object.keys(NATIVE_ENV_KEYS),
@@ -118,17 +123,43 @@ function compareAccounts(a: { id: string; type: string }, b: { id: string; type:
 }
 
 /**
- * Smallest `<type>-<n>`, `n >= 2`, that is not an account id, a reserved
- * provider name, nor another account's name (a name equal to an id would make
- * two accounts read alike).
+ * The highest index `n` ever issued to an account of `type`: the stored counter
+ * (`providerAccountCounters[type]`), or 0 when it is absent or not a positive
+ * safe integer (a hand edit). Own property only.
  */
-function allocateAccountId(
+function issuedCounter(config: ShellConfig, type: string): number {
+  const counters = config.providerAccountCounters;
+  if (counters === null || typeof counters !== "object" || !Object.hasOwn(counters, type)) return 0;
+  const value: unknown = counters[type];
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value < Number.MAX_SAFE_INTEGER ? value : 0;
+}
+
+/**
+ * The id the next account of `type` gets: the first `<type>-<n>` above every
+ * index already issued — `counter` (the highest `n` ever handed out, see
+ * `ShellConfig.providerAccountCounters`) and every stored account of the type,
+ * so a config written before the counter existed starts from its highest `n` —
+ * that is not a reserved provider name nor another account's name (a name equal
+ * to an id would make two accounts read alike). Never below `<type>-2`. An id is
+ * never handed out twice (operator decision, review finding LOG-W1-F-002): a
+ * removed account's routing pins, tiers, pools, selection and model profiles
+ * stay with its id and are never inherited by a new account. Exported as the
+ * seam the reservation is tested through.
+ */
+export function allocateAccountId(
   type: string,
   accounts: Readonly<Record<string, ProviderAccountRecord>>,
   reserved: ReadonlySet<string>,
+  counter: number,
 ): string {
+  let highest = counter;
+  for (const [id, record] of Object.entries(accounts)) {
+    // An index past the safe-integer range (a hand edit) is not counted: `n + 1` would no longer move.
+    const index = record.type === type ? accountIndex(id, type) : Number.POSITIVE_INFINITY;
+    if (Number.isSafeInteger(index) && index < Number.MAX_SAFE_INTEGER && index > highest) highest = index;
+  }
   const names = new Set(Object.values(accounts).map((record) => record.name.toLowerCase()));
-  for (let n = 2; ; n += 1) {
+  for (let n = Math.max(2, highest + 1); ; n += 1) {
     const candidate = `${type}-${n}`;
     if (ownAccountRecord(accounts, candidate) === undefined && !reserved.has(candidate) && !names.has(candidate.toLowerCase())) {
       return candidate;
@@ -206,9 +237,10 @@ export function accountsOfType(type: string, dir?: string): string[] {
   return [type, ...further];
 }
 
-/** The id the next account of `type` would get. */
+/** The id the next account of `type` would get (see {@link allocateAccountId}). */
 export function nextAccountId(type: string, dir?: string): string {
-  return allocateAccountId(type, storedAccounts(dir), reservedProviderNames(dir));
+  const config = loadShellConfig(dir);
+  return allocateAccountId(type, config.providerAccounts ?? {}, reservedProviderNames(dir), issuedCounter(config, type));
 }
 
 /**
@@ -241,10 +273,13 @@ function failedWrite(action: string, dir?: string): ProviderAccountError {
 /**
  * Add a further account of `type` and return its id. The name defaults to the
  * id; a given name is validated. Refuses a type that cannot have accounts.
- * Anything already stored under the new id outside the account map — an
- * endpoint (`baseUrls`) or a grant (`oauthGrants`) left by a hand edit — is
- * dropped in the same write, so a new account never adopts it (review follow-up
- * SEC-W2-F-002). Throws {@link ProviderAccountError}; nothing is saved on a refusal.
+ * The id is never one issued before ({@link allocateAccountId}); the type's
+ * counter is advanced in the same write. Anything already stored under the new
+ * id outside the account map — an endpoint, a grant or model params left by a
+ * hand edit ({@link withoutIdEntries}) — is dropped in that write too, so a new
+ * account never adopts it (review follow-up SEC-W2-F-002). Throws
+ * {@link ProviderAccountError}; nothing is saved on a refusal, and the counter
+ * does not move.
  */
 export function addProviderAccount(type: string, options: { name?: string; apiKey?: string }, dir?: string): string {
   if (!isAccountableType(type)) {
@@ -259,7 +294,7 @@ export function addProviderAccount(type: string, options: { name?: string; apiKe
   // `mutate` may run more than once; each run decides from the file as it is then.
   const outcome = updateShellConfig((current) => {
     const accounts = current.providerAccounts ?? {};
-    const id = allocateAccountId(type, accounts, reserved);
+    const id = allocateAccountId(type, accounts, reserved, issuedCounter(current, type));
     const check = checkAccountName(options.name ?? id, accounts, id);
     if (!check.ok) {
       refusal = check.reason;
@@ -274,15 +309,27 @@ export function addProviderAccount(type: string, options: { name?: string; apiKe
       ...(apiKey !== undefined ? { apiKey } : {}),
       createdAt: new Date().toISOString(),
     };
-    return { ...withoutIdCredentials(current, id), providerAccounts: { ...accounts, [id]: record } };
+    const counters = current.providerAccountCounters;
+    const keptCounters = counters !== null && typeof counters === "object" && !Array.isArray(counters) ? counters : {};
+    return {
+      ...withoutIdEntries(current, id),
+      providerAccounts: { ...accounts, [id]: record },
+      providerAccountCounters: { ...keptCounters, [type]: accountIndex(id, type) },
+    };
   }, dir);
   if (refusal !== undefined) throw new ProviderAccountError(refusal);
   if (outcome === "failed" || added === undefined) throw failedWrite(`save the new ${type} account`, dir);
   return added;
 }
 
-/** `config` without `oauthGrants[id]` and `baseUrls[id]` — that id only; a map with no entry for it is kept as is. */
-function withoutIdCredentials(config: ShellConfig, id: string): ShellConfig {
+/**
+ * `config` without what auth.json holds under further account `id` outside the
+ * account map: `oauthGrants[id]`, `baseUrls[id]` and `modelParams[id]` — that id
+ * only; a map with no own entry for it is kept as is. The one statement of what
+ * an account id owns there (review finding ARC-R2-W6-F-001): an add drops it so
+ * a new id adopts nothing, a removal drops it so nothing is left behind.
+ */
+function withoutIdEntries(config: ShellConfig, id: string): ShellConfig {
   let out = config;
   if (config.oauthGrants !== undefined && Object.hasOwn(config.oauthGrants, id)) {
     const { [id]: _grant, ...oauthGrants } = config.oauthGrants;
@@ -291,6 +338,10 @@ function withoutIdCredentials(config: ShellConfig, id: string): ShellConfig {
   if (config.baseUrls !== undefined && Object.hasOwn(config.baseUrls, id)) {
     const { [id]: _baseUrl, ...baseUrls } = config.baseUrls;
     out = { ...out, baseUrls };
+  }
+  if (config.modelParams !== undefined && Object.hasOwn(config.modelParams, id)) {
+    const { [id]: _params, ...modelParams } = config.modelParams;
+    out = { ...out, modelParams };
   }
   return out;
 }
@@ -366,11 +417,13 @@ export function accountApiKey(id: string, dir?: string): string | undefined {
 }
 
 /**
- * Remove account `id`: its record, and for a non-first account also
- * `oauthGrants[id]` and `baseUrls[id]` — that id only. For the first account
- * only the name record goes; the type's credentials are removed by the
- * existing disconnect path. A no-op for an id with no record. Throws
- * {@link ProviderAccountError} when the write fails.
+ * Remove account `id`: its record, and for a non-first account also what
+ * auth.json holds under its id ({@link withoutIdEntries}: grant, endpoint,
+ * model params) — that id only, in one write. For the first account only the
+ * name record goes; the type's credentials are removed by the existing
+ * disconnect path. The type's id counter is kept, so the id is never handed out
+ * again. A no-op for an id with no record. Throws {@link ProviderAccountError}
+ * when the write fails.
  */
 export function removeProviderAccount(id: string, dir?: string): void {
   const outcome = updateShellConfig((current) => {
@@ -378,14 +431,7 @@ export function removeProviderAccount(id: string, dir?: string): void {
     if (record === undefined) return undefined;
     const { [id]: _account, ...accounts } = current.providerAccounts ?? {};
     if (record.type === id) return { ...current, providerAccounts: accounts };
-    const { [id]: _grant, ...oauthGrants } = current.oauthGrants ?? {};
-    const { [id]: _baseUrl, ...baseUrls } = current.baseUrls ?? {};
-    return {
-      ...current,
-      providerAccounts: accounts,
-      ...(current.oauthGrants !== undefined ? { oauthGrants } : {}),
-      ...(current.baseUrls !== undefined ? { baseUrls } : {}),
-    };
+    return { ...withoutIdEntries(current, id), providerAccounts: accounts };
   }, dir);
   if (outcome === "failed") throw failedWrite(`remove ${id}`, dir);
 }

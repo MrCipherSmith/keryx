@@ -254,17 +254,17 @@ function registryRow(p: OpenAiCompatProvider, baseUrl: string): DetectedProvider
  * name. A registry type's row comes from {@link providerByName}, which already
  * carries the account's name and the endpoint provider construction uses (the
  * one saved for the account, else the type's default under its env override,
- * resolved against `deps.env`); gemini is key-gated like its built-in row, on
- * the account's own key. `undefined` for a type with no row here or one
- * unsupported on this platform.
+ * resolved against `deps.env`). Every account is listed whether or not it
+ * holds a credential, gemini included (review finding LOG-W2-F-005): the
+ * operator created it, and a surface shows one without a credential as not
+ * signed in so it can be reconnected or removed. Only the built-in gemini row
+ * is key-gated. `undefined` for a type with no row here or one unsupported on
+ * this platform.
  */
 function accountRow(account: ProviderAccountSummary, deps: DetectProvidersDeps, platform: string): DetectedProvider | undefined {
   if (account.type === "openai-codex") return codexRow(account.id, account.name);
   if (account.type === "anthropic") return anthropicRow(account.id, account.name);
-  if (account.type === "gemini") {
-    const own = accountCredentialEnv(account.id, deps.env, deps.configDir);
-    return hasGeminiKey(own) ? geminiRow(account.id, account.name) : undefined;
-  }
+  if (account.type === "gemini") return geminiRow(account.id, account.name);
   const entry = providerByName(account.id, deps.configDir, deps.env);
   if (entry === undefined || !isProviderPlatformSupported(entry, platform)) return undefined;
   return registryRow(entry, entry.baseUrl);

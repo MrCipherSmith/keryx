@@ -71,12 +71,15 @@ describe("a further account's picker row", () => {
     expect(rowOf(detected, gemini)).toEqual({ ...firstGemini, name: gemini, label: "Gem" });
   });
 
-  test("a gemini account with no key of its own gets no row, whatever the first account holds", async () => {
+  test("a gemini account with no key of its own is still listed, like every further account (LOG-W2-F-005)", async () => {
     const dir = tempDir();
-    const gemini = addProviderAccount("gemini", {}, dir);
-    const detected = await rows(dir, { GEMINI_API_KEY: "test-only-first", GOOGLE_API_KEY: "test-only-first" });
-    expect(rowOf(detected, "gemini")).toBeDefined();
-    expect(rowOf(detected, gemini)).toBeUndefined();
+    const gemini = addProviderAccount("gemini", { name: "Gem" }, dir);
+    // With the first account's keys in the env, and with no gemini key at all.
+    for (const env of [{ GEMINI_API_KEY: "test-only-first", GOOGLE_API_KEY: "test-only-first" }, {}]) {
+      const detected = await rows(dir, env);
+      expect(rowOf(detected, gemini)).toEqual({ name: gemini, label: "Gem", models: expect.any(Array) });
+      expect(JSON.stringify(rowOf(detected, gemini))).not.toContain("test-only-first");
+    }
   });
 
   test("a renamed first account is listed once, as the built-in row", async () => {

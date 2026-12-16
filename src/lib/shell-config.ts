@@ -177,6 +177,17 @@ export interface ShellConfig {
    * the map's prototype, are dropped on load (best-effort, like every field above).
    */
   providerAccounts?: Record<string, ProviderAccountRecord>;
+  /**
+   * Flow 542 — per provider type, the highest account index `n` ever issued as
+   * `<type>-<n>` (operator decision: an account id is never reused). Removing
+   * `deepseek-2` keeps `deepseek: 2` here, so the next account is `deepseek-3`
+   * and never inherits routing pins, tiers, pools, a saved selection or model
+   * profiles stored under the removed id. Absent for a config written before
+   * the counter existed: the account layer then starts from the highest `n`
+   * stored. Written and read only by `src/lib/provider-accounts.ts`, which
+   * ignores an entry that is not a positive safe integer.
+   */
+  providerAccountCounters?: Record<string, number>;
 }
 
 /** One stored provider account (see `ShellConfig.providerAccounts`). */

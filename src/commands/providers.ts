@@ -78,11 +78,14 @@ import {
 } from "../harness/provider-catalog-cache";
 
 // The registry and the account helpers moved to src/lib (flow 542, review
-// findings ARC-W1-F-005, ARC-W2-F-007, ARC-W2-F-008); re-exported so every
-// caller that imports them from here keeps working.
+// findings ARC-W1-F-005, ARC-W2-F-007, ARC-W2-F-008). New code imports them
+// from there. Re-exported here only for the importers that still reach them
+// through this module (review finding ARC-R2-W5-F-001): the registry for
+// harness/session modules (shell-spawn, child/model, provider/single-turn,
+// provider-catalog, native-provider-bindings, native-services-production), and
+// codexAccountOption for commands/model-limits.ts and the layering test.
 export { OPENAI_COMPAT_PROVIDERS, type OpenAiCompatProvider };
-export { codexAccountOption, formatAccountRow, positionalArgs, providerAccountRef, withAccountRef };
-export type { ProviderAccountRef } from "../lib/provider-accounts";
+export { codexAccountOption };
 
 /** Normalize a provider registry entry's platform policy.
  * - If `platforms` is absent/empty, provider is treated as cross-platform.
@@ -742,6 +745,29 @@ export async function resolveModelsForPicker(
   );
 }
 
+/**
+ * The live model list of a candidate `apiKey` for an account of type row
+ * `typeRow` (its `name` is the TYPE id), fetched before the key is stored: the
+ * key rides on the type's env key, so no stored credential — the first
+ * account's saved key, an exported one, another account's — can stand in for
+ * it, and {@link resolveModelsForPicker} dispatches by type as for every other
+ * list (a type with no live list, gemini, answers its curated one with no
+ * failure). Give `typeRow.baseUrl` as the endpoint the account will have; left
+ * out, the type's registry endpoint is used. The one candidate-key probe of
+ * `keryx providers add` and the ACP connect/replace-key paths (review finding
+ * ARC-R2-W1-F-002). Never throws.
+ */
+export async function modelsForCandidateKey(
+  fetchFn: typeof fetch,
+  typeRow: { name: string; models: string[]; baseUrl?: string; envKey?: string },
+  apiKey: string,
+  env: Record<string, string | undefined>,
+  opts?: { timeoutMs?: number; configDir?: string },
+): Promise<ModelsResolveResult> {
+  const probeEnv = typeRow.envKey === undefined ? { ...env } : { ...env, [typeRow.envKey]: apiKey };
+  return resolveModelsForPicker(fetchFn, typeRow, probeEnv, opts);
+}
+
 
 // --- balance ----------------------------------------------------------------
 
@@ -1097,9 +1123,12 @@ function classifyFurtherAccount(name: string, dir?: string): ProviderConnectionC
 }
 
 /**
- * Remove a further account: its record, key, grant and endpoint, through
- * `removeProviderAccount` — that id only, never the first account's or a
- * sibling's. A failed write is reported, not thrown.
+ * Remove a further account: its record, key, grant, endpoint and model params,
+ * in one write through `removeProviderAccount` — that id only, never the first
+ * account's or a sibling's. Its id is never given to another account
+ * (`ShellConfig.providerAccountCounters`), so what other stores keep under it
+ * (model profiles, routing pins) is never inherited. A failed write is
+ * reported, not thrown.
  */
 function disconnectFurtherAccount(
   name: string,
@@ -1108,7 +1137,6 @@ function disconnectFurtherAccount(
 ): DisconnectProviderResult {
   try {
     removeProviderAccount(name, dir);
-    removeProviderModelParams(name, dir);
   } catch (error) {
     const reason = error instanceof ProviderAccountError ? error.message : `could not remove ${name}`;
     return { ok: false, kind: classification.kind, reason, sharedWith: [] };
@@ -1704,25 +1732,33 @@ async function runProvidersAdd(args: string[], deps: ProvidersCommandDeps): Prom
 
 /**
  * The live model-list check of `apiKey` for a new account of `type`, run before
- * anything is saved (review findings LOG-W3-F-012, SEC-W2-F-001): the type's own
- * probe, with exactly this key and no other, at the endpoint the new account
- * will have — the type's default under its env override (`resolveProviderBaseUrl`,
- * as {@link providerByName} resolves an account with no saved endpoint; a new id
- * has none, `addProviderAccount` drops any left under it). `undefined` when keryx
- * has no live probe for the type (gemini). Never throws: both probes report a
- * failure in their result. The probe refreshes no model profile: the account
- * does not exist yet, and until its first refresh it sees its type's profiles.
+ * anything is saved (review findings LOG-W3-F-012, SEC-W2-F-001), through the
+ * shared candidate-key probe {@link modelsForCandidateKey}: with exactly this key
+ * and no other, at the endpoint the new account will have — the type's default
+ * under its env override (`resolveProviderBaseUrl`, as {@link providerByName}
+ * resolves an account with no saved endpoint; a new id has none,
+ * `addProviderAccount` drops any left under it). This command's own decision
+ * is only what counts as checked: a type keryx has no live list for (gemini)
+ * answers its curated list with no failure, which is reported as `undefined`
+ * ("not checked"), never as a pass. Never throws. The probe refreshes no model
+ * profile: the account does not exist yet, and until its first refresh it sees
+ * its type's profiles.
  */
 async function probeNewAccountKey(type: string, apiKey: string, deps: ProvidersCommandDeps): Promise<ModelsResolveResult | undefined> {
-  const fetchFn = deps.fetch ?? globalThis.fetch;
-  if (type === "anthropic") return fetchAnthropicModels(fetchFn, apiKey, { timeoutMs: MODELS_FETCH_TIMEOUT_MS });
+  const env = deps.env ?? process.env;
   const entry = OPENAI_COMPAT_PROVIDERS.find((provider) => provider.name === type);
-  if (entry === undefined) return undefined;
-  const probe = { ...entry, baseUrl: resolveProviderBaseUrl(entry, deps.env ?? process.env) };
-  return fetchOpenAiCompatModelsDetailed(fetchFn, probe, apiKey, {
+  const [envKey] = providerEnvKeys(type);
+  const typeRow = {
+    name: type,
+    models: [...(entry?.models ?? (type === "anthropic" ? ANTHROPIC_MODELS : []))],
+    ...(envKey !== undefined ? { envKey } : {}),
+    ...(entry !== undefined ? { baseUrl: resolveProviderBaseUrl(entry, env) } : {}),
+  };
+  const result = await modelsForCandidateKey(deps.fetch ?? globalThis.fetch, typeRow, apiKey, env, {
     timeoutMs: MODELS_FETCH_TIMEOUT_MS,
     ...(deps.dir !== undefined ? { configDir: deps.dir } : {}),
   });
+  return result.source === "live" || result.failure !== undefined ? result : undefined;
 }
 
 type KeyRead = { ok: true; key: string } | { ok: false; reason: string };

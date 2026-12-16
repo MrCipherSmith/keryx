@@ -1,22 +1,26 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   accountCredentialEnv,
   accountsOfType,
   addProviderAccount,
+  allocateAccountId,
   isAccountableType,
   listProviderAccounts,
   nextAccountId,
   ProviderAccountError,
   providerAccountName,
+  providerEnvKeys,
   providerTypeOf,
   removeProviderAccount,
   renameProviderAccount,
+  reservedProviderNames,
   setProviderAccountKey,
   validateAccountName,
 } from "./provider-accounts";
+import { OPENAI_COMPAT_PROVIDERS } from "./provider-registry";
 import { saveOAuthGrant, loadOAuthGrant } from "./oauth/grants";
 import { saveCustomCompatProvider } from "./provider-config";
 import {
@@ -25,6 +29,7 @@ import {
   loadShellConfig,
   saveApiKey,
   saveProviderBaseUrl,
+  saveProviderModelParams,
   shellConfigPath,
 } from "./shell-config";
 
@@ -56,22 +61,78 @@ describe("account id allocation", () => {
     saveProviderBaseUrl("deepseek-2", "https://stale.example/v1", dir);
     saveOAuthGrant("deepseek-2", { method: "device-code", access: "stale-access", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
     saveProviderBaseUrl("deepseek", "https://first.example", dir);
+    saveProviderModelParams("deepseek-2", { temperature: 0.1 }, dir);
+    saveProviderModelParams("deepseek", { temperature: 0.7 }, dir);
 
     expect(addProviderAccount("deepseek", { apiKey: SECOND_KEY }, dir)).toBe("deepseek-2");
 
     const cfg = loadShellConfig(dir);
     expect(cfg.baseUrls?.["deepseek-2"]).toBeUndefined();
     expect(cfg.oauthGrants?.["deepseek-2"]).toBeUndefined();
+    expect(cfg.modelParams?.["deepseek-2"]).toBeUndefined();
     // Nothing of any other id is touched.
     expect(cfg.baseUrls?.deepseek).toBe("https://first.example");
+    expect(cfg.modelParams?.deepseek).toEqual({ temperature: 0.7 });
   });
 
-  test("a removed index is reused: the smallest free n >= 2 wins", () => {
+  test("a removed id is never handed out again: the type's counter only goes up (LOG-W1-F-002)", () => {
+    const dir = tempDir();
+    expect(addProviderAccount("groq", {}, dir)).toBe("groq-2");
+    expect(addProviderAccount("groq", {}, dir)).toBe("groq-3");
+    removeProviderAccount("groq-3", dir);
+    expect(nextAccountId("groq", dir)).toBe("groq-4");
+    removeProviderAccount("groq-2", dir);
+    expect(nextAccountId("groq", dir)).toBe("groq-4");
+    expect(addProviderAccount("groq", {}, dir)).toBe("groq-4");
+    expect(loadShellConfig(dir).providerAccountCounters).toEqual({ groq: 4 });
+  });
+
+  test("the counter is kept per type", () => {
     const dir = tempDir();
     addProviderAccount("groq", {}, dir);
     addProviderAccount("groq", {}, dir);
-    removeProviderAccount("groq-2", dir);
-    expect(nextAccountId("groq", dir)).toBe("groq-2");
+    removeProviderAccount("groq-3", dir);
+    expect(addProviderAccount("deepseek", {}, dir)).toBe("deepseek-2");
+    expect(loadShellConfig(dir).providerAccountCounters).toEqual({ groq: 3, deepseek: 2 });
+  });
+
+  test("a config written before the counter existed starts from the highest n present", () => {
+    const dir = tempDir();
+    const record = (name: string) => ({ type: "deepseek", name, createdAt: "2026-12-16T00:00:00.000Z" });
+    writeFileSync(shellConfigPath(dir), JSON.stringify({ providerAccounts: { "deepseek-2": record("A"), "deepseek-5": record("B") } }), { mode: 0o600 });
+    expect(nextAccountId("deepseek", dir)).toBe("deepseek-6");
+    expect(addProviderAccount("deepseek", {}, dir)).toBe("deepseek-6");
+    expect(loadShellConfig(dir).providerAccountCounters).toEqual({ deepseek: 6 });
+  });
+
+  test("a hand-edited index past the safe-integer range is not counted", () => {
+    const dir = tempDir();
+    const huge = "deepseek-100000000000000000000";
+    writeFileSync(
+      shellConfigPath(dir),
+      JSON.stringify({ providerAccounts: { [huge]: { type: "deepseek", name: "Huge", createdAt: "2026-12-16T00:00:00.000Z" } } }),
+      { mode: 0o600 },
+    );
+    expect(nextAccountId("deepseek", dir)).toBe("deepseek-2");
+  });
+
+  test("a counter ahead of the stored accounts wins; a malformed one is ignored", () => {
+    const ahead = tempDir();
+    writeFileSync(shellConfigPath(ahead), JSON.stringify({ providerAccountCounters: { deepseek: 7 } }), { mode: 0o600 });
+    expect(addProviderAccount("deepseek", {}, ahead)).toBe("deepseek-8");
+
+    for (const bad of ["9", -3, 2.5, null, Number.MAX_SAFE_INTEGER]) {
+      const dir = tempDir();
+      writeFileSync(shellConfigPath(dir), JSON.stringify({ providerAccountCounters: { deepseek: bad } }), { mode: 0o600 });
+      expect([bad, nextAccountId("deepseek", dir)]).toEqual([bad, "deepseek-2"]);
+    }
+  });
+
+  test("a refused add advances no counter", () => {
+    const dir = tempDir();
+    expect(() => addProviderAccount("deepseek", { name: "bad\nname" }, dir)).toThrow(ProviderAccountError);
+    expect(loadShellConfig(dir).providerAccountCounters).toBeUndefined();
+    expect(nextAccountId("deepseek", dir)).toBe("deepseek-2");
   });
 
   test("skips a custom provider name that would collide", () => {
@@ -87,13 +148,19 @@ describe("account id allocation", () => {
     expect(nextAccountId("zai", dir)).toBe("zai-4");
   });
 
-  test("never hands out a built-in provider name", () => {
-    // No built-in is named `<type>-<n>` today, so the reservation is checked
-    // through the built-in list itself: every allocated id is outside it.
+  test("never hands out a reserved provider name: a reserved <type>-<n> is skipped (LOG-R2-W9-F-001)", () => {
+    // No built-in is named `<type>-<n>` today, so the reservation is driven
+    // through the seam that can collide: a reserved `deepseek-2` must be skipped.
+    const accounts = {};
+    expect(allocateAccountId("deepseek", accounts, new Set(["deepseek-2"]), 0)).toBe("deepseek-3");
+    expect(allocateAccountId("deepseek", accounts, new Set(["deepseek-2", "deepseek-3"]), 0)).toBe("deepseek-4");
+    expect(allocateAccountId("deepseek", accounts, new Set(), 0)).toBe("deepseek-2");
+    // The reserved set nextAccountId uses holds every built-in and custom provider name.
     const dir = tempDir();
-    const builtins = ["openai", "openrouter", "deepseek", "zai", "zai-coding", "cerebras", "groq", "rapid-mlx", "moonshot", "grok", "github-copilot", "openai-codex", "anthropic", "gemini", "ollama", "fake"];
-    for (const type of ["zai", "openai", "grok"]) {
-      expect(builtins).not.toContain(nextAccountId(type, dir));
+    saveCustomCompatProvider({ name: "my-gateway", baseUrl: "http://127.0.0.1:9000", models: [] }, dir);
+    const reserved = reservedProviderNames(dir);
+    for (const name of [...OPENAI_COMPAT_PROVIDERS.map((p) => p.name), "anthropic", "openai", "gemini", "openai-codex", "ollama", "fake", "my-gateway"]) {
+      expect([name, reserved.has(name)]).toEqual([name, true]);
     }
   });
 
@@ -163,6 +230,31 @@ describe("type and name resolution", () => {
       removeProviderAccount(id, dir);
     }
     expect(JSON.stringify(loadShellConfig(dir))).toBe(before);
+    for (const id of ["toString", "constructor", "hasOwnProperty", "__proto__"]) {
+      expect([id, providerEnvKeys(id)]).toEqual([id, []]);
+    }
+  });
+
+  test("removing an id named like an Object.prototype member leaves auth.json byte-identical (TST-R2-W2-F-002)", () => {
+    const dir = tempDir();
+    // A grant and an endpoint stored under `constructor` by hand: an inherited
+    // lookup would take the further-account branch and strip them.
+    writeFileSync(
+      shellConfigPath(dir),
+      `${JSON.stringify(
+        {
+          providerAccounts: { "deepseek-2": { type: "deepseek", name: "deepseek-2", createdAt: "2026-12-16T00:00:00.000Z" } },
+          oauthGrants: { constructor: { method: "device-code", access: "test-only-odd", obtainedAt: "2026-12-16T00:00:00.000Z" } },
+          baseUrls: { constructor: "https://odd.example" },
+        },
+        null,
+        2,
+      )}\n`,
+      { mode: 0o600 },
+    );
+    const before = readFileSync(shellConfigPath(dir), "utf8");
+    removeProviderAccount("constructor", dir);
+    expect(readFileSync(shellConfigPath(dir), "utf8")).toBe(before);
   });
 
   test("accountsOfType lists the type id first, then its stored accounts by index", () => {
@@ -360,6 +452,8 @@ describe("remove", () => {
     saveOAuthGrant(third, { method: "device-code", access: "third-access", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
     saveProviderBaseUrl(second, "https://second.example", dir);
     saveProviderBaseUrl(third, "https://third.example", dir);
+    saveProviderModelParams(second, { temperature: 0.2 }, dir);
+    saveProviderModelParams(third, { temperature: 0.3 }, dir);
 
     removeProviderAccount(second, dir);
 
@@ -367,10 +461,12 @@ describe("remove", () => {
     expect(cfg.providerAccounts?.[second]).toBeUndefined();
     expect(cfg.oauthGrants?.[second]).toBeUndefined();
     expect(cfg.baseUrls?.[second]).toBeUndefined();
+    expect(cfg.modelParams?.[second]).toBeUndefined();
     // Sibling untouched.
     expect(cfg.providerAccounts?.[third]?.type).toBe("grok");
     expect(loadOAuthGrant(third, dir)?.access).toBe("third-access");
     expect(cfg.baseUrls?.[third]).toBe("https://third.example");
+    expect(cfg.modelParams?.[third]).toEqual({ temperature: 0.3 });
     // First account's credentials untouched.
     expect(cfg.apiKeys?.XAI_API_KEY).toBe(FIRST_KEY);
     expect(loadOAuthGrant("grok", dir)?.access).toBe("first-access");

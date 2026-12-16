@@ -123,15 +123,25 @@ async function runAuthLogin(args: string[], deps: AuthCommandDeps): Promise<void
   // `--new` picks a new account over the type's first one, so a spelling this
   // does not read (`-new`, `--New`, `--new=1`) is refused, never dropped.
   rejectUnknownFlags(args, ["--new", "--name"], "auth login", { shortFlags: true, valueFlags: ["--name"] });
+  const name = optionValue(args, "--name");
+  if (args.includes("--new")) {
+    // `--new` names a provider TYPE, and `openai` is a type of its own (the
+    // OpenAI API key): the legacy `openai` → `openai-codex` mapping is for the
+    // one subscription login only, so it is not applied here (review finding
+    // LOG-R2-W7-F-001). `authLoginNewAccount` points `openai` at `providers add`.
+    const [type, extra] = positionalArgs(args, ["--name"]);
+    if (type === undefined || type.length === 0 || extra !== undefined) {
+      console.error(LOGIN_USAGE);
+      process.exitCode = 1;
+      return;
+    }
+    await authLoginNewAccount(type, name, deps);
+    return;
+  }
   const provider = providerArgument(args, ["--name"]);
   if (provider === undefined || provider.length === 0) {
     console.error(LOGIN_USAGE);
     process.exitCode = 1;
-    return;
-  }
-  const name = optionValue(args, "--name");
-  if (args.includes("--new")) {
-    await authLoginNewAccount(provider, name, deps);
     return;
   }
   if (name !== undefined) {
@@ -215,11 +225,19 @@ function reportLeftover(id: string, leftover: string | undefined): void {
   process.exitCode = 1;
 }
 
-/** Run the device login of `provider` (a type or an account id), cancellable with Ctrl+C or `deps.signal`. */
+/**
+ * Signals that cancel a device login instead of ending the process mid-poll:
+ * Ctrl+C, a kill, and a closed terminal or dropped SSH session. A `--new` login
+ * runs under an account record created first, which only a cancelled — not a
+ * killed — login can remove again (AC9, review finding LOG-R2-W4-F-002).
+ */
+const LOGIN_CANCEL_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/** Run the device login of `provider` (a type or an account id), cancellable by {@link LOGIN_CANCEL_SIGNALS} or `deps.signal`. */
 async function runDeviceLogin(provider: string, deps: AuthCommandDeps): Promise<DeviceLoginResult> {
   const controller = new AbortController();
   const cancel = () => controller.abort();
-  process.on("SIGINT", cancel);
+  for (const name of LOGIN_CANCEL_SIGNALS) process.on(name, cancel);
   const signal = deps.signal === undefined ? controller.signal : AbortSignal.any([controller.signal, deps.signal]);
   const openUrl = deps.openUrl ?? openVerificationUrl;
   return loginDeviceCode({
@@ -232,7 +250,9 @@ async function runDeviceLogin(provider: string, deps: AuthCommandDeps): Promise<
       console.log(challenge.instructions);
       openUrl(challenge.verificationUriComplete ?? challenge.verificationUri);
     },
-  }).finally(() => process.removeListener("SIGINT", cancel));
+  }).finally(() => {
+    for (const name of LOGIN_CANCEL_SIGNALS) process.removeListener(name, cancel);
+  });
 }
 
 function runAuthLogout(args: string[], deps: AuthCommandDeps): void {
