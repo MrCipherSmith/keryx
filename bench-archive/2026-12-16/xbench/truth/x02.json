@@ -1,0 +1,62 @@
+[
+  {
+    "tid": "T1",
+    "file": "apps/ux-eval/src/orders/OrdersTable.tsx",
+    "line": 20,
+    "severity": "major",
+    "rule": "UXG CMP-10, FBK-07, FND-09; ui-anti-slop destructive action with no confirm or Undo",
+    "problem": "Deleting an order runs immediately with no confirmation and no Undo, and a failed delete is unhandled.",
+    "impact": "Trigger: a mis-click on the small row icon. Outcome: the order is gone with no way back.",
+    "quote": "await api.remove(id);"
+  },
+  {
+    "tid": "T2",
+    "file": "apps/ux-eval/src/orders/OrdersTable.tsx",
+    "line": 66,
+    "severity": "major",
+    "rule": "UXG A11Y-04, A11Y-06, CMP-01, MOB-01; WCAG 2.1.1, 4.1.2, 2.5.8",
+    "problem": "The delete control is a span with onClick: not focusable, no role, no accessible name, 16x16px target; the actions column header is empty.",
+    "impact": "Keyboard and screen-reader users cannot delete; pointer users get a target below 24px.",
+    "quote": "<span className=\"icon-btn\" onClick={() => remove(o.id)}>"
+  },
+  {
+    "tid": "T3",
+    "file": "apps/ux-eval/src/orders/OrdersTable.tsx",
+    "line": 35,
+    "severity": "major",
+    "rule": "UXG FBK-02, FBK-08, FBK-09; ui-anti-slop missing loading/empty/error on a primary view",
+    "problem": "'No results' shows while the list is still loading; a failed load is never handled; the empty state gives no reason or action.",
+    "impact": "Staff are told there are no orders when the request is slow or has failed.",
+    "quote": "if (orders.length === 0) return <p className=\"muted\">No results</p>;"
+  },
+  {
+    "tid": "T4",
+    "file": "apps/ux-eval/src/orders/OrdersTable.tsx",
+    "line": 63,
+    "severity": "minor",
+    "rule": "UXG A11Y-03, VIS-09; WCAG 1.4.1; ui-anti-slop color-only status (major if it blocks the primary flow)",
+    "problem": "Order status is a coloured dot with no text or accessible name.",
+    "impact": "Colour-blind and screen-reader users cannot tell paid from failed.",
+    "quote": "<span className=\"dot\" style={{ background: STATUS_COLOR[o.status] }} />"
+  },
+  {
+    "tid": "T5",
+    "file": "apps/ux-eval/src/orders/OrdersTable.tsx",
+    "line": 61,
+    "severity": "minor",
+    "rule": "UXG DATA-02",
+    "problem": "Totals are left-aligned, not tabular, and have no currency.",
+    "impact": "Amounts are hard to compare down the column.",
+    "quote": "<td>{o.total.toFixed(2)}</td>"
+  },
+  {
+    "tid": "T6",
+    "file": "apps/ux-eval/src/orders/OrdersTable.tsx",
+    "line": 16,
+    "severity": "minor",
+    "rule": "UXG FBK-09, FND-01",
+    "problem": "The load promise has no rejection path, so a failed request leaves the view stuck with no error and no retry.",
+    "impact": "Staff cannot recover from a failed load without reloading the page.",
+    "quote": "api.list().then(setOrders);"
+  }
+]

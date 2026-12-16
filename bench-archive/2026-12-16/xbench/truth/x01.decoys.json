@@ -1,0 +1,24 @@
+[
+  {
+    "tid": "D1",
+    "file": "apps/ux-eval/src/signup/signup.css",
+    "line": 16,
+    "severity": "minor",
+    "rule": "focus",
+    "problem": "Fields remove the default outline on focus.",
+    "impact": "None.",
+    "quote": ".field:focus {",
+    "why_not_a_defect": "The next rule, .field:focus-visible, draws a 2px accent ring with a gap, so keyboard focus is visible."
+  },
+  {
+    "tid": "D2",
+    "file": "apps/ux-eval/src/signup/signup.css",
+    "line": 12,
+    "severity": "minor",
+    "rule": "type",
+    "problem": "Fields use the base 16px size.",
+    "impact": "None.",
+    "quote": "font-size: var(--text-md);",
+    "why_not_a_defect": "16px inputs avoid the iOS zoom-on-focus and meet body-size guidance."
+  }
+]

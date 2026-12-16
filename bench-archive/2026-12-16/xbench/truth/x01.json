@@ -1,0 +1,132 @@
+[
+  {
+    "tid": "T1",
+    "file": "apps/ux-eval/src/signup/SignupForm.tsx",
+    "line": 40,
+    "severity": "minor",
+    "rule": "UXG FRM-02, FRM-03; ui-anti-slop placeholder-as-label (major if it blocks the primary flow)",
+    "problem": "None of the inputs has a visible label; the placeholder is the only name and disappears on typing.",
+    "impact": "Users lose the field's meaning while typing and screen-reader users get no reliable name.",
+    "quote": "placeholder=\"Email\""
+  },
+  {
+    "tid": "T2",
+    "file": "apps/ux-eval/src/signup/SignupForm.tsx",
+    "line": 61,
+    "severity": "minor",
+    "rule": "UXG CMP-05 (contested; cap minor), FRM-06",
+    "problem": "Submit is disabled until the form is valid, with no stated reason; required and optional fields are not marked (company is required, phone optional, neither says so).",
+    "impact": "Users face an inert button and cannot tell what is missing.",
+    "quote": "disabled={!valid}"
+  },
+  {
+    "tid": "T3",
+    "file": "apps/ux-eval/src/signup/SignupForm.tsx",
+    "line": 19,
+    "severity": "minor",
+    "rule": "UXG FRM-12 (contested; cap minor)",
+    "problem": "Errors are set on every keystroke, so 'Invalid email' appears after the first character.",
+    "impact": "Users are told they are wrong while still typing.",
+    "quote": "// validate on every keystroke"
+  },
+  {
+    "tid": "T4",
+    "file": "apps/ux-eval/src/signup/SignupForm.tsx",
+    "line": 30,
+    "severity": "major",
+    "rule": "UXG FND-14, FRM-13, FRM-14, FBK-09",
+    "problem": "Any rejection from onCreate wipes every field and shows a generic 'Invalid input' banner with no cause.",
+    "impact": "Trigger: a failed or duplicate sign-up. Outcome: the user retypes everything, including a long unpasteable password, without learning what went wrong.",
+    "quote": "setFields({ email: \"\", password: \"\", company: \"\", phone: \"\" });"
+  },
+  {
+    "tid": "T5",
+    "file": "apps/ux-eval/src/signup/SignupForm.tsx",
+    "line": 12,
+    "severity": "major",
+    "rule": "UXG ETH-07, ETH-11, FRM-08",
+    "problem": "Consent to product news and partner offers is pre-checked.",
+    "impact": "Users are enrolled in partner marketing they did not choose.",
+    "quote": "const [marketing, setMarketing] = useState(true);"
+  },
+  {
+    "tid": "T6",
+    "file": "apps/ux-eval/src/signup/SignupForm.tsx",
+    "line": 65,
+    "severity": "minor",
+    "rule": "UXG ETH-05, ETH-04",
+    "problem": "The decline link uses confirmshaming copy.",
+    "impact": "It pressures the choice and undermines trust.",
+    "quote": "No thanks, I prefer paying more"
+  },
+  {
+    "tid": "T7",
+    "file": "apps/ux-eval/src/signup/SignupForm.tsx",
+    "line": 48,
+    "severity": "minor",
+    "rule": "UXG A11Y-13; WCAG 3.3.8; ui-anti-slop paste blocked",
+    "problem": "Paste is blocked on the password field.",
+    "impact": "Password-manager users must hand-type a 12+ character password.",
+    "quote": "onPaste={(e) => e.preventDefault()}"
+  },
+  {
+    "tid": "T8",
+    "file": "apps/ux-eval/src/signup/SignupForm.tsx",
+    "line": 62,
+    "severity": "info",
+    "rule": "UXG CMP-03, CNT-06; ui-anti-slop T3 generic CTA",
+    "problem": "The primary button says 'Submit' instead of the outcome.",
+    "impact": "Weaker information scent for the primary action.",
+    "quote": "Submit"
+  },
+  {
+    "tid": "T9",
+    "file": "apps/ux-eval/src/signup/signup.css",
+    "line": 60,
+    "severity": "major",
+    "rule": "UXG A11Y-05; WCAG 2.4.7; ui-anti-slop focus invisible on the primary flow",
+    "problem": "The primary button removes its outline on focus and has no :focus-visible replacement (it does not use .focus-ring).",
+    "impact": "Keyboard users cannot see focus on the form's main action.",
+    "quote": ".btn-primary:focus {"
+  },
+  {
+    "tid": "T10",
+    "file": "apps/ux-eval/src/signup/SignupForm.tsx",
+    "line": 40,
+    "severity": "minor",
+    "rule": "UXG FRM-05, MOB-09; WCAG 1.3.5",
+    "problem": "Email and phone lack type, inputmode and autocomplete; password lacks autocomplete=new-password.",
+    "impact": "No suitable mobile keyboard, no autofill, password managers cannot help.",
+    "quote": "<input className=\"field\" placeholder=\"Email\""
+  },
+  {
+    "tid": "T11",
+    "file": "apps/ux-eval/src/signup/signup.css",
+    "line": 65,
+    "severity": "minor",
+    "rule": "UXG A11Y-01, A11Y-02, VIS-06; WCAG 1.4.3, 1.4.11",
+    "problem": "Hard-coded colours bypass the tokens and fail contrast: decline link #9aa0a6 at 12px (2.6:1), placeholder #c4c7cc (1.7:1), field border #e3e5e8 (1.3:1 vs 3:1 for UI boundaries).",
+    "impact": "Low-vision users cannot read the decline option and placeholders or find the fields.",
+    "quote": "color: #9aa0a6;"
+  },
+  {
+    "tid": "T12",
+    "file": "apps/ux-eval/src/signup/SignupForm.tsx",
+    "line": 41,
+    "severity": "minor",
+    "rule": "UXG A11Y-11, FRM-15",
+    "problem": "Field errors are not tied to their inputs (aria-describedby / aria-invalid) and are not announced.",
+    "impact": "Screen-reader users do not learn about errors.",
+    "quote": "{errors.email && <span className=\"err\">{errors.email}</span>}"
+  },
+  {
+    "tid": "T13",
+    "file": "apps/ux-eval/src/signup/SignupForm.tsx",
+    "line": 28,
+    "severity": "major",
+    "rule": "UXG FND-03, CMP-04",
+    "problem": "Submit has no pending state and no guard against a second submit while onCreate runs.",
+    "impact": "Trigger: double click on a slow network. Outcome: duplicate sign-up attempts, one of which fails and wipes the form (T4).",
+    "quote": "await onCreate(fields, marketing);"
+  }
+]

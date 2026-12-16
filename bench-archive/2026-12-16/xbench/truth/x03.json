@@ -1,0 +1,92 @@
+[
+  {
+    "tid": "T1",
+    "file": "apps/ux-eval/src/assistant/ChatAssistant.tsx",
+    "line": 25,
+    "severity": "major",
+    "rule": "UXG AI-29, AI-30, AI-31, AI-32",
+    "problem": "A prompt matching a regex sends an email to every customer at once, with no preview, confirmation or undo; the body is the raw prompt.",
+    "impact": "Trigger: 'should I email all customers about the delay?'. Outcome: that sentence goes to the whole customer base.",
+    "quote": "const sent = await agent.sendEmailToAllCustomers(\"Update from us\", prompt);"
+  },
+  {
+    "tid": "T2",
+    "file": "apps/ux-eval/src/assistant/ChatAssistant.tsx",
+    "line": 17,
+    "severity": "minor",
+    "rule": "UXG AI-16 (nngroup-only)",
+    "problem": "The effect has no dependency list, so every streamed token and keystroke scrolls to the bottom.",
+    "impact": "Users cannot read the start of a long answer while it streams.",
+    "quote": "bottom.current?.scrollIntoView();"
+  },
+  {
+    "tid": "T3",
+    "file": "apps/ux-eval/src/assistant/ChatAssistant.tsx",
+    "line": 54,
+    "severity": "minor",
+    "rule": "UXG AI-05, AI-24, AI-06",
+    "problem": "The empty state offers no prompt suggestions and does not say what the assistant can access or do (including sending email).",
+    "impact": "Users do not learn the assistant's scope or that it can act.",
+    "quote": "placeholder=\"Ask me anything\""
+  },
+  {
+    "tid": "T4",
+    "file": "apps/ux-eval/src/assistant/ChatAssistant.tsx",
+    "line": 53,
+    "severity": "minor",
+    "rule": "UXG AI-17",
+    "problem": "A generic disclaimer replaces contextual caveats next to risky outputs and actions.",
+    "impact": "The notice is ignored through habituation.",
+    "quote": "AI may make mistakes. Check important info."
+  },
+  {
+    "tid": "T5",
+    "file": "apps/ux-eval/src/assistant/ChatAssistant.tsx",
+    "line": 43,
+    "severity": "minor",
+    "rule": "UXG AI-26; WCAG 2.4.6",
+    "problem": "The section heading is a sparkle emoji with no text.",
+    "impact": "Nobody can tell what the panel is from its heading.",
+    "quote": "<h2>✨</h2>"
+  },
+  {
+    "tid": "T6",
+    "file": "apps/ux-eval/src/assistant/ChatAssistant.tsx",
+    "line": 20,
+    "severity": "major",
+    "rule": "UXG AI-15, FND-03, CMP-04",
+    "problem": "While a reply streams there is no progress indicator and no stop control; Go and Enter stay active, so prompts can be sent concurrently, including empty ones.",
+    "impact": "Trigger: a slow model. Outcome: an empty bubble with no feedback and interleaved replies.",
+    "quote": "async function ask() {"
+  },
+  {
+    "tid": "T7",
+    "file": "apps/ux-eval/src/assistant/ChatAssistant.tsx",
+    "line": 54,
+    "severity": "minor",
+    "rule": "UXG A11Y-06, FRM-02",
+    "problem": "The message textarea has no label; the placeholder is its only name.",
+    "impact": "Screen-reader users hear an unnamed text area.",
+    "quote": "<textarea"
+  },
+  {
+    "tid": "T8",
+    "file": "apps/ux-eval/src/assistant/ChatAssistant.tsx",
+    "line": 29,
+    "severity": "minor",
+    "rule": "UXG AI-40, FBK-09, FND-14",
+    "problem": "A failed stream or send is unhandled: the empty assistant bubble stays, the prompt is already cleared, and no retry is offered.",
+    "impact": "Users lose their prompt and get no explanation.",
+    "quote": "await agent.stream(prompt, (t) =>"
+  },
+  {
+    "tid": "T9",
+    "file": "apps/ux-eval/src/assistant/ChatAssistant.tsx",
+    "line": 56,
+    "severity": "info",
+    "rule": "UXG CMP-03, CNT-06",
+    "problem": "The send button is labelled 'Go'.",
+    "impact": "Weaker information scent; 'Send' says what happens.",
+    "quote": "Go"
+  }
+]

@@ -1,0 +1,24 @@
+[
+  {
+    "tid": "D1",
+    "file": "apps/ux-eval/src/orders/OrdersTable.tsx",
+    "line": 43,
+    "severity": "minor",
+    "rule": "feedback",
+    "problem": "A toast reports 'View saved'.",
+    "impact": "None.",
+    "quote": "<div role=\"status\" aria-live=\"polite\" className=\"toast\">",
+    "why_not_a_defect": "It is an always-mounted polite live region, shown only after saveView resolves, reports failure too, and clears after 4 s (FBK-05, FBK-06)."
+  },
+  {
+    "tid": "D2",
+    "file": "apps/ux-eval/src/orders/orders.css",
+    "line": 11,
+    "severity": "minor",
+    "rule": "targets",
+    "problem": "The Save view button is padded to 44px.",
+    "impact": "None.",
+    "quote": "min-height: 44px;",
+    "why_not_a_defect": "It meets the touch-target guidance; the button also has a visible focus ring via .focus-ring."
+  }
+]

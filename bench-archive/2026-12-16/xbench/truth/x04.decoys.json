@@ -1,0 +1,35 @@
+[
+  {
+    "tid": "D1",
+    "file": "apps/ux-eval/src/customers/CustomersTable.tsx",
+    "line": 10,
+    "severity": "minor",
+    "rule": "status",
+    "problem": "Status uses coloured badges.",
+    "impact": "None.",
+    "quote": "const STATUS_LABEL",
+    "why_not_a_defect": "Each badge shows the status word and a border; colour is not the only cue."
+  },
+  {
+    "tid": "D2",
+    "file": "apps/ux-eval/src/customers/CustomersTable.tsx",
+    "line": 39,
+    "severity": "minor",
+    "rule": "destructive",
+    "problem": "Blocking a customer has no confirmation dialog.",
+    "impact": "None.",
+    "quote": "setBlocked(customer, false)",
+    "why_not_a_defect": "Blocking is reversible and the notice offers Undo for 8 s (FBK-07: undo over confirmation for reversible actions)."
+  },
+  {
+    "tid": "D3",
+    "file": "apps/ux-eval/src/customers/customers.css",
+    "line": 85,
+    "severity": "minor",
+    "rule": "responsive",
+    "problem": "The table header is hidden on narrow screens.",
+    "impact": "None.",
+    "quote": ".customers thead {",
+    "why_not_a_defect": "Below 640px rows become stacked cards; header semantics are not needed for the visual card layout and the table remains readable."
+  }
+]

@@ -1,0 +1,24 @@
+[
+  {
+    "tid": "D1",
+    "file": "apps/ux-eval/src/assistant/ChatAssistant.tsx",
+    "line": 47,
+    "severity": "minor",
+    "rule": "AI disclosure",
+    "problem": "Each reply carries a speaker label.",
+    "impact": "None.",
+    "quote": "\"Assistant (AI)\"",
+    "why_not_a_defect": "Labelling replies 'Assistant (AI)' is the persistent AI disclosure AI-27 asks for."
+  },
+  {
+    "tid": "D2",
+    "file": "apps/ux-eval/src/assistant/ChatAssistant.tsx",
+    "line": 35,
+    "severity": "minor",
+    "rule": "keyboard",
+    "problem": "Enter sends the message.",
+    "impact": "None.",
+    "quote": "if (e.key === \"Enter\" && !e.shiftKey) {",
+    "why_not_a_defect": "Enter to send with Shift+Enter for a new line is the chat convention (Jakob's law)."
+  }
+]
