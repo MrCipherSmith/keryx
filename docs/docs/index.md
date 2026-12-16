@@ -53,6 +53,7 @@ the one that describes shipped behaviour.
 - [Use local SearXNG for agent web search](guides/use-local-searxng.md)
 - [Drive keryx from a bot or another product](guides/drive-keryx-remotely.md)
 - [Use Keryx Desktop from Telegram](guides/desktop-telegram.md)
+- [Use the assistant chat in Desktop](guides/assistant-chat.md)
 - [Answer a remote approval from a bot or another product](guides/answer-remote-approvals.md)
 - [Understand how the Team Hub fits together](team-hub.md)
 - [Run Keryx sessions on your machines from Team Hub (beta)](guides/team-hub-remote-sessions.md)

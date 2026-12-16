@@ -3466,8 +3466,11 @@ keryx assistant rights set [--expected-revision <n>] < rights.json
 bot token file holds a usable token: `true` or `false`, never the token), `chatId`
 (the Telegram chat id saved in `config.json`, from the moment it is saved and before
 the token too; `null` when none is saved or the file cannot be used), `sourcesCovered`,
-`sessions` (`sessionId`, `name`, `project`, `source`, `pendingCount`) and
-`pending`. The plain-text `status` shows the chat id as `Telegram chat: <id>` or
+`sessions` (`sessionId`, `name`, `project`, `source`, `pendingCount`),
+`projects` (every registered project and every live session's project, raw and
+sorted: the exact keys a per-project rights override matches, unlike the
+redacted and clipped `sessions[].project`; `null` when the project registry
+could not be read) and `pending`. The plain-text `status` shows the chat id as `Telegram chat: <id>` or
 `Telegram chat: (not set)`. `pending --json` prints the `pending` array: `id`, `sessionId`,
 `project`, `class`, `kind`, `tool`, `raisedAt`, `status`. Neither carries a
 token, a Telegram user id or the arguments of a request. `config show` does print
