@@ -54,6 +54,25 @@ struct Entry {
     title: String,
 }
 
+/// What `show_project_for_assistant` does for each [`OwnView`]; a pure choice so a test pins the wiring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OwnAction {
+    /// Only mark the view as used.
+    Touch,
+    /// Bring it forward through the rail's activation (review r2 F-008).
+    Activate,
+    /// Switch to the target as a rail switch would.
+    Switch,
+}
+
+fn own_action(own: OwnView) -> OwnAction {
+    match own {
+        OwnView::InFront => OwnAction::Touch,
+        OwnView::Hidden => OwnAction::Activate,
+        OwnView::Elsewhere => OwnAction::Switch,
+    }
+}
+
 /// The assistant chat's own view, for a `send_to_project` to a project (see `Inner::own_view`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OwnView {
@@ -698,11 +717,16 @@ fn release_and_close_view(app: &AppHandle, label: &str) {
     }
 }
 
+/// Choose and remove the views over the background cap; never the one driving the assistant chat (review r1 F-068).
+/// Lock order: the chat's lock, then the registry's, held together so an attach cannot move the owner between the
+/// read and the choice (review r3 highload F-002). The chat never takes the registry lock under its own, and the
+/// registry lock is never held while the chat's is taken, so the order has no inverse.
+fn evict_over_cap(chat: &crate::assistant_chat::AssistantChat, registry: &Mutex<Inner>, max: usize) -> Vec<String> {
+    chat.with_owner(|owner| registry.lock().unwrap().take_over_cap(max, owner))
+}
+
 fn close_over_cap(app: &AppHandle, state: &ProjectWindows) {
-    // The view driving the assistant chat is never closed this way (review r1 F-068). Read before the registry
-    // lock: the chat's lock is never taken under it.
-    let owner = app.state::<crate::assistant_chat::AssistantChat>().owner();
-    let doomed = state.inner.lock().unwrap().take_over_cap(MAX_BACKGROUND, owner.as_deref());
+    let doomed = evict_over_cap(&app.state::<crate::assistant_chat::AssistantChat>(), &state.inner, MAX_BACKGROUND);
     for label in doomed {
         release_and_close_view(app, &label);
     }
@@ -1049,16 +1073,16 @@ pub(crate) async fn show_project_for_assistant(app: AppHandle, owner: Webview, p
     let identity = open_identity(&app, &project);
     let (changed, label, cwd) = project_transition(app.clone(), move |app| {
         let own = app.state::<ProjectWindows>().inner.lock().unwrap().own_view(owner.label(), &identity);
-        let (changed, label) = match own {
-            OwnView::InFront => {
+        let (changed, label) = match own_action(own) {
+            OwnAction::Touch => {
                 app.state::<ProjectWindows>().inner.lock().unwrap().touch(owner.label());
                 (false, owner.label().to_owned())
             }
-            OwnView::Hidden => {
+            OwnAction::Activate => {
                 activate_project(app, &owner.window(), &owner)?;
                 (false, owner.label().to_owned())
             }
-            OwnView::Elsewhere => switch_project_view(app, &owner, &identity, false)?,
+            OwnAction::Switch => switch_project_view(app, &owner, &identity, false)?,
         };
         Ok((changed, label, identity))
     }).await?;
@@ -1504,6 +1528,28 @@ mod tests {
         assert_eq!(i.take_over_cap(0, Some("owner")), strings(&["older"]));
         assert!(i.by_label.contains_key("owner"), "the chat's view stays open");
         assert!(i.take_over_cap(0, Some("owner")).is_empty());
+    }
+
+    /// DEG-W2-001, r2 F-008: the `Hidden` arm activates the view (it was `touch` only on base).
+    #[test]
+    fn a_hidden_own_view_is_activated_not_touched() {
+        assert_eq!(own_action(OwnView::Hidden), OwnAction::Activate);
+        assert_eq!(own_action(OwnView::InFront), OwnAction::Touch);
+        assert_eq!(own_action(OwnView::Elsewhere), OwnAction::Switch);
+    }
+
+    /// DEG-W2-001, r1 F-068 and r3 highload F-002: the eviction reads the chat's owner itself and spares it.
+    #[test]
+    fn eviction_spares_the_owner_the_chat_reports() {
+        let chat = crate::assistant_chat::AssistantChat::default();
+        chat.own_for_test("owner");
+        let registry = Mutex::new(inner(&[
+            ("owner", "main", "/owner", "idle", 1), ("older", "main", "/older", "idle", 2),
+            ("front", "main", "/front", "idle", 4),
+        ], &[("main", "front")]));
+        let doomed = evict_over_cap(&chat, &registry, 0);
+        assert_eq!(doomed, strings(&["older"]), "the owner is spared though it is the oldest idle view");
+        assert!(registry.lock().unwrap().by_label.contains_key("owner"));
     }
 
     #[test]

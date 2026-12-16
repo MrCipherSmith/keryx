@@ -373,6 +373,9 @@ struct ChatInner {
     /// The start (`bridge::AppState::begin_start`) that made `owner` the owner: an older start never takes the chat
     /// from it, so ownership and launch follow the same order (review r1 F-026).
     owner_start: u64,
+    /// By view label: the newest start that view invoked (noted when invoked, not when its worker attaches), so a
+    /// superseded older start knows whether the same view has a newer one under way (review r3 logic F-002).
+    view_start: HashMap<String, u64>,
     info: Option<StartInfo>,
     pending: PendingRequests,
     /// By target project view label: the texts waiting for that view, oldest first.
@@ -403,6 +406,18 @@ impl ChatInner {
     /// Start `start` (from `bridge::AppState::begin_start`) of view `label` asks for the chat. Starts are numbered as
     /// they were invoked and only the newest one launches (an older one is refused as superseded), so the chat goes to
     /// the newest start whatever order their workers reach it in; an older one that comes late takes nothing.
+    fn note_start(&mut self, label: &str, start: u64) {
+        let newest = self.view_start.entry(label.to_string()).or_insert(0);
+        *newest = (*newest).max(start);
+    }
+
+    /// Whether a superseded `start` of view `label` tells its view that `owner` has the chat. Not when the view owns
+    /// it, and not when the view has invoked a newer start: its listener then belongs to that newer connection, which
+    /// must not take a detach meant for the older one (its own start answers START_OVERTAKEN instead).
+    fn tells_superseded(&self, label: &str, start: u64, owner: &str) -> bool {
+        owner != label && self.view_start.get(label).map_or(true, |newest| *newest <= start)
+    }
+
     fn attach(&mut self, label: &str, start: u64) -> Attach {
         if let Some(owner) = self.owner.as_ref().filter(|_| start < self.owner_start) {
             return Attach::Superseded { owner: owner.clone() };
@@ -633,6 +648,7 @@ impl ChatInner {
     /// was sent for one it never took, unknown for one it took. A text its session already queued was answered
     /// when it was queued; nothing more is said about it.
     fn view_closed(&mut self, label: &str) {
+        self.view_start.remove(label);
         if self.owner.as_deref() == Some(label) {
             self.owner = None;
         }
@@ -720,6 +736,24 @@ impl AssistantChat {
     /// The project view that drives the chat now; `projects` never closes it to keep the background under its cap.
     pub(crate) fn owner(&self) -> Option<String> {
         self.inner.lock().unwrap().owner.clone()
+    }
+
+    /// Run `f` with the owner while the chat's lock is held, so the owner cannot change under `f`. Lock order: the
+    /// chat's lock comes before the project registry's, never the reverse; `projects` takes the registry inside `f`
+    /// and nothing here takes the registry (review r3 highload F-002).
+    pub(crate) fn with_owner<R>(&self, f: impl FnOnce(Option<&str>) -> R) -> R {
+        let inner = self.inner.lock().unwrap();
+        f(inner.owner.as_deref())
+    }
+
+    #[cfg(test)]
+    fn is_locked(&self) -> bool {
+        self.inner.try_lock().is_err()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn own_for_test(&self, label: &str) {
+        self.inner.lock().unwrap().attach(label, 1);
     }
 
     /// Called by `projects` whenever a project view is released.
@@ -876,17 +910,23 @@ fn start_answer(start: StartInfo, attached: bool, pending_requests: Vec<String>)
 pub async fn assistant_acp_start(app: AppHandle, webview: Webview) -> Result<AssistantStartInfo, String> {
     let label = webview.label().to_string();
     let start = app.state::<AppState>().begin_start(CHANNEL);
+    app.state::<AssistantChat>().inner.lock().unwrap().note_start(&label, start);
     tauri::async_runtime::spawn_blocking(move || {
         let chat = app.state::<AssistantChat>();
         // The owner is set before a launch so the first lines already reach it.
-        let attached = chat.inner.lock().unwrap().attach(&label, start);
+        let (attached, tell) = {
+            let mut inner = chat.inner.lock().unwrap();
+            let attached = inner.attach(&label, start);
+            let tell = matches!(&attached, Attach::Superseded { owner } if inner.tells_superseded(&label, start, owner));
+            (attached, tell)
+        };
         match attached {
             Attach::Owner { previous: Some(previous) } => {
                 let _ = app.emit_to(previous.as_str(), DETACHED_EVENT, serde_json::json!({ "owner": label }));
             }
             Attach::Owner { previous: None } => {}
             Attach::Superseded { owner } => {
-                if owner != label {
+                if tell {
                     let _ = app.emit_to(label.as_str(), DETACHED_EVENT, serde_json::json!({ "owner": owner }));
                 }
                 return Err(START_OVERTAKEN.to_string());
@@ -1545,11 +1585,13 @@ mod tests {
 
     // ---- flow 542 (T8): deferred minors of the flow 541 review ----
 
-    /// R1 F-023/F-078: an agent line is read without the chat's lock (a streamed line can be as large as a frame, and
-    /// the sync send and report commands wait on that lock); under it the line is only applied. A notification is no
-    /// request even when its params carry an `id`.
+    /// R1 F-023/F-078: an agent line is read before the chat's lock is taken (a streamed line can be as large as a
+    /// frame, and the sync send and report commands wait on that lock); under it the line is only applied. This test
+    /// pins the classification and that applying it does what parsing under the lock did; that `agent_line` classifies
+    /// before locking is structural: `AgentLine::classify` is a free function with no access to the chat. A
+    /// notification is no request even when its params carry an `id`.
     #[test]
-    fn assistant_agent_lines_are_classified_without_the_chat_lock() {
+    fn assistant_agent_lines_classify_then_apply_as_reading_them_under_the_lock_did() {
         let chat = Mutex::new(ChatInner::default());
         let lines = [
             permission_line(json!(7)),
@@ -1560,9 +1602,7 @@ mod tests {
             json!({"jsonrpc":"2.0","method":"session/update","params":{"id":3}}).to_string(),
             "not json".to_string(),
         ];
-        let held = chat.lock().unwrap();
         let kinds: Vec<AgentLine> = lines.iter().map(|line| AgentLine::classify(line)).collect();
-        drop(held);
         assert_eq!(
             kinds,
             vec![
@@ -1584,6 +1624,39 @@ mod tests {
         }
         assert_eq!(inner.handover(), vec![lines[0].clone()]);
         assert_eq!(inner.attention_now(), Attention { pending: 1, turn: false }, "the turn's own answer ended it");
+    }
+
+    /// Review r3 logic F-002: view A invokes start 1, view B start 2, then A reconnects with start 3. Start 1 lands
+    /// after B took the chat and is superseded; the detach it would send reaches A's newer connection, which would
+    /// drop its client. A view with a newer start under way is not told; one without is.
+    #[test]
+    fn a_superseded_start_does_not_detach_a_view_that_has_a_newer_start() {
+        let mut inner = ChatInner::default();
+        inner.note_start("project-1", 1);
+        inner.note_start("project-2", 2);
+        inner.note_start("project-1", 3);
+        assert_eq!(inner.attach("project-2", 2), Attach::Owner { previous: None });
+        assert_eq!(inner.attach("project-1", 1), Attach::Superseded { owner: "project-2".into() });
+        assert!(!inner.tells_superseded("project-1", 1, "project-2"), "start 3 of the same view is under way");
+        // Without a newer start of its own the view is told, as before; the owner's own view never is.
+        inner.note_start("project-3", 1);
+        assert!(inner.tells_superseded("project-3", 1, "project-2"));
+        assert!(!inner.tells_superseded("project-2", 1, "project-2"));
+        // A closed view forgets its starts.
+        inner.view_closed("project-1");
+        assert!(inner.tells_superseded("project-1", 1, "project-2"));
+    }
+
+    /// Review r3 highload F-002: `with_owner` keeps the chat's lock for the whole of `f`, so an attach cannot move the
+    /// owner between the read and what `projects` chooses from it.
+    #[test]
+    fn with_owner_holds_the_chat_lock_while_it_runs() {
+        let chat = AssistantChat::default();
+        chat.own_for_test("project-1");
+        assert!(!chat.is_locked());
+        let seen = chat.with_owner(|owner| (owner.map(str::to_owned), chat.is_locked()));
+        assert_eq!(seen, (Some("project-1".to_string()), true));
+        assert!(!chat.is_locked());
     }
 
     /// R1 F-026/F-069: two views start the chat at about the same moment. The chat goes to the newest start, the one
