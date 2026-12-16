@@ -123,6 +123,12 @@ describe("import layering (no account-layer cycle through the commands layer)", 
     }
   });
 
+  test("the registry imports no commands/ module and the curated list it reads is a leaf (ARC-R3-W5-F-002)", () => {
+    expect(runtimeImports("provider-registry.ts")).toEqual(["./curated-model-lists"]);
+    expect(runtimeImports("curated-model-lists.ts")).toEqual([]);
+    expect(runtimeImports(path.join("..", "commands", "curated-model-lists.ts"))).toEqual(["../lib/curated-model-lists"]);
+  });
+
   test("the record leaf reads auth.json and nothing else, so the grant store and catalogue can import it without a cycle", () => {
     expect(runtimeImports("provider-account-records.ts")).toEqual(["./shell-config"]);
   });

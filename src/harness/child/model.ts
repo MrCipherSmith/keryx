@@ -24,7 +24,8 @@
 // (and `providerClass`, its user-data-dir binding) reads the custom providers and
 // stored accounts of the dir its wiring passes — flow 542, accounts are classified
 // by their stored type.
-import { OPENAI_COMPAT_PROVIDERS, providerByName } from "../../commands/providers";
+import { providerByName } from "../../commands/providers";
+import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
 import { providerTypeOf } from "../../lib/provider-accounts";
 import { axesOf } from "../policy/ranks";
 import type { PolicyProfile } from "../policy/types";

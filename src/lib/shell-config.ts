@@ -378,12 +378,12 @@ export function saveApiKey(envKey: string, value: string, dir?: string): void {
   updateShellConfig((current) => ({ ...current, apiKeys: { ...(current.apiKeys ?? {}), [envKey]: value } }), dir);
 }
 
-/** Persist a user-selected endpoint without overwriting other providers. */
 /** `config` with `baseUrls[provider]` set: the one statement of where a saved endpoint lives. */
 export function withProviderBaseUrl(config: ShellConfig, provider: string, baseUrl: string): ShellConfig {
   return { ...config, baseUrls: { ...(config.baseUrls ?? {}), [provider]: baseUrl } };
 }
 
+/** Persist a user-selected endpoint without overwriting other providers. */
 export function saveProviderBaseUrl(provider: string, baseUrl: string, dir?: string): void {
   updateShellConfig((current) => withProviderBaseUrl(current, provider, baseUrl), dir);
 }

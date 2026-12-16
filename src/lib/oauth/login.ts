@@ -144,7 +144,7 @@ export async function loginDeviceCode(input: DeviceLoginInput): Promise<DeviceLo
     const saved = saveOAuthGrantIf(
       input.provider,
       grantFromTokens("device-code", tokens, input.now),
-      { account: further, ...(apiBaseUrl !== undefined ? { baseUrl: apiBaseUrl } : {}) },
+      { account: further, replaceApiKey: true, ...(apiBaseUrl !== undefined ? { baseUrl: apiBaseUrl } : {}) },
       input.dir,
     );
     if (saved === "account-removed") {

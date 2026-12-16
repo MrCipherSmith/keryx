@@ -5,8 +5,9 @@
 // Flow 542: a grant is keyed by provider id, so every account of a type keeps its
 // own (`oauthGrants["openai-codex-2"]`). The legacy `openai` key is an alias of
 // the FIRST ChatGPT account only; JWT metadata enrichment applies to every
-// `openai-codex`-type account. `provider-accounts` imports this module back, so
-// its helpers are called inside functions only, never at module top level.
+// `openai-codex`-type account. Account types come from the leaf
+// `../provider-account-records`, never from `provider-accounts` (which imports
+// this module), so there is no import cycle.
 import { codexTokenMetadata } from "./openai-token";
 import { ownAccountRecord, providerTypeOf } from "../provider-account-records";
 import { loadShellConfig, noteSavedCredentialEnv, updateShellConfig, withProviderBaseUrl, type ShellConfig } from "../shell-config";
@@ -30,9 +31,13 @@ const CODEX_TYPE = "openai-codex";
 /** The pre-subscription key of the first ChatGPT account's grant. */
 const LEGACY_CODEX_KEY = "openai";
 
-/** Whether `provider` is the FIRST `openai-codex` account, the only one the legacy `openai` key belongs to. */
-function isFirstCodexAccount(provider: string, dir?: string): boolean {
-  return provider === CODEX_TYPE && providerTypeOf(provider, dir) === CODEX_TYPE;
+/**
+ * Whether `provider` is the FIRST `openai-codex` account in `config`, the only
+ * one the legacy `openai` key belongs to. The one body of this rule: the loader,
+ * the guarded write and the delete all decide it here, over a config they hold.
+ */
+function isFirstCodexIn(config: ShellConfig, provider: string): boolean {
+  return provider === CODEX_TYPE && (ownAccountRecord(config.providerAccounts, provider)?.type ?? provider) === CODEX_TYPE;
 }
 
 /** `provider`'s stored grant in `config`, the first ChatGPT account's legacy key included; read from `config` alone. */
@@ -41,9 +46,7 @@ function storedGrantIn(config: ShellConfig, provider: string): OAuthGrant | unde
   if (grants === undefined) return undefined;
   const own = Object.hasOwn(grants, provider) ? grants[provider] : undefined;
   if (own !== undefined) return own;
-  const firstCodex = provider === CODEX_TYPE &&
-    (ownAccountRecord(config.providerAccounts, provider)?.type ?? provider) === CODEX_TYPE;
-  return firstCodex ? grants[LEGACY_CODEX_KEY] : undefined;
+  return isFirstCodexIn(config, provider) ? grants[LEGACY_CODEX_KEY] : undefined;
 }
 
 /** Whether `provider`'s grant is a ChatGPT token whose JWT carries the account id and expiry. */
@@ -83,6 +86,12 @@ export interface OAuthGrantWriteGuard {
   expected?: Pick<OAuthGrant, "access" | "refresh">;
   /** An endpoint saved under `provider` in the same write (the Copilot plan endpoint). */
   baseUrl?: string;
+  /**
+   * A new device login: drop the account record's own API key in the same write,
+   * so the grant just obtained is the credential and not shadowed by the key
+   * (`accountCredential` reads a stored key first).
+   */
+  replaceApiKey?: boolean;
 }
 
 export type OAuthGrantWriteOutcome = "saved" | "account-removed" | "grant-changed" | "failed";
@@ -114,7 +123,12 @@ export function saveOAuthGrantIf(
         return undefined;
       }
     }
-    const next = { ...current, oauthGrants: { ...(current.oauthGrants ?? {}), [provider]: grant } };
+    let next: ShellConfig = { ...current, oauthGrants: { ...(current.oauthGrants ?? {}), [provider]: grant } };
+    const record = ownAccountRecord(current.providerAccounts, provider);
+    if (guard.replaceApiKey === true && record?.apiKey !== undefined) {
+      const { apiKey: _replaced, ...rest } = record;
+      next = { ...next, providerAccounts: { ...current.providerAccounts, [provider]: rest } };
+    }
     return guard.baseUrl !== undefined ? withProviderBaseUrl(next, provider, guard.baseUrl) : next;
   }, dir);
   if (refused !== undefined) return refused;
@@ -124,7 +138,7 @@ export function saveOAuthGrantIf(
 export function deleteOAuthGrant(provider: string, dir?: string): void {
   updateShellConfig((current) => {
     const existing = { ...(current.oauthGrants ?? {}) };
-    const withLegacy = isFirstCodexAccount(provider, dir);
+    const withLegacy = isFirstCodexIn(current, provider);
     if (existing[provider] === undefined && !(withLegacy && existing[LEGACY_CODEX_KEY] !== undefined)) {
       return undefined;
     }

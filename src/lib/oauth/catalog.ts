@@ -4,8 +4,8 @@
 // login, and DeepSeek subscription OAuth are not in this file as grants.
 
 import type { OAuthGrantMethod } from "./grants";
-// Import cycle (through `commands/providers`): used only inside functions.
-import { providerTypeOf } from "../provider-account-records";
+// Leaf over auth.json; no cycle.
+import { accountRecord, isFurtherRecord, providerTypeOf } from "../provider-account-records";
 
 export type AuthMethodKind = "none" | "api-key" | "device-code" | "oauth-pkce-loopback" | "cloud-credentials";
 
@@ -118,8 +118,8 @@ export const PROVIDER_AUTH_CATALOG: readonly ProviderAuthCatalog[] = [
 export function authCatalogEntry(provider: string, dir?: string): ProviderAuthCatalog | undefined {
   const direct = PROVIDER_AUTH_CATALOG.find((entry) => entry.provider === provider);
   if (direct !== undefined) return direct;
-  const type = providerTypeOf(provider, dir);
-  return type === provider ? undefined : PROVIDER_AUTH_CATALOG.find((entry) => entry.provider === type);
+  const record = accountRecord(provider, dir);
+  return isFurtherRecord(record, provider) ? PROVIDER_AUTH_CATALOG.find((entry) => entry.provider === record.type) : undefined;
 }
 
 export function catalogMethods(provider: string, dir?: string): readonly AuthMethodKind[] {

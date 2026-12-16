@@ -8,6 +8,7 @@ import { createNativeSessionServices } from "./native-services-production";
 import { createJobRegistry } from "../harness/tool/builtin/background-job-registry";
 import { executeTasksIntegration } from "./commands/tasks-integrations";
 import { addProviderAccount } from "../lib/provider-accounts";
+import { saveProviderBaseUrl } from "../lib/shell-config";
 
 const roots: string[] = []; const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
@@ -90,4 +91,26 @@ test("a further account binds its own key, never the first account's, and is not
     ["cloud:keyed", keyed, "test-only-second"],
   ]);
   expect(driver.unavailable).toEqual([{ candidateId: "cloud:keyless", label: keyless, state: "not-configured" }]);
+});
+
+// ARC-R3-W9-F-001: an account's endpoint is decided once (its saved endpoint, else the TYPE's env override read from the
+// binding's own env); a variable named after the account id is consulted by no surface.
+test("a further account takes its saved endpoint, else the type's env override, never one named after its id", async () => {
+  const f = await fixture();
+  const plain = addProviderAccount("deepseek", { apiKey: "test-only-second" }, f.configDir);
+  const saved = addProviderAccount("deepseek", { apiKey: "test-only-third" }, f.configDir);
+  saveProviderBaseUrl(saved, "https://saved.example.test", f.configDir);
+  const env = {
+    DEEPSEEK_API_KEY: "test-only-first",
+    KERYX_DEEPSEEK_BASE_URL: "https://type-override.example.test",
+    [`KERYX_${plain.replace("-", "_").toUpperCase()}_BASE_URL`]: "https://account-named.example.test",
+  };
+  const driver = createNativeProviderServices({ configDir: f.configDir, fetch: globalThis.fetch, env,
+    candidates: [candidate("cloud:first", "deepseek", "deepseek-chat"), candidate("cloud:plain", plain, "deepseek-chat"), candidate("cloud:saved", saved, "deepseek-chat")],
+    bindings: [bound("deepseek", "deepseek-chat"), bound(plain, "deepseek-chat"), bound(saved, "deepseek-chat")] });
+  expect(driver.bindings.map((row) => [row.candidateId, row.provider.baseUrl])).toEqual([
+    ["cloud:first", "https://type-override.example.test"],
+    ["cloud:plain", "https://type-override.example.test"],
+    ["cloud:saved", "https://saved.example.test"],
+  ]);
 });

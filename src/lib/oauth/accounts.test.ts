@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { mergeLiveCodexModels } from "../../commands/live-codex-models";
 import { fetchOpenAiCodexCatalog } from "../../commands/subscription-models";
-import { addProviderAccount, removeProviderAccount } from "../provider-accounts";
+import { accountApiKey, accountCredentialEnv, addProviderAccount, removeProviderAccount } from "../provider-accounts";
 import { loadShellConfig } from "../shell-config";
 import { COPILOT_TOKEN_URL } from "./copilot";
 import type { OAuthFetch } from "./device-code";
@@ -386,6 +386,41 @@ describe("an account removed while its token refresh is in flight", () => {
     expect(loadShellConfig(dir).oauthGrants?.grok).toEqual(replaced);
   });
 
+  // Each half of the usable-replacement test decides one case (review finding
+  // TST-R3-W2-F-001): "already expired" is the only thing that refuses a
+  // replacement without a refresh token; "due for a refresh" is the only thing
+  // that refuses one that has not expired yet.
+  async function refreshRacedBy(replacement: OAuthGrant): Promise<{ outcome: Promise<unknown>; dir: string }> {
+    const dir = configDir();
+    saveOAuthGrant("grok", expiredGrant("grok-old", "grok-old-refresh"), dir);
+    const held = gate();
+    const inFlight = arrival();
+    const { fetch } = recordingFetch(async () => {
+      inFlight.seen();
+      await held.wait;
+      return Response.json({ access_token: "grok-rotated", refresh_token: "grok-next", expires_in: 3600 });
+    });
+    const pending = refreshProviderGrant("grok", { fetch, now: () => NOW }, dir);
+    await inFlight.reached;
+    saveOAuthGrant("grok", replacement, dir);
+    held.open();
+    return { outcome: pending, dir };
+  }
+
+  test("a replacement that is expired and has no refresh token is not adopted", async () => {
+    const replaced: OAuthGrant = { method: "device-code", access: "grok-other", expires: NOW - 1000, obtainedAt: new Date(NOW - 3_600_000).toISOString() };
+    const { outcome, dir } = await refreshRacedBy(replaced);
+    await expect(outcome).rejects.toThrow("login changed during token refresh");
+    expect(loadShellConfig(dir).oauthGrants?.grok).toEqual(replaced);
+  });
+
+  test("a replacement that has not expired but is inside the refresh skew is not adopted", async () => {
+    const replaced = expiredGrant("grok-other", "grok-other-refresh", { expires: NOW + 30_000 });
+    const { outcome, dir } = await refreshRacedBy(replaced);
+    await expect(outcome).rejects.toThrow("login changed during token refresh");
+    expect(loadShellConfig(dir).oauthGrants?.grok).toEqual(replaced);
+  });
+
   // Each half of the token compare decides one case: a Copilot refresh token is
   // the GitHub token, which a refresh never rotates (review finding TST-R2-W2-F-001).
   test("a Copilot grant replaced meanwhile with the same GitHub token and a new access token is not overwritten", async () => {
@@ -705,6 +740,29 @@ describe("an account removed while its device login waits for the code", () => {
 
     expect(result).toEqual({ ok: false, error: `${second} was removed while signing in; nothing was saved.` });
     expect(loadShellConfig(dir).oauthGrants?.[second]).toBeUndefined();
+  });
+
+  // LOG-R3-W10-F-001: a key stored on the account used to win over a newer device
+  // grant, so the login reported success and every request kept the old key.
+  test("a device login on an account that holds an API key makes the new grant the credential", async () => {
+    const dir = configDir();
+    const second = addProviderAccount("github-copilot", { apiKey: "test-only-old-key" }, dir);
+    const { fetch } = recordingFetch((url) => {
+      if (url.includes("/login/device/code")) {
+        return Response.json({ device_code: "dev", user_code: "WXYZ-9", verification_uri: "https://github.com/login/device", interval: 1, expires_in: 60 });
+      }
+      if (url.includes("/login/oauth/access_token")) return Response.json({ access_token: "ghu_second" });
+      if (url === COPILOT_TOKEN_URL) {
+        return Response.json({ token: "copilot-second", refresh_in: 1500, endpoints: { api: "https://api.individual.githubcopilot.com" } });
+      }
+      return Response.json({ error: "unexpected" }, { status: 500 });
+    });
+
+    const result = await loginDeviceCode({ provider: second, fetch, dir, sleep: async () => {}, onChallenge: () => {} });
+
+    expect(result).toEqual({ ok: true, provider: second });
+    expect(accountApiKey(second, dir)).toBeUndefined();
+    expect(accountCredentialEnv(second, {}, dir).GITHUB_COPILOT_TOKEN).toBe("copilot-second");
   });
 
   test("a first-account login, which has no record to lose, still saves", async () => {

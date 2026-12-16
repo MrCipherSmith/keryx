@@ -88,6 +88,23 @@ describe("makeProvider — API-key accounts", () => {
     expect(Object.values(process.env)).not.toContain(SECOND_KEY);
   });
 
+  // LOG-R3-W9-F-001: a further account used to read the type's endpoint override from
+  // ambient process.env while the first account read it from the env it was given.
+  test("both accounts of a type read the type's endpoint override from the env the construction was given", async () => {
+    const dir = configDir();
+    saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, dir);
+    const second = addProviderAccount("deepseek", { apiKey: SECOND_KEY }, dir);
+    expect(process.env.KERYX_DEEPSEEK_BASE_URL).toBeUndefined();
+    const env = { ...envWithSavedApiKeys({}, dir), KERYX_DEEPSEEK_BASE_URL: "https://override.example.test" };
+    for (const name of ["deepseek", second]) {
+      const capture = capturingFetch();
+      const provider = makeProvider(name, "deepseek-chat", { fetch: capture.fetch, configDir: dir, env });
+      await drain(provider, request(name, "deepseek-chat"));
+      expect(capture.calls).toHaveLength(1);
+      expect(capture.calls[0]!.url.startsWith("https://override.example.test")).toBe(true);
+    }
+  });
+
   test("a second account without a key is the offline FakeProvider, never the first account's key", async () => {
     const dir = configDir();
     const second = addProviderAccount("deepseek", {}, dir);

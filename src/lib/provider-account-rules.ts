@@ -6,10 +6,11 @@
 // `./provider-accounts`; this module only composes its exports.
 import { loadOAuthGrant } from "./oauth/grants";
 import {
-  accountCredentialEnv,
   addProviderAccount,
   isAccountableType,
   listProviderAccounts,
+  ownAccountCredential,
+  type AccountCredential,
   ProviderAccountError,
   removeProviderAccount,
 } from "./provider-accounts";
@@ -33,11 +34,16 @@ export function isEndpointLockedType(type: string): boolean {
  * account with none, for the first account of a type and for any other id.
  */
 export function furtherAccountCredential(id: string, dir?: string): string | undefined {
-  // Over an empty env the only value `accountCredentialEnv` can set is the account's own.
-  for (const value of Object.values(accountCredentialEnv(id, {}, dir))) {
-    if (typeof value === "string" && value.length > 0) return value;
-  }
-  return undefined;
+  return furtherAccountCredentialSource(id, dir)?.value;
+}
+
+/**
+ * {@link furtherAccountCredential} with where the value is stored, as the account
+ * layer chose it (`ownAccountCredential`): the one decision, so a caller never
+ * re-reads the record to learn whether it got a key or a grant's access token.
+ */
+export function furtherAccountCredentialSource(id: string, dir?: string): AccountCredential | undefined {
+  return ownAccountCredential(id, dir);
 }
 
 /** Whether further account `id` is signed in on its own: its own key, or a grant saved under its id. */

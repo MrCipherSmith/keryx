@@ -41,6 +41,14 @@ export function providerAccountName(id: string, dir?: string): string {
  * statement of the rule (review finding ARC-W2-F-008).
  */
 export function isFurtherAccount(id: string, dir?: string): boolean {
-  const record = accountRecord(id, dir);
+  return isFurtherRecord(accountRecord(id, dir), id);
+}
+
+/**
+ * {@link isFurtherAccount} over a record already in hand (inside a config write,
+ * where the record must come from the config being written): present and of a
+ * type other than `id`. The single body of the rule.
+ */
+export function isFurtherRecord(record: ProviderAccountRecord | undefined, id: string): record is ProviderAccountRecord {
   return record !== undefined && record.type !== id;
 }

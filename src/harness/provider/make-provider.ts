@@ -203,7 +203,7 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
       return new FakeProvider([]);
     }
     const extraHeaders = extraRequestHeaders(type);
-    const accountBaseUrl = opts.baseUrl === undefined && name !== type ? providerByName(name, opts.configDir)?.baseUrl : undefined;
+    const accountBaseUrl = opts.baseUrl === undefined && name !== type ? providerByName(name, opts.configDir, env)?.baseUrl : undefined;
     const resolvedBaseUrl = opts.baseUrl ?? accountBaseUrl ?? resolveProviderBaseUrl(compat, env);
     // MiniMax default preset (flow 268 T24): only when the provider carries
     // no EXPLICIT `reasoning` config of its own — see

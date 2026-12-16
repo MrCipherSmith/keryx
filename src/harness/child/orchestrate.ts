@@ -8,10 +8,13 @@
 // mapping, and quarantine itself.
 //
 // It adds NO new behavior and does not broaden any primitive's contract — it only
-// fixes the composition order and propagates denials. Pure and deterministic:
-// provider detection, the ledger, and `deps.idSeq`/`deps.clock` are all injected;
-// nothing here reads a clock/RNG, the network, `process.env`, or the filesystem,
-// and it never writes flow state (D-02 preserved — the parent owns completion).
+// fixes the composition order and propagates denials. Deterministic: provider
+// detection, the ledger, and `deps.idSeq`/`deps.clock` are all injected; nothing
+// here reads a clock/RNG, the network or `process.env`, and it never writes flow
+// state (D-02 preserved — the parent owns completion). The one filesystem seam
+// is the account classifier (`SubagentContext.providerClass`, default `providerClass` from
+// `./model`): it reads `auth.json` and `llm-providers.json` of the config dir it was
+// bound to, so a host with its own config dir passes `providerClassIn(dir)`.
 import { childRunModel, spawnChild } from "./spawn";
 import type { SpawnChildDeps, SpawnChildInput, SpawnChildRequest } from "./spawn";
 import type { RemainingBudgetLedger } from "./ledger";

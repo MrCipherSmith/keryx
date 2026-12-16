@@ -10,6 +10,7 @@ import { addProviderAccount, listProviderAccounts, renameProviderAccount } from 
 import {
   customProviderAccountRefusal,
   furtherAccountCredential,
+  furtherAccountCredentialSource,
   furtherAccountHasCredential,
   isEndpointLockedType,
   withNewProviderAccount,
@@ -51,6 +52,22 @@ describe("an account's own credential", () => {
     saveOAuthGrant(codex, grant("test-only-codex-access"), dir);
     expect(furtherAccountCredential(codex, dir)).toBeUndefined(); // codex reads no env key
     expect(furtherAccountHasCredential(codex, dir)).toBe(true);
+  });
+});
+
+describe("furtherAccountCredentialSource (ARC-R2-W5-F-002)", () => {
+  test("the credential arrives with where it is stored, decided in one place", () => {
+    const dir = tempDir();
+    const keyed = addProviderAccount("grok", { apiKey: "test-only-grok-key" }, dir);
+    const signedIn = addProviderAccount("grok", {}, dir);
+    saveOAuthGrant(signedIn, grant("test-only-grok-access"), dir);
+    const bare = addProviderAccount("grok", {}, dir);
+    expect(furtherAccountCredentialSource(keyed, dir)).toEqual({ value: "test-only-grok-key", source: "api-key" });
+    expect(furtherAccountCredentialSource(signedIn, dir)).toEqual({ value: "test-only-grok-access", source: "grant" });
+    expect(furtherAccountCredentialSource(bare, dir)).toBeUndefined();
+    expect(furtherAccountCredentialSource("grok", dir)).toBeUndefined();
+    expect(furtherAccountCredential(keyed, dir)).toBe("test-only-grok-key");
+    expect(furtherAccountCredential(signedIn, dir)).toBe("test-only-grok-access");
   });
 });
 

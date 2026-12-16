@@ -4,8 +4,8 @@ import { makeProvider } from "../../harness/provider/make-provider";
 import { loadShellConfig } from "../../lib/shell-config";
 import { providerByName } from "../providers";
 import { oauthEnvKeyFor } from "../../lib/oauth/grants";
-import { accountApiKey, isFurtherAccount, providerEnvKeys, providerTypeOf } from "../../lib/provider-accounts";
-import { furtherAccountCredential } from "../../lib/provider-account-rules";
+import { isFurtherAccount, providerEnvKeys, providerTypeOf } from "../../lib/provider-accounts";
+import { furtherAccountCredentialSource } from "../../lib/provider-account-rules";
 import type { ReviewAgentAdapterRequest } from "../../review/agents/types";
 import { createExternalBridgeClientFromEnv } from "../../review/agents/external-transport";
 import { requestBudgetFile } from "../../review/request-budget";
@@ -66,9 +66,8 @@ export function scopedProviderCredential(provider: string, configDir: string): S
   if (envKey === undefined) return undefined;
   if (isFurtherAccount(provider, configDir)) {
     // The account's own key or access token only, never the first account's.
-    const own = furtherAccountCredential(provider, configDir);
-    if (own === undefined) return undefined;
-    return { envKey, value: own, source: accountApiKey(provider, configDir) !== undefined ? "api-key" : "grant" };
+    const own = furtherAccountCredentialSource(provider, configDir);
+    return own === undefined ? undefined : { envKey, ...own };
   }
   const apiKey = saved.apiKeys?.[envKey];
   if (typeof apiKey === "string" && apiKey.length > 0) return { envKey, value: apiKey, source: "api-key" };

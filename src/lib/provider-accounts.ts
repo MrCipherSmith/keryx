@@ -20,7 +20,7 @@
 // imports `src/commands/` (review finding ARC-W1-F-005). Every record lookup is
 // by own property, so `constructor` or `__proto__` is never an account.
 import { loadOAuthGrant, oauthEnvKeyFor } from "./oauth/grants";
-import { isFurtherAccount, ownAccountRecord, providerAccountName, providerTypeOf } from "./provider-account-records";
+import { isFurtherAccount, isFurtherRecord, ownAccountRecord, providerAccountName, providerTypeOf } from "./provider-account-records";
 import { loadCustomCompatProviders } from "./provider-config";
 import { OPENAI_COMPAT_PROVIDERS } from "./provider-registry";
 import {
@@ -391,7 +391,7 @@ export function setProviderAccountKey(id: string, apiKey: string, dir?: string):
       refusal = `${id} is not a provider account`;
       return undefined;
     }
-    if (record.type === id) {
+    if (!isFurtherRecord(record, id)) {
       refusal = `${id} is the first account of its type: its key is the provider's own, not an account's`;
       return undefined;
     }
@@ -412,7 +412,7 @@ export function setProviderAccountKey(id: string, apiKey: string, dir?: string):
  */
 export function accountApiKey(id: string, dir?: string): string | undefined {
   const record = ownAccountRecord(storedAccounts(dir), id);
-  if (record === undefined || record.type === id) return undefined;
+  if (!isFurtherRecord(record, id)) return undefined;
   return record.apiKey !== undefined && record.apiKey.length > 0 ? record.apiKey : undefined;
 }
 
@@ -430,7 +430,7 @@ export function removeProviderAccount(id: string, dir?: string): void {
     const record = ownAccountRecord(current.providerAccounts, id);
     if (record === undefined) return undefined;
     const { [id]: _account, ...accounts } = current.providerAccounts ?? {};
-    if (record.type === id) return { ...current, providerAccounts: accounts };
+    if (!isFurtherRecord(record, id)) return { ...current, providerAccounts: accounts };
     return { ...withoutIdEntries(current, id), providerAccounts: accounts };
   }, dir);
   if (outcome === "failed") throw failedWrite(`remove ${id}`, dir);
@@ -442,10 +442,30 @@ export function removeProviderAccount(id: string, dir?: string): void {
  * (`oauthEnvKeyFor`: grok, github-copilot). The grant store owns that list
  * (review finding ARC-W4-F-015).
  */
-function accountCredential(id: string, record: ProviderAccountRecord, dir?: string): string | undefined {
-  if (record.apiKey !== undefined && record.apiKey.length > 0) return record.apiKey;
+function accountCredential(id: string, record: ProviderAccountRecord, dir?: string): AccountCredential | undefined {
+  if (record.apiKey !== undefined && record.apiKey.length > 0) return { value: record.apiKey, source: "api-key" };
   if (oauthEnvKeyFor(record.type) === undefined) return undefined;
-  return loadOAuthGrant(id, dir)?.access;
+  const access = loadOAuthGrant(id, dir)?.access;
+  return access === undefined ? undefined : { value: access, source: "grant" };
+}
+
+/** A further account's credential and where it is stored: its own key, or the access token of its own grant. */
+export interface AccountCredential {
+  value: string;
+  source: "api-key" | "grant";
+}
+
+/**
+ * The credential further account `id` carries itself, with its source: what
+ * {@link accountCredentialEnv} would put on the type's env key. `undefined` for
+ * the first account, an id that is not an account, an account with none, and a
+ * type that reads no env key.
+ */
+export function ownAccountCredential(id: string, dir?: string): AccountCredential | undefined {
+  const record = ownAccountRecord(storedAccounts(dir), id);
+  if (!isFurtherRecord(record, id) || providerEnvKeys(record.type)[0] === undefined) return undefined;
+  const credential = accountCredential(id, record, dir);
+  return credential !== undefined && credential.value.length > 0 ? credential : undefined;
 }
 
 /**
@@ -463,13 +483,13 @@ export function accountCredentialEnv(
 ): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = { ...env };
   const record = ownAccountRecord(storedAccounts(dir), id);
-  if (record === undefined || record.type === id) return out;
+  if (!isFurtherRecord(record, id)) return out;
   const [primary, ...fallbacks] = providerEnvKeys(record.type);
   if (primary === undefined) return out;
   for (const key of fallbacks) delete out[key];
   const credential = accountCredential(id, record, dir);
   if (credential === undefined) delete out[primary];
-  else out[primary] = credential;
+  else out[primary] = credential.value;
   return out;
 }
 

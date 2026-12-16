@@ -7,9 +7,9 @@
 // keeps its import. Pure data: no key is ever stored on these shapes.
 //
 // Its one import is the curated OpenAI model list, a dependency-free data leaf
-// (`src/commands/curated-model-lists.ts` imports nothing), so no cycle can run
-// through it.
-import { OPENAI_MODELS } from "../commands/curated-model-lists";
+// (`./curated-model-lists` imports nothing; `commands/curated-model-lists.ts`
+// re-exports it), so no cycle can run through it and lib never imports commands/.
+import { OPENAI_MODELS } from "./curated-model-lists";
 
 /** A hosted OpenAI-compatible provider offered in the picker. */
 export interface OpenAiCompatProvider {

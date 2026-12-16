@@ -20,7 +20,8 @@
 import { loadOAuthGrant } from "../../lib/oauth/grants";
 import { makeProvider } from "./make-provider";
 import type { NormalizedError, NormalizedRequest, NormalizedUsage, ProviderPort } from "./types";
-import { OPENAI_COMPAT_PROVIDERS, providerByName } from "../../commands/providers";
+import { providerByName } from "../../commands/providers";
+import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
 import { envWithSavedApiKeys, loadShellConfig } from "../../lib/shell-config";
 import { accountCredentialEnv, providerTypeOf } from "../../lib/provider-accounts";
 
