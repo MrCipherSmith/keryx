@@ -50,11 +50,12 @@ export function settingsToken(token: string): string {
 /**
  * `config set` writes one key. The chat's provider and model are one pair (a model belongs to its provider), so a lone
  * `chat.provider` or `chat.model` write is refused: it would leave a model the provider does not offer
- * (`config set-chat-model` writes both). Mirrors the `config set` refusal in src/commands/assistant.ts.
+ * (`config set-chat-model` writes both). The same sentence as keryx's `setAssistantConfigValue`
+ * (src/assistant/config-write.ts) and the host's `settings_call` (src-tauri/src/assistant.rs).
  */
 export function loneChatPairKeyProblem(key: string): string | null {
   return key === "chat.provider" || key === "chat.model"
-    ? `${key} is one half of the chat's provider and model pair: set both together with \`keryx assistant config set-chat-model <provider> <model>\`.`
+    ? `${key} is not written on its own: the chat's provider and model are one choice; use \`keryx assistant config set-chat-model <provider> <model>\``
     : null;
 }
 

@@ -71,9 +71,13 @@ test("r1 F-050: a settings word counts bytes and refuses every control character
   expect(settingsToken("123:abc")).toBe("123:abc");
 });
 
-test("r2 F-014/F-032: a lone chat.provider or chat.model write is refused, any other key is not", () => {
-  expect(loneChatPairKeyProblem("chat.provider")).toMatch(/set-chat-model/);
-  expect(loneChatPairKeyProblem("chat.model")).toMatch(/set-chat-model/);
+test("r2 F-014/F-032: a lone chat.provider or chat.model write is refused in keryx's words, any other key is not", () => {
+  // The sentence of keryx's `setAssistantConfigValue` (src/assistant/config-write.ts) and of the native host.
+  for (const key of ["chat.provider", "chat.model"]) {
+    expect(loneChatPairKeyProblem(key)).toBe(
+      `${key} is not written on its own: the chat's provider and model are one choice; use \`keryx assistant config set-chat-model <provider> <model>\``,
+    );
+  }
   expect(loneChatPairKeyProblem("telegram.enabled")).toBeNull();
   expect(loneChatPairKeyProblem("chat.providers")).toBeNull();
 });
