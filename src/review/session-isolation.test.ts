@@ -119,6 +119,40 @@ describe("session isolation (two sessions, one checkout)", () => {
     expect((await authorizePackageWrite(pkgB, {})).allowed).toBe(true);
   });
 
+  test("3b) a stray .metaproject inside the reviews root does not refuse the session that opened the review", async () => {
+    const pkgB = await openPackage("pkg-b-stray", SESSION_B, "token-b");
+    // An earlier `review ingest --review-id .metaproject/reviews/<id>` left this tree behind; walking up from the
+    // package then stopped at `.metaproject/reviews`, where no session binding lives.
+    mkdirSync(path.join(root, ".metaproject", "reviews", ".metaproject", "reviews", "pkg-old"), { recursive: true });
+    expect((await authorizePackageWrite(pkgB, { KERYX_REVIEW_SESSION_ID: SESSION_B })).allowed).toBe(true);
+    expect((await authorizePackageWrite(pkgB, { KERYX_REVIEW_SESSION_ID: SESSION_B }, { cwd: root })).allowed).toBe(true);
+    const denied = await authorizePackageWrite(pkgB, { KERYX_REVIEW_SESSION_ID: SESSION_A });
+    expect(denied.allowed).toBe(false);
+    if (!denied.allowed) {
+      expect(denied.reason).toContain("holds no open review binding");
+      expect(denied.reason).toContain("Retrying the command does not change this answer");
+    }
+  });
+
+  test("3a) --review-id given as a path is refused and makes no directory", async () => {
+    await expect(createManagedReviewPackage({
+      cwd: root,
+      mode: "ingest",
+      reviewId: ".metaproject/reviews/pkg-path",
+      target: { kind: "branch", ref: "feat/x" },
+      coverage: [{ reviewer: "review-style", status: "skipped", reason: "fixture" }],
+    })).rejects.toThrow("--review-id pkg-path");
+    expect(existsSync(path.join(root, ".metaproject", "reviews", ".metaproject"))).toBe(false);
+  });
+
+  test("3c) the refusal names the package a session is bound to instead", async () => {
+    const pkgA = await openPackage("pkg-a-own", SESSION_A, "token-a");
+    const pkgB = await openPackage("pkg-b-other", SESSION_B, "token-b");
+    const denied = await authorizePackageWrite(pkgB, { KERYX_REVIEW_SESSION_ID: SESSION_A });
+    expect(denied.allowed).toBe(false);
+    if (!denied.allowed) expect(denied.reason).toContain(`bound to another package: ${pkgA}`);
+  });
+
   test("4) missing/stale binding does not redirect event/write to another session", async () => {
     const pkgB = await openPackage("pkg-b-stale", SESSION_B, "token-b");
     // Stale: session A pointer naming a missing package.

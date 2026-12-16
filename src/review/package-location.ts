@@ -24,6 +24,23 @@ export function flowReviewsRoot(cwd: string, flowDir: string): string {
   return path.join(flowsRoot(cwd), flowDir, "reviews");
 }
 
+/**
+ * Why `reviewId` cannot name a package directory, or undefined when it can. A review id is one path segment: the
+ * package's directory name under the reviews root. A path given as an id was joined under that root and made a
+ * nested `.metaproject/reviews/.metaproject/...` tree, which then broke every session review in the checkout.
+ */
+export function reviewIdProblem(reviewId: string): string | undefined {
+  const id = reviewId.trim();
+  const named = path.basename(id.replace(/[\\/]+$/, ""));
+  const hint = named !== "" && named !== id && !named.startsWith(".") ? ` Pass the package's directory name: --review-id ${named}` : "";
+  if (id === "") return "a review id is empty";
+  if (id !== reviewId) return `a review id has no surrounding spaces: "${reviewId}"`;
+  if (/[\\/]/.test(id)) return `a review id is the package's directory name, not a path: "${id}".${hint}`;
+  if (id.startsWith(".")) return `a review id does not start with ".": "${id}"`;
+  if ([...id].some((ch) => ch.charCodeAt(0) < 0x20)) return "a review id holds no control characters";
+  return undefined;
+}
+
 /** The header fields of a package manifest the package scans trust: each a string when the manifest holds one. */
 export type ManifestHead = { reviewId?: string | undefined; mode?: string | undefined; status?: string | undefined; flowId?: string | undefined; flowPath?: string | undefined };
 
@@ -58,6 +75,23 @@ async function dirsUnder(root: string): Promise<string[]> {
   } catch {
     return [];
   }
+}
+
+/**
+ * `.metaproject` directories that sit inside a reviews root (the standalone one or a flow's). keryx never makes one on
+ * purpose: a `--review-id` given as a path did, before ids were checked. Any lookup that walks up from a package to the
+ * nearest `.metaproject` stops there instead of at the checkout, and a session's own review was then refused.
+ */
+export async function strayMetaprojectDirs(cwd: string): Promise<string[]> {
+  const flowRoots = (await dirsUnder(flowsRoot(cwd))).map((flow) => flowReviewsRoot(cwd, path.basename(flow)));
+  return [reviewsRoot(cwd), ...flowRoots].map((root) => path.join(root, ".metaproject")).filter((dir) => existsSync(dir));
+}
+
+/** The warning line for one {@link strayMetaprojectDirs} entry, with the command that moves it out of the way. */
+export function strayMetaprojectWarning(dir: string, cwd: string): string {
+  const aside = path.join(cwd, ".metaproject", `reviews-stray-${new Date().toISOString().slice(0, 10)}`);
+  return `warning: ${dir} is a stray .metaproject directory inside a reviews root (an earlier --review-id given as a path made it). ` +
+    `Tools that walk up from a review package stop there, not at the project. Move it aside: mv "${dir}" "${aside}"`;
 }
 
 /** The standalone packages (directly under {@link reviewsRoot}) with a readable manifest, each with its head. */

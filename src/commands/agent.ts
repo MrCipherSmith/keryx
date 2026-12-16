@@ -3,7 +3,7 @@ import { DEFAULT_REVIEW_PARALLEL } from "../review/wave-limits";
 import { deskReviewOptions } from "../review/autonomous-profile";
 import { isTransportFailure } from "../harness/provider/provider-port";
 import { rememberArbiterSession } from "../review/arbiter-session";
-import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, reviewGateRefusalKey, reviewGateSession, sessionReviewNames, sessionStartedAt, spentSubagentPool } from "../review/completion-gate";
+import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, ownershipRefusal,reviewGateRefusalKey, reviewGateSession, sessionReviewNames, sessionStartedAt, spentSubagentPool } from "../review/completion-gate";
 import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
 import { REFUSED_EARLIER, asksForReviewAuto, noteOperatorRefusal, operatorDenied, recordOperatorDenial, refusalFingerprint, reviewAutoActive, reviewAutoGrants, setReviewSystem } from "../review/review-system";
 import { classifyApprovalCause } from "./approval-cause";
@@ -3942,9 +3942,12 @@ async function runAgentTurnCore(
     if (runSeen && await options.hasReadySoloReview?.()) return false;
     if (isAborted()) return false;
     const toolCalls = toolCallRounds();
+    const writeRefusal = open === null ? undefined
+      : await ownershipRefusal(open, history, gateSessionIds(), deps.cwd ?? process.cwd()).catch(() => undefined);
     const gate = decideReviewGate({
       open,
       runSeen,
+      writeRefusal,
       continues: reviewGateContinues,
       stalls: gateSession.stalls,
       lastSignature: gateSession.lastSignature,

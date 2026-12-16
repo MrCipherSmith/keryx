@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { decideReviewGate, findReviewGateState, keryxReviewInvocations, reviewRunSeenInHistory, sessionBinding, stripHeredocBodies } from "./completion-gate";
 import { openReviewRound, updateReviewRound } from "./review-state";
+import { releaseSessionReview } from "./active-review";
 
 let root: string;
 
@@ -98,6 +99,22 @@ test("a round of this session with no package says so; it never falls back to an
   expect(found?.packageDir).toBe("");
   expect(found?.blockers[0]).toContain("has no package bound");
   expect(found?.binding).toMatchObject({ round: 1 });
+});
+
+test("a round with no package is let go by releasing its Desktop review id (history or the session's stamp)", async () => {
+  const session = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  await desktopReview(9409, session);
+  const held = await findReviewGateState(root, 0, {}, { sessionIds: [session] });
+  const stateId = held?.binding?.stateId ?? "";
+  expect(stateId).not.toBe("");
+  expect(held?.blockers[0]).toContain(`keryx review release ${stateId}`);
+  // The session ran `keryx review release <state id>` itself: its history names the id.
+  expect(await findReviewGateState(root, 0, { releasedIds: [stateId] }, { sessionIds: [session] })).toBeNull();
+  // Releasing some other review lets go of nothing here.
+  expect(await findReviewGateState(root, 0, { releasedIds: ["another-review"] }, { sessionIds: [session] })).not.toBeNull();
+  // The operator released it at a terminal: the session's stamp on disk names the id.
+  await releaseSessionReview(root, { id: stateId }, session);
+  expect(await findReviewGateState(root, 0, {}, { sessionIds: [session] })).toBeNull();
 });
 
 test("a review whose current round another session advanced is not this session's any more", async () => {
