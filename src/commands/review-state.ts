@@ -52,7 +52,8 @@ export const STATE_USAGE = `keryx review state <verb> ... [--json] [--cwd <dir>]
 
 Keeps .metaproject/reviews/pr/<review-id>/review.json and journal.md. open applies the round rule: the first call opens
 round 1; the same base, head and settings key (an unknown key matches any) keeps the round and records a new session;
-otherwise round N+1. --fresh abandons the last round when it has the same base and head (and is not published) and opens
+otherwise round N+1. round --package also records the package's round.json number as the round's prRound (the
+pull request's round, which show prints beside review.json's own number when they differ). --fresh abandons the last round when it has the same base and head (and is not published) and opens
 round N+1 on them, so a paused or stuck round restarts clean; on another range it changes nothing. --session defaults to KERYX_REVIEW_SESSION_ID. --usage sets the round's total, it does not add.
 A ready round takes only --verdict, --findings and --usage. --json prints { version: 1, review, round?, action? }
 (list: { version: 1, reviews, unreadable }). Errors print one "error: ..." line: exit 1 for a refusal, 2 when
@@ -157,7 +158,9 @@ async function write(text: string): Promise<void> {
 
 function roundLine(round: ReviewRound): string {
   const plan = round.plan ? `, plan ${round.plan.slices}x${round.plan.waves} ${round.plan.assignments.done}/${round.plan.assignments.total}` : "";
-  return `round ${round.number} ${round.state} ${round.baseSha.slice(0, 12)}..${round.headSha.slice(0, 12)}` +
+  // review.json counts its own rounds; the package's PR round is the number Desktop and `desk-run status` show.
+  const prRound = round.prRound !== undefined && round.prRound !== round.number ? ` (PR round ${round.prRound})` : "";
+  return `round ${round.number}${prRound} ${round.state} ${round.baseSha.slice(0, 12)}..${round.headSha.slice(0, 12)}` +
     `${round.package ? `, package ${round.package}` : ""}${round.sessionId ? `, session ${round.sessionId}` : ""}${plan}` +
     `${round.verdict ? `, verdict ${round.verdict}` : ""}`;
 }
