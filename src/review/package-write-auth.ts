@@ -9,6 +9,7 @@ import { resolveProjectRoot } from "../lib/contained-path";
 import { resolveActiveReview } from "./active-review";
 import { projectRootOfPackage } from "./coverage";
 import { ENV_REVIEW_CALLER_TOKEN, ENV_REVIEW_SESSION_ID } from "./orchestrator-log";
+import { readManifestHead } from "./package-location";
 import { listReviewStates } from "./review-state";
 import { readRunProfile } from "./run-profile";
 
@@ -92,15 +93,22 @@ export async function authorizePackageWrite(
     boundElsewhere ??= active.dir;
   }
 
-  const roots = bindingRoots(abs, options.cwd);
   let namedElsewhere: string | undefined;
-  for (const root of roots) {
+  let closed = false;
+  for (const root of bindingRoots(abs, options.cwd)) {
     const found = await sessionRoundPackage(root, sessionId, abs);
-    if (found === abs) return { allowed: true };
+    if (found === abs) {
+      // A closed package is finished: the pointer path never grants one (resolveActiveReview), and neither does this.
+      if ((await readManifestHead(abs))?.status !== "closed") return { allowed: true };
+      closed = true;
+      break;
+    }
     if (found !== undefined) namedElsewhere ??= found;
   }
 
-  const binding = namedElsewhere !== undefined
+  const binding = closed
+    ? "This session's review round names this package, but the package is closed."
+    : namedElsewhere !== undefined
     ? `This session's current review round names another package: ${namedElsewhere}.`
     : boundElsewhere === undefined
     ? "This session holds no open review binding (it was released, its package was closed, or another session opened this review)."

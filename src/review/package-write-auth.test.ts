@@ -69,6 +69,15 @@ test("a closed review grants nothing", async () => {
   expect((await authorizePackageWrite(pkg, envOf(SESSION))).allowed).toBe(false);
 });
 
+test("a closed package is not reopened for writing by the round that names it", async () => {
+  const pkg = await writePackage("2026-r05");
+  await reviewNaming(pkg);
+  await writeFile(path.join(pkg, "manifest.json"), JSON.stringify({ reviewId: "2026-r05", mode: "review-flow", status: "closed" }));
+  const decision = await authorizePackageWrite(pkg, envOf(SESSION));
+  expect(decision.allowed).toBe(false);
+  if (!decision.allowed) expect(decision.reason).toContain("the package is closed");
+});
+
 test("a package named only by an earlier round is refused, and the refusal names the current round's package", async () => {
   const first = await writePackage("2026-r05");
   const second = await writePackage("2026-r06");
