@@ -101,9 +101,14 @@ mod tests {
 
     #[test]
     fn git_compare_fetch_brings_the_pr_head_commit_in() {
-        let fx = GitFixture::builder().with_pr_head(7).build();
-        let sha = fx.pr_head_sha().expect("pr head sha").to_string();
-        assert!(!fx.has_ref(&sha), "the PR head is absent before the fetch");
+        // `with_pr_head` commits in the clone, so its object is already local; build the PR head on
+        // the origin alone. A bare full sha always verifies, so the check asks for the commit object.
+        let fx = GitFixture::builder().build();
+        let origin = fx.origin_dir().to_path_buf();
+        let tree = fx.git_in(&origin, &["rev-parse", "main^{tree}"]).trim().to_owned();
+        let sha = fx.git_in(&origin, &["commit-tree", tree.as_str(), "-p", "main", "-m", "pr head"]).trim().to_owned();
+        fx.git_in(&origin, &["update-ref", "refs/pull/7/head", sha.as_str()]);
+        assert!(!fx.has_ref(&format!("{sha}^{{commit}}")), "the PR head is absent before the fetch");
 
         let result = fetch_pr_head_in(fx.work_dir(), None, 7);
         assert_eq!(result, FetchPrHead { ok: true, message: None });
