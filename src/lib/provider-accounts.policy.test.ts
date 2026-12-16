@@ -9,6 +9,11 @@
 // subagent tool), so they read the DEFAULT config dir. Each test points that
 // default at its own temp dir through `XDG_DATA_HOME` and uses the same dir
 // everywhere, so both paths see one `auth.json`.
+//
+// That alias also hides a callee that DROPS the `dir` it was handed (it reads the
+// default dir and finds the same accounts). A test that passes `dir` explicitly
+// therefore calls `emptyDefaultDir()` first: the default then holds no accounts,
+// so a dropped `dir` answers as if the account did not exist and the test fails.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,7 +34,7 @@ import { defaultModelFor, hasCredential } from "../harness/provider/single-turn"
 import { loadModelProfiles, profileKey, setModelProfileField } from "../harness/routing/model-profile";
 import { replaceRoutingLayer, setRoutingCategory } from "../harness/routing/settings";
 import { makeDeskReviewProvider, resolveDeskReviewModel } from "../commands/review-desk-provider";
-import { estimateTaskCostUsd } from "../harness/routing/turn-cost";
+import { estimateTaskCostUsd, estimateTurnCostUsd } from "../harness/routing/turn-cost";
 import type { NormalizedEvent, ProviderPort, StreamOptions } from "../harness/provider/types";
 import { createSpawnSubagentTool } from "../harness/tool/builtin/spawn-subagent-tool";
 import {
@@ -41,7 +46,9 @@ import {
 import { writeUserExternalSetting } from "./external-switch";
 import {
   authCatalogEntry,
+  catalogAllows,
   catalogMethods,
+  catalogRefusal,
   deviceCodeMethodLabel,
   extraRequestHeaders,
   GITHUB_COPILOT_REQUEST_HEADERS,
@@ -80,6 +87,11 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+/** Point the DEFAULT config dir at an empty directory, apart from the explicit `dir`. */
+function emptyDefaultDir(): void {
+  process.env.XDG_DATA_HOME = mkdtempSync(path.join(root, "empty-default-"));
+}
+
 function codexGrant(access: string) {
   return { method: "device-code" as const, access, accountId: "acct", obtainedAt: "2026-12-16T00:00:00.000Z" };
 }
@@ -103,6 +115,7 @@ describe("registry lookup by account", () => {
   });
 
   test("the auth catalogue answers for an account by its type", () => {
+    emptyDefaultDir();
     addProviderAccount("github-copilot", {}, dir);
     addProviderAccount("grok", {}, dir);
     expect(authCatalogEntry("grok-2", dir)?.provider).toBe("grok");
@@ -110,11 +123,26 @@ describe("registry lookup by account", () => {
     expect(extraRequestHeaders("github-copilot-2", dir)).toBe(GITHUB_COPILOT_REQUEST_HEADERS);
     expect(deviceCodeMethodLabel("github-copilot-2", dir)).toBe(deviceCodeMethodLabel("github-copilot"));
     expect(extraRequestHeaders("grok-2", dir)).toBeUndefined();
+    // Every answer comes from the explicit dir's accounts, none from the (empty) default.
+    expect(authCatalogEntry("github-copilot-2", dir)?.provider).toBe("github-copilot");
+    expect(authCatalogEntry("grok-2", dir)?.methods).toEqual(catalogMethods("grok"));
+    expect(catalogMethods("github-copilot-2", dir)).toEqual(catalogMethods("github-copilot"));
+    expect(authCatalogEntry("github-copilot-2", dir)?.refusal).toBe(authCatalogEntry("github-copilot")?.refusal);
+    expect(authCatalogEntry("grok-2", dir)?.refusal).toBe(authCatalogEntry("grok")?.refusal);
+    // Allowed methods and the refusal text follow the type too.
+    const deepseek = addProviderAccount("deepseek", {}, dir);
+    expect(catalogAllows("grok-2", "device-code", dir)).toBe(true);
+    expect(catalogAllows("github-copilot-2", "api-key", dir)).toBe(false);
+    expect(catalogRefusal(deepseek, dir)).toBe(catalogRefusal("deepseek"));
+    expect(catalogRefusal(deepseek, dir)).toBeDefined();
+    // An id no account holds is not an account of any type.
+    expect(authCatalogEntry("grok-9", dir)).toBeUndefined();
   });
 });
 
 describe("credentials per account", () => {
   test("hasCredential reads the account's own key, never the first account's", () => {
+    emptyDefaultDir();
     const withKey = addProviderAccount("deepseek", { apiKey: SECOND_KEY }, dir);
     const withoutKey = addProviderAccount("deepseek", {}, dir);
     const env = { DEEPSEEK_API_KEY: FIRST_KEY };
@@ -124,6 +152,7 @@ describe("credentials per account", () => {
   });
 
   test("native types: anthropic and gemini accounts need their own key, codex its own grant", () => {
+    emptyDefaultDir();
     const claude = addProviderAccount("anthropic", {}, dir);
     const gemini = addProviderAccount("gemini", { apiKey: SECOND_KEY }, dir);
     const codex = addProviderAccount("openai-codex", {}, dir);
@@ -139,15 +168,19 @@ describe("credentials per account", () => {
     const claude = addProviderAccount("anthropic", {}, dir);
     const codex = addProviderAccount("openai-codex", {}, dir);
     const deepseek = addProviderAccount("deepseek", {}, dir);
-    expect(defaultModelFor(claude, dir)).toBe(defaultModelFor("anthropic"));
-    expect(defaultModelFor(deepseek, dir)).toBe(defaultModelFor("deepseek"));
+    // `providerClass` takes no dir: it reads the default dir, which still holds the accounts here.
     expect(providerClass(claude)).toBe("network");
     expect(providerClass(codex)).toBe("network");
     expect(providerClass(deepseek)).toBe("network");
     expect(providerClass("deepseek-7")).toBe("unknown");
+    // `defaultModelFor` is given `dir`: it must use it, not the default.
+    emptyDefaultDir();
+    expect(defaultModelFor(claude, dir)).toBe(defaultModelFor("anthropic"));
+    expect(defaultModelFor(deepseek, dir)).toBe(defaultModelFor("deepseek"));
   });
 
-  test("usage reporting and cache pricing follow the type", () => {
+  test("usage reporting and cache pricing follow the type", async () => {
+    emptyDefaultDir();
     const claude = addProviderAccount("anthropic", {}, dir);
     const grok = addProviderAccount("grok", {}, dir);
     const codex = addProviderAccount("openai-codex", {}, dir);
@@ -156,6 +189,16 @@ describe("credentials per account", () => {
     const profile = loadModelProfiles(dir)[profileKey("openai", "gpt-5.6")];
     expect(estimateTaskCostUsd(profile, codex, 1_000_000, 0, 1_000_000, undefined, dir))
       .toBe(estimateTaskCostUsd(profile, "openai-codex", 1_000_000, 0, 1_000_000));
+    // The cache discount is real, so a dropped `dir` (a full-price estimate) is told apart.
+    expect(estimateTaskCostUsd(profile, codex, 1_000_000, 0, 1_000_000, undefined, dir))
+      .toBeLessThan(estimateTaskCostUsd(profile, "deepseek", 1_000_000, 0, 1_000_000)!);
+    // The turn footer's estimate threads `userConfigDir` the same way.
+    await setModelProfileField(codex, "gpt-5.6", { field: "priceInputPerMillion", value: 5 }, dir);
+    await setModelProfileField(codex, "gpt-5.6", { field: "priceOutputPerMillion", value: 10 }, dir);
+    const turn = { providerId: codex, modelId: "gpt-5.6", inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 1_000_000, userConfigDir: dir };
+    const discounted = estimateTurnCostUsd(turn);
+    expect(discounted).toBeDefined();
+    expect(discounted!).toBeLessThan(5);
   });
 
   test("the picker's live model fetch sends the account's own key", async () => {
@@ -227,6 +270,7 @@ describe("account endpoint", () => {
 
 describe("external block list (AC6)", () => {
   test("a listed type blocks every account of that type", () => {
+    emptyDefaultDir();
     const blocked = addProviderAccount("deepseek", { apiKey: SECOND_KEY }, dir);
     const allowed = addProviderAccount("groq", { apiKey: SECOND_KEY }, dir);
     const config = DEFAULT_EXTERNAL_PROVIDERS_CONFIG;
