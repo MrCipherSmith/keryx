@@ -1,5 +1,8 @@
 import { loadOAuthGrant } from "../lib/oauth/grants";
+import { accountsOfType, listProviderAccounts } from "../lib/provider-accounts";
 import { fetchOpenAiCodexModels } from "./subscription-models";
+
+const CODEX_TYPE = "openai-codex";
 
 interface DetectedLike {
   readonly name: string;
@@ -22,6 +25,15 @@ export interface LiveCodexModelsDeps {
 }
 
 /**
+ * The first `openai-codex`-type account that holds a grant (flow 542). The live
+ * list is the same for every account of the type, so one signed-in account is
+ * enough, and an account is only ever asked with its own grant.
+ */
+function codexAccountWithGrant(configDir?: string): string | undefined {
+  return accountsOfType(CODEX_TYPE, configDir).find((id) => loadOAuthGrant(id, configDir) !== undefined);
+}
+
+/**
  * The shell's detected catalogue names a single stale `openai-codex` model; the
  * live `/models` list (what the picker uses) is the only place the current
  * lineup exists. Tier resolution and routing check models against the detected
@@ -29,9 +41,14 @@ export interface LiveCodexModelsDeps {
  */
 export function createLiveCodexModels(configDir?: string, deps: LiveCodexModelsDeps = {}): LiveCodexModels {
   const hasGrant =
-    deps.hasGrant ?? (() => process.env.NODE_ENV !== "test" && loadOAuthGrant("openai-codex", configDir) !== undefined);
+    deps.hasGrant ?? (() => process.env.NODE_ENV !== "test" && codexAccountWithGrant(configDir) !== undefined);
   const fetchModels =
-    deps.fetchModels ?? (() => fetchOpenAiCodexModels(fetch, configDir === undefined ? {} : { configDir }));
+    deps.fetchModels ??
+    (async () => {
+      const account = codexAccountWithGrant(configDir);
+      if (account === undefined) return { models: [], source: "fallback" };
+      return fetchOpenAiCodexModels(fetch, { account, ...(configDir === undefined ? {} : { configDir }) });
+    });
   let live: readonly string[] | undefined;
   let observedAt: string | undefined;
   let started: Promise<void> | undefined;
@@ -74,15 +91,22 @@ export async function withLiveCodexModels(
   return mergeLiveCodexModels(detected, live.models(), live.observedAt?.());
 }
 
-/** `detected` with the live Codex list replacing the curated one; the provider set itself is never widened. */
+/**
+ * `detected` with the live Codex list replacing the curated one in every row whose
+ * type is `openai-codex` — the first account and each further one (flow 542);
+ * the provider set itself is never widened. `configDir` scopes the account lookup.
+ */
 export function mergeLiveCodexModels(
   detected: readonly DetectedLike[],
   live: readonly string[] | undefined,
   observedAt?: string,
+  configDir?: string,
 ): (DetectedLike & { models: readonly string[] })[] {
   const out = detected.map((d) => ({ ...d, models: d.models ?? [] }));
   if (live === undefined || live.length === 0) return out;
-  const at = out.findIndex((d) => d.name === "openai-codex");
-  if (at !== -1) out[at] = { ...out[at]!, models: live, ...(observedAt === undefined ? {} : { observedAt }) };
-  return out;
+  const codexIds = new Set([
+    CODEX_TYPE,
+    ...listProviderAccounts(configDir).filter((account) => account.type === CODEX_TYPE).map((account) => account.id),
+  ]);
+  return out.map((d) => (codexIds.has(d.name) ? { ...d, models: live, ...(observedAt === undefined ? {} : { observedAt }) } : d));
 }

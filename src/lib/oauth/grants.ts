@@ -1,7 +1,14 @@
 // OAuth grants in the existing user-global auth.json (mode 0600).
 // Secrets live only in this file. Status/list surfaces never copy them.
 
+//
+// Flow 542: a grant is keyed by provider id, so every account of a type keeps its
+// own (`oauthGrants["openai-codex-2"]`). The legacy `openai` key is an alias of
+// the FIRST ChatGPT account only; JWT metadata enrichment applies to every
+// `openai-codex`-type account. `provider-accounts` imports this module back, so
+// its helpers are called inside functions only, never at module top level.
 import { codexTokenMetadata } from "./openai-token";
+import { providerTypeOf } from "../provider-accounts";
 import { loadShellConfig, noteSavedCredentialEnv, updateShellConfig } from "../shell-config";
 
 export type OAuthGrantMethod = "device-code" | "oauth-pkce-loopback";
@@ -19,19 +26,33 @@ export interface OAuthGrant {
 
 const ACCESS_TOKEN_REFRESH_SKEW_MS = 120_000;
 
+const CODEX_TYPE = "openai-codex";
+/** The pre-subscription key of the first ChatGPT account's grant. */
+const LEGACY_CODEX_KEY = "openai";
+
+/** Whether `provider` is the FIRST `openai-codex` account, the only one the legacy `openai` key belongs to. */
+function isFirstCodexAccount(provider: string, dir?: string): boolean {
+  return provider === CODEX_TYPE && providerTypeOf(provider, dir) === CODEX_TYPE;
+}
+
+/** Whether `provider`'s grant is a ChatGPT token whose JWT carries the account id and expiry. */
+function isCodexGrant(provider: string, dir?: string): boolean {
+  return provider === LEGACY_CODEX_KEY || providerTypeOf(provider, dir) === CODEX_TYPE;
+}
+
 export function loadOAuthGrant(provider: string, dir?: string): OAuthGrant | undefined {
   const grants = loadShellConfig(dir).oauthGrants;
   if (grants === undefined) {
     return undefined;
   }
-  const grant = grants[provider] ?? (provider === "openai-codex" ? grants.openai : undefined);
+  const grant = grants[provider] ?? (isFirstCodexAccount(provider, dir) ? grants[LEGACY_CODEX_KEY] : undefined);
   if (grant === undefined || typeof grant.access !== "string" || grant.access.length === 0) {
     return undefined;
   }
   if (grant.method !== "device-code" && grant.method !== "oauth-pkce-loopback") {
     return undefined;
   }
-  if (provider === "openai-codex" || provider === "openai") {
+  if (isCodexGrant(provider, dir)) {
     const metadata = codexTokenMetadata(grant.access);
     return { ...grant,
       ...(grant.accountId === undefined && metadata.accountId !== undefined ? {accountId: metadata.accountId} : {}),
@@ -50,18 +71,19 @@ export function saveOAuthGrant(provider: string, grant: OAuthGrant, dir?: string
 export function deleteOAuthGrant(provider: string, dir?: string): void {
   updateShellConfig((current) => {
     const existing = { ...(current.oauthGrants ?? {}) };
-    if (existing[provider] === undefined && !(provider === "openai-codex" && existing.openai !== undefined)) {
+    const withLegacy = isFirstCodexAccount(provider, dir);
+    if (existing[provider] === undefined && !(withLegacy && existing[LEGACY_CODEX_KEY] !== undefined)) {
       return undefined;
     }
     delete existing[provider];
-    if (provider === "openai-codex") delete existing.openai;
+    if (withLegacy) delete existing[LEGACY_CODEX_KEY];
     return { ...current, oauthGrants: existing };
   }, dir);
 }
 
 export function listOAuthGrantProviders(dir?: string): string[] {
   const grants = loadShellConfig(dir).oauthGrants ?? {};
-  return [...new Set(Object.keys(grants).map((name) => name === "openai" ? "openai-codex" : name))]
+  return [...new Set(Object.keys(grants).map((name) => name === LEGACY_CODEX_KEY ? CODEX_TYPE : name))]
     .filter((name) => loadOAuthGrant(name, dir) !== undefined).sort();
 }
 
@@ -100,6 +122,9 @@ export function grantNeedsRefresh(grant: OAuthGrant, now: () => number = Date.no
   return grant.expires - now() <= ACCESS_TOKEN_REFRESH_SKEW_MS;
 }
 
+// The FIRST account of each type only. A further account's token reaches its
+// provider through `accountCredentialEnv`, never through the env: one env slot
+// per type cannot hold two accounts, and every child process inherits the env.
 const OAUTH_ENV_KEYS: ReadonlyArray<{ provider: string; envKey: string }> = [
   { provider: "grok", envKey: "XAI_API_KEY" },
   { provider: "github-copilot", envKey: "GITHUB_COPILOT_TOKEN" },

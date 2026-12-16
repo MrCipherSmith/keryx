@@ -20,9 +20,15 @@
 // `describe().descriptor.providerId === "ollama"` for these registry
 // entries; giving each its own real provider id is a separate, out-of-scope
 // naming fix, not part of this pure-extraction task).
+//
+// Flow 542 T6: `name` may be an account id (`deepseek-2`, `openai-codex-2`).
+// Construction branches on the account's TYPE (`providerTypeOf`), takes the
+// credential from `accountCredentialEnv` (the account's own key, or none — never
+// the first account's), and hands a codex account its own grant.
 import { providerByName, resolveCompatReasoningPreset, resolveProviderBaseUrl } from "../../commands/providers";
 import { extraRequestHeaders } from "../../lib/oauth/catalog";
 import { ensureOpenAiCodexGrant } from "../../lib/oauth/openai-subscription";
+import { accountCredentialEnv, providerTypeOf } from "../../lib/provider-accounts";
 import { AnthropicProvider } from "./anthropic/anthropic-provider";
 import { OpenAiCompatEngine } from "./compat/openai-compat-provider";
 import { FakeProvider } from "./fake-provider";
@@ -83,19 +89,21 @@ export interface MakeProviderOpts {
  *     identity (`OLLAMA_COMPAT_IDENTITY`) — unchanged from when this branch
  *     constructed `OllamaProvider` with the same grant.
  *   - `"fake"` or any unrecognized name -> `FakeProvider`.
+ *   - an account id (flow 542) -> the branch of its type, with that account's
+ *     own credential; a non-first account without one -> `FakeProvider`.
  *
  * `model` is accepted for forward-compatibility (mirrors both call sites) but
  * does not vary construction today.
  */
 export function makeProvider(name: string, _model: string, opts: MakeProviderOpts): ProviderPort {
-  // A scoped credential map (child path) takes precedence over ambient env, so a
-  // child construction never reads `process.env` for keys it was not granted.
-  const env = opts.credentials ?? opts.env ?? process.env;
-  if (name === "openai-codex") {
+  const type = providerTypeOf(name, opts.configDir);
+  const env = credentialSource(name, opts);
+  if (type === "openai-codex") {
     // A child credential scope must never gain authority by reading ambient auth.
     const authorize = opts.openAiCodexGrant ?? (opts.credentials === undefined
       ? (signal?: AbortSignal, forceRefresh?: boolean) => ensureOpenAiCodexGrant({
           fetch: (url, init) => opts.fetch(url, init),
+          account: name,
           ...(opts.configDir === undefined ? {} : { configDir: opts.configDir }),
           ...(signal === undefined ? {} : { signal }),
           ...(forceRefresh === undefined ? {} : { forceRefresh }),
@@ -103,21 +111,60 @@ export function makeProvider(name: string, _model: string, opts: MakeProviderOpt
       : undefined);
     return new OpenAiCodexProvider({ fetch: opts.fetch, ...(authorize === undefined ? {} : { authorize }) });
   }
-  if (name === "anthropic") {
+  return makeKeyedProvider(type, env, opts);
+}
+
+/**
+ * The credential map a construction for `name` reads. A scoped map (child path)
+ * takes precedence over ambient env, so a child never reads `process.env` for
+ * keys it was not granted. For an account, `accountCredentialEnv` swaps in the
+ * account's own credential (or removes the type's key when it has none); in a
+ * child scope it may only REPLACE a key the scope was granted, never add one.
+ */
+function credentialSource(name: string, opts: MakeProviderOpts): Record<string, string | undefined> {
+  const base = opts.credentials ?? opts.env ?? process.env;
+  const resolved = accountCredentialEnv(name, base, opts.configDir);
+  if (opts.credentials === undefined) return resolved;
+  for (const key of Object.keys(resolved)) {
+    const granted = opts.credentials[key];
+    if (granted === undefined || granted.length === 0) delete resolved[key];
+  }
+  return resolved;
+}
+
+/**
+ * The descriptor `providerId` a provider built by {@link makeProvider} for
+ * `name` reports when it has its credential: an account id maps through its
+ * type (`openai-codex-2` -> `openai-codex`, `deepseek-2` -> `ollama`, the pinned
+ * compat identity). A name that is neither a provider nor an account is the
+ * fake provider. Pure lookup: constructs nothing, reads no credential.
+ */
+export function providerDescriptorId(name: string, configDir?: string): string {
+  const type = providerTypeOf(name, configDir);
+  if (type === "openai-codex" || type === "anthropic" || type === "openai" || type === "gemini") return type;
+  if (type === "ollama" || providerByName(type, configDir) !== undefined) return OLLAMA_COMPAT_IDENTITY.providerId;
+  return FAKE_PROVIDER_ID;
+}
+
+const FAKE_PROVIDER_ID = "fake-provider";
+
+/** Every provider type that is built from an API key or the loopback grant (all but `openai-codex`). */
+function makeKeyedProvider(type: string, env: Record<string, string | undefined>, opts: MakeProviderOpts): ProviderPort {
+  if (type === "anthropic") {
     const apiKey = env.ANTHROPIC_API_KEY;
     if (apiKey === undefined || apiKey.length === 0) {
       return new FakeProvider([]);
     }
     return new AnthropicProvider({ fetch: opts.fetch, grant: { network: true, apiKey } });
   }
-  if (name === "openai") {
+  if (type === "openai") {
     const apiKey = env.OPENAI_API_KEY;
     if (apiKey === undefined || apiKey.length === 0) {
       return new FakeProvider([]);
     }
     return new OpenAiProvider({ fetch: opts.fetch, grant: { network: true, apiKey } });
   }
-  if (name === "gemini") {
+  if (type === "gemini") {
     // GEMINI_API_KEY preferred; GOOGLE_API_KEY as fallback when the former is
     // absent/empty (both are documented; GEMINI_API_KEY is primary per
     // specification.md §2's naming note). Never constructs GeminiProvider
@@ -129,7 +176,7 @@ export function makeProvider(name: string, _model: string, opts: MakeProviderOpt
     }
     return new GeminiProvider({ fetch: opts.fetch, grant: { network: true, apiKey } });
   }
-  if (name === "ollama") {
+  if (type === "ollama") {
     return new OllamaProvider({
       fetch: opts.fetch,
       grant: { network: true, allowLoopback: true, ...(opts.baseUrl !== undefined ? { baseUrl: opts.baseUrl } : {}) },
@@ -140,14 +187,15 @@ export function makeProvider(name: string, _model: string, opts: MakeProviderOpt
   // with a bearer credential read from its `envKey` when required by the
   // provider definition. Keyless entries (e.g. rapid-mlx) are still accepted.
   // Custom entries live in the caller's config dir (`llm-providers.json`); the default user dir is only the fallback when none is given.
-  const compat = providerByName(name, opts.configDir);
+  // Looked up by TYPE: an account shares its type's registry entry.
+  const compat = providerByName(type, opts.configDir);
   if (compat !== undefined) {
     const needsKey = compat.requiresApiKey !== false;
     const apiKey = compat.apiKey ?? (compat.envKey === undefined ? undefined : env[compat.envKey]);
     if (needsKey && (apiKey === undefined || apiKey.length === 0)) {
       return new FakeProvider([]);
     }
-    const extraHeaders = extraRequestHeaders(name);
+    const extraHeaders = extraRequestHeaders(type);
     const resolvedBaseUrl = opts.baseUrl ?? resolveProviderBaseUrl(compat, env);
     // MiniMax default preset (flow 268 T24): only when the provider carries
     // no EXPLICIT `reasoning` config of its own — see

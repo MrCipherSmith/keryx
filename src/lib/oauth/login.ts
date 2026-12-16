@@ -1,4 +1,5 @@
-import { saveProviderBaseUrl } from "../shell-config";
+import { providerTypeOf } from "../provider-accounts";
+import { loadShellConfig, saveProviderBaseUrl } from "../shell-config";
 import { catalogRefusal, deviceCodeMethodLabel, GITHUB_COPILOT_DEVICE, XAI_GROK_DEVICE, authCatalogEntry } from "./catalog";
 import { exchangeGithubTokenForCopilot } from "./copilot";
 import {
@@ -20,6 +21,12 @@ import {
 } from "./grants";
 import { pollCodexDeviceToken, requestCodexDeviceCode, type CodexTokenSet } from "./openai-codex";
 import { refreshOpenAiCodexGrant } from "./openai-subscription";
+
+// Flow 542: `provider` may be an account id (`openai-codex-2`, `github-copilot-2`).
+// Every catalogue check and endpoint choice decides by the account's TYPE; the
+// grant and the Copilot plan endpoint are saved under the account id itself.
+
+const CODEX_TYPE = "openai-codex";
 
 export interface LoginChallenge {
   userCode: string;
@@ -49,20 +56,20 @@ function httpOf(input: DeviceLoginInput): DeviceCodeHttp {
   };
 }
 
-function present(challenge: Pick<DeviceCodeChallenge, "userCode" | "verificationUri" | "verificationUriComplete">, provider: string): LoginChallenge {
+function present(challenge: Pick<DeviceCodeChallenge, "userCode" | "verificationUri" | "verificationUriComplete">, type: string): LoginChallenge {
   return {
     userCode: challenge.userCode,
     verificationUri: challenge.verificationUri,
     ...(challenge.verificationUriComplete !== undefined
       ? { verificationUriComplete: challenge.verificationUriComplete }
       : {}),
-    instructions: `Open ${challenge.verificationUri} and enter code: ${challenge.userCode} (${deviceCodeMethodLabel(provider)}).` +
-      (provider === "openai-codex" ? " Enable device code login in ChatGPT Settings > Security if required. Cancel with Ctrl+C." : ""),
+    instructions: `Open ${challenge.verificationUri} and enter code: ${challenge.userCode} (${deviceCodeMethodLabel(type)}).` +
+      (type === CODEX_TYPE ? " Enable device code login in ChatGPT Settings > Security if required. Cancel with Ctrl+C." : ""),
   };
 }
 
-async function loginRfc8628(input: DeviceLoginInput): Promise<DeviceTokenSet> {
-  const endpoints = input.provider === "github-copilot" ? GITHUB_COPILOT_DEVICE : XAI_GROK_DEVICE;
+async function loginRfc8628(input: DeviceLoginInput, type: string): Promise<DeviceTokenSet> {
+  const endpoints = deviceEndpointsFor(type);
   const http = httpOf(input);
   const challenge = await requestDeviceCode(
     {
@@ -74,7 +81,7 @@ async function loginRfc8628(input: DeviceLoginInput): Promise<DeviceTokenSet> {
     },
     http,
   );
-  input.onChallenge(present(challenge, input.provider));
+  input.onChallenge(present(challenge, type));
   const tokens = await pollDeviceCodeToken(
     challenge,
     {
@@ -87,7 +94,7 @@ async function loginRfc8628(input: DeviceLoginInput): Promise<DeviceTokenSet> {
   if (endpoints.afterToken === "github-copilot") {
     const copilot = await exchangeGithubTokenForCopilot(tokens.accessToken, http);
     if (copilot.apiBaseUrl !== undefined) {
-      saveProviderBaseUrl("github-copilot", copilot.apiBaseUrl, input.dir);
+      saveProviderBaseUrl(input.provider, copilot.apiBaseUrl, input.dir);
     }
     return {
       accessToken: copilot.accessToken,
@@ -99,12 +106,13 @@ async function loginRfc8628(input: DeviceLoginInput): Promise<DeviceTokenSet> {
 }
 
 export async function loginDeviceCode(input: DeviceLoginInput): Promise<DeviceLoginResult> {
-  const entry = authCatalogEntry(input.provider);
+  const type = providerTypeOf(input.provider, input.dir);
+  const entry = authCatalogEntry(type);
   if (entry === undefined) {
     return { ok: false, error: `unknown provider: ${input.provider}` };
   }
   if (!entry.methods.includes("device-code")) {
-    const refusal = catalogRefusal(input.provider);
+    const refusal = catalogRefusal(type);
     if (refusal !== undefined) {
       return { ok: false, error: refusal, refused: true };
     }
@@ -112,19 +120,19 @@ export async function loginDeviceCode(input: DeviceLoginInput): Promise<DeviceLo
   }
   try {
     const tokens =
-      input.provider === "openai-codex"
+      type === CODEX_TYPE
         ? await loginCodex(input)
-        : await loginRfc8628(input);
+        : await loginRfc8628(input, type);
     saveOAuthGrant(input.provider, grantFromTokens("device-code", tokens, input.now), input.dir);
-    if (input.provider === "openai-codex" && loadOAuthGrant(input.provider, input.dir)?.access !== tokens.accessToken) {
+    if (type === CODEX_TYPE && loadOAuthGrant(input.provider, input.dir)?.access !== tokens.accessToken) {
       throw new DeviceCodeError("failed", "Could not save ChatGPT login securely. Check the Keryx config directory permissions.");
     }
     return { ok: true, provider: input.provider };
   } catch (err) {
     const message =
       input.signal?.aborted === true ? "Device authorization was cancelled." :
-      input.provider === "openai-codex" && !(err instanceof DeviceCodeError)
-        ? "ChatGPT device authorization failed. Run `keryx auth login openai-codex` to retry."
+      type === CODEX_TYPE && !(err instanceof DeviceCodeError)
+        ? `ChatGPT device authorization failed. Run \`keryx auth login ${input.provider}\` to retry.`
         : err instanceof DeviceCodeError
         ? err.message
         : err instanceof Error
@@ -144,24 +152,40 @@ async function loginCodex(input: DeviceLoginInput): Promise<CodexTokenSet> {
         userCode: challenge.userCode,
         verificationUri: challenge.verificationUri,
       },
-      "openai-codex",
+      CODEX_TYPE,
     ),
   );
   const tokens = await pollCodexDeviceToken(challenge, http);
   if (tokens.accountId === undefined) {
-    throw new DeviceCodeError("failed", "ChatGPT login returned no account identity. Run `keryx auth login openai-codex` to retry.");
+    throw new DeviceCodeError("failed", `ChatGPT login returned no account identity. Run \`keryx auth login ${input.provider}\` to retry.`);
   }
   return tokens;
 }
 
+/** The RFC 8628 endpoints of a device-code type; refuses any type that has none (never defaults to xAI). */
+function deviceEndpointsFor(type: string): typeof GITHUB_COPILOT_DEVICE {
+  if (type === "github-copilot") return GITHUB_COPILOT_DEVICE;
+  if (type === "grok") return XAI_GROK_DEVICE;
+  throw new DeviceCodeError("failed", `no device-code token endpoint is defined for provider type ${type}`);
+}
+
+/**
+ * Refresh `provider`'s grant when it is due. `provider` may be an account id: the
+ * token endpoint is chosen by its TYPE — `github-copilot` exchanges at GitHub,
+ * `grok` refreshes at xAI, `openai-codex` at OpenAI — and any other type is
+ * refused before a request is sent. The result is saved under `provider` only.
+ */
 export async function refreshProviderGrant(
   provider: string,
   http: { fetch: import("./device-code").OAuthFetch; signal?: AbortSignal; now?: () => number },
   dir?: string,
 ): Promise<OAuthGrant | undefined> {
-  if (provider === "openai-codex" || provider === "openai") {
-    if (loadOAuthGrant("openai-codex", dir) === undefined) return undefined;
-    return refreshOpenAiCodexGrant({ ...http, ...(dir !== undefined ? { configDir: dir } : {}) });
+  // `openai` is the legacy key of the first ChatGPT account.
+  const account = provider === "openai" ? CODEX_TYPE : provider;
+  const type = providerTypeOf(account, dir);
+  if (type === CODEX_TYPE) {
+    if (loadOAuthGrant(account, dir) === undefined) return undefined;
+    return refreshOpenAiCodexGrant({ ...http, account, ...(dir !== undefined ? { configDir: dir } : {}) });
   }
   const grant = loadOAuthGrant(provider, dir);
   if (grant === undefined || !grantNeedsRefresh(grant, http.now)) {
@@ -170,11 +194,11 @@ export async function refreshProviderGrant(
   if (grant.refresh === undefined) {
     return grant;
   }
-  const endpoints = provider === "github-copilot" ? GITHUB_COPILOT_DEVICE : XAI_GROK_DEVICE;
-  if (provider === "github-copilot") {
+  const endpoints = deviceEndpointsFor(type);
+  if (type === "github-copilot") {
     const copilot = await exchangeGithubTokenForCopilot(grant.refresh, http);
     if (copilot.apiBaseUrl !== undefined) {
-      saveProviderBaseUrl("github-copilot", copilot.apiBaseUrl, dir);
+      saveProviderBaseUrl(provider, copilot.apiBaseUrl, dir);
     }
     const next = grantFromTokens("device-code", {
       accessToken: copilot.accessToken,
@@ -200,8 +224,19 @@ export async function refreshProviderGrant(
   return next;
 }
 
-/** Providers whose stored grant a session refreshes before building a provider from it. */
-const SESSION_REFRESHED_GRANTS = ["grok", "github-copilot", "openai-codex"] as const;
+/** Provider types whose stored grant a session refreshes before building a provider from it. */
+const SESSION_REFRESHED_GRANTS: readonly string[] = ["grok", "github-copilot", "openai-codex"];
+
+/**
+ * The ids a default refresh run covers: the first account of each refreshed type,
+ * then every further account (a stored grant whose type is one of them).
+ */
+function defaultRefreshTargets(dir?: string): string[] {
+  const stored = Object.keys(loadShellConfig(dir).oauthGrants ?? {})
+    .filter((id) => !SESSION_REFRESHED_GRANTS.includes(id) && SESSION_REFRESHED_GRANTS.includes(providerTypeOf(id, dir)))
+    .sort();
+  return [...SESSION_REFRESHED_GRANTS, ...stored];
+}
 
 /**
  * Refresh every stored grant that has expired or is about to, before any surface
@@ -212,19 +247,23 @@ const SESSION_REFRESHED_GRANTS = ["grok", "github-copilot", "openai-codex"] as c
  * access token hours past its expiry, and the 403 it got back ("could not be
  * validated") read as a revoked login, not an expired one. Returns one line per
  * grant that needed a refresh and could not get one, for the caller to show.
+ *
+ * `providers` names the ids to refresh (an account id is accepted); omitted, every
+ * account of a session-refreshed type is covered (flow 542).
  */
 export async function refreshSavedGrants(
   http: { fetch: import("./device-code").OAuthFetch; signal?: AbortSignal; now?: () => number },
   dir?: string,
-  providers: readonly string[] = SESSION_REFRESHED_GRANTS,
+  providers?: readonly string[],
 ): Promise<string[]> {
   const warnings: string[] = [];
   const now = http.now ?? Date.now;
   // One after the other, not in parallel: each refresh rewrites the whole
   // `auth.json`, and two concurrent read-modify-writes would lose one grant.
   // The caller bounds the total with `http.signal`.
-  for (const provider of providers) {
-    if (!(SESSION_REFRESHED_GRANTS as readonly string[]).includes(provider)) continue;
+  for (const provider of providers ?? defaultRefreshTargets(dir)) {
+    const type = providerTypeOf(provider, dir);
+    if (!SESSION_REFRESHED_GRANTS.includes(type)) continue;
     const grant = loadOAuthGrant(provider, dir);
     if (grant === undefined) continue;
     if (grant.refresh === undefined || grant.refresh.length === 0) {
@@ -237,7 +276,7 @@ export async function refreshSavedGrants(
       }
       continue;
     }
-    if (!grantNeedsRefresh(grant, http.now) && !(provider === "openai-codex" && grant.expires === undefined)) continue;
+    if (!grantNeedsRefresh(grant, http.now) && !(type === CODEX_TYPE && grant.expires === undefined)) continue;
     try {
       await refreshProviderGrant(provider, http, dir);
     } catch (cause) {
@@ -251,6 +290,7 @@ export async function refreshSavedGrants(
   return warnings;
 }
 
+/** Delete `provider`'s grant — that id's only; `openai` is the first ChatGPT account's legacy name. */
 export function logoutProvider(provider: string, dir?: string): void {
-  deleteOAuthGrant(provider === "openai" ? "openai-codex" : provider, dir);
+  deleteOAuthGrant(provider === "openai" ? CODEX_TYPE : provider, dir);
 }
