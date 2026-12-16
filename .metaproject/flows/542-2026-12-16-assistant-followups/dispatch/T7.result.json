@@ -1,0 +1,112 @@
+{
+  "task_id": "task-7",
+  "task_name": "Callbacks sweep, relay probe and Telegram runtime state (core)",
+  "task_type": "fix",
+  "status": "success",
+  "description": "r1:F-042 TelegramTick gains settledInChat (the sweep's closed chat rows). r1:F-053 new src/assistant/telegram-runtime.ts holds assistantRelayAvailable, the pid and state-file readers/writers and processIsAlive; process.ts imports and re-exports them, assistant-leg.ts imports the probe from telegram-runtime instead of the daemon runner. r1:F-080 closeSettledInChat reads the escalation record first and skips closed records without reading the request, memoises open chat rows (chatRows) so their request is read once, and listEscalatedIds drops its unused sort. r2:F-034 the sweep reads a pending row's escalation record once for its deadlineMs (recordedDeadlines map) and re-reads it whole only to close an expired row. r2:F-030 an in-memory closeAttempts map; attempts = max(memory, record)+1, so a failing record write no longer resets the retry count. r2:F-022 connectTelegram passes onStatus to the poller and publishes conflict/active when it happens, the per-tick write stays as fallback. r1:F-092, r1:F-093, r2:F-039 test-only: operator-answered, expired, chat-closed and ordinary rows get exact edit counts across sweep and press; a state file from pid 111 beside pid file 222 is unavailable (with a matching-pid control). No user-visible CLI change.",
+  "files_modified": [
+    "src/assistant/callbacks.ts",
+    "src/assistant/escalation.ts",
+    "src/assistant/process.ts",
+    "src/acp/assistant-leg.ts",
+    "src/assistant/chat-relay.test.ts",
+    "src/assistant/telegram-callbacks.test.ts"
+  ],
+  "files_created": [
+    "src/assistant/telegram-runtime.ts",
+    ".metaproject/flows/542-2026-12-16-assistant-followups/dispatch/T7.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass for my files: eslint src/assistant src/acp/assistant-leg.ts clean. bun run check:static stopped at one error in src/acp/assistant-tools.test.ts:705 (no-control-regex), another lane's file, not touched.",
+  "type_check_result": "pass: bun run typecheck exit 0",
+  "test_result": "bun test src/assistant src/commands/assistant.test.ts: 399 pass, 0 fail (src/assistant alone 343 pass); src/acp/assistant-leg.test.ts 97 pass with chat-relay, process, live-fake. bun run docs:check pass. bun test src/acp has failures not from my files: git commit refused for the test author email (environmental, known), a 'named has already been declared' load error and the T10 F-024 test (other lanes mid-edit); src/commands/acp.test.ts not re-run separately. RED before the fix (run at the unmodified sources): F-080, F-034, F-030, F-053 failed, F-022 timed out, F-042 failed (tick had no settledInChat). Test-only items shown able to fail by mutation: dropping the closedBySession/status guard in the sweep fails F-092/F-093 operator-answered and expired tests; weakening the press guard (status !== answered) fails three tests; removing the closedAt guard fails the press-then-sweep test; removing the isAssistantChatRequest check fails the ordinary-row test; dropping the pid comparison fails F-039; removing the onStatus conflict write fails F-022; dropping settledInChat from the tick fails F-042.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "partial: T7's items (AC1 share) done; AC4 Desktop checks and cargo not in T7 scope and not run; check:static not fully green because of another lane's file",
+  "skill_drift": "none",
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
+      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/cli-interface-design.mdc",
+      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+      "how": "n/a"
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "src/acp/assistant-tools.test.ts:705 fails eslint no-control-regex, which blocks bun run check:static",
+      "where": "src/acp/assistant-tools.test.ts"
+    },
+    {
+      "what": "The chat-relay AC5 posted-verbatim test timed out once under load during a mutation run; it passed in every other run",
+      "where": "src/assistant/chat-relay.test.ts"
+    }
+  ],
+  "assumptions": [
+    "F-042 fixed by surfacing settledInChat in TelegramTick rather than removing it.",
+    "The poller's running status now publishes active at connect time, before the first tick confirms the config is readable; the tick write corrects it within one poll."
+  ],
+  "behavior_changes": [
+    {
+      "description": "The assistant's Telegram state file reports a conflict as soon as the poller meets it, and ticks report settledInChat.",
+      "user_visible": false,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [],
+  "notes": "No commits, stash or git add. Mutation experiments restored from scratchpad copies; final diff holds only the fixes."
+}

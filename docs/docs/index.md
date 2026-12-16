@@ -39,6 +39,7 @@ the one that describes shipped behaviour.
 
 - [Give an agent context about my repository](guides/give-an-agent-context.md)
 - [Make agents follow my project's own rules](guides/apply-project-rules.md)
+- [Build and review interfaces with research-backed UX guidelines](guides/build-and-review-ui.md)
 - [What every agent is told: the agent conduct block and the commit-msg hook](guides/agent-conduct.md)
 - [Give a subagent a name instead of a paragraph](guides/agent-catalog.md)
 - [Use Shared Agent Context (workspaces, FWK, proposals)](guides/shared-agent-context.md)
@@ -52,6 +53,7 @@ the one that describes shipped behaviour.
 - [Use local SearXNG for agent web search](guides/use-local-searxng.md)
 - [Drive keryx from a bot or another product](guides/drive-keryx-remotely.md)
 - [Use Keryx Desktop from Telegram](guides/desktop-telegram.md)
+- [Use the assistant chat in Desktop](guides/assistant-chat.md)
 - [Answer a remote approval from a bot or another product](guides/answer-remote-approvals.md)
 - [Understand how the Team Hub fits together](team-hub.md)
 - [Run Keryx sessions on your machines from Team Hub (beta)](guides/team-hub-remote-sessions.md)

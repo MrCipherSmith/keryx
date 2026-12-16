@@ -16,7 +16,7 @@ import { loadAcpFixture } from "../acp/fixture-provider";
 import { acpModelChoice, withProviderLabel, type AcpModelChoice, type AcpModelSource, type AcpTurnSettings } from "../acp/models";
 import { providerAccountName } from "../lib/provider-accounts";
 import { loadAssistantConfig } from "../assistant/config";
-import { editAssistantConfigFile } from "../assistant/config-write";
+import { setAssistantChatModel } from "../assistant/config-write";
 import { loadRoutingProviders } from "./routing-providers";
 import { FakeProvider } from "../harness/provider/fake-provider";
 import type { ProviderPort } from "../harness/provider/types";
@@ -142,8 +142,8 @@ export function savedEndpointFor(provider: string, configDir?: string): string |
 /**
  * The assistant chat's selection as the model choice a new chat session starts on, with the endpoint keryx shell saved
  * for its provider (`savedEndpointFor`). Read again for every new session (review r2 F-006), so a save in Settings →
- * Assistant or `keryx assistant config set chat.*` applies to the next New chat without a restart. Undefined when
- * either key is unset or the config cannot be used.
+ * Assistant or with `keryx assistant config set-chat-model` applies to the next New chat without a restart (`config set`
+ * refuses a lone `chat.provider` or `chat.model`). Undefined when either key is unset or the config cannot be used.
  */
 export function readAssistantChatChoice(dirs: { assistantDir?: string; configDir?: string } = {}): AcpModelChoice | undefined {
   const selection = readAssistantChatSelection(dirs.assistantDir);
@@ -153,12 +153,15 @@ export function readAssistantChatChoice(dirs: { assistantDir?: string; configDir
 /**
  * A model picked in the assistant chat is the chat's own choice: saved to `chat.provider` / `chat.model` of the assistant
  * config, never to keryx shell's saved provider/model (review r1 F-064). Throws with the reason when it cannot be saved.
+ *
+ * The save takes `config.json.lock` with a blocking wait on the ACP server's thread. That wait is bounded by another
+ * writer's critical section (a few file operations): a writer that died holding the lock is recognised by its pid and
+ * its lock broken at once (config-write.ts `CONFIG_LOCK_OPTIONS`). Only a lock that names no pid (left by an older
+ * keryx), or a holder stopped mid-write, can still hold the switch for the whole 5 s timeout (flow 542 review,
+ * highload F-001 of slice 13).
  */
 export function rememberAssistantChatModel(choice: AcpModelChoice, assistantDir?: string): void {
-  const saved = editAssistantConfigFile((doc) => {
-    const previous = typeof doc["chat"] === "object" && doc["chat"] !== null && !Array.isArray(doc["chat"]) ? (doc["chat"] as Record<string, unknown>) : {};
-    return { ...doc, chat: { ...previous, provider: choice.providerId, model: choice.modelId } };
-  }, assistantDir);
+  const saved = setAssistantChatModel({ provider: choice.providerId, model: choice.modelId }, assistantDir);
   if (!saved.ok) throw new Error(saved.reason);
 }
 
@@ -565,6 +568,35 @@ export async function serveWithSessionSync(
   }
 }
 
+/** The server options that depend on the profile: where a model switch is saved, where a new chat session's model is read, and the routing catalogue. */
+export interface AcpProfileServeOptions {
+  readonly rememberModel: (choice: AcpModelChoice) => void;
+  readonly newSessionModel?: () => AcpModelChoice | undefined;
+  readonly routingProviders?: (force: boolean) => ReturnType<typeof loadRoutingProviders>;
+}
+
+/**
+ * The profile-dependent options `acpCommand` hands the server, built in one place so a test can pin each profile's
+ * wiring (review r2 F-038, r1 F-097). An explicit model switch is keryx shell's saved selection too (the keys its
+ * /model saves); in the assistant chat it is the chat's own (chat.provider/chat.model), never the shell's, and the
+ * chat reads that selection again for every new session (review r2 F-006). The routing catalogue goes to the
+ * shell-behaviour profiles with a real provider; the editor profile and a fixture run get none.
+ */
+export function acpProfileServeOptions(
+  profile: AcpProfile,
+  resolution: Pick<Extract<AcpProviderResolution, { kind: "ready" }>, "source">,
+  parsed: Pick<ParsedAcpArgs, "baseUrl">,
+  dirs: { shellConfigDir?: string; assistantDir?: string; configDir?: string } = {},
+): AcpProfileServeOptions {
+  return {
+    rememberModel: rememberModelFor(profile, dirs),
+    ...(profile === "assistant" ? { newSessionModel: () => readAssistantChatChoice({ ...(dirs.assistantDir !== undefined ? { assistantDir: dirs.assistantDir } : {}), ...(dirs.configDir !== undefined ? { configDir: dirs.configDir } : {}) }) } : {}),
+    ...(isShellBehaviourProfile(profile) && resolution.source !== "fixture"
+      ? { routingProviders: (force: boolean) => loadRoutingProviders(force, { baseUrl: parsed.baseUrl }) }
+      : {}),
+  };
+}
+
 export async function acpCommand(args: string[]): Promise<void> {
   if (args[0] === "help" || args.includes("--help") || args.includes("-h")) {
     printHelp();
@@ -633,20 +665,12 @@ export async function acpCommand(args: string[]): Promise<void> {
             modelId: resolution.modelId,
             turnSettings: resolution.turnSettings,
             ...(resolution.models !== undefined ? { models: resolution.models } : {}),
-      // An explicit model switch is keryx shell's saved selection too (the keys its /model saves); in the
-      // assistant chat it is the chat's own (chat.provider/chat.model), never the shell's.
-      rememberModel: rememberModelFor(profile),
-      // The assistant chat reads its own selection again for every new session (review r2 F-006).
-      ...(profile === "assistant" ? { newSessionModel: () => readAssistantChatChoice() } : {}),
+            ...acpProfileServeOptions(profile, resolution, parsed),
           }
         : { providerUnavailable: resolution.message, providerId: "", modelId: "" }),
       agentInfo: { name: "keryx", version: packageJson.version },
       profile,
       ...(profile === "shell" && process.env.KERYX_DESKTOP_TELEGRAM_PREVIEW === "1" ? { telegramSessionEnabled: true } : {}),
-      ...(isShellBehaviourProfile(profile) && resolution.kind === "ready" && resolution.source !== "fixture" ? {
-        // The same loader `keryx review tier` reads from inside a session, so a plan and its dispatch see one catalogue.
-        routingProviders: (force: boolean) => loadRoutingProviders(force, { baseUrl: parsed.baseUrl }),
-      } : {}),
       // The shell profile's `spawn_subagent` builds a child's provider the way `keryx shell` does.
       makeProvider: realMakeProvider(() => {}),
       ...(parsed.dataDir !== undefined ? { dataDir: parsed.dataDir } : {}),

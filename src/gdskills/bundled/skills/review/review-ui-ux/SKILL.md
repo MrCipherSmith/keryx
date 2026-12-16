@@ -88,9 +88,9 @@ where each is read in each mode, and each finding cites the measured value and t
 
 Against the stated primary task:
 
-- **Nielsen's 10 heuristics** — status visibility, real-world language, control & undo,
-  consistency & standards, error prevention, recognition over recall, accelerators, minimalism,
-  error recovery, help. Cite the heuristic number.
+- **Guidelines** — map each problem to one `ux-guidelines` ID (`.metaproject/skills/gdskills/quality/ux-guidelines/checklists/review-heuristic.md`
+  and surface checklists); `problem` starts `[<Pass 1 criterion, if any> · UXG <ID>]`. Severity stays this rule's;
+  a Pass 1 defect gains the ID, never a second finding. Add a Nielsen heuristic number when it helps.
 - **States** — every interactive element: hover, focus-visible, active, disabled, loading.
   Every data view: loading (timing per the rule), empty (specific reason + action, never
   "No results" while loading), error (near source, cause + remedy, input kept), sparse, dense.
@@ -125,7 +125,7 @@ STATUS: DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED
 Standalone runs also print a markdown report: Verdict; Context (product, audience, primary
 task, surface type, mode); Scores (slop score with T1/T2/T3 counts and band, WCAG 2.2 AA floor
 pass/fail, viewports checked or "not run"); Top 3 changes; findings by severity; What works
-(keep); Checks not run.
+(keep); Checks not run; Limits of an agent-only review (`ux-guidelines`, EVAL-30).
 
 ## Iron Laws
 
@@ -174,7 +174,7 @@ a claim that the class has exactly one member — make it deliberately.
 ### [UX-NNN] Title
 
 - **Severity**: blocker | major | minor | info
-- **Criterion**: WCAG 2.5.8 | Nielsen #1 | State: empty | Slop T1: gradient text | DESIGN.md: palette
+- **Criterion**: WCAG 2.5.8 | UXG FRM-12 | Nielsen #1 | State: empty | Slop T1: gradient text | DESIGN.md: palette
 - **File**: path/to/Component.tsx (quote the code; the line is derived at ingest) | screenshot @390px, header region
 - **Evidence**: measured value vs threshold (e.g. 3.1:1 vs 4.5:1; 18×18px vs 24×24px)
 - **Impact**: what the user experiences

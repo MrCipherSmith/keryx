@@ -253,11 +253,16 @@ impl Pty {
     }
 
     pub fn write(&self, data: &[u8]) -> Result<(), String> {
+        const EXITED: &str = "This terminal's shell has exited";
         if self.exit.lock().unwrap().is_some() {
-            return Err("This terminal's shell has exited".into());
+            return Err(EXITED.into());
         }
         let mut w = self.writer.lock().unwrap();
-        w.write_all(data).and_then(|_| w.flush()).map_err(|e| format!("Could not write to the terminal: {e}"))
+        w.write_all(data).and_then(|_| w.flush()).map_err(|e| {
+            // EIO from the master: no process holds the terminal's other end any more. The process has exited
+            // and the reader has not recorded it yet, which is the case above, not a broken terminal.
+            if slave_closed(&e) { EXITED.to_string() } else { format!("Could not write to the terminal: {e}") }
+        })
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> Result<(), String> {
@@ -642,6 +647,20 @@ impl PtyManager {
     }
 }
 
+/// An I/O error on the master that means the terminal's other end is closed: EIO on Unix, as
+/// `portable-pty`'s reader also takes it (there it is end of file).
+fn slave_closed(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(libc::EIO)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
+    }
+}
+
 /// Whether a tab of `tab_session` is shown to `session_id`: project-wide tabs are shown to every session.
 fn visible_to(tab_session: Option<&str>, session_id: Option<&str>) -> bool {
     tab_session.is_none() || tab_session == session_id
@@ -710,22 +729,33 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut all = String::new();
         while Instant::now() < deadline {
-            if let Ok(PtyEvent::Data { data }) = rx.recv_timeout(Duration::from_millis(100)) {
-                all.push_str(&data);
-                if all.contains(needle) {
-                    return all;
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(PtyEvent::Data { data }) => {
+                    all.push_str(&data);
+                    if all.contains(needle) {
+                        return all;
+                    }
                 }
+                // Nothing more can come: say so now, with what the process printed, instead of timing out.
+                Ok(PtyEvent::Exit { code }) => panic!("the process exited ({code:?}) before {needle:?}; got {all:?}"),
+                Err(_) => {}
             }
         }
         panic!("never saw {needle:?}; got {all:?}");
     }
 
+    /// The prompt the test shells print. An interactive shell prints it once its start-up is done and it
+    /// is reading the terminal, so seeing it is the explicit sign that the shell is ready for input.
+    const READY_PROMPT: &str = "keryx-pty-ready> ";
+
     fn open_sh(mgr: &PtyManager, window: &str, dir: &Path, owner: Owner) -> Arc<Pty> {
+        let mut env = env();
+        env.insert("PS1".into(), READY_PROMPT.into());
         mgr.open(OpenSpec {
             window, session_id: None,
             owner,
             cwd: dir,
-            env: &env(),
+            env: &env,
             cols: 80,
             rows: 24,
             program: Some(("/bin/sh", &[])),
@@ -733,6 +763,15 @@ mod tests {
             on_exit: None,
         })
         .unwrap()
+    }
+
+    /// An interactive shell tab with its view attached, returned once the shell has printed its first prompt.
+    /// Nothing is written into the terminal, resized or measured while the shell is still starting.
+    fn open_ready(mgr: &PtyManager, window: &str, dir: &Path, owner: Owner) -> (Arc<Pty>, mpsc::Receiver<PtyEvent>) {
+        let pty = open_sh(mgr, window, dir, owner);
+        let rx = collect(&pty);
+        read_until(&rx, READY_PROMPT);
+        (pty, rx)
     }
 
     #[test]
@@ -786,8 +825,7 @@ mod tests {
     fn pty_runs_in_the_cwd_with_the_env_and_replays_on_attach() {
         let dir = tempfile::tempdir().unwrap();
         let mgr = PtyManager::default();
-        let pty = open_sh(&mgr, "w", dir.path(), Owner::User);
-        let rx = collect(&pty);
+        let (pty, rx) = open_ready(&mgr, "w", dir.path(), Owner::User);
         pty.write(b"pwd; echo \"T=$TERM\"; echo done-$((0+1))\n").unwrap();
         let out = read_until(&rx, "done-1\r\n");
         let real = std::fs::canonicalize(dir.path()).unwrap();
@@ -807,8 +845,8 @@ mod tests {
     fn resize_reaches_the_shell() {
         let dir = tempfile::tempdir().unwrap();
         let mgr = PtyManager::default();
-        let pty = open_sh(&mgr, "w", dir.path(), Owner::User);
-        let rx = collect(&pty);
+        // Resize only once the shell is up and reading: not while it is still starting.
+        let (pty, rx) = open_ready(&mgr, "w", dir.path(), Owner::User);
         pty.resize(120, 40).unwrap();
         pty.write(b"stty size; echo done-$((1+1))\n").unwrap();
         let out = read_until(&rx, "done-2\r\n");
@@ -820,13 +858,16 @@ mod tests {
     fn closing_a_tab_kills_background_and_foreground_jobs() {
         let dir = tempfile::tempdir().unwrap();
         let mgr = PtyManager::default();
-        let pty = open_sh(&mgr, "w", dir.path(), Owner::User);
-        let rx = collect(&pty);
+        let (pty, rx) = open_ready(&mgr, "w", dir.path(), Owner::User);
         // A job-control shell would give the foreground job its own group; set -m forces that here.
         pty.write(b"set -m; sleep 301 & echo started; sleep 302\n").unwrap();
         read_until(&rx, "started");
-        std::thread::sleep(Duration::from_millis(300));
+        // `sleep 302` starts after "started" is printed: wait until it is there, not for a fixed time.
         let sid = pty.pid.unwrap() as i32;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline && session_members(sid).len() < 3 {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert!(session_members(sid).len() >= 3, "shell + two sleeps: {:?}", session_members(sid));
         mgr.close("w", pty.id);
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -845,6 +886,7 @@ mod tests {
         assert!(mgr.get("w2", a.id).is_err());
         assert_eq!(mgr.list("w2")[0].title, "agent");
         let rx = collect(&a);
+        read_until(&rx, READY_PROMPT);
         a.write(b"exit 3\n").unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut code = None;
@@ -985,6 +1027,7 @@ mod tests {
         let mgr = PtyManager::default();
         let mut env = env();
         env.insert("PAGER".into(), "less".into());
+        env.insert("PS1".into(), READY_PROMPT.into());
         let open = |owner| {
             mgr.open(OpenSpec { window: "w", session_id: None, owner, cwd: dir.path(), env: &env, cols: 80, rows: 24, program: Some(("/bin/sh", &[])), title: None, on_exit: None })
                 .unwrap()
@@ -992,6 +1035,8 @@ mod tests {
         let agent = open(Owner::Agent);
         let user = open(Owner::User);
         let (ra, ru) = (collect(&agent), collect(&user));
+        read_until(&ra, READY_PROMPT);
+        read_until(&ru, READY_PROMPT);
         agent.write(b"echo \"P=$PAGER G=$GIT_PAGER\"\n").unwrap();
         user.write(b"echo \"P=$PAGER\"\n").unwrap();
         assert!(read_until(&ra, "P=cat G=cat").contains("P=cat"));
@@ -1176,8 +1221,8 @@ mod tests {
     fn wait_settled_returns_after_output_goes_quiet() {
         let dir = tempfile::tempdir().unwrap();
         let mgr = PtyManager::default();
-        let pty = open_sh(&mgr, "w", dir.path(), Owner::Agent);
-        std::thread::sleep(Duration::from_millis(200));
+        // The start-up output is over once the first prompt is out; the mark is taken after it.
+        let (pty, _rx) = open_ready(&mgr, "w", dir.path(), Owner::Agent);
         let mark = pty.mark();
         pty.write(b"echo quiet-test\n").unwrap();
         let start = Instant::now();

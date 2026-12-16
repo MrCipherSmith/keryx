@@ -18,7 +18,7 @@ import { assistantLockPath, assistantPidPath, assistantTelegramLockPath } from "
 import { assistantStatus, runAssistant, type AssistantTick } from "./process";
 import { readRequest } from "./store";
 import { acquireTelegramLock } from "./telegram-lock";
-import { saveAssistantTelegramConfig } from "./telegram-config";
+import { saveAssistantTelegramConfig } from "./config-write";
 import { DEADLINE_MS, makeDir, post, press, request, stubProvider, T0, TELEGRAM } from "./telegram.test-helpers";
 
 let dir: string;

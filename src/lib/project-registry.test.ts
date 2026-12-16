@@ -17,6 +17,7 @@ import {
   emitProjectsJson,
   forgetProject,
   hasSecretShapedField,
+  isInitializedProjectAsync,
   listProjects,
   loadProjectRegistry,
   projectRegistryPath,
@@ -505,5 +506,20 @@ describe("fixes that shipped without a guard", () => {
     expect(Object.getPrototypeOf(cleaned)).toBe(Object.prototype);
     expect((cleaned as Record<string, unknown>).path).toBe("/p");
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+});
+
+describe("isInitializedProjectAsync", () => {
+  // Review r2 F-004: the assistant tools' bounded refresh restated the initialized-project rule; the rule now has one
+  // owner, and its async form must agree with what `registerProject` accepts.
+  test("is true only for a .metaproject directory", async () => {
+    expect(await isInitializedProjectAsync(makeProject("alpha"))).toBe(true);
+
+    const fileCase = path.join(workspace, "plain-file");
+    mkdirSync(fileCase, { recursive: true });
+    writeFileSync(path.join(fileCase, ".metaproject"), "not a directory");
+    expect(await isInitializedProjectAsync(fileCase)).toBe(false);
+
+    expect(await isInitializedProjectAsync(path.join(workspace, "absent"))).toBe(false);
   });
 });

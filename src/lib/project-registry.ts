@@ -35,6 +35,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { stat } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { ensureKeryxConfigDir, isDefiniteAbsence, keryxConfigDir, readConfigFile } from "./config-dir";
@@ -580,6 +581,19 @@ export function forgetProject(
  */
 function isInitializedProject(projectPath: string): boolean {
   return statSync(path.join(projectPath, ".metaproject"), { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+/**
+ * The same rule as `isInitializedProject`, read without blocking the event loop. The assistant tools check many
+ * registered paths under one deadline (acp/assistant-project-refresh.ts); the rule lives here, once. A path that
+ * cannot be read is not an initialized project.
+ */
+export async function isInitializedProjectAsync(projectPath: string): Promise<boolean> {
+  try {
+    return (await stat(path.join(projectPath, ".metaproject"))).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /**
