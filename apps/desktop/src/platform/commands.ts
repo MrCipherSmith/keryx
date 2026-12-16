@@ -2,6 +2,7 @@
 
 import { version as buildVersion } from "../../src-tauri/tauri.conf.json";
 import type { Transport } from "../acp/client";
+import type { BaseRef, BlameLines, CompareBases, CompareChanges, FetchPrHead } from "../changes/types";
 import { backend, invoke, isTauri, listen, type Unlisten } from "./backend";
 
 export type KeryxSource = "auto" | "bundled" | "path" | "custom";
@@ -19,6 +20,18 @@ export interface Settings {
   removedProjects?: string[];
   browserEngine?: BrowserEngineSetting;
   browserProfile?: BrowserProfileSetting;
+  /** The change review's view options; the host fills the defaults for older settings files. */
+  changesReview?: ChangesReviewSettings;
+}
+
+/** The change review's view options (keryx-desktop-change-review spec §4). */
+export interface ChangesReviewSettings {
+  /** `split` shows as unified while the diff area is narrower than 960 px. Default `unified`. */
+  layout: "unified" | "split";
+  /** Wrap long diff lines. Default false. */
+  wrap: boolean;
+  /** Show the authors column. Default false. */
+  blame: boolean;
 }
 
 export interface StartInfo {
@@ -358,6 +371,26 @@ export const gitChanges = (cwd: string) => invoke<{ files: ChangedFile[]; trunca
 /** The diff of one file the last `gitChanges` returned (the host refuses any other path). */
 export const gitFileDiff = (cwd: string, path: string) => invoke<FileDiff>("git_file_diff", { cwd, path });
 
+// ---- change review (docs/requirements/keryx-desktop-change-review/specification.md §5.2) ----
+
+/** The bases the checkout can be compared against, and the one rule R2 suggests. */
+export const gitCompareBases = (cwd: string) => invoke<CompareBases>("git_compare_bases", { cwd });
+
+/** The files that differ between the two revisions of `base`. */
+export const gitCompareChanges = (cwd: string, base: BaseRef) =>
+  invoke<CompareChanges>("git_compare_changes", { cwd, base });
+
+/** The diff of one file the last `gitCompareChanges` of the same base returned (the host refuses any other path). */
+export const gitCompareFileDiff = (cwd: string, base: BaseRef, path: string) =>
+  invoke<FileDiff>("git_compare_file_diff", { cwd, base, path });
+
+/** Who last changed each line of `path` at `rev`: a revision, or `WORKTREE` for the working copy. */
+export const gitBlame = (cwd: string, rev: string, path: string) => invoke<BlameLines>("git_blame", { cwd, rev, path });
+
+/** Fetch only the head ref of pull request `prNumber`; run on the user's request only. */
+export const gitFetchPrHead = (cwd: string, prNumber: number) =>
+  invoke<FetchPrHead>("git_fetch_pr_head", { cwd, prNumber });
+
 /** The current checkout's GitHub origin, as owner/repo; null when unknown. */
 export const gitRepository = (cwd: string) => invoke<string | null>("git_repository", { cwd });
 
@@ -377,3 +410,25 @@ export interface PrInfo {
 
 /** `null` when there is no open PR, or `gh` is missing, signed out, offline or slow. */
 export const prInfo = (cwd: string) => invoke<PrInfo | null>("pr_info", { cwd });
+
+// ---- "Next to check" and "Not viewed" (keryx-desktop-change-review R8) ----
+
+/** Why `attentionNext` offers a session. */
+export type AttentionReason = "waiting" | "notViewed";
+
+/** The session "Next to check" chose, across all windows. */
+export interface AttentionTarget {
+  /** Native project identity (`ssh:<host>:<path>` for an SSH project). */
+  project: string;
+  sessionId: string;
+  title: string;
+  reason: AttentionReason;
+  /** True: this view shows the project and opens the session itself. False: the host brought the window holding it forward. */
+  here: boolean;
+}
+
+/** Waiting sessions first, then "Not viewed" ones oldest first; null when there is nothing to check. */
+export const attentionNext = () => invoke<AttentionTarget | null>("attention_next");
+
+/** This view now shows session `sessionId`: the host clears its "Not viewed" mark. */
+export const sessionShown = (sessionId: string) => invoke<void>("session_shown", { sessionId });

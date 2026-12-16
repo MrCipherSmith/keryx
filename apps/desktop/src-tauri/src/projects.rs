@@ -1117,6 +1117,51 @@ pub fn project_take_settings(webview: Webview, state: State<'_, ProjectWindows>)
         .is_some_and(|entry| std::mem::take(&mut entry.open_settings))
 }
 
+// ---- change review R8: "Not viewed" and "Next to check" (signatures only; lane N1 fills them) ----
+//
+// "Not viewed" is kept here beside `SessionStatus`, in memory for every window, and is lost on
+// restart (spec keryx-desktop-change-review §3, §7). The tray badge does not count it.
+
+/// Why [`attention_next`] offers a session.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AttentionReason {
+    /// A question or permission waits for the user (the statuses the tray badge counts).
+    Waiting,
+    /// Its turn ended while it was not shown, and it has not been shown since.
+    NotViewed,
+}
+
+/// The session [`attention_next`] chose.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AttentionTarget {
+    /// Native project identity (`ssh:<host>:<path>` for an SSH project).
+    pub project: String,
+    pub session_id: String,
+    pub title: String,
+    pub reason: AttentionReason,
+    /// `true`: the calling view shows this project and opens the session itself. `false`: the host
+    /// has brought the window holding the project forward and told that view to open the session.
+    pub here: bool,
+}
+
+/// "Next to check" (⌘J, spec R8/AC9) across all windows: waiting sessions first, then "Not viewed"
+/// ones, oldest first. `None` when nothing needs checking; the view then shows "Nothing to check".
+#[tauri::command]
+pub fn attention_next(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>) -> Result<Option<AttentionTarget>, String> {
+    let _ = (app, webview, state);
+    Err("not implemented: attention_next".into())
+}
+
+/// The calling view now shows session `session_id` (`sessionId` in the invoke arguments) of its
+/// project: its "Not viewed" mark is cleared.
+#[tauri::command]
+pub fn session_shown(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, session_id: String) -> Result<(), String> {
+    let _ = (app, webview, state, session_id);
+    Err("not implemented: session_shown".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

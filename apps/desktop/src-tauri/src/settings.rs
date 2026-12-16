@@ -26,6 +26,29 @@ pub struct Settings {
     pub browser_profile: crate::browser::ProfileSetting,
     /// Absent (0) in files written before D-15.
     pub settings_version: u32,
+    /// The change review's view options; absent in older files, which load the defaults.
+    pub changes_review: ChangesReview,
+}
+
+/// How the change review lays out a diff (spec keryx-desktop-change-review §4, R4).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangesLayout {
+    #[default]
+    Unified,
+    /// Side by side; shown as unified while the diff area is narrower than 960 px (D4).
+    Split,
+}
+
+/// The change review's view options (spec keryx-desktop-change-review §4).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChangesReview {
+    pub layout: ChangesLayout,
+    /// Wrap long diff lines (R4).
+    pub wrap: bool,
+    /// Show the authors column (R5).
+    pub blame: bool,
 }
 
 impl Settings {
@@ -190,13 +213,30 @@ mod tests {
             browser_engine: crate::chromium::engine::EngineSetting::Webkit,
             browser_profile: crate::browser::ProfileSetting::Project,
             settings_version: SETTINGS_VERSION,
+            changes_review: ChangesReview { layout: ChangesLayout::Split, wrap: true, blame: true },
         };
         s.save(&path).unwrap();
         let raw = std::fs::read_to_string(&path).unwrap();
         assert!(raw.contains("\"keryxSource\": \"custom\""));
         assert!(raw.contains("\"browserEngine\": \"webkit\""));
         assert!(raw.contains("\"browserProfile\": \"project\""));
+        assert!(raw.contains("\"changesReview\": {"));
+        assert!(raw.contains("\"layout\": \"split\""));
         assert_eq!(Settings::load(&path), s);
+    }
+
+    #[test]
+    fn changes_review_defaults_fill_older_and_partial_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        let defaults = ChangesReview { layout: ChangesLayout::Unified, wrap: false, blame: false };
+        assert_eq!(ChangesReview::default(), defaults);
+        std::fs::write(&path, "{\"keryxSource\":\"path\",\"recentProjects\":[\"/p\"]}").unwrap();
+        let old = Settings::load(&path);
+        assert_eq!(old.changes_review, defaults);
+        assert_eq!(old.recent_projects, ["/p"]);
+        std::fs::write(&path, "{\"changesReview\":{\"wrap\":true}}").unwrap();
+        assert_eq!(Settings::load(&path).changes_review, ChangesReview { wrap: true, ..defaults });
     }
 
     #[test]

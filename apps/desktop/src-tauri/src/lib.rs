@@ -9,6 +9,7 @@ pub mod files;
 mod folder_picker;
 pub mod fs;
 pub mod images;
+pub mod gitcompare;
 pub mod gitinfo;
 pub mod issues;
 pub mod locator;
@@ -190,6 +191,8 @@ pub fn run() {
             projects::project_request_background_close,
             projects::project_remove,
             projects::project_take_settings,
+            projects::attention_next,
+            projects::session_shown,
             flows::flows_create,
             flows::flows_list,
             flows::flows_get,
@@ -201,6 +204,11 @@ pub fn run() {
             files::project_file_read,
             gitinfo::git_changes,
             gitinfo::git_file_diff,
+            gitcompare::bases::git_compare_bases,
+            gitcompare::diff::git_compare_changes,
+            gitcompare::diff::git_compare_file_diff,
+            gitcompare::blame::git_blame,
+            gitcompare::fetch::git_fetch_pr_head,
             pullrequest::pr_info,
             review::github_accounts,
             review::ssh_github_repositories,

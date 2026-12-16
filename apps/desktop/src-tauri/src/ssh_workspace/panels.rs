@@ -77,6 +77,13 @@ pub(super) fn request(target: &RemoteProject, command: &str, args: &Value) -> Re
             let binary = bytes.iter().take(files::BINARY_PROBE).any(|&b| b == 0);
             Ok(json!({"path":path,"text":(!binary).then(|| String::from_utf8_lossy(&bytes)),"binary":binary,"size":bytes.len()}))
         }
+        // Change review (`gitcompare`): served by `git` (and `gh` for the PR base) on the host.
+        // Lane A6 fills these; args: `base` (BaseRef JSON), `path`, `rev`, `prNumber`.
+        "git_compare_bases" => Err("not implemented: git_compare_bases".into()),
+        "git_compare_changes" => Err("not implemented: git_compare_changes".into()),
+        "git_compare_file_diff" => Err("not implemented: git_compare_file_diff".into()),
+        "git_blame" => Err("not implemented: git_blame".into()),
+        "git_fetch_pr_head" => Err("not implemented: git_fetch_pr_head".into()),
         _ => Err(format!("Unknown SSH panel request {command}")),
     }
 }
