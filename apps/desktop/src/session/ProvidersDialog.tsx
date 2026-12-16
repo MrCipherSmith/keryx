@@ -61,14 +61,14 @@ export function useProvidersDialog() {
   return { request, openProviders, close };
 }
 
-/** A row as the wire sends it; `typeLabel` (the provider type's own name) is optional, as an older keryx omits it. */
-type Row = ProviderInfo & { typeLabel?: string };
 /** The provider type's name: the row's own `typeLabel`, else the type row's label (an account's `label` is its name). */
-const typeLabelOf = (providers: readonly ProviderInfo[], p: Row): string =>
+const typeLabelOf = (providers: readonly ProviderInfo[], p: ProviderInfo): string =>
   p.typeLabel ?? (p.accountOf !== undefined ? providers.find((x) => x.id === p.accountOf)?.label : undefined) ?? p.label;
 
 /** Abandoned new-account logins: their accounts' challenges are stale and no later login may adopt them. */
 const staleAccounts = new Set<string>();
+
+const newRequestId = (): string => globalThis.crypto?.randomUUID?.() ?? `login-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -554,7 +554,7 @@ function ConnectForm({
         void submit();
       }}
     >
-      <h3 className="providers-form-title">{newAccount ? `Another ${(provider as Row).typeLabel ?? provider.label} account` : provider.label}</h3>
+      <h3 className="providers-form-title">{newAccount ? `Another ${provider.typeLabel ?? provider.label} account` : provider.label}</h3>
       {newAccount ? (
         <label className="field">
           <span className="field-label">Name</span>
@@ -687,6 +687,8 @@ function DeviceLogin({
   const addsAccount = newAccount !== undefined;
   const pending = useRef(false);
   const accountId = useRef<string | null>(null);
+  // This login's own tag, sent with `newAccount`: a challenge that carries one is adopted only when it is ours.
+  const requestId = useRef<string | null>(null);
   // Set while an unmounted login still awaits its first challenge, so that login can be cancelled.
   const orphanOff = useRef<(() => void) | null>(null);
 
@@ -695,6 +697,8 @@ function DeviceLogin({
     const ours = (c: LoginChallenge): boolean => {
       if (!addsAccount) return c.providerId === provider.id;
       if (accountId.current !== null) return c.providerId === accountId.current;
+      // keryx echoes the tag: another login's challenge is never ours. An older keryx sends none (matched by type below).
+      if (c.requestId !== undefined && c.requestId !== requestId.current) return false;
       if (!pending.current || c.accountOf !== provider.id || staleAccounts.has(c.providerId)) return false;
       accountId.current = c.providerId;
       return true;
@@ -711,8 +715,10 @@ function DeviceLogin({
       if (loginId.current) void api.request(PROVIDERS_LOGIN_CANCEL, { loginId: loginId.current }).catch(() => {});
       else if (addsAccount && pending.current && accountId.current === null) {
         // No challenge yet: its loginId is unknown. Cancel it when it arrives, and keep a later login from adopting it.
+        const tag = requestId.current;
         const stop = api.onChallenge((c) => {
           if (c.accountOf !== provider.id || staleAccounts.has(c.providerId)) return;
+          if (c.requestId !== undefined && c.requestId !== tag) return; // another login's challenge: not ours to cancel
           staleAccounts.add(c.providerId);
           stop();
           orphanOff.current = null;
@@ -732,8 +738,10 @@ function DeviceLogin({
     loginId.current = null;
     accountId.current = null;
     pending.current = true;
+    const tag = newAccount ? newRequestId() : null;
+    requestId.current = tag;
     try {
-      const params = newAccount ? { providerId: provider.id, newAccount } : { providerId: provider.id };
+      const params = newAccount && tag !== null ? { providerId: provider.id, newAccount: { ...newAccount, requestId: tag } } : { providerId: provider.id };
       const r = await api.request<ProviderLoginResult>(PROVIDERS_LOGIN, params);
       if (!live.current) return;
       loginId.current = null;

@@ -394,6 +394,11 @@ test("Add another account: the Name field is prefilled with the next id; the con
   expect(document.body.innerHTML.includes(KEY)).toBe(false);
 });
 
+const sentRequestId = (): string => {
+  const sent = calls.filter((c) => c.method === "_keryx/providers/login").at(-1)!.params as { newAccount: { requestId?: string } };
+  return sent.newAccount.requestId!;
+};
+
 test("Add another account by device login: newAccount is sent, and the challenge is matched by type, then by the new id", async () => {
   handlers["_keryx/providers/list"] = () => ({ providers: ACCOUNTS });
   handlers["_keryx/providers/login"] = () => new Promise((r) => (loginResolve = r));
@@ -404,7 +409,7 @@ test("Add another account by device login: newAccount is sent, and the challenge
   expect(name.value).toBe("openai-codex-2");
   await setValue(name, "Team");
   await click(button("Sign in with OpenAI Codex"));
-  expect(calls.find((c) => c.method === "_keryx/providers/login")!.params).toEqual({ providerId: "openai-codex", newAccount: { name: "Team" } });
+  expect(calls.find((c) => c.method === "_keryx/providers/login")!.params).toEqual({ providerId: "openai-codex", newAccount: { name: "Team", requestId: sentRequestId() } });
 
   // The first account's own login is someone else's challenge.
   await act(async () => emit({ loginId: "L0", providerId: "openai-codex", userCode: "FIRST", verificationUri: "https://auth.example/device" }));
@@ -606,4 +611,66 @@ test("leaving a new-account login before its challenge cancels it when the chall
   expect(document.querySelector(".device-code")).toBeNull();
   await act(async () => emit({ loginId: "NEW", providerId: "openai-codex-3", accountOf: "openai-codex", userCode: "MINE", verificationUri: "https://auth.example/device" }));
   expect(document.querySelector(".device-code")!.textContent).toBe("MINE");
+});
+
+test("a new-account login sends a fresh requestId and adopts only the challenge that echoes it", async () => {
+  handlers["_keryx/providers/list"] = () => ({ providers: ACCOUNTS });
+  handlers["_keryx/providers/login"] = () => new Promise((r) => (loginResolve = r));
+  await open("connect", "", api(WITH_RENAME));
+  await click(tab("Add"));
+  await click(rowButton("openai-codex", "Add another account")!);
+  await click(button("Sign in with OpenAI Codex"));
+  const id = sentRequestId();
+  expect(id.length).toBeGreaterThan(0);
+
+  // Same type, first to arrive, but another login's tag: not adopted, even though no id is bound yet.
+  await act(async () => emit({ loginId: "LX", providerId: "openai-codex-5", accountOf: "openai-codex", requestId: "someone-else", userCode: "THEIRS", verificationUri: "https://auth.example/device" }));
+  expect(document.querySelector(".device-code")).toBeNull();
+  await act(async () => emit({ loginId: "L1", providerId: "openai-codex-2", accountOf: "openai-codex", requestId: id, userCode: "MINE", verificationUri: "https://auth.example/device" }));
+  expect(document.querySelector(".device-code")!.textContent).toBe("MINE");
+  await act(async () => emit({ loginId: "LY", providerId: "openai-codex-6", accountOf: "openai-codex", requestId: "someone-else", userCode: "THEIRS", verificationUri: "https://auth.example/device" }));
+  expect(document.querySelector(".device-code")!.textContent).toBe("MINE");
+
+  // A second login of this dialog gets its own tag.
+  await act(async () => loginResolve!({ outcome: "cancelled", providerId: "openai-codex-2" }));
+  await flush();
+  await click(button("Sign in with OpenAI Codex"));
+  expect(sentRequestId()).not.toBe(id);
+});
+
+test("an abandoned new-account login cancels only the challenge that carries its own requestId", async () => {
+  handlers["_keryx/providers/list"] = () => ({ providers: ACCOUNTS });
+  handlers["_keryx/providers/login"] = () => new Promise(() => {});
+  handlers["_keryx/providers/login_cancel"] = () => ({});
+  await open("connect", "", api(WITH_RENAME));
+  await click(tab("Add"));
+  await click(rowButton("openai-codex", "Add another account")!);
+  await click(button("Sign in with OpenAI Codex"));
+  const id = sentRequestId();
+  await click(button("All providers")); // unmounts the login before any challenge
+  await act(async () => emit({ loginId: "OTHER", providerId: "openai-codex-7", accountOf: "openai-codex", requestId: "someone-else", userCode: "X", verificationUri: "https://auth.example/device" }));
+  await flush();
+  expect(calls.some((c) => c.method === "_keryx/providers/login_cancel")).toBe(false);
+  await act(async () => emit({ loginId: "OURS", providerId: "openai-codex-2", accountOf: "openai-codex", requestId: id, userCode: "Y", verificationUri: "https://auth.example/device" }));
+  await flush();
+  expect(calls.filter((c) => c.method === "_keryx/providers/login_cancel").map((c) => c.params)).toEqual([{ loginId: "OURS" }]);
+});
+
+test("typeLabel from the row is shown without a type row to look it up in", async () => {
+  const list: ProviderInfo[] = [
+    { id: "deepseek-2", label: "Work", typeLabel: "DeepSeek", accountOf: "deepseek", connected: true, authMethods: ["api-key"], needsBaseUrl: false },
+  ];
+  handlers["_keryx/providers/list"] = () => ({ providers: list });
+  await open("connect", "", api(WITH_RENAME));
+  expect(row("deepseek-2").querySelector(".providers-row-detail")!.textContent).toBe("DeepSeek");
+});
+
+test("an older keryx without typeLabel shows the type row's label", async () => {
+  const list: ProviderInfo[] = [
+    { id: "deepseek", label: "DeepSeek", connected: true, authMethods: ["api-key"], needsBaseUrl: false, nextAccountId: "deepseek-3" },
+    { id: "deepseek-2", label: "Work", accountOf: "deepseek", connected: true, authMethods: ["api-key"], needsBaseUrl: false },
+  ];
+  handlers["_keryx/providers/list"] = () => ({ providers: list });
+  await open("connect", "", api(WITH_RENAME));
+  expect(row("deepseek-2").querySelector(".providers-row-detail")!.textContent).toBe("DeepSeek");
 });

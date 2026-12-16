@@ -73,6 +73,8 @@ export interface ProviderInfo {
   id: string;
   /** The display name: an account's name, else the provider's label. */
   label: string;
+  /** The provider TYPE's own display name (`DeepSeek`), never an account's name; an older keryx omits it. */
+  typeLabel?: string;
   connected: boolean;
   authMethods: AuthMethod[];
   needsBaseUrl: boolean;
@@ -88,6 +90,8 @@ export interface ProviderInfo {
 /** What a connect or login asks for when it adds another account of the provider's type. */
 export interface NewAccount {
   name?: string;
+  /** `login` only: this login's own tag; keryx echoes it as `requestId` in that login's challenge. An older keryx ignores it. */
+  requestId?: string;
 }
 
 export interface ProvidersListResult {
@@ -123,6 +127,8 @@ export interface LoginChallenge {
   providerId: string;
   /** A login of a further account: its provider type, so a new account's challenge can be matched before its id is known. */
   accountOf?: string;
+  /** The `newAccount.requestId` of the login that asked for this challenge; absent from an older keryx and from a login without one. */
+  requestId?: string;
   userCode: string;
   verificationUri: string;
   verificationUriComplete?: string;
