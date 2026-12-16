@@ -1,6 +1,6 @@
 // Review fix round (flow 543): Esc from the composer, a comment form that survives a re-read, the Changes button
 // while the view is open, Ask while a turn runs without side questions, and the revision a comment carries.
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { FileDiff, Settings } from "../platform/commands";
@@ -29,10 +29,9 @@ beforeAll(async () => {
   root = client.createRoot(host);
 });
 beforeEach(async () => {
-  await act(() => root.render(null));
-});
-afterEach(async () => {
+  // The test-type shim has no afterEach: reset the review store before each test instead.
   await act(async () => store.closeReview());
+  await act(() => root.render(null));
 });
 afterAll(async () => {
   await act(() => root.unmount());
