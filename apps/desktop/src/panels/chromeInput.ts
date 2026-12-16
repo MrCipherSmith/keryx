@@ -66,13 +66,19 @@ export function chordLetter(e: Pick<KeyboardEvent, "key" | "code">): string {
   return e.code.startsWith("Key") ? e.code.slice(3).toLowerCase() : "";
 }
 
+let reviewKeys = false;
+/** Whether the change review is open: only then are F7 and Alt+Cmd+Up/Down the app's keys, otherwise the page's. */
+export function setReviewKeysActive(active: boolean): void {
+  reviewKeys = active;
+}
+
 /** App shortcuts the canvas must leave to the app (panel toggles, the picker, window commands). */
 export function isAppShortcut(e: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">): boolean {
   if (e.metaKey && e.shiftKey && (e.code === "KeyB" || e.code === "KeyC" || e.code === "KeyD")) return true;
   if (e.ctrlKey && !e.metaKey && e.code === "Backquote") return true;
   // Hunk navigation of the change review: F7 / Shift+F7 and Alt+Cmd+Down / Up.
-  if (e.code === "F7" && !e.altKey && !e.ctrlKey && !e.metaKey) return true;
-  if (e.altKey && e.metaKey && !e.ctrlKey && !e.shiftKey && (e.code === "ArrowDown" || e.code === "ArrowUp")) return true;
+  if (reviewKeys && e.code === "F7" && !e.altKey && !e.ctrlKey && !e.metaKey) return true;
+  if (reviewKeys && e.altKey && e.metaKey && !e.ctrlKey && !e.shiftKey && (e.code === "ArrowDown" || e.code === "ArrowUp")) return true;
   // Window-level Cmd chords (new tab, close, quit, settings, switch project) stay with the app; editing chords go to the page.
   return e.metaKey && !e.shiftKey && !e.altKey && ["KeyW", "KeyQ", "KeyN", "KeyT", "Comma", "KeyO", "KeyJ"].includes(e.code);
 }
