@@ -42,7 +42,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { slateReadTool, slateWriteSeedTool } from "./slate-tool";
+import { SLATE_WRITE_SEED_NO_SLATE_NOTE, slateReadTool, slateWriteSeedTool } from "./slate-tool";
 import { readSlate, writeSlate, type SlateSeedKind } from "../../../session/slate";
 import { openSlate } from "../../../session/slate-lifecycle";
 import { validateAgainstSchemaObject } from "../../../contracts/validator";
@@ -231,7 +231,7 @@ test("slate_write_seed: a valid kind is persisted verbatim on the appended seed"
   expect(persisted?.seeds[0]?.kind).toBe("wiki-update");
 });
 
-test("slate_write_seed: against a session dir with NO open slate, degrades to isError WITHOUT the invoke() call itself throwing — appendSeed's thrown error must never propagate", async () => {
+test("slate_write_seed: against a session dir with NO open slate, answers a short NON-error note WITHOUT the invoke() call itself throwing — appendSeed's thrown error must never propagate", async () => {
   const dir = await tempSessionDir(); // never opened — no slate.json exists
   const tool = slateWriteSeedTool(() => dir, fixedIdSeq(), fixedClock());
 
@@ -241,7 +241,10 @@ test("slate_write_seed: against a session dir with NO open slate, degrades to is
   await expect(tool.invoke({ text: "an observation with nowhere to land" })).resolves.toBeDefined();
 
   const result = await tool.invoke({ text: "an observation with nowhere to land" });
-  expect(result.isError).toBe(true);
+  expect(result.isError).toBe(false);
+  expect(result.output).toBe(SLATE_WRITE_SEED_NO_SLATE_NOTE);
+  expect(result.output).toContain("Do not call slate_write_seed again");
+  expect(result.output).not.toContain("failed");
   expect(await readSlate(dir)).toBeUndefined();
 });
 
