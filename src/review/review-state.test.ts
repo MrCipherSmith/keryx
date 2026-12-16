@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  abandonReviewRound,
   appendNote,
   listReviewStates,
   markReview,
@@ -530,5 +531,78 @@ describe("resume on continue", () => {
     await updateReviewRound(root, ID, { state: "ready" }, opts);
     expect(await resumeManagedReviewRound(root, "s1", target, () => true)).toBe(false);
     await refused(stopManagedReviewRound(root, "s1", target, () => true), "refused", /owns/);
+  });
+});
+
+describe("operator decisions end the round (abandonReviewRound)", () => {
+  const decided = { repo: "org/repo", number: 7, viewer: "Alice", baseSha: sha("a"), headSha: sha("b"), reason: "closed by the operator" };
+
+  test("a paused round on the attempt's range is abandoned with the reason, and the next open on that head opens a new round", async () => {
+    await open();
+    await updateReviewRound(root, ID, { state: "paused" }, opts);
+    const result = await abandonReviewRound(root, decided, opts);
+    expect(result).toEqual({ action: "abandoned", reviewId: ID, round: 1 });
+    const stored = await readReviewState(root, ID);
+    expect(stored?.rounds[0]).toMatchObject({ state: "abandoned", abandonedReason: "closed by the operator" });
+    expect(stored?.rounds[0]?.pausedFrom).toBeUndefined();
+    expect(journal().at(-1)).toMatch(/ abandon round 1 abandoned: closed by the operator$/);
+    await refused(updateReviewRound(root, ID, { state: "planning" }, opts), "refused", /abandoned \(closed by the operator\)/);
+    const reopened = await open({ sessionId: "s2" });
+    expect(reopened.action).toBe("advanced");
+    expect(reopened.round).toMatchObject({ number: 2, previousRound: 1, state: "planning", sessionId: "s2" });
+  });
+
+  test("a ready, published or other-range round is left alone, with no journal line", async () => {
+    expect(await abandonReviewRound(root, decided, opts)).toMatchObject({ action: "unchanged", why: expect.stringMatching(/no review\.json/) });
+    await open();
+    const lines = journal().length;
+    expect(await abandonReviewRound(root, { ...decided, headSha: sha("c") }, opts)).toMatchObject({ action: "unchanged", why: expect.stringMatching(/not this attempt's range/) });
+    expect(await abandonReviewRound(root, { ...decided, viewer: "bob" }, opts)).toMatchObject({ action: "unchanged" });
+    await updateReviewRound(root, ID, { state: "ready" }, opts);
+    expect(await abandonReviewRound(root, decided, opts)).toMatchObject({ action: "unchanged", why: expect.stringMatching(/already ready/) });
+    await open({ headSha: sha("c") });
+    await recordPublication(root, ID, { verdict: "comment" }, opts);
+    expect(await abandonReviewRound(root, { ...decided, headSha: sha("c") }, opts)).toMatchObject({ action: "unchanged", why: expect.stringMatching(/published/) });
+    // The ready update, the second open and the publication; no line for the refusals.
+    expect(journal()).toHaveLength(lines + 3);
+    expect((await readReviewState(root, ID))?.rounds.map((round) => round.state)).toEqual(["ready", "planning"]);
+  });
+
+  test("an already abandoned round stays as it was", async () => {
+    await open();
+    await abandonReviewRound(root, decided, opts);
+    const before = readFileSync(reviewStatePath(root, ID), "utf8");
+    expect(await abandonReviewRound(root, { ...decided, reason: "archived by the operator" }, opts))
+      .toMatchObject({ action: "unchanged", why: expect.stringMatching(/already abandoned/) });
+    expect(readFileSync(reviewStatePath(root, ID), "utf8")).toBe(before);
+  });
+
+  test("a review recorded without a viewer is found when the viewer's own is missing", async () => {
+    await openReviewRound(root, { pr, baseSha: sha("a"), headSha: sha("b"), sessionId: "s1" }, opts);
+    expect(await abandonReviewRound(root, decided, opts)).toEqual({ action: "abandoned", reviewId: "org-repo-7", round: 1 });
+  });
+});
+
+describe("the package's PR round (prRound)", () => {
+  function pkg(name: string, round?: number): string {
+    const dir = path.join(root, ".metaproject", "reviews", name);
+    mkdirSync(dir, { recursive: true });
+    if (round !== undefined) writeFileSync(path.join(dir, "round.json"), JSON.stringify({ v: 1, round }));
+    return path.relative(root, dir);
+  }
+
+  test("--package records the package's round.json number beside review.json's own", async () => {
+    await open();
+    const result = await updateReviewRound(root, ID, { package: pkg("r6", 6) }, opts);
+    expect(result.round).toMatchObject({ number: 1, prRound: 6, package: ".metaproject/reviews/r6" });
+    expect(journal().at(-1)).toMatch(/package \.metaproject\/reviews\/r6 \(PR round 6\)/);
+    expect((await readReviewState(root, ID))?.rounds[0]?.prRound).toBe(6);
+  });
+
+  test("a package without a round.json leaves no PR round, and other fields keep the recorded one", async () => {
+    await open();
+    await updateReviewRound(root, ID, { package: pkg("r6", 6) }, opts);
+    expect((await updateReviewRound(root, ID, { state: "dispatching" }, opts)).round.prRound).toBe(6);
+    expect((await updateReviewRound(root, ID, { package: pkg("bare") }, opts)).round.prRound).toBeUndefined();
   });
 });

@@ -688,6 +688,19 @@ describe("/review, /ci, /conform, /ac, /decisions, /product, /workspace", () => 
     expect((await run(host, "review", "banana")).refused).toBe(true);
   });
 
+  test("/review doctor answers the all-reviews report as text; a bad flag or two pull requests are refused with the usage", async () => {
+    const host = fakeHost(project(), tempDir("keryx-acp-views-config-"));
+    const all = await run(host, "review", "doctor");
+    expect(all.refused).toBeUndefined();
+    expect(all.text).toContain("review doctor: every reviewed pull request");
+    expect(all.text).toContain("(no review.json in this project)");
+    const bad = await run(host, "review", "doctor --bogus");
+    expect(bad.refused).toBe(true);
+    expect(bad.text).toContain("Usage: /review doctor");
+    expect((await run(host, "review", "doctor 1 2")).refused).toBe(true);
+    expect((await run(host, "review", "doctor not-a-pr")).text).toContain("is not a pull request URL or number");
+  });
+
   test("ac, product and workspace read their sources and say what is missing; they take no unknown arguments", async () => {
     const host = fakeHost(project(), tempDir("keryx-acp-views-config-"));
     expect(viewOf(await run(host, "ac")).body).toContain("No open flows with frozen acceptance criteria.");

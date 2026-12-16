@@ -15,7 +15,7 @@ import { loadOpenReport } from "../product/service";
 import { formatProductHeaderLines, formatProductRowLines } from "../tui/product-open-surface";
 import { formatSlateDetailLines, formatWorkspaceOverviewLines } from "../tui/workspace-inspector";
 import { readSlate } from "../session/slate";
-import { acRecheck, ciTriage, conformRun, reviewDecide, REVIEW_DECIDE_USAGE } from "../commands/shell-subcommands";
+import { acRecheck, ciTriage, conformRun, reviewDecide, reviewDoctor, REVIEW_DECIDE_USAGE, REVIEW_DOCTOR_USAGE } from "../commands/shell-subcommands";
 import type { ShellCommandHost, ShellCommandOutcome } from "./shell-command-runners";
 import { action, viewRow, type ShellView, type ShellViewRow } from "./shell-views";
 import { actionOutcome, refusal, viewOutcome } from "./shell-views-outcome";
@@ -140,7 +140,9 @@ export async function runReview(host: ShellCommandHost, args: string): Promise<S
   const [sub, ...rest] = args.trim().split(/\s+/);
   if (args.trim().length === 0) return viewOutcome(await reviewView(host));
   if (sub === "accept" || sub === "accept-ack" || sub === "decline") return actionOutcome(await reviewDecide(host.cwd, sub, rest.join(" ")), []);
-  return refusal(`Unknown /review argument '${sub}'. ${REVIEW_DECIDE_USAGE} | /review layers | parity | readiness`);
+  // `/review doctor [<pr>] [--repair]`: the doctor's report as text; typed in the composer, --repair is the operator's own ask.
+  if (sub === "doctor") return actionOutcome(await reviewDoctor(host.cwd, rest.join(" ")), []);
+  return refusal(`Unknown /review argument '${sub}'. ${REVIEW_DECIDE_USAGE} | ${REVIEW_DOCTOR_USAGE.replace(/^Usage: /, "")} | /review layers | parity | readiness`);
 }
 
 // ---------------------------------------------------------------------------
