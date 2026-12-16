@@ -11,7 +11,7 @@
   "title": "Desktop change review: full-width diff with bases, navigation, blame, Ask, Affected, Next to check, detach (R1-R9)",
   "status": "in-progress",
   "createdAt": "2026-12-16T12:17:01.550Z",
-  "updatedAt": "2026-12-16T12:19:23.326Z",
+  "updatedAt": "2026-12-16T12:34:31.740Z",
   "source": {
     "type": "description",
     "ref": null
@@ -101,15 +101,22 @@
       "id": "T5",
       "title": "T0.2 Shortcut audit for Cmd-Shift-D, Cmd-J, F7, Opt-Cmd-arrows (Light)",
       "kind": "context",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T12:20:45.707Z",
+            "outcome": "started",
+            "detail": "543-T5 wave 0 dispatch"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T6",
@@ -118,8 +125,19 @@
       "status": "todo",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 2,
+        "log": [
+          {
+            "at": "2026-12-16T12:20:45.949Z",
+            "outcome": "started",
+            "detail": "543-T6 wave 0 dispatch"
+          },
+          {
+            "at": "2026-12-16T12:34:31.740Z",
+            "outcome": "started",
+            "detail": "fix round 1: seam gaps from focused review (shared git runner/limits, not-viewed read surface, narrow settings setter, lenient layout)"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
@@ -132,8 +150,14 @@
       "status": "todo",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T12:20:46.189Z",
+            "outcome": "started",
+            "detail": "543-T7 wave 0 dispatch"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
@@ -682,6 +706,31 @@
     {
       "at": "2026-12-16T12:19:23.326Z",
       "event": "started"
+    },
+    {
+      "at": "2026-12-16T12:20:45.707Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 543-T5 wave 0 dispatch"
+    },
+    {
+      "at": "2026-12-16T12:20:45.949Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 543-T6 wave 0 dispatch"
+    },
+    {
+      "at": "2026-12-16T12:20:46.189Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 543-T7 wave 0 dispatch"
+    },
+    {
+      "at": "2026-12-16T12:23:50.224Z",
+      "event": "task-done",
+      "detail": "T5: T0.2 Shortcut audit for Cmd-Shift-D, Cmd-J, F7, Opt-Cmd-arrows (Light)"
+    },
+    {
+      "at": "2026-12-16T12:34:31.740Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 2) — fix round 1: seam gaps from focused review (shared git runner/limits, not-viewed read surface, narrow settings setter, lenient layout)"
     }
   ],
   "acKinds": {
