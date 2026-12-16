@@ -35,10 +35,24 @@ import { AffectedColumn } from "../changes/AffectedColumn";
 import { ReviewMode } from "../changes/ReviewMode";
 import { openFileInSidePanel } from "../panels/openFileBus";
 import { closeReview, closeReviewFor, openReview, openReviewAt, useReviewOpen, useReviewShortcuts } from "../changes/reviewOpen";
-import { reattachHandler, type ReviewPlace } from "../changes/reviewDetach";
+import { commentHandler, reattachHandler, type ReviewPlace } from "../changes/reviewDetach";
+import { watchWorktreeChanges } from "../panels/useWorktreeRefresh";
 import { userPromptContext, type UserPromptContext } from "./userPrompt";
 import { COMMAND_METHOD, findCommand } from "../acp/commands";
-import { commitChatAttachments, discardChatAttachment, gitRepository, onReviewReattach, openPullRequest, projectFiles, reviewDetach, saveChatFile, saveChatImage } from "../platform/commands";
+import {
+  commitChatAttachments,
+  discardChatAttachment,
+  gitRepository,
+  onReviewComment,
+  onReviewReattach,
+  openPullRequest,
+  projectFiles,
+  reviewDetach,
+  reviewOwnerState,
+  reviewTurnEnded,
+  saveChatFile,
+  saveChatImage,
+} from "../platform/commands";
 import { isTauri } from "../platform/backend";
 import { browserOpen } from "../platform/panels";
 import type { PrLinks } from "../components/prLinks";
@@ -297,8 +311,25 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   const toast = useToast();
   // "Detach" moves the review view to a window of its own (R9); it stays here when the window could not open.
   const detachReview = (place: ReviewPlace) => {
-    reviewDetach(place).then(closeReview, (e) => toast({ level: "error", title: "Could not detach the review", body: errMessage(e) }));
+    reviewDetach(place, ready).then(closeReview, (e) => toast({ level: "error", title: "Could not detach the review", body: errMessage(e) }));
   };
+  // The detached review window stays linked to this view: it learns whether the session takes line comments, its
+  // comments land in the composer as the view's own do, and a turn that ends here re-reads it.
+  useEffect(() => {
+    if (isTauri()) void reviewOwnerState(ready).catch(() => {});
+  }, [ready]);
+  const addForwardedComment = useRef((_: LineComment) => {});
+  addForwardedComment.current = (c: LineComment) => {
+    if (!(handle()?.addLineComment(c) ?? false)) toast({ level: "error", title: "Could not add the review comment", body: "The session cannot take a comment now." });
+  };
+  useEffect(() => {
+    const off = onReviewComment(commentHandler(cwd, (c) => addForwardedComment.current(c)));
+    return () => void off.then((unlisten) => unlisten()).catch(() => {});
+  }, [cwd]);
+  useEffect(() => {
+    if (!isTauri()) return;
+    return watchWorktreeChanges(cwd, () => void reviewTurnEnded().catch(() => {}));
+  }, [cwd]);
   const voice = useVoice({
     onText: (text) => handle()?.insertText(text),
     onNotice: (level, title, body) => toast({ level, title, ...(body ? { body } : {}) }),

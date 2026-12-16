@@ -2,7 +2,9 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { FileDiff, Settings } from "../platform/commands";
-import type { ReviewPlace } from "./reviewDetach";
+import type { LineComment } from "../session/lineComments";
+import type { OwnerLink } from "./DetachedReview";
+import type { ReviewComment, ReviewPlace } from "./reviewDetach";
 import type { ReviewApi } from "./ReviewMode";
 import type { BaseRef, CompareBases, CompareChanges } from "./types";
 
@@ -67,6 +69,57 @@ const button = (text: string) => [...host.querySelectorAll("button")].find((b) =
 const labelled = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label='${label}']`);
 const noTheme = () => () => {};
 
+/** The owner link with its events in the test's hands: `can` is what the owner answers, "gone" when it is closed. */
+function stubLink(can: boolean | "gone") {
+  const sent: ReviewComment[] = [];
+  let onState: ((can: boolean) => void) | null = null;
+  let onTurnEnded: (() => void) | null = null;
+  let unlistened = 0;
+  let refuse: string | null = null;
+  const link: OwnerLink = {
+    canComment: async () => {
+      if (can === "gone") throw new Error("The project of this review is closed.");
+      return can;
+    },
+    comment: async (c) => {
+      if (refuse !== null) throw new Error(refuse);
+      sent.push(c);
+    },
+    onState: async (h) => {
+      onState = h;
+      return () => void unlistened++;
+    },
+    onTurnEnded: async (h) => {
+      onTurnEnded = h;
+      return () => void unlistened++;
+    },
+  };
+  return {
+    link,
+    sent,
+    setState: (value: boolean) => onState?.(value),
+    endTurn: () => onTurnEnded?.(),
+    refuseWith: (message: string) => void (refuse = message),
+    answer: (value: boolean | "gone") => void (can = value),
+    unlistened: () => unlistened,
+  };
+}
+
+async function commentOnOldLine(text: string) {
+  await act(async () => host.querySelector<HTMLButtonElement>("[aria-label='Comment on old line 2']")?.click());
+  const form = host.querySelector<HTMLFormElement>(".changes-comment");
+  const area = form?.querySelector("textarea");
+  if (!form || !area) throw new Error("no comment form");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(area, text);
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => void form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  await flush();
+}
+
+const LOCAL_PLACE: ReviewPlace = { cwd: "/p", baseKind: "local", path: "src/a.ts", hunkPosition: 1 };
+
 test("review_detach AC17: the detached window opens at the base, file and change it was handed, and Reattach sends them back", async () => {
   const listed: BaseRef[] = [];
   const sent: ReviewPlace[] = [];
@@ -78,6 +131,7 @@ test("review_detach AC17: the detached window opens at the base, file and change
       watchTheme: noTheme,
       reattach: async (p: ReviewPlace) => { sent.push(p); },
       close: async () => {},
+      link: stubLink(false).link,
     }));
   });
   await flush();
@@ -119,4 +173,68 @@ test("review_detach: Detach in the project window hands over the current base, f
   expect(detach).not.toBeUndefined();
   await act(async () => detach?.click());
   expect(detached).toEqual([{ cwd: "/p", baseKind: "local", path: "src/a.ts", hunkPosition: 2 }]);
+});
+
+test("review_detach: a line comment in the detached window goes to the owner's composer while its session takes one", async () => {
+  const owner = stubLink(false);
+  await act(async () => {
+    root.render(React.createElement(DetachedReview, { place: LOCAL_PLACE, api: api([]), watchTheme: noTheme, link: owner.link, close: async () => {} }));
+  });
+  await flush();
+  // The owner's session cannot take a comment: no line can be picked, and the window says why.
+  expect(host.querySelector("[aria-label='Comment on old line 2']")).toBeNull();
+  expect(host.querySelector(".detached-review-hint")?.textContent).toContain("cannot take one now");
+  await act(async () => owner.setState(true));
+  expect(host.querySelector(".detached-review-hint")).toBeNull();
+  await commentOnOldLine("why was b removed");
+  const expected: LineComment = { path: "src/a.ts", startLine: 2, endLine: 2, side: "old", text: "why was b removed" };
+  expect(owner.sent).toEqual([{ cwd: "/p", comment: expected }]);
+  // The owner stops taking comments: the window follows.
+  await act(async () => owner.setState(false));
+  expect(host.querySelector("[aria-label='Comment on old line 2']")).toBeNull();
+});
+
+test("review_detach: a comment the host refuses is reported and the owner's state is asked again", async () => {
+  const owner = stubLink(true);
+  await act(async () => {
+    root.render(React.createElement(DetachedReview, { place: LOCAL_PLACE, api: api([]), watchTheme: noTheme, link: owner.link, close: async () => {} }));
+  });
+  await flush();
+  owner.refuseWith("The project of this review is closed.");
+  owner.answer("gone");
+  await commentOnOldLine("still here?");
+  expect(owner.sent).toEqual([]);
+  expect(host.querySelector("[role='alert']")?.textContent).toContain("was not added");
+  expect(host.querySelector(".detached-review-hint")?.textContent).toContain("project window of this review is closed");
+  expect(host.querySelector("[aria-label='Comment on old line 2']")).toBeNull();
+});
+
+test("review_detach: a window whose owner is gone offers no comments and says so", async () => {
+  const owner = stubLink("gone");
+  await act(async () => {
+    root.render(React.createElement(DetachedReview, { place: LOCAL_PLACE, api: api([]), watchTheme: noTheme, link: owner.link, close: async () => {} }));
+  });
+  await flush();
+  expect(host.querySelector("[aria-label='Comment on old line 2']")).toBeNull();
+  expect(host.querySelector(".detached-review-hint")?.textContent).toContain("project window of this review is closed");
+});
+
+test("review_detach: a turn that ends in the owner re-reads the detached view, and closing the window stops listening", async () => {
+  const owner = stubLink(true);
+  let reads = 0;
+  const counted: ReviewApi = { ...api([]), bases: async () => (reads++, BASES) };
+  await act(async () => {
+    root.render(React.createElement(DetachedReview, { place: LOCAL_PLACE, api: counted, watchTheme: noTheme, link: owner.link, close: async () => {} }));
+  });
+  await flush();
+  expect(reads).toBe(1);
+  await act(async () => owner.endTurn());
+  await flush();
+  expect(reads).toBe(2);
+  // Esc is not the detached window's close.
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true })));
+  expect(host.querySelector(".detached-review") !== null).toBeTrue();
+  await act(async () => root.render(null));
+  await flush();
+  expect(owner.unlistened()).toBe(2);
 });

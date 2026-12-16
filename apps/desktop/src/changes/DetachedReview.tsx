@@ -1,13 +1,33 @@
 // The detached review window (keryx-desktop-change-review R9, AC17): the review view alone in a window of its own,
 // opened at the place the project window handed over (src-tauri/src/review_window.rs). "Reattach" reopens it in the
-// project window at the same place and closes this window; closing the project closes this window too.
+// project window at the same place and closes this window; closing the project closes this window too. While detached
+// it stays linked to that project view: a line comment made here goes to the view's composer (while its session can take
+// one), and a turn that ends there re-reads this view, as it does the view in the project window. Esc does not close
+// this window, and Ask is not offered here.
 
 import { useEffect, useState } from "react";
 import { errMessage } from "../lib/format";
 import { watchAppearance } from "../lib/prefs";
-import { reviewClose, reviewReattach } from "../platform/commands";
-import { readDetachedPlace, type ReviewPlace } from "./reviewDetach";
+import { notifyWorktreeChanged } from "../panels/useWorktreeRefresh";
+import type { Unlisten } from "../platform/backend";
+import { onReviewOwnerState, onReviewTurnEnded, reviewCanComment, reviewClose, reviewComment, reviewReattach } from "../platform/commands";
+import type { LineComment } from "../session/lineComments";
+import { readDetachedPlace, type ReviewComment, type ReviewPlace } from "./reviewDetach";
 import { ReviewMode, type ReviewApi } from "./ReviewMode";
+
+/** The detached window's link to the project view that owns it. */
+export interface OwnerLink {
+  /** Whether the owner's session takes line comments now; rejects when the owner is gone. */
+  canComment: () => Promise<boolean>;
+  /** Add a line comment to the owner's composer; rejects when it could not be sent. */
+  comment: (comment: ReviewComment) => Promise<void>;
+  /** The owner's session starts or stops taking line comments. */
+  onState: (handler: (canComment: boolean) => void) => Promise<Unlisten>;
+  /** A turn ended in the owner. */
+  onTurnEnded: (handler: () => void) => Promise<Unlisten>;
+}
+
+const HOST_LINK: OwnerLink = { canComment: reviewCanComment, comment: reviewComment, onState: onReviewOwnerState, onTurnEnded: onReviewTurnEnded };
 
 export interface DetachedReviewProps {
   /** The place the host handed this window; read from the window's arguments when absent (tests pass it). */
@@ -18,16 +38,53 @@ export interface DetachedReviewProps {
   close?: () => Promise<void>;
   /** Follow the app's appearance (theme). The project views' shared preference when absent. */
   watchTheme?: () => () => void;
+  /** The link to the owning project view. The host's commands and events when absent. */
+  link?: OwnerLink;
   api?: ReviewApi;
 }
 
 const FULL_WINDOW = { height: "100vh", display: "flex", flexDirection: "column" } as const;
 
-export function DetachedReview({ place, reattach = reviewReattach, close = reviewClose, watchTheme = watchAppearance, api }: DetachedReviewProps) {
+export function DetachedReview({ place, reattach = reviewReattach, close = reviewClose, watchTheme = watchAppearance, link = HOST_LINK, api }: DetachedReviewProps) {
   const [initial] = useState(() => (place === undefined ? readDetachedPlace() : place));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [canComment, setCanComment] = useState(false);
+  const [ownerGone, setOwnerGone] = useState(false);
   useEffect(() => watchTheme(), [watchTheme]);
+
+  // The owner's comment state and its turn ends. Listening comes first, then the question: a change between is not lost.
+  const cwd = initial?.cwd ?? null;
+  useEffect(() => {
+    if (cwd === null) return;
+    let live = true;
+    const offs = [
+      link.onState((can) => {
+        if (live) setCanComment(can);
+      }),
+      // The same path a turn that ends in the project window takes (useWorktreeRefresh, then the reducer's "turnEnded").
+      link.onTurnEnded(() => {
+        if (live) notifyWorktreeChanged(cwd);
+      }),
+    ];
+    Promise.all(offs)
+      .catch(() => undefined)
+      .then(() => link.canComment())
+      .then(
+        (can) => {
+          if (live) setCanComment(can);
+        },
+        () => {
+          if (!live) return;
+          setCanComment(false);
+          setOwnerGone(true);
+        },
+      );
+    return () => {
+      live = false;
+      for (const off of offs) void off.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, [cwd, link]);
 
   if (!initial) {
     return (
@@ -47,9 +104,30 @@ export function DetachedReview({ place, reattach = reviewReattach, close = revie
     // On success the host closes this window, so the answer may never arrive.
     reattach(at).then(() => setBusy(false), fail);
   };
+  // A comment goes to the owner's composer; when it does not get there, say so and ask the owner's state again.
+  const comment = (c: LineComment): boolean => {
+    if (!canComment) return false;
+    link.comment({ cwd: initial.cwd, comment: c }).then(
+      () => setError(null),
+      (e) => {
+        setError(`The comment was not added to the project window's message: ${errMessage(e)}`);
+        link.canComment().then(setCanComment, () => {
+          setCanComment(false);
+          setOwnerGone(true);
+        });
+      },
+    );
+    return true;
+  };
+  const hint = canComment
+    ? null
+    : ownerGone
+      ? "The project window of this review is closed: line comments cannot be added here."
+      : "Line comments go to the project window's session, which cannot take one now.";
   return (
     <div className="detached-review" style={FULL_WINDOW}>
       {error !== null ? <div className="changes-note changes-error" role="alert">{error}</div> : null}
+      {hint !== null ? <div className="changes-note detached-review-hint" role="status">{hint}</div> : null}
       <ReviewMode
         cwd={initial.cwd}
         initialPath={initial.path}
@@ -58,6 +136,8 @@ export function DetachedReview({ place, reattach = reviewReattach, close = revie
         detached
         onDetach={back}
         onClose={() => void close().catch(fail)}
+        canComment={canComment}
+        onComment={comment}
         api={api}
       />
     </div>

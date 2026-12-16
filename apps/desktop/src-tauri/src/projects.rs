@@ -352,14 +352,15 @@ impl Inner {
         }
     }
 
-    /// Register detached review window `label` for project view `owner`; returns the project it shows.
-    fn attach_review(&mut self, owner: &str, label: &str) -> Result<String, String> {
+    /// Register detached review window `label` for project view `owner`, whose session takes line
+    /// comments now when `can_comment`; returns the project it shows.
+    fn attach_review(&mut self, owner: &str, label: &str, can_comment: bool) -> Result<String, String> {
         let entry = self.by_label.get(owner).ok_or("Detach the review from its project window.")?;
         let project = entry.cwd.clone().ok_or("Open a project first.")?;
         if entry.closing || self.removing.contains(&project) {
             return Err("This project is closing.".into());
         }
-        self.reviews.add(label, crate::review_window::Detached { owner: owner.to_owned(), project: project.clone() });
+        self.reviews.add(label, crate::review_window::Detached { owner: owner.to_owned(), project: project.clone(), can_comment });
         Ok(project)
     }
 
@@ -671,8 +672,19 @@ impl ProjectWindows {
     }
 
     /// Register detached review window `label` for project view `owner`; returns the project it shows.
-    pub(crate) fn attach_review(&self, owner: &str, label: &str) -> Result<String, String> {
-        self.inner.lock().unwrap().attach_review(owner, label)
+    pub(crate) fn attach_review(&self, owner: &str, label: &str, can_comment: bool) -> Result<String, String> {
+        self.inner.lock().unwrap().attach_review(owner, label, can_comment)
+    }
+
+    /// Record whether project view `owner`'s session takes line comments now; returns the labels of
+    /// its detached review windows, to tell them.
+    pub(crate) fn set_review_comments(&self, owner: &str, can_comment: bool) -> Vec<String> {
+        self.inner.lock().unwrap().reviews.set_can_comment(owner, can_comment)
+    }
+
+    /// The labels of project view `owner`'s detached review windows.
+    pub(crate) fn reviews_owned_by(&self, owner: &str) -> Vec<String> {
+        self.inner.lock().unwrap().reviews.owned_by(owner)
     }
 
     /// The owner of detached review window `label`, while it is registered.
@@ -1970,7 +1982,7 @@ mod tests {
     #[test]
     fn review_detach_owner_is_never_evicted_while_its_window_is_open() {
         let mut i = inner(&[("a", "win", "/a", "idle", 1), ("b", "win", "/b", "idle", 2), ("c", "win", "/c", "idle", 3)], &[("win", "c")]);
-        assert_eq!(i.attach_review("a", "review-1"), Ok("/a".to_string()));
+        assert_eq!(i.attach_review("a", "review-1", false), Ok("/a".to_string()));
         assert_eq!(i.over_cap(&i.hidden(), 0), strings(&["b"]));
         assert_eq!(i.reviews.take_owned_by("a"), strings(&["review-1"]));
         assert_eq!(i.over_cap(&i.hidden(), 0), strings(&["a", "b"]));
@@ -1979,17 +1991,29 @@ mod tests {
     #[test]
     fn review_detach_window_reads_its_owners_project_and_needs_one() {
         let mut i = inner(&[("project-1", "win", "ssh:host:/srv/app", "idle", 1), ("project-2", "win", "", "idle", 2)], &[]);
-        assert_eq!(i.attach_review("project-1", "review-1"), Ok("ssh:host:/srv/app".to_string()));
+        assert_eq!(i.attach_review("project-1", "review-1", false), Ok("ssh:host:/srv/app".to_string()));
         assert_eq!(i.cwd_of("review-1").as_deref(), Some("ssh:host:/srv/app"));
         assert_eq!(i.cwd_of("project-1").as_deref(), Some("ssh:host:/srv/app"));
         assert_eq!(i.cwd_of("review-9"), None);
         // The welcome screen, a review window and a closing project cannot detach.
-        assert!(i.attach_review("project-2", "review-2").is_err());
-        assert!(i.attach_review("review-1", "review-3").is_err());
+        assert!(i.attach_review("project-2", "review-2", false).is_err());
+        assert!(i.attach_review("review-1", "review-3", false).is_err());
         i.by_label.get_mut("project-1").unwrap().closing = true;
-        assert!(i.attach_review("project-1", "review-4").is_err());
+        assert!(i.attach_review("project-1", "review-4", false).is_err());
         assert_eq!(i.reviews.take_owned_by("project-1"), strings(&["review-1"]));
         assert_eq!(i.cwd_of("review-1"), None);
+    }
+
+    #[test]
+    fn review_detach_window_starts_with_its_owners_comment_state() {
+        let mut i = inner(&[("a", "win", "/a", "idle", 1), ("b", "win", "/b", "idle", 2)], &[]);
+        assert_eq!(i.attach_review("a", "review-1", true), Ok("/a".to_string()));
+        assert_eq!(i.attach_review("a", "review-2", false), Ok("/a".to_string()));
+        assert!(i.reviews.get("review-1").unwrap().can_comment);
+        assert!(!i.reviews.get("review-2").unwrap().can_comment);
+        assert_eq!(i.reviews.set_can_comment("a", false), strings(&["review-1", "review-2"]));
+        assert!(!i.reviews.get("review-1").unwrap().can_comment);
+        assert!(i.reviews.set_can_comment("b", true).is_empty(), "a view without a review window has none to tell");
     }
 
     #[test]

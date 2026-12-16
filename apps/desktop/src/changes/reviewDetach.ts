@@ -1,7 +1,10 @@
 // The detached review window (keryx-desktop-change-review R9, AC17; spec §3): the review view's place (base, file and
 // change position) goes to a window of its own as that window's arguments, and comes back to the project view on
 // "Reattach". The host side is src-tauri/src/review_window.rs; a field changed here changes there too.
+// While detached, the window stays linked to its owner: line comments go to the owner's composer, and a turn that ends
+// in the owner re-reads the detached view.
 
+import type { LineComment } from "../session/lineComments";
 import type { BaseKind } from "./types";
 
 /** Where the review stands. */
@@ -19,6 +22,18 @@ const LABEL = /^review-\d+$/;
 export const DETACHED_REVIEW_GLOBAL = "__KERYX_DETACHED_REVIEW__";
 /** Sent to the owning project view on "Reattach", with the place (`REATTACH_EVENT`). */
 export const REVIEW_REATTACH_EVENT = "projects://review-reattach";
+/** Sent to the owning project view with a line comment made in its detached window (`COMMENT_EVENT`). */
+export const REVIEW_COMMENT_EVENT = "projects://review-comment";
+/** Sent to a detached window with whether its owner's session takes line comments now (`OWNER_STATE_EVENT`). */
+export const REVIEW_OWNER_STATE_EVENT = "projects://review-owner-state";
+/** Sent to a detached window when a turn ended in its owner (`TURN_ENDED_EVENT`). */
+export const REVIEW_TURN_ENDED_EVENT = "projects://review-turn-ended";
+
+/** A line comment made in a detached window, with the project its view shows (`ReviewComment` in review_window.rs). */
+export interface ReviewComment {
+  cwd: string;
+  comment: LineComment;
+}
 
 const KINDS: readonly BaseKind[] = ["local", "branch", "pr"];
 
@@ -58,5 +73,34 @@ export function reattachHandler(cwd: string, open: (place: ReviewPlace) => void)
   return (payload) => {
     const place = decodeReviewPlace(payload);
     if (place && place.cwd === cwd) open(place);
+  };
+}
+
+const positiveLine = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+
+/** A line comment read from the host (the comment event); null when it is not one. */
+export function decodeLineComment(value: unknown): LineComment | null {
+  if (typeof value !== "object" || value === null) return null;
+  const path: unknown = Reflect.get(value, "path");
+  const startLine: unknown = Reflect.get(value, "startLine");
+  const endLine: unknown = Reflect.get(value, "endLine");
+  const side: unknown = Reflect.get(value, "side");
+  const text: unknown = Reflect.get(value, "text");
+  const rev: unknown = Reflect.get(value, "rev");
+  if (typeof path !== "string" || path === "" || typeof text !== "string" || text.trim() === "") return null;
+  if (!positiveLine(startLine) || !positiveLine(endLine) || endLine < startLine) return null;
+  const sideOf = side === "new" ? "new" : side === "old" ? "old" : null;
+  if (sideOf === null) return null;
+  if (rev !== undefined && rev !== null && typeof rev !== "string") return null;
+  return { path, startLine, endLine, side: sideOf, text, ...(typeof rev === "string" && rev !== "" ? { rev } : {}) };
+}
+
+/** The project view's side of a comment made in its detached window: add it to the composer. A comment on another
+ *  project, or a payload that is not a comment, is ignored. */
+export function commentHandler(cwd: string, add: (comment: LineComment) => void): (payload: unknown) => void {
+  return (payload) => {
+    if (typeof payload !== "object" || payload === null || Reflect.get(payload, "cwd") !== cwd) return;
+    const comment = decodeLineComment(Reflect.get(payload, "comment"));
+    if (comment) add(comment);
   };
 }

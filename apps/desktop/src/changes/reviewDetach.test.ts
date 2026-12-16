@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
 import type { FileDiff } from "../platform/commands";
+import type { LineComment } from "../session/lineComments";
 import {
   DETACHED_REVIEW_GLOBAL,
+  commentHandler,
+  decodeLineComment,
   decodeReviewPlace,
   hunkPositionOf,
   isDetachedReviewLabel,
@@ -57,16 +60,47 @@ test("review_detach: reattaching opens the window's view at the place, and remou
   closeReview();
   openReview("/work/app", "src/a.ts");
   const before = reviewOpenState().seq;
+  const request = reviewOpenState().req;
   expect(reviewOpenState()).toMatchObject({ open: true, path: "src/a.ts", baseKind: null, hunkPosition: null });
   const handle = reattachHandler("/work/app", openReviewAt);
   handle(PLACE);
-  expect(reviewOpenState()).toEqual({ open: true, cwd: "/work/app", path: "src/b.ts", baseKind: "branch", hunkPosition: 3, seq: before + 1 });
+  expect(reviewOpenState()).toEqual({ open: true, cwd: "/work/app", path: "src/b.ts", baseKind: "branch", hunkPosition: 3, seq: before + 1, req: request + 1 });
   closeReview();
   expect(reviewOpenState()).toMatchObject({ open: false, cwd: null, baseKind: null, hunkPosition: null });
   // A plain open (palette, shortcut) does not remount: the sequence only moves on an open at a place.
   openReview("/work/app");
   expect(reviewOpenState().seq).toBe(before + 1);
   closeReview();
+});
+
+// ---- the detached window's comments reach the owner's composer ----
+
+const COMMENT: LineComment = { path: "src/a.ts", startLine: 2, endLine: 4, side: "old", text: "why?", rev: "1a2b3c4" };
+
+test("review_detach: a line comment round-trips as the host forwards it, and what is not one is refused", () => {
+  expect(decodeLineComment(JSON.parse(JSON.stringify(COMMENT)))).toEqual(COMMENT);
+  const noRev: LineComment = { path: "src/a.ts", startLine: 2, endLine: 4, side: "old", text: "why?" };
+  expect(decodeLineComment({ ...noRev, rev: "" })).toEqual(noRev);
+  expect(decodeLineComment(noRev)).toEqual(noRev);
+  expect(decodeLineComment(null)).toBeNull();
+  expect(decodeLineComment({ ...COMMENT, path: "" })).toBeNull();
+  expect(decodeLineComment({ ...COMMENT, text: "  " })).toBeNull();
+  expect(decodeLineComment({ ...COMMENT, startLine: 0 })).toBeNull();
+  expect(decodeLineComment({ ...COMMENT, startLine: 5 })).toBeNull();
+  expect(decodeLineComment({ ...COMMENT, endLine: 2.5 })).toBeNull();
+  expect(decodeLineComment({ ...COMMENT, side: "both" })).toBeNull();
+  expect(decodeLineComment({ ...COMMENT, rev: 7 })).toBeNull();
+});
+
+test("review_detach: the owner adds a forwarded comment of its own project only", () => {
+  const added: LineComment[] = [];
+  const handle = commentHandler("/work/app", (c) => added.push(c));
+  handle({ cwd: "/work/other", comment: COMMENT });
+  handle({ cwd: "/work/app", comment: { nonsense: true } });
+  handle(COMMENT);
+  handle(null);
+  handle({ cwd: "/work/app", comment: COMMENT });
+  expect(added).toEqual([COMMENT]);
 });
 
 // ---- the reducer reopens at the place ----
