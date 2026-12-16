@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useProjectLocation } from "../project/ProjectLocation";
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { AUTO_MAX_MINUTES } from "../../../../src/review/plan-limits";
-import { defaultDeskReviewMinutes, DEFAULT_REVIEW_PARALLEL, DESK_MAX_PARALLEL, DESK_MAX_POOL_MODELS, DESK_REVIEW_POOLS, type DeskReviewModel, type DeskReviewOptions, type DeskReviewPool } from "../../../../src/review/desk-run-options";
+import { defaultDeskReviewMinutes, DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_PARALLEL, DESK_MAX_PARALLEL, DESK_MAX_POOL_MODELS, DESK_REVIEW_POOLS, type DeskReviewModel, type DeskReviewOptions, type DeskReviewPool } from "../../../../src/review/desk-run-options";
 import type { DeskRevision, DeskRunKey } from "../../../../src/review/desk-run-types";
 import { Icon } from "../components/Icon";
 import { Dialog, Spinner } from "../components/ui";
@@ -51,6 +51,8 @@ const limits = [
   { key: "maxParallel", label: "Parallel reviewers", initial: DEFAULT_REVIEW_PARALLEL, min: 1, max: DESK_MAX_PARALLEL },
   { key: "maxMinutes", label: "Time limit (minutes)", initial: 0, min: 0, max: AUTO_MAX_MINUTES },
   { key: "maxTokens", label: "Token limit", initial: 0, min: 0, max: maxLimit },
+  // keryx refuses a pull request round past this many; 0 lifts it. Sent only when it is not the default.
+  { key: "maxRounds", label: "Round limit", initial: DEFAULT_REVIEW_MAX_ROUNDS, min: 0, max: maxLimit },
 ] as const;
 type LimitField = typeof limits[number];
 const modelKey = (model: DeskReviewModel) => JSON.stringify([model.provider, model.model]);
@@ -61,7 +63,9 @@ function limitHelp(value: string, field: LimitField, defaultMinutes: number) {
   const invalid = (trimmed !== "" && !/^\d+$/.test(trimmed)) || number < field.min || number > field.max;
   const range = `1–${field.max.toLocaleString()}`;
   let message: string;
-  if (field.max === maxLimit) {
+  if (field.key === "maxRounds") {
+    message = invalid ? "Enter a non-negative whole number." : `0 = no limit · default ${field.initial}`;
+  } else if (field.max === maxLimit) {
     message = invalid ? "Enter a non-negative whole number." : "0 = no additional limit";
   } else if (invalid) {
     message = `Enter ${field.min === 0 ? "0 or " : ""}${range}.`;
@@ -209,7 +213,7 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
   const [autoPublish, setAutoPublish] = useState(false);
   const sessionDeadline = useContext(SessionReviewDeadlineSupport);
   const { host } = useProjectLocation();
-  const [draftLimits, setDraftLimits] = useState({ maxWaves: "0", maxMinutes: "0", maxParallel: String(DEFAULT_REVIEW_PARALLEL), maxTokens: "0" });
+  const [draftLimits, setDraftLimits] = useState({ maxWaves: "0", maxMinutes: "0", maxParallel: String(DEFAULT_REVIEW_PARALLEL), maxTokens: "0", maxRounds: String(DEFAULT_REVIEW_MAX_ROUNDS) });
   const [chosenFlow, setChosenFlow] = useState<string>();
   const [pools, setPools] = useState<DeskReviewOptions["modelPools"]>({ strong: [], middle: [], light: [] });
   const [applying, setApplying] = useState(false);
@@ -272,7 +276,9 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
           mode, ...(orchestrator ? { adaptive, modelPools: pools } : {
             orchestrator: false, adaptive: false, modelPools: { strong: [], middle: [], light: [] },
           }), ...(flow && { flowId: flow }), ...(orchestrator && autoPublish && { autoPublish: true }),
-          ...Object.fromEntries(limitFields.filter(field => field.number > 0).map(field => [field.key, field.number])),
+          // The round limit's 0 means no limit, so it is sent; its default is left out, like canonical settings do.
+          ...Object.fromEntries(limitFields.filter(field => field.key === "maxRounds" ? field.number !== field.initial : field.number > 0)
+            .map(field => [field.key, field.number])),
         });
       if (live.current) onClose("started");
     } catch (cause) {

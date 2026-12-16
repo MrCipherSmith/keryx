@@ -7,7 +7,7 @@ import { RestartReviewDialog } from "./RestartReviewDialog";
 import { absoluteTime, errMessage } from "../lib/format";
 import { Icon } from "../components/Icon";
 import { publishSessionReview, reviewRun, type ReviewRunAction } from "../platform/reviewRuns";
-import { assertSessionReviewBudget, REVIEW_SESSION_BUSY } from "./reviewTurn";
+import { assertSessionReviewBudget, attemptPrRound, REVIEW_SESSION_BUSY } from "./reviewTurn";
 import { pendingManualQuestions, ReviewProgress, RUN_STATE_LABEL, runStatusLabel } from "./ReviewProgress";
 import { ReviewRunDialog } from "./ReviewRunDialog";
 import type { reviewPublish } from "./ReviewPublishDialog";
@@ -245,7 +245,7 @@ function SavedSessionRound({ link, attempt, current, canContinue, onActiveChange
     </div>}
     {error && <div className="session-review-message" role="alert">{error}</div>}
     {restarting && onRestartReview && <RestartReviewDialog number={link.key.number} onClose={() => setRestarting(false)}
-      onConfirm={() => onRestartReview(link, attempt.settings)} />}
+      options={attempt.settings} prRound={attemptPrRound(attempt)} onConfirm={options => onRestartReview(link, options)} />}
   </article>;
 }
 
@@ -577,7 +577,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       onCancel={id => void mutate({ kind: "cancel", id })}
       {...(canStop && { onStopSession: () => void stopSession() })} />}
     {restarting && onRestartReview && <RestartReviewDialog number={link.key.number} onClose={() => setRestarting(false)}
-      onConfirm={() => onRestartReview(link, run?.options)} />}
+      options={run?.options} prRound={attemptPrRound(joined)} onConfirm={options => onRestartReview(link, options)} />}
   </>;
 }
 

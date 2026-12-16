@@ -892,8 +892,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     }
     return startSessionReview(key, revision, from.options, undefined, undefined, { fresh: true });
   }, [startSessionReview, showView]);
-  const restartReviewFromReviews = useCallback(async (key: DeskRunKey, review: ReviewSummary, attempt: ReviewAttemptSummary) => {
-    await restartSessionReview(key, { baseSha: attempt.baseSha, headSha: attempt.headSha }, { sessionId: attempt.sessionId ?? review.sessionId, options: attempt.settings });
+  const restartReviewFromReviews = useCallback(async (key: DeskRunKey, review: ReviewSummary, attempt: ReviewAttemptSummary, options?: DeskReviewOptions) => {
+    await restartSessionReview(key, { baseSha: attempt.baseSha, headSha: attempt.headSha }, { sessionId: attempt.sessionId ?? review.sessionId, options: options ?? attempt.settings });
   }, [restartSessionReview]);
   const restartSessionCard = useCallback(async (link: SessionReviewLink, options?: DeskReviewOptions) => {
     await restartSessionReview(link.key, link.revision, { sessionId: link.sessionId, options });

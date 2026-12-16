@@ -35,6 +35,7 @@ Usage:
                      [--research <ledger.json>] [--review-id <id>] [--memory-query "<query>"] [--automatic]
                      [--graph-timeout <seconds>] [--unattended] [--host keryx-shell|claude-code|codex|other]
                      [--no-prior-round | --prior <package|reviewId>] [--style] [--with-role <role>]  (writes <package>/round.json)
+                     [--max-rounds <n>]  (a pull request round over the limit is refused; default 5, 0 = no limit)
   keryx review waive-mutation --package <dir> --reason "<why>"       (terminal; card review_waive_mutation)
   keryx review override-reviewers --package <dir> --reason "<why>"   (terminal; card review_override_reviewers)
   keryx review confirm-plan --package <dir>                          (terminal; card review_confirm_plan)
@@ -227,8 +228,11 @@ Before step 0 it checks three things:
    `classifyRoundNeed` in `src/review/round-need.ts` is its tested reference. Nothing
    in the CLI calls that function yet; a test keeps the skill text and the function's
    token lists in step.
-3. **A round is left.** The ceiling is `REVIEW_ROUND_CAP` rounds on one
-   `merge-base..HEAD` (5 today); after the last one it stops and reports to you.
+3. **A round is left.** keryx enforces the round limit of a pull request, not the
+   agent: `keryx review start` (and `plan`) refuses a round over it before any
+   package exists, with one line starting `Round limit reached:`. The limit is a
+   launch setting (Desktop's "Round limit", 5 by default, 0 for none; on the CLI
+   `--max-rounds <n>`), and Restart in Desktop can raise it by one round.
 
 The default profile is read-only: one round, no edits. `--fix` is a separate
 profile: the orchestrator still changes no code itself, it hands the findings to

@@ -24,6 +24,7 @@ import {
   type RoundCandidate,
 } from "./prior-round";
 import { packageFacts, packageHashesOf, readRoundRecord, renderRoundLine, roundRecordTampered } from "./round-record";
+import { ROUND_LIMIT_REFUSAL, SESSION_REVIEW_OPTIONS_ENV } from "./desk-run-options";
 import {
   appendRoundRegistry,
   compactEntries,
@@ -795,6 +796,43 @@ describe("keryx review start writes the round record", () => {
     // gh unavailable: nothing is invented, the defaults apply later.
     const offlineStart = await start(["--review-id", "r-no-gh", "--no-prior-round"]);
     expect(target(offlineStart.dir).base).toBeUndefined();
+  }, 60_000);
+
+  test("a pull request round over the round limit is refused before any package exists; --max-rounds overrides the launch settings", async () => {
+    prepare();
+    writePackage(".metaproject/reviews/r-old", { reviewId: "r-old", head: A, findings: [finding("F-1")] });
+    const manifestOf = (id: string): string => path.join(root, ".metaproject", "reviews", id, "manifest.json");
+    const original = { error: console.error, exitCode: process.exitCode, session: process.env[SESSION_REVIEW_OPTIONS_ENV] };
+    const errors: string[] = [];
+    console.error = (...parts: unknown[]) => void errors.push(parts.join(" "));
+    try {
+      // This is round 2: a limit of 1 refuses it with one line, and no package is left behind.
+      await start(["--review-id", "r-over", "--max-rounds", "1"]).catch(() => undefined);
+      expect(process.exitCode).toBe(1);
+      const line = errors.find((entry) => entry.includes(ROUND_LIMIT_REFUSAL));
+      expect(line).toContain(`${PR} would get review round 2, over the limit of 1 (--max-rounds)`);
+      expect(line).toContain("Restart the review in Desktop with a higher round limit");
+      expect(existsSync(manifestOf("r-over"))).toBe(false);
+      // The launch settings of the Desktop review the command runs in set the limit when no flag is given…
+      process.exitCode = 0;
+      errors.length = 0;
+      process.env[SESSION_REVIEW_OPTIONS_ENV] = JSON.stringify({ mode: "manual", adaptive: false, maxRounds: 1, modelPools: { strong: [], middle: [], light: [] } });
+      await start(["--review-id", "r-launch"]).catch(() => undefined);
+      expect(errors.join("\n")).toContain("over the limit of 1 (the review's launch settings)");
+      expect(existsSync(manifestOf("r-launch"))).toBe(false);
+      // …and an explicit --max-rounds wins over them; 0 is no limit.
+      process.exitCode = 0;
+      const raised = await start(["--review-id", "r-raised", "--max-rounds", "2"]);
+      expect(readRoundRecord(raised.dir)).toMatchObject({ round: 2 });
+      const unlimited = await start(["--review-id", "r-unlimited", "--max-rounds", "0"]);
+      expect(readRoundRecord(unlimited.dir)?.round).toBeGreaterThanOrEqual(2);
+      expect(process.exitCode).toBe(0);
+    } finally {
+      console.error = original.error;
+      process.exitCode = original.exitCode ?? 0;
+      if (original.session === undefined) delete process.env[SESSION_REVIEW_OPTIONS_ENV];
+      else process.env[SESSION_REVIEW_OPTIONS_ENV] = original.session;
+    }
   }, 60_000);
 
   test("a pull request started without --head is refused when the checkout is not at the pull request's head", async () => {

@@ -14,7 +14,8 @@ import type { ReviewLaunchModel } from "../review/ReviewLaunchDialog";
 import type { reviewPublish } from "../review/ReviewPublishDialog";
 import type { ReviewCard } from "../review/types";
 import { SavedReviewFacts } from "../review/ReviewOutcome";
-import { unavailableReviewModelMessage, unavailableReviewModels } from "../review/reviewTurn";
+import { attemptPrRound, unavailableReviewModelMessage, unavailableReviewModels } from "../review/reviewTurn";
+import type { DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import { ReviewWorkspace, type ReviewIntent } from "../review/ReviewWorkspace";
 import { RestartReviewDialog } from "../review/RestartReviewDialog";
 import { canContinueSessionReview, canRestartSessionReview } from "../review/sessionReviewControl";
@@ -87,7 +88,8 @@ interface Props {
   /** Stops a running session review's turn (the composer's Stop for that session). */
   onStopSessionReview?: ((sessionId: string) => Promise<void>) | undefined;
   /** Abandons the current session round (`state open --fresh`) and starts a fresh one on the same revision. */
-  onRestartReview?: ((key: DeskRunKey, review: ReviewSummary, attempt: ReviewAttemptSummary) => Promise<void>) | undefined;
+  /** `options`: the restart's launch settings as the Restart dialog left them (its round limit); else the attempt's. */
+  onRestartReview?: ((key: DeskRunKey, review: ReviewSummary, attempt: ReviewAttemptSummary, options?: DeskReviewOptions) => Promise<void>) | undefined;
   onCheckReviewRouting?: ((sessionId: string) => Promise<void>) | undefined;
   onOpenReviewSession?: ((key: DeskRunKey, run: DeskRun) => Promise<void>) | undefined;
   onOpenFlow?: ((dir: string) => void) | undefined;
@@ -236,8 +238,9 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
         {restartButton}
       </Banner>}
       {restarting && restartAttempt && <RestartReviewDialog number={review.number} onClose={() => setRestarting(false)}
-        onConfirm={async () => {
-          await onRestartReview!(subject, review, restartAttempt);
+        options={restartAttempt.settings} prRound={attemptPrRound(restartAttempt)}
+        onConfirm={async options => {
+          await onRestartReview!(subject, review, restartAttempt, options);
           onRefresh();
         }} />}
       {review.state === "interrupted" ? <>

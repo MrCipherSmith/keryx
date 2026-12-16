@@ -1,6 +1,7 @@
 import { Badge, Banner } from "../components/Status";
 import { Button } from "../components/Button";
 import type { DeskRun, DeskRunKey } from "../../../../src/review/desk-run-types";
+import type { DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import { reviewNeedsViewer, type ReviewAttemptSummary, type ReviewState, type ReviewSummary, type ReviewsSnapshot } from "../../../../src/review/review-entity";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
@@ -61,8 +62,8 @@ interface Props {
   onResumeReview?: (key: DeskRunKey, review: ReviewSummary) => Promise<void>;
   /** Stops a session review's turn (the composer's Stop for that session). */
   onStopSessionReview?: ((sessionId: string) => Promise<void>) | undefined;
-  /** Abandons the session round and starts a fresh one on the same revision. */
-  onRestartReview?: ((key: DeskRunKey, review: ReviewSummary, attempt: ReviewAttemptSummary) => Promise<void>) | undefined;
+  /** Abandons the session round and starts a fresh one on the same revision, with `options` when the dialog changed them. */
+  onRestartReview?: ((key: DeskRunKey, review: ReviewSummary, attempt: ReviewAttemptSummary, options?: DeskReviewOptions) => Promise<void>) | undefined;
   onCheckReviewRouting?: ((sessionId: string) => Promise<void>) | undefined;
   onChoosePullRequest?: (() => void) | undefined;
   /** Given while no pull request can be chosen: with no reviews it replaces "Choose a pull request" and the body text. */
