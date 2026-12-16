@@ -118,7 +118,7 @@ test("with a symbol layer symbols carry callers and the changed ones come first"
   expect(requests).toHaveLength(2 + symbols.length);
   expect(requests.filter((request) => request.kinds[0] === "calls").every((request) => request.direction === "incoming")).toBe(true);
   const html = render(result);
-  expect(html.indexOf("middle")).toBeLessThan(html.indexOf("early"));
+  expect(html.indexOf("middle") < html.indexOf("early")).toBeTrue();
   expect(html).toContain("affected-changed-mark");
 });
 
