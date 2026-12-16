@@ -36,6 +36,27 @@ describe("false-block rate on the allowlist is zero (W7-AC9)", () => {
     "git log --oneline -5 --first-parent",
     "git log --oneline -5 --reverse",
     "git log --oneline -200", // exactly at the cap
+    // stage-4 guard friction: bounded file summaries and rev-parse
+    "git diff --name-status",
+    "git diff --name-only HEAD~1",
+    "git diff --name-status --no-renames origin/main...HEAD",
+    "git diff --name-status --no-renames abc123...def456 -- src",
+    "git diff --name-only --diff-filter=ACMR main...HEAD",
+    "git diff --stat --no-color main...HEAD",
+    "git show --stat",
+    "git show --stat HEAD",
+    "git show --name-only abc123",
+    "git show --name-status --no-renames abc123 -- src",
+    "git show --shortstat --numstat abc123",
+    "git log --name-status -5",
+    "git log --name-only --no-renames -n 10 main..HEAD",
+    "git log --oneline -5 --stat",
+    "git log --stat --max-count=3",
+    "git rev-parse HEAD",
+    "git rev-parse --abbrev-ref HEAD",
+    "git rev-parse --show-toplevel",
+    "git diff --name-status --no-renames main...HEAD && git rev-parse HEAD",
+    "git rev-parse HEAD && git diff --name-only main...HEAD",
     "git -C some/dir status",
     "git -C some/dir log --oneline -3",
   ];
@@ -62,10 +83,27 @@ describe("must-stay-routed git forms are still blocked", () => {
     "git log -5", // bound, but no --oneline
     "git log -p -5", // patch output, even with a bound
     "git log --oneline -5 -p", // patch output, even with --oneline and a bound
-    "git log --oneline -5 --stat", // per-commit stat block is not a bounded summary
     "git show",
     "git show HEAD",
-    "git show --stat", // spec keeps `show --stat` routed, unlike `diff --stat`
+    "git show -p --stat HEAD", // a patch rides along
+    "git show --stat abc123:package.json", // a blob prints whole whatever the flags say
+    "git show --name-only abc123:src/a.ts",
+    "git show abc123:package.json",
+    "git show abc123:package.json | jq '.scripts'",
+    "git show abc123:src/a.ts | rg 'pattern'",
+    "git show --stat main..HEAD", // every commit of the range: no bound on how many
+    "git show --name-only HEAD~50...HEAD",
+    "git diff --name-status -p", // a patch rides along
+    "git diff --name-only -U5",
+    "git diff --name-status --word-diff",
+    "git diff --no-renames main...HEAD", // no summary flag: still a full patch
+    "git log --name-status", // no commit bound: whole history
+    "git log --name-only -5 -p",
+    "git log --name-status -100000",
+    "git log --stat -5 --format=%B",
+    "git log -p --name-status -5",
+    "git log --no-renames -5", // no summary and no --oneline
+    "git log --name-only -L1,4:f",
 
     // F5 regression: the previous denylist-of-unsafe-modifiers admitted these
     // patch-producing forms because none of them was individually named as
@@ -95,6 +133,12 @@ describe("must-stay-routed git forms are still blocked", () => {
       expect(result.matched).toContain("git");
     });
   }
+});
+
+test("an allowed git summary chained with a blocked stage still blocks", () => {
+  const result = classifyCommand("git diff --name-status main...HEAD && git diff main...HEAD");
+  expect(result.block).toBe(true);
+  expect(result.matched).toBe("git diff");
 });
 
 test("a compound command still blocks when another stage is blocked", () => {

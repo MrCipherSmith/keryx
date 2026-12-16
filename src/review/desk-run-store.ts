@@ -508,14 +508,22 @@ export class DeskRunStore {
   }
 
   /** Flow 521: a session review package registered as an Attempt (./session-attempt.ts). Re-registering refreshes only
-   * a `session` row the operator has not decided on; any other row with that id is left alone. */
-  recordSession(cwd: string, key: DeskRunKey, run: DeskRun, owner?: ProcessIdentity, taskToken?: string) {
+   * a `session` row the operator has not decided on; any other row with that id is left alone.
+   *
+   * `prRound` is the package's round (its round.json, detected from the pull request's history). The details keep it as
+   * the number the operator is shown, so the attempt, the package and `review state show` give one number. The `round`
+   * column stays the store's own count (`assignReviews`): `newerRoundOf` and `earlierRoundAttempts` order rounds by it,
+   * and a package round, counted from other sources, can be lower than an attempt already placed on an older head —
+   * placing the row by it would let a stale round be published as the latest, and hide earlier findings. */
+  recordSession(cwd: string, key: DeskRunKey, run: DeskRun, owner?: ProcessIdentity, taskToken?: string, prRound?: number) {
     if (run.source !== "session") throw new Error("configuration: Only a session review can be recorded as a session attempt.");
+    const packageRound = prRound !== undefined && Number.isSafeInteger(prRound) && prRound >= 1 ? prRound : undefined;
     this.db.run(
       `INSERT INTO runs (id,repo,pr,viewer,state,cwd,request,details) VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET state=excluded.state, details=excluded.details
       WHERE json_extract(runs.details,'$.source')='session' AND json_extract(runs.details,'$.decision') IS NULL`,
-      [run.id, key.repositoryId, key.number, key.viewer, run.state, cwd, JSON.stringify(key), storedDetails(run, { workerIdentity: owner, taskToken })],
+      [run.id, key.repositoryId, key.number, key.viewer, run.state, cwd, JSON.stringify(key),
+        storedDetails(run, { workerIdentity: owner, taskToken, ...(packageRound !== undefined && { prRound: packageRound }) })],
     );
     this.assignReviews();
   }
@@ -746,7 +754,7 @@ export class DeskRunStore {
       baseSha: string; headSha: string; reviewedBase: string | null; reviewedHead: string | null;
       coverage: ReviewAttemptSummary["coverage"]; findings: string | null; verdict: string | null; decision: ReviewAttemptSummary["decision"];
       flowId: string | null; tokens: number | null; awaitingAnswer: number; createdAt: string; finishedAt: string | null;
-      settings: string | null; costUsd: number | null;
+      settings: string | null; costUsd: number | null; prRound: number | null;
     };
     const placement = this.placement("r.");
     const rows = this.db.query<Item, [string, string]>(`
@@ -764,7 +772,8 @@ export class DeskRunStore {
         CASE WHEN json_extract(r.details,'$.usage.total.cost.currency')='USD' THEN json_extract(r.details,'$.usage.total.cost.amount') ELSE NULL END AS costUsd,
         CASE WHEN r.state='running' AND json_extract(r.details,'$.source')='manual'
           THEN EXISTS(SELECT 1 FROM (${questionRows}) q WHERE q.run_id=r.id AND q.answer IS NULL) ELSE 0 END AS awaitingAnswer,
-        json_extract(r.details,'$.createdAt') AS createdAt, json_extract(r.details,'$.finishedAt') AS finishedAt
+        json_extract(r.details,'$.createdAt') AS createdAt, json_extract(r.details,'$.finishedAt') AS finishedAt,
+        CASE WHEN json_extract(r.details,'$.source')='session' THEN json_extract(r.details,'$.prRound') END AS prRound
       FROM reviews v JOIN runs r ON ${placement.reviewId}=v.id
       WHERE v.repo=? AND v.viewer=? AND coalesce(json_extract(r.details,'$.decision.action'),'')!='delete' AND NOT ${neverStarted("r.")}
       ORDER BY v.pr DESC, v.id, json_extract(r.details,'$.createdAt'), r.rowid`).all(repositoryId, viewer);
@@ -789,6 +798,7 @@ export class DeskRunStore {
         tokens: Number.isSafeInteger(item.tokens) ? item.tokens : null, awaitingAnswer: !!item.awaitingAnswer, archived,
         createdAt: item.createdAt, finishedAt: item.finishedAt,
         ...(settings && { settings }), ...(item.costUsd !== null && Number.isFinite(item.costUsd) && { costUsd: item.costUsd }),
+        ...(Number.isSafeInteger(item.prRound) && (item.prRound as number) >= 1 && { prRound: item.prRound as number }),
       });
     }
     return [...reviews.values()];

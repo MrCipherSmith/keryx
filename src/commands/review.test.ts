@@ -1132,6 +1132,39 @@ test("in a session review, `review tier` takes the model from the pool its host 
   }
 });
 
+test("in a session review, the class the plan assigned a reviewer picks its pool, not the default signals", async () => {
+  const pools = {
+    strong: [{ provider: "anthropic", model: "claude-opus-5-5" }],
+    middle: [{ provider: "openai", model: "gpt-4.1" }],
+    light: [{ provider: "ollama", model: "llama3.2" }],
+  };
+  const env = {
+    OPENAI_API_KEY: "fixture", ANTHROPIC_API_KEY: "fixture",
+    KERYX_REVIEW_SESSION_OPTIONS: JSON.stringify({ mode: "auto", adaptive: false, modelPools: pools }),
+  };
+  const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  try {
+    const catalog = Object.values(pools).flat().map(({ provider, model }) => ({ name: provider, models: [model] }));
+    for (const { name, models } of catalog) await setModelProfileField(name, models[0]!, { field: "contextLength", value: 200_000 });
+    await writeFile(path.join(ROOT, "plan-pools.json"), JSON.stringify(catalog), "utf8");
+    Object.assign(process.env, env);
+    const args = ["tier", "--session-provider", "ollama", "--session-model", "llama3.2", "--catalog", "plan-pools.json", "--json"];
+    // A security reviewer the plan raised to `expert`: Strong, though no signal flag was passed.
+    for (const [planned, expected, tier] of [["expert", pools.strong[0], "deep"], ["frontier", pools.strong[0], "deep"], ["light", pools.light[0], "light"], ["standard", pools.middle[0], "standard"]] as const) {
+      logs.length = 0;
+      await reviewCommand([...args, "--model-class", planned]);
+      const block = modelBlock();
+      expect(block).toMatchObject({ tier, ...expected });
+      expect(block.tier_reasons).toContain(`plan:${planned}`);
+    }
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("in a keryx session, `review tier` prints the model of the category the dispatcher will resolve for the reviewer", async () => {
   await configureUserRouting({
     schemaVersion: 2,

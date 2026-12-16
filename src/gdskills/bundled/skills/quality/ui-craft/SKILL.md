@@ -99,8 +99,8 @@ direction mistakes are cheapest here.
 
 ## Step 5 — States, forms, interaction
 
-Every interactive element: default, hover (only where clickable), `:focus-visible`, active,
-disabled, loading. Every data view: loading, empty, error, sparse, dense.
+Run `ux-guidelines` build mode for the surface first and implement its set. Every interactive element:
+default, hover (only where clickable), `:focus-visible`, active, disabled, loading. Every data view: loading, empty, error, sparse, dense.
 
 - Loading: indicator after ~150–300ms; spinner for 2–10s; percent-done + cancel for ≥10s;
   skeletons with final dimensions.
@@ -148,7 +148,7 @@ No browser available → say so explicitly and list the checks that were not run
 - [ ] Before finishing: removed one element
 
 Report: what was built, screenshots or their paths, slop score with remaining tells, sample
-content to replace, checks not run. Offer `review-ui-ux` for an independent pass.
+content to replace, `ux-guidelines` IDs left unmet, checks not run. Offer `review-ui-ux` for an independent pass.
 
 ---
 

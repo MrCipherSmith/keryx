@@ -234,6 +234,27 @@ describe("AC5: the notes, the continuation line and the turn", () => {
     expect(new Set(nonces).size).toBe(2);
   }, TIMEOUT_MS);
 
+  test("a stored note carries the time its result arrived and keeps it when a later prompt re-persists the history", async () => {
+    const { h } = desktop([textRound("first answer"), textRound("second answer")]);
+    await h.initialize();
+    const { sessionId } = await h.newSession();
+    const before = Date.now();
+    await settle(h, promptWithResults(h, sessionId, [RESULTS[0]]));
+    const after = Date.now();
+    const first = storedNotes(h, sessionId);
+    expect(first).toHaveLength(1);
+    const arrivedAt = Date.parse(first[0]?.ts ?? "");
+    expect(arrivedAt).toBeGreaterThanOrEqual(before);
+    expect(arrivedAt).toBeLessThanOrEqual(after);
+
+    await Bun.sleep(25);
+    await settle(h, promptWithResults(h, sessionId, [RESULTS[1]]));
+    const later = storedNotes(h, sessionId);
+    expect(later).toHaveLength(2);
+    expect(later[0]?.ts).toBe(first[0]?.ts);
+    expect(Date.parse(later[1]?.ts ?? "")).toBeGreaterThan(arrivedAt);
+  }, TIMEOUT_MS);
+
   test("TP-005: the display text is never read, not even as a slash command", async () => {
     const { h, sent } = desktop([textRound("read the result")]);
     await h.initialize();
