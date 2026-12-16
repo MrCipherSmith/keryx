@@ -1,0 +1,170 @@
+{
+  "task_id": "task-21",
+  "task_name": "Fix review-frontend findings: stale config writes in Model and timing and Telegram topic, chat-model conflict, restart after unmount, rights scope reset, rights read cap",
+  "task_type": "fix",
+  "status": "success",
+  "description": "F-175 (+ W2-F1): ModelTimingSection keeps a baseline (what it last read) and compares the draft with it, not with the shared config another section's save refreshes; a save re-reads config first, refuses with the section-level 'changed elsewhere ... They are reloaded: check them and save again. Nothing was overwritten.' when a key it would write differs from the baseline (and reloads the section), refuses with 'could not be re-read' when the re-read fails, and writes only the keys changed from the baseline. TelegramSection does the same for the topic: changed() is against the baseline, and the re-read guard now runs for every write step (chat id + users, users, topic) and compares the fields that step writes. F-049: ChatModelSection, TelegramSection and ModelTimingSection say the section-wide conditions (changed elsewhere, could not be re-read) in a section-level alert under the Save button (new SectionError in SettingsField.tsx, the RightsEditor placement), never as an error of the Chat provider / Chat id field; on a conflict every section reloads, consistent with TelegramSection/RightsEditor after T18, with the existing wording. F-176: restart() captures the generation it starts and returns after host.stop() when the view unmounted (or anything else moved the generation), so no connect, start or listener happens for a view that is gone. F-177: RightsEditor.read() resets a scope the reloaded file no longer has to All projects, so the conflict reload (and every other reload) keeps the scope valid. F-178: the settings read cap is derived from the write cap on each side (Rust MAX_SETTINGS_OUTPUT = 4 * MAX_RIGHTS with a compile-time assert; dev bridge MAX_SETTINGS_OUTPUT_BYTES = 4 * MAX_RIGHTS_BYTES in the new dev/assistantSettingsLimits.ts, which bridge.ts now uses), and a stdout past the cap is refused as cut instead of reaching JSON.parse.",
+  "files_modified": [
+    "apps/desktop/src/assistant/settings/ModelTimingSection.tsx",
+    "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+    "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+    "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+    "apps/desktop/src/assistant/settings/SettingsField.tsx",
+    "apps/desktop/src/assistant/useAssistantChat.ts",
+    "apps/desktop/src-tauri/src/assistant.rs",
+    "apps/desktop/dev/bridge.ts",
+    "apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx",
+    "apps/desktop/src/assistant/AssistantChat.dom.test.tsx"
+  ],
+  "files_created": [
+    "apps/desktop/dev/assistantSettingsLimits.ts",
+    "apps/desktop/src/test/assistantSettingsBridge.test.ts"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass (keryx health run --changed --source eslint: 0 findings; root eslint ignores apps/desktop); cargo clippy --all-targets -- -D warnings: clean",
+  "type_check_result": "pass (tsc --noEmit in bun run build, which also type-checks dev/assistantSettingsLimits.ts through its test import); dev/bridge.ts is outside tsconfig include, bundled with bun build to a scratch file to check it parses",
+  "test_result": "cd apps/desktop && bun test src: 2220 passed, 0 failed (171 files); bun run build green; cd apps/desktop/src-tauri && cargo test assistant: 34 passed, 0 failed; clippy clean. New regression tests, each seen failing at HEAD 887118989 code before the fix: F-175 'a deadline changed elsewhere is not written back when a tier is saved...' (Save model and timing enabled with no edit, expected disabled), 'a deadline changed elsewhere since the tab loaded is not overwritten...' (configSet ran once, expected 0), 'Model and timing writes nothing when the settings cannot be re-read...' (configSet ran once); F-175/W2-F1 'a topic changed elsewhere is not written back when the token is saved' (setTopic ran once, expected 0), 'a topic changed elsewhere since the tab loaded is not overwritten...' (setTopic ran once); R2 F-049 'a chat model conflict and a failed re-read are section alerts...' (no section alert; error on Chat provider); F-176 'a view left while Restart waits for the stop starts no new process and keeps no listener' (fake.starts 2, expected 1); F-177 'after the rights changed elsewhere reload, a scope the file no longer has goes back to All projects' (Default right row absent); F-178 Rust assistant_settings_read_back_an_answer_larger_than_the_largest_rights_write (stdout 65536, expected 524288). The F-178 bridge tests (src/test/assistantSettingsBridge.test.ts) fail at HEAD because the limits module did not exist (the bridge used inline literals); as a mutation check, setting MAX_SETTINGS_OUTPUT_BYTES back to 65_536 makes 2 of its 3 tests fail ('printed more than 64 KiB'). The Rust assistant_settings_an_answer_past_the_read_limit_is_refused_as_cut test uses the new constant, so it does not compile at HEAD. Existing tests adjusted for the intended behaviour: configShow count 2 -> 3 in the invalid-value test (re-read before write), and the F-011 Telegram and R2 F-001 chat-model conflict tests now read the conflict from the section alert and assert the field has no error.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all",
+  "skill_drift": "none",
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
+      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/cli-interface-design.mdc",
+      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+      "how": "n/a"
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "r2 F-043 (keep the operator's draft on a conflict and show the other editor's value beside it) is not done in any section: Telegram, Rights, Chat model and now Model and timing all reload on a conflict, so the four stay consistent as the dispatch asks. Moving all four to keep-the-draft is a separate change.",
+      "where": "apps/desktop/src/assistant/settings/{TelegramSection,RightsEditor,ChatModelSection,ModelTimingSection}.tsx conflict branches"
+    },
+    {
+      "what": "The dev bridge still reads each settings child's whole stdout and stderr into memory (new Response(proc.stdout).text()) before applying the cap; the Rust host reads at most the cap and drains the rest.",
+      "where": "apps/desktop/dev/bridge.ts assistantSettings"
+    },
+    {
+      "what": "The status reader (`run`, `assistant_status`) still caps `status --json` at 64 KiB (MAX_OUTPUT); it is a different verb from the settings reads and was not part of F-178.",
+      "where": "apps/desktop/src-tauri/src/assistant.rs run"
+    },
+    {
+      "what": "When a Telegram write succeeds but its read-back fails, the section's baseline stays at the older read, so the next save of the same field is refused as changed elsewhere (pre-existing; Model and timing now falls back to the values it wrote).",
+      "where": "apps/desktop/src/assistant/settings/TelegramSection.tsx save"
+    }
+  ],
+  "assumptions": [
+    "F-049 'keep or reload consistently with TelegramSection/RightsEditor after T18' is read as: reload on a conflict (what both do at HEAD) with the same wording, and fix only the placement of the section-wide messages.",
+    "Moving TelegramSection's section-wide messages off the Chat id field (r2 F-045's Telegram half) is part of the same consistency: with the topic now guarded, a topic-only conflict would otherwise mark the untouched Chat id field invalid.",
+    "Four times the rights write cap (1 MiB) covers `rights show --json` of the largest document: Desktop writes 2-space-indented JSON and the view adds one indent level plus a few fields; a compact document written from the CLI expands more when shown, and an answer past 1 MiB is refused as cut rather than parsed."
+  ],
+  "behavior_changes": [
+    {
+      "description": "Settings -> Assistant -> Model and timing re-reads config.json before saving. If a tier or the deadline it would write was changed elsewhere since the section read it, nothing is written, the three fields reload, and under the Save button: 'The model and timing changed elsewhere (another window or the CLI) since this tab loaded. They are reloaded: check them and save again. Nothing was overwritten.' A failed re-read writes nothing and says 'The saved model and timing could not be re-read, so nothing was changed. Retry.' A field the operator did not edit is never written, even after another section re-read the settings.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "Telegram: a topic-only save is now re-read first and refused the same way when the saved topic changed elsewhere. The guard compares only the fields the save writes (chat id + users, users, topic); before, a chat id/users save also refused when only the topic had changed elsewhere. Section-wide messages (changed elsewhere, could not be re-read) now show under Save Telegram, not as an error of the Chat id field.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": [
+        "Keep the conflict text on the Chat id field (pre-fix placement)",
+        "Keep comparing all three fields on every guarded save"
+      ]
+    },
+    {
+      "description": "Assistant chat model: 'changed elsewhere' and 'could not be re-read' show as a section alert under Save chat model; the Chat provider field is no longer marked invalid for them. On a conflict the pair still reloads (the operator's pick is replaced by the stored pair), as Telegram and Rights do.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": [
+        "Keep the operator's picked pair on a conflict and show the stored pair beside it (r2 F-043/F-049 suggestion), applied to all four sections"
+      ]
+    },
+    {
+      "description": "Rights: after any reload (a save, or the 'changed since this tab loaded' refusal) a scope naming a project the file no longer has goes back to All projects.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "Assistant view: pressing Restart and leaving the view before keryx finishes stopping no longer starts a new process for the gone view; the next Assistant view starts or attaches as usual.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "Settings verbs (both the Tauri host and the dev bridge) keep up to 1 MiB of stdout/stderr instead of 64 KiB, so a rights file at the 256 KiB write limit can be read back. A stdout past 1 MiB is an error ('`keryx assistant <verb>` printed more than 1024 KiB, so its answer was cut and is not used.') instead of an 'invalid response'. The dev bridge counts the rights write limit in UTF-8 bytes, as the host does (it counted UTF-16 code units).",
+      "user_visible": true,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [
+    {
+      "path": "apps/desktop/src/assistant/settings/api.ts",
+      "reason": "read; the API surface needed no change"
+    },
+    {
+      "path": "apps/desktop/src/platform/assistant.ts",
+      "reason": "read; assistantRightsShow's JSON.parse now only sees whole answers because both hosts refuse a cut one, so no change was needed here"
+    },
+    {
+      "path": "apps/desktop/src/assistant/settings/AssistantSettings.tsx",
+      "reason": "read; the shared readConfig/config wiring is unchanged, each section now compares with its own baseline"
+    }
+  ],
+  "notes": "cli-interface-design.mdc (on_demand) is n/a: no keryx CLI command, flag or --json shape changed. Dispatch constraints kept: no src/** or docs/** edits, no flow.json or acceptance-criteria edits, no git add/stash/commit. keryx health run wrote its usual report under .metaproject/data/health/ and keryx ctx wrote raw logs under .metaproject/data/gdctx/. Only cargo test/clippy were run in apps/desktop/src-tauri (writes under its target/). The live Desktop app was not run; all UI checks are DOM tests."
+}

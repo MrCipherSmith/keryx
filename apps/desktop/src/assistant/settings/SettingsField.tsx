@@ -34,6 +34,14 @@ export function SettingsField({ label, hint, error, children }: {
 }
 
 /**
+ * A condition of a whole section (its settings changed elsewhere, they could not be re-read), said under its Save
+ * button as the rights editor does, so no field is marked invalid for it (review r2 F-049).
+ */
+export function SectionError({ message }: { message: string }) {
+  return message ? <p className="field-error" role="alert" data-section-error="">{message}</p> : null;
+}
+
+/**
  * The inline text of a refused save. The CLI's own message names the setting it refused; a message that
  * names none of `names` (one from the host, such as a timeout) gets `label` in front, so the error always
  * says which field it is about.

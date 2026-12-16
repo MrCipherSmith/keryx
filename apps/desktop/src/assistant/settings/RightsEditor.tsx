@@ -46,6 +46,9 @@ export function RightsEditor({ api }: { api: AssistantSettingsApi }) {
     setView(next);
     setSaved(loaded);
     setDraft(loaded);
+    // Every reload (a save, a conflict) keeps the scope valid: a project the file no longer has goes back to every
+    // project, so no edit lands on a project the list does not show (review F-177).
+    setScope((current) => (current !== ALL_PROJECTS && !(current in loaded.projects) ? ALL_PROJECTS : current));
     return loaded;
   }, [api]);
 
@@ -118,8 +121,7 @@ export function RightsEditor({ api }: { api: AssistantSettingsApi }) {
       return;
     }
     try {
-      const loaded = await read();
-      if (scope !== ALL_PROJECTS && !(scope in loaded.projects)) setScope(ALL_PROJECTS);
+      await read();
       setNotice("Rights saved. The assistant uses them from its next request.");
     } catch (cause) {
       setError(`The rights were saved but could not be read back: ${errMessage(cause)}`);

@@ -95,7 +95,14 @@ pub(crate) struct CliCall {
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_WORD: usize = 4096;
 const MAX_TOKEN: usize = 512;
+/// The largest rights document `rights set` takes (dev/assistantSettingsLimits.ts `MAX_RIGHTS_BYTES` mirrors it).
 const MAX_RIGHTS: usize = 256 * 1024;
+/// The most of a settings verb's stdout or stderr kept. Derived from [`MAX_RIGHTS`] so every document `rights set`
+/// takes can be read back: `rights show --json` prints it nested one level deeper and indented, with the path and the
+/// floor classes, so its answer is larger than the document (review F-178).
+const MAX_SETTINGS_OUTPUT: usize = 4 * MAX_RIGHTS;
+// Checked when compiling: a read limit below the write limit is the defect of review F-178.
+const _: () = assert!(MAX_SETTINGS_OUTPUT >= MAX_RIGHTS);
 
 /// A word that becomes one positional argument: not empty, no control characters, and never a
 /// flag (the CLI reads a word starting with `--` as one; a negative number like a chat id is fine).
@@ -236,14 +243,15 @@ pub(crate) fn redact(text: &str, secret: Option<&str>) -> String {
     result
 }
 
-fn read_capped(mut source: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
+/// The first [`MAX_SETTINGS_OUTPUT`] bytes of `source`, and whether there was more.
+fn read_capped(mut source: impl Read + Send + 'static) -> mpsc::Receiver<(Vec<u8>, bool)> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let mut kept = Vec::new();
-        let _ = (&mut source).take(MAX_OUTPUT as u64).read_to_end(&mut kept);
+        let _ = (&mut source).take(MAX_SETTINGS_OUTPUT as u64).read_to_end(&mut kept);
         // Drain the rest so the child never blocks on a full pipe.
-        let _ = std::io::copy(&mut source, &mut std::io::sink());
-        let _ = tx.send(kept);
+        let cut = std::io::copy(&mut source, &mut std::io::sink()).is_ok_and(|rest| rest > 0);
+        let _ = tx.send((kept, cut));
     });
     rx
 }
@@ -287,14 +295,15 @@ pub(crate) fn run_cli(program: &Path, call: &CliCall, env: &HashMap<String, Stri
         }
     };
     // A grandchild that kept the pipes open must not hold the answer: read what is there within a second.
-    let text = |rx: mpsc::Receiver<Vec<u8>>| rx.recv_timeout(Duration::from_secs(1)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let read = |rx: mpsc::Receiver<(Vec<u8>, bool)>| rx.recv_timeout(Duration::from_secs(1)).map(|(b, cut)| (String::from_utf8_lossy(&b).into_owned(), cut)).unwrap_or_default();
+    let (stdout, stdout_cut) = read(stdout);
+    let (stderr, _) = read(stderr);
+    // A cut answer is half a JSON view: say so instead of handing it on to be parsed (review F-178).
+    if stdout_cut {
+        return Err(format!("`keryx assistant {verb}` printed more than {} KiB, so its answer was cut and is not used.", MAX_SETTINGS_OUTPUT / 1024));
+    }
     let secret = call.secret.as_deref();
-    Ok(CliOutput {
-        ok: status.success(),
-        exit_code: status.code(),
-        stdout: redact(&text(stdout), secret),
-        stderr: redact(&text(stderr), secret),
-    })
+    Ok(CliOutput { ok: status.success(), exit_code: status.code(), stdout: redact(&stdout, secret), stderr: redact(&stderr, secret) })
 }
 
 /// Run one Settings → Assistant action on the bundled keryx, in the login environment.
@@ -396,6 +405,29 @@ mod tests {
         assert_eq!(out.stderr, "[redacted]");
         let ok = run_cli(Path::new("/bin/sh"), &sh("echo '{\"outcome\":\"ok\"}'"), &env()).unwrap();
         assert!(ok.ok && ok.exit_code == Some(0) && ok.stdout.contains("outcome"));
+    }
+
+    /// A child that prints `size` bytes of `a` on stdout.
+    fn prints(size: usize) -> CliCall {
+        sh(&format!("head -c {size} /dev/zero | tr '\\0' a"))
+    }
+
+    #[test]
+    fn assistant_settings_read_back_an_answer_larger_than_the_largest_rights_write() {
+        // review F-178: `rights show --json` prints the document nested one level deeper, indented, with the path and
+        // the floor classes, so its answer is larger than the largest document `rights set` takes.
+        let size = MAX_RIGHTS * 2;
+        let out = run_cli(Path::new("/bin/sh"), &prints(size), &env()).unwrap();
+        assert!(out.ok);
+        assert_eq!(out.stdout.len(), size);
+    }
+
+    #[test]
+    fn assistant_settings_an_answer_past_the_read_limit_is_refused_as_cut() {
+        let whole = run_cli(Path::new("/bin/sh"), &prints(MAX_SETTINGS_OUTPUT), &env()).unwrap();
+        assert_eq!(whole.stdout.len(), MAX_SETTINGS_OUTPUT);
+        let cut = run_cli(Path::new("/bin/sh"), &prints(MAX_SETTINGS_OUTPUT + 1), &env()).unwrap_err();
+        assert!(cut.contains("was cut"), "{cut}");
     }
 
     #[test]

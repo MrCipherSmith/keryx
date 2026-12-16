@@ -4,7 +4,7 @@ import { Banner } from "../../components/Status";
 import { Spinner } from "../../components/ui";
 import type { AssistantTelegramView } from "../../platform/assistant";
 import type { AssistantConfigValues, AssistantSettingsApi, AssistantSettingsStatus } from "./api";
-import { fieldErrorText, SettingsField } from "./SettingsField";
+import { fieldErrorText, SectionError, SettingsField } from "./SettingsField";
 
 /** The classified failures `status` reports (R19), in words; the class itself is shown beside them. */
 const FAILURE_TEXT: Readonly<Record<string, string>> = {
@@ -32,6 +32,9 @@ function valuesOf(config: AssistantConfigValues): Values {
   return { chat: chatId === null ? "" : String(chatId), users: allowedUserIds.join(", "), topic: topicName ?? "" };
 }
 
+/** The fields each write step stores: the chat id verb writes the allowed users with it. */
+const STEP_FIELDS: Readonly<Record<Exclude<Step, "token">, readonly Field[]>> = { chat: ["chat", "users"], topic: ["topic"] };
+
 /** The text a field compares by: user ids as a normalized list, everything else trimmed. */
 function normal(field: Field, text: string): string {
   return field === "users" ? text.split(",").map((word) => word.trim()).filter(Boolean).join(", ") : text.trim();
@@ -50,8 +53,10 @@ function userIdsOf(text: string): number[] | null {
 
 /**
  * The assistant's own Telegram bot, not the `keryx serve` bot of Integrations. The token is never shown: only
- * whether one is set (`status` `tokenSet`). The chat, the users and the topic show their saved values from
- * `config show`. The first refusal stops the save; after any write the status and the settings are read back.
+ * whether one is set (`status` `tokenSet`). The chat, the users and the topic show the values this section last read
+ * from `config show`. A save re-reads the settings first and writes only what the operator changed from that read;
+ * when a value it would write was changed elsewhere since, nothing is written and the fields reload. The first
+ * refusal stops the save; after any write the status and the settings are read back.
  */
 export function TelegramSection({ api, status, config, loaded, readConfig, readStatus }: {
   api: AssistantSettingsApi;
@@ -70,6 +75,8 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
   const [baseline, setBaseline] = useState<Values>(EMPTY);
   const [initialized, setInitialized] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<"token" | Field, string>>>({});
+  // A condition of the whole section (changed elsewhere, could not be re-read), said under its Save button (review r2 F-049).
+  const [sectionError, setSectionError] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -83,7 +90,9 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
   const state = status ? telegramState(status.telegram) : null;
   // A keryx older than flow 541 has no `tokenSet`; a configured bot has a token, the rest cannot be told.
   const tokenSet = status ? status.tokenSet ?? state?.configured === true : null;
-  const saved = config ? valuesOf(config) : EMPTY;
+  // What this section last read, not the settings another section's save re-read since: compared with those, a value
+  // changed elsewhere would turn an untouched field into a write (review F-175).
+  const saved = config ? baseline : EMPTY;
   // No verb clears a saved value, so a blank field is not a change: it keeps what is saved, and the screen says so
   // (review r1 F-010) instead of showing the field as Default or Not set.
   const changed = (field: Field) => normal(field, draft[field]) !== "" && normal(field, draft[field]) !== normal(field, saved[field]);
@@ -138,29 +147,31 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
   const save = async () => {
     setSaving(true);
     setErrors({});
-    // The chat id verb writes the allowed users too: re-read first, so a list another editor changed since this tab
-    // loaded is never written back from the stale draft.
-    if (changed("chat") || changed("users")) {
+    setSectionError("");
+    const touched = { chat: changed("chat"), users: changed("users"), topic: changed("topic") };
+    const steps: Array<[Step, () => Promise<boolean>]> = [];
+    if (token.trim() !== "") steps.push(["token", saveToken]);
+    if (touched.chat || touched.users) steps.push(["chat", saveChatAndUsers]);
+    if (touched.topic) steps.push(["topic", saveTopic]);
+    // Re-read first: a value the CLI or another window saved since this tab read it is never written back from the
+    // stale draft. The chat id verb writes the allowed users too, so both count when either changed.
+    const writes = steps.flatMap(([step]) => (step === "token" ? [] : STEP_FIELDS[step]));
+    if (writes.length > 0) {
       const current = await readConfig();
       if (!current) {
-        setErrors({ chat: "The saved Telegram settings could not be re-read, so nothing was changed. Retry." });
+        setSectionError("The saved Telegram settings could not be re-read, so nothing was changed. Retry.");
         setSaving(false);
         return;
       }
       const now = valuesOf(current);
-      if ((["chat", "users", "topic"] as const).some((field) => normal(field, now[field]) !== normal(field, baseline[field]))) {
+      if (writes.some((field) => normal(field, now[field]) !== normal(field, baseline[field]))) {
         setDraft(now);
         setBaseline(now);
-        setErrors({ chat: "The Telegram settings changed elsewhere (another window or the CLI) since this tab loaded. They are reloaded: check them and save again. Nothing was overwritten." });
+        setSectionError("The Telegram settings changed elsewhere (another window or the CLI) since this tab loaded. They are reloaded: check them and save again. Nothing was overwritten.");
         setSaving(false);
         return;
       }
     }
-    const touched = { chat: changed("chat"), users: changed("users"), topic: changed("topic") };
-    const steps: Array<[Step, () => Promise<boolean>]> = [];
-    if (token.trim() !== "") steps.push(["token", saveToken]);
-    if (changed("chat") || changed("users")) steps.push(["chat", saveChatAndUsers]);
-    if (changed("topic")) steps.push(["topic", saveTopic]);
     const done: Step[] = [];
     try {
       for (const [step, run] of steps) {
@@ -244,6 +255,7 @@ export function TelegramSection({ api, status, config, loaded, readConfig, readS
         </>
       )}
       <div className="settings-actions">
+        <SectionError message={sectionError} />
         <Button variant="primary" type="button" disabled={!dirty || saving} onClick={() => void save()}>
           {saving ? "Saving…" : "Save Telegram"}
         </Button>

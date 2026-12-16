@@ -32,6 +32,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { ServerWebSocket, Subprocess } from "bun";
 import { createChatAttachmentStore, type ChatOwner } from "./chatAttachments";
+import { MAX_RIGHTS_BYTES, rightsTooLarge, settingsOutput } from "./assistantSettingsLimits";
 import { githubRepositoryFromOrigin } from "../src/lib/githubPr";
 
 import { reviewWatcherArgs, reviewRuleArgs } from "./reviewWatcher";
@@ -933,7 +934,7 @@ function assistantSettingsCall(action: Json): { argv: string[]; stdin?: string; 
     case "rightsSet": {
       const rights = typeof action.rights === "string" ? action.rights : "";
       if (!rights.trim()) throw new Error("The rights document is empty.");
-      if (rights.length > 256 * 1024) throw new Error("The rights document is larger than 256 KiB.");
+      if (rightsTooLarge(rights)) throw new Error(`The rights document is larger than ${MAX_RIGHTS_BYTES / 1024} KiB.`);
       return { argv: ["assistant", "rights", "set"], stdin: rights };
     }
     default:
@@ -957,11 +958,12 @@ async function assistantSettings(action: Json): Promise<Json> {
   });
   const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   if (signal.aborted) throw new Error(`\`keryx ${call.argv.slice(0, 3).join(" ")}\` did not finish within 30 s and was stopped.`);
+  const kept = settingsOutput(call.argv.slice(0, 3).join(" "), stdout, stderr);
   return {
     ok: exitCode === 0,
     exitCode,
-    stdout: redactAssistantOutput(stdout.slice(0, 65_536), call.secret),
-    stderr: redactAssistantOutput(stderr.slice(0, 65_536), call.secret),
+    stdout: redactAssistantOutput(kept.stdout, call.secret),
+    stderr: redactAssistantOutput(kept.stderr, call.secret),
   };
 }
 

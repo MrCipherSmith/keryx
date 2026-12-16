@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { Button } from "../../components/Button";
 import { Spinner } from "../../components/ui";
 import type { AssistantConfigValues, AssistantSettingsApi, TimingConfigKey as AssistantConfigKey } from "./api";
-import { fieldErrorText, SettingsField } from "./SettingsField";
+import { fieldErrorText, SectionError, SettingsField } from "./SettingsField";
 
 const TIER_LABEL: Readonly<Record<string, string>> = { light: "Light", standard: "Standard" };
 
@@ -25,10 +25,12 @@ function shown(key: AssistantConfigKey, value: string): string {
 }
 
 /**
- * The model tiers and the deadline (`keryx assistant config set`). Every field shows the saved value from
- * `config show`. Each changed field is one `config set`, in order; the first refusal stops the save, and the
- * fields after it keep their edits for the retry. After a save the settings are read back: a saved field shows
- * what keryx stored, and a refused one keeps the edit with the saved value beside it.
+ * The model tiers and the deadline (`keryx assistant config set`). Every field shows the value this section last read
+ * from `config show`. A save re-reads the settings first and writes only the fields the operator changed from that
+ * value; when one of them was changed elsewhere since, nothing is written and the section reloads. Each changed field
+ * is one `config set`, in order; the first refusal stops the save, and the fields after it keep their edits for the
+ * retry. After a save the settings are read back: a saved field shows what keryx stored, and a refused one keeps the
+ * edit with the saved value beside it.
  */
 export function ModelTimingSection({ api, config, loaded, readConfig }: {
   api: AssistantSettingsApi;
@@ -39,18 +41,24 @@ export function ModelTimingSection({ api, config, loaded, readConfig }: {
 }) {
   const heading = useId();
   const [draft, setDraft] = useState<Values>(EMPTY);
+  // What keryx held when this section last read it (on load, after a save, after a conflict). Another section's save
+  // re-reads the shared settings; comparing with this instead of them keeps a value changed elsewhere from turning an
+  // untouched field into a write (review F-175).
+  const [baseline, setBaseline] = useState<Values>(EMPTY);
   const [initialized, setInitialized] = useState(false);
   const [errors, setErrors] = useState<Partial<Values>>({});
+  const [sectionError, setSectionError] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (config && !initialized) {
       setDraft(valuesOf(config));
+      setBaseline(valuesOf(config));
       setInitialized(true);
     }
   }, [config, initialized]);
 
-  const saved = config ? valuesOf(config) : EMPTY;
+  const saved = config ? baseline : EMPTY;
   // No verb clears a saved deadline, so a blank field keeps it, and the screen says so (review r1 F-010).
   const changed = (key: AssistantConfigKey) => draft[key].trim() !== "" && draft[key].trim() !== saved[key];
   const keeps = (key: AssistantConfigKey) => config !== null && draft[key].trim() === "" && saved[key] !== "";
@@ -59,10 +67,25 @@ export function ModelTimingSection({ api, config, loaded, readConfig }: {
   const save = async () => {
     setSaving(true);
     setErrors({});
-    const done: AssistantConfigKey[] = [];
+    setSectionError("");
+    const writes = FIELDS.filter(({ key }) => changed(key));
     const untouched = FIELDS.filter(({ key }) => !changed(key)).map(({ key }) => key);
+    const done: AssistantConfigKey[] = [];
     try {
-      for (const { key, label } of FIELDS.filter(({ key }) => changed(key))) {
+      // Re-read first: a value the CLI or another window saved since this section read it is never written back.
+      const current = await readConfig();
+      if (!current) {
+        setSectionError("The saved model and timing could not be re-read, so nothing was changed. Retry.");
+        return;
+      }
+      const now = valuesOf(current);
+      if (writes.some(({ key }) => now[key] !== baseline[key])) {
+        setDraft(now);
+        setBaseline(now);
+        setSectionError("The model and timing changed elsewhere (another window or the CLI) since this tab loaded. They are reloaded: check them and save again. Nothing was overwritten.");
+        return;
+      }
+      for (const { key, label } of writes) {
         try {
           await api.configSet(key, draft[key].trim());
         } catch (error) {
@@ -73,10 +96,10 @@ export function ModelTimingSection({ api, config, loaded, readConfig }: {
       }
       if (done.length > 0) {
         const fresh = await readConfig();
-        if (fresh) {
-          const stored = valuesOf(fresh);
-          setDraft((current) => ({ ...current, ...Object.fromEntries([...done, ...untouched].map((key) => [key, stored[key]])) }));
-        }
+        // Unread, a written field is taken as stored as sent, so the next save does not count it as changed elsewhere.
+        const stored = fresh ? valuesOf(fresh) : { ...now, ...Object.fromEntries(done.map((key) => [key, draft[key].trim()])) };
+        setDraft((value) => ({ ...value, ...Object.fromEntries([...done, ...untouched].map((key) => [key, stored[key]])) }));
+        setBaseline(stored);
       }
     } finally {
       setSaving(false);
@@ -114,6 +137,7 @@ export function ModelTimingSection({ api, config, loaded, readConfig }: {
             </SettingsField>
           ))}
           <div className="settings-actions">
+            <SectionError message={sectionError} />
             <Button variant="primary" type="button" disabled={!dirty || saving} onClick={() => void save()}>
               {saving ? "Saving…" : "Save model and timing"}
             </Button>

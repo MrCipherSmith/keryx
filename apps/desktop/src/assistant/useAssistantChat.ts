@@ -347,18 +347,23 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     restarting.current = true;
     setRestartBusy(true);
     const l = live.current;
-    l.gen++;
+    const gen = ++l.gen;
     l.unlisten?.();
     l.unlisten = null;
     drop(l.client);
     setStatus({ kind: "connecting" });
     try {
+      let stopFailure: { cause: unknown } | null = null;
       try {
         await host.stop();
       } catch (e) {
-        // Starting again still attaches to whatever runs; the stop failure is said, not hidden.
-        dispatch({ t: "banner", level: "warn", text: `The assistant chat could not be stopped first: ${errMessage(e)}` });
+        stopFailure = { cause: e };
       }
+      // The view unmounted (its cleanup moves the generation on) while keryx stopped: it starts nothing, so no
+      // process is held and no listener is left for a view that is gone (review F-176).
+      if (l.gen !== gen) return;
+      // Starting again still attaches to whatever runs; the stop failure is said, not hidden.
+      if (stopFailure !== null) dispatch({ t: "banner", level: "warn", text: `The assistant chat could not be stopped first: ${errMessage(stopFailure.cause)}` });
       await connect();
     } finally {
       restarting.current = false;

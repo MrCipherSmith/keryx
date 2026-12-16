@@ -144,6 +144,12 @@ async function setValue(label: string, value: string) {
     control.dispatchEvent(new Event(control instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
   });
 }
+/** The section-wide alert of the section headed `heading` (a conflict, a failed re-read), or "". */
+function sectionError(heading: string): string {
+  const section = Array.from(host.querySelectorAll("section")).find((s) => s.querySelector("h2")?.textContent === heading);
+  if (!section) throw new Error(`no section "${heading}"`);
+  return section.querySelector('[data-section-error][role="alert"]')?.textContent ?? "";
+}
 /** Lets every settled fake call reach the screen (the fake resolves within microtasks; no timer is involved). */
 async function settle() {
   for (let i = 0; i < 10; i += 1) await React.act(async () => { await Promise.resolve(); });
@@ -239,7 +245,8 @@ test("an invalid config value is refused inline, naming the setting, and the sav
   expect(field("Deadline (seconds)").value).toBe("120");
   await setValue("Deadline (seconds)", "300");
   await click("Save model and timing");
-  expect(cli.count("configShow")).toBe(2);
+  // Loaded, re-read before the write (review F-175), read back after it.
+  expect(cli.count("configShow")).toBe(3);
   expect(field("Deadline (seconds)").value).toBe("300");
   expect(text()).not.toContain("Saved:");
 
@@ -460,7 +467,9 @@ test("F-011: a chat id save does not write back a user list another editor chang
   cli.state.config.telegram = { ...cli.state.config.telegram, allowedUserIds: [11] };
   await click("Save Telegram");
   expect(cli.count("setChat")).toBe(0);
-  expect(errorOf("Chat id")).toContain("changed elsewhere");
+  // A condition of the whole section is said at section level, not as an error of the Chat id field (review F-049).
+  expect(sectionError("Telegram: the assistant's own bot")).toContain("changed elsewhere");
+  expect(errorOf("Chat id")).toBe("");
   expect(field("Allowed user ids").value).toBe("11");
   expect(field("Chat id").value).toBe("-100777");
 
@@ -533,8 +542,8 @@ test("R2 F-001: a chat model switched elsewhere since the tab loaded is not over
   await setValue("Chat model", "sonnet");
   await click("Save chat model");
   expect(cli.count("configSet")).toBe(0);
-  expect(errorOf("Chat provider")).toContain("changed elsewhere");
-  expect(errorOf("Chat provider")).toContain("Nothing was overwritten");
+  expect(sectionError("Assistant chat model")).toContain("changed elsewhere");
+  expect(sectionError("Assistant chat model")).toContain("Nothing was overwritten");
   expect(field("Chat provider").value).toBe("ollama");
   expect(field("Chat model").value).toBe("qwen");
   expect(cli.state.config.chat).toEqual({ provider: "ollama", model: "qwen" });
@@ -546,6 +555,7 @@ test("R2 F-001: a chat model switched elsewhere since the tab loaded is not over
   expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "chat.provider", "anthropic"], ["configSet", "chat.model", "sonnet"]]);
   expect(cli.state.config.chat).toEqual({ provider: "anthropic", model: "sonnet" });
   expect(errorOf("Chat provider")).toBe("");
+  expect(sectionError("Assistant chat model")).toBe("");
 });
 
 test("R2 F-001: changing only the model writes the provider with it", async () => {
@@ -575,4 +585,132 @@ test("R2 F-018: a model refused after a new provider was saved puts the saved pr
   // The refused choice stays for correction, beside what is saved.
   expect(field("Chat provider").value).toBe("anthropic");
   expect(text()).toContain("Saved: ollama");
+});
+
+// ---- review F-175: Model and timing and the Telegram topic write only what the operator changed, over what they read ----
+
+test("F-175: a deadline changed elsewhere is not written back when a tier is saved, even after another section re-read the settings", async () => {
+  const cli = fakeCli();
+  await mount(cli);
+  expect(field("Deadline (seconds)").value).toBe("120");
+  // The CLI sets the deadline after the tab loaded; a Telegram save then re-reads the settings every section shares.
+  cli.state.config.deadlineSeconds = 600;
+  await setValue("Topic name", "Ops");
+  await click("Save Telegram");
+  expect(cli.state.config.telegram.topicName).toBe("Ops");
+  // The untouched deadline is not an edit: Save stays off.
+  expect(button("Save model and timing").disabled).toBe(true);
+
+  await setValue("Triage tier", "standard");
+  await click("Save model and timing");
+  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "tiers.triage", "standard"]]);
+  expect(cli.state.config.deadlineSeconds).toBe(600);
+  // After the save the untouched field shows what keryx holds.
+  expect(field("Deadline (seconds)").value).toBe("600");
+});
+
+test("F-175: a deadline changed elsewhere since the tab loaded is not overwritten; the conflict is said at section level and the section reloads", async () => {
+  const cli = fakeCli();
+  await mount(cli);
+  cli.state.config.deadlineSeconds = 600;
+  await setValue("Deadline (seconds)", "300");
+  await click("Save model and timing");
+  expect(cli.count("configSet")).toBe(0);
+  expect(cli.state.config.deadlineSeconds).toBe(600);
+  expect(sectionError("Model and timing")).toContain("changed elsewhere");
+  expect(sectionError("Model and timing")).toContain("Nothing was overwritten");
+  expect(errorOf("Deadline (seconds)")).toBe("");
+  expect(field("Deadline (seconds)").value).toBe("600");
+
+  // Chosen again over the reloaded value, it saves once.
+  await setValue("Deadline (seconds)", "300");
+  await click("Save model and timing");
+  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "deadlineSeconds", "300"]]);
+  expect(sectionError("Model and timing")).toBe("");
+});
+
+test("F-175: Model and timing writes nothing when the settings cannot be re-read, and says so at section level", async () => {
+  const cli = fakeCli();
+  await mount(cli);
+  await setValue("Judgement tier", "light");
+  cli.refuse("configShow", "config show failed");
+  await click("Save model and timing");
+  expect(cli.count("configSet")).toBe(0);
+  expect(sectionError("Model and timing")).toContain("could not be re-read");
+  expect(errorOf("Judgement tier")).toBe("");
+  expect(field("Judgement tier").value).toBe("light");
+});
+
+test("F-175 (W2-F1): a topic changed elsewhere is not written back when the token is saved", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), telegram: { chatId: null, allowedUserIds: [], topicName: "Ops" } } });
+  await mount(cli);
+  // The CLI renames the topic; a Model and timing save then re-reads the settings every section shares.
+  cli.state.config.telegram = { ...cli.state.config.telegram, topicName: "Desk" };
+  await setValue("Deadline (seconds)", "300");
+  await click("Save model and timing");
+  await setValue("Bot token", "123456:ABCdef");
+  await click("Save Telegram");
+  expect(cli.count("setToken")).toBe(1);
+  expect(cli.count("setTopic")).toBe(0);
+  expect(cli.state.config.telegram.topicName).toBe("Desk");
+  expect(field("Topic name").value).toBe("Desk");
+});
+
+test("F-175 (W2-F1): a topic changed elsewhere since the tab loaded is not overwritten; the conflict is said at section level and the fields reload", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), telegram: { chatId: null, allowedUserIds: [], topicName: "Ops" } } });
+  await mount(cli);
+  cli.state.config.telegram = { ...cli.state.config.telegram, topicName: "Desk" };
+  await setValue("Topic name", "Team");
+  await click("Save Telegram");
+  expect(cli.count("setTopic")).toBe(0);
+  expect(cli.state.config.telegram.topicName).toBe("Desk");
+  expect(sectionError("Telegram: the assistant's own bot")).toContain("changed elsewhere");
+  expect(errorOf("Topic name")).toBe("");
+  expect(errorOf("Chat id")).toBe("");
+  expect(field("Topic name").value).toBe("Desk");
+
+  await setValue("Topic name", "Team");
+  await click("Save Telegram");
+  expect(cli.calls.filter(([verb]) => verb === "setTopic")).toEqual([["setTopic", "Team"]]);
+});
+
+// ---- review r2 F-049: the chat model's section-wide conditions are said at section level ----
+
+test("R2 F-049: a chat model conflict and a failed re-read are section alerts, never an error of the Chat provider field", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "anthropic", model: "opus" } } });
+  await mount(cli, MODELS);
+  await setValue("Chat model", "sonnet");
+  cli.refuse("configShow", "config show failed");
+  await click("Save chat model");
+  expect(cli.count("configSet")).toBe(0);
+  expect(sectionError("Assistant chat model")).toContain("could not be re-read");
+  expect(errorOf("Chat provider")).toBe("");
+  expect(field("Chat provider").getAttribute("aria-invalid")).toBeNull();
+  expect(field("Chat model").value).toBe("sonnet");
+
+  cli.state.config.chat = { provider: "ollama", model: "qwen" };
+  await click("Save chat model");
+  expect(cli.count("configSet")).toBe(0);
+  expect(sectionError("Assistant chat model")).toContain("changed elsewhere");
+  expect(errorOf("Chat provider")).toBe("");
+  expect(field("Chat provider").getAttribute("aria-invalid")).toBeNull();
+});
+
+// ---- review F-177: a rights reload never leaves the editor scoped to a project the file does not have ----
+
+test("F-177: after the rights changed elsewhere reload, a scope the file no longer has goes back to All projects", async () => {
+  const cli = fakeCli({ rights: rightsOk(4, {}) });
+  await mount(cli);
+  await setValue("Project path", "/tmp/p");
+  await click("Add project");
+  await setValue("read-only-tool right", "never");
+  expect(field("Rights scope").value).toBe("/tmp/p");
+  cli.state.rights = rightsOk(5, { classes: { publish: "never" }, revision: 5 });
+  await click("Save rights");
+  expect(cli.count("rightsSet")).toBe(0);
+  expect(host.querySelector('[data-rights-error][role="alert"]')?.textContent).toContain("changed since this tab loaded");
+  // Scoped to every project again: the Default row is back and there is no project to remove.
+  expect(host.querySelector('[aria-label="Default right"]')).not.toBeNull();
+  expect(Array.from(host.querySelectorAll("button")).some((b) => b.textContent?.trim() === "Remove project overrides")).toBe(false);
+  expect(field("Rights scope").value).toBe("");
 });

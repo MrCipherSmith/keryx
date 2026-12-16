@@ -72,6 +72,9 @@ class FakeAssistant {
   /** session/new answers wait for `releaseNew` (keryx has not answered New chat yet). */
   holdNew = false;
   private heldNews: Array<() => void> = [];
+  /** stop waits for `releaseStop` (a keryx that is slow to stop). */
+  holdStop = false;
+  private heldStops: Array<() => void> = [];
   /** The session of every prompt keryx received, in order. */
   promptSessions: string[] = [];
   private held: Array<(stopReason: string) => void> = [];
@@ -82,6 +85,7 @@ class FakeAssistant {
       start: () => this.start(label),
       stop: async () => {
         this.stops += 1;
+        if (this.holdStop) await new Promise<void>((resolve) => this.heldStops.push(resolve));
         this.running = false;
       },
       transport: { send: async (line) => this.receive(label, line) },
@@ -163,6 +167,14 @@ class FakeAssistant {
 
   get newsWaiting() {
     return this.heldNews.length;
+  }
+
+  releaseStop() {
+    for (const f of this.heldStops.splice(0)) f();
+  }
+
+  get stopsWaiting() {
+    return this.heldStops.length;
   }
 
   releaseSends() {
@@ -506,6 +518,24 @@ test("AC16: when the agent process exits the view offers Restart, which starts e
   // The restarted chat reopens the same session.
   expect(fake.loads).toEqual(["chat-1"]);
   await waitFor(() => text(a.el).includes("You said: before the crash"));
+});
+
+test("F-176: a view left while Restart waits for the stop starts no new process and keeps no listener", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "welcome");
+  await waitFor(ready(a));
+  await React.act(async () => fake.exit(1, "panic"));
+  await waitFor(() => text(a.el).includes("The assistant chat stopped"));
+  fake.holdStop = true;
+  await React.act(async () => button(a.el, "Restart")!.click());
+  await waitFor(() => fake.stopsWaiting === 1);
+  // Back: the view unmounts while keryx is still stopping.
+  await a.unmount();
+  fake.releaseStop();
+  await settle();
+  expect(fake.starts).toBe(1);
+  expect(fake.processes).toBe(1);
+  expect(fake.views.has("welcome")).toBe(false);
 });
 
 test("a stored session keryx no longer knows opens a new chat quietly", async () => {

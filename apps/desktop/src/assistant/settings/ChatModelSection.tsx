@@ -7,7 +7,7 @@ import { Button } from "../../components/Button";
 import { Spinner } from "../../components/ui";
 import type { ReviewLaunchModel } from "../../review/ReviewLaunchDialog";
 import type { AssistantConfigValues, AssistantSettingsApi, ChatConfigKey } from "./api";
-import { fieldErrorText, SettingsField } from "./SettingsField";
+import { fieldErrorText, SectionError, SettingsField } from "./SettingsField";
 
 type Values = Record<ChatConfigKey, string>;
 
@@ -41,6 +41,9 @@ export function ChatModelSection({ api, config, loaded, readConfig, models }: {
   const [baseline, setBaseline] = useState<Values>(EMPTY);
   const [initialized, setInitialized] = useState(false);
   const [errors, setErrors] = useState<Partial<Values>>({});
+  // A condition of the whole pair (changed elsewhere, could not be re-read), said under its Save button rather than as
+  // an error of the Chat provider field (review r2 F-049).
+  const [sectionError, setSectionError] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -103,18 +106,20 @@ export function ChatModelSection({ api, config, loaded, readConfig, models }: {
     }
     setSaving(true);
     setErrors({});
+    setSectionError("");
     try {
       // Re-read first: the chat's own model switch writes the pair, and half of a stale pair must not land on it.
       const current = await readConfig();
       if (!current) {
-        setErrors({ "chat.provider": "The saved chat model could not be re-read, so nothing was changed. Retry." });
+        setSectionError("The saved chat model could not be re-read, so nothing was changed. Retry.");
         return;
       }
       const now = valuesOf(current);
+      // Reloaded as the other sections reload on a conflict (Telegram, Rights), with the same wording.
       if (FIELDS.some(({ key }) => now[key] !== baseline[key])) {
         setDraft(now);
         setBaseline(now);
-        setErrors({ "chat.provider": "The chat model changed elsewhere (the assistant chat, another window or the CLI) since this tab loaded. It is reloaded: check it and save again. Nothing was overwritten." });
+        setSectionError("The chat model changed elsewhere (the assistant chat, another window or the CLI) since this tab loaded. It is reloaded: check it and save again. Nothing was overwritten.");
         return;
       }
       // Both keys, provider first, so a model is never saved under a provider that was refused; clearing goes model
@@ -172,6 +177,7 @@ export function ChatModelSection({ api, config, loaded, readConfig, models }: {
             )}
           </SettingsField>
           <div className="settings-actions">
+            <SectionError message={sectionError} />
             <Button variant="primary" type="button" disabled={!dirty || saving} onClick={() => void save()}>
               {saving ? "Saving…" : "Save chat model"}
             </Button>
