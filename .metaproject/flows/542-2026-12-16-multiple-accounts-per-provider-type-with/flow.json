@@ -11,7 +11,7 @@
   "title": "Multiple accounts per provider type with names and seamless switching",
   "status": "in-progress",
   "createdAt": "2026-12-16T07:19:58.433Z",
-  "updatedAt": "2026-12-16T08:56:56.193Z",
+  "updatedAt": "2026-12-16T11:26:06.122Z",
   "source": {
     "type": "description",
     "ref": null
@@ -255,6 +255,197 @@
       "evidenceRefs": [],
       "budget": {},
       "disposition": "completed"
+    },
+    {
+      "id": "T12",
+      "title": "Regenerate the native command coverage descriptor after the CLI changes",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T13",
+      "title": "Review fix A: OAuth races — refresh and device login never write a grant or endpoint for a removed account; grants/subscription test gaps",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:41:52.697Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane, parallel subagent"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "review fix lane A: SEC-W4-F-001, LOG-W5-F-014 (reproductions now fail), ARC-W4-F-016, TST-W3-F-003/004/006; src/lib/oauth 97/0"
+    },
+    {
+      "id": "T14",
+      "title": "Review fix B: account layer and CLI — disconnect removes a renamed first account's record, add saves nothing before the live check, rule ownership and import cycles",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:41:52.965Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane, parallel subagent"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "review fix lane B: LOG-W1-F-001 (major), LOG-W3-F-012, SEC-W2-F-001, ARC-W2-F-007/008/009/010, ARC-W1-F-005, ARC-W4-F-014/015, LOG-W3-F-010, TST-W3-F-001/002/007, hardening; 767 related tests green; commit 1428132bf. Cross-lane adoption sites left for the integration pass"
+    },
+    {
+      "id": "T15",
+      "title": "Review fix C: harness — makeProvider uses an account's saved endpoint, model-profile aliases survive a profile set, shell factory and child-model seams",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:41:53.237Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane, parallel subagent"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "review fix lane C: SEC-W3-F-001, LOG-W4-F-013 (reproductions now fail), ARC-W3-F-011 (child/model half), ARC-W3-F-012, TST-W2-F-003/004; 420+ targeted tests green; commit f040aac00. Left: turn-cost/tui wiring of ARC-W3-F-011, native-provider-bindings key check"
+    },
+    {
+      "id": "T16",
+      "title": "Review fix D: ACP and TUI surfaces — shared add/refusal/credential rules, ACP and TUI test gaps",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:41:53.514Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane, parallel subagent"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "review fix lane D: ACP+TUI findings fixed (42/44 hand mutants killed, rest equivalent/hidden, reported); ACP/rules/worker 53/0, TUI 84/0, tsc clean; commit pending integration pass for cross-lane adoption"
+    },
+    {
+      "id": "T17",
+      "title": "Review fix E: Desktop ProvidersDialog — account rows, device-login adoption, labels, DOM test gaps",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:41:53.786Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane, parallel subagent"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "lane E Desktop fixes (commit 255ff797c), completed by lane H (T20)"
+    },
+    {
+      "id": "T18",
+      "title": "Review fix F: policy and catalogue tests — config-dir threading and account gates pinned",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:41:54.043Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane, parallel subagent"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "review fix lane F: TST-W2-F-001, TST-W2-F-002, TST-W3-F-005 pinned; 59/59 targeted tests; commit 6125a3684"
+    },
+    {
+      "id": "T19",
+      "title": "Review fix G: integration — adopt the shared account rules at the remaining sites, break the last import cycles, turn-cost config dir, native bindings key, ACP gemini models",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T11:15:58.779Z",
+            "outcome": "started",
+            "detail": "integration lane"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "lane G integration: 1081/0 over 81 files + tui-shell 192/0, tsc and eslint clean"
+    },
+    {
+      "id": "T20",
+      "title": "Review fix H: Desktop — typeLabel and requestId from the ACP row and login challenge",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T11:15:59.036Z",
+            "outcome": "started",
+            "detail": "integration lane"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "lane H: requestId match + typeLabel; desktop 56/0, tsc clean"
     }
   ],
   "history": [
@@ -400,6 +591,136 @@
       "at": "2026-12-16T08:56:56.193Z",
       "event": "task-done",
       "detail": "T11: Verify: run every AC command, typecheck, lint, health"
+    },
+    {
+      "at": "2026-12-16T09:26:18.277Z",
+      "event": "task-added",
+      "detail": "T12: Regenerate the native command coverage descriptor after the CLI changes"
+    },
+    {
+      "at": "2026-12-16T09:26:21.721Z",
+      "event": "task-done",
+      "detail": "T12: Regenerate the native command coverage descriptor after the CLI changes"
+    },
+    {
+      "at": "2026-12-16T10:41:45.504Z",
+      "event": "task-added",
+      "detail": "T13: Review fix A: OAuth races — refresh and device login never write a grant or endpoint for a removed account; grants/subscription test gaps"
+    },
+    {
+      "at": "2026-12-16T10:41:45.784Z",
+      "event": "task-added",
+      "detail": "T14: Review fix B: account layer and CLI — disconnect removes a renamed first account's record, add saves nothing before the live check, rule ownership and import cycles"
+    },
+    {
+      "at": "2026-12-16T10:41:46.069Z",
+      "event": "task-added",
+      "detail": "T15: Review fix C: harness — makeProvider uses an account's saved endpoint, model-profile aliases survive a profile set, shell factory and child-model seams"
+    },
+    {
+      "at": "2026-12-16T10:41:46.349Z",
+      "event": "task-added",
+      "detail": "T16: Review fix D: ACP and TUI surfaces — shared add/refusal/credential rules, ACP and TUI test gaps"
+    },
+    {
+      "at": "2026-12-16T10:41:46.617Z",
+      "event": "task-added",
+      "detail": "T17: Review fix E: Desktop ProvidersDialog — account rows, device-login adoption, labels, DOM test gaps"
+    },
+    {
+      "at": "2026-12-16T10:41:46.872Z",
+      "event": "task-added",
+      "detail": "T18: Review fix F: policy and catalogue tests — config-dir threading and account gates pinned"
+    },
+    {
+      "at": "2026-12-16T10:41:52.698Z",
+      "event": "task-attempt",
+      "detail": "T13: started (attempt 1) — review round 1 fix lane, parallel subagent"
+    },
+    {
+      "at": "2026-12-16T10:41:52.965Z",
+      "event": "task-attempt",
+      "detail": "T14: started (attempt 1) — review round 1 fix lane, parallel subagent"
+    },
+    {
+      "at": "2026-12-16T10:41:53.237Z",
+      "event": "task-attempt",
+      "detail": "T15: started (attempt 1) — review round 1 fix lane, parallel subagent"
+    },
+    {
+      "at": "2026-12-16T10:41:53.514Z",
+      "event": "task-attempt",
+      "detail": "T16: started (attempt 1) — review round 1 fix lane, parallel subagent"
+    },
+    {
+      "at": "2026-12-16T10:41:53.786Z",
+      "event": "task-attempt",
+      "detail": "T17: started (attempt 1) — review round 1 fix lane, parallel subagent"
+    },
+    {
+      "at": "2026-12-16T10:41:54.043Z",
+      "event": "task-attempt",
+      "detail": "T18: started (attempt 1) — review round 1 fix lane, parallel subagent"
+    },
+    {
+      "at": "2026-12-16T10:46:55.116Z",
+      "event": "task-done",
+      "detail": "T18: Review fix F: policy and catalogue tests — config-dir threading and account gates pinned"
+    },
+    {
+      "at": "2026-12-16T10:49:04.381Z",
+      "event": "task-done",
+      "detail": "T13: Review fix A: OAuth races — refresh and device login never write a grant or endpoint for a removed account; grants/subscription test gaps"
+    },
+    {
+      "at": "2026-12-16T10:53:16.948Z",
+      "event": "task-done",
+      "detail": "T15: Review fix C: harness — makeProvider uses an account's saved endpoint, model-profile aliases survive a profile set, shell factory and child-model seams"
+    },
+    {
+      "at": "2026-12-16T11:06:03.164Z",
+      "event": "task-done",
+      "detail": "T14: Review fix B: account layer and CLI — disconnect removes a renamed first account's record, add saves nothing before the live check, rule ownership and import cycles"
+    },
+    {
+      "at": "2026-12-16T11:15:26.857Z",
+      "event": "task-done",
+      "detail": "T16: Review fix D: ACP and TUI surfaces — shared add/refusal/credential rules, ACP and TUI test gaps"
+    },
+    {
+      "at": "2026-12-16T11:15:58.293Z",
+      "event": "task-added",
+      "detail": "T19: Review fix G: integration — adopt the shared account rules at the remaining sites, break the last import cycles, turn-cost config dir, native bindings key, ACP gemini models"
+    },
+    {
+      "at": "2026-12-16T11:15:58.534Z",
+      "event": "task-added",
+      "detail": "T20: Review fix H: Desktop — typeLabel and requestId from the ACP row and login challenge"
+    },
+    {
+      "at": "2026-12-16T11:15:58.779Z",
+      "event": "task-attempt",
+      "detail": "T19: started (attempt 1) — integration lane"
+    },
+    {
+      "at": "2026-12-16T11:15:59.036Z",
+      "event": "task-attempt",
+      "detail": "T20: started (attempt 1) — integration lane"
+    },
+    {
+      "at": "2026-12-16T11:17:19.689Z",
+      "event": "task-done",
+      "detail": "T20: Review fix H: Desktop — typeLabel and requestId from the ACP row and login challenge"
+    },
+    {
+      "at": "2026-12-16T11:17:19.955Z",
+      "event": "task-done",
+      "detail": "T17: Review fix E: Desktop ProvidersDialog — account rows, device-login adoption, labels, DOM test gaps"
+    },
+    {
+      "at": "2026-12-16T11:26:06.122Z",
+      "event": "task-done",
+      "detail": "T19: Review fix G: integration — adopt the shared account rules at the remaining sites, break the last import cycles, turn-cost config dir, native bindings key, ACP gemini models"
     }
   ],
   "origin": {

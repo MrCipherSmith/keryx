@@ -42,3 +42,38 @@
 - 2026-12-16T08:56:56.193Z - task-done: T11: Verify: run every AC command, typecheck, lint, health
 - 2026-12-16T09:26:18.277Z - task-added: T12: Regenerate the native command coverage descriptor after the CLI changes
 - 2026-12-16 Review round 1 tests-to-run (329 root files, verify-tests-to-run-1.txt): 5446 pass / 3 fail. (a) scripts/verify-native-coverage.test.ts inventory-stale — caused by this PR (command sources changed); fixed by `bun scripts/verify-native-coverage.ts --write` (T12), test now passes. (b) two src/commands/doctor-entrypoints.test.ts cases fail with ENOENT on .git/objects/maintenance.lock in the test temp repo — background git maintenance on this machine racing the test's .git snapshot; reproduced outside the review run; not touched by this PR; left for CI to confirm. Desktop tests-to-run (verify-tests-to-run-2.txt) pass.
+- 2026-12-16T09:26:21.721Z - task-done: T12: Regenerate the native command coverage descriptor after the CLI changes
+- 2026-12-16T10:41:45.504Z - task-added: T13: Review fix A: OAuth races — refresh and device login never write a grant or endpoint for a removed account; grants/subscription test gaps
+- 2026-12-16T10:41:45.784Z - task-added: T14: Review fix B: account layer and CLI — disconnect removes a renamed first account's record, add saves nothing before the live check, rule ownership and import cycles
+- 2026-12-16T10:41:46.069Z - task-added: T15: Review fix C: harness — makeProvider uses an account's saved endpoint, model-profile aliases survive a profile set, shell factory and child-model seams
+- 2026-12-16T10:41:46.349Z - task-added: T16: Review fix D: ACP and TUI surfaces — shared add/refusal/credential rules, ACP and TUI test gaps
+- 2026-12-16T10:41:46.617Z - task-added: T17: Review fix E: Desktop ProvidersDialog — account rows, device-login adoption, labels, DOM test gaps
+- 2026-12-16T10:41:46.872Z - task-added: T18: Review fix F: policy and catalogue tests — config-dir threading and account gates pinned
+- 2026-12-16T10:41:52.698Z - task-attempt: T13: started (attempt 1) — review round 1 fix lane, parallel subagent
+- 2026-12-16T10:41:52.965Z - task-attempt: T14: started (attempt 1) — review round 1 fix lane, parallel subagent
+- 2026-12-16T10:41:53.237Z - task-attempt: T15: started (attempt 1) — review round 1 fix lane, parallel subagent
+- 2026-12-16T10:41:53.514Z - task-attempt: T16: started (attempt 1) — review round 1 fix lane, parallel subagent
+- 2026-12-16T10:41:53.786Z - task-attempt: T17: started (attempt 1) — review round 1 fix lane, parallel subagent
+- 2026-12-16T10:41:54.043Z - task-attempt: T18: started (attempt 1) — review round 1 fix lane, parallel subagent
+
+## Review round 1 of PR #1546 — operator decisions (2026-12-16)
+
+- Round 1 result: 0 blocker, 5 major (all confirmed by review-verifier through `keryx review verify-run`), 50 minor, 19 info; review-premise upheld all 55 findings ≥ minor. Display ids renumbered `<REVIEWER>-W<wave>-F-NNN` to remove collisions before Wave D.
+- Mutation pass waived by the operator (answer: "Да, waive (Recommended)"); recorded with `keryx review waive-mutation`. The testing reviewer had already run all 228 candidates (107 killed); `research-evidence/mutants.json` holds them unchanged.
+- Fix scope chosen by the operator: "Всё" — all 5 majors and all 50 minors in this PR.
+- Execution chosen by the operator: "Запускай исправления параллельно сабагентами opus и sonnet" — six fix lanes T13–T18 with disjoint file ownership in one checkout (A OAuth, B account layer + CLI, C harness, D ACP + TUI on opus; E Desktop, F policy/catalogue tests on sonnet); the orchestrator commits each lane.
+- 2026-12-16T10:46:55.116Z - task-done: T18: Review fix F: policy and catalogue tests — config-dir threading and account gates pinned
+- 2026-12-16T10:49:04.381Z - task-done: T13: Review fix A: OAuth races — refresh and device login never write a grant or endpoint for a removed account; grants/subscription test gaps
+- 2026-12-16T10:53:16.948Z - task-done: T15: Review fix C: harness — makeProvider uses an account's saved endpoint, model-profile aliases survive a profile set, shell factory and child-model seams
+- LOG-W4-F-013 design kept by the operator ("Оставить (Recommended)"): a profile correction on a further account stores that account's whole alias set on its first write; the stored copies no longer follow later changes to the type's profiles. Alternative (alias per missing key on read) declined.
+- 2026-12-16T11:06:03.164Z - task-done: T14: Review fix B: account layer and CLI — disconnect removes a renamed first account's record, add saves nothing before the live check, rule ownership and import cycles
+- `keryx providers add` checks the key before the account exists (lane B) kept by the operator ("Оставить (Recommended)"): a failed check names "the new <type> account", and a new account uses its type's model profiles until its first refresh.
+- Account names with Unicode format characters (\p{Cf}: zero-width, bidi, ZWJ emoji) refused, kept by the operator ("Отклонять все (Recommended)").
+- 2026-12-16T11:15:26.857Z - task-done: T16: Review fix D: ACP and TUI surfaces — shared add/refusal/credential rules, ACP and TUI test gaps
+- 2026-12-16T11:15:58.293Z - task-added: T19: Review fix G: integration — adopt the shared account rules at the remaining sites, break the last import cycles, turn-cost config dir, native bindings key, ACP gemini models
+- 2026-12-16T11:15:58.534Z - task-added: T20: Review fix H: Desktop — typeLabel and requestId from the ACP row and login challenge
+- 2026-12-16T11:15:58.779Z - task-attempt: T19: started (attempt 1) — integration lane
+- 2026-12-16T11:15:59.036Z - task-attempt: T20: started (attempt 1) — integration lane
+- 2026-12-16T11:17:19.689Z - task-done: T20: Review fix H: Desktop — typeLabel and requestId from the ACP row and login challenge
+- 2026-12-16T11:17:19.955Z - task-done: T17: Review fix E: Desktop ProvidersDialog — account rows, device-login adoption, labels, DOM test gaps
+- 2026-12-16T11:26:06.122Z - task-done: T19: Review fix G: integration — adopt the shared account rules at the remaining sites, break the last import cycles, turn-cost config dir, native bindings key, ACP gemini models
