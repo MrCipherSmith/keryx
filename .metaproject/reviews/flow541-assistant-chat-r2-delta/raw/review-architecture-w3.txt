@@ -1,0 +1,95 @@
+STATUS: DONE_WITH_CONCERNS
+
+## Architecture Review — flow 541 round 2, wave 3 (slice-03)
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Range: `170188e4238f..77c422b46` (fix commits T15–T18), head 77c422b46
+- Scope mode: explicit-hash-range, supplied slice `slice-03.diff` read in full
+- Stack detected: generic TS (Bun CLI commands)
+
+### Summary
+`src/commands/acp.ts` gains the assistant chat's own model (F-064): `readAssistantChatSelection` feeds `resolveAcpProvider` at process start, and `rememberModelFor(profile)` routes the chat's model switch to `chat.provider`/`chat.model` instead of keryx shell's saved selection. `src/commands/assistant.ts` prints the new keys, the chat id in status help, and a new "applies immediately" message. The "never the shell's model" half of F-064 is closed. The other half is not: the chat's selection is read once, when the `keryx acp --profile assistant` process starts, while Settings → Assistant and `config set` tell the operator a save applies to the chat's next session. One structural minor: the command module edits the assistant config document's shape directly.
+
+### Stats
+- blocker: 0  |  major: 1  |  minor: 1  |  info: 0
+
+### Round-1 closures checked (slice-03 sites)
+- F-064 partial: a model picked in the assistant chat no longer writes keryx shell's `auth.json` (closed); a provider/model chosen in Settings does not reach a running chat's sessions until the chat process restarts (W3-F1).
+- F-017: status help text names the chat id (consistent with the closure in slice-02).
+
+### Layer Violations
+None detected. (`src/commands/acp.ts` → `src/assistant/config*` is the composition root reading a domain module: allowed direction.)
+
+### Dependency Direction
+None detected.
+
+### Module Boundary Violations
+[W3-F2] minor — `rememberAssistantChatModel` builds the `chat` sub-document of the assistant's `config.json` in the ACP command module.
+
+### Design Pattern Misuse
+None detected.
+
+### Dependency Inversion
+None detected.
+
+### Framework-Specific
+N/A.
+
+### Contract vs code
+[W3-F1] major — the chat's own model is read once per process, but Settings and `config set` say it applies to the chat's next session.
+
+REVIEW_RESULT:
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-architecture",
+  "summary": "Wave 3 (slice-03): the assistant profile's own model (chat.provider/chat.model) and its config/status CLI text. The chat's model switch no longer writes keryx shell's selection (F-064 half closed). Major: the chat selection is read only when the `keryx acp --profile assistant` process starts, but Settings → Assistant ('Saving takes effect on the chat's next session') and `config set` ('reads it when it starts a chat session') promise per-session application; Desktop's chat process lives across views and New chat, so a save does not reach it. Minor: the ACP command module edits the assistant config document's shape instead of a config-write function.",
+  "slices": [{ "id": "slice-03", "status": "DONE" }],
+  "findings": [
+    {
+      "id": "W3-F1",
+      "severity": "major",
+      "file": "src/commands/acp.ts",
+      "line": null,
+      "quote": "assistantChat: readAssistantChatSelection(undefined",
+      "problem": "The assistant chat's own provider/model is read in `acpCommand`'s startup (src/commands/acp.ts), once, into `resolveAcpProvider` → `options.providerId/modelId` of `runAcpServer`, which fixes `launchChoice` for the life of the process; a new session starts on `rememberedValue` (the last model picked in the chat on this connection) or on that launch model (src/acp/server.ts `launchChoice`, `startOnRememberedModel`). Nothing re-reads `chat.provider`/`chat.model` per session. The user-facing contract written in this round says otherwise: Settings → Assistant \"Saving takes effect on the chat's next session.\" (ChatModelSection.tsx) and `keryx assistant config set chat.*` prints \"The assistant chat reads it when it starts a chat session.\" (src/commands/assistant.ts). Desktop keeps one `keryx acp --profile assistant` process across views, takeovers and New chat (assistant_chat.rs attach; useAssistantChat `newChat` sends `session/new` on the same process).",
+      "impact": "Trigger: the assistant chat is running in Desktop; the operator chooses provider P/model M in Settings → Assistant, saves, and starts a New chat (or waits for the next session). Outcome: the new session runs on the launch model or the model last picked in the chat, not P/M, although Settings said the save takes effect on the next session; P/M applies only after the chat process restarts (Restart in the chat, or quitting Desktop). The F-064 requirement \"the chat has its own model, chosen in Settings\" is therefore only half met.",
+      "suggested_fix": "Either read the selection per session: give `runAcpServer` an assistant-profile seam (e.g. `assistantChatModel: () => AssistantChatSelection | undefined`) consulted in `session/new` before `rememberedValue`/`launchChoice`, and have Settings' save clear the connection's remembered pick or let the explicit Settings choice win; or keep the read-once design and change the contract: Settings and `config set` say \"applies when the assistant chat restarts\" and Settings offers a restart of the chat process after a save. Update R20/spec 6.1 wording to whichever is chosen.",
+      "evidence": "src/commands/acp.ts:561 (the only call of readAssistantChatSelection outside tests) inside the startup `resolveAcpProvider(...)`; src/acp/server.ts:1736 `const launchChoice = acpModelChoice(options.providerId, options.modelId);` and the `rememberedValue` / `startOnRememberedModel` comment \"A NEW session starts on it ... else on the launch model\"; apps/desktop/src/assistant/settings/ChatModelSection.tsx:95 \"Saving takes effect on the chat's next session.\"; src/commands/assistant.ts:280 \"The assistant chat reads it when it starts a chat session.\"; apps/desktop/src-tauri/src/bridge.rs:492 `ASSISTANT_ACP_ARGS = [\"acp\", \"--profile\", \"assistant\"]` (no flags, so the config is the only source). Round-1 F-064 was claimed closed by T15/T18.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "class_scope": {
+        "sites": [
+          "src/commands/acp.ts:561 readAssistantChatSelection at process start (the only reader)",
+          "apps/desktop/src/assistant/settings/ChatModelSection.tsx:95 'Saving takes effect on the chat's next session.'",
+          "src/commands/assistant.ts:280 'The assistant chat reads it when it starts a chat session.'",
+          "apps/desktop/src/assistant/settings/ChatModelSection.tsx:2 header comment 'read when the assistant chat starts a session'"
+        ],
+        "enumeration_method": "keryx ctx rg -n 'readAssistantChatSelection\\(' over src and apps/desktop/src: one production call (acp.ts:561) plus tests; keryx ctx rg -n -F 'next session' / 'starts a chat session' / 'starts a session' over the changed Desktop and CLI files for the per-session claims. docs/docs/cli-reference.md and the spec say only 'starts on chat.provider and chat.model', which is ambiguous, not wrong."
+      }
+    },
+    {
+      "id": "W3-F2",
+      "severity": "minor",
+      "file": "src/commands/acp.ts",
+      "line": null,
+      "quote": "return { ...doc, chat: { ...previous, provider: choice.providerId, model: choice.modelId } };",
+      "problem": "The layout of the assistant's `config.json` (section/key nesting, how a missing or non-object section is treated) is owned by `src/assistant/config-write.ts` (`withNested`, `setAssistantConfigValue`, `SETTABLE_CONFIG_KEYS`). `rememberAssistantChatModel` in the ACP command module re-implements that nesting for the `chat` section by hand inside an `editAssistantConfigFile` callback, so the command layer now knows the persisted document shape of another module.",
+      "impact": "Structural: a change to how the chat selection is stored (a renamed key, a combined `provider/model` value, the pair write W1-F1 asks for) must be made in config-write.ts and in src/commands/acp.ts; a miss writes a document the loader refuses, which disables the whole assistant config (decider, relay) until fixed. No current defect: the write is validated by `editAssistantConfigFile`.",
+      "suggested_fix": "Add `setAssistantChatModel(provider, model, dir)` to src/assistant/config-write.ts (one locked edit of both keys via `withNested`) and call it from `rememberAssistantChatModel`; the same function can back a pair-write CLI verb for Settings (W1-F1).",
+      "evidence": "src/commands/acp.ts rememberAssistantChatModel: `const previous = typeof doc[\"chat\"] === \"object\" && doc[\"chat\"] !== null && !Array.isArray(doc[\"chat\"]) ? ... : {};` duplicating config-write.ts `withNested`'s `const previous = isRecord(doc[section]) ? doc[section] : {};`.",
+      "confidence": "high",
+      "reviewer": "review-architecture"
+    }
+  ],
+  "prior_dispositions": [
+    { "id": "F-064", "disposition": "partial" },
+    { "id": "F-017", "disposition": "closed" }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 1, "info": 0 },
+  "inputs_unreadable": []
+}
+```
+
+Notes: history (git log/blame) was not read; no tests were run (read-only brief). The W3-F1 behaviour is read from the code (src/commands/acp.ts startup, src/acp/server.ts launchChoice/rememberedValue), not reproduced in a running Desktop.

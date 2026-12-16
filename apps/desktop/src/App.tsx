@@ -19,7 +19,10 @@ import { AppShell, PROJECT_VIEWS, projectViewForKey, isGlobalView, type View } f
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
 import { globalViewExit, navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
 import { SettingsView, type SettingsTab } from "./shell/SettingsView";
+import { AssistantSettings } from "./assistant/settings/AssistantSettings";
 import { AssistantView } from "./assistant/AssistantView";
+import { useAssistantDeliveries } from "./assistant/useAssistantDeliveries";
+import { useAssistantAttention } from "./assistant/useAssistantAttention";
 import { ProjectsSettings } from "./shell/ProjectsSettings";
 import { prepareProjectSettings, restoreProject, useProjectCatalog, watchProjectSettings } from "./shell/projectCatalog";
 import { Welcome } from "./shell/Welcome";
@@ -91,6 +94,7 @@ export function App() {
   const [addProject, setAddProject] = useState(false);
   const showAddProject = useCallback(() => setAddProject(true), []);
   const [welcomeSettings, setWelcomeSettings] = useState(false);
+  const [welcomeAssistant, setWelcomeAssistant] = useState(false);
   const [prompt, setPrompt] = useState<{ title: string; resolve: (v: string | null) => void } | null>(null);
 
   useEffect(() => {
@@ -106,8 +110,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (cwd === null) void setWindowTitle(welcomeSettings ? "Settings — Keryx" : "Choose a project — Keryx");
-  }, [cwd, welcomeSettings]);
+    if (cwd === null) void setWindowTitle(welcomeSettings ? "Settings — Keryx" : welcomeAssistant ? "Assistant — Keryx" : "Choose a project — Keryx");
+  }, [cwd, welcomeSettings, welcomeAssistant]);
 
   useEffect(() => {
     if (cwd) showRecentProject(cwd);
@@ -153,10 +157,16 @@ export function App() {
       ) : welcomeSettings ? (
         <div className="standalone">
           <div className="welcome-drag" data-tauri-drag-region />
-        <SettingsView onBack={() => setWelcomeSettings(false)} projects={manager()} integrations={<GitHubIntegrations />} telegramIntegration={<TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
+        <SettingsView onBack={() => setWelcomeSettings(false)} assistant={<AssistantSettings />} projects={manager()} integrations={<GitHubIntegrations />} telegramIntegration={<TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
+        </div>
+      ) : welcomeAssistant ? (
+        // The assistant chat without a project (flow 541): the same chat any project window shows.
+        <div className="standalone">
+          <div className="welcome-drag" data-tauri-drag-region />
+          <AssistantView actions={<Button size="sm" onClick={() => setWelcomeAssistant(false)}>Back</Button>} />
         </div>
       ) : (
-        <Welcome onOpen={openLocal} onSettings={() => setWelcomeSettings(true)} onAddProject={showAddProject}
+        <Welcome onOpen={openLocal} onSettings={() => setWelcomeSettings(true)} onAssistant={() => setWelcomeAssistant(true)} onAddProject={showAddProject}
           removed={catalog.removed} saved={visibleSaved.filter(project => !project.host || isTauri())} onOpenConfigured={openConfigured} modalOpen={addProject} />
       )}
       {addProject && <AddProject onClose={() => setAddProject(false)} onOpen={openConfigured} allowSsh={isTauri()} />}
@@ -262,6 +272,10 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const projectName = config?.name ?? basename(cwd);
   const host = config?.host;
   const s = useAcpSession(cwd, host, config?.references, identity);
+  // Texts the assistant chat sends to this project (`_keryx/assistant/send_to_project`) go to its session.
+  useAssistantDeliveries(s);
+  // The chat's approvals and running turn, shown on the rail while the chat is not on screen here.
+  const assistantAttention = useAssistantAttention();
   const [confirmClose, setConfirmClose] = useState(false);
   const [hasDrafts, setHasDrafts] = useState(false);
   const flows = useFlows(cwd);
@@ -966,6 +980,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       projectNames={projectNames}
       view={view}
       onView={go}
+      assistantAttention={assistantAttention}
       onProjectSettings={openProjectSettings}
       onManageProjects={() => openSettings("projects")}
       title={<span className="truncate">{view === "session" || view === "settings" || view === "assistant" ? viewTitle : `${projectName} · ${viewTitle}`}</span>}
@@ -1049,10 +1064,13 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       ) : null}
       {/* After the board modal, so the issue work chooser opened from the Issues board is drawn over it. */}
       {issueWork.chooser}
-      {view === "assistant" ? <div className="view"><AssistantView /></div> : null}
+      {/* Kept mounted after its first visit: the chat's turn, cards and transcript survive a switch to another view. */}
+      <RetainedView active={view === "assistant"} visible={view === "assistant"}>
+        <AssistantView visible={view === "assistant"} />
+      </RetainedView>
       {view === "settings" ? (
         <div className="view">
-          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
+          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} assistant={<AssistantSettings models={reviewModels} />} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
             ? <p className="settings-row-help">Manage the Telegram bot and serve settings on {host} with the remote Keryx CLI.</p>
             : <TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
         </div>

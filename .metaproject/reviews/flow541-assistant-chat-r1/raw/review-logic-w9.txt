@@ -1,0 +1,135 @@
+STATUS: DONE
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Parent ref: `main`
+- Merge-base: `2fb767a16c6c571836fd94727429693900f66730` (head 170188e4238fa16bfd3d4846eac451d056da0d2f)
+- Scope mode: `explicit-hash-range`. I reviewed the supplied slice-09.diff in full and opened files at head for context: src/commands/agent.ts 6600-6840, src/commands/assistant.ts 72-180, src/acp/assistant-tools.ts 195-245, src/acp/assistant-workspace.ts, src/assistant/rights.ts, src/assistant/rights-write.ts, src/assistant/config.ts, src/assistant/config-write.ts, src/lib/git-toplevel.ts, src/lib/contained-path.ts and apps/desktop/src-tauri/src/assistant.rs 100-180.
+- Spec compliance gate: ran against AC7 (config set, telegram set-users and set-topic, set-token on stdin only) and AC8 (rights set) for the CLI half in this slice. Both are implemented. Test evidence: research-evidence/verify-new-assistant-suites-1.txt shows 35 pass and 0 fail. verify-tests-to-run-1.txt is present, but I found no pass/fail summary line for this slice's files in it.
+
+### Summary
+Slice 09 wires up the CLI side of the change:
+- the `assistant` ACP profile (session sync, routing providers, help);
+- the write-branch `refuseBeforeApproval` in agent.ts;
+- the new `keryx assistant` verbs (`config set|show`, `telegram set-users|set-topic`, `rights show|set`, and the argv refusal for set-token);
+- `writeReadOnlyFileAtomic`;
+- `assistantWorkspaceDir`;
+- the `.keryx-root` pin in `resolveProjectRoot`.
+
+The main paths are sound. I traced the following, and each holds:
+- **Refusal before approval.** `refuseBeforeApproval` in the write branch runs after the `/plan` deny and before any ask or auto-approve. It releases a built confirmation draft. `invoke` looks the registry up again after approval.
+- **Exit codes.** The `config show` and `rights show` exit codes match the loaders' reason wording. `config.ts:129` words an unreadable file as "config.json cannot be read", and `loadRights` returns "writable", "invalid" or "unreadable".
+- **The set-token guard.** It runs before `rejectUnknownFlags`, so `--token=<value>` is never echoed.
+
+I found two minor defects in the `rights set` write path and two info notes. Already-filed items and the sibling findings on the `.keryx-root` pin (second resolver, pin honoured from any repository) are not refiled.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 2  |  info: 2
+
+### Spec Gaps (blocker)
+None detected.
+
+### Logic Bugs
+- F-001 (minor): when `rights set` fails after it has already replaced rights.json (the loader refuses the file it just wrote, or the file reads back at another revision), it still says "Nothing was written".
+- F-002 (minor): `writeReadOnlyFileAtomic` skips the chmod on win32. On Windows the file it writes keeps its write bits, so `loadRights` refuses every file that `rights set` writes.
+
+### Async & Concurrency
+None detected. Two checks:
+- **Write-branch refusal.** It is synchronous and has no side effect, and `invoke` repeats `prepareSend` after approval (assistant-tools.ts:231), so a registry change while the operator decides is caught.
+- **Session sync sender.** The assistant profile now starts one beside the shell one. sender.ts locks per outbox entry, so a second process is safe (also checked by review-highload w6).
+
+### Error Handling
+F-001 (above).
+
+### Null / Undefined Safety
+None detected.
+
+### Type Contract Violations
+None detected. `RightsShowView`'s failure `outcome` union, `"writable" | "invalid" | "unreadable"`, is exactly `LoadRightsResult`'s reason union (rights.ts:134).
+
+### Edge Cases
+- F-003 (info): `rights show` takes stray words and ignores them, while `config show` refuses them.
+- F-004 (info): on the CLI, a `config set` or `set-topic` value that starts with `--` is parsed as a flag. Desktop already refuses such a value (assistant.rs:106).
+
+### Suggested Patches
+```diff
+--- src/commands/assistant.ts (runRightsSet)
+-  fail(`Rights not saved: ${result.detail}. Nothing was written.`);
++  // write-failed after the rename (the loader refuses the file it reads back) means the file WAS replaced.
++  fail(result.reason === "write-failed" && result.detail.includes(" was written ")
++    ? `Rights written but not usable: ${result.detail}.`
++    : `Rights not saved: ${result.detail}. Nothing was written.`);
+```
+The cleaner fix is a distinct `ReplaceRightsFailure`, for example `"written-refused"`, returned by rights-write.ts:78 and :80, so the CLI does not match on detail text.
+
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "slices": [{ "id": "slice-09", "status": "DONE" }],
+  "summary": "Slice 09 (the assistant ACP profile wiring in acp.ts, the write-branch refuseBeforeApproval in agent.ts, the new keryx assistant verbs and their tests, writeReadOnlyFileAtomic, assistantWorkspaceDir, the .keryx-root pin in resolveProjectRoot, group-subcommands) is logically sound on its main paths. The write-branch refusal runs after the /plan deny and before any ask or auto-approve, and releases a confirmation draft. The set-token argv guard runs before the flag refusal, so no token is echoed. The exit codes of config show and rights show match the loaders' reasons. AC7 and AC8 are implemented on the CLI side. Two minor defects in the rights set write path: the CLI says 'Nothing was written' on the failures that come after the file was replaced (F-001), and writeReadOnlyFileAtomic skips the chmod on win32, so every file rights set writes on Windows is refused by the loader as writable (F-002). Two info notes on argument handling (F-003, F-004). Not refiled: everything the dispatch lists as already filed, and the sibling findings on the .keryx-root pin (review-security-code w6 F-001/F-003, review-architecture w6). Test evidence: verify-new-assistant-suites-1.txt shows 35 pass and 0 fail; verify-tests-to-run-1.txt has no summary line for this slice's files that I could match.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/commands/assistant.ts",
+      "line": 470,
+      "quote": "  fail(`Rights not saved: ${result.detail}. Nothing was written.`);",
+      "problem": "runRightsSet prints 'Nothing was written.' for every failure from replaceRightsFile. But rights-write.ts:77-81 returns `reason: \"write-failed\"` AFTER `writeReadOnlyFileAtomic` has already renamed the new document over rights.json, in two cases: the loader refuses the file it reads back ('<file> was written but the assistant's loader refuses it: ...'), and the file reads back at another revision ('<file> was written but reads back at revision ...'). In both, the old rights.json is gone and the new one is on disk, yet the CLI prints 'Rights not saved: <file> was written but ... Nothing was written.' The message contradicts itself and is false about the file on disk.",
+      "evidence": "src/assistant/rights-write.ts:71-81: the write at :72 is followed by `loadRights(dir)` at :77, and failures at :78 and :80 are both `reason: \"write-failed\"`. :75 is the only write-failed that truly wrote nothing. src/commands/assistant.ts:470 prints the same suffix for every reason. Reachable trigger: on Windows, every `rights set` takes the :78 path (see F-002). On POSIX: a filesystem where chmod does not clear the write bits (some network or FAT mounts under KERYX_CONFIG_DIR), or a manual write to rights.json between the rename and the read-back (:80).",
+      "impact": "The operator is told the old rights still stand, when rights.json has in fact been replaced by a file the decider refuses. They then act on a false belief about which rights the running assistant decides under, and the next `rights show` contradicts the CLI. Exit code 1 is correct. Only the statement about persisted state is wrong.",
+      "suggested_fix": "Give rights-write.ts a separate failure for 'written but not usable' (for example `reason: \"written-refused\"` at :78 and :80, keeping `write-failed` for :75 only). In runRightsSet, print 'Rights were written but the assistant will not use them: <detail>' for it, and keep 'Nothing was written.' for invalid-json, refused, unreadable, busy and the true write-failed. Add a test that forces the read-back refusal (for example a `loadRights` seam, or chmod of the written file on POSIX before the read-back through an injected writer) and asserts the message does not say nothing was written.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "assistant-rights-set-nothing-written-after-write",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/lib/config-dir.ts",
+      "line": 496,
+      "quote": "      chmodSync(temporary, 0o444);",
+      "problem": "writeReadOnlyFileAtomic copies writeOwnerOnlyFileAtomic's `if (process.platform !== \"win32\")` guard around its chmod. Its doc comment promises a file that carries 'NO write bit (mode 0444)', but on win32 the file is written with no read-only attribute. Node then reports such a file as mode 0o666. `loadRights` refuses any file with `(mode & 0o222) !== 0` (rights.ts:154), with reason `writable`. So on Windows, every `keryx assistant rights set` replaces rights.json, fails the read-back at rights-write.ts:78, and leaves a rights file the decider refuses on every request.",
+      "evidence": "config-dir.ts:491-498 (the chmod is skipped on win32). rights.ts:146-155 (statSync mode, then the write-bit refusal, no platform exception). rights-write.ts:72-78 (write, then loadRights, then write-failed). On win32 Node's fs.chmodSync maps a mode without the owner write bit to the read-only attribute, so it is not a no-op there. The guard was copied from the 0600 writer, where chmod is meaningless on Windows. Note: if the chmod runs on win32, the next `rights set` must clear the attribute on the destination first, because rename over a read-only file fails with EPERM on Windows. I found no Windows job in .github/workflows, so whether Windows is a supported target for the assistant is not established. Hence minor, confidence medium.",
+      "impact": "On Windows the AC8 path ('an accepted file is written with no write bit ... and the decider loads it') never holds. The operator's rights file is always refused as writable, and the CLI reports the failure with the wrong wording (F-001).",
+      "suggested_fix": "Either declare the assistant rights file POSIX-only (refuse `rights set` on win32 with a named message, and say so in the help), or support win32: chmod the temporary file to 0o444 on every platform; on win32 `chmodSync(file, 0o644)` the existing destination (ignoring ENOENT) just before the rename; restore it if the rename fails. Add a win32-guarded test, or a comment naming the platform decision.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "dedupe_key": "write-readonly-atomic-win32-keeps-write-bit",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "src/commands/assistant.ts",
+      "line": 424,
+      "quote": "function runRightsShow(args: string[]): void {",
+      "problem": "`config show` refuses extra words with its usage line (assistant.ts runConfigShow: `positionals(...).length > 0` leads to `fail(CONFIG_SHOW_USAGE)`). `rights show` checks only flags, so `keryx assistant rights show default` prints the whole file and exits 0. The two sibling verbs that take the same arguments disagree.",
+      "evidence": "runRightsShow (424-449) calls rejectUnknownFlags but no positionals check. runConfigShow refuses positionals (test 'config show takes no other words and refuses unknown flags').",
+      "impact": "No wrong state. A mistyped command such as `rights show <class>` silently does something other than what was typed.",
+      "suggested_fix": "Add the same positionals check with a 'Usage: keryx assistant rights show [--json]' message.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "assistant-rights-show-ignores-positionals",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "file": "src/commands/assistant.ts",
+      "line": 378,
+      "quote": "  reportConfigSet(key, setAssistantConfigValue(key, value, dirOf(rest)));",
+      "problem": "`config set <key> <value>` and `telegram set-topic <name>` take the value as a positional through `positionals()`, which drops every word that starts with `--`. A topic name such as `--studio` therefore throws rejectUnknownFlags' generic 'Unknown option' error instead of a named validator refusal. A topic named exactly `--dir` is consumed as the hidden flag, and the next word becomes the directory.",
+      "evidence": "assistant.ts positionals() (lines 60-74) skips `--` words. Desktop's argv builder refuses such values first (apps/desktop/src-tauri/src/assistant.rs:106, `value.starts_with(\"--\")`), so only direct CLI use reaches this.",
+      "impact": "A refused input gets an unrelated error message on the CLI. The file is never written, so no data is wrong.",
+      "suggested_fix": "Accept a `--` end-of-options marker before the value, or refuse a value starting with `--` by name ('a value cannot start with \"--\"'), matching Desktop's check.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "assistant-config-set-dashdash-value",
+      "location_class": "in-diff"
+    }
+  ]
+}

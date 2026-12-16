@@ -1,0 +1,25 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "summary": "Wave 2 (slice-02). The frontend hunks in this slice are tests and fixtures only: AssistantChat.dom.test.tsx, sendToProject.test.ts, AssistantSettings.dom.test.tsx, useAssistantDeliveries.dom.test.tsx, ProjectNavigation.dom.test.tsx, assistant-platform.fixture.tsx and terminal-run-delivery.fixture.tsx. I read them against the components and hooks they drive at 887118989. They follow the new contracts: Forward returns a boolean, NO_REPLY is narrowed through `own()`, the delivery surface has canStartTurn, the platform fixture handles assistant_attention, and the delivery fixture drives the real deliverySurface. I found no React, hook or TypeScript-safety defect. The test-coverage gaps are already reported in round 2 (F-040, F-041, F-042) and belong to review-testing-practices. The docs hunks and the src/acp, src/assistant, src/cli* and src/commands hunks are outside this lens and were not reviewed. Zero findings.",
+  "slices": [
+    {
+      "id": "slice-02",
+      "status": "DONE",
+      "coverage": "read in full (2542 lines). The apps/desktop test and fixture hunks were reviewed; the docs and src/** hunks are out of lens"
+    }
+  ],
+  "findings": [],
+  "needs_context": [],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 0
+  }
+}
+```

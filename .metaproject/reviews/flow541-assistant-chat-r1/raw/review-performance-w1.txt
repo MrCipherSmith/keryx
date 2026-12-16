@@ -1,0 +1,105 @@
+STATUS: DONE
+
+## Performance Review
+
+### Scope
+- Branch `feat/assistant-chat-agent`, base 2fb767a16c6c571836fd94727429693900f66730, head 170188e4238fa16bfd3d4846eac451d056da0d2f, mode explicit-hash-range (supplied slice).
+- Slice read in full: slice-03 (apps/desktop/dev/bridge.ts, src-tauri/src/assistant.rs, src-tauri/src/assistant_chat.rs, src-tauri/src/bridge.rs, src-tauri/src/lib.rs, src-tauri/src/projects.rs, src/App.tsx, src/acp/client.ts, src/assistant/AssistantChat.tsx, src/assistant/AssistantStatus.tsx). Head files opened for context: apps/desktop/src/assistant/AssistantView.tsx; base AssistantView.tsx read with `git show` for the polling before/after; `keryx ctx rg` for Composer/Transcript memoisation.
+- Test evidence: tests-to-run output not yet available (research-evidence/verify-tests-to-run-1.txt absent when looked).
+
+### Summary
+- blocker: 0 | major: 0 | minor: 1 | info: 2
+
+### Findings
+
+### [F-001] Every agent line is JSON-parsed under the chat mutex; the "cheap precheck" filters almost nothing
+- **Severity**: minor
+- **File**: apps/desktop/src-tauri/src/assistant_chat.rs (PendingRequests::note_agent_line, called from agent_line)
+- **Hot path**: every stdout line of the assistant chat's keryx: each streamed `session/update` chunk of a turn, and the whole transcript replay `session/load` sends on every re-attach (ownership move between windows).
+- **Problem**: the precheck `line.contains("\"method\"")` is documented as skipping "most lines", but every ACP notification (`session/update`, the bulk of the stream) has a top-level `method`, so it only skips responses. Each such line is then scanned in full by `serde_json::from_str::<Envelope>` while `chat.inner` is locked in `agent_line`. The same mutex is taken by `assistant_acp_send`, a sync command that Tauri runs on the main thread. A line can be up to the 16 MiB frame (a large tool-call content), so a send that coincides with parsing such a line waits on the main thread for the parse.
+- **Why it matters**: per-line parse cost is small for normal chunks; the cost that matters is the lock held across the parse, which puts parse time of an arbitrary agent line on the main thread's critical path. No measurement was taken; rated minor because the frequency is named but the stall needs a large line to coincide with a send.
+- **Fix**: parse the envelope before taking the lock (e.g. `note_agent_line` split into a pure `classify(line) -> Option<Change>` called outside the lock, then a locked `apply(change)`), and fix or drop the misleading precheck comment.
+
+### [F-002] Each send_to_project parks a blocking-pool thread for up to 45 s
+- **Severity**: info
+- **File**: apps/desktop/src-tauri/src/assistant_chat.rs (assistant_send_to_project)
+- **Hot path**: once per `_keryx/assistant/send_to_project` agent request; bounded by MAX_DELIVERIES_PER_VIEW (16) per target view.
+- **Problem**: `spawn_blocking(move || waiter.recv_timeout(DELIVERY_TIMEOUT))` occupies one blocking-pool thread per in-flight send for up to 45 s. The pool is large (tokio default) and the count is bounded, so this is not a capacity problem today.
+- **Fix**: a `tokio::sync::oneshot` reply plus `tokio::time::timeout` would wait without a thread; optional.
+
+### [F-003] Synchronous filesystem calls on the async runtime in send_to_project
+- **Severity**: info
+- **File**: apps/desktop/src-tauri/src/assistant_chat.rs (check_send) and apps/desktop/src-tauri/src/projects.rs (open_identity)
+- **Hot path**: once per send_to_project; `open_identity` canonicalises the target plus each open local view's cwd (N = open project views, capped by close_over_cap).
+- **Problem**: `Path::is_dir()` and `std::fs::canonicalize` run directly in an async command, not under spawn_blocking (async-patterns Rule 4 shape). With a handful of views and local disks the cost is a few stat syscalls; a slow or network mount would stall a runtime worker.
+- **Fix**: move the two checks into the existing `project_transition`/spawn_blocking section, or accept as is.
+
+### Clean Areas
+- CLI/TUI hot paths: `assistant_settings` builds argv from a fixed table; `run_cli` caps output at 64 KiB and drains the rest so the child never blocks; its 20 ms try_wait poll is on a blocking thread and mirrors the existing `run`. `redact` is linear on at most 64 KiB, once per action.
+- Polling: AssistantStatus keeps the base 5 s poll of `assistant status --json` (pre-existing in base AssistantView) and now also skips it while the retained view is hidden, so retaining the view (App.tsx RetainedView) adds no hidden polling. Verified against base AssistantView.tsx.
+- React re-renders: inline arrows in AssistantChat (`onSend`, `onRestart`) go to `Composer`/`StatusBanner`, which are not memoised (Composer is a plain forwardRef; SessionView passes the same shape), so no memo is defeated. Transcript keeps its own memoised rows.
+- Memory / unbounded collections: PendingRequests capped at 256 (Rust) and 256 (dev bridge); deliveries capped at 16 per view and removed on finish, timeout and view close; dev bridge `connections`/`deliveries` cleaned in `close`; `stderrTail` capped at 4000 chars; AssistantStatus clears its interval and listener on unmount.
+- N+1 / indexes / pagination / bundle imports: none in this slice.
+- Dev bridge (apps/desktop/dev/bridge.ts) is development-only and never bundled; its per-line JSON.parse is required for the fs/read_text_file check and is not a product hot path.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "slices": ["slice-03"],
+  "summary": "No blocker or major. One minor: assistant_chat.rs parses every agent line under the chat mutex that the main-thread assistant_acp_send also takes, and its precheck filters only responses. Two info: a blocking-pool thread parked per send_to_project, and sync fs calls in the async send path. Status polling is now gated on visibility, collections are bounded, and settings output is capped.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "        // Cheap precheck: most lines are notifications without a top-level id.\n        if !line.contains(\"\\\"method\\\"\") {\n            return;\n        }\n        let Ok(envelope) = serde_json::from_str::<Envelope>(line) else { return };",
+      "problem": "The precheck skips only lines without a top-level \"method\", i.e. responses; every ACP notification (session/update, the bulk of the stream) passes it and is fully scanned by serde_json. agent_line runs this while holding chat.inner, which the sync (main-thread) assistant_acp_send also locks.",
+      "impact": "Per agent line (every streamed chunk, plus the full transcript replay on each re-attach) the parse runs under a mutex the main thread needs for sends; a line up to the 16 MiB frame can make a coinciding send wait for its parse. Unmeasured; small for normal chunks.",
+      "suggested_fix": "Classify the line (request id / cancel id / nothing) outside the lock and take chat.inner only to apply the change; correct or remove the precheck comment.",
+      "evidence": "agent_line: `let mut inner = chat.inner.lock().unwrap(); inner.pending.note_agent_line(&line);` then assistant_acp_send (a sync #[tauri::command], which Tauri runs on the main thread per bridge.rs acp_send's doc) does `let mut inner = chat.inner.lock().unwrap();`. ACP notifications carry a top-level \"method\", so contains(\"\\\"method\\\"\") is true for them.",
+      "confidence": "medium",
+      "reviewer": "review-performance",
+      "degradation_class": "performance"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+      "line": null,
+      "quote": "    let waited = tauri::async_runtime::spawn_blocking(move || waiter.recv_timeout(DELIVERY_TIMEOUT))",
+      "problem": "Each in-flight send_to_project holds one blocking-pool thread for up to DELIVERY_TIMEOUT (45 s).",
+      "impact": "Bounded by 16 deliveries per view and the agent's own request rate; no capacity issue at expected load.",
+      "suggested_fix": "Optional: use a tokio oneshot reply with tokio::time::timeout instead of a std sync_channel waited on a blocking thread.",
+      "evidence": "queue_delivery creates mpsc::sync_channel(1); assistant_send_to_project waits on it inside spawn_blocking with recv_timeout(DELIVERY_TIMEOUT).",
+      "confidence": "high",
+      "reviewer": "review-performance",
+      "publication": "finding"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "apps/desktop/src-tauri/src/projects.rs",
+      "line": null,
+      "quote": "    same_folder(project, &open, |path| std::fs::canonicalize(path).ok())",
+      "problem": "open_identity (canonicalize of the target and each open local view's cwd) and check_send's Path::is_dir run synchronously inside the async assistant_send_to_project command, outside spawn_blocking.",
+      "impact": "Once per send, N = open project views (capped); negligible on local disks, a stalled runtime worker on a slow/network mount.",
+      "suggested_fix": "Run check_send and open_identity on the blocking side (inside project_transition or a spawn_blocking), or accept as is.",
+      "evidence": "assistant_send_to_project calls check_send(&project, &text) then show_project_for_assistant, whose first line is `let identity = open_identity(&app, &project);` before project_transition.",
+      "confidence": "high",
+      "reviewer": "review-performance",
+      "publication": "finding"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 1,
+    "info": 2
+  }
+}
+```
+
+Routing audit: graph_used: no (not-relevant: slice supplied, perf scope local to the slice); wiki_used: no (not-relevant); ctx_used: yes (keryx ctx rg, keryx ctx read); raw_rg_used: no (one raw `git show` of the base AssistantView with a keryx:raw marker, for the polling before/after).

@@ -1,0 +1,150 @@
+STATUS: DONE
+
+## Security Review — flow 541, round 1, wave 6 (review-security-code)
+
+### Scope
+- Branch: feat/assistant-chat-agent (worktree /Users/Goodea/goodea/keryx-wt/assistant-chat-agent)
+- Merge-base: 2fb767a16c6c571836fd94727429693900f66730, head 170188e4238fa16bfd3d4846eac451d056da0d2f
+- Scope mode: supplied slice (slice-09.diff, read in full); changed files opened at head for context
+- Changed files reviewed: 9 (src/commands/acp.ts, src/commands/agent.ts, src/commands/assistant.ts, src/commands/assistant.test.ts, src/harness/tool/builtin/interactive-tools.ts, src/lib/config-dir.ts, src/lib/group-subcommands.ts, src/lib/keryx-home.ts, src/session/paths.ts)
+- Context read at head (not in slice): src/acp/assistant-workspace.ts, src/acp/profile.ts, src/acp/session.ts (pinnedRoot), src/acp/server.ts:465-500, src/acp/assistant-leg.ts, src/acp/assistant-tools.ts, src/assistant/paths.ts, src/assistant/rights-write.ts, src/assistant/config-write.ts, src/lib/config-dir.ts (keryxConfigDir, ensureKeryxSubdir), src/lib/contained-path.ts, src/lib/project-sandbox-policy.ts, src/lib/trust-routine-command.ts, src/security/config.ts, src/harness/tool/builtin/spawn-subagent-tool.ts:990-1050,1540-1600, src/harness/tool/builtin/interactive-tools.ts confineToRoot.
+- Test evidence: research-evidence/verify-tests-to-run-1.txt is present; not re-run (read-only budget). Not used as evidence for any finding below.
+
+### Summary
+- Blockers: 0
+- Major: 0
+- Minor: 2
+- Info: 2
+
+Already filed and NOT refiled: `assistant-profile-shell-exec-unconfined` (unconfined shell_exec in the assistant ACP profile) and "operator write verbs have no caller check". F-001 and F-002 below extend that key's evidence where noted; neither restates it.
+
+### Findings
+
+### [F-001] The `.keryx-root` pin is read by only one of the two project-root resolvers; the assistant session's security, linked-project and routine-trust roots still resolve to a git `~`
+- Severity: minor
+- File: src/session/paths.ts (quote below), counterpart src/lib/contained-path.ts
+- Trigger and outcome (no attacker vector claimed): the trigger is the case the pin was built for, a home directory that is a git work tree. In an assistant session the cwd is `~/.keryx/assistant`. `session/paths.ts` stops at the pin there. `lib/contained-path.ts` `resolveProjectRoot` looks only for `.metaproject` or `.git` and resolves to `~`. Every consumer of the second resolver then works on the whole home repository, not the workspace:
+  - `spawn-subagent-tool.ts:1562` reads `linked-projects.json` of `~`, so the assistant's `spawn_subagent project:` reaches projects linked from the home repo;
+  - `security/config.ts:118` `securityProjectRoot` puts the security policy, its HMAC key and its self-protection state under `~/.metaproject/...` (the "scattered security root" defect that comment describes);
+  - `trust-routine-command.ts:408` confines routine git reads to `~`;
+  - `mcp/tools.ts:799` and `security/read-source.ts:44` contain `security.scan` and the source check to `~`.
+  The header of `assistant-workspace.ts` claims "the session store, the lease, hooks and every tool then agree on the workspace as the root". The code does not match that claim.
+- Why only minor: each widened set is the operator's own data (their home repo, their linked projects), and the already-filed unconfined shell_exec gives the assistant more than any of these do. Nothing here is exploitable on its own. The defect is a containment and policy root that differs from what the change says it is.
+- Fix: one root resolver, or make `lib/contained-path.ts` honour `PROJECT_ROOT_PIN_FILE` the same way, checked at the same level as `.git`. Add a test that runs both resolvers from a pinned directory under a git parent and expects the same root.
+
+### [F-002] `ensureAssistantWorkspace` adopts any existing workspace as it finds it: it follows a symlink, checks no owner and does not tighten the mode. The parent `~/.keryx` is created with whatever the umask allows.
+- Severity: minor
+- File: src/acp/assistant-workspace.ts
+- Vector (precondition not shown in code, hence minor): the host runs `umask 002` without user-private groups, and `~/.keryx` does not exist yet. Line 24 then creates it 0775. A member of that group renames `~/.keryx/assistant` away and puts a directory (or a symlink) of their own there. On EEXIST, `statSync` follows the link and accepts any directory. The assistant session then binds to that root and reads its project-level files (for example `<root>/.keryx/sandbox-policy.json` `allowedDomains` through project-sandbox-policy.ts:40, and instruction files) while holding the unconfined shell_exec (extends `assistant-profile-shell-exec-unconfined`). A workspace made earlier with a loose mode, by the user or an older build, is not tightened either. config-dir.ts `ensureKeryxSubdir` (lines 297-329) and `config-dir.permissions.test.ts` already fix and pin this exact class for the config directory: `mkdirSync`'s mode applies only at creation.
+- Fix: create `path.dirname(dir)` with `mode: 0o700` and chmod it, or at least refuse when it is group- or world-writable. For the workspace itself, `lstatSync`: refuse a symlink, refuse a directory whose `uid` is not `process.getuid()`, and `chmodSync(dir, 0o700)` on an existing one. Add a umask-002 test like the ones in config-dir.permissions.test.ts.
+
+### [F-003] `.keryx-root` is honoured for every profile and every command, from any file of that name, including one a repository ships
+- Severity: info
+- File: src/session/paths.ts
+- Problem: the doc says "Nothing else writes it", but the walk accepts any `.keryx-root`, including one committed in a subdirectory of a cloned repository or vendored into one. With cwd inside such a subdirectory, the session store key, the lease, and the sandbox-policy root (`project-sandbox-policy.ts:40`, whose `allowedDomains` is a network allowlist) become that subdirectory. They are no longer the repository root the operator trusts. A planted `.git` already has the same effect on this walk, so the class predates this change. No caller in the diff shows cwd inside untrusted vendored content, so this is info.
+- Would settle it: a caller whose trust decision depends on the root, reached with cwd under third-party content.
+- Fix (optional): honour the pin only at `assistantWorkspaceDir()`, or only when the file is owned by the current uid and holds the exact `PIN_TEXT`.
+
+### [F-004] `config show` prints the Telegram allowlist ids and chat id in full, while `status` and `set-users` withhold them on purpose
+- Severity: info
+- File: src/commands/assistant.ts
+- Problem: the `status` and `set-users` tests assert that the user ids are "counted, never printed". `config show`, in text and `--json`, prints `telegram.allowedUserIds` and `telegram.chatId` verbatim. These ids are not credentials: the allowlist check is the boundary, and knowing an id does not let anyone press as that user. But the stance is inconsistent. The assistant chat agent can also run this verb through shell_exec, so the ids can end up in a provider transcript.
+- Fix (optional): show a count and the last digits in text mode. Keep the full ids for `--json`, which Desktop reads, or document that `config show` is the one place that prints them.
+
+### Clean Areas (checked, no finding)
+- Profile selection (acp.ts): `--profile assistant` is a plain CLI flag, validated by `isAcpProfile`. An unknown value exits 2. Any same-uid process or ACP client can start it, and nothing gates it to Desktop. It grants nothing a same-uid caller lacks. Its relay rows are classed `self-request` (a floor class, never auto-answered). `project_session_send` goes only to the client that started the process and declared `assistantSendToProject`, so no third party receives the text. `telegramSessionEnabled` stays `profile === "shell"` only. `isShellBehaviourProfile` keeps editor and shell exactly as on base.
+- Session binding (server.ts:476-488, session.ts:127-181): for the assistant profile, `storeCwd` and `pinnedRoot` ignore the client's `cwd` on both `session/new` and `session/load`, so a client cannot load or create a session of another project through this profile. File tools confine to the session root on the real path (`confineToRoot`).
+- Workspace vs decider data: `~/.keryx/assistant` (KERYX_HOME-based) and `keryxConfigDir()/assistant` (XDG/APPDATA) never collide, so the bot token and rights.json are not inside the agent's working root (config-dir.ts:67-80).
+- File modes: config.json goes through `writeOwnerOnlyFileAtomic` (0600, atomic rename) inside `ensureAssistantDir` (0700 at every level, existing levels chmodded). rights.json goes through `writeReadOnlyFileAtomic`: 0444 is set on the random temp before the rename, so the destination never carries a write bit, and its 0700 parent keeps the read bits from other users. The pin is created `wx` (O_EXCL, does not follow a planted link) with 0600. The token file is unchanged.
+- Secrets handling: `set-token` refuses any positional or `--flag` (including `--token=<v>`) before reading and never echoes it. The refusal text is fixed words. No verb writes the token to config.json or prints it (covered by assistant.test.ts). `config show` prints settings only.
+- Input validation: `config set` accepts only `SETTABLE_CONFIG_KEYS`, validated by the loader's closed schema (`parseAssistantConfig`). An invalid existing file is never overwritten. `set-users` validates through the same path. `rights set` parses with `parseRights`, refuses floor or default `answer`, and recomputes the revision under a lock.
+- agent.ts `refuseBeforeApproval` for write-risk tools: runs after the read-only and hook deny gate and only ever refuses (fails closed). It releases the confirmation token. Its only write-risk definer is `project_session_send`, which is synchronous and has no side effect. `invoke` repeats the registry lookup after approval.
+- Injection / crypto / redirect / XSS: none in the slice. No shell string building, no eval, no new randomness for tokens (request ids use `randomBytes`, outside the slice).
+
+```json
+{
+  "REVIEW_RESULT": {
+    "status": "DONE",
+    "reviewer": "review-security-code",
+    "summary": "I read slice-09 in full: acp.ts (--profile assistant), agent.ts (write-risk refuseBeforeApproval), assistant.ts and its test (config/rights/telegram write verbs), interactive-tools.ts, config-dir.ts writeReadOnlyFileAtomic, group-subcommands.ts, keryx-home.ts assistantWorkspaceDir and session/paths.ts .keryx-root pin. I also read the assistant workspace, profile, session binding, rights/config writers and both root resolvers at head. No blocker or major. Minor: the pin is honoured by session/paths but not by lib/contained-path, so a git ~ still roots the assistant's linked projects, security policy and routine-trust boundary at ~. Minor: ensureAssistantWorkspace adopts an existing workspace (symlink, foreign owner, loose mode) and creates ~/.keryx with the umask mode. Info: the pin is honoured from any repository-shipped file. Info: config show prints the Telegram ids that status withholds. File modes for config.json, rights.json and the pin are correct. Profile selection grants nothing beyond what a same-uid caller already has. The already-filed shell_exec key is not refiled; F-002 links to it.",
+    "findings": [
+      {
+        "id": "F-001",
+        "severity": "minor",
+        "file": "src/session/paths.ts",
+        "line": null,
+        "quote": "    if (existsSync(path.join(dir, \".git\")) || existsSync(path.join(dir, PROJECT_ROOT_PIN_FILE))) {",
+        "problem": "The .keryx-root pin is honoured only by session/paths.ts resolveProjectRoot. src/lib/contained-path.ts resolveProjectRoot (`if (existsSync(path.join(current, \".metaproject\")) || existsSync(path.join(current, \".git\"))) {`) ignores it. When ~ is a git work tree, the exact trigger the pin exists for, every contained-path consumer resolves the assistant session (cwd ~/.keryx/assistant) to ~, not to the workspace. Those consumers are spawn_subagent's linked-projects lookup (spawn-subagent-tool.ts:1562), the security policy, HMAC and state root (security/config.ts:118), the routine-trust git-read boundary (trust-routine-command.ts:408), and security.scan containment (mcp/tools.ts:799, security/read-source.ts:44). assistant-workspace.ts claims every tool agrees on the workspace as the root; it does not.",
+        "impact": "With a git home, the assistant chat's linked projects, security policy and data root, and routine-trust confinement cover the whole home repository rather than its workspace. Its security state is read from or written under ~/.metaproject. The trigger is named, but the targets are operator-owned data and no attacker vector is shown, so this is a root mismatch, not an exploit.",
+        "suggested_fix": "Use one resolver, or make lib/contained-path.ts resolveProjectRoot stop at PROJECT_ROOT_PIN_FILE at the same level as .git and .metaproject. Add a test that runs both resolvers from a pinned directory under a git parent and expects the same root.",
+        "evidence": "src/session/paths.ts:33 (pin read). src/lib/contained-path.ts:39-51 (no pin). Imports of the contained-path resolver: spawn-subagent-tool.ts:7, security/config.ts:3, mcp/tools.ts:15, security/read-source.ts:23, linked-projects.ts:15, trust-routine-command.ts:19. src/acp/assistant-workspace.ts:5-7 (claim of agreement). keryx ctx rg 'import.*resolveProjectRoot' src.",
+        "confidence": "medium",
+        "reviewer": "review-security-code",
+        "dedupe_key": "keryx-root-pin-ignored-by-contained-path-resolver",
+        "class_scope": {
+          "sites": [
+            "src/harness/tool/builtin/spawn-subagent-tool.ts:1562",
+            "src/harness/tool/builtin/spawn-subagent-tool.ts:1595",
+            "src/security/config.ts:118",
+            "src/lib/trust-routine-command.ts:252",
+            "src/lib/trust-routine-command.ts:408",
+            "src/mcp/tools.ts:799",
+            "src/security/read-source.ts:44",
+            "src/lib/linked-projects.ts:418"
+          ],
+          "enumeration_method": "keryx ctx rg 'import.*resolveProjectRoot' src (excluding tests), split by source module. Listed: the contained-path importers reachable from an ACP shell-behaviour session's tools or security layer. Review/CLI-only importers (review-*.ts, ctx.ts, doctor.ts, bundle.ts) are not reachable from the assistant session and are left out."
+        }
+      },
+      {
+        "id": "F-002",
+        "severity": "minor",
+        "file": "src/acp/assistant-workspace.ts",
+        "line": null,
+        "quote": "  mkdirSync(path.dirname(dir), { recursive: true });",
+        "problem": "ensureAssistantWorkspace creates the parent ~/.keryx with the umask-dependent default mode. On EEXIST it accepts any directory statSync reports, which means it follows a symlink, checks no owner and does not tighten the mode. Its own doc says: 'An existing directory is kept as it is.' This is the class config-dir.ts ensureKeryxSubdir documents and fixes (mkdirSync's mode applies only at creation).",
+        "impact": "Precondition not shown in code: a host with umask 002 and a shared group, where ~/.keryx is created by this line. On such a host a group member can swap ~/.keryx/assistant for a directory or symlink of their own. The assistant session binds to it as its root and reads project-level config from it, such as .keryx/sandbox-policy.json allowedDomains, while holding the unconfined shell_exec (extends assistant-profile-shell-exec-unconfined). A workspace already created with a loose mode stays loose.",
+        "suggested_fix": "Create the parent with mode 0o700 and chmod it, or refuse it when group- or world-writable. lstat the workspace: refuse a symlink, refuse a uid other than process.getuid(), and chmodSync(dir, 0o700) on an existing directory. Pin it with a umask-002 test in the style of config-dir.permissions.test.ts.",
+        "evidence": "src/acp/assistant-workspace.ts:21-34. src/lib/config-dir.ts:297-329 (ensureKeryxSubdir walks and chmods every existing level). src/lib/project-sandbox-policy.ts:39-41,93-100 (root-relative policy read).",
+        "confidence": "medium",
+        "reviewer": "review-security-code",
+        "dedupe_key": "assistant-workspace-adopted-without-owner-mode-check",
+        "class_scope": {
+          "sites": ["src/acp/assistant-workspace.ts:24", "src/acp/assistant-workspace.ts:26-33"],
+          "enumeration_method": "keryx ctx rg 'ensureAssistantWorkspace|assistantWorkspaceDir' src: the only creator of the workspace is assistant-workspace.ts, called from server.ts:483 (pinnedRoot). The decider's own directory goes through ensureKeryxSubdir and is not affected."
+        }
+      },
+      {
+        "id": "F-003",
+        "severity": "info",
+        "file": "src/session/paths.ts",
+        "line": null,
+        "quote": " * sessions, hooks or store key. Nothing else writes it.",
+        "problem": "Nothing restricts which .keryx-root the walk honours. Any file of that name, including one committed in a repository subdirectory or shipped in vendored content, becomes the session, lease and sandbox-policy root for every profile (project-sandbox-policy.ts:40) whenever cwd is beneath it. A planted .git already does the same on this walk, so the class predates this change.",
+        "impact": "No caller in the diff runs with cwd inside untrusted vendored content, so no outcome is reached. If one did, the network allowlist would come from that subdirectory's .keryx/sandbox-policy.json instead of the trusted repository root.",
+        "suggested_fix": "Optional: honour the pin only at assistantWorkspaceDir(), or only when the file is owned by the current uid and holds the exact PIN_TEXT. Would settle it: a root-dependent trust decision reached with cwd under third-party content.",
+        "evidence": "src/session/paths.ts:15-46. src/lib/project-sandbox-policy.ts:13,40. Writer: src/acp/assistant-workspace.ts:37 only.",
+        "confidence": "medium",
+        "reviewer": "review-security-code",
+        "dedupe_key": "keryx-root-pin-honoured-from-any-file"
+      },
+      {
+        "id": "F-004",
+        "severity": "info",
+        "file": "src/commands/assistant.ts",
+        "line": null,
+        "quote": "    `telegram.allowedUserIds: ${ids.length === 0 ? \"(not set)\" : ids.join(\", \")}`,",
+        "problem": "config show prints the Telegram allowlist ids and chat id verbatim, in text and in --json. status and set-users deliberately never print the ids; the tests say 'Ids are counted, never printed'.",
+        "impact": "The ids are not credentials, so there is no attack. The disclosure stance is inconsistent, and the assistant chat agent can run this verb through shell_exec, which puts the ids in a provider transcript.",
+        "suggested_fix": "Optional: in text mode print a count or masked ids, and keep the full values for --json (Desktop Settings), or document config show as the one verb that prints them.",
+        "evidence": "src/commands/assistant.ts renderConfigText and configShowView. src/commands/assistant.test.ts 'status never shows the token or the user ids' and set-users 'Ids are counted, never printed'.",
+        "confidence": "high",
+        "reviewer": "review-security-code",
+        "dedupe_key": "assistant-config-show-prints-allowlist-ids"
+      }
+    ],
+    "needs_context": [],
+    "slices": [{ "id": "slice-09", "status": "DONE" }],
+    "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 2 }
+  }
+}
+```

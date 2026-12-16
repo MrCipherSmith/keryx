@@ -10,10 +10,12 @@
 // own MUST NOT ("a stray console.log corrupts the stream", `context.md` §0).
 
 import { randomUUID } from "node:crypto";
-import { ACP_PROFILES, DEFAULT_ACP_PROFILE, isAcpProfile, type AcpProfile } from "../acp/profile";
+import { ACP_PROFILES, DEFAULT_ACP_PROFILE, isAcpProfile, isShellBehaviourProfile, type AcpProfile } from "../acp/profile";
 import { MAX_HELD_SESSIONS, runAcpServer } from "../acp/server";
 import { loadAcpFixture } from "../acp/fixture-provider";
 import { acpModelChoice, type AcpModelChoice, type AcpModelSource, type AcpTurnSettings } from "../acp/models";
+import { loadAssistantConfig } from "../assistant/config";
+import { editAssistantConfigFile } from "../assistant/config-write";
 import { loadRoutingProviders } from "./routing-providers";
 import { FakeProvider } from "../harness/provider/fake-provider";
 import type { ProviderPort } from "../harness/provider/types";
@@ -35,7 +37,7 @@ export interface ParsedAcpArgs {
   fixture?: string;
   dataDir?: string;
   /**
-   * `--profile <editor|shell>` exactly as given (validated by `resolveAcpProfile`).
+   * `--profile <editor|shell|assistant>` exactly as given (validated by `resolveAcpProfile`).
    * `""` when the flag had no value.
    */
   profile?: string;
@@ -94,7 +96,7 @@ export type AcpProviderResolution =
       readonly providerId: string;
       readonly modelId: string;
       /** Where the pair came from — for the stderr line and for tests. */
-      readonly source: "flags" | "shell-config" | "fixture";
+      readonly source: "flags" | "shell-config" | "assistant-config" | "fixture";
       /**
        * The per-turn settings `keryx shell` applies to this provider, resolved
        * by the shell's own resolvers (see `resolveAcpTurnSettings`).
@@ -105,9 +107,73 @@ export type AcpProviderResolution =
     }
   | { readonly kind: "unconfigured"; readonly message: string };
 
+/** The provider and model the operator chose for the assistant chat (both set, or none). */
+export interface AssistantChatSelection {
+  readonly provider: string;
+  readonly model: string;
+}
+
+/**
+ * The assistant chat's own selection from `chat.provider` / `chat.model`, or `undefined` when either is unset or the
+ * config cannot be used (then the chat starts on the shell's current default, and nothing is written back).
+ */
+export function readAssistantChatSelection(assistantDir?: string, warn?: (line: string) => void): AssistantChatSelection | undefined {
+  const loaded = loadAssistantConfig(assistantDir);
+  if (!loaded.ok) {
+    warn?.(`the assistant config cannot be used (${loaded.reason}); the chat starts on keryx shell's current selection`);
+    return undefined;
+  }
+  const { provider, model } = loaded.config.chat;
+  return provider !== null && model !== null ? { provider, model } : undefined;
+}
+
+/**
+ * The endpoint keryx shell saved for `provider`: its per-provider `baseUrls` entry, else the saved `baseUrl` when the
+ * shell's saved provider is the same one. The rule `makeDeskReviewProvider` (./review-desk-provider.ts) applies; the
+ * assistant chat's own selection keeps no endpoint of its own, so it is resolved by this rule (review r2 F-037).
+ */
+export function savedEndpointFor(provider: string, configDir?: string): string | undefined {
+  const saved = loadShellConfig(configDir);
+  const endpoint = saved.baseUrls?.[provider] ?? (saved.provider === provider ? saved.baseUrl : undefined);
+  return typeof endpoint === "string" && endpoint.length > 0 ? endpoint : undefined;
+}
+
+/**
+ * The assistant chat's selection as the model choice a new chat session starts on, with the endpoint keryx shell saved
+ * for its provider (`savedEndpointFor`). Read again for every new session (review r2 F-006), so a save in Settings →
+ * Assistant or `keryx assistant config set chat.*` applies to the next New chat without a restart. Undefined when
+ * either key is unset or the config cannot be used.
+ */
+export function readAssistantChatChoice(dirs: { assistantDir?: string; configDir?: string } = {}): AcpModelChoice | undefined {
+  const selection = readAssistantChatSelection(dirs.assistantDir);
+  return selection === undefined ? undefined : acpModelChoice(selection.provider, selection.model, savedEndpointFor(selection.provider, dirs.configDir));
+}
+
+/**
+ * A model picked in the assistant chat is the chat's own choice: saved to `chat.provider` / `chat.model` of the assistant
+ * config, never to keryx shell's saved provider/model (review r1 F-064). Throws with the reason when it cannot be saved.
+ */
+export function rememberAssistantChatModel(choice: AcpModelChoice, assistantDir?: string): void {
+  const saved = editAssistantConfigFile((doc) => {
+    const previous = typeof doc["chat"] === "object" && doc["chat"] !== null && !Array.isArray(doc["chat"]) ? (doc["chat"] as Record<string, unknown>) : {};
+    return { ...doc, chat: { ...previous, provider: choice.providerId, model: choice.modelId } };
+  }, assistantDir);
+  if (!saved.ok) throw new Error(saved.reason);
+}
+
+/** The saver an ACP server of `profile` hands to `rememberModel`: the assistant keeps its own, every other profile the shell's. */
+export function rememberModelFor(profile: AcpProfile, dirs: { shellConfigDir?: string; assistantDir?: string } = {}): (choice: AcpModelChoice) => void {
+  return profile === "assistant" ? (choice) => rememberAssistantChatModel(choice, dirs.assistantDir) : (choice) => rememberAcpModel(choice, dirs.shellConfigDir);
+}
+
 export interface ResolveAcpProviderDeps {
   /** `auth.json`'s directory; the per-user config directory otherwise. The test seam. */
   readonly configDir?: string | undefined;
+  /**
+   * The assistant chat's own provider and model (`chat.provider` / `chat.model` of the assistant config, review r1
+   * F-064). Used only when neither flag was given; the shell's saved selection otherwise.
+   */
+  readonly assistantChat?: AssistantChatSelection | undefined;
   /** Provider construction; `keryx shell`'s own factory (`realMakeProvider`) otherwise. */
   readonly makeProvider?: (name: string, model: string, baseUrl?: string) => ProviderPort;
   /**
@@ -219,10 +285,12 @@ export async function resolveAcpProvider(
     }
   }
 
+  const chat = parsed.provider === undefined && parsed.model === undefined ? deps.assistantChat : undefined;
   const startup = await resolveTuiStartup({
-    providerArg: parsed.provider,
-    modelArg: parsed.model,
-    baseUrl: parsed.baseUrl,
+    providerArg: chat?.provider ?? parsed.provider,
+    modelArg: chat?.model ?? parsed.model,
+    // The assistant chat's selection runs on the endpoint keryx shell saved for its provider; `--base-url` still wins.
+    baseUrl: parsed.baseUrl ?? (chat !== undefined ? savedEndpointFor(chat.provider, deps.configDir) : undefined),
     // No picker over this wire — see the doc comment above.
     detect: async () => [],
     configDir: deps.configDir,
@@ -234,8 +302,9 @@ export async function resolveAcpProvider(
       message: `keryx acp: no provider is configured — ${remedy}`,
     };
   }
-  const source = parsed.provider !== undefined ? "flags" : "shell-config";
-  const sourceLabel = source === "flags" ? "from --provider/--model" : `saved by keryx shell in ${configFile}`;
+  const source = chat !== undefined ? "assistant-config" : parsed.provider !== undefined ? "flags" : "shell-config";
+  const sourceLabel =
+    source === "flags" ? "from --provider/--model" : source === "assistant-config" ? "chosen for the assistant chat (chat.provider/chat.model)" : `saved by keryx shell in ${configFile}`;
 
   if (initial.provider === "fake") {
     return {
@@ -463,7 +532,7 @@ export function rememberAcpModel(choice: AcpModelChoice, configDir?: string): vo
  * record goes to the status feed the server sends `_keryx/session_sync` updates from. When the server settled, having
  * finalized its sessions, the sender gets one bounded flush and is stopped; the flush never rejects.
  *
- * Only the `shell` profile gets a sender: it is the one whose turns are recorded. An `editor` profile server records
+ * Only the shell-behaviour profiles (`shell`, `assistant`) get a sender: theirs are the turns that are recorded. An `editor` profile server records
  * nothing, so it sends nothing and its exit does not wait on the network. The process knows no checkout at start;
  * each recorded turn names its own.
  */
@@ -472,7 +541,7 @@ export async function serveWithSessionSync(
   serve: () => Promise<void>,
   start: typeof startSessionSyncSender = startSessionSyncSender,
 ): Promise<void> {
-  if (run.profile !== "shell") {
+  if (!isShellBehaviourProfile(run.profile)) {
     await serve();
     return;
   }
@@ -512,6 +581,7 @@ export async function acpCommand(args: string[]): Promise<void> {
     // provider from a stored grant (K-013).
     refreshGrants: shellGrantRefresh(),
     warn: (line) => logError(`keryx: ${line}`),
+    ...(profile === "assistant" ? { assistantChat: readAssistantChatSelection(undefined, (line) => logError(`keryx: ${line}`)) } : {}),
   });
   if (resolution.kind === "unconfigured") {
     // AC2: said ONCE, at startup, on stderr — and again, on the wire, to every
@@ -557,14 +627,17 @@ export async function acpCommand(args: string[]): Promise<void> {
             modelId: resolution.modelId,
             turnSettings: resolution.turnSettings,
             ...(resolution.models !== undefined ? { models: resolution.models } : {}),
-      // An explicit model switch is keryx shell's saved selection too (the keys its /model saves).
-      rememberModel: (choice) => rememberAcpModel(choice),
+      // An explicit model switch is keryx shell's saved selection too (the keys its /model saves); in the
+      // assistant chat it is the chat's own (chat.provider/chat.model), never the shell's.
+      rememberModel: rememberModelFor(profile),
+      // The assistant chat reads its own selection again for every new session (review r2 F-006).
+      ...(profile === "assistant" ? { newSessionModel: () => readAssistantChatChoice() } : {}),
           }
         : { providerUnavailable: resolution.message, providerId: "", modelId: "" }),
       agentInfo: { name: "keryx", version: packageJson.version },
       profile,
       ...(profile === "shell" && process.env.KERYX_DESKTOP_TELEGRAM_PREVIEW === "1" ? { telegramSessionEnabled: true } : {}),
-      ...(profile === "shell" && resolution.kind === "ready" && resolution.source !== "fixture" ? {
+      ...(isShellBehaviourProfile(profile) && resolution.kind === "ready" && resolution.source !== "fixture" ? {
         // The same loader `keryx review tier` reads from inside a session, so a plan and its dispatch see one catalogue.
         routingProviders: (force: boolean) => loadRoutingProviders(force, { baseUrl: parsed.baseUrl }),
       } : {}),
@@ -639,11 +712,20 @@ _keryx/session_shown, which counts as use. _keryx/session_flags archives or
 pins a stored session, links it to a flow package, or binds it to a GitHub
 pull request or issue (subject); _keryx/session_trash moves one to the system
 trash.
+--profile assistant is the keryx desktop app's assistant chat: the shell
+profile, with every session bound to the assistant workspace (~/.keryx/assistant,
+created owner-only when missing) whatever cwd the client sends, also when a
+parent directory is a git repository. The chat has its own model: it starts on
+chat.provider/chat.model of the assistant config when both are set (flags win),
+on keryx shell's saved selection otherwise, and a model picked in the chat is
+saved to those keys, never to keryx shell's. Those keys are read again for every
+new chat session, so a change made while the chat runs applies to its next
+session; the endpoint is the one keryx shell saved for that provider.
 initialize reports the profile in _meta.keryx, and _keryx/info answers
 the version, profile and extensions in either profile. An unknown profile
 exits with status 2.
 
 Usage:
-  keryx acp [--profile editor|shell] [--provider <p> --model <m>] [--base-url <url>] [--data-dir <dir>]
+  keryx acp [--profile editor|shell|assistant] [--provider <p> --model <m>] [--base-url <url>] [--data-dir <dir>]
 `);
 }

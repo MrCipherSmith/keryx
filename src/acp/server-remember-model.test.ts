@@ -175,3 +175,118 @@ describe("a model chosen in the desktop is the default for new sessions", () => 
     }
   });
 });
+
+// Review r2 F-006: the assistant chat's own selection (chat.provider/chat.model) is read again for every new
+// session, so a save in Settings → Assistant or `keryx assistant config set` applies to the next New chat of the
+// running process; an in-chat pick still carries over until a newer save replaces it.
+describe("newSessionModel: the configured model is read for every new session", () => {
+  /** The config file stand-in: Settings writes it, and an in-chat pick saves to it through `rememberModel`. */
+  function configured(initial: AcpModelChoice | undefined) {
+    const state = { value: initial, saveFails: false };
+    return {
+      state,
+      newSessionModel: () => state.value,
+      rememberModel: (choice: AcpModelChoice) => {
+        if (state.saveFails) throw new Error("disk full");
+        state.value = choice;
+      },
+    };
+  }
+  const options = (config: ReturnType<typeof configured>, models: AcpModelSource = source()) => ({
+    ...LAUNCH,
+    provider: textProvider("test-model"),
+    models,
+    newSessionModel: config.newSessionModel,
+    rememberModel: config.rememberModel,
+  });
+  async function newSession(h: Harness): Promise<{ sessionId: string; currentValue: string }> {
+    const id = h.request("session/new", { cwd: h.projectDir, mcpServers: [] });
+    const reply = await h.waitFor((f) => f.id === id);
+    if (reply.error !== undefined) throw new Error(JSON.stringify(reply.error));
+    return { sessionId: String(reply.result?.["sessionId"]), currentValue: modelOf(reply.result?.["configOptions"]).currentValue };
+  }
+
+  test("a save made while the process runs applies to the next new session, and its turns run on it", async () => {
+    const config = configured(acpModelChoice("test", "test-model"));
+    const h = harness(options(config));
+    try {
+      const first = await open(h, h.projectDir);
+      expect(first.currentValue).toBe("test/test-model");
+      config.state.value = acpModelChoice("test", "y");
+      const second = await newSession(h);
+      expect(second.currentValue).toBe("test/y");
+      expect((await prompt(h, second.sessionId, "go")).text).toBe("ran on y.");
+      // The session opened before the save keeps its model.
+      expect((await prompt(h, first.sessionId, "go")).text).toBe("ran on test-model.");
+    } finally {
+      await h.end();
+    }
+  });
+
+  test("an in-chat pick carries over; a save made after it wins for the next session", async () => {
+    const config = configured(acpModelChoice("test", "test-model"));
+    const h = harness(options(config));
+    try {
+      const first = await open(h, h.projectDir);
+      const pick = h.request("session/set_config_option", { sessionId: first.sessionId, configId: "model", value: "test/x" });
+      await h.waitFor((f) => f.id === pick);
+      expect((await newSession(h)).currentValue).toBe("test/x");
+
+      config.state.value = acpModelChoice("test", "y");
+      expect((await newSession(h)).currentValue).toBe("test/y");
+
+      // A save back to the launch model is a save too.
+      config.state.value = acpModelChoice("test", "test-model");
+      expect((await newSession(h)).currentValue).toBe("test/test-model");
+    } finally {
+      await h.end();
+    }
+  });
+
+  test("an in-chat pick whose save failed still carries over within the process", async () => {
+    const config = configured(acpModelChoice("test", "test-model"));
+    config.state.saveFails = true;
+    const h = harness(options(config));
+    try {
+      const first = await open(h, h.projectDir);
+      const pick = h.request("session/set_config_option", { sessionId: first.sessionId, configId: "model", value: "test/x" });
+      await h.waitFor((f) => f.id === pick);
+      expect((await newSession(h)).currentValue).toBe("test/x");
+    } finally {
+      await h.end();
+    }
+  });
+
+  test("the configured model is bound with its endpoint, also when the model list does not name it", async () => {
+    const bound: AcpModelChoice[] = [];
+    const src: AcpModelSource = {
+      choices: async () => ALL,
+      bind: async (choice) => {
+        bound.push(choice);
+        return bindingFor(choice);
+      },
+    };
+    const config = configured(acpModelChoice("gateway", "custom", "https://gateway.example"));
+    const h = harness(options(config, src));
+    try {
+      const first = await open(h, h.projectDir);
+      expect(first.currentValue).toBe("gateway/custom");
+      expect(bound).toEqual([acpModelChoice("gateway", "custom", "https://gateway.example")]);
+      expect((await prompt(h, first.sessionId, "go")).text).toBe("ran on custom.");
+    } finally {
+      await h.end();
+    }
+  });
+
+  test("a configured model that cannot be bound starts the session on the launch model and says so", async () => {
+    const src: AcpModelSource = { choices: async () => ALL, bind: async (choice) => (choice.modelId === "y" ? "no usable credential" : bindingFor(choice)) };
+    const h = harness(options(configured(acpModelChoice("test", "y")), src));
+    try {
+      const first = await open(h, h.projectDir);
+      expect(first.currentValue).toBe("test/test-model");
+      expect(h.stderr.join("\n")).toContain("the configured model test/y cannot run (no usable credential)");
+    } finally {
+      await h.end();
+    }
+  });
+});

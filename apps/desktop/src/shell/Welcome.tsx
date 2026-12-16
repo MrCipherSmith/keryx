@@ -13,8 +13,10 @@ import { hiddenRecentProjects, hideRecentProjects, projectTarget, watchHiddenRec
 const PREVIEW_COUNT = 5;
 const COLLAPSED_KEY = "keryx.desktop.recentProjectsCollapsed";
 
-export function Welcome({ onOpen, onSettings, onAddProject, saved, removed = [], onOpenConfigured, modalOpen }: {
+export function Welcome({ onOpen, onSettings, onAssistant, onAddProject, saved, removed = [], onOpenConfigured, modalOpen }: {
   onOpen: (cwd: string) => Promise<void>; onSettings: () => void; onAddProject: () => void;
+  /** Opens the assistant chat here, with no project (flow 541). */
+  onAssistant?: () => void;
   saved: ProjectConfig[]; removed?: string[]; onOpenConfigured: (project: ProjectConfig) => Promise<void>; modalOpen: boolean;
 }) {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -159,9 +161,16 @@ export function Welcome({ onOpen, onSettings, onAddProject, saved, removed = [],
         </section>
 
         <footer className="welcome-foot">
-          <Button variant="ghost" size="sm" onClick={onSettings}>
-            <Icon name="settings" size={13} /> Settings
-          </Button>
+          <span className="welcome-foot-actions">
+            <Button variant="ghost" size="sm" onClick={onSettings}>
+              <Icon name="settings" size={13} /> Settings
+            </Button>
+            {onAssistant ? (
+              <Button variant="ghost" size="sm" onClick={onAssistant}>
+                <BrandMark className="inline-mark" /> Assistant
+              </Button>
+            ) : null}
+          </span>
           {host === "browser-dev" ? <Badge tone="info">Browser dev mode</Badge> : null}
         </footer>
       </div>

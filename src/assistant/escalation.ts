@@ -43,7 +43,13 @@
 //
 // Everything shown to the operator is redacted with `redactSensitiveText` and then escaped for
 // Telegram HTML; the request text is data and never markup.
+//
+// A row the assistant's own chat raised (asker `assistant-chat`, flow 541 R22) skips the provider: no
+// rights file is read for it and no model is asked. It is posted as it is, with the reason
+// `assistant-chat` and no suggested answer, and it sits in the floor (`self-request`), so it is never
+// answered by the assistant.
 
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { escapeHtml } from "../remote/format-html";
@@ -56,7 +62,8 @@ import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
 import { loadRights } from "./rights";
 import type { AssistantTelegramConfig } from "./telegram-config";
 import { sendToAssistantTopic } from "./telegram-topic";
-import { isFloorClass, type AssistantRequest } from "./types";
+import { isRequestId } from "./store";
+import { ANSWERED_IN_CHAT_REASON, isAssistantChatRequest, isFloorClass, rowDeadlineMs, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
 
 /** `(kind, detail)`: a short fact the process may log. Never carries a token or a request body. */
 export type TelegramEventSink = (kind: string, detail: string) => void;
@@ -214,7 +221,30 @@ export interface EscalationRecord {
   suggestion?: { verdict: string; reason: string };
   /** The buttons the message offered. A press of any other verb is refused. Absent: the kind's verbs without Allow. */
   verbs?: CallbackVerb[];
+  /**
+   * The row's deadline in ms when the message was posted: the one its session stamped when it asked, or the one
+   * config.json held at the post when shorter or when the row carries none (review r2 F-020). A press is judged by
+   * the shorter of this, the row's own and the deadline config.json holds now, so a deadline raised later never
+   * answers a row whose session already stopped waiting (review r1 F-015). Absent on records written before it.
+   */
+  deadlineMs?: number;
+  /**
+   * Set once the closing edit after the session closed the row is settled, however it ended (`closeOutcome`); the
+   * message is not edited again, by this process or after a restart.
+   */
+  closedAt?: string;
+  /**
+   * How that closing edit ended: `edited`; `unchanged` (Telegram said "message is not modified": it already read
+   * so); `refused` (any other 4xx: the message, the topic or the bot's access is gone); `gave-up` (transient
+   * failures until the attempt cap, so the message may still show its buttons; a press on it changes nothing).
+   */
+  closeOutcome?: CloseOutcome;
+  /** Failed transient attempts of the closing edit so far, kept so a restart does not reset the cap. */
+  closeAttempts?: number;
 }
+
+export const CLOSE_OUTCOMES = ["edited", "unchanged", "refused", "gave-up"] as const;
+export type CloseOutcome = (typeof CLOSE_OUTCOMES)[number];
 
 /** The verbs a posted message offers: what was recorded, never more than the kind can use. Fails closed on Allow. */
 export function offeredVerbs(request: AssistantRequest, record: Pick<EscalationRecord, "verbs">): CallbackVerb[] {
@@ -241,6 +271,10 @@ export function readEscalation(requestId: string, dir?: string): EscalationRecor
     if (typeof value.chatId !== "number" || typeof value.threadId !== "number" || typeof value.messageId !== "number") return undefined;
     if (typeof value.sentAt !== "string" || typeof value.text !== "string" || typeof value.reason !== "string") return undefined;
     if (value.verbs !== undefined && (!Array.isArray(value.verbs) || !value.verbs.every((verb) => (CALLBACK_VERBS as readonly unknown[]).includes(verb)))) return undefined;
+    if (value.closedAt !== undefined && typeof value.closedAt !== "string") return undefined;
+    if (value.deadlineMs !== undefined && (typeof value.deadlineMs !== "number" || !Number.isSafeInteger(value.deadlineMs) || value.deadlineMs <= 0)) return undefined;
+    if (value.closeOutcome !== undefined && !(CLOSE_OUTCOMES as readonly unknown[]).includes(value.closeOutcome)) return undefined;
+    if (value.closeAttempts !== undefined && (typeof value.closeAttempts !== "number" || !Number.isSafeInteger(value.closeAttempts) || value.closeAttempts < 0)) return undefined;
     return value as unknown as EscalationRecord;
   } catch {
     return undefined;
@@ -250,6 +284,34 @@ export function readEscalation(requestId: string, dir?: string): EscalationRecor
 export function writeEscalation(record: EscalationRecord, dir?: string): void {
   ensureAssistantDir(dir, INBOX_DIRNAME);
   writeOwnerOnlyFileAtomic(escalationFile(record.requestId, dir), `${JSON.stringify(record, null, 2)}\n`);
+}
+
+const ESCALATION_SUFFIX = ".escalation.json";
+
+/** Ids of the rows an escalation was posted for, by file name only. */
+export function listEscalatedIds(dir?: string): string[] {
+  const inbox = assistantInboxDir(dir);
+  if (!existsSync(inbox)) return [];
+  return readdirSync(inbox)
+    .filter((name) => name.endsWith(ESCALATION_SUFFIX))
+    .map((name) => name.slice(0, -ESCALATION_SUFFIX.length))
+    .filter(isRequestId)
+    .sort();
+}
+
+/** How a posted message reads once the session closed its row, and what a later press is told. */
+export interface SessionClosure {
+  label: string;
+  closing: string;
+  notice: string;
+}
+
+/** The final state of a message whose row was closed some way other than an answer given here. */
+export function sessionClosure(status: ResolvedStatus, resolution: AssistantResolution | undefined): SessionClosure {
+  if (status === "dropped" && resolution?.reason === ANSWERED_IN_CHAT_REASON) {
+    return { label: "Answered", closing: "answered in the assistant chat", notice: "Already answered in the chat." };
+  }
+  return { label: "Closed", closing: resolution?.reason ?? status, notice: `Already ${status}.` };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -304,6 +366,8 @@ export function escalationReasonText(reason: string): string {
       return "Your rights file says the assistant never answers this kind of request.";
     case "deadline-near":
       return "Too little time was left to ask the model for a suggestion; you decide.";
+    case ASSISTANT_CHAT_REASON:
+      return "Asked by the assistant's own chat; the assistant never answers its own requests, you decide.";
     default:
       return `The assistant could not suggest an answer (${oneLine(reason, REASON_MAX)}).`;
   }
@@ -453,6 +517,9 @@ function currentRightsVersion(dir: string | undefined): number | null {
   return loaded.ok ? loaded.rightsVersion : null;
 }
 
+/** The reason a row of the assistant's own chat is posted with: relayed as it is, never sent to the provider. */
+export const ASSISTANT_CHAT_REASON = "assistant-chat";
+
 /** Time kept back from the model for the send itself, so a post still lands before the deadline. */
 export const SEND_MARGIN_MS = 2_000;
 
@@ -510,7 +577,10 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
     }
 
     const base: DecisionBase = { request: row, ruleMatched: null, rightsVersion: rightsVersion(), model: null };
-    const endsAt = Date.parse(row.raisedAt) + deps.deadlineMs;
+    // The deadline the row's session waits with (stamped when it asked), never longer than the one config.json
+    // holds now: a raise between the ask and this post must not outlast the session (review r2 F-020).
+    const deadlineMs = rowDeadlineMs(row, deps.deadlineMs);
+    const endsAt = Date.parse(row.raisedAt) + deadlineMs;
     /** A deadline that passed before the post closes the row `dropped` (see the header for the status choice). */
     const expire = (note: string): void => {
       const closed = resolveRequest(row.id, { status: "dropped", reason: "deadline-passed-before-send" }, deps.dir);
@@ -524,8 +594,11 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
       continue;
     }
 
-    // The model gets only the time the session still waits, less the send margin.
-    const outcome = await considerWithin(deps.provider, row, endsAt - now() - SEND_MARGIN_MS, deps.dir);
+    // The model gets only the time the session still waits, less the send margin. A row of the assistant's
+    // own chat is relayed without the provider: no model call, no suggestion (R22).
+    const outcome: AnswerOutcome = isAssistantChatRequest(row)
+      ? { kind: "escalate", reason: ASSISTANT_CHAT_REASON }
+      : await considerWithin(deps.provider, row, endsAt - now() - SEND_MARGIN_MS, deps.dir);
     if (deps.isStopped?.() === true) break;
     // The session may have settled the request elsewhere while the model was thinking.
     const status = requestStatus(row.id, deps.dir);
@@ -571,6 +644,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
           rightsVersion: base.rightsVersion,
           ...(suggestion === undefined ? {} : { suggestion: { verdict: suggestion.verdict, reason: suggestion.reason } }),
           verbs: rendered.verbs,
+          ...(Number.isSafeInteger(deadlineMs) && deadlineMs > 0 ? { deadlineMs } : {}),
         },
         deps.dir,
       );

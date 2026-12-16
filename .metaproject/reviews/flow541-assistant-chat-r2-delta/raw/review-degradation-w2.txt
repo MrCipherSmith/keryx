@@ -1,0 +1,101 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-degradation",
+  "slices": [{ "id": "slice-02", "status": "DONE", "coverage": "read in full; src/assistant/process.ts, escalation.ts, src/acp/assistant-tools.ts, src/lib/project-registry.ts opened at 77c422b46" }],
+  "summary": "Wave 2 (slice-02: keryx assistant process, callbacks, config, ACP assistant tools, docs, tests). One minor (the send_to_project contract in the docs, amended in this delta, still lists the base refusal words and the 45 s timeout although T17 added `cancelled`, a JSON-RPC error for an unknown outcome and queueing behind a held slot) and three info (keryx frames that unknown-outcome error as 'the client refused the request'; the new `chat` key makes an older keryx refuse config.json; a tick error after Telegram ran flips the relay probe to unavailable). Consumers traced by reading and `keryx ctx rg` (search-derived); the code graph was not consulted. Verified clean: (1) closeSettledInChat: `failed` retried with doubling backoff, the count kept on the record, `gave-up` at MAX_CLOSE_ATTEMPTS, `unchanged` and `refused` marked closed once; the press path marks the record too, so no sweep re-edits (F-001, F-002 closed). (2) Deadline: currentDeadlineMs read on every press/sweep/escalation and by askViaAssistant; isExpired uses min(recorded, now); the sweep now reads each pending row's escalation record before the expiry test, one small file read per pending row per 1 s poll, not a measurable cost (F-015 closed, accepted behaviour not re-raised). (3) Relay probe: runAssistant retries connectTelegram each poll while not running (startTelegramPoller returns before creating anything when the lock is held, callbacks.ts:499-505), publishes {pid,state} on change, removes it on exit; assistantRelayAvailable requires the running pid's own `active` (F-016 closed). (4) project_session_send: a `queued: true` answer becomes `sent: false, queued: true` (F-004 closed); keryx's own 60 s timeout says the outcome is unknown. (5) listProjectsBounded: same `.metaproject` directory test as the shared isInitializedProject, one shared deadline; the registry file only ever records `active` (project-registry.ts:497,512), so lastKnownProjects never refuses a present project; the abandoned stat holds a pool thread, which is not worse than base's blocked event loop (F-027 closed; the known pre-approval stat gap is not re-raised). (6) status chatId (F-017) and cli.test/cli-registry pins (F-013, F-014) match the code. (7) config.ts chat block: validated, unknown sub-keys refused, never read by the decider.",
+  "findings": [
+    {
+      "id": "W2-01",
+      "severity": "minor",
+      "file": "docs/requirements/keryx-operator-assistant/specification.md",
+      "line": null,
+      "quote": "The reason starts with one of these words: `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`, `closed`, `timeout`.",
+      "degradation_class": "diff-vs-description",
+      "evidence_kind": "base-diff",
+      "problem": "T17 changed the send_to_project wire contract: a new refusal word `cancelled` (keryx withdrew the request before a view took the text), a JSON-RPC error with code -32000 instead of a result when a view took the text and then closed or never reported, a taken text waited for up to 45 + 120 s instead of 45 s, and a text queued (answer `queued: true`) also when a keryx command or a load holds the session's slot, not only when a turn runs. The docs this delta amended still describe base: spec 6.2 lists the old seven words and 'Desktop waits 45 s ... then answers `timeout`'; PRD R21 (rewritten in T16) lists the same seven words and 'gives up after 45 s with `timeout`'; cli-reference lines 607-612 likewise; the keryx tool's queued note says 'queued behind the running turn ... sent when that turn ends' when it may wait behind /compact. The Rust module doc (assistant_chat.rs) and platform/assistant.ts carry the new contract, so the two halves disagree.",
+      "impact": "A reader of the requirements or the CLI reference (or a non-Desktop client implementing the request) gets a contract that omits a refusal word and the error answer; the brief asks for doc/code mismatches after the R21 amendment to be reported.",
+      "suggested_fix": "Add `cancelled` and the unknown-outcome JSON-RPC error (and the 45 + 120 s taken wait) to spec 6.2, PRD R21 and cli-reference; say the text is queued while the session's turn slot is held (a turn, a command such as /compact, a load); word the tool note as 'queued until the session's turn slot is free'.",
+      "evidence": "head assistant_chat.rs module doc lists `cancelled` and the JSON-RPC error; specification.md:155 and :158, prd.md R21 (line 133), cli-reference.md:607-612 list only base words and the 45 s timeout; assistant-tools.ts sendResult note 'queued behind the running turn'; sendToProject.ts deliverToSession queues when canStartTurn is false. Refute: none of these docs were left untouched on purpose (R21 was edited in this delta).",
+      "class_scope": {
+        "sites": [
+          "docs/requirements/keryx-operator-assistant/specification.md:155",
+          "docs/requirements/keryx-operator-assistant/specification.md:158",
+          "docs/requirements/keryx-operator-assistant/prd.md:133",
+          "docs/docs/cli-reference.md:607",
+          "src/acp/assistant-tools.ts (sendResult queued note)",
+          "apps/desktop/src-tauri/src/assistant_chat.rs (module doc, already correct)",
+          "apps/desktop/src/platform/assistant.ts (SendToProjectAnswer doc, already correct)"
+        ],
+        "enumeration_method": "keryx ctx rg 'cancelled|queue-full|45 s|whether it was sent' over docs/requirements/keryx-operator-assistant and docs/docs/cli-reference.md, plus every doc comment of the send contract in the slice-01/slice-02 diffs"
+      },
+      "confidence": "high",
+      "reviewer": "review-degradation"
+    },
+    {
+      "id": "W2-02",
+      "severity": "info",
+      "file": "src/acp/assistant-tools.ts",
+      "line": null,
+      "quote": "the client refused the request for ${where}",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "consumer-trace",
+      "problem": "The host now answers a text a view took and then lost (CLOSED_TAKEN, reachable within keryx's 60 s wait) with a JSON-RPC error. keryx's error branch renders every error as 'project_session_send failed: the client refused the request for <project> (-32000: closed: ... whether it was sent is unknown)'. 'refused' and 'whether it was sent is unknown' contradict; a model may read 'refused' and send again.",
+      "impact": "Possible duplicate send by the agent after a view closed mid-delivery; the message text itself carries the truth.",
+      "suggested_fix": "For code -32000 (or any error), say 'the client could not say whether the text reached a session (<message>)' instead of 'refused'.",
+      "evidence": "assistant_chat.rs SendAnswer::Unknown line() writes `error: {code: UNKNOWN_OUTCOME_CODE, message}`; assistant-tools.ts sendResult `outcome.kind === \"error\"` branch.",
+      "confidence": "medium",
+      "reviewer": "review-degradation"
+    },
+    {
+      "id": "W2-03",
+      "severity": "info",
+      "file": "src/assistant/config.ts",
+      "line": null,
+      "quote": "const top = unknownKeys(raw, [\"telegram\", \"deadlineSeconds\", \"breaker\", \"tiers\", \"chat\"], \"config.json\");",
+      "degradation_class": "default-change",
+      "evidence_kind": "base-diff",
+      "publication": "question",
+      "problem": "config.json now gains a top-level `chat` block as soon as the operator saves a chat model (Settings or an in-chat pick, rememberAssistantChatModel). The loader refuses unknown top-level keys, so a keryx built before this change that reads the same file refuses the whole config: an older running assistant then reads no Telegram chat (fail closed: posts nothing, no press counts) and an older session's askViaAssistant falls back to the default deadline. Whether that older keryx can be the one reading the file (Desktop bundles its own keryx; a terminal `keryx` on PATH may be older) is outside the code. If true: minor, the assistant's Telegram relay stops after a chat model is saved until both binaries match.",
+      "impact": "Version skew between Desktop's bundled keryx and the PATH keryx.",
+      "suggested_fix": "Check: with a released keryx (pre-flow-541) run `keryx assistant config show` against a config.json containing {\"chat\":{\"provider\":\"x\",\"model\":\"y\"}} and see whether it is refused.",
+      "evidence": "base parseAssistantConfig unknownKeys list had no `chat`; head adds it; rememberAssistantChatModel writes it.",
+      "confidence": "low",
+      "reviewer": "review-degradation"
+    },
+    {
+      "id": "W2-04",
+      "severity": "info",
+      "file": "src/assistant/process.ts",
+      "line": null,
+      "quote": "reportTelegramState(tick.error === undefined ? (tick.telegram?.state ?? \"not-configured\") : \"not-configured\");",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "consumer-trace",
+      "problem": "The comment says 'A poll that failed before Telegram ran', but tick.error is also set when escalatePending or the sweep throws after the loop is running (process.ts:301-303). Such a poll publishes `not-configured`, so assistantRelayAvailable answers false for that poll and a chat approval raised in that window goes to the chat card only. escalatePending catches most failures itself, so the trigger is an inbox read/write error.",
+      "impact": "Rare: one poll without relay after an inbox I/O error; base reported configured throughout.",
+      "suggested_fix": "Publish the poller's state (or keep the last reported one) when the error came after Telegram ran; reserve `not-configured` for a failure of recoverPending.",
+      "evidence": "process.ts:269-306 read; escalation.ts:557-666 catches send and record failures.",
+      "confidence": "medium",
+      "reviewer": "review-degradation"
+    }
+  ],
+  "prior_dispositions": [
+    { "id": "F-001", "disposition": "closed" },
+    { "id": "F-002", "disposition": "closed" },
+    { "id": "F-004", "disposition": "closed" },
+    { "id": "F-013", "disposition": "closed" },
+    { "id": "F-014", "disposition": "closed" },
+    { "id": "F-015", "disposition": "closed" },
+    { "id": "F-016", "disposition": "closed" },
+    { "id": "F-017", "disposition": "closed" },
+    { "id": "F-027", "disposition": "closed" }
+  ],
+  "inputs_unreadable": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 3 }
+}
+```
+
+Summary: slice-02 read in full. One minor docs/contract drift, three info. All claimed round-1 closures in this slice hold at head.

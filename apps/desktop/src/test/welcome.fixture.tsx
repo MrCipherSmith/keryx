@@ -76,6 +76,18 @@ try {
   configs.showRecentProject(configs.projectTarget(ssh));
   await reload();
   assert.deepEqual(rows().map(row => row.title), ["geekom:/shared"]);
+
+  // Flow 541: the welcome screen opens the assistant chat, with the Keryx mark; without a handler there is no entry.
+  assert.equal(Array.from(host.querySelectorAll("button")).some(element => element.textContent?.trim() === "Assistant"), false);
+  let assistantOpened = 0;
+  await act(async () => {
+    root.render(<Welcome onAddProject={() => {}} onSettings={() => {}} onAssistant={() => { assistantOpened += 1; }} modalOpen={false}
+      saved={configs.projectConfigs()} onOpen={async () => {}} onOpenConfigured={async () => {}} />);
+    await settingsGet();
+  });
+  assert.ok(button("Assistant").querySelector("img.inline-mark"), "the entry shows the Keryx mark");
+  await click("Assistant");
+  assert.equal(assistantOpened, 1);
 } finally {
   await act(() => root.unmount());
   clearMocks();

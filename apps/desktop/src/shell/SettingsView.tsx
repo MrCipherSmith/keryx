@@ -45,6 +45,7 @@ const SETTINGS_TABS = [
   { id: "sessions", label: "Sessions", icon: "chat" },
   { id: "routing", label: "Routing", icon: "branch" },
   { id: "integrations", label: "Integrations", icon: "globe" },
+  { id: "assistant", label: "Assistant", icon: "sparkle" },
   { id: "desktop", label: "Desktop", icon: "settings" },
 ] as const;
 
@@ -88,6 +89,8 @@ interface SettingsViewProps {
   /** The Routing tab's form; absent where no keryx is connected to read and save it (no project open). */
   routing?: ReactNode;
   telegramIntegration?: ReactNode;
+  /** The Assistant tab's content. It talks to the bundled keryx only, so it needs no project open. */
+  assistant?: ReactNode;
   initialTab?: SettingsTab;
 }
 
@@ -99,7 +102,7 @@ function directionalIndex(key: string, index: number, length: number): number {
   return -1;
 }
 
-export function SettingsView({ onBack, agentVersion, integrations, projects, routing, telegramIntegration, initialTab = "appearance" }: SettingsViewProps) {
+export function SettingsView({ onBack, agentVersion, integrations, projects, routing, telegramIntegration, assistant, initialTab = "appearance" }: SettingsViewProps) {
   const prefs = usePrefs();
   const appearance = useAppearanceMode(prefs.theme);
   const palette = appearance === "light" ? prefs.lightPalette : prefs.darkPalette;
@@ -430,6 +433,11 @@ export function SettingsView({ onBack, agentVersion, integrations, projects, rou
             {integrations}
             {tab === "integrations" ? telegramIntegration : null}
             {tab === "integrations" ? <VoiceIntegration /> : null}
+          </div>
+
+          <div {...panel("assistant")}>
+            <h2 className="settings-panel-title">Assistant</h2>
+            {tab === "assistant" ? assistant ?? <p className="settings-row-help">The assistant settings are not available in this window.</p> : null}
           </div>
 
           <div {...panel("desktop")}>

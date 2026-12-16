@@ -6,7 +6,7 @@ import type { AssistantStatusView } from "../platform/assistant";
 let root: Root;
 let host: HTMLElement;
 let React: typeof import("react");
-let AssistantView: typeof import("./AssistantView").AssistantView;
+let AssistantStatus: typeof import("./AssistantStatus").AssistantStatus;
 
 const status: AssistantStatusView = {
   running: true,
@@ -25,7 +25,7 @@ const status: AssistantStatusView = {
 beforeAll(async () => {
   registerDom();
   React = await import("react");
-  AssistantView = (await import("./AssistantView")).AssistantView;
+  AssistantStatus = (await import("./AssistantStatus")).AssistantStatus;
   host = document.createElement("div");
   document.body.append(host);
   root = (await import("react-dom/client")).createRoot(host);
@@ -56,8 +56,8 @@ function setVisibility(state: "visible" | "hidden") {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
 }
 beforeEach(() => { setVisibility("visible"); });
-async function mount(load: () => Promise<AssistantStatusView>, pollMs = LONG) {
-  await React.act(async () => { root.render(<AssistantView load={load} pollMs={pollMs} />); });
+async function mount(load: () => Promise<AssistantStatusView>, pollMs = LONG, visible = true) {
+  await React.act(async () => { root.render(<AssistantStatus load={load} pollMs={pollMs} visible={visible} />); });
   await React.act(async () => { await Promise.resolve(); });
 }
 
@@ -170,10 +170,26 @@ test("a running assistant whose pid is unknown shows Running without a pid", asy
   expect(text).not.toContain("pid");
 });
 
-test("the view is read-only: no form fields and no action beyond Refresh and Retry", async () => {
+test("the side section only reads: no form fields, no action beyond Refresh and Retry, and no read-only phase note", async () => {
   await mount(async () => status);
   expect(host.querySelectorAll("input, textarea, select, form")).toHaveLength(0);
   const labels = Array.from(host.querySelectorAll("button")).map((b) => b.textContent?.trim());
   expect(labels).toEqual(["Refresh"]);
-  expect(host.textContent).toContain("Read-only");
+  expect(host.textContent).not.toContain("Read-only");
+  expect(host.textContent).not.toContain("later phase");
+});
+
+test("a hidden (retained) view does not poll, and showing it again reads once", async () => {
+  let calls = 0;
+  const load = async () => { calls += 1; return status; };
+  await mount(load, 10, false);
+  const afterMount = calls;
+  await pause(80);
+  expect(calls).toBe(afterMount);
+  await React.act(() => root.render(null));
+  // No poll can fire (LONG): only the view being shown again reads.
+  await mount(load, LONG, false);
+  const hidden = calls;
+  await mount(load, LONG, true);
+  await waitFor(() => calls === hidden + 1);
 });

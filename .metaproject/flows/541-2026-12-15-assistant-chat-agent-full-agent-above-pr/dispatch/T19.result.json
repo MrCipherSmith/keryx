@@ -1,0 +1,154 @@
+{
+  "task_id": "task-19",
+  "task_name": "Fix review r2: keryx — deadline recorded at ask, chat model per session with its endpoint, paused-queue wording, in-flight project checks, send_to_project docs",
+  "task_type": "fix",
+  "status": "success",
+  "description": "F-020/F-029: AssistantRequest gains optional deadlineMs, stamped by askViaAssistant with the deadline the session waits with and validated by requestProblems; escalatePending posts and records by min(row.deadlineMs, live) and callbacks' isExpired also takes the row's own deadline, so a raise between ask and post can no longer post or answer a row its session gave up on (lowered values still win). F-006: runAcpServer takes newSessionModel, read on every session/new; acpCommand wires it to readAssistantChatChoice() for --profile assistant. A save made since the last in-chat pick wins; an in-chat pick (saved or not) carries over until such a save. F-037: the chat selection runs on keryx shell's saved endpoint for its provider (baseUrls[provider], else baseUrl when the shell's saved provider is the same) via savedEndpointFor, the rule of review-desk-provider.ts:17; --base-url wins; no new config key. F-028 keryx half: a {queued: true, paused: true} answer gives sent:false, queued:true, paused:true and a note saying the text waits until the operator resumes that project's queue; the unpaused note says it waits until the session is free; the tool description explains paused. F-021/F-035: listProjectsBounded remembers a check in flight per path (per checker) and races that same check instead of starting a new stat; the entry is dropped when it settles. Docs F-005/F-010/F-031: PRD R20/R21/R22, spec 6.1/6.2/6.3/7 and cli-reference (assistant profile, config set row, relay deadline) now carry cancelled, the -32000 unknown-outcome error, the 45 s + 120 s wait, the paused answer, the per-session model read and the endpoint rule; requirements package bumped 0.3.1 -> 0.3.2.",
+  "files_modified": [
+    "src/assistant/types.ts",
+    "src/assistant/store.ts",
+    "src/assistant/answer-provider.ts",
+    "src/assistant/escalation.ts",
+    "src/assistant/callbacks.ts",
+    "src/assistant/telegram-live-fake.test.ts",
+    "src/assistant/chat-relay.test.ts",
+    "src/commands/acp.ts",
+    "src/commands/acp.test.ts",
+    "src/acp/server.ts",
+    "src/acp/server-remember-model.test.ts",
+    "src/acp/assistant-tools.ts",
+    "src/acp/assistant-tools.test.ts",
+    "src/acp/assistant-project-refresh.ts",
+    "docs/requirements/keryx-operator-assistant/prd.md",
+    "docs/requirements/keryx-operator-assistant/specification.md",
+    "docs/requirements/keryx-operator-assistant/README.md",
+    "docs/requirements/keryx-operator-assistant/implementation-plan.md",
+    "docs/docs/cli-reference.md"
+  ],
+  "files_created": [],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass (bun run check:static: eslint .)",
+  "type_check_result": "pass (bun run check:static: tsc --noEmit and tsc -p tsconfig.scripts.json --noEmit)",
+  "test_result": "bun test src/assistant src/commands/assistant.test.ts src/cli.test.ts src/acp/assistant-tools.test.ts src/commands/acp.test.ts src/acp/server-remember-model.test.ts: 519 passed, 0 failed across 27 files. Neighbours src/acp/assistant-leg.test.ts, assistant-profile.test.ts, models.test.ts, server-models.test.ts: 61 passed, 0 failed. bun run docs:check: 67 passed, 0 failed, 0 broken links. 18 new tests and 2 updated ones. Red at HEAD 77c422b46: the 9 source files restored to HEAD (scratchpad script head-check.sh, readAssistantChatChoice stubbed to undefined so acp.test.ts imports), the 5 changed test files gave 82 passed, 17 failed: every new regression test failed for the defect (e.g. record.deadlineMs 600000 vs 120000, press 'Allowed.' vs 'This request has expired.', session/new 'test/test-model' vs 'test/y', make baseUrl undefined, note 'queued behind the running turn ...', 5 stats vs 1); the 3 control tests passed at HEAD as intended (lowered deadline min rule, failed-save in-chat pick carries over, another provider's endpoint never applied / --base-url wins). Sources then restored and the same files re-run green (99 passed). Not run: bun test src/acp in full (child-channel tempRepo tests fail locally on the ~/.git-templates author-email hook, environmental).",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all",
+  "skill_drift": "none",
+  "noticed_not_touched": [
+    {
+      "what": "A text the operator picks in the chat from a provider detected at a probe URL (an Ollama found through --base-url, not saved in auth.json baseUrls) still restarts on the provider's default endpoint: the chat selection keeps no endpoint and the shell rule finds none",
+      "where": "src/commands/acp.ts savedEndpointFor / rememberAssistantChatModel"
+    },
+    {
+      "what": "Clearing chat.provider/chat.model while the chat runs leaves new sessions on the launch model (the selection read at process start), not on keryx shell's current selection, until the process restarts",
+      "where": "src/acp/server.ts startOnRememberedModel"
+    }
+  ],
+  "assumptions": [
+    "The 'package version' to bump is the requirements package (docs/requirements/keryx-operator-assistant, all four files 0.3.1 -> 0.3.2), not package.json",
+    "askViaAssistant stamps the deadline it waits with over any deadlineMs the caller's request already carried, since that is the value the session actually waits with"
+  ],
+  "behavior_changes": [
+    {
+      "description": "Which model a new assistant chat session starts on: chat.provider/chat.model read now when they changed since the last in-chat pick on this process; otherwise the in-chat pick (also when its save failed); otherwise the launch model. A configured model is bound even when the model list does not name it; one that cannot be bound starts the session on the pick or launch model with a stderr line 'acp: the configured model X cannot run (...)'.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": [
+        "config always wins over an in-chat pick (rejected: an in-chat pick whose save failed would not carry over, against the operator's 'an in-chat pick still carries over')",
+        "require the configured model to be in the listed choices (rejected: startup accepts any configured pair, and a slow list would silently drop the save)"
+      ]
+    },
+    {
+      "description": "The assistant chat's model runs on keryx shell's saved endpoint for its provider (baseUrls[provider], else baseUrl when the shell's saved provider is the same one), at start and for every new session; --base-url wins. No chat.baseUrl key was added, so an endpoint the picker found by probing but never saved is not kept.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": [
+        "save the choice's baseUrl as a new chat.baseUrl key (rejected per the premise judge: the existing review-desk-provider rule needs no new config key)"
+      ]
+    },
+    {
+      "description": "project_session_send result wording: an unpaused queued text gets the note 'waits in the queue of the session in <path> until that session is free (its running turn or command ends); it is sent then, and is lost if the session closes first'; a paused one gets paused: true and 'waits in the paused queue of the session in <path>; it is not sent until the operator resumes that project's queue, and is lost if the session closes first'. The tool description explains paused: true.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": [
+        "refuse a send into a paused queue as not-ready (rejected: the cross-task contract fixes the answer as {queued: true, paused: true})"
+      ]
+    },
+    {
+      "description": "A request row the asking session gave up on before the assistant posted it is now closed dropped (deadline-passed-before-send) even when deadlineSeconds was raised in between, instead of being posted; request files carry an optional deadlineMs field (older rows without it keep the previous behaviour).",
+      "user_visible": true,
+      "needs_operator": false,
+      "alternatives": [
+        "correct only the record comment (F-029's second option; rejected: the dispatch asks for the stamped deadline)"
+      ]
+    }
+  ],
+  "not_touched": [
+    {
+      "path": "src/assistant/process.ts",
+      "reason": "no change needed: it still passes the live deadline to escalatePending and the poller; escalation and callbacks now take the shorter of that and the row's stamped deadline"
+    },
+    {
+      "path": "src/assistant/broker.ts",
+      "reason": "no change needed: submitRequest validates through store.ts requestProblems, where the deadlineMs check was added"
+    }
+  ],
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "followed"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "followed"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "followed"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "followed"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "followed"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "followed"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "followed"
+    },
+    {
+      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
+      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/cli-interface-design.mdc",
+      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+      "how": "read"
+    }
+  ],
+  "notes": "Tests per finding: F-020 (+F-029) -> src/assistant/telegram-live-fake.test.ts describe 'F-020: the deadline is the one the session asked with' (gave-up row not posted after a raise; row asked under 120 s posted after raise records 120 s and a press at 200 s expires; row deadline judged on a press with a record lacking deadlineMs; lowered min rule control; bad deadlineMs refused) and chat-relay.test.ts R9 key list updated. F-006 -> src/acp/server-remember-model.test.ts describe 'newSessionModel: ...' (save applies to next session and its turns; pick carries over then a later save wins, also back to launch; failed-save pick carries over (control); configured model bound with its endpoint off-list; unbindable configured model falls back with stderr). F-037 -> src/commands/acp.test.ts F-064 describe (baseUrls endpoint at restart; same-provider saved baseUrl; other provider's endpoint never applied and --base-url wins (control); readAssistantChatChoice). F-028 -> src/acp/assistant-tools.test.ts F-004 describe (paused answer and note; description; unpaused note updated). F-021 (+F-035) -> F-027 describe (5 calls start 1 check for a hung path, a new one after it settles; an in-flight check answering inside a later deadline gives that call a fresh state with 1 check). F-005/F-010/F-031 -> docs, docs:check green. suggested_fix diverged: F-021 - the finding suggested answering stale at once for a path in flight; F-035's variant (reuse the in-flight check and race it against the new deadline) was taken, so a mount that recovers gives a fresh answer; no per-call concurrency cap was added (the in-flight memo already bounds held workers to one per unanswered path). suggested_fix diverged: F-006 - instead of clearing the remembered pick on a Settings save, the server compares the configured value with the one read right after the last pick. The acpCommand wiring line (newSessionModel: () => readAssistantChatChoice()) is not covered by a test (acpCommand reads process stdin and the real config dir); readAssistantChatChoice and the server seam are. The Desktop half of F-028 (answering paused: true) is T20's; this task only reads the field. CLAUDE-level: no git stash, no git add, no commit; apps/desktop and .metaproject/reviews untouched."
+}

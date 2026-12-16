@@ -1,0 +1,318 @@
+[
+ {
+  "id": "F-003",
+  "severity": "major",
+  "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+  "line": null,
+  "quote": "    const path = newProject.trim();",
+  "problem": "A per-project override is keyed by whatever path is typed. Nothing checks it against the projects Desktop or keryx knows, nothing normalizes it (trailing slash, `~`, symlinked path), and keryx's loader stores the key verbatim (rights.ts:106-111) and looks it up by exact match (rights.ts:176 `rights.projects[project]?.[cls]`).",
+  "impact": "Trigger: the operator adds '/Users/me/work/api/' (trailing slash) or '~/work/api', or mistypes the path, sets project-shell to never and saves. Outcome: 'Rights saved.' appears and the override is listed under that key, but requests from /Users/me/work/api get the all-projects level; nothing on screen says the override matches no project. Nielsen #5 (error prevention) and #6 (recognition over recall: the registered projects are known, the operator must recall a path).",
+  "suggested_fix": "Offer the registered projects (the rail's list / `keryx projects` registry) as the choices, with free entry as a fallback that is normalized (resolve `~`, strip a trailing slash) and marked 'not a registered project' when it matches none; show each override's project name next to its path in the scope select.",
+  "evidence": "RightsEditor.tsx addProject: `const path = newProject.trim(); if (!path) return; ... setScope(path)` with the input `placeholder=\"/path/to/project\"`; rightsDocument writes the key as is. src/assistant/rights.ts:106-111 copies project keys without checks; :176 exact lookup. Not rendered in the t14 screenshots (t14-8 stops above the Rights section).",
+  "confidence": "medium",
+  "reviewer": "review-ui-ux",
+  "dedupe_key": "assistant-rights-free-text-project-key",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/assistant/settings/RightsEditor.tsx:106 (addProject)"
+   ],
+   "enumeration_method": "keryx ctx rg for path entry in apps/desktop/src/assistant (placeholder=\"/path, newProject): the rights editor's add-project input is the only free-typed project path in the slice; the chat's send_to_project takes its project from projects_list, not from typing."
+  },
+  "source_id": "review-ui-ux-w2/UX-103",
+  "global_id": "flow541-assistant-chat-r1#F-003"
+ },
+ {
+  "id": "F-005",
+  "severity": "major",
+  "file": "apps/desktop/src-tauri/src/projects.rs",
+  "line": null,
+  "quote": "        let (changed, label) = switch_project_view(app, &owner, &identity, false)?;",
+  "problem": "send_to_project shows the target project from the chat owner's view 'exactly as a rail switch from that view would': a project not in front anywhere is added to (or moved into) the owner's window and activated, and `bring_to_front` hides the previous view (projects.rs bring_to_front: `view.hide()`). The owner is the view the operator is chatting in, so the assistant chat itself is hidden mid-turn. Its approval cards keep rendering inside that hidden webview: AssistantChat gates them on `visible`, which App.tsx derives from the webview's own React state (`visible={view === \"assistant\"}`), still true in the hidden webview. The rail's Assistant button carries no attention state (project rail items do, via `activity`), and the Telegram relay leg is absent when the assistant daemon is stopped or Telegram is not configured, which is the state in every t14 screenshot.",
+  "impact": "Trigger: in a project window's Assistant view (or the welcome-screen assistant), the operator asks the assistant to send to a project that is not in front (e.g. 'tell B to run the tests, then tell C'). After the first approval, the window switches to B. Outcome: the assistant's reply and its next gated call's approval card are drawn in the now-hidden chat view; the turn waits on a card the operator cannot see, with no badge, toast or banner on B. The operator has to guess to go back to Assistant (and from B's rail that attaches a different view, which recovers the card only via pendingRequests). Nielsen #1 (visibility of system status) and #3 (user control: the window navigated without the operator asking for navigation).",
+  "suggested_fix": "Do not take the chat's own screen away: when the owner view is showing the assistant, open the target in the background of the owner's window (activate it only if the operator asked), or in a window of its own, and keep the owner in front; or, if focusing the target is kept, bring the owner back after the delivery report. Independently, give the rail Assistant button an attention state (a count or the 'action' marker project rail items use) while the chat has a pending permission/ask or a running turn, so a hidden chat is never silent. Record the choice in the plan's state x event matrix (a 'send_to_project switches the window' column).",
+  "evidence": "projects.rs show_project_for_assistant -> switch_project_view(app, &owner, ...) -> `None => add_view(app, &window, ...)` / `Some((view, false, _)) => move_view(...)` then activate_project -> bring_to_front, which hides `previous` (projects.rs:612-616 at head). AssistantChat.tsx:70 `const permission = visible && status.kind === \"ready\" ? chat.permissions[0] : undefined;` with App.tsx:1064-1065 `visible={view === \"assistant\"}` (React state of the hidden webview). AppShell.tsx:362-366 rail Assistant button has no activity/attention output, unlike project rail items (AppShell.tsx:300 ACTIVITY_LABEL). Plan state x event matrix covers 'switch project' by the operator only. Not reproduced on a native render: the t14 run is browser dev mode, where open-failed is returned instead (t14-5), so the native path is read from code.",
+  "confidence": "medium",
+  "reviewer": "review-ui-ux",
+  "dedupe_key": "assistant-send-to-project-hides-chat",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src-tauri/src/projects.rs:1024 (show_project_for_assistant -> switch_project_view in the owner's window)",
+    "apps/desktop/src-tauri/src/projects.rs:612-616 (bring_to_front hides the owner view)",
+    "apps/desktop/src/assistant/AssistantChat.tsx:70-74 (permission/ask cards only inside the owner webview)",
+    "apps/desktop/src/App.tsx:1064-1065 (visible from React view state, not on-screen state)",
+    "apps/desktop/src/shell/AppShell.tsx:362-366 (rail Assistant button: no attention state)"
+   ],
+   "enumeration_method": "keryx ctx rg `show_project_for_assistant` over apps/desktop/src-tauri/src: one caller (assistant_chat.rs:428, assistant_send_to_project). Then every surface that could show a pending assistant request was listed: AssistantChat dialogs (AssistantChat.tsx), the rail Assistant button (keryx ctx rg `rail-btn|activity` in AppShell.tsx: activity only on project items), the macOS session menu (reads ProjectWindows, which the assistant channel never enters per assistant_chat.rs header), and the Telegram relay leg (plan.md item 2: unavailable when the daemon is stopped or Telegram is unconfigured)."
+  },
+  "source_id": "review-ui-ux-w1/UX-001",
+  "global_id": "flow541-assistant-chat-r1#F-005"
+ },
+ {
+  "id": "F-006",
+  "severity": "major",
+  "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+  "line": null,
+  "quote": "Ok(AssistantStartInfo { start: info, attached: true, pending_requests: inner.pending.snapshot() })",
+  "problem": "Takeover re-executes a non-idempotent `send_to_project` that the previous owner is still running. `PendingRequests` keeps an agent request until a client *response* line passes through `assistant_acp_send`. For `send_to_project`, the old owner's response is only written after `assistant_send_to_project` finishes, which can take up to 45 s. A view that attaches in that window gets the request in `pending_requests`, and useAssistantChat.ts replays it (`for (const line of start.pendingRequests) client.handleLine(line);`). That calls `answerSendToProject`, which calls `assistant_send_to_project` again. Nothing cancels the old owner's call: its owner check passed at entry, and drop(client) only closes the JS client. So the old owner's delivery still completes; its answer is then refused with NOT_OWNER. The new owner queues a second delivery of the same text behind it. Second path to the same duplicate: `attach` sets the new owner before the snapshot is taken. A request line that arrives between the two is emitted live to the new owner, which is already listening, and is also in the snapshot, so the new owner handles it twice.",
+  "impact": "Trigger: a second view opens the assistant view (\"the chat is taken over when the view opens\", journal T11 answer 1) or presses \"Use here\" while a send_to_project is in flight. That window runs from the operator approving the send until the target session takes the text: project open, keryx start, readiness, up to 45 s. Outcome: the target project's session gets the same prompt twice, as two turns or turn plus queue, and acts on it twice (for example \"run the tests\" or a write the operator approved once). keryx gets one answer, so nothing reports the duplicate. The dev bridge mirror has the same defect (`pendingRequests: [...assistantChat.pending.values()]`).",
+  "suggested_fix": "Make send_to_project exactly-once per JSON-RPC id in the host, not in whichever view answers. Option A (preferred): pass the request id to `assistant_send_to_project`. Record it in `ChatInner` as in-progress and leave in-progress ids out of `pending.snapshot()`. On completion the host writes the JSON-RPC response to the process stdin itself (via `state.session(CHANNEL)` and `send_line`) and removes the pending entry, so the answer no longer depends on the current owner. Option B: keep a map from request id to the shared waiter. A second `assistant_send_to_project` for an id already in flight joins the first waiter instead of queuing a new delivery. For the attach window, take the snapshot in the same critical section as `attach`, or dedupe by request id in the client before dispatching `onRequest`. Mirror the fix in dev/bridge.ts. Add a test: attach a second owner while a delivery for request id X waits, replay pendingRequests, and assert the target view's line holds one delivery.",
+  "evidence": "assistant_chat.rs: `note_agent_line` keeps `(Some(_), Some(id))` requests until `note_client_line` sees a response; the only caller of `note_client_line` is `assistant_acp_send` (owner-only). `assistant_send_to_project` checks the owner only at entry (`if app.state::<AssistantChat>().owner().as_deref() != Some(webview.label())`) and then waits on `waiter.recv_timeout(DELIVERY_TIMEOUT)`. In `assistant_acp_start`, `attach(&label)` runs before `start_or_attach` and the snapshot is taken afterwards under a second lock. useAssistantChat.ts:228-230 routes SEND_TO_PROJECT_METHOD to `answerSendToProject(params, host.sendToProject)`. Line 308 replays `start.pendingRequests` through `client.handleLine`, and `onMessage` (line 237) handles live lines from before `host.start()` resolves. `drop()` (line 144) closes the client but cannot cancel the pending Tauri invoke. `queue_delivery` has no dedupe by request id: each call gets a fresh `next_delivery`. dev/bridge.ts:613 hands over `assistantChat.pending` the same way.",
+  "confidence": "high",
+  "reviewer": "review-highload",
+  "dedupe_key": "assistant-send-to-project-replayed-on-ownership-handover",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src-tauri/src/assistant_chat.rs:378",
+    "apps/desktop/src-tauri/src/assistant_chat.rs:364",
+    "apps/desktop/dev/bridge.ts:613",
+    "apps/desktop/src/assistant/useAssistantChat.ts:308"
+   ],
+   "enumeration_method": "Every producer of the handed-over request set: grep for `pending_requests`/`pendingRequests` across apps/desktop (the Rust snapshot at assistant_chat.rs:378, the bridge mirror at dev/bridge.ts:613, the single consumer at useAssistantChat.ts:308). Every non-idempotent request in that set: grep for `onRequest =` in useAssistantChat.ts, where only SEND_TO_PROJECT_METHOD has a side effect outside the client; permission and ask requests only raise cards. The attach-before-snapshot ordering exists only in assistant_chat.rs:364-378. bridge.ts sets owner and snapshot synchronously in one call, so there the attach window does not apply, only the in-flight replay."
+  },
+  "source_id": "review-highload-w2/F-001",
+  "global_id": "flow541-assistant-chat-r1#F-006"
+ },
+ {
+  "id": "F-007",
+  "severity": "major",
+  "reviewer": "review-logic",
+  "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+  "line": null,
+  "quote": "for (const line of start.pendingRequests) client.handleLine(line);",
+  "problem": "A `_keryx/assistant/send_to_project` request that the old owner is still forwarding is handed to the new owner, which forwards it again. The project session then gets the same text twice. The host keeps every agent->client request in `PendingRequests` until a client response with the same id passes through `assistant_acp_send` (assistant_chat.rs `note_agent_line` / `note_client_line`). The old owner's forward (`answerSendToProject` -> `assistant_send_to_project`) waits up to 45 s for the project view's session to take the text, so for all that time the request stays pending. When another view calls `assistant_acp_start`, it gets the request in `pendingRequests`. `connect` replays that request into its new client, and `client.onRequest` sends SEND_TO_PROJECT_METHOD straight to `answerSendToProject(params, host.sendToProject)`. Nothing checks whether the request is already being handled. `queue_delivery` (assistant_chat.rs) does not deduplicate either, so a second delivery is queued for the same project view. The old owner's forward still completes: its delivery goes out, and only its reply is dropped (`AcpClient.reply` returns when `closed`). The AssistantChat.dom.test.tsx handoff test covers only a `session/request_permission` card, which the old view displays but does not act on, so it cannot see this.",
+  "impact": "Silent wrong result: the project's agent runs the instruction twice. The second copy is queued behind the first turn (`deliverToSession` -> `queuePrompt`, answered `queued: true`), for example running the tests twice, or committing or pushing twice. keryx sees one successful answer, from the new owner, so neither the operator nor the assistant learns that a duplicate went out. Repro: (1) In project window P1, the assistant chat runs `project_session_send` to project /dev/beta, which is closed; the operator approves. (2) Desktop opens /dev/beta's window (project-2) and brings it forward while its keryx starts. (3) In that window the operator clicks the Assistant rail item, which mounts AssistantView -> `connect` -> `assistant_acp_start`. project-2 becomes the owner, and the start answer carries the unanswered send_to_project line. (4) project-2's client forwards it again, and a second delivery is queued for project-2's own session. (5) When the session is ready, `useAssistantDeliveries` takes the first delivery and then the second: the text is submitted twice.",
+  "suggested_fix": "Never hand over a request whose answer is already in progress. Option A, in Rust: pass the JSON-RPC request id to `assistant_send_to_project`. Record it as claimed in `ChatInner` and leave claimed ids out of `pending.snapshot()`. When the forward completes, have Rust write the response line to keryx itself, so the answer is not lost if the caller is no longer the owner (and it frees the id). Option B, the smaller change: deduplicate in `queue_delivery` by the agent request id, so the second forward attaches to the first delivery's waiter instead of queuing a new one. Add a test to AssistantChat.dom.test.tsx: fake.request(send_to_project) with `sendToProject` held, mount a second view, release the hold, and assert `fake.forwarded` has length 1 and keryx got exactly one answer.",
+  "evidence": "Read at head: apps/desktop/src-tauri/src/assistant_chat.rs:96-130 (a request is kept until a client response with the same id; only $/cancel_request or a response removes it), :376-378 (an attach returns `pending.snapshot()`), :236-248 (`queue_delivery`, no dedup), :421-444 (the owner is checked only on entry; it waits `DELIVERY_TIMEOUT` = 45 s). apps/desktop/src/assistant/useAssistantChat.ts:228-230 (send_to_project goes straight to `answerSendToProject`) and :308 (pending lines are replayed). apps/desktop/src/assistant/sendToProject.ts:52-53 (awaits the host forward). apps/desktop/src/acp/client.ts:143 (`if (this.closed) return;`: after `drop`, the old owner's reply is discarded, but its forward has already been made). apps/desktop/src/session/agentRequests.ts:24,33,38: the only other requests the chat answers are prepare_review (not passed here), request_permission and ask_user, which raise dialogs and act on nothing until the operator answers. Test gap: AssistantChat.dom.test.tsx 'AC9: an approval card shows in the chat ... handed to the next view' hands over only a permission request.",
+  "confidence": "high",
+  "location_class": "in-diff",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/assistant/useAssistantChat.ts:228",
+    "apps/desktop/src/assistant/useAssistantChat.ts:308",
+    "apps/desktop/src-tauri/src/assistant_chat.rs:378"
+   ],
+   "enumeration_method": "Listed every agent->client method the chat client answers (useAssistantChat.ts onRequest -> SEND_TO_PROJECT_METHOD, or answerAgentRequest, whose branches are agentRequests.ts:24/33/38). Only send_to_project has a side effect before an operator answer. Then listed every path that gives a pending request line to a client: the attach branch of assistant_acp_start is the only reader of pending.snapshot(), and connect line 308 is its only consumer."
+  },
+  "dedupe_key": "assistant-send-to-project-replayed-on-ownership-handover",
+  "source_id": "review-logic-w5/F-001",
+  "global_id": "flow541-assistant-chat-r1#F-007"
+ },
+ {
+  "id": "F-008",
+  "severity": "major",
+  "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+  "line": null,
+  "quote": "let queued = app.state::<AssistantChat>().inner.lock().unwrap().queue_delivery(&target, text, new_session.unwrap_or(false));",
+  "problem": "An in-flight `_keryx/assistant/send_to_project` stays in the pending-request snapshot. When another view attaches with assistant_acp_start, it gets the request (assistant_chat.rs:378 `pending_requests: inner.pending.snapshot()`), replays it (useAssistantChat.ts:308 `client.handleLine(line)` -> onRequest -> answerSendToProject) and calls assistant_send_to_project again. The old owner's call checked ownership only at entry and keeps going. queue_delivery queues a second delivery with a new id and the same text, and nothing dedupes by the agent request id. The dev bridge does the same (bridge.ts:613 hand-over, bridge.ts:727 new delivery id).",
+  "impact": "One approval of a write-risk project_session_send submits the prompt to the project session twice. The second copy starts a turn or is queued behind the first, with no second approval, so a command such as 'run the migration' runs twice. keryx sees one answer and reports one send.",
+  "suggested_fix": "Pass the agent's JSON-RPC request id from client.onRequest through answerSendToProject and assistantSendToProject into assistant_send_to_project. Keep in ChatInner an in_flight map from rpc id to a shared outcome. A call whose id is already in flight waits on that outcome instead of queueing a new delivery, and the entry is removed once answered. Do the same in bridge.ts assistantSendToProject. Alternatively, let Rust answer send_to_project itself so it never depends on the owning view. Add a test: queue as project-1, attach project-2, replay the pending line, and assert one delivery.",
+  "evidence": "Traced at head 170188e42: assistant_chat.rs:378 hands the snapshot to the new owner. assistant_chat.rs:422 checks the owner once, at entry. assistant_chat.rs:432 queue_delivery assigns next_delivery+1 with no request-id key. assistant_acp_send refuses a detached view, so the old owner can never answer and the request stays pending. useAssistantChat.ts:228-230 routes SEND_TO_PROJECT_METHOD to answerSendToProject with no UI step. useAssistantChat.ts:308 replays start.pendingRequests. useAssistantDeliveries.ts takes deliveries FIFO without dedupe. show_project_for_assistant switches the owner's window to the target, so the operator lands on the target project and opening its Assistant view is the natural next step while its session starts.",
+  "confidence": "medium",
+  "reviewer": "review-security-code",
+  "dedupe_key": "assistant-send-to-project-replayed-on-ownership-handover",
+  "blocking_merge": false,
+  "location_class": "in-diff",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src-tauri/src/assistant_chat.rs:378",
+    "apps/desktop/src-tauri/src/assistant_chat.rs:432",
+    "apps/desktop/dev/bridge.ts:613",
+    "apps/desktop/dev/bridge.ts:727",
+    "apps/desktop/src/assistant/useAssistantChat.ts:308"
+   ],
+   "enumeration_method": "Ran `keryx ctx rg 'pendingRequests|pending_requests|send_to_project|assistantSendToProject'` over apps/desktop/src/assistant, src-tauri/src and dev/bridge.ts. Two hosts implement the hand-over (Rust assistant_acp_start, bridge.ts assistantChatStart), two implement queueing (Rust queue_delivery, bridge.ts assistantSendToProject), and there is one consumer that replays (useAssistantChat.ts:308). Permission and ask requests handed over the same way are not in the class: the detached view cannot answer them, so nothing runs twice."
+  },
+  "source_id": "review-security-code-w2/SEC-001",
+  "global_id": "flow541-assistant-chat-r1#F-008"
+ },
+ {
+  "id": "F-009",
+  "severity": "major",
+  "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+  "line": null,
+  "quote": "for (const line of start.pendingRequests) client.handleLine(line);",
+  "problem": "On attach, the new owner replays every pending agent request from the host's snapshot. That snapshot still holds a `_keryx/assistant/send_to_project` the previous owner is still executing: its host call passed the owner check at entry and keeps waiting on delivery d1, and the detached view can never send its answer. `client.onRequest` routes SEND_TO_PROJECT_METHOD straight to `answerSendToProject(params, host.sendToProject)`. There is no dialog and no request-id dedupe, so a second `assistant_send_to_project` queues delivery d2 with the same text, and `useAssistantDeliveries` takes both in FIFO order.",
+  "impact": "Trigger: while an approved project_session_send waits for the target's session (up to 45 s, typically the target project's keryx start-up), the operator opens the Assistant view in another webview. That webview is often the target project itself, which show_project_for_assistant has just brought forward. AssistantView auto-attaches a visible detached view. Outcome: the project session receives the prompt twice. The second submission runs with no operator approval, and keryx reports one send.",
+  "suggested_fix": "Pass the JSON-RPC request id (already the third onRequest argument) through answerSendToProject \u2192 Forward \u2192 assistantSendToProject \u2192 assistant_send_to_project. The host then keeps an in-flight map from request id to a shared outcome, so a replay joins the first wait and queues no new delivery. Alternatively, drop in-flight send_to_project lines from pendingRequests and have the host answer keryx itself when the delivery reports. Add a hook test: a fake host whose start() returns an in-flight send_to_project line must produce exactly one sendToProject call per request id. Mirror the fix in dev/bridge.ts.",
+  "evidence": "Head 170188e42. useAssistantChat.ts:228 routes SEND_TO_PROJECT_METHOD to answerSendToProject with no admit or dialog step. useAssistantChat.ts:308 replays start.pendingRequests. AssistantView.tsx calls attach() when a detached view becomes visible. assistant_chat.rs:378 returns pending.snapshot() to the new owner. assistant_chat.rs:392 refuses sends from a non-owner, so the old answer never reaches keryx and the line stays pending. assistant_chat.rs:422 checks ownership once, at entry. assistant_chat.rs:432 queue_delivery mints a new delivery id with no request-id key. Every other handed-over request goes through agentRequests.ts answerAgentRequest, which raises a dialog or answers cancelled or method-not-found, so replaying it is idempotent. This is the same defect as review-security-code-w2 SEC-001.",
+  "confidence": "medium",
+  "reviewer": "review-security-code",
+  "dedupe_key": "assistant-send-to-project-replayed-on-ownership-handover",
+  "blocking_merge": false,
+  "location_class": "in-diff",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/assistant/useAssistantChat.ts:308",
+    "apps/desktop/src/assistant/useAssistantChat.ts:228",
+    "apps/desktop/src-tauri/src/assistant_chat.rs:378",
+    "apps/desktop/src-tauri/src/assistant_chat.rs:432",
+    "apps/desktop/dev/bridge.ts:613"
+   ],
+   "enumeration_method": "keryx ctx rg 'SEND_TO_PROJECT_METHOD|handleLine|pendingRequests' over useAssistantChat.ts and dev/bridge.ts, plus a full read of assistant_chat.rs. Two producers hand pending requests to a new owner: the Rust snapshot at :378 and the dev bridge at :613. There is one consumer replay at useAssistantChat.ts:308. Of the two onRequest branches at :228, only send_to_project has a side effect before it answers. answerAgentRequest's branches (prepare_review is not wired here, request_permission and ask_user raise dialogs) are idempotent on replay."
+  },
+  "source_id": "review-security-code-w3/SEC-W3-001",
+  "global_id": "flow541-assistant-chat-r1#F-009"
+ },
+ {
+  "id": "F-010",
+  "severity": "major",
+  "file": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+  "line": null,
+  "quote": "  const changed = (field: Field) => normal(field, draft[field]) !== \"\" && normal(field, draft[field]) !== normal(field, saved[field]);",
+  "problem": "A blank field is deliberately not a change (the verbs cannot clear a value), but the screen does not say so. Once cleared, `changed()` is false, so the hint falls back to the generic help instead of 'Saved: X', and the input shows its placeholder: Topic name shows 'Default' under the help 'Blank: the default, <hostname> assistant.'; Chat id and Allowed user ids show 'Not set'; Deadline shows empty under 'Default: 120'. Save stays disabled when nothing else changed, with no reason given; when another field changed, Save runs and the cleared field keeps its blank draft after the read-back (only `done` fields are refreshed).",
+  "impact": "Trigger: the operator clears the saved topic 'Ops' to return to the default, as the hint invites, and saves together with a new chat id. Outcome: the screen shows Topic name blank with 'Default' and the help 'Blank: the default'; keryx still has 'Ops' and the assistant keeps writing there. Same with a cleared chat id ('Not set' shown, still set) or deadline (help says 120, saved 600). Nielsen #1 (status), #5 (error prevention); AC11's 'keeps the previously saved values on screen' fails for this path.",
+  "suggested_fix": "Treat blank as 'keep saved' visibly: when the draft is blank and a saved value exists, show the hint 'Saved: Ops. A blank field keeps it.' and put the saved value in the placeholder, or restore the saved value on blur. For the topic either add an unset path (`config set telegram.topicName` with an empty value meaning unset, validated in the CLI) or reword the help to 'Not set: the default, <hostname> assistant' so it does not promise that blanking resets it.",
+  "evidence": "TelegramSection.tsx:84 `changed` excludes blank; `hint = (field, help) => (config && changed(field) ? `Saved: ...` : help)`; Topic hint text 'The forum topic the assistant writes in. Blank: the default, <hostname> assistant.'; placeholders 'Default' / 'Not set'; save() refreshes only `done` steps. ModelTimingSection.tsx `const changed = (key: AssistantConfigKey) => draft[key].trim() !== \"\" && draft[key].trim() !== saved[key];` with deadline help 'Default: 120, at most 3600.' CLI src/commands/assistant.ts:257-264 set-topic requires one positional and has no unset form. Screenshot t14-8: Topic name field blank with 'Default' placeholder and the 'Blank: the default' help (the state a cleared field would also show).",
+  "confidence": "high",
+  "reviewer": "review-ui-ux",
+  "dedupe_key": "assistant-settings-blank-field-reads-as-unset",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/assistant/settings/TelegramSection.tsx:84 (chat, users, topic via changed/hint)",
+    "apps/desktop/src/assistant/settings/ModelTimingSection.tsx changed/hint (deadlineSeconds; the tier selects cannot be blank)"
+   ],
+   "enumeration_method": "Every editable field in apps/desktop/src/assistant/settings: the SettingsField children in TelegramSection.tsx (token, chat, users, topic) and ModelTimingSection.tsx (triage, judgement, deadline), plus RightsEditor selects. Token is write-only (blank means no change and the UI says 'Enter a new token to replace the saved one'); the tier selects and rights selects have no blank value except the explicit inherit option; the four text/number fields above share the defect."
+  },
+  "source_id": "review-ui-ux-w2/UX-102",
+  "global_id": "flow541-assistant-chat-r1#F-010"
+ },
+ {
+  "id": "F-011",
+  "severity": "major",
+  "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+  "line": 86,
+  "quote": "await api.rightsSet(rightsDocument(draft, view.outcome === \"ok\" ? view.rights : null));",
+  "problem": "Settings \u2192 Assistant writes whole values built from what it read when the tab loaded, with no check that the file is still at that revision. The rights editor sends `rightsDocument(draft, base)`: the draft, plus the non-edited keys (breaker, deadlineSeconds) copied from the loaded `view.rights`, and no revision. rights-write.ts replaces the file and sets `revision` one above whatever is on disk: \"any `revision` in the input is replaced\". Its lock serialises the counter, not the content. The editor already holds `view.revision` but never sends it. Telegram has the same shape: a chat id change calls `api.setChat(chatId, users)` with `users` taken from the draft initialised at load, even when the operator did not touch that field (TelegramSection.tsx:112).",
+  "impact": "Trigger: two editors of the same file. The tab exists in every project window's Settings and on the welcome screen, so Desktop alone can have two open, and `keryx assistant rights set` / `telegram set-users` from a terminal is another. Window A saves a change: for example a class set to `never` for a project, or a user id removed from the allowed list. Window B, loaded earlier, then saves any other edit. A's change is overwritten without notice: the class goes back to its old level, or the removed user is put back in `allowedUserIds` and can press approval buttons again. The breaker and deadline keys in rights.json revert the same way. B reads back its own document and reports success; A still shows its now-false view.",
+  "suggested_fix": "Make the writes conditional. Send the loaded revision (rights: `view.revision`) and have `rights set` refuse when the file is not at that revision (a new `expectRevision` field or flag, checked inside the existing lock in rights-write.ts). Show the refusal as \"The rights changed since this tab loaded\" with a reload. For set-chat, re-read `config show` right before the write and send the stored `allowedUserIds` unless the operator changed that field, or add a CLI verb that sets the chat id alone. Add a test in which the fake api's stored revision moves between load and save and the save is refused.",
+  "evidence": "RightsEditor.tsx:717-724 loads `view`, `saved` and `draft` once, plus after its own save. :86 writes without a revision. rightsDraft.ts:70-76 drops `revision` and keeps `base`'s other keys. src/assistant/rights-write.ts:13-15 (revision one above the file it replaces, input revision replaced) and :104 (`withFileLock` covers the read-modify-write of the counter only). keryx ctx rg for `expect|if-revision|base-revision|--revision` in src/commands/assistant.ts and rights-write.ts: no match. TelegramSection.tsx:984-994 initialises the draft once (`initialized`), and :1023/:112 sends `userIdsOf(draft.users)` with the chat id. The plan and acceptance criteria do not address concurrent editors (no match for revision, stale or concurrent).",
+  "confidence": "high",
+  "reviewer": "review-highload",
+  "dedupe_key": "assistant-settings-stale-whole-value-overwrite",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/assistant/settings/RightsEditor.tsx:86",
+    "apps/desktop/src/assistant/settings/rightsDraft.ts:76",
+    "apps/desktop/src/assistant/settings/TelegramSection.tsx:112"
+   ],
+   "enumeration_method": "Every write in AssistantSettingsApi (settings/api.ts:1173-1187), checked for whether it carries values the operator did not change. configSet: one changed key, and the CLI does a locked read-modify-write per key, so not affected. setToken, setTopic, setUsers: the changed field itself, not affected. setChat: chat id plus the loaded user list, affected. rightsSet: the whole document plus the loaded base keys, affected."
+  },
+  "source_id": "review-highload-w3/F-002",
+  "global_id": "flow541-assistant-chat-r1#F-011"
+ },
+ {
+  "id": "F-012",
+  "severity": "major",
+  "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+  "line": 225,
+  "quote": "return typeof sid === \"string\" && sid === l.sessionId ? sid : null;",
+  "problem": "On a takeover, agent\u2192client requests that arrive before the chat's session id is set are answered `cancelled`. `connect` subscribes and calls `host.start()`. In the host, `attach` makes this view the owner, so every agent line from that moment is emitted to it, and `onMessage` hands each one to `client.handleLine` straight away (line 238). `l.sessionId` is assigned only after `initialize` answers: line 278 (`l.sessionId = stored`) and line 301 are the only assignments, both after the `await` at line 263. For a view that never held the chat, or that last held another session id, `l.sessionId` is null or stale in that window. So `admit` returns null, and `answerAgentRequest` answers `session/request_permission` with `{outcome: cancelled}` and `_keryx/ask_user` with `cancelled`. This view is now the owner, so `assistant_acp_send` passes the reply to keryx.",
+  "impact": "Trigger: a second window opens the Assistant view, or a view presses Use here, while the chat's turn runs, and keryx raises a permission or ask_user request between the attach and the `initialize` answer. That is one round trip normally, and up to `initializeTimeoutMs` (30 s) when keryx is slow. Outcome: the request is refused as if the operator had cancelled it. No card is ever shown: the reply also removes it from the host's pending set, so the `pendingRequests` replay at line 308 cannot bring it back. The turn goes on without the approved tool, or ends on the cancelled question. This is a different failure from slice-03's attach-window duplicate (assistant-takeover-replays-inflight-send-to-project): there the line is handled twice, here it is refused once.",
+  "suggested_fix": "Know the session before any request can arrive. Read `host.sessions.read()` and set `l.sessionId` to it before `host.listen`/`host.start` (a fresh session is created only when there is no stored one, so no turn can be running then). Or buffer every agent\u2192client request that arrives while `!l.initialized || !l.sessionId`, and replay the buffer after the load, before the `start.pendingRequests` loop, dropping ids already in the snapshot. Add a test: a fake host emits a `session/request_permission` for the stored session between `start()` and the `initialize` reply; assert that a card is raised and no `cancelled` reply is written.",
+  "evidence": "useAssistantChat.ts:221-226 (admit compares with `l.sessionId`); :236-239 (`onMessage` handles lines as soon as the listener is up); :261 `host.start()`; :263 `await client.request(\"initialize\" \u2026)`; :278 and :301 are the only writes of `l.sessionId`. agentRequests.ts:33-41: `if (!sid) return { outcome: CANCELLED }` / `{ outcome: \"cancelled\" }`. assistant_chat.rs:364 `attach(&label)` runs before `start_or_attach`, and `agent_line` (:312-321) emits every line to the current owner. `assistant_acp_send` (:390-399) accepts the owner's reply and `note_client_line` clears the pending entry.",
+  "confidence": "high",
+  "reviewer": "review-highload",
+  "dedupe_key": "assistant-takeover-cancels-live-requests-before-session-known",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/assistant/useAssistantChat.ts:225",
+    "apps/desktop/src/assistant/useAssistantChat.ts:238",
+    "apps/desktop/src/assistant/useAssistantChat.ts:278",
+    "apps/desktop/src/assistant/useAssistantChat.ts:301"
+   ],
+   "enumeration_method": "keryx ctx rg \"l\\.sessionId =\" over useAssistantChat.ts finds 2 assignments (:278, :301), both after the initialize await at :263. Every request path through `admit`: client.onRequest (:228-230) routes all methods except send_to_project to answerAgentRequest, and in agentRequests.ts both the permission and the ask_user branches cancel on a null admit. The prepare_review branch is not wired here (no prepareReview passed). send_to_project bypasses admit and is covered by slice-03's attach-window finding."
+  },
+  "source_id": "review-highload-w3/F-001",
+  "global_id": "flow541-assistant-chat-r1#F-012"
+ },
+ {
+  "id": "F-018",
+  "severity": "major",
+  "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+  "line": null,
+  "quote": "app.state::<AssistantChat>().inner.lock().unwrap().drop_delivery(&target, id);",
+  "problem": "assistant_take_delivery hands the view a copy of the oldest delivery without claiming it; on the 45 s timeout (or view close) the host drops it unconditionally and answers 'timeout/closed: ... nothing was sent'. The view (useAssistantDeliveries) reports only after deliverToSession, which for newSession awaits a full session/new; a timeout between take and report means the text is submitted while keryx is told it was not, and the late assistant_delivery_result returns false and is ignored.",
+  "impact": "Silent wrong result: keryx's sendResult maps opened:false to 'nothing was sent'; the model may resend and the prompt runs twice in the project session.",
+  "suggested_fix": "Mark a delivery taken in take_delivery; on timeout drop only untaken deliveries, and for a taken one keep waiting for the report within keryx's 60 s budget or answer with a reason that does not claim nothing was sent. Mirror in dev/bridge.ts.",
+  "evidence": "assistant_chat.rs take_delivery clones front without state change; assistant_send_to_project: `if waited.is_err() { ...drop_delivery(&target, id); }` then outcome_of -> 'timeout: ... nothing was sent'. useAssistantDeliveries.ts:57-66 takes, awaits deliverToSession, then reports. sendToProject.ts:98-107 newSession path awaits surface.newSession(). src/acp/assistant-tools.ts:141-143 opened:false -> '...; nothing was sent'. bridge.ts timer calls leaveLine(target, id) and resolves the same reason.",
+  "confidence": "high",
+  "reviewer": "review-logic",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src-tauri/src/assistant_chat.rs:442",
+    "apps/desktop/src-tauri/src/assistant_chat.rs (ChatInner::view_closed)",
+    "apps/desktop/dev/bridge.ts:730",
+    "apps/desktop/dev/bridge.ts (websocket close handler, delivery.finish closed)"
+   ],
+   "enumeration_method": "keryx ctx rg 'drop_delivery\\(|leaveLine\\(' over src-tauri/src, dev/bridge.ts and src/assistant: every removal of a waiting delivery that is not a reported finish (2 timeout sites, 2 close sites); the finish paths (finish_delivery, bridge finish via assistantDeliveryResult) are correct."
+  },
+  "source_id": "review-logic-w3/F-001",
+  "global_id": "flow541-assistant-chat-r1#F-018"
+ },
+ {
+  "id": "F-019",
+  "severity": "major",
+  "file": "apps/desktop/src-tauri/src/projects.rs",
+  "line": null,
+  "quote": "let (changed, label) = switch_project_view(app, &owner, &identity, false)?;",
+  "problem": "switch_project_view finds an existing view with label_of(cwd, webview.label()), which excludes the calling view. When the owner view already shows the target project, no view matches and add_view creates a second view of the same folder (second keryx) in the owner's window, hides the owner, and the delivery goes to the new view's session.",
+  "impact": "Sending to the project whose window hosts the chat opens a duplicate project view and process, hides the chat, and submits the text to a different session than the one the operator has open.",
+  "suggested_fix": "In show_project_for_assistant, return the owner's label (focus/touch) when the owner's registered cwd equals the resolved identity; switch only otherwise.",
+  "evidence": "projects.rs:262-268 label_of filters `l.as_str() != except`; switch_project_view passes webview.label() as except and falls to `None => add_view(app, &window, Some(cwd.to_owned()))?`; add_view (projects.rs:525-555) has no duplicate-cwd check; open_identity returns the exact cwd when an open view matches.",
+  "confidence": "high",
+  "reviewer": "review-logic",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src-tauri/src/projects.rs:1024",
+    "apps/desktop/src-tauri/src/projects.rs:1001"
+   ],
+   "enumeration_method": "keryx ctx rg 'switch_project_view\\(' over apps/desktop/src-tauri/src: two callers. :1001 (rail switch_project) is never asked for the caller's own project by the rail; :1024 (assistant) is, so only :1024 is affected. The dev bridge resolves the target among all connections including the owner and is not affected."
+  },
+  "source_id": "review-logic-w3/F-002",
+  "global_id": "flow541-assistant-chat-r1#F-019"
+ },
+ {
+  "id": "F-020",
+  "severity": "major",
+  "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+  "line": null,
+  "quote": "let waited = tauri::async_runtime::spawn_blocking(move || waiter.recv_timeout(DELIVERY_TIMEOUT))",
+  "problem": "keryx withdraws send_to_project with $/cancel_request when the turn is stopped or its 60 s wait ends (src/acp/server.ts sendToProjectFor). The Desktop chat client only drops dialogs on $/cancel_request; answerSendToProject keeps waiting and the host has no command to withdraw a queued delivery, so the text is still submitted once the project's session is ready.",
+  "impact": "A prompt the operator stopped (or keryx gave up on) runs in a project session.",
+  "suggested_fix": "Add a withdraw command keyed by delivery id (or the JSON-RPC id) that drops an untaken delivery and answers its waiter; call it from the chat client's $/cancel_request handler for a pending send_to_project; same in dev/bridge.ts.",
+  "evidence": "src/acp/server.ts:1047-1058 withdraw on signal abort; useAssistantChat.ts:215-218 `$/cancel_request` -> dialogs.dropRequestId only; useAssistantChat.ts:228-229 send_to_project -> answerSendToProject(params, host.sendToProject), not tied to dialogs; assistant_chat.rs exposes take/result only, no withdraw.",
+  "confidence": "medium",
+  "reviewer": "review-logic",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src-tauri/src/assistant_chat.rs:assistant_send_to_project",
+    "apps/desktop/dev/bridge.ts:assistantSendToProject",
+    "apps/desktop/src/assistant/useAssistantChat.ts:217"
+   ],
+   "enumeration_method": "keryx ctx rg 'dropRequestId\\(' over apps/desktop/src/assistant (one handler) plus the two hosts that queue deliveries (Rust command list in lib.rs generate_handler and the bridge handle switch); neither host has a withdraw entry."
+  },
+  "source_id": "review-logic-w3/F-003",
+  "global_id": "flow541-assistant-chat-r1#F-020"
+ },
+ {
+  "id": "F-021",
+  "severity": "major",
+  "file": "apps/desktop/src/assistant/sendToProject.ts",
+  "line": null,
+  "quote": "  if (surface.sendPrompt(delivery.text, sessionId)) return { sessionId };",
+  "problem": "deliverToSession reports a delivery as taken (`{ sessionId }`, which the host turns into `{opened: true, sessionId}`) as soon as the project's `sendPrompt` returns true. That `true` means only that the prompt request was sent. `useAcpSession.sendPrompt` lets a prompt through on `reg.held` and `reg.hasTurn` alone (useAcpSession.ts:528). It does not check `reg.commands` (a /compact or /rewind in flight, which holds keryx's turn slot) or `reg.heldForCaller` (a load whose caller holds the slot for its own turn). The one other turn-starting path that must not collide with those, `sendTerminalResults`, does check both (useAcpSession.ts:561-562). When keryx then refuses the turn with session-busy, `runTurn`'s onFailed marks the bubble failed and shows \"This session is already running a turn. Edit your message to retry once it finishes.\" in the project. By then the report has already gone out as a success.",
+  "impact": "Silent wrong result with a named trigger. The operator approves `project_session_send` while the target project's shown session is compacting, or was just loaded for an issue flow with a hold. The assistant chat tool says the text was sent, but nothing ran in the project. The text sits there as a failed bubble that someone has to notice and resend. Nothing corrects the assistant's answer later, because the delivery report is final (sendToProject.ts doc comment). The queued path (`queuePrompt`) is not hit, because `sendPrompt` returned true first.",
+  "suggested_fix": "Give the delivery surface the same gate that `sendTerminalResults` uses. Expose something like `canStartTurn(sessionId)` from useAcpSession: `held && !reg.hasTurn(sid) && !reg.commands.has(sid) && !reg.heldForCaller.has(sid)`. In deliverToSession, queue whenever it is false (`queuePrompt`, answer `queued: true`). The arbiter already passes over heldForCaller and drains the queue when the slot frees. A stricter alternative is to make the delivery's send await keryx's acceptance of the turn before reporting, but ACP gives no early acceptance, so the gate is the practical fix. Add a sendToProject/useAssistantDeliveries test with a surface whose session has a command in flight.",
+  "evidence": "sendToProject.ts:111 returns `{ sessionId }` on `surface.sendPrompt(...)` being true. useAssistantDeliveries.ts builds the surface as `sendPrompt: (text, sessionId) => latest.current.sendPrompt(text, sessionId)`, which is useAcpSession's `sendPrompt` (App.tsx:275 `useAssistantDeliveries(s)`). Its gate at useAcpSession.ts:528 is `!client || !l.initialized || !sessionId || !l.reg.held.has(sessionId) || l.reg.hasTurn(sessionId) || ...`. sessionRegistry.ts:194-196 shows hasTurn = turns \u222a remoteTurns \u222a wakeTurns, with no commands and no heldForCaller. The sibling gate at useAcpSession.ts:561-562 adds `l.reg.commands.has(sessionId) || l.reg.heldForCaller.has(sessionId)`, and its doc comment (useAcpSession.ts:551-553) says keryx holds the session's turn slot for /compact and /rewind. In runTurn (useAcpSession.ts:473-513), the session/prompt request is awaited inside an un-awaited async block, so sendPrompt returns true before keryx answers.",
+  "confidence": "medium",
+  "reviewer": "review-logic",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/assistant/sendToProject.ts:111"
+   ],
+   "enumeration_method": "Every success return in deliverToSession that rests on surface.sendPrompt: two calls, at :106 (newSession branch) and :111 (shown session). :106 is excluded. A session that newSession just opened cannot have a command in flight or a load hold, because commands and holds are registered only for sessions already shown or loaded (beginCommand from commandRunner, heldForCaller.add at useAcpSession.ts:709 in openLoad). :111 is the one member. The chat's own sendPrompt (useAssistantChat.ts) is a different surface with no commands or holds, so it is outside the class."
+  },
+  "source_id": "review-logic-w4/F-001",
+  "global_id": "flow541-assistant-chat-r1#F-021"
+ }
+]

@@ -1,0 +1,2506 @@
+--- src/acp/agent-io.ts
+@@ 96,139 @@
+   shell_job_output: "read",
+   shell_job_kill: "execute",
+   workspace_overview: "read",
+   workspace_read: "read",
+   workspace_list: "read",
+   workspace_show: "read",
+   workspace_create: "edit",
+   workspace_propose: "edit",
+   ask_user: "think",
+   prepare_review: "think",
+   slate_read: "read",
+   slate_write_seed: "edit",
+   slate_note: "edit",
+   slate_trail: "read",
+   recall_step: "read",
+   history_search: "search",
+   spawn_subagent: "think",
+   plan_get: "think",
+   plan_set: "think",
+   plan_update: "think",
++  // `keryx acp --profile assistant` (flow 541): the assistant's own tools.
++  projects_list: "read",
++  sessions_list: "read",
++  project_session_send: "execute",
+ };
+ 
+ /**
+  * Tools that are allowed to render as `other` on purpose. Empty: every tool an
+  * ACP session is offered has a kind above. A name added here is a decision
+  * someone made, which is the point of keeping the list.
+  */
+ export const ACP_TOOL_KIND_OTHER_EXCEPTIONS: ReadonlySet<string> = new Set<string>();
+ 
+ /**
+  * The ACP `kind` for a tool by name, for a `tool_call`/`tool_call_update`.
+  *
+  * Exported (flow 285, T10): `session/load`'s history replay
+  * (`server.ts:replayHistory`) rebuilds a `tool_call` from a stored
+  * `NormalizedToolCall` the same way a LIVE turn's `onToolCall` does here — one
+  * lookup table, not two that could drift.
+  */
+ export function toolKindFor(name: string): AcpToolKind {
+   return TOOL_KIND_BY_NAME[name] ?? "other";
+ }
+
+--- src/acp/assistant-leg.ts
+@@ 6,97 @@
+ // In this phase the assistant never answers by itself, so the leg is one more place a human can answer
+ // from, next to the desktop and Telegram legs. It says nothing at a deadline or on any failure, and the
+ // human legs carry on exactly as they did.
+ //
+ // Opt-in is a flag, `KERYX_ASSISTANT=1`, read ONCE when the server starts (one ACP server serves one
+ // client connection, so this is per connection and, in practice, per session). A session without it
+ // gets `createAssistantSeam() === undefined`: the server builds no leg, makes no call into the
+ // assistant and touches no file of it. The race is then the code that was there before.
+ //
+ // What a leg may claim: for a permission, `allow_once` or `reject_once` only (the race enforces it, a
+ // remote answer can never reach `allow_always`). For a question: Allow selects the single recommended
+ // option the Telegram message named (never for a floor class, never when not exactly one is recommended);
+ // Deny is the question's cancel (`ASK_USER_CANCEL`); Other text names an option by id or label, or is an
+ // own answer when the question allows one. These are the same rules the buttons and the press check use
+ // (src/assistant/escalation.ts `askAllowTarget`, `matchAskText`), so an answer recorded as given is an
+ // answer the session acts on. Anything else is not claimed.
+ //
+ // A row the session settled elsewhere is closed `dropped` here and journaled (`journalDropped`), like
+ // every other way a row leaves the assistant's hands; the assistant takes the buttons away on the next
+ // press. The session is the only writer that knows the race settled, so the drop is written here.
++//
++// The relay (flow 541, R22). A session of the `assistant` profile is the assistant's own chat. The server
++// builds its seam with `asker: "assistant-chat"` (`assistantSeamOptionsFor`), which needs no
++// `KERYX_ASSISTANT` flag. Its rows carry the asker and classify as `self-request`, a floor class, so the
++// assistant posts them to its Telegram topic as they are, without a model call, and never answers them.
++// When the relay cannot reach the operator (the assistant process is not running, or its Telegram is not
++// configured) the leg says nothing at once and writes nothing: only the chat card decides, and the
++// assistant records no allow and no deny (R6). When the chat card answers first, the row is closed
++// `dropped` with the reason `answered-in-chat`, and the assistant edits the Telegram message into its
++// answered state on its next poll (src/assistant/callbacks.ts).
+ 
+ import { randomBytes } from "node:crypto";
+ import type { ApprovalMeta } from "../commands/agent";
+ import { askViaAssistant } from "../assistant/answer-provider";
+ import { resolveRequest } from "../assistant/broker";
+ import { classifyRequest } from "../assistant/classifier";
+ import { askAllowTarget, askArgsOf, matchAskText } from "../assistant/escalation";
+ import { journalDropped } from "../assistant/journal";
+-import type { AssistantRequest } from "../assistant/types";
++import { assistantRelayAvailable } from "../assistant/process";
++import { ANSWERED_IN_CHAT_REASON, ASSISTANT_CHAT_ASKER, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest } from "../assistant/types";
+ import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../lib/ask-user-contract";
+ import { toolKindFor } from "./agent-io";
++import type { AcpProfile } from "./profile";
+ 
+ export const ASSISTANT_ENV_FLAG = "KERYX_ASSISTANT";
+ 
++/**
++ * The abort reason a race gives the assistant leg when the desktop's own card (the chat card) answered the
++ * request. Any other abort (a cancel, a turn end, an answer given through the assistant) carries none.
++ */
++export const DESKTOP_ANSWERED = "desktop-answered";
++
+ export interface AcpAssistantOptions {
+   /** Test seam for the environment the flag is read from. `process.env` otherwise. */
+   readonly env?: Record<string, string | undefined>;
+   /** Test seam for the assistant directory seam (`keryxConfigDir(dir)`). */
+   readonly dir?: string;
+   /** Test seam: how long a leg waits. The assistant's configured deadline otherwise. */
+   readonly deadlineMs?: number;
+   readonly pollMs?: number;
++  /**
++   * Set by the server for the `assistant` profile only (`assistantSeamOptionsFor`): the session is the
++   * assistant's own chat. Builds the relay seam without the flag; every row carries this asker.
++   */
++  readonly asker?: AssistantAsker;
++  /** Test seam: whether the relay can reach the operator now. `assistantRelayAvailable(dir)` otherwise. */
++  readonly relayAvailable?: () => boolean;
++}
++
++/** The seam options the server uses for a connection of `profile`: the assistant profile is the relay. */
++export function assistantSeamOptionsFor(profile: AcpProfile, options: AcpAssistantOptions = {}): AcpAssistantOptions {
++  return profile === "assistant" ? { ...options, asker: ASSISTANT_CHAT_ASKER } : options;
+ }
+ 
+ export function assistantOptedIn(env: Record<string, string | undefined>): boolean {
+   const value = env[ASSISTANT_ENV_FLAG]?.trim().toLowerCase();
+   return value === "1" || value === "true" || value === "on";
+ }
+ 
+ let turnCounter = 0;
+ const turnRefs = new WeakMap<object, string>();
+ /** A stable reference to "this turn of this session", for `sessionStateRef`: a new turn is a new state. */
+ export function stateRefOf(sessionId: string, turn: object | undefined): string {
+   if (turn === undefined) return `${sessionId}:idle`;
+   let ref = turnRefs.get(turn);
+   if (ref === undefined) {
+     turnCounter += 1;
+     ref = `${sessionId}:turn-${turnCounter}`;
+     turnRefs.set(turn, ref);
+   }
+   return ref;
+ }
+
+--- src/acp/assistant-leg.ts
+@@ 114,311 @@
+   project: string;
+   sessionName?: string;
+   request: AskUserRequest;
+   stateRef: string;
+ }
+ 
+ export interface AssistantSeam {
+   approvalLeg(context: ApprovalLegContext): ApprovalLeg;
+   askLeg(context: AskLegContext): (signal: AbortSignal) => Promise<AskUserAnswer | undefined>;
+ }
+ 
+ /** Ids are at most 40 bytes of `[A-Za-z0-9_-]` (store.ts). */
+ function newRequestId(): string {
+   return `ast${randomBytes(15).toString("hex")}`;
+ }
+ 
+ function clip(text: string, max: number): string {
+   return text.length > max ? text.slice(0, max) : text;
+ }
+ 
+-/** The seam for a session that opted in, or `undefined` for one that did not. Reads the flag once. */
++/** The seam for a session that opted in (or is the assistant's own chat), `undefined` otherwise. Reads the flag once. */
+ export function createAssistantSeam(options: AcpAssistantOptions = {}): AssistantSeam | undefined {
+   const env = options.env ?? process.env;
+-  if (!assistantOptedIn(env)) return undefined;
++  const asker = options.asker;
++  if (asker === undefined && !assistantOptedIn(env)) return undefined;
++  const relayAvailable = options.relayAvailable ?? (() => assistantRelayAvailable(options.dir));
++  /** The relay says nothing when nobody can answer it in Telegram; an opted-in session's leg always runs. */
++  const relayUnavailable = (): boolean => {
++    if (asker === undefined) return false;
++    try {
++      return !relayAvailable();
++    } catch {
++      return true;
++    }
++  };
++  const askerField = asker === undefined ? {} : { asker };
+   const base = {
+     optedIn: true as const,
+     ...(options.dir === undefined ? {} : { dir: options.dir }),
+     ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+     ...(options.pollMs === undefined ? {} : { pollMs: options.pollMs }),
+   };
+ 
+   /** A request nobody is waiting for any more must not stay pending for the operator. */
+   const closeWhenSettledElsewhere = (request: AssistantRequest, signal: AbortSignal): void => {
+     const close = (): void => {
++      // Only the relay says where it was settled: the chat card's answer is one the operator gave in the chat.
++      const inChat = asker !== undefined && signal.reason === DESKTOP_ANSWERED;
+       try {
+-        const closed = resolveRequest(request.id, { status: "dropped", reason: "settled-by-session" }, options.dir);
++        const closed = resolveRequest(request.id, { status: "dropped", reason: inChat ? ANSWERED_IN_CHAT_REASON : SETTLED_BY_SESSION_REASON }, options.dir);
+         // Only the call that closed the row journals it; an answered or already-closed row has its own record.
+         if (closed.ok) {
+-          journalDropped({ request, ruleMatched: null, rightsVersion: null, model: null, note: "settled by the session elsewhere" }, options.dir);
++          journalDropped({ request, ruleMatched: null, rightsVersion: null, model: null, note: inChat ? "answered in the assistant chat" : "settled by the session elsewhere" }, options.dir);
+         }
+       } catch {
+         // The row stays pending (or closed without its line); the operator's press then finds nobody waiting.
+       }
+     };
+     if (signal.aborted) close();
+     else signal.addEventListener("abort", close, { once: true });
+   };
+ 
+   return {
+     approvalLeg(context) {
+       return (signal, claim) => {
++        if (relayUnavailable()) return;
+         const kind = toolKindFor(context.tool);
+         const request: AssistantRequest = {
+           id: newRequestId(),
+           sessionId: context.sessionId,
+           project: context.project,
+           class: classifyRequest({
+             tool: context.tool,
+             kind,
+             project: context.project,
+             ...(context.meta === undefined ? {} : { meta: context.meta }),
+             ...(context.tool === "shell_exec" ? { command: context.input } : {}),
++            ...askerField,
+           }),
+           kind,
+           tool: context.tool,
+           args: clip(context.input, 16_000),
+           reason: clip(context.reason, 1_000),
+           raisedAt: new Date().toISOString(),
+           sessionStateRef: context.stateRef,
+           ...(context.sessionName === undefined ? {} : { sessionName: context.sessionName }),
++          ...askerField,
+         };
+         void askViaAssistant(request, { ...base, signal }).then((result) => {
+           if (result.kind !== "answered" || signal.aborted) return;
+           const decision = result.answer.decision;
+           if (decision === "allow" || decision === "deny") claim({ decision });
+         }).catch(() => undefined);
+         closeWhenSettledElsewhere(request, signal);
+       };
+     },
+ 
+     askLeg(context) {
+       return async (signal) => {
++        if (relayUnavailable()) return undefined;
+         const { request: ask } = context;
+         // A cut is marked (`…`) and recorded on the row: a row whose text was cut never offers Allow, because
+         // the operator would allow an option whose full text they never saw (logic F-001, SEC-R2-001).
+         let truncated = false;
+         const cut = (text: string, max: number): string => {
+           if (text.length <= max) return text;
+           truncated = true;
+           return `${text.slice(0, max - 1)}…`;
+         };
+         const question = cut(ask.question, 2_000);
+         const options = ask.options.map((o) => ({ id: o.id, label: cut(o.label, 200), description: cut(o.description, 500), recommended: o.recommended === true }));
+         const request: AssistantRequest = {
+           id: newRequestId(),
+           sessionId: context.sessionId,
+           project: context.project,
+           class: classifyRequest({
+             tool: "_keryx/ask_user",
+             kind: "ask",
+             project: context.project,
+             askUser: {
+               options: ask.options.length,
+               allowFreeform: ask.allowFreeform === true,
+               irreversible: ask.irreversible === true,
+               untrustedContent: ask.untrustedContent === true,
+             },
++            ...askerField,
+           }),
+           kind: "ask",
+           tool: "_keryx/ask_user",
+           // `recommended` and `allowFreeform` travel with the row: the message shows them, and Allow selects the shown option.
+           args: {
+             question,
+             options,
+             allowFreeform: ask.allowFreeform === true,
+             ...(truncated ? { truncated: true } : {}),
+           },
+           reason: clip(ask.question, 1_000),
+           raisedAt: new Date().toISOString(),
+           sessionStateRef: context.stateRef,
+           ...(context.sessionName === undefined ? {} : { sessionName: context.sessionName }),
++          ...askerField,
+         };
+         const pending = askViaAssistant(request, { ...base, signal });
+         closeWhenSettledElsewhere(request, signal);
+         const result = await pending;
+         if (result.kind !== "answered" || signal.aborted) return undefined;
+         const answer = result.answer;
+         if (answer.decision === "deny") return ASK_USER_CANCEL;
+         if (answer.decision === "allow") {
+           const target = askAllowTarget(request);
+           return target.ok ? target.option.id : undefined;
+         }
+         if (answer.decision !== "other") return undefined;
+         const args = askArgsOf(request);
+         if (args === undefined) return undefined;
+         const match = matchAskText(args, answer.text);
+         // Ids in the row are the session's own option ids, so a matched id is one the question offers.
+         if (match.kind === "option") return match.id;
+         if (match.kind === "own") return { kind: "own", text: match.text };
+         return undefined;
+       };
+     },
+   };
+ }
+ 
+ export type AssistantRace<D> = { from: "desktop"; value: D } | { from: "assistant"; answer: AskUserAnswer };
+ 
+ /**
+  * The desktop's question raced against the assistant leg. The desktop's own outcome wins unless the
+  * assistant leg yields an answer first; an assistant leg that yields nothing never ends the wait.
+  */
+ export async function raceWithAssistant<D>(options: {
+   desktop: Promise<D>;
+   assistant: (signal: AbortSignal) => Promise<AskUserAnswer | undefined>;
+   cancelDesktop: () => void;
++  /** Whether the desktop's outcome is an answer (not a cancel or an error); the leg is told so (`DESKTOP_ANSWERED`). */
++  desktopAnswered?: (value: D) => boolean;
+ }): Promise<AssistantRace<D>> {
+   const controller = new AbortController();
++  let settledBy: string | undefined;
+   const assistant = options.assistant(controller.signal).catch(() => undefined).then((answer) =>
+     answer === undefined ? new Promise<AssistantRace<D>>(() => undefined) : ({ from: "assistant", answer } as AssistantRace<D>),
+   );
+   const desktop = options.desktop.then((value): AssistantRace<D> => ({ from: "desktop", value }));
+   try {
+     const first = await Promise.race([desktop, assistant]);
+     if (first.from === "assistant") {
+       options.cancelDesktop();
+       // The desktop request settles as cancelled; its late result is dropped.
+       void desktop.catch(() => undefined);
++    } else if (options.desktopAnswered?.(first.value) === true) {
++      settledBy = DESKTOP_ANSWERED;
+     }
+     return first;
+   } finally {
+-    controller.abort();
++    controller.abort(settledBy);
+   }
+ }
+
+--- src/acp/assistant-tools.ts
+@@ 1,249 @@
++// The operator assistant's own tools (flow 541, R21; requirements specification §6.2). Offered only to a
++// session of `keryx acp --profile assistant`, beside the shell roster (`shell-roster.ts`):
++//
++//   projects_list         the project registry (`lib/project-registry.ts`), each entry's state refreshed
++//   sessions_list         the machine's live sessions (`assistant/session-feed.ts`) with the sources it covers
++//   project_session_send  asks the client (Keryx Desktop) to submit text to a project's session, through the
++//                         agent → client request `_keryx/assistant/send_to_project`
++//
++// `project_session_send` is `write`-risk, so the session's permission mode gates it exactly as it gates every
++// other mutating tool: `ask` asks; `trust` and `auto` let it run unless the turn holds untrusted content. What it
++// can refuse from its input alone (no client capability, a bad input, a project the registry does not hold) it
++// refuses before anyone is asked (`refuseBeforeApproval`). The request itself is sent only from `invoke`, which
++// the agent loop reaches only once the call was allowed.
++//
++// The rows are the operator's own data (registered projects, the machine's sessions), so the results are not
++// marked untrusted; control characters are stripped from every name a directory or a session supplied.
++
++import path from "node:path";
++import type { SessionFeed } from "../assistant/session-feed";
++import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
++import { projectIdentity, sanitizeForDisplay, type ProjectEntry } from "../lib/project-registry";
++import type { AcpClientRequestOutcome } from "./client-requests";
++import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
++import type { AcpClientCapabilities } from "./protocol";
++
++/** The `initialize.clientCapabilities._meta.keryx` flag a client sets when it forwards `send_to_project`. */
++export const ASSISTANT_SEND_TO_PROJECT_CAPABILITY = "assistantSendToProject";
++
++/** How long `project_session_send` waits for the client's answer: Desktop may have to open a window first. */
++export const SEND_TO_PROJECT_TIMEOUT_MS = 60_000;
++
++const REASON_MAX = 300;
++
++/** True when the client declared `_meta.keryx.assistantSendToProject: true` at `initialize`. */
++export function clientSendsToProject(capabilities: AcpClientCapabilities | undefined): boolean {
++  const meta = capabilities?._meta?.["keryx"];
++  return typeof meta === "object" && meta !== null && (meta as Record<string, unknown>)[ASSISTANT_SEND_TO_PROJECT_CAPABILITY] === true;
++}
++
++/** What `_keryx/assistant/send_to_project` carries besides the asking session's id. */
++export interface SendToProjectRequest {
++  /** The project's registry path. */
++  readonly project: string;
++  readonly text: string;
++  readonly newSession: boolean;
++}
++
++/** Sends the request to the client; `signal` withdraws it (the turn was cancelled, or the wait ran out). */
++export type SendToProjectFn = (request: SendToProjectRequest, signal: AbortSignal) => Promise<AcpClientRequestOutcome>;
++
++/** The roster seam (`AcpShellRosterInput.assistant`): present only in an assistant-profile session. */
++export interface AcpAssistantToolsInput {
++  /** The registry's entries with their state refreshed; `onWarn` receives a degraded read. */
++  readonly listProjects: (onWarn: (message: string) => void) => readonly ProjectEntry[];
++  readonly listSessions: () => Promise<SessionFeed>;
++  /** Present only when the client advertised the capability; absent → `project_session_send` refuses. */
++  readonly sendToProject?: SendToProjectFn;
++  /** `SEND_TO_PROJECT_TIMEOUT_MS` otherwise. */
++  readonly sendTimeoutMs?: number;
++}
++
++const NO_CAPABILITY =
++  "project_session_send refused: this client cannot open project sessions. Keryx Desktop forwards the text to a project's " +
++  `session, and only a client that declares initialize _meta.keryx.${ASSISTANT_SEND_TO_PROJECT_CAPABILITY} does; nothing was sent`;
++
++function failure(output: string): InteractiveToolResult {
++  return { output, isError: true };
++}
++
++function display(value: string): string {
++  const clean = sanitizeForDisplay(value);
++  return clean.length <= REASON_MAX ? clean : `${clean.slice(0, REASON_MAX - 1)}…`;
++}
++
++type Parsed<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string };
++
++interface SendInput {
++  readonly project: string;
++  readonly text: string;
++  readonly newSession: boolean;
++}
++
++function parseSendInput(input: Record<string, unknown>): Parsed<SendInput> {
++  const { project, text, newSession } = input;
++  if (typeof project !== "string" || project.trim().length === 0) {
++    return { ok: false, error: "project_session_send refused: `project` is empty; name a project from projects_list" };
++  }
++  if (typeof text !== "string" || text.trim().length === 0) {
++    return { ok: false, error: "project_session_send refused: `text` is empty; there is nothing to send" };
++  }
++  if (newSession !== undefined && typeof newSession !== "boolean") {
++    return { ok: false, error: "project_session_send refused: `newSession` must be true or false" };
++  }
++  return { ok: true, value: { project: project.trim(), text, newSession: newSession === true } };
++}
++
++/** The one registry entry `requested` names: its path, its projectId, or (when unique) its display name. */
++function resolveProject(projects: readonly ProjectEntry[], requested: string): Parsed<ProjectEntry> {
++  const identity = path.isAbsolute(requested) ? projectIdentity(requested) : undefined;
++  const byAddress = projects.filter((entry) => entry.path === requested || entry.path === identity || entry.projectId === requested);
++  const wanted = requested.toLowerCase();
++  const matches = byAddress.length > 0 ? byAddress : projects.filter((entry) => entry.displayName.toLowerCase() === wanted);
++  const named = `"${display(requested)}"`;
++  const [only] = matches;
++  if (only === undefined) {
++    return { ok: false, error: `project_session_send refused: ${named} is not in the project registry; projects_list shows the registered projects` };
++  }
++  if (matches.length > 1) {
++    const paths = matches.map((entry) => display(entry.path)).join(", ");
++    return { ok: false, error: `project_session_send refused: ${named} names ${matches.length} registered projects (${paths}); pass the project's path` };
++  }
++  if (only.state === "missing") {
++    return { ok: false, error: `project_session_send refused: ${display(only.path)} is registered but missing (no keryx project there any more)` };
++  }
++  return { ok: true, value: only };
++}
++
++/** The input checks and the registry lookup, shared by the pre-approval refusal and `invoke`. */
++function prepareSend(deps: AcpAssistantToolsInput, input: Record<string, unknown>): Parsed<{ entry: ProjectEntry; send: SendInput }> {
++  const parsed = parseSendInput(input);
++  if (!parsed.ok) return parsed;
++  // A registry warning is not a refusal here: the lookup below fails by name when the project is absent.
++  const resolved = resolveProject(deps.listProjects(() => undefined), parsed.value.project);
++  return resolved.ok ? { ok: true, value: { entry: resolved.value, send: parsed.value } } : resolved;
++}
++
++/** The tool result for the client's answer. Only `opened: true` is a success. */
++function sendResult(outcome: AcpClientRequestOutcome, entry: ProjectEntry, newSession: boolean, timedOut: boolean, waitMs: number): InteractiveToolResult {
++  const where = display(entry.path);
++  if (outcome.kind === "error") {
++    return failure(`project_session_send failed: the client refused the request for ${where} (${outcome.error.code}: ${display(outcome.error.message)})`);
++  }
++  if (outcome.kind === "closed") {
++    return failure(
++      timedOut
++        ? `project_session_send failed: no answer from the client within ${Math.round(waitMs / 1000)} s for ${where}; whether the text reached a session is unknown`
++        : `project_session_send failed: the request for ${where} ended without an answer (${display(outcome.reason)}); whether the text reached a session is unknown`,
++    );
++  }
++  const answer = typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : {};
++  if (answer["opened"] === false) {
++    const reason = typeof answer["reason"] === "string" && answer["reason"].length > 0 ? display(answer["reason"]) : "no reason given";
++    return failure(`project_session_send failed: the client could not open ${where}: ${reason}; nothing was sent`);
++  }
++  if (answer["opened"] !== true) {
++    return failure(`project_session_send failed: the client's answer for ${where} was not understood; whether the text reached a session is unknown`);
++  }
++  const sessionId = typeof answer["sessionId"] === "string" ? display(answer["sessionId"]) : undefined;
++  return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...(sessionId !== undefined ? { sessionId } : {}) }), isError: false };
++}
++
++function projectsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
++  return {
++    definition: {
++      name: "projects_list",
++      description:
++        "List the keryx projects registered on this machine (the project registry). For each: name, path, projectId, " +
++        "state (active, or missing when its path no longer holds a keryx project), registeredAt and lastSeenAt. " +
++        "`warnings` says when the registry could not be read whole. Name a project by its path in project_session_send.",
++      inputSchema: { type: "object", properties: {}, additionalProperties: false },
++      risk: "read",
++    },
++    invoke: async () => {
++      const warnings: string[] = [];
++      const projects = [...deps.listProjects((message) => warnings.push(message))]
++        .sort((a, b) => a.path.localeCompare(b.path))
++        .map((entry) => ({
++          name: sanitizeForDisplay(entry.displayName),
++          path: sanitizeForDisplay(entry.path),
++          projectId: entry.projectId,
++          state: entry.state,
++          registeredAt: entry.registeredAt,
++          ...(entry.lastSeenAt !== undefined ? { lastSeenAt: entry.lastSeenAt } : {}),
++        }));
++      return { output: JSON.stringify({ projects, warnings }), isError: false };
++    },
++  };
++}
++
++function sessionsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
++  return {
++    definition: {
++      name: "sessions_list",
++      description:
++        "List the live keryx sessions on this machine. For each: sessionId, name, project (its path), source and seenBy " +
++        "(which of remote-registry, session-lease and bus-presence saw it) and pendingCount (requests waiting on the " +
++        "assistant). `sources` reports each source as ok, partial or unavailable with the reason, and `sourcesCovered` " +
++        "lists those that answered: a session only an unavailable source knows of is not listed.",
++      inputSchema: { type: "object", properties: {}, additionalProperties: false },
++      risk: "read",
++    },
++    invoke: async () => {
++      const feed = await deps.listSessions();
++      const sessions = feed.sessions.map((row) => ({ ...row, name: sanitizeForDisplay(row.name), project: sanitizeForDisplay(row.project) }));
++      return { output: JSON.stringify({ ...feed, sessions }), isError: false };
++    },
++  };
++}
++
++function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
++  const waitMs = deps.sendTimeoutMs ?? SEND_TO_PROJECT_TIMEOUT_MS;
++  return {
++    definition: {
++      name: "project_session_send",
++      description:
++        "Send text to a project's keryx session through Keryx Desktop: { project, text, newSession? }. `project` is a path, " +
++        "name or projectId from projects_list. Desktop opens or focuses that project's window (opening it when closed) and " +
++        "submits the text to its session, or to a new session with newSession: true. The operator approves the send under " +
++        "this session's permission mode. A project not in the registry is refused; so is every send from a client other " +
++        "than Keryx Desktop.",
++      inputSchema: {
++        type: "object",
++        properties: {
++          project: { type: "string", description: "The project's path, name or projectId, as projects_list shows it." },
++          text: { type: "string", description: "The message the project's session receives as a prompt." },
++          newSession: { type: "boolean", description: "Start a new session in the project instead of using its current one." },
++        },
++        required: ["project", "text"],
++        additionalProperties: false,
++      },
++      risk: "write",
++    },
++    refuseBeforeApproval: (input) => {
++      if (deps.sendToProject === undefined) return failure(NO_CAPABILITY);
++      const prepared = prepareSend(deps, input);
++      return prepared.ok ? undefined : failure(prepared.error);
++    },
++    invoke: async (input, ctx) => {
++      const send = deps.sendToProject;
++      if (send === undefined) return failure(NO_CAPABILITY);
++      // Looked up again: the registry may have changed while the operator was deciding.
++      const prepared = prepareSend(deps, input);
++      if (!prepared.ok) return failure(prepared.error);
++      const { entry, send: request } = prepared.value;
++      const timeout = AbortSignal.timeout(waitMs);
++      const signal = ctx?.signal !== undefined ? AbortSignal.any([ctx.signal, timeout]) : timeout;
++      const outcome = await send({ project: entry.path, text: request.text, newSession: request.newSession }, signal);
++      return sendResult(outcome, entry, request.newSession, timeout.aborted, waitMs);
++    },
++  };
++}
++
++/** The three tools, in roster order. */
++export function assistantTools(deps: AcpAssistantToolsInput): InteractiveTool[] {
++  return [projectsListTool(deps), sessionsListTool(deps), projectSessionSendTool(deps)];
++}
++
++/** The agent → client request `project_session_send` sends (documented with the other extension methods). */
++export const ASSISTANT_SEND_TO_PROJECT_METHOD = KERYX_ACP_EXTENSION_METHODS.assistantSendToProject;
+
+--- src/acp/assistant-workspace.ts
+@@ 1,42 @@
++// Flow 541: the directory every `keryx acp --profile assistant` session is bound to.
++//
++// The path is `assistantWorkspaceDir()` (`lib/keryx-home.ts`, `~/.keryx/assistant`). It is
++// created on the first `session/new`, owner-only, and carries the project root pin
++// (`PROJECT_ROOT_PIN_FILE`), so `resolveProjectRoot` stops at it even when a parent
++// directory (often `~` itself) is a git repository: the session store, the lease, hooks
++// and every tool then agree on the workspace as the root.
++
++import { chmodSync, mkdirSync, statSync, writeFileSync } from "node:fs";
++import path from "node:path";
++import { PROJECT_ROOT_PIN_FILE } from "../session/paths";
++
++const PIN_TEXT = "keryx: this directory is the operator assistant's workspace and its own project root.\n";
++
++function errorCode(cause: unknown): string | undefined {
++  return typeof cause === "object" && cause !== null && "code" in cause ? String((cause as { code: unknown }).code) : undefined;
++}
++
++/**
++ * Creates the workspace when missing (mode 0700) and its root pin, and returns `dir`.
++ * An existing directory is kept as it is. Throws when `dir` is something other than a directory.
++ */
++export function ensureAssistantWorkspace(dir: string): string {
++  mkdirSync(path.dirname(dir), { recursive: true });
++  try {
++    mkdirSync(dir, { mode: 0o700 });
++    // `mkdir`'s mode is masked by the umask; the workspace is owner-only whatever the umask is.
++    chmodSync(dir, 0o700);
++  } catch (cause) {
++    if (errorCode(cause) !== "EEXIST") throw cause;
++    if (!statSync(dir).isDirectory()) {
++      throw new Error(`The assistant workspace ${dir} exists and is not a directory; move it away and try again.`, { cause });
++    }
++  }
++  try {
++    // Exclusive create: two connections opening a session at once both find one pin.
++    writeFileSync(path.join(dir, PROJECT_ROOT_PIN_FILE), PIN_TEXT, { flag: "wx", mode: 0o600 });
++  } catch (cause) {
++    if (errorCode(cause) !== "EEXIST") throw cause;
++  }
++  return dir;
++}
+
+--- src/acp/profile.ts
+@@ 1,63 @@
+-// `keryx acp --profile <editor|shell>` (Keryx Desktop Client M1, specification §3).
++// `keryx acp --profile <editor|shell|assistant>` (Keryx Desktop Client M1, specification §3).
+ //
+ // `editor` is the narrowed editor agent flow 285–288 built, unchanged. `shell`
+ // is the profile the desktop client launches: the `keryx shell` roster, its
+-// permission modes, `ask_user`, plan/usage/title updates.
++// permission modes, `ask_user`, plan/usage/title updates. `assistant` (flow 541)
++// is the desktop's operator assistant chat: shell behaviour, with every session
++// pinned to the assistant workspace (`assistant-workspace.ts`) and a roster the
++// builder extends for the assistant.
+ //
+ // Pure: importing this reads nothing and spawns nothing.
+ 
+ import { SIDE_QUESTION_METHOD } from "./side-question-contract";
+ import { PREPARE_REVIEW_METHOD } from "./review-draft";
+ import { SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
+ import { PERMISSION_MODES, type PermissionMode } from "../commands/permission-mode";
+ import { KERYX_HUB_SHARE_UPDATE, KERYX_SESSION_SYNC_UPDATE, type AcpSessionMode, type AcpSessionModeState } from "./protocol";
+ 
+-export type AcpProfile = "editor" | "shell";
++export type AcpProfile = "editor" | "shell" | "assistant";
+ 
+-export const ACP_PROFILES: readonly AcpProfile[] = ["editor", "shell"];
++export const ACP_PROFILES: readonly AcpProfile[] = ["editor", "shell", "assistant"];
+ 
+ export const DEFAULT_ACP_PROFILE: AcpProfile = "editor";
+ 
+ /**
+  * The oldest Keryx desktop app (`apps/desktop`, `desktop-v*` releases) this
+  * keryx works with (decision D-15). Raise it when a `shell`-profile change
+  * needs a newer client; an older app then shows its update banner as
+  * required. Reported in `initialize._meta.keryx` and by `keryx app status`.
+  */
+ export const MIN_DESKTOP_VERSION = "0.1.0";
+ 
+ export function isAcpProfile(value: string): value is AcpProfile {
+   return (ACP_PROFILES as readonly string[]).includes(value);
+ }
+ 
++/**
++ * True for a profile that behaves as `shell`: the shell roster, permission modes and extensions.
++ * `assistant` is one, so the server keeps a single shell-behaviour switch rather than a third branch.
++ */
++export function isShellBehaviourProfile(profile: AcpProfile): boolean {
++  return profile !== "editor";
++}
++
+ /** keryx's own extension methods (ACP reserves the leading underscore for them). */
+ export const KERYX_ACP_EXTENSION_METHODS = {
+   /** Agent method, any profile: `{ version, profile, profiles, extensions }`. */
+   info: "_keryx/info",
+   /** Agent → client request, shell profile, only when the client advertised `_meta.keryx.askUser`. */
+   askUser: "_keryx/ask_user",
+   /**
+    * Agent → client notification, shell profile: `{ sessionId, reason }`. keryx
+    * released a session the connection held (the idle cap, `reason:
+    * "idle-cap"`); a later return to it needs `session/load`.
+    */
+   sessionReleased: "_keryx/session_released",
+   /**
+    * Client → agent notification, shell profile: `{ sessionId }`. The client
+    * switched the session it shows to a held one locally; keryx counts it as
+    * use for the idle cap. An unknown or not-held id is ignored; no reply.
+    */
+   sessionShown: "_keryx/session_shown",
+   /**
+    * Client → agent request, shell profile: `{ sessionId, name, args? }`. Runs one
+
+--- src/acp/profile.ts
+@@ 149,222 @@
+   hubSessionPull: "_keryx/hub_session_pull",
+   /**
+    * keryx-external-child-channel §7.3, shell profile, for a client that declared
+    * `_meta.keryx.managedChildren`. Client → agent requests: `_keryx/child_send`
+    * `{ sessionId, runId, text }` → `{ started, turn } | { queued, position } | { refused, message }`;
+    * `_keryx/child_stop` `{ sessionId, runId }` → `{ state }`; `_keryx/child_log`
+    * `{ sessionId, runId, before?, limit? }` → `{ entries: [{ seq, kind, text }], more }`;
+    * `_keryx/child_resume_command` `{ sessionId, runId }` → `{ argv, cwd }` for a stopped child.
+    * Each may answer `{ refused, message }` instead (§9).
+    */
+   childSend: "_keryx/child_send",
+   childStop: "_keryx/child_stop",
+   childLog: "_keryx/child_log",
+   childResumeCommand: "_keryx/child_resume_command",
+   /**
+    * Agent → client notification (§6.3, §7.3): `{ sessionId, pending, started, finished? }`, sent by
+    * `ChildWakeController` (child-channel-wake.ts): `started: true` when a wake turn starts, the same with
+    * `finished: true` when it ends, `started: false` at the cap.
+    */
+   childWake: "_keryx/child_wake",
++  /**
++   * Agent → client request, assistant profile only (flow 541, R21), sent only to a client that declared
++   * `initialize.clientCapabilities._meta.keryx.assistantSendToProject: true` (`assistant-tools.ts`):
++   * `{ sessionId, project, text, newSession }`, `project` being a project registry path. Sent by the
++   * `project_session_send` tool only after its approval was allowed. The client (Keryx Desktop) opens or
++   * focuses that project's window, opening it when closed, submits `text` to its session (a new one with
++   * `newSession: true`) and answers `{ opened: true, sessionId? }`, or `{ opened: false, reason }` having sent
++   * nothing. Any other answer, an error or no answer is a tool error.
++   */
++  assistantSendToProject: "_keryx/assistant/send_to_project",
+ } as const;
+ 
+ /**
+  * The child-channel methods a client that declared `managedChildren` is told about: its four requests, and
+  * `_keryx/child_wake`, the notification keryx sends it (listed as the other notifications are, §7.3).
+  */
+ export const CHILD_CHANNEL_EXTENSIONS: readonly string[] = [
+   KERYX_ACP_EXTENSION_METHODS.childSend,
+   KERYX_ACP_EXTENSION_METHODS.childStop,
+   KERYX_ACP_EXTENSION_METHODS.childLog,
+   KERYX_ACP_EXTENSION_METHODS.childResumeCommand,
+   KERYX_ACP_EXTENSION_METHODS.childWake,
+ ];
+ 
+-/** The extensions a profile speaks, as `initialize._meta.keryx.extensions` and `_keryx/info` list them. */
++/**
++ * The extensions a profile speaks, as `initialize._meta.keryx.extensions` and `_keryx/info` list them: the
++ * shell profile's, plus `_keryx/assistant/send_to_project` for the assistant profile.
++ */
+ export function acpProfileExtensions(profile: AcpProfile): string[] {
+-  return profile === "shell"
++  return profile === "assistant" ? [...shellProfileExtensions(profile), KERYX_ACP_EXTENSION_METHODS.assistantSendToProject] : shellProfileExtensions(profile);
++}
++
++function shellProfileExtensions(profile: AcpProfile): string[] {
++  return isShellBehaviourProfile(profile)
+     ? [
+         KERYX_ACP_EXTENSION_METHODS.info,
+         KERYX_ACP_EXTENSION_METHODS.askUser,
+         SIDE_QUESTION_METHOD,
+         KERYX_ACP_EXTENSION_METHODS.sessionReleased,
+         KERYX_ACP_EXTENSION_METHODS.sessionShown,
+         KERYX_ACP_EXTENSION_METHODS.command,
+         KERYX_ACP_EXTENSION_METHODS.providersList,
+         KERYX_ACP_EXTENSION_METHODS.providersTest,
+         KERYX_ACP_EXTENSION_METHODS.providersDisconnect,
+         KERYX_ACP_EXTENSION_METHODS.providersConnect,
+         KERYX_ACP_EXTENSION_METHODS.providersLogin,
+         KERYX_ACP_EXTENSION_METHODS.providersLoginCancel,
+         KERYX_ACP_EXTENSION_METHODS.providersLoginChallenge,
+         KERYX_ACP_EXTENSION_METHODS.searchProvidersList,
+         KERYX_ACP_EXTENSION_METHODS.searchProvidersConnect,
+         KERYX_ACP_EXTENSION_METHODS.searchProvidersSelect,
+         KERYX_ACP_EXTENSION_METHODS.subagent,
+         KERYX_ACP_EXTENSION_METHODS.tasksEvent,
+         KERYX_ACP_EXTENSION_METHODS.tasksList,
+
+--- src/acp/profile.ts
+@@ 253,296 @@
+   readonly profile: AcpProfile;
+   readonly profiles: readonly AcpProfile[];
+   readonly extensions: readonly string[];
+   readonly liveSessions?: true;
+   readonly issuePreparation?: true;
+   readonly minDesktopVersion?: string;
+   readonly terminalResults?: true;
+   readonly reviewDeadline?: true;
+ }
+ 
+ export interface KeryxAcpInfo extends KeryxAcpProfileMeta {
+   readonly version: string;
+ }
+ 
+ export function keryxAcpProfileMeta(profile: AcpProfile, prepareReview = false, managedChildren = false): KeryxAcpProfileMeta {
+   return {
+     profile,
+     profiles: [...ACP_PROFILES],
+     extensions: [
+       ...acpProfileExtensions(profile),
+-      ...(profile === "shell" && prepareReview ? [PREPARE_REVIEW_METHOD, SESSION_REVIEWS_METHOD, SESSION_REVIEW_REQUEST_METHOD] : []),
+-      ...(profile === "shell" && managedChildren ? CHILD_CHANNEL_EXTENSIONS : []),
++      ...(isShellBehaviourProfile(profile) && prepareReview ? [PREPARE_REVIEW_METHOD, SESSION_REVIEWS_METHOD, SESSION_REVIEW_REQUEST_METHOD] : []),
++      ...(isShellBehaviourProfile(profile) && managedChildren ? CHILD_CHANNEL_EXTENSIONS : []),
+     ],
+-    ...(profile === "shell"
++    ...(isShellBehaviourProfile(profile)
+       ? { liveSessions: true as const, issuePreparation: true as const, minDesktopVersion: MIN_DESKTOP_VERSION, terminalResults: true as const, reviewDeadline: true as const }
+       : {}),
+   };
+ }
+ 
+ export function keryxAcpInfo(version: string, profile: AcpProfile, prepareReview = false, managedChildren = false): KeryxAcpInfo {
+   return { version, ...keryxAcpProfileMeta(profile, prepareReview, managedChildren) };
+ }
+ 
+ /** The shell's three postures, as ACP session modes (`.metaproject/wiki/architecture/permission-modes.md`). */
+ const MODE_TEXT: Readonly<Record<PermissionMode, { name: string; description: string }>> = {
+   ask: { name: "Ask", description: "Ask before every shell command, file write and other gated call" },
+   trust: {
+     name: "Trust",
+     description: "Run gated calls without asking, except destructive, credential-touching and other escalated ones",
+   },
+   auto: {
+     name: "Auto",
+     description: "Run every gated call without asking, except credential-touching ones; questions are answered by the model",
+   },
+
+--- src/acp/server.ts
+@@ 1,41 @@
+ import { loadLinkedProjectsPromptBlock } from "../lib/linked-projects";
+ import { readProcessIdentity } from "../lib/hub-machine/process-identity";
+ import { callerSessionEnv } from "../lib/caller-session";
+ // The ACP agent server loop (flow 285, T7/T8): wires the framer + dispatcher
+ // + keryx session/turn handlers over one stdio connection.
+ //
+ // Nothing but protocol frames reaches `options.write` — every diagnostic goes
+ // through `options.logError` instead, per the transport's own MUST NOT
+ // (`context.md` §0: "a stray console.log corrupts the stream").
+ //
+ // One call to `runAcpServer` is one connection, matching how a real ACP
+ // client launches the agent: a fresh subprocess per session. `initialized`
+ // and `clientCapabilities` are therefore connection-scoped local state, never
+ // module-level globals — two connections in the same test process (or two
+ // launches of the CLI) never see each other's state.
+ 
+ import { randomBytes, randomUUID } from "node:crypto";
+ import { RemoteClient } from "../remote/client";
+ import { ChannelsClient } from "../remote/channels-client";
+ import { raceProjectedApproval } from "./telegram-approval";
+-import { createAssistantSeam, raceWithAssistant, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
++import { assistantSeamOptionsFor, createAssistantSeam, raceWithAssistant, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
+ import { AcpHubShares, trackHubPreview } from "./hub-share";
+ import { acpSessionSyncUpdates } from "./session-sync-status";
+ import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
+ import { addRestoreOriginNote, isRestoreOriginNoteLine } from "../session/sync/restore-note";
+ import { ProjectedDecision } from "./telegram-decision";
+ import { redactSensitiveText } from "../security/service";
+ import { ACP_TELEGRAM_SESSION_METHOD, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
+ import {
+   agentContextWindow,
+   buildAgentSystemInstruction,
+   generateControlNonce,
+   harnessEnvelopePrefix,
+   isReasoningEffortLevel,
+   REASONING_EFFORT_LEVELS,
+   resolveMaxAutoWake,
+   runAgentTurn,
+   scrubControlNonce,
+   type AgentDeps,
+   type AgentFinishReason,
+   type ReasoningEffortLevel,
+
+--- src/acp/server.ts
+@@ 149,199 @@
+   type AcpSessionMcp,
+   type ParsedAcpMcpServers,
+ } from "./session-mcp";
+ import type { ConnectFn } from "../mcp-servers/manager";
+ import type { JsonRpcId } from "./jsonrpc";
+ import type { McpToolBinding } from "../commands/interactive-agent-tools";
+ import { DEFAULT_PERMISSION_MODE, isPermissionMode, type PermissionMode } from "../commands/permission-mode";
+ import { createDefaultSearchProviderController, type SearchProviderController } from "../harness/search";
+ import { ASK_USER_CANCEL, type AskUserFn } from "../harness/tool/builtin/ask-user-tool";
+ import { createJobRegistry, type JobRegistry } from "../harness/tool/builtin/background-job-registry";
+ import type { NormalizedUsage } from "../harness/provider/types";
+ import { getProjectPermissionMode } from "../lib/permission-mode-config";
+ import { mergeCatalogs } from "../mcp-servers/catalog";
+ import { createMcpRuntime, within, type McpRuntime } from "../mcp-servers/runtime";
+ import { acpMcpBinds, mergeAcpMcp } from "./merged-mcp";
+ import { getExecutionPlan, subscribeExecutionPlans, type ExecutionPlan } from "../session/execution-plan";
+ import { askUserAnswerFromResult, askUserParams, clientAnswersAskUser } from "./ask-user";
+ import {
+   acpModeState,
+   DEFAULT_ACP_PROFILE,
++  isShellBehaviourProfile,
+   KERYX_ACP_EXTENSION_METHODS,
+   keryxAcpInfo,
+   keryxAcpProfileMeta,
+   type AcpProfile,
+ } from "./profile";
++import { ensureAssistantWorkspace } from "./assistant-workspace";
++import { clientSendsToProject, type AcpAssistantToolsInput, type SendToProjectFn } from "./assistant-tools";
++import { assistantWorkspaceDir } from "../lib/keryx-home";
++import { listProjects } from "../lib/project-registry";
++import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
+ import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, type AcpShellRosterInput } from "./shell-roster";
+ import type { ShellConfirmAction, ShellView } from "./shell-views";
+ import type { FlatPickerProvider } from "../harness/routing/table";
+ import { ROUTING_AVAILABILITY_TTL_MS } from "../harness/routing/snapshot-adapter";
+ import { withSessionProvider } from "../commands/spawn-deps";
+ import { createProvidersHandlers, type AcpProvidersSeams } from "./providers";
+ import { createRoutingHandlers } from "./shell-routing";
+ import { createTasksHandlers, taskEventSink } from "./shell-tasks";
+ import { createVoiceRecapHandlers } from "./shell-voice-recap";
+ import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review";
+ import { PREPARE_REVIEW_METHOD } from "./review-draft";
+ import { managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
+ import { readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
+ import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
+ import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
+ import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
+ import { ChildChannel, clientManagesChildren, managedStartModeRefusal, type ChildChannelDeps } from "./child-channel";
+ import { createChildPermissionGate } from "./child-channel-gate";
+ import { childChannelTools } from "./child-channel-tools";
+ import { ChildWakeController } from "./child-channel-wake";
+
+--- src/acp/server.ts
+@@ 299,354 @@
+    * point. Exists as its own seam (rather than reusing `mcpEnv`, which is
+    * about a DIFFERENT concern — the parent env client-supplied MCP servers
+    * inherit) so an in-process test harness can force `KERYX_HOOKS: "off"`:
+    * `resolveKeryxArgv`'s `[execPath, scriptPath, ...rest]` fallback resolves
+    * `scriptPath` from `process.argv[1]`, which for `bun test` running
+    * `runAcpServer` in-process is the TEST RUNNER's own entry, not `keryx`'s
+    * — a real subprocess launch of `keryx acp` (`AcpProcessClient`'s
+    * `*.process.test.ts` suites) has no such problem and leaves this unset.
+    */
+   readonly hooksEnv?: NodeJS.ProcessEnv;
+   /**
+    * Aborted to stop the connection now (SIGTERM/SIGINT in the CLI): input is
+    * no longer awaited, running turns are aborted, and every client MCP server
+    * is stopped before `runAcpServer` resolves.
+    */
+   readonly shutdown?: AbortSignal;
+   /**
+    * `keryx acp --profile` (Keryx Desktop Client M1, specification §3). `editor`
+    * (the default) is the narrowed editor agent, unchanged; `shell` adds the
+    * `keryx shell` roster, permission modes, `ask_user`, and plan/usage/title
+-   * updates.
++   * updates. `assistant` (flow 541) is the shell profile with every session
++   * bound to `assistantWorkspace` and the roster built with the assistant's tools (`assistant-tools.ts`).
+    */
+   readonly profile?: AcpProfile;
++  /**
++   * Assistant profile: the workspace every session is bound to, whatever `cwd` the client sends;
++   * created on the first `session/new`. `assistantWorkspaceDir()` (`~/.keryx/assistant`) otherwise.
++   * Ignored by the other profiles. Test seam.
++   */
++  readonly assistantWorkspace?: string;
++  /**
++   * Assistant profile test seam: the sources `sessions_list` reads (`listLiveSessions`), over the defaults
++   * (`shellConfigDir` and `dataDir`). The real sources otherwise. `projects_list` reads the registry in
++   * `shellConfigDir`.
++   */
++  readonly assistantSessionFeed?: SessionFeedDeps;
+   /** Shell profile: a project's stored default mode. `getProjectPermissionMode` otherwise. */
+   readonly permissionModeDefault?: (projectRoot: string) => PermissionMode | undefined;
+   /**
+    * Shell profile: keryx's own configured MCP servers for a project root, built
+    * the way `keryx shell` builds them (`createMcpRuntime`). One per root per
+    * connection, started lazily by the first turn and closed when the
+    * connection ends. `configured` answers whether `start` would give a
+    * runtime WITHOUT starting one (`/status` asks it). `KERYX_MCP_RUNTIME`
+    * otherwise: every root gets a runtime. Test seam.
+    */
+   readonly keryxMcp?: AcpKeryxMcpSource;
+   /** Shell profile: `web_search`/`web_fetch`'s controller. `createDefaultSearchProviderController()` otherwise. */
+   readonly searchController?: SearchProviderController;
+   /**
+    * Shell profile: builds the provider a `spawn_subagent` child runs on, the way `keryx shell`'s
+    * factory does (`realMakeProvider`). Absent: a child can run only on its parent's own model.
+    */
+   readonly makeProvider?: (providerId: string, modelId: string, baseUrl?: string) => ProviderPort;
+   /** Shell profile test seam: builds a session's roster. `buildAcpShellSessionTools` otherwise. */
+   readonly buildShellRoster?: (input: AcpShellRosterInput) => InteractiveTool[];
+
+--- src/acp/server.ts
+@@ 454,517 @@
+       return "max_tokens";
+     case "tool-call-budget":
+       return "max_turn_requests";
+     case "interrupted":
+       return "cancelled";
+     case "no-progress":
+     case undefined:
+       return "end_turn";
+   }
+ }
+ 
+ function refuse(error: JsonRpcErrorObject): never {
+   throw new AcpError(error.code, error.message, error.data);
+ }
+ 
+ /** Runs one ACP agent-server connection to completion (until `input` ends). */
+ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
+   let initialized = false;
+   let clientCapabilities: AcpClientCapabilities | undefined;
+   const profile: AcpProfile = options.profile ?? DEFAULT_ACP_PROFILE;
+-  const shellProfile = profile === "shell";
++  // One shell-behaviour switch: the assistant profile is the shell profile with a pinned root.
++  const shellProfile = isShellBehaviourProfile(profile);
++  const assistantWorkspace = profile === "assistant" ? (options.assistantWorkspace ?? assistantWorkspaceDir()) : undefined;
+   const slashCommands = shellProfile ? ACP_SHELL_SLASH_COMMANDS : ACP_SLASH_COMMANDS;
+   const idSeq = options.idSeq ?? (() => randomUUID());
+   const registry = new AcpSessionRegistry({
+     providerId: options.providerId,
+     modelId: options.modelId,
+     ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
++    ...(assistantWorkspace !== undefined ? { pinnedRoot: () => ensureAssistantWorkspace(assistantWorkspace) } : {}),
+   });
+ 
++  /** The directory a request's `cwd` names for the session store: the assistant workspace when pinned. */
++  function storeCwd(requested: string): string {
++    return assistantWorkspace ?? requested;
++  }
++
+   const writeMessage = (message: JsonRpcResponseMessage | JsonRpcNotificationMessage): void => {
+     options.write(encodeAcpMessage(message));
+   };
+ 
+-  // Operator assistant (flow 540): undefined unless this connection opted in, read once here.
+-  const assistant = createAssistantSeam(options.assistant);
++  // Operator assistant (flow 540): undefined unless this connection opted in, read once here. The assistant
++  // profile is the assistant's own chat (flow 541): its approvals always race a relay leg to the assistant's bot.
++  const assistant = createAssistantSeam(assistantSeamOptionsFor(profile, options.assistant));
+ 
+   const telegramQuestions = new Map<string, { sessionId: string; project: () => boolean; revoke: () => void }>();
+ 
+   // This integration is not advertised and defaults closed until delegated turns,
+   // permissions and question projection have their own trusted execution boundary.
+   const telegramBindings = new TelegramSessionBindings({
+     incarnation: randomUUID(),
+     generation: () => randomUUID(),
+     held: (sessionId) => {
+       const state = registry.get(sessionId);
+       return state === undefined ? undefined : { project: state.resolvedRoot, lease: state.lease };
+     },
+     owns: (sessionId, lease) => registry.get(sessionId)?.lease === lease && registry.canPersist(sessionId),
+     create: options.telegramBindingTestOnly?.create ?? ((input) => new RemoteClient({
+       sessionId: input.sessionId, project: input.project, owner: input.owner,
+       ...(input.topicName === undefined ? {} : { name: input.topicName }),
+       ...(options.shellConfigDir === undefined ? {} : { dir: options.shellConfigDir }),
+       onLine: input.onLine, onStatus: input.onStatus, onChannelRevoked: input.onChannelRevoked, hubLink: input.hubLink,
+     })),
+     hubLink: (sessionId) => {
+
+--- src/acp/server.ts
+@@ 963,1003 @@
+   }
+ 
+   /** `_keryx/ask_user` for one session; every non-answer is a declined question. */
+   const askClientFor = (sessionId: string): AskUserFn => async (request) => {
+     const turn = activeTurns.get(sessionId);
+     if (turn?.cancelled === true) return ASK_USER_CANCEL;
+     const generation = telegramBindings.currentGeneration(sessionId);
+     if (generation !== undefined && turn !== undefined && telegramControlEnabled() && vettedFormatQuestion(request)) return askVettedQuestion(sessionId, request, turn, generation);
+     if (generation !== undefined) void telegramBindings.send(sessionId, generation, "Waiting for the Desktop operator to answer a question.").catch(() => false);
+     let requestId: string | undefined;
+     const desktopAsk = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, askUserParams(sessionId, request), (id) => {
+       requestId = id;
+       // Settled by `session/cancel` exactly like a pending permission ask.
+       turn?.permissionRequestIds.add(id);
+     });
+     // An opted-in session also lets the operator answer through the assistant (flow 540); without it this is the plain await.
+     const assistantAsk = assistant?.askLeg({ sessionId, project: registry.get(sessionId)?.resolvedRoot ?? "", request, stateRef: stateRefOf(sessionId, turn) });
+     const raced = assistantAsk === undefined ? undefined : await raceWithAssistant({
+       desktop: desktopAsk,
+       assistant: assistantAsk,
++      desktopAnswered: (outcome) => outcome.kind === "result",
+       // Like the sibling sites: the Desktop drops its dialog only on the `closed` decision update.
+       cancelDesktop: () => {
+         if (requestId !== undefined && clientRequests.cancel(requestId, "the question was answered through the assistant")) {
+           sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
+         }
+       },
+     });
+     const outcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
+     if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
+     if (outcome === undefined) return raced?.from === "assistant" ? raced.answer : ASK_USER_CANCEL;
+     if (outcome.kind === "error") {
+       options.logError(
+         `acp: ${KERYX_ACP_EXTENSION_METHODS.askUser} refused by the client (${outcome.error.code}: ${outcome.error.message}); ` +
+           "the question counts as declined",
+       );
+       return ASK_USER_CANCEL;
+     }
+     if (outcome.kind === "closed") {
+       options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.askUser} went unanswered (${outcome.reason}); the question counts as declined`);
+       return ASK_USER_CANCEL;
+
+--- src/acp/server.ts
+@@ 1022,1098 @@
+       if (registry.canPersist(sessionId)) answerIssueQuestion(state.handle.dir, saved, answer);
+       return answer;
+     } finally { openIssueAsks.delete(key); }
+   };
+ 
+   const reviewDraftFor = (sessionId: string): RequestReviewDraft => async hints => {
+     const turn = activeTurns.get(sessionId);
+     if (!turn || turn.cancelled || stopping) return false;
+     let requestId: string | undefined;
+     try {
+       const outcome = await clientRequests.request(PREPARE_REVIEW_METHOD, { sessionId, ...hints }, id => {
+         requestId = id;
+         turn.permissionRequestIds.add(id);
+       });
+       return outcome.kind === "result" && (outcome.result as { prepared?: unknown } | null)?.prepared === true;
+     } finally {
+       if (requestId !== undefined) turn.permissionRequestIds.delete(requestId);
+     }
+   };
+ 
++  /**
++   * `_keryx/assistant/send_to_project` for one assistant session (flow 541). Called by `project_session_send`
++   * only after its approval was allowed. Settled by `session/cancel` like a pending ask; an aborted `signal`
++   * (the turn's stop, or the tool's wait running out) withdraws it, which tells the client too.
++   */
++  const sendToProjectFor = (sessionId: string): SendToProjectFn => async (request, signal) => {
++    const turn = activeTurns.get(sessionId);
++    let requestId: string | undefined;
++    const withdraw = (): void => {
++      if (requestId !== undefined) clientRequests.withdraw(requestId, "the send to the project was withdrawn");
++    };
++    const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, { sessionId, ...request }, (id) => {
++      requestId = id;
++      turn?.permissionRequestIds.add(id);
++    });
++    if (signal.aborted) withdraw();
++    else signal.addEventListener("abort", withdraw, { once: true });
++    try {
++      return await pending;
++    } finally {
++      signal.removeEventListener("abort", withdraw);
++      if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
++    }
++  };
++
++  /** The assistant tools' sources for one session; the send only for a client that advertised it. */
++  const assistantToolsFor = (sessionId: string, state: AcpSessionState): AcpAssistantToolsInput => ({
++    listProjects: (onWarn) => listProjects(options.shellConfigDir, onWarn),
++    listSessions: () =>
++      listLiveSessions({
++        ...(options.shellConfigDir !== undefined ? { dir: options.shellConfigDir } : {}),
++        ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
++        ...options.assistantSessionFeed,
++      }),
++    ...(clientSendsToProject(state.clientCapabilities) ? { sendToProject: sendToProjectFor(sessionId) } : {}),
++  });
++
+   async function recoveryMeta(state: AcpSessionState): Promise<Pick<AcpLoadSessionResponse, "_meta">> {
+     if (!shellProfile || !clientAnswersAskUser(state.clientCapabilities)) return {};
+     const { dir } = state.handle;
+     const bound = issueContextForSession(dir, options.dataDir);
+     if (!bound?.launch.flow) return {};
+     if (issueQuestionsToRestore(dir).length) return { _meta: { keryx: { pendingIssueQuestions: true } } };
+     if (!activeTurns.has(state.sessionId) && !issueTurnWorking(dir, bound, options.dataDir) && await issuePreparationIncomplete(dir, bound)) {
+       return { _meta: { keryx: { pendingIssuePreparation: true } } };
+     }
+     return {};
+   }
+ 
+   /** Entered only by a client-owned prompt after the load reply and session admission. */
+   async function resumeIssueQuestions(state: AcpSessionState): Promise<AcpPromptResponse> {
+     const { sessionId } = state;
+     if (!shellProfile || !clientAnswersAskUser(state.clientCapabilities) || !issueContextForSession(state.handle.dir, options.dataDir)?.launch.flow)
+       throw new Error("This session cannot resume issue questions.");
+     const questions = issueQuestionsToRestore(state.handle.dir);
+     if (!questions.length) return { stopReason: "end_turn" };
+     const slot: AcpActiveTurn = { controller: new AbortController(), cancelled: false, permissionRequestIds: new Set() };
+
+--- src/acp/server.ts
+@@ 2465,2505 @@
+       readViaClient,
+       searchController: searchControllerFor(),
+       jobRegistry: jobsFor(sessionId, root),
+       spawn: spawnInputFor(sessionId, ownsBudget),
+       // A model-chosen external run needs the client's terminal (the desktop); without one it stays native-only.
+       // The same capability promotes interactive nested `keryx shell` from shell_exec into a terminal child.
+       ...(clientRunsTerminal(state.clientCapabilities)
+         ? {
+             runExternal: (request) => externalRunsFor(sessionId, state).startForModel(request),
+             promoteInteractiveKeryxShell: (launch) => {
+               if (!stopping) {
+                 writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.delegateTerminal, { sessionId, ...launch }));
+               }
+             },
+             permissionMode: () => modeOf(sessionId),
+           }
+         : {}),
+       // Read through the registry, not captured: `persistHistory` replaces the handle.
+       getSessionDir: () => registry.get(sessionId)?.handle.dir,
+       sessionId,
++      ...(assistantWorkspace !== undefined ? { assistant: assistantToolsFor(sessionId, state) } : {}),
+       referenceFolders,
+       metaprojectPort: metaprojectFor(root),
+       ...(clientAnswersAskUser(state.clientCapabilities) ? { askUser: askUserFor(sessionId) } : {}),
+       ...(clientPreparesReview(state.clientCapabilities) ? {
+         requestReviewDraft: reviewDraftFor(sessionId),
+         sessionReviews: sessionReviewsTool(() => readVisibleSessionReviews(root, sessionId, true)),
+       } : {}),
+       ...(clientShowsOperatorCards(state.clientCapabilities)
+         ? {
+             operatorCards: true,
+             scheduleDefaults: () => {
+               const { binding } = sessionModel(sessionId, ACP_AGENT_METHODS.sessionPrompt);
+               return { provider: binding.providerId, model: binding.modelId };
+             },
+           }
+         : {}),
+       ...(mcp !== undefined ? { mcp } : {}),
+     });
+     // keryx-external-child-channel §5: the child tools, for a client that shows children (§7.1).
+     if (clientManagesChildren(state.clientCapabilities)) {
+
+--- src/acp/server.ts
+@@ 3697,3770 @@
+    * `session/list` (flow 285, T10 — AC5). `listSessions()`'s own store is the
+    * one `keryx shell`, `keryx sessions` and `session/new`/`session/load` all
+    * share — a session created through any of them is visible here.
+    *
+    * F-7 (context.md): ACP's `cwd` is an optional FILTER ("omit it and get
+    * every session"), but `listSessions(cwd, ...)` is project-isolated by
+    * construction and keryx has no cross-project listing to fall back to.
+    * Recommended reading, applied here: an omitted `cwd` lists the sessions of
+    * the ACP PROCESS's own project root (`resolveProjectRoot(process.cwd())`)
+    * rather than refusing an optional parameter, which is its own conformance
+    * break. `cursor`/pagination has no keryx equivalent either — every call
+    * answers a single page and never sets `nextCursor`, which the spec allows.
+    */
+   function handleSessionList(params: unknown): AcpListSessionsResponse {
+     requireInitialized(ACP_AGENT_METHODS.sessionList);
+     const obj = requireObjectParams(params, ACP_AGENT_METHODS.sessionList);
+     const rawCwd = obj["cwd"];
+     if (rawCwd !== undefined && rawCwd !== null && typeof rawCwd !== "string") {
+       refuse(invalidParams(`${ACP_AGENT_METHODS.sessionList}: cwd must be a string, null or omitted`, { received: rawCwd }));
+     }
+-    const cwd = typeof rawCwd === "string" && rawCwd.length > 0 ? rawCwd : process.cwd();
++    const cwd = storeCwd(typeof rawCwd === "string" && rawCwd.length > 0 ? rawCwd : process.cwd());
+     const summaries = listSessions(cwd, options.dataDir);
+     const sessions: AcpSessionInfo[] = summaries.map((summary) => ({
+       sessionId: summary.id,
+       // F-6: the RESOLVED project root the session is actually bound to
+       // (`summary.projectPath`), never a requested cwd this listing did not
+       // even take per-session — honest, and consistent with what
+       // `session/load`'s own cwd check compares against.
+       cwd: summary.projectPath,
+       title: listedTitle(cwd, summary, options.dataDir),
+       updatedAt: summary.updatedAt,
+       // Shell profile: how the person organised it (archived, pinned, flow) and how many messages it
+       // holds, so a client can tell an empty session from a used one. The editor profile's wire stays as it was.
+       ...(shellProfile ? listMeta(readSessionFlags(sessionDir(summary.projectPath, summary.id, options.dataDir)), summary.messageCount, summary.parentSessionId, summary.request) : {}),
+     }));
+     return { sessions };
+   }
+ 
+   /** `parentSessionId`: the session this one was forked from, so a client can show the sessions as a tree. */
+   /** `request`: the full operator request the title was shortened from, for a tooltip beside the short title. */
+   function listMeta(flags: SessionFlags, messageCount: number, parentSessionId?: string, request?: string): { _meta: { keryx: SessionFlags & { messageCount: number; parentSessionId?: string; request?: string } } } {
+     return { _meta: { keryx: { ...flags, messageCount, ...(parentSessionId === undefined ? {} : { parentSessionId }), ...(request === undefined ? {} : { request }) } } };
+   }
+ 
+   /** The `sessionId` and optional `cwd` of an organise request; `cwd` defaults like `session/list`'s. */
+   function organiseTarget(params: unknown, method: string): { obj: Record<string, unknown>; sessionId: string; cwd: string } {
+     requireInitialized(method);
+     const obj = requireObjectParams(params, method);
+     const sessionId = requireStringField(obj, "sessionId", method);
+     const rawCwd = obj["cwd"];
+     if (rawCwd !== undefined && rawCwd !== null && typeof rawCwd !== "string") {
+       refuse(invalidParams(`${method}: cwd must be a string, null or omitted`, { received: rawCwd }));
+     }
+-    return { obj, sessionId, cwd: typeof rawCwd === "string" && rawCwd.length > 0 ? rawCwd : process.cwd() };
++    return { obj, sessionId, cwd: storeCwd(typeof rawCwd === "string" && rawCwd.length > 0 ? rawCwd : process.cwd()) };
+   }
+ 
+   async function handleSessionReviews(params: unknown) {
+     requireInitialized(SESSION_REVIEWS_METHOD);
+     const request = requireObjectParams(params, SESSION_REVIEWS_METHOD);
+     const sessionId = requireStringField(request, "sessionId", SESSION_REVIEWS_METHOD);
+     const state = registry.get(sessionId);
+     if (!state) return [];
+     try {
+       const links = await readSessionReviewSummaries(state.resolvedRoot, sessionId, state.handle.dir);
+       const turn = activeTurns.get(sessionId);
+       return links.map(link => {
+         if (link.savedRound?.state !== "running") return link;
+         const target = turn?.managedReview;
+         const identity = link.id.slice(0, link.id.lastIndexOf("#"));
+         return target && !turn.cancelled && target.reviewId === identity &&
+           target.headSha === link.revision.headSha && target.baseSha === link.revision.baseSha &&
+           (target.round === undefined || target.round === link.round) ? link : { ...link, interrupted: true as const };
+       });
+     } catch {
+
+--- src/acp/server.ts
+@@ 4091,4131 @@
+         abandonOpen(sessionId);
+         throw error;
+       } finally {
+         opening.delete(sessionId);
+       }
+     });
+   }
+ 
+   /**
+    * Shell profile: `session/load` of a session this connection already holds
+    * (live sessions, r04). Nothing is rebuilt — its mode, model, usage, shell
+    * tasks, MCP set and hook runtime stay as they are, and the `mcpServers` this
+    * request names are not started. Its transcript is replayed, its title, plan
+    * and commands are sent again, and the reply carries its current mode and
+    * config options. A failure leaves it held.
+    */
+   async function loadHeldSession(state: AcpSessionState, cwd: string, requestId: JsonRpcId): Promise<AcpLoadSessionResponse> {
+     const method = ACP_AGENT_METHODS.sessionLoad;
+     const sessionId = state.sessionId;
+     // Same answer as a not-held load of an id from another project.
+-    if (resolveProjectRoot(cwd) !== state.resolvedRoot) {
++    if (resolveProjectRoot(storeCwd(cwd)) !== state.resolvedRoot) {
+       refuse({
+         code: JSON_RPC_ERROR_CODES.resourceNotFound,
+         message: `Unknown ACP session: ${sessionId}`,
+         data: { sessionId, cwd },
+       });
+     }
+     touch(sessionId);
+     return withSessionWork(sessionId, async () => {
+       replayHistory(sessionId, state.history);
+       announceCommands(sessionId, requestId);
+       bindShellSession(state, requestId, true);
+       // A client that reloads a shared session shows the switch as it is.
+       onReplied(requestId, () => hubShares.resend(sessionId));
+       onReplied(requestId, () => sessionSyncUpdates?.resend(sessionId));
+       const configOptions = await configOptionsFor(sessionId, method);
+       const recovery = await recoveryMeta(state);
+       refuseIfStopping(method);
+       return { modes: acpModeState(modeOf(sessionId)), configOptions, ...recovery };
+     });
+   }
+
+--- src/acp/session.ts
+@@ 25,68 @@
+   readonly messages: NormalizedMessage[];
+   next: number;
+ }
+ 
+ /** Copies every history message past the cursor into the archive and advances the cursor. */
+ export function syncAcpArchive(cursor: AcpArchiveCursor, history: readonly NormalizedMessage[]): void {
+   while (cursor.next < history.length) {
+     const message = history[cursor.next];
+     if (message !== undefined) {
+       cursor.messages.push(message);
+     }
+     cursor.next += 1;
+   }
+ }
+ 
+ export interface AcpSessionState {
+   /** The ACP `sessionId` — identical to `handle.summary.id` (keryx's own session id). */
+   readonly sessionId: string;
+   /** The `cwd` the client sent in `session/new`, unmodified. */
+   readonly requestedCwd: string;
+-  /** `resolveProjectRoot(requestedCwd)` — what the keryx session is actually bound to. */
++  /**
++   * What the keryx session is actually bound to: `resolveProjectRoot(requestedCwd)`, or the
++   * registry's pinned root (the assistant profile's workspace) whatever the client asked for.
++   */
+   readonly resolvedRoot: string;
+   readonly handle: SessionHandle;
+   /**
+    * Mutated in place by `runAgentTurn` across the session's whole lifetime —
+    * same array reference on every `session/prompt`, mirroring how
+    * `commands/shell.ts` threads its own `history` across turns.
+    */
+   readonly history: NormalizedMessage[];
+   /** Flow 387 review r2 F-021: the originals, kept next to `history` (see {@link AcpArchiveCursor}). */
+   readonly archive: AcpArchiveCursor;
+   /**
+    * The capabilities the client advertised on `initialize`, snapshotted at
+    * session-creation time. T9-T13 branch on `fs`/`terminal` here (AC6): "with
+    * `fs` advertised, file reads/writes go through `fs/read_text_file` /
+    * `fs/write_text_file`; without it, the harness uses its own tools." Read by
+    * `buildAcpSessionTools` (roster.ts) to decide whether read_file goes through
+    * `fs/read_text_file`.
+    */
+   readonly clientCapabilities: AcpClientCapabilities | undefined;
+   /**
+
+--- src/acp/session.ts
+@@ 87,154 @@
+  * (flow 130, `session/store.ts`). Kept distinct from `load()` returning
+  * `undefined` ("no such session") so `handleSessionLoad` can answer the ACP
+  * client with a specific, actionable JSON-RPC error naming the file and
+  * reason, instead of the dispatcher's generic `internalError` fallback or —
+  * worse — a `session/load` that silently reports a session with no messages.
+  */
+ export class AcpSessionTranscriptUnreadableError extends Error {
+   constructor(
+     readonly sessionId: string,
+     override readonly cause: TranscriptUnreadableError,
+   ) {
+     super(`session ${sessionId}: ${cause.message}`);
+     this.name = "AcpSessionTranscriptUnreadableError";
+   }
+ }
+ 
+ export interface AcpSessionRegistryOptions {
+   readonly providerId: string;
+   readonly modelId: string;
+   readonly dataDir?: string;
++  /**
++   * Flow 541, assistant profile: the root every session is bound to instead of the client's
++   * `cwd`, never walked up from. Called on each `create`/`load`, so it may create the directory.
++   */
++  readonly pinnedRoot?: () => string;
+ }
+ 
+ /**
+  * In-memory sessions for one `keryx acp` connection (one process, per the ACP
+  * transport contract — a client launches a fresh agent subprocess per
+  * connection). Session PERSISTENCE is `../session/store.ts`'s durable
+  * per-project store, created via `createSession`/`persistHistory`; this
+  * registry only remembers which durable session a live ACP `sessionId` maps
+  * to for the lifetime of this process.
+  */
+ export class AcpSessionRegistry {
+   private readonly sessions = new Map<string, AcpSessionState>();
+ 
+   constructor(private readonly options: AcpSessionRegistryOptions) {}
+ 
+-  /** Creates a new durable keryx session bound to `resolveProjectRoot(cwd)`, leases it and registers it. */
++  /** The pinned root when the registry has one, else `resolveProjectRoot(cwd)`. */
++  private rootFor(cwd: string): string {
++    return this.options.pinnedRoot !== undefined ? this.options.pinnedRoot() : resolveProjectRoot(cwd);
++  }
++
++  /** Creates a new durable keryx session bound to `rootFor(cwd)`, leases it and registers it. */
+   create(cwd: string, clientCapabilities: AcpClientCapabilities | undefined): AcpSessionState {
+-    const resolvedRoot = resolveProjectRoot(cwd);
++    const resolvedRoot = this.rootFor(cwd);
+     // No resumeId: `openLeasedSession` creates the session (`createSession`) and leases it.
+     const { handle, lease } = openLeasedSession({
+       cwd: resolvedRoot,
+       provider: this.options.providerId,
+       model: this.options.modelId,
+       ...(this.options.dataDir !== undefined ? { dataDir: this.options.dataDir } : {}),
+     });
+     const state: AcpSessionState = {
+       sessionId: handle.summary.id,
+       requestedCwd: cwd,
+       resolvedRoot,
+       handle,
+       history: [],
+       archive: { messages: [], next: 0 },
+       clientCapabilities,
+       lease,
+     };
+     this.sessions.set(state.sessionId, state);
+     return state;
+   }
+
+--- src/acp/session.ts
+@@ 158,213 @@
+   }
+ 
+   /**
+    * Loads an EXISTING durable session (flow 285, T10 — AC5): one created by
+    * `session/new` earlier this connection, by an earlier `keryx acp`
+    * connection, or by `keryx shell`/`keryx sessions` — the store is the same
+    * one either way (`../session/store.ts`).
+    *
+    * `undefined` means no session with this id exists FOR THIS PROJECT.
+    * `listSessions(cwd, ...)` is already project-isolated by construction (it
+    * filters by `resolveProjectRoot(cwd)` internally, matching `summary.
+    * projectPath` — F-6/F-7 of the flow's context.md): a session id that is
+    * real but belongs to a different project is reported exactly the same as
+    * one that does not exist at all, never loaded across the project boundary.
+    *
+    * A session another keryx instance holds (a live `keryx shell`) throws
+    * `SessionLeasedError` before its transcript is read, rather than letting two
+    * surfaces overwrite each other's turns.
+    */
+   load(sessionId: string, cwd: string, clientCapabilities: AcpClientCapabilities | undefined): AcpSessionState | undefined {
+-    const resolvedRoot = resolveProjectRoot(cwd);
+-    const summary = listSessions(cwd, this.options.dataDir).find((entry) => entry.id === sessionId);
++    const resolvedRoot = this.rootFor(cwd);
++    // A pinned registry looks the session up, and opens it, under its pinned root.
++    const storeCwd = this.options.pinnedRoot !== undefined ? resolvedRoot : cwd;
++    const summary = listSessions(storeCwd, this.options.dataDir).find((entry) => entry.id === sessionId);
+     if (summary === undefined) {
+       return undefined;
+     }
+     // Read before the open, which records this connection's launch model.
+     const recordedModel =
+       typeof summary.provider === "string" && summary.provider.length > 0 && typeof summary.model === "string" && summary.model.length > 0
+         ? { providerId: summary.provider, modelId: summary.model }
+         : undefined;
+     let opened: ReturnType<typeof openLeasedSession>;
+     try {
+       opened = openLeasedSession({
+-        cwd,
++        cwd: storeCwd,
+         resumeId: sessionId,
+         // An ACP client has no `--take-over` to pass, and a crashed shell's
+         // lease would lock the session out of the editor for good. Only a STALE
+         // holder (D-09: no heartbeat, or a dead pid) is reclaimed; a live one
+         // is still refused.
+         takeOver: true,
+         ...(this.options.dataDir !== undefined ? { dataDir: this.options.dataDir } : {}),
+         provider: this.options.providerId,
+         model: this.options.modelId,
+       });
+     } catch (cause) {
+       // `openSession` -> `loadContext` throws rather than returning `[]` for a
+       // transcript it cannot read (session/store.ts). Rethrown as a distinct,
+       // ACP-domain type so `handleSessionLoad` can tell "unreadable" apart
+       // from "unknown session" and answer with a specific error instead of
+       // resuming into a history that looks empty.
+       if (cause instanceof TranscriptUnreadableError) {
+         throw new AcpSessionTranscriptUnreadableError(sessionId, cause);
+       }
+       throw cause;
+
+--- src/acp/shell-roster.ts
+@@ 14,102 @@
+ // `mcp` is `merged-mcp.ts`'s one binding over keryx's servers and the
+ // client's; a client server named like a keryx one is dropped and reported.
+ //
+ //   cwd / metaprojectPort   the session's resolved root, one `createMetaprojectAdapter(root)`
+ //                           per root per connection (`server.ts`)
+ //   searchController        `createDefaultSearchProviderController()`, as `keryx shell` builds it
+ //   jobRegistry             one per ACP session (`server.ts`), swept when the client switches
+ //                           to another session (after its running turn) or the connection ends
+ //   getSessionDir           the session's own directory in the keryx session store
+ //   askUser                 `_keryx/ask_user` to the client (`ask-user.ts`) — or, when the
+ //                           client did not advertise it, the tool is denied
+ //   mcp                     keryx's configured servers merged with the client's `mcpServers`
+ //   spawnTool               `spawn_subagent` over `buildSessionSpawnDeps` — the wiring `keryx shell`
+ //                           uses — with native children only (`nativeOnly`) unless the client runs terminals (`runExternal`); the session's own
+ //                           fleet-event closure, hook runtime and live parent model (`spawn`)
+ //   operatorCards           every decision only the operator takes (the review cards, `flow_confirm`,
+ //                           `flow_complete_exceptions`, `external_apply`, `learn_*`, `schedule_*`), as cards
+ //                           the client shows; only for a client that declared `_meta.keryx.operatorCards`
+ //                           (TM-04 §6c)
+ //   bus, reviewAgents       M2: omitted, so the factory never builds them
++//   assistant               `--profile assistant` only (flow 541): the registry, the live-session feed and the
++//                           client's `_keryx/assistant/send_to_project`, behind the assistant's three tools
+ //
+ // `read_file` keeps the client-`fs` routing the editor profile has
+ // (`acpAwareReadFileTool`).
+ //
+ // Untrusted results (`web_fetch`, `web_search`, MCP `search_tool`/`use_tool`)
+ // ARE offered: `shell-profile.test.ts` (AC7) drives an untrusted result and the
+ // gated call after it over the real pipe, and proves the approve-before-announce
+ // path asks once, under the id the client was shown, and runs nothing on deny.
+ 
+ import { buildInteractiveAgentTools, type McpToolBinding } from "../commands/interactive-agent-tools";
+ import type { SearchProviderController } from "../harness/search";
+ import type { AskUserFn } from "../harness/tool/builtin/ask-user-tool";
+ import type { JobRegistry } from "../harness/tool/builtin/background-job-registry";
+ import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
+ import { createSpawnSubagentTool, type SpawnSubagentToolDeps } from "../harness/tool/builtin/spawn-subagent-tool";
+ import { buildSessionSpawnDeps, type SessionSpawnDepsInput } from "../commands/spawn-deps";
+ import type { ScheduleToolBinding } from "../commands/schedule-tools";
+ import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
+ import type { MetaprojectPort } from "../harness/tool/metaproject-port";
++import { assistantTools, type AcpAssistantToolsInput } from "./assistant-tools";
+ import { acpAwareReadFileTool, type AcpFsReader } from "./capability-tools";
+ import { prepareReviewTool, type RequestReviewDraft } from "./prepare-review";
+ import type { AcpClientCapabilities } from "./protocol";
+ import type { PermissionMode } from "../commands/permission-mode";
+ import { withInteractiveKeryxShellPromotion, type TerminalChildLaunch } from "./terminal-child-shell";
+ 
+ /**
+  * What `spawn_subagent` needs from the ACP host, per session. `nativeOnly` and `runExternal` are not here: a
+  * model-chosen external runtime is `AcpShellRosterInput.runExternal` (the desktop's terminal run, D-14).
+  */
+ export type AcpShellSpawnInput = Omit<SessionSpawnDepsInput, "cwd" | "nativeOnly" | "runExternal">;
+ 
+ export interface AcpShellRosterInput {
+   readonly root: string;
+   readonly clientCapabilities: AcpClientCapabilities | undefined;
+   readonly readViaClient: AcpFsReader;
+   readonly searchController: SearchProviderController;
+   readonly jobRegistry: JobRegistry;
+   readonly spawn: AcpShellSpawnInput;
+   readonly getSessionDir: () => string | undefined;
+   /** PAI-FKQQ3KWL96: this ACP session's id for orchestrator-log / package-write isolation. */
+   readonly sessionId?: string;
++  /**
++   * Flow 541: present only when the session runs under `--profile assistant`. Adds the assistant's own tools
++   * (`projects_list`, `sessions_list`, `project_session_send`, `assistant-tools.ts`) to the shell roster.
++   */
++  readonly assistant?: AcpAssistantToolsInput;
+   readonly referenceFolders?: readonly string[];
+   /** Present only when the client advertised `_meta.keryx.askUser`; absent → `ask_user` is denied. */
+   readonly askUser?: AskUserFn;
+   readonly requestReviewDraft?: RequestReviewDraft;
+   readonly sessionReviews?: InteractiveTool;
+   /** keryx's configured servers merged with the client's, or none at all. */
+   readonly mcp?: McpToolBinding;
+   /** The root's adapter, shared by every build for that root; `createMetaprojectAdapter(root)` when absent. */
+   readonly metaprojectPort?: MetaprojectPort;
+   /**
+    * The client shows operator cards (`clientShowsOperatorCards`): every operator card tool is offered, and a yes is
+    * recorded as `desktop-card`. Absent → none of them is offered, as before.
+    */
+   readonly operatorCards?: boolean;
+   /** With `operatorCards`: the session's current provider and model, which `schedule_create` uses when the model names none. */
+   readonly scheduleDefaults?: ScheduleToolBinding["defaults"];
+   /** The session's `spawn_subagent`. Absent → the tool is denied. */
+   readonly spawnTool?: InteractiveTool;
+   /**
+    * The model-started external run (trust/auto only, in the client's terminal). Absent → `spawn_subagent`
+
+--- src/acp/shell-roster.ts
+@@ 140,180 @@
+       cwd: root,
+       ...(input.runExternal !== undefined ? { runExternal: input.runExternal } : { nativeOnly: true }),
+       ...(input.sessionId === undefined ? {} : { getSessionId: () => input.sessionId }),
+     })),
+     getSessionDir: input.getSessionDir,
+     ...(input.sessionId === undefined ? {} : { getSessionId: () => input.sessionId }),
+     ...(input.referenceFolders ? { referenceFolders: input.referenceFolders } : {}),
+     jobRegistry: input.jobRegistry,
+     ...(input.askUser !== undefined ? { askUser: input.askUser } : {}),
+     ...(input.mcp !== undefined ? { mcp: input.mcp } : {}),
+     denyTools: acpShellDeniedTools(input.askUser !== undefined),
+     ...(input.operatorCards === true
+       ? {
+           operatorConfirm: { projectRoot: root, localVia: "desktop-card" as const },
+           schedules: { projectRoot: root, ...(input.scheduleDefaults !== undefined ? { defaults: input.scheduleDefaults } : {}) },
+         }
+       : {}),
+   });
+   if (input.requestReviewDraft) tools.push(prepareReviewTool(input.requestReviewDraft));
+   if (input.sessionReviews) tools.push(input.sessionReviews);
++  if (input.assistant !== undefined) tools.push(...assistantTools(input.assistant));
+   return tools.map((tool) => {
+     if (tool.definition.name === "read_file") {
+       return acpAwareReadFileTool(tool, root, input.clientCapabilities, input.readViaClient);
+     }
+     if (tool.definition.name === "shell_exec" && input.promoteInteractiveKeryxShell !== undefined) {
+       return withInteractiveKeryxShellPromotion(tool, root, {
+         openTerminal: input.promoteInteractiveKeryxShell,
+         // Absent getter → ask (DEFAULT_PERMISSION_MODE): never promote without a parent mode source.
+         permissionMode: input.permissionMode ?? (() => "ask"),
+       });
+     }
+     return tool;
+   });
+ }
+ 
+ /**
+  * `tool` with the host's id for each call passed as `InteractiveToolContext.toolCallId`. `idFor` is read
+  * at invoke time, from the turn's own `AgentIO` (`AcpAgentIo.toolCallIdFor`): the id the client was
+  * shown is minted there, not by the model.
+  */
+
+--- src/acp/telegram-approval.ts
+@@ 1,26 @@
+ import type { AcpClientRequestOutcome } from "./client-requests";
+ import type { AcpPermissionOption, AcpRequestPermissionResponse } from "./protocol";
+ import type { PressedApproval } from "../remote/client";
+ import type { LiveShellDecision } from "../remote-control/live-shell";
+ import { ProjectedDecision, type DecisionSource } from "./telegram-decision";
++import { DESKTOP_ANSWERED } from "./assistant-leg";
+ 
+ /**
+  * Race projections of the same host-vetted, one-shot permission request: the desktop's own request, and
+  * a Telegram topic and/or a shared Hub session when the caller projects it there. A remote answer can
+  * claim only the `allow_once` or the `reject_once` option; the first valid claim settles the decision.
+  */
+ export async function raceProjectedApproval(options: {
+   desktop: () => Promise<AcpClientRequestOutcome>;
+   cancelDesktop: () => void;
+   /** Telegram projection. Its signal aborts when the decision settles any other way. */
+   project?: (signal: AbortSignal, claim: (answer: PressedApproval) => boolean) => boolean;
+   /** Hub projection. Its signal aborts as soon as the decision settles, whoever settled it. */
+   projectHub?: (signal: AbortSignal, claim: (decision: LiveShellDecision) => boolean) => void;
+   /**
+    * Assistant leg (flow 540): present only for a session that opted in. The operator's answer arrives through the
+    * assistant's broker and may claim only `allow_once` or `reject_once`, like any other remote answer. Its signal
+    * aborts as soon as the decision settles, whoever settled it.
+    */
+   assistant?: (signal: AbortSignal, claim: (answer: { decision: "allow" | "deny" }) => boolean) => void;
+   current: (source: DecisionSource) => boolean;
+
+--- src/acp/telegram-approval.ts
+@@ 32,74 @@
+ }): Promise<AcpRequestPermissionResponse | undefined> {
+   if (options.turnSignal.aborted) return undefined;
+   const projection = new AbortController();
+   const hubProjection = new AbortController();
+   const assistantProjection = new AbortController();
+   const isResponse = (value: unknown): value is AcpRequestPermissionResponse => {
+     if (typeof value !== "object" || value === null) return false;
+     const outcome = (value as { outcome?: unknown }).outcome;
+     if (typeof outcome !== "object" || outcome === null) return false;
+     const candidate = outcome as { outcome?: unknown; optionId?: unknown };
+     return candidate.outcome === "cancelled" || (candidate.outcome === "selected" && options.choices.some((choice) => choice.optionId === candidate.optionId));
+   };
+   const now = options.now ?? Date.now;
+   const decision = new ProjectedDecision<AcpRequestPermissionResponse>({
+     deadline: options.timeoutMs === undefined ? Number.POSITIVE_INFINITY : now() + options.timeoutMs,
+     now,
+     current: options.current,
+     validate: isResponse,
+     onSettled: (outcome) => {
+       hubProjection.abort();
+-      assistantProjection.abort();
++      // The assistant leg is told when the desktop's card selected an option (flow 541: "answered in the chat").
++      const desktopSelected = outcome.kind === "answered" && outcome.source === "desktop" && outcome.value.outcome.outcome === "selected";
++      assistantProjection.abort(desktopSelected ? DESKTOP_ANSWERED : undefined);
+       if (outcome.kind !== "answered" || outcome.source !== "telegram") {
+         // "shell" is what the topic is told for an answer given at the desktop, and it says so in the topic.
+         // An answer the operator gave through the assistant (flow 540) was also given elsewhere, not cancelled:
+         // its reason is "assistant". remote/client.ts closeByFor knows only "cancelled" and "shell" and turns any
+         // other reason into "shell", so the session topic closes it with "Answered in the shell at <time>." (the
+         // close text in src/remote/http-surface.ts), not with a text of its own for the assistant.
+         // An answer given in the Hub was not given there: its close is the plain one, which claims no origin.
+         // The Hub and the session topic never project the same tool (server.ts, the call of this race), but the
+         // assistant leg can run beside the session topic for the same ask.
+         const source = outcome.kind === "answered" ? outcome.source : undefined;
+         projection.abort(source === "desktop" ? "shell" : source === "assistant" ? "assistant" : "cancelled");
+       }
+       if (outcome.kind !== "answered" || outcome.source !== "desktop") options.cancelDesktop();
+     },
+   });
+   /** The one option a remote answer may select; no other option kind is reachable remotely. */
+   const remoteChoice = (allow: boolean): AcpRequestPermissionResponse | undefined => {
+     const choice = options.choices.find((item) => item.kind === (allow ? "allow_once" : "reject_once"));
+     return choice === undefined ? undefined : { outcome: { outcome: "selected", optionId: choice.optionId } };
+   };
+
+--- src/acp/assistant-profile.test.ts
+@@ 1,187 @@
++// Flow 541 T6: `keryx acp --profile assistant` behaves as the shell profile, but every session is
++// bound to the assistant workspace (`~/.keryx/assistant`): created on demand, owner-only, and never
++// captured by a git repository above it.
++
++import { afterEach, expect, test } from "bun:test";
++import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import { resolveAcpProfile } from "../commands/acp";
++import type { NormalizedEvent, ProviderPort, StreamOptions } from "../harness/provider/types";
++import { keryxConfigDir } from "../lib/config-dir";
++import { assistantWorkspaceDir } from "../lib/keryx-home";
++import { resolveProjectRoot } from "../session/paths";
++import { ensureAssistantWorkspace } from "./assistant-workspace";
++import { acpProfileExtensions, isShellBehaviourProfile, keryxAcpProfileMeta } from "./profile";
++import { ACP_PROTOCOL_VERSION } from "./protocol";
++import { harness } from "./server-harness.test-helpers";
++import type { AcpShellRosterInput } from "./shell-roster";
++
++type Harness = ReturnType<typeof harness>;
++
++const CAPABILITIES = {
++  streaming: true, toolCalls: false, parallelToolCalls: false, structuredOutput: false, reasoningMetadata: false,
++  promptCaching: false, vision: false, tokenCounting: false, modelListing: false,
++};
++
++/** A provider that answers every call with one text reply. */
++const provider: ProviderPort = {
++  describe: () => ({ capabilities: CAPABILITIES, descriptor: { providerId: "test" } }),
++  stream: (_request, opts: StreamOptions): AsyncIterable<NormalizedEvent> =>
++    (async function* (): AsyncGenerator<NormalizedEvent> {
++      yield { sequence: 0, attemptId: opts.attemptId, kind: "text_delta", text: "answer" } as NormalizedEvent;
++      yield { sequence: 1, attemptId: opts.attemptId, kind: "model_end" } as NormalizedEvent;
++    })(),
++};
++
++const cleanup: string[] = [];
++afterEach(() => {
++  for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true });
++});
++
++/** A home directory that is itself a git work tree, the case that must not capture the workspace. */
++function gitHome(): string {
++  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-assistant-home-")));
++  cleanup.push(home);
++  mkdirSync(path.join(home, ".git"));
++  return home;
++}
++
++async function initialize(h: Harness): Promise<Record<string, unknown> | undefined> {
++  const init = h.request("initialize", { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: {} });
++  const reply = await h.waitFor((frame) => frame.id === init);
++  const meta = reply.result?.["_meta"] as { keryx?: Record<string, unknown> } | undefined;
++  return meta?.keryx;
++}
++
++async function newSession(h: Harness, cwd: string): Promise<string> {
++  const request = h.request("session/new", { cwd, mcpServers: [] });
++  const reply = await h.waitFor((frame) => frame.id === request);
++  expect(reply.error).toBeUndefined();
++  return String(reply.result?.["sessionId"]);
++}
++
++/** Runs one turn so the session's roster is built, and returns what the roster builder was given. */
++async function rosterInputOf(h: Harness, sessionId: string, captured: AcpShellRosterInput[]): Promise<AcpShellRosterInput> {
++  const prompt = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "hello" }] });
++  const reply = await h.waitFor((frame) => frame.id === prompt);
++  expect(reply.result?.["stopReason"]).toBe("end_turn");
++  const input = captured.at(-1);
++  if (input === undefined) throw new Error("the roster was never built");
++  return input;
++}
++
++async function listedCwds(h: Harness, cwd?: string): Promise<string[]> {
++  const request = h.request("session/list", cwd === undefined ? {} : { cwd });
++  const reply = await h.waitFor((frame) => frame.id === request);
++  const sessions = (reply.result?.["sessions"] ?? []) as { cwd: string }[];
++  return sessions.map((session) => session.cwd);
++}
++
++test("the CLI accepts --profile assistant and it reports shell behaviour under its own name", () => {
++  expect(resolveAcpProfile({ profile: "assistant" })).toEqual({ ok: true, profile: "assistant" });
++  const refused = resolveAcpProfile({ profile: "nope" });
++  expect(refused.ok).toBe(false);
++  if (!refused.ok) expect(refused.message).toContain("editor, shell, assistant");
++  expect(isShellBehaviourProfile("assistant")).toBe(true);
++  expect(isShellBehaviourProfile("shell")).toBe(true);
++  expect(isShellBehaviourProfile("editor")).toBe(false);
++  // The shell profile's extensions, plus the assistant's send to a project's session (flow 541 T7).
++  expect(acpProfileExtensions("assistant")).toEqual([...acpProfileExtensions("shell"), "_keryx/assistant/send_to_project"]);
++  const meta = keryxAcpProfileMeta("assistant");
++  expect(meta.profile).toBe("assistant");
++  expect(meta.liveSessions).toBe(true);
++  expect(meta.profiles).toContain("assistant");
++});
++
++test("the workspace is the user store's assistant directory, apart from the decider's data directory", () => {
++  const home = gitHome();
++  const env = { KERYX_HOME: home };
++  expect(assistantWorkspaceDir(env)).toBe(path.join(home, ".keryx", "assistant"));
++  expect(assistantWorkspaceDir(env)).not.toBe(path.join(keryxConfigDir(), "assistant"));
++});
++
++test("the workspace is created owner-only when missing, and a git parent does not capture its root", () => {
++  const home = gitHome();
++  const workspace = assistantWorkspaceDir({}, home);
++  // The parent is a git work tree: without the pin the root would walk up to it.
++  expect(resolveProjectRoot(path.join(home, "anything"))).toBe(home);
++  expect(ensureAssistantWorkspace(workspace)).toBe(workspace);
++  const stat = statSync(workspace);
++  expect(stat.isDirectory()).toBe(true);
++  expect(stat.mode & 0o777).toBe(0o700);
++  expect(resolveProjectRoot(workspace)).toBe(workspace);
++  expect(resolveProjectRoot(path.join(workspace, "notes"))).toBe(workspace);
++  // Idempotent: a second call leaves the directory as it is.
++  expect(ensureAssistantWorkspace(workspace)).toBe(workspace);
++});
++
++test("a file where the workspace should be is refused, not reused", () => {
++  const home = gitHome();
++  const workspace = assistantWorkspaceDir({}, home);
++  mkdirSync(path.dirname(workspace), { recursive: true });
++  writeFileSync(workspace, "not a directory");
++  expect(() => ensureAssistantWorkspace(workspace)).toThrow(/not a directory/);
++});
++
++test("--profile assistant binds every session to the workspace, also below a git repository", async () => {
++  const home = gitHome();
++  const workspace = assistantWorkspaceDir({}, home);
++  const captured: AcpShellRosterInput[] = [];
++  const h = harness({
++    profile: "assistant",
++    provider,
++    assistantWorkspace: workspace,
++    buildShellRoster: (input) => {
++      captured.push(input);
++      return [];
++    },
++  });
++  try {
++    const meta = await initialize(h);
++    expect(meta?.["profile"]).toBe("assistant");
++    expect(meta?.["liveSessions"]).toBe(true);
++    // The client's cwd is a directory of the git repository; the session ignores it.
++    const sessionId = await newSession(h, home);
++    expect(statSync(workspace).isDirectory()).toBe(true);
++    const input = await rosterInputOf(h, sessionId, captured);
++    expect(input.root).toBe(workspace);
++    expect(input.assistant).toBeDefined();
++    // The store keyed the session at the workspace too, and listing ignores the cwd asked for.
++    expect(await listedCwds(h)).toEqual([workspace]);
++    expect(await listedCwds(h, home)).toEqual([workspace]);
++    // A held session reloads under any cwd the client sends.
++    const load = h.request("session/load", { sessionId, cwd: home, mcpServers: [] });
++    const loaded = await h.waitFor((frame) => frame.id === load);
++    expect(loaded.error).toBeUndefined();
++  } finally {
++    await h.end();
++  }
++});
++
++test("the shell profile is unchanged: its root still walks up to the git repository", async () => {
++  const home = gitHome();
++  const project = path.join(home, "project", "sub");
++  mkdirSync(project, { recursive: true });
++  const captured: AcpShellRosterInput[] = [];
++  const h = harness({
++    profile: "shell",
++    provider,
++    assistantWorkspace: assistantWorkspaceDir({}, home),
++    buildShellRoster: (input) => {
++      captured.push(input);
++      return [];
++    },
++  });
++  try {
++    const meta = await initialize(h);
++    expect(meta?.["profile"]).toBe("shell");
++    const sessionId = await newSession(h, project);
++    const input = await rosterInputOf(h, sessionId, captured);
++    expect(input.root).toBe(home);
++    expect(input.assistant).toBeUndefined();
++    expect(await listedCwds(h, project)).toEqual([home]);
++  } finally {
++    await h.end();
++  }
++});
+
+--- src/acp/assistant-tools.test.ts
+@@ 1,463 @@
++// Flow 541 T7: the assistant session's own tools (R21; specification §6.2).
++//
++// AC2  an assistant session's roster has `projects_list` (the project registry) and `sessions_list` (the live
++//      session feed with the sources it covers); a `shell` session has neither
++// AC3  `project_session_send` asks under the session's permission mode and sends `_keryx/assistant/send_to_project`
++//      only after an allow; a denied approval sends nothing
++// AC4  no send-to-project capability, or a client that cannot open the project: a tool error naming the cause,
++//      and nothing sent
++//
++// The wire tests drive `runAcpServer` in-process with the real roster builder and a scripted provider; the
++// unit tests call the tools directly with injected registry, feed and client seams.
++
++import { afterEach, describe, expect, test } from "bun:test";
++import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import type { FeedCandidate, SessionFeed, SessionFeedDeps } from "../assistant/session-feed";
++import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
++import { registerProject, type ProjectEntry } from "../lib/project-registry";
++import {
++  ASSISTANT_SEND_TO_PROJECT_CAPABILITY,
++  assistantTools,
++  clientSendsToProject,
++  type AcpAssistantToolsInput,
++  type SendToProjectRequest,
++} from "./assistant-tools";
++import type { AcpClientRequestOutcome } from "./client-requests";
++import { ACP_PERMISSION_OPTION_IDS } from "./permission";
++import { KERYX_ACP_EXTENSION_METHODS, keryxAcpProfileMeta } from "./profile";
++import { ACP_CLIENT_METHODS } from "./protocol";
++import type { Frame } from "./server-harness.test-helpers";
++import { callsOf, removeFixtureFiles, shellHarness, textRound, toolRound, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
++
++const TIMEOUT_MS = 60_000;
++const SEND = KERYX_ACP_EXTENSION_METHODS.assistantSendToProject;
++const CAPABLE = { _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true } } };
++
++const cleanup: string[] = [];
++afterEach(() => {
++  removeFixtureFiles();
++  for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true });
++});
++
++function tempDir(prefix: string): string {
++  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
++  cleanup.push(dir);
++  return dir;
++}
++
++/** A user-global config directory holding a project registry with `alpha` (and `beta` when asked). */
++function machine(withBeta = false): { configDir: string; alpha: string; beta: string } {
++  const base = tempDir("keryx-assistant-tools-");
++  const configDir = path.join(base, "config");
++  mkdirSync(configDir);
++  const project = (name: string): string => {
++    const dir = path.join(base, name);
++    mkdirSync(path.join(dir, ".metaproject"), { recursive: true });
++    return dir;
++  };
++  const alpha = project("alpha");
++  const beta = project("beta");
++  expect(registerProject(alpha, { dir: configDir, displayName: "alpha" }).ok).toBe(true);
++  if (withBeta) expect(registerProject(beta, { dir: configDir, displayName: "beta" }).ok).toBe(true);
++  return { configDir, alpha, beta };
++}
++
++/** The live-session feed's sources: one leased session in each project, the remote registry not set up. */
++function feedSeams(): SessionFeedDeps {
++  return {
++    remote: () => {
++      throw new Error("no remote registry file (remote control is not set up)");
++    },
++    leases: (project): FeedCandidate[] => [{ sessionId: `lease-${path.basename(project)}`, name: "fix the parser", project }],
++    presence: () => [],
++  };
++}
++
++function assistantHarness(options: { configDir: string; rounds: readonly Round[]; capable?: boolean; profile?: "assistant" | "shell" }): ShellHarness {
++  return shellHarness({
++    rounds: options.rounds,
++    clientCapabilities: options.capable === false ? {} : CAPABLE,
++    serverOptions: {
++      profile: options.profile ?? "assistant",
++      assistantWorkspace: path.join(tempDir("keryx-assistant-ws-"), "assistant"),
++      shellConfigDir: options.configDir,
++      assistantSessionFeed: feedSeams(),
++    },
++  });
++}
++
++interface Driven {
++  readonly reply: Frame;
++  readonly asks: Frame[];
++  readonly sends: Frame[];
++}
++
++/**
++ * Runs one prompt to its reply. Each `session/request_permission` is answered with `decide`, each
++ * `_keryx/assistant/send_to_project` with `answer`; both are recorded in arrival order.
++ */
++async function drive(
++  h: ShellHarness,
++  sessionId: string,
++  text: string,
++  decide: () => string,
++  answer: () => { result: unknown } | { error: { code: number; message: string } },
++): Promise<Driven> {
++  const start = h.frames.length;
++  const promptId = h.prompt(sessionId, text);
++  const answered = new Set<unknown>();
++  const asks: Frame[] = [];
++  const sends: Frame[] = [];
++  for (;;) {
++    const next = await h.waitFor(
++      (f) =>
++        (f.id === promptId && f.method === undefined) ||
++        ((f.method === ACP_CLIENT_METHODS.sessionRequestPermission || f.method === SEND) && !answered.has(f.id) && h.frames.indexOf(f) >= start),
++    );
++    if (next.method === undefined) return { reply: next, asks, sends };
++    answered.add(next.id);
++    if (next.method === SEND) {
++      sends.push(next);
++      h.respond(next.id, answer());
++    } else {
++      asks.push(next);
++      h.respond(next.id, { result: { outcome: { outcome: "selected", optionId: decide() } } });
++    }
++  }
++}
++
++/** The one closing update of the turn's `name` call (an auto-approval notice is not one): its status and output. */
++function resultOf(h: ShellHarness, name: string): { status: string | undefined; output: string } {
++  const closing = callsOf(h.frames, name).updates.filter((update) => update.status === "completed" || update.status === "failed");
++  expect(closing).toHaveLength(1);
++  const update = closing[0];
++  return { status: update?.status, output: String(update?.rawOutput ?? "") };
++}
++
++const sendParams = (frame: Frame | undefined): Record<string, unknown> => (frame?.params ?? {}) as Record<string, unknown>;
++
++const NEVER_ASKED = (): string => {
++  throw new Error("no approval was expected");
++};
++const NEVER_SENT = (): never => {
++  throw new Error("no send was expected");
++};
++
++// ---------------------------------------------------------------------------
++// AC2 — the roster
++// ---------------------------------------------------------------------------
++
++describe("AC2 — the assistant roster lists projects and live sessions; the shell roster does not", () => {
++  test("/status of an assistant session lists the three tools, a shell session's lists none of them", async () => {
++    const { configDir } = machine();
++    for (const profile of ["assistant", "shell"] as const) {
++      const h = assistantHarness({ configDir, rounds: [], profile });
++      try {
++        await h.initialize();
++        const { sessionId } = await h.newSession();
++        const id = h.prompt(sessionId, "/status");
++        await h.waitFor((f) => f.id === id);
++        const status = updates(h.frames, "agent_message_chunk").map((u) => u.content?.text ?? "").join("");
++        expect(status).toContain("spawn_subagent");
++        for (const name of ["projects_list", "sessions_list", "project_session_send"]) {
++          if (profile === "assistant") expect(status).toContain(name);
++          else expect(status).not.toContain(name);
++        }
++      } finally {
++        await h.end();
++      }
++    }
++  }, TIMEOUT_MS);
++
++  test("projects_list answers rows from the registry and sessions_list the feed with the sources it covers", async () => {
++    const { configDir, alpha } = machine();
++    const h = assistantHarness({
++      configDir,
++      rounds: [toolRound("c1", "projects_list", {}), toolRound("c2", "sessions_list", {}), textRound("listed")],
++    });
++    try {
++      await h.initialize();
++      const { sessionId } = await h.newSession();
++      const { asks } = await drive(h, sessionId, "what runs where?", NEVER_ASKED, NEVER_SENT);
++      // Both are reads: no approval is asked.
++      expect(asks).toEqual([]);
++
++      const projects = resultOf(h, "projects_list");
++      expect(projects.status).toBe("completed");
++      const listed = JSON.parse(projects.output) as { projects: { name: string; path: string; state: string; projectId: string }[] };
++      expect(listed.projects).toHaveLength(1);
++      expect(listed.projects[0]).toMatchObject({ name: "alpha", path: alpha, state: "active" });
++      expect(listed.projects[0]?.projectId.length).toBeGreaterThan(0);
++
++      const sessions = resultOf(h, "sessions_list");
++      expect(sessions.status).toBe("completed");
++      const feed = JSON.parse(sessions.output) as SessionFeed;
++      expect(feed.sessions.map((row) => [row.sessionId, row.project, row.source])).toEqual([["lease-alpha", alpha, "session-lease"]]);
++      expect(feed.sourcesCovered).toEqual(["session-lease", "bus-presence"]);
++      const remote = feed.sources.find((report) => report.source === "remote-registry");
++      expect(remote?.status).toBe("unavailable");
++      expect(remote?.reason).toContain("remote control is not set up");
++    } finally {
++      await h.end();
++    }
++  }, TIMEOUT_MS);
++});
++
++// ---------------------------------------------------------------------------
++// AC3 — approval first, then the client request
++// ---------------------------------------------------------------------------
++
++describe("AC3 — project_session_send sends only after the approval is allowed", () => {
++  test("ask mode: one approval, then the request with project and text; the client's answer is the result", async () => {
++    const { configDir, alpha } = machine();
++    const h = assistantHarness({
++      configDir,
++      rounds: [toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("sent")],
++    });
++    try {
++      await h.initialize();
++      const { sessionId } = await h.newSession();
++      const { asks, sends } = await drive(h, sessionId, "tell alpha to run its tests", () => ACP_PERMISSION_OPTION_IDS.allowOnce, () => ({
++        result: { opened: true, sessionId: "alpha-session-1" },
++      }));
++      expect(asks).toHaveLength(1);
++      expect(sends).toHaveLength(1);
++      // The ask came first, and the request went out only after it was answered.
++      expect(h.frames.indexOf(asks[0] as Frame)).toBeLessThan(h.frames.indexOf(sends[0] as Frame));
++      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "run the tests", newSession: false });
++
++      const result = resultOf(h, "project_session_send");
++      expect(result.status).toBe("completed");
++      expect(JSON.parse(result.output)).toEqual({ sent: true, project: alpha, newSession: false, sessionId: "alpha-session-1" });
++    } finally {
++      await h.end();
++    }
++  }, TIMEOUT_MS);
++
++  test("a denied approval sends nothing", async () => {
++    const { configDir } = machine();
++    const h = assistantHarness({
++      configDir,
++      rounds: [toolRound("c1", "project_session_send", { project: "alpha", text: "rm -rf build" }), textRound("not sent")],
++    });
++    try {
++      await h.initialize();
++      const { sessionId } = await h.newSession();
++      const { asks, sends } = await drive(h, sessionId, "tell alpha", () => ACP_PERMISSION_OPTION_IDS.rejectOnce, NEVER_SENT);
++      expect(asks).toHaveLength(1);
++      expect(sends).toEqual([]);
++      expect(h.frames.some((f) => f.method === SEND)).toBe(false);
++      expect(resultOf(h, "project_session_send").status).toBe("failed");
++    } finally {
++      await h.end();
++    }
++  }, TIMEOUT_MS);
++
++  test("trust mode lets it run unasked, as every other non-destructive mutating tool; newSession is passed on", async () => {
++    const { configDir, alpha } = machine();
++    const h = assistantHarness({
++      configDir,
++      rounds: [toolRound("c1", "project_session_send", { project: alpha, text: "status?", newSession: true }), textRound("sent")],
++    });
++    try {
++      await h.initialize();
++      const { sessionId } = await h.newSession();
++      const setMode = h.request("session/set_mode", { sessionId, modeId: "trust" });
++      await h.waitFor((f) => f.id === setMode);
++      const { asks, sends } = await drive(h, sessionId, "ask alpha", NEVER_ASKED, () => ({ result: { opened: true } }));
++      expect(asks).toEqual([]);
++      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "status?", newSession: true });
++      expect(resultOf(h, "project_session_send").status).toBe("completed");
++      const notice = callsOf(h.frames, "project_session_send").updates.find((update) => update._meta?.keryx?.["autoApproved"] === true);
++      expect(notice).toBeDefined();
++    } finally {
++      await h.end();
++    }
++  }, TIMEOUT_MS);
++});
++
++// ---------------------------------------------------------------------------
++// AC4 — failure scenarios
++// ---------------------------------------------------------------------------
++
++describe("AC4 — no capability, or a project the client cannot open: a tool error naming the cause, nothing sent", () => {
++  test("a client that did not advertise the capability: no approval asked, nothing sent, the error names Desktop", async () => {
++    const { configDir } = machine();
++    const h = assistantHarness({
++      configDir,
++      capable: false,
++      rounds: [toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("could not")],
++    });
++    try {
++      await h.initialize();
++      const { sessionId } = await h.newSession();
++      const { asks, sends } = await drive(h, sessionId, "tell alpha", NEVER_ASKED, NEVER_SENT);
++      expect(asks).toEqual([]);
++      expect(sends).toEqual([]);
++      const result = resultOf(h, "project_session_send");
++      expect(result.status).toBe("failed");
++      expect(result.output).toContain("Keryx Desktop");
++      expect(result.output).toContain(ASSISTANT_SEND_TO_PROJECT_CAPABILITY);
++      expect(result.output).toContain("nothing was sent");
++    } finally {
++      await h.end();
++    }
++  }, TIMEOUT_MS);
++
++  test("the client reports the project cannot be opened: the error carries its reason", async () => {
++    const { configDir, alpha } = machine();
++    const h = assistantHarness({
++      configDir,
++      rounds: [toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("could not")],
++    });
++    try {
++      await h.initialize();
++      const { sessionId } = await h.newSession();
++      const { asks, sends } = await drive(h, sessionId, "tell alpha", () => ACP_PERMISSION_OPTION_IDS.allowOnce, () => ({
++        result: { opened: false, reason: "the project window could not be opened" },
++      }));
++      expect(asks).toHaveLength(1);
++      expect(sends).toHaveLength(1);
++      const result = resultOf(h, "project_session_send");
++      expect(result.status).toBe("failed");
++      expect(result.output).toContain(alpha);
++      expect(result.output).toContain("the project window could not be opened");
++      expect(result.output).toContain("nothing was sent");
++    } finally {
++      await h.end();
++    }
++  }, TIMEOUT_MS);
++
++  test("a project the registry does not hold is refused before any approval", async () => {
++    const { configDir } = machine();
++    const h = assistantHarness({
++      configDir,
++      rounds: [toolRound("c1", "project_session_send", { project: "gamma", text: "hello" }), textRound("no such project")],
++    });
++    try {
++      await h.initialize();
++      const { sessionId } = await h.newSession();
++      const { asks, sends } = await drive(h, sessionId, "tell gamma", NEVER_ASKED, NEVER_SENT);
++      expect(asks).toEqual([]);
++      expect(sends).toEqual([]);
++      const result = resultOf(h, "project_session_send");
++      expect(result.status).toBe("failed");
++      expect(result.output).toContain('"gamma" is not in the project registry');
++    } finally {
++      await h.end();
++    }
++  }, TIMEOUT_MS);
++});
++
++// ---------------------------------------------------------------------------
++// The tools themselves
++// ---------------------------------------------------------------------------
++
++describe("the assistant tools over injected seams", () => {
++  const entry = (name: string, projectPath: string, state: ProjectEntry["state"] = "active"): ProjectEntry => ({
++    projectId: `id-${name}-${projectPath.length}`,
++    path: projectPath,
++    displayName: name,
++    state,
++    registeredAt: "2026-12-15T00:00:00.000Z",
++  });
++
++  function tools(input: Partial<AcpAssistantToolsInput> & { projects?: ProjectEntry[] }): Record<string, InteractiveTool> {
++    const projects = input.projects ?? [entry("alpha", "/work/alpha")];
++    const built = assistantTools({
++      listProjects: input.listProjects ?? (() => projects),
++      listSessions: input.listSessions ?? (async () => ({ sessions: [], sources: [], sourcesCovered: [] })),
++      ...(input.sendToProject !== undefined ? { sendToProject: input.sendToProject } : {}),
++      ...(input.sendTimeoutMs !== undefined ? { sendTimeoutMs: input.sendTimeoutMs } : {}),
++    });
++    return Object.fromEntries(built.map((tool) => [tool.definition.name, tool]));
++  }
++
++  const sent: SendToProjectRequest[] = [];
++  const answering = (outcome: AcpClientRequestOutcome) => async (request: SendToProjectRequest): Promise<AcpClientRequestOutcome> => {
++    sent.push(request);
++    return outcome;
++  };
++  afterEach(() => {
++    sent.splice(0);
++  });
++
++  test("risks: the two lists are reads, the send is a write", () => {
++    const byName = tools({});
++    expect(byName["projects_list"]?.definition.risk).toBe("read");
++    expect(byName["sessions_list"]?.definition.risk).toBe("read");
++    expect(byName["project_session_send"]?.definition.risk).toBe("write");
++  });
++
++  test("projects_list reports registry warnings and strips control characters from names", async () => {
++    const byName = tools({
++      listProjects: (onWarn) => {
++        onWarn("project registry: the file could not be read; treating it as empty");
++        return [entry("al\u001b[31mpha", "/work/alpha", "missing")];
++      },
++    });
++    const listed = JSON.parse((await byName["projects_list"]!.invoke({})).output) as { projects: { name: string; state: string }[]; warnings: string[] };
++    expect(listed.projects).toEqual([expect.objectContaining({ name: "al[31mpha", state: "missing" })]);
++    expect(listed.warnings).toEqual(["project registry: the file could not be read; treating it as empty"]);
++  });
++
++  test("a client capability is read from initialize _meta.keryx only when it is exactly true", () => {
++    expect(clientSendsToProject(CAPABLE)).toBe(true);
++    expect(clientSendsToProject({ _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: "yes" } } })).toBe(false);
++    expect(clientSendsToProject({})).toBe(false);
++    expect(clientSendsToProject(undefined)).toBe(false);
++  });
++
++  test("refused before approval: an empty text, an unknown, an ambiguous or a missing project", () => {
++    const send = answering({ kind: "result", result: { opened: true } });
++    const byName = tools({
++      sendToProject: send,
++      projects: [entry("alpha", "/work/alpha"), entry("twin", "/work/twin-a"), entry("twin", "/work/twin-b"), entry("gone", "/work/gone", "missing")],
++    });
++    const refuse = (input: Record<string, unknown>): string | undefined => byName["project_session_send"]!.refuseBeforeApproval?.(input)?.output;
++    expect(refuse({ project: "alpha", text: "  " })).toContain("`text` is empty");
++    expect(refuse({ project: "nowhere", text: "hi" })).toContain('"nowhere" is not in the project registry');
++    expect(refuse({ project: "twin", text: "hi" })).toContain("names 2 registered projects");
++    expect(refuse({ project: "gone", text: "hi" })).toContain("missing");
++    expect(refuse({ project: "alpha", text: "hi", newSession: "yes" })).toContain("`newSession`");
++    // A registered project by name, path or id goes on to its approval.
++    expect(refuse({ project: "alpha", text: "hi" })).toBeUndefined();
++    expect(refuse({ project: "/work/alpha", text: "hi" })).toBeUndefined();
++    expect(refuse({ project: "id-alpha-11", text: "hi" })).toBeUndefined();
++    expect(sent).toEqual([]);
++  });
++
++  test("a JSON-RPC error from the client is a tool error naming it", async () => {
++    const byName = tools({ sendToProject: answering({ kind: "error", error: { code: -32601, message: "Method not found" } }) });
++    const result = await byName["project_session_send"]!.invoke({ project: "alpha", text: "hi" });
++    expect(result.isError).toBe(true);
++    expect(result.output).toContain("-32601: Method not found");
++    expect(sent).toEqual([{ project: "/work/alpha", text: "hi", newSession: false }]);
++  });
++
++  test("no answer within the wait: the error says delivery is unknown, not that nothing was sent", async () => {
++    const byName = tools({
++      sendTimeoutMs: 1,
++      sendToProject: (_request, signal) =>
++        new Promise((resolve) => signal.addEventListener("abort", () => resolve({ kind: "closed", reason: "withdrawn" }), { once: true })),
++    });
++    const result = await byName["project_session_send"]!.invoke({ project: "alpha", text: "hi" });
++    expect(result.isError).toBe(true);
++    expect(result.output).toContain("no answer from the client");
++    expect(result.output).toContain("unknown");
++  });
++
++  test("an answer the tool cannot read is an error, never a success", async () => {
++    const byName = tools({ sendToProject: answering({ kind: "result", result: { ok: true } }) });
++    const result = await byName["project_session_send"]!.invoke({ project: "alpha", text: "hi" });
++    expect(result.isError).toBe(true);
++    expect(result.output).toContain("not understood");
++  });
++
++  test("the assistant profile advertises the request; the shell profile does not", () => {
++    expect(keryxAcpProfileMeta("assistant").extensions).toContain(SEND);
++    expect(keryxAcpProfileMeta("shell").extensions).not.toContain(SEND);
++  });
++});
+
+--- src/acp/shell-profile.test.ts
+@@ 454,494 @@
+     homeRoot: root,
+     env: sandboxEnv(),
+     ...(profile !== undefined ? { extraArgs: ["--profile", profile] } : {}),
+   });
+ }
+ 
+ async function initialize(c: AcpProcessClient, clientCapabilities: Record<string, unknown> = {}): Promise<WireMessage> {
+   const id = c.request("initialize", { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities });
+   return c.waitFor((m) => m.id === id, "the initialize reply");
+ }
+ 
+ describe("AC6 — initialize reports the real version and the profiles; _keryx/info answers", () => {
+   test("shell profile: agentInfo.version is the package version, _meta.keryx names profile, profiles and extensions", async () => {
+     const c = client("shell");
+     try {
+       const reply = await initialize(c);
+       const result = reply.result as { agentInfo: { version: string }; _meta: { keryx: Record<string, unknown> } };
+       expect(result.agentInfo.version).toBe(packageJson.version);
+       expect(result._meta.keryx).toEqual({
+         profile: "shell",
+-        profiles: ["editor", "shell"],
++        profiles: ["editor", "shell", "assistant"],
+         extensions: [
+           "_keryx/info",
+           "_keryx/ask_user",
+           "_keryx/side_question",
+           "_keryx/session_released",
+           "_keryx/session_shown",
+           "_keryx/command",
+           "_keryx/providers/list",
+           "_keryx/providers/test",
+           "_keryx/providers/disconnect",
+           "_keryx/providers/connect",
+           "_keryx/providers/login",
+           "_keryx/providers/login_cancel",
+           "_keryx/providers/login_challenge",
+           "_keryx/search_providers/list",
+           "_keryx/search_providers/connect",
+           "_keryx/search_providers/select",
+           "_keryx/subagent",
+           "_keryx/tasks/event",
+           "_keryx/tasks/list",
+
+--- src/acp/shell-profile.test.ts
+@@ 515,555 @@
+       });
+       const infoId = c.request("_keryx/info", {});
+       const info = await c.waitFor((m) => m.id === infoId, "the _keryx/info reply");
+       expect(info.result).toEqual({ version: packageJson.version, ...result._meta.keryx });
+     } finally {
+       await c.kill();
+     }
+   }, TIMEOUT_MS);
+ 
+   test("editor profile (the default): initialize has no _meta, and _keryx/info still answers", async () => {
+     const c = client(undefined);
+     try {
+       const reply = await initialize(c);
+       expect(reply.result?.["_meta"]).toBeUndefined();
+       expect((reply.result?.["agentInfo"] as { version: string }).version).toBe(packageJson.version);
+       const infoId = c.request("_keryx/info", {});
+       const info = await c.waitFor((m) => m.id === infoId, "the _keryx/info reply");
+       expect(info.result).toEqual({
+         version: packageJson.version,
+         profile: "editor",
+-        profiles: ["editor", "shell"],
++        profiles: ["editor", "shell", "assistant"],
+         extensions: ["_keryx/info"],
+       });
+     } finally {
+       await c.kill();
+     }
+   }, TIMEOUT_MS);
+ 
+   test("an unknown profile is a usage error: exit 2, named on stderr, nothing on stdout", async () => {
+     const c = client("desktop");
+     try {
+       expect(await c.exited()).toBe(2);
+       await c.stderrClosed();
+       expect(c.stderrText()).toContain('unknown --profile "desktop"');
+       expect(c.messages()).toEqual([]);
+     } finally {
+       await c.kill();
+     }
+   }, TIMEOUT_MS);
+ });
+ 

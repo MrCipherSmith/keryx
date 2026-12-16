@@ -1,0 +1,60 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-degradation",
+  "slices": [{ "id": "slice-03", "status": "DONE", "coverage": "read in full; src/commands/acp.ts and src/acp/server.ts model paths opened at 77c422b46" }],
+  "summary": "Wave 3 (slice-03: src/commands/acp.ts, src/commands/assistant.ts). One major: the assistant chat's own model is read once when the `keryx acp --profile assistant` process starts, while Settings, `config set` and the help say it applies to the chat's next session; Desktop keeps that process running across views and New chat, so a saved choice does not reach new sessions until the chat restarts. One minor: a provider saved without a model is silently ignored. Consumers traced by reading and `keryx ctx rg` (search-derived); the code graph was not consulted. Verified clean: (1) rememberModelFor: assistant writes chat.provider/chat.model through editAssistantConfigFile, shell/editor still write keryx shell's keys; a write that throws is caught and logged by the server (server.ts:1982-1986), so the switch still applies (F-064 closed: the shell's saved model no longer moves). (2) resolveAcpProvider: the chat pair is used only when neither flag is given; the grant refresh with no flag refreshes every session grant provider (login.ts:204,219), so a chat provider such as grok is refreshed too; an unknown chat provider ends in the existing FakeProvider 'no usable credential' message naming the source. (3) config show/--json carry chat.*; the `config set` 'applies immediately' text is accepted behaviour (not re-raised).",
+  "findings": [
+    {
+      "id": "W3-01",
+      "severity": "major",
+      "file": "src/commands/assistant.ts",
+      "line": null,
+      "quote": "? \"The assistant chat reads it when it starts a chat session.\"",
+      "degradation_class": "diff-vs-description",
+      "evidence_kind": "consumer-trace",
+      "problem": "chat.provider/chat.model are read exactly once, at process start: acp.ts:561 passes readAssistantChatSelection() to resolveAcpProvider, whose pair becomes runAcpServer's providerId/modelId, i.e. server.ts:1736 `launchChoice`, fixed for the process lifetime. A new session starts on `rememberedValue` (an in-chat pick, server.ts:1992-1993) or on launchChoice; nothing re-reads the assistant config. Desktop's assistant chat is one long-lived process (assistant_chat.rs start_or_attach attaches to the running one; New chat sends session/new to it). Yet `config set chat.*` prints 'The assistant chat reads it when it starts a chat session.', Settings says 'Saving takes effect on the chat's next session.', and ChatModelSection's header says the keys are 'read when the assistant chat starts a session'. Trigger: Settings -> Assistant chat model -> Save, then New chat (or open the chat from another window). Outcome: the new session runs the previous model; it changes only after Restart or an app relaunch. If the operator had picked a model inside the chat earlier, that in-process pick keeps winning over the saved Settings value until restart.",
+      "impact": "The operator gets a different model than the one Settings says the next session uses (cost, capability, a provider they meant to stop using); the screen gives no hint that a restart is needed.",
+      "suggested_fix": "Either read chat.provider/chat.model again when the assistant profile opens a session (session/new: switch to the saved pair when it differs from launchChoice and no in-chat pick is newer, as startOnRememberedModel does), or make every text say the choice applies when the assistant chat restarts and offer Restart from Settings.",
+      "evidence": "Read acp.ts:556-562 (single read at startup), acp.ts:600-609 (pair passed as providerId/modelId), server.ts:1736-1742 (launchChoice, rememberedValue), server.ts:1990-1999 (startOnRememberedModel: only rememberedValue), assistant_chat.rs assistant_acp_start (start_or_attach reuses the process), useAssistantChat.ts newChat (session/new on the same client). Refute: `keryx ctx rg 'readAssistantChatSelection|assistantChat|loadAssistantConfig' src/acp src/commands/acp.ts` finds no other reader; ChatModelSection.save calls configSet and readConfig only, no restart (`keryx ctx rg 'restart|assistant_acp_stop' apps/desktop/src/assistant/settings` empty).",
+      "class_scope": {
+        "sites": [
+          "src/commands/assistant.ts (config set message for chat.* keys)",
+          "apps/desktop/src/assistant/settings/ChatModelSection.tsx (help text 'Saving takes effect on the chat's next session.')",
+          "apps/desktop/src/assistant/settings/ChatModelSection.tsx:2 (header comment 'read when the assistant chat starts a session')",
+          "src/commands/acp.ts:561 (the only reader, at process start)",
+          "src/acp/server.ts:1993 (startOnRememberedModel ignores the saved pair)"
+        ],
+        "enumeration_method": "every reader of chat.provider/chat.model found by keryx ctx rg 'readAssistantChatSelection|assistantChat|loadAssistantConfig|chat\\.provider' over src/acp and src/commands/acp.ts (one reader), plus every user-facing text about when the choice applies in the slice-01/02/03 diffs"
+      },
+      "confidence": "high",
+      "reviewer": "review-degradation"
+    },
+    {
+      "id": "W3-02",
+      "severity": "minor",
+      "file": "src/commands/acp.ts",
+      "line": null,
+      "quote": "return provider !== null && model !== null ? { provider, model } : undefined;",
+      "degradation_class": "diff-vs-description",
+      "evidence_kind": "consumer-trace",
+      "problem": "Settings refuses a model without a provider but saves a provider with the model left 'Not chosen' (ChatModelSection.save checks only `model !== \"\" && provider === \"\"`; choosing a provider clears the model), and `config set chat.provider x` alone is accepted. readAssistantChatSelection then returns undefined with no warning, so the chat starts on keryx shell's selection while Settings and `config show` display the saved provider. The same half pair given as flags is refused loudly (acp.ts:244-251).",
+      "impact": "The operator sees a provider chosen for the chat that is not used, with nothing saying why.",
+      "suggested_fix": "Refuse a provider without a model in Settings (as the reverse is), or warn on stderr / in the chat when only one of the two is set.",
+      "evidence": "acp.ts readAssistantChatSelection; ChatModelSection.tsx save guard and provider onChange clearing chat.model; acp.ts:244-251 refuses a half flag pair.",
+      "confidence": "high",
+      "reviewer": "review-degradation"
+    }
+  ],
+  "prior_dispositions": [
+    { "id": "F-064", "disposition": "closed" }
+  ],
+  "inputs_unreadable": [],
+  "stats": { "blocker": 0, "major": 1, "minor": 1, "info": 0 }
+}
+```
+
+Summary: slice-03 read in full. One major (the chat model applies at process start, not at the next session as stated) and one minor (a half pair is ignored silently). F-064 closed at head.

@@ -1,0 +1,111 @@
+STATUS: DONE
+
+REVIEW_RESULT:
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-highload",
+  "summary": "Wave 2 (slice-02: src/assistant daemon, callbacks, config, ACP assistant tools, project refresh, docs, tests). F-001/F-002 are closed: the closing edit has a 5-attempt cap kept on the record, a doubling backoff and a not-modified/4xx classification. F-016's disagreement is closed: the probe reads the running process's own state file and the loop reconnects while it is not running. Two round-1 findings are only half closed. F-015: escalatePending posts and records a row with the assistant's live deadline, not the one its session waits with, so a raise between submit and post still makes a press count after the session gave up. F-027: the bounded refresh starts a fresh stat on every call for every path, including paths whose earlier stat never returned, so a dead mount leaks a worker-pool thread per call. Minor: the relay state file is written only at tick end, so a conflict mid-tick reads as active for the whole (possibly long) tick. Info: after a 409 conflict the loop never reconnects. Load profile: not provided; triggers are config changes against a running daemon, a long-lived assistant chat process, and a hung mount.",
+  "slices": [{ "id": "slice-02", "status": "DONE", "coverage": "read in full; head files process.ts 190-319, escalation.ts 560-654, broker.ts awaitResolution, answer-provider.ts askViaAssistant, config-write.ts, file-lock timings opened" }],
+  "findings": [
+    {
+      "id": "HL-W2-001",
+      "severity": "major",
+      "reviewer": "review-highload",
+      "file": "src/assistant/escalation.ts",
+      "line": null,
+      "quote": "    const endsAt = Date.parse(row.raisedAt) + deps.deadlineMs;",
+      "problem": "A row's deadline is still decided from two different reads. The session reads `deadlineSeconds` once, at submit (answer-provider.ts:204), waits that long, and never writes when it gives up (broker.ts awaitResolution: 'Never writes, so a session that gives up leaves the row pending'). escalatePending, however, decides whether to post and records `deadlineMs` from `deps.deadlineMs`, the assistant's live value at posting time (process.ts:285 `deadlineMs: liveDeadlineMs()`). A row submitted under 120 s and posted after a raise to 600 s is posted with endsAt = raisedAt + 600 s and recorded `deadlineMs: 600000`. callbacks' `isExpired` then takes min(600000, live 600000), so a press at 300 s is accepted though the session fell back at 120 s. The record comment '(the session read the same value when it asked)' holds only when config.json did not change between submit and post.",
+      "evidence": "round-1 F-015 ('the two sides of one row then judge its deadline from different values') still reproduces for every row submitted before a raise and posted after it. escalation.ts:579 `const endsAt = Date.parse(row.raisedAt) + deps.deadlineMs;` and :643 `...(Number.isSafeInteger(deps.deadlineMs) && deps.deadlineMs > 0 ? { deadlineMs: deps.deadlineMs } : {})`. The new test 'a row posted before a raise keeps the deadline it was posted with' covers only a raise after the post. The window is real: rows stay pending while the assistant is stopped, and a running assistant posts sequentially, with each non-chat row waiting up to DEFAULT_PROPOSE_TIMEOUT_MS (30 s) for the model, plus DEFAULT_POLL_MS (1 s).",
+      "impact": "Trigger: `keryx assistant config set deadlineSeconds` (or Settings) raises the deadline while rows wait unposted, e.g. the assistant was stopped, or is triaging earlier rows. Outcome: Telegram posts requests no session still waits for, and a press resolves the row `answered` by the operator and journals an operator decision the session never received: a persisted record that does not match what happened.",
+      "suggested_fix": "Stamp the session's own deadline on the request at submit: add `deadlineMs` to AssistantRequest, set by askViaAssistant to the value it passes to awaitResolution and validated by the broker. Then use min(request.deadlineMs, live) for escalatePending's `endsAt`, for the recorded `deadlineMs`, and in callbacks' `isExpired`. A request without the field (written before) keeps today's behaviour.",
+      "confidence": "high",
+      "class_scope": {
+        "sites": [
+          "src/assistant/escalation.ts:579 (endsAt from the live deadline: decides whether to post)",
+          "src/assistant/escalation.ts:643 (records the live deadline as the row's deadline)",
+          "src/assistant/callbacks.ts isExpired (falls back to the live value when record.deadlineMs is absent)",
+          "src/assistant/answer-provider.ts:204 (the session's value is known here but never persisted)",
+          "src/assistant/process.ts:285 (passes liveDeadlineMs() to escalatePending)"
+        ],
+        "enumeration_method": "keryx ctx rg 'deadlineMs' over src/assistant/{escalation,callbacks,answer-provider,process,broker}.ts: every reader and writer of a row's deadline; only answer-provider knows the session's value, and nothing stores it"
+      },
+      "dedupe_key": "assistant-deadline-stamped-at-post-not-submit"
+    },
+    {
+      "id": "HL-W2-002",
+      "severity": "major",
+      "reviewer": "review-highload",
+      "file": "src/acp/assistant-project-refresh.ts",
+      "line": null,
+      "quote": "        const answer = await Promise.race([initialized(entry.path).catch(() => false), deadline]);",
+      "problem": "The bounded refresh bounds the tool's wait but not the resource behind it. Every call starts a new async `stat` for every registered path, including paths whose stat from an earlier call has not returned. Nothing remembers a check in flight. The file header says the abandoned check 'holds one libuv thread until the mount answers'; in fact it holds one pool thread per call per hung path. keryx runs on Bun (package.json engines bun, build --target bun), whose async fs work runs on a bounded worker pool, as libuv's does under Node. Each `projects_list` call and each `project_session_send` invoke (assistant-tools.ts:195 and :268) adds k stuck workers for k dead paths. After pool-size/k calls the pool is full of stats that never return, and every async fs operation of the assistant's ACP process queues behind them until the mount gives up. Each call also fans out one stat per registered project with no concurrency cap.",
+      "evidence": "round-1 F-027 (a hung mount stalls the assistant session) is only moved, not closed: the event-loop stall becomes a worker-pool stall after a few calls. assistant-project-refresh.ts header: 'The abandoned check is left to the OS: it holds one libuv thread until the mount answers.' The refresh runs per call (server.ts:1072 `refreshProjects: (onWarn) => listProjectsBounded(...)`). The tool description tells the model a stale row was 'not checked now', which invites another `projects_list`. The pool size was not measured on this machine (confidence medium).",
+      "impact": "Trigger: a registered project on an unresponsive hard-mounted volume (F-027's own premise) and a handful of projects_list/project_session_send calls in the long-lived assistant chat. Outcome: the chat's other file work (tool reads and writes, session persistence through fs.promises) hangs until the mount answers, while this tool keeps answering 'stale' within 2 s.",
+      "suggested_fix": "Keep a module-level `Map<string, Promise<boolean>>` of checks in flight. A path whose earlier check has not settled is answered `stale` at once and no new stat is started for it; the entry is deleted when the stat finally settles. Optionally skip a timed-out path for a cooldown. Cap concurrent stats per call (for example 4). Correct the header's 'one libuv thread'.",
+      "confidence": "medium",
+      "class_scope": {
+        "sites": [
+          "src/acp/assistant-project-refresh.ts:57 (the per-path stat raced against the deadline)",
+          "src/acp/server.ts:1072 (refreshProjects wired per call)",
+          "src/acp/assistant-tools.ts:195 (projects_list invoke)",
+          "src/acp/assistant-tools.ts:268 (project_session_send invoke)"
+        ],
+        "enumeration_method": "keryx ctx rg 'refreshProjects|listProjectsBounded' over src/acp (tests excluded): one producer and every caller"
+      },
+      "dedupe_key": "assistant-project-refresh-leaks-pool-threads"
+    },
+    {
+      "id": "HL-W2-003",
+      "severity": "minor",
+      "reviewer": "review-highload",
+      "file": "src/assistant/process.ts",
+      "line": null,
+      "quote": "      reportTelegramState(tick.error === undefined ? (tick.telegram?.state ?? \"not-configured\") : \"not-configured\");",
+      "problem": "The relay probe trusts `telegram-state.json`, but runAssistant writes it only once per tick, after escalatePending and the sweep. escalatePending goes through the pending rows one at a time and gives each non-chat row a model call of up to 30 s, so a tick can last minutes. A poller that ends on a 409 conflict during that time is still published as `active` until the tick ends.",
+      "evidence": "process.ts:281-300: `poller.status()` is read after `await escalatePending(...)` and `await ...sweep()`; :306 publishes then. assistantRelayAvailable (process.ts) returns true for `state === \"active\"` with a live pid.",
+      "impact": "Trigger: a second consumer of the bot token causes a 409 while the assistant triages several rows. Outcome: for the rest of that tick the chat's relay leg still posts approvals to Telegram whose presses this process no longer receives. The chat card still answers, so the cost is dead Telegram buttons for that window.",
+      "suggested_fix": "Publish the state when the poller's status changes (an onStatus hook from UpdatePoller), or at least before escalatePending as well as after it. Alternatively, have the probe reject a state file older than a few poll intervals and refresh its mtime each tick.",
+      "confidence": "medium",
+      "dedupe_key": "assistant-relay-state-published-per-tick"
+    },
+    {
+      "id": "HL-W2-004",
+      "severity": "info",
+      "reviewer": "review-highload",
+      "file": "src/assistant/process.ts",
+      "line": null,
+      "quote": "                  state: poller.state === \"conflict\" ? \"conflict\" : \"active\",",
+      "problem": "Once the poller ends on a conflict, `telegram` stays defined, so `connectTelegram` is never tried again: the relay is off until the assistant restarts. The probe correctly says unavailable, so F-016's disagreement does not return. But the new docs say the chat card alone decides 'while ... Telegram reports a conflict', which reads as temporary.",
+      "evidence": "process.ts:259 `if (telegram === undefined) { ... connectTelegram(); }`; nothing resets `telegram` after `poller.state === \"conflict\"`. docs/docs/cli-reference.md and specification 6.3 use 'while'.",
+      "impact": "No wrong outcome shown; a recovery the docs suggest does not happen.",
+      "suggested_fix": "Either stop the dead poller and set `telegram = undefined` on conflict so the next poll reconnects (with a backoff), or say in the docs that a conflict needs a restart.",
+      "confidence": "high",
+      "publication": "question",
+      "dedupe_key": "assistant-telegram-conflict-no-reconnect"
+    }
+  ],
+  "prior_dispositions": [
+    { "id": "F-001", "disposition": "closed" },
+    { "id": "F-002", "disposition": "closed" },
+    { "id": "F-004", "disposition": "closed" },
+    { "id": "F-015", "disposition": "partial" },
+    { "id": "F-016", "disposition": "closed" },
+    { "id": "F-027", "disposition": "partial" }
+  ],
+  "stats": { "blocker": 0, "major": 2, "minor": 1, "info": 1 }
+}
+```
+
+## High-Load Review
+Scope: branch feat/assistant-chat-agent, fix delta 170188e4238f..77c422b46, slice-02 (diff mode); load profile not provided; triggers used: config writes against a running daemon, sequential escalation ticks, a long-lived assistant chat, a hung mount.
+Summary: The bounded Telegram close retry and the probe that reads the live loop state close F-001, F-002 and F-016. F-015 and F-027 are half closed. Stats: 0 blocker | 2 major | 1 minor | 1 info.
+
+Findings
+- Idempotency & Distributed Invariants: HL-W2-001 (major) a row's deadline is stamped at post, not at submit.
+- Resources: HL-W2-002 (major) the bounded refresh leaks a pool thread per call per hung path.
+- CLI / Multi-Session: HL-W2-003 (minor) relay state published only at tick end; HL-W2-004 (info) no reconnect after a conflict.
+- Retry / Timeout: closing-edit retry is capped (5, persisted), backed off (5 s doubling) and classified. None detected.
+- Concurrency & Races, Caching, Lock Contention, Async / Queues: none detected. config.json writes go through a file lock (config-write.ts withFileLock); the state file is written atomically by its pid owner only.
+
+Prior closures checked (slice-02): F-001/F-002 closed; F-004 closed (queued reported as sent: false, queued: true); F-015 partial (HL-W2-001); F-016 closed (residual staleness in HL-W2-003); F-027 partial (HL-W2-002).

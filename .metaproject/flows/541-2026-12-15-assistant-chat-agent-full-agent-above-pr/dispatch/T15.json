@@ -1,0 +1,84 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "541",
+  "dispatch_id": "541-T15",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Fix review r1: assistant process \u2014 Telegram settle retry, live deadline, relay probe, chat id in status, help pins, own chat model keys",
+    "description": "Review round 1 findings to fix live in .metaproject/reviews/flow541-assistant-chat-r1/findings.json (look each up by `id`; read problem, evidence, suggested_fix and the `verification` block). The verifiers' reproductions are in .metaproject/reviews/flow541-assistant-chat-r1/research-evidence/verifier-a-summary.md (keryx side) and verifier-b-summary.md (Desktop side); scratch reproduction scripts are under /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/ and /private/tmp/claude-502/s/906515792823/scratchpad/verifier-b/ \u2014 reuse them as the basis for regression tests. Every fixed finding gets a regression test in the project's suites that fails on the current head and passes after the fix (say in your result which test pins which finding id). Do not fix minors or infos that are not listed. Findings, all keryx side:\n- F-001 and F-002: closeSettledInChat in src/assistant/callbacks.ts retries a failing final-state edit every sweep with no cap. Treat Telegram's \"message is not modified\" reply as success: the codebase already special-cases it at types.ts:151, hub.ts:946 and rendering.ts:270, so reuse that helper. Treat \"message to edit not found\" and other permanent 400 replies as closed. Bound the transient retries (backoff or an attempt cap) and persist the outcome, so a restarted handler does not retry again.\n- F-015: the daemon captures deadlineSeconds once at start, while sessions read it live. After `config set deadlineSeconds` the two disagree, so a press past the new deadline is still recorded as an answer. Make the daemon read the deadline the same way the sessions do (live, or re-read on change), so lowering and raising it both hold.\n- F-016: the relay probe reports \"available\" when the daemon's Telegram runtime never started, for example when Telegram was configured after the daemon started. The probe must reflect whether the running daemon actually has a live Telegram runtime. Either the daemon picks up a later-configured Telegram, or the probe says unavailable with a reason; choose whichever fits the code, and say which.\n- F-017 (operator decision: uphold): `keryx assistant status --json` must report the saved Telegram chat id, so AC15 holds as written. Keep the token secret; tokenSet stays boolean. Update the human status view and the docs (docs/docs/cli-reference.md, the requirements spec) to match.\n- F-013 and F-014: src/cli.test.ts 'flow 303 AC5 (amended)' fails because NEW_LINES (src/cli.test.ts:288-295) pins the flow-540 help text. Update it to the current usage and summary text from src/cli-registry.ts and add the new config/rights lines. `bun test src/cli.test.ts` must be 111/111. Remember that a new usage line you add in this task must also appear there.\n- F-064 keryx config half (operator decision: the assistant gets its own provider and model, chosen in Settings \u2192 Assistant): add two config keys, `chat.provider` and `chat.model` (strings; empty or unset means \"not chosen\"). Write them through the same validated `keryx assistant config set <key> <value>` path, and show them in `config show --json`. Update help, cli-registry and docs. T16 (ACP) and T18 (Settings UI) consume exactly these key names; do not rename them.\nOut of scope, owned by parallel tasks: src/acp/**, apps/desktop/**.",
+    "intent": "fix review round 1 findings"
+  },
+  "acceptance_criteria": [
+    "AC5: An approval raised by the assistant chat session is written to the assistant inbox with asker `assistant-chat` and posted by the assistant process to its Telegram topic without a model call, and it is escalated, never answered, under a rights file that says `answer` for every class. [verify: exec `bun test src/assistant/chat-relay.test.ts` \u00b7 sensitive: failure-scenario]",
+    "AC6: Failure scenario: with the assistant process stopped, a chat-session approval resolves through the chat card alone with no allow or deny recorded by the assistant; with it running, an answer given in the chat marks the Telegram message answered and a later button press is ignored. [verify: exec `bun test src/assistant/chat-relay.test.ts`]",
+    "AC7: `keryx assistant config set` and `keryx assistant telegram set-users|set-topic` write `config.json` through the existing validator, refuse an unknown key or invalid value with a named error and leave the file unchanged; the bot token is accepted on stdin only and never appears in argv or output. [verify: exec `bun test src/commands/assistant.test.ts`]",
+    "AC15: Live run in Desktop dev: the Assistant chat answers a message, lists the machine's projects, sends a message to a project session after an approval shown in the chat, and the Settings tab saves a Telegram chat id that `keryx assistant status --json` then reports; screenshots recorded in journal.md. [verify: judged]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T15.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "src/assistant/callbacks.ts",
+    "src/assistant/process.ts",
+    "src/assistant/config-write.ts",
+    "src/assistant/telegram-config.ts",
+    "src/assistant/types.ts",
+    "src/assistant/display.ts",
+    "src/assistant/chat-relay.test.ts",
+    "src/commands/assistant.ts",
+    "src/commands/assistant.test.ts",
+    "src/cli-registry.ts",
+    "src/cli.test.ts",
+    "docs/docs/cli-reference.md",
+    "docs/requirements/keryx-operator-assistant/specification.md"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/resolved/T15.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
+    "Root: /Users/Goodea/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd /Users/Goodea/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect feat/assistant-chat-agent); run every git command as `git -C /Users/Goodea/goodea/keryx-wt/assistant-chat-agent`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`.",
+    "Do not touch src/acp/** or apps/desktop/** \u2014 T16/T17/T18 own them and run in parallel."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-16T05:13:56Z",
+    "created_by": "flow-orchestrator"
+  }
+}

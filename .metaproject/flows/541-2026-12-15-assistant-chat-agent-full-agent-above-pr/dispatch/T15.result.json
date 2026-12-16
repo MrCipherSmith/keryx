@@ -1,0 +1,103 @@
+{
+  "task_id": "task-15",
+  "task_name": "Fix review r1: assistant process — Telegram settle retry, live deadline, relay probe, chat id in status, help pins, own chat model keys",
+  "task_type": "fix",
+  "status": "success",
+  "description": "Fixed review r1 findings F-001, F-002, F-013, F-014, F-015, F-016, F-017 and the keryx half of F-064, each with a regression test that fails on the pre-fix head and passes now. F-001/F-002: the closing edit of a settled chat row is classified (Telegram 'message is not modified' = done, reusing isNotModified from src/remote/format-html.ts; any other 4xx = refused for good; network/server/rate-limit = retried with a doubling backoff from 5 s, at most MAX_CLOSE_ATTEMPTS = 5 attempts in all, the count persisted on the escalation record so a restart does not reset it); the outcome is persisted as closedAt + closeOutcome; a press that closes such a message now marks the record too. F-015: the daemon reads deadlineSeconds live (config.ts currentDeadlineMs, the same helper the session side askViaAssistant now uses) for every escalation pass, press and sweep; the escalation record stamps the deadline it was posted with, and a press/sweep uses min(recorded, live), so lowering holds at once and raising never answers a row whose session already stopped waiting. F-016 (chosen: both): the daemon retries loadAssistantBot/startTelegramPoller on every poll while its Telegram loop is not running (a token, chat or lock that appears after start needs no restart), and it publishes its live Telegram state to <assistant dir>/telegram-state.json ({pid, state}, written on change, removed on exit); assistantRelayAvailable now requires a live pid AND that same pid reporting state 'active', so not-configured, invalid, lock-held and conflict all read unavailable. F-017: status --json carries chatId (saved chat id from config.json, null when unset or unreadable; tokenSet stays boolean, the token never travels); plain-text status prints 'Telegram chat: <id>' / '(not set)'. F-013/F-014: NEW_LINES in src/cli.test.ts updated to the current registry text plus the config set/config show/rights lines. F-064: config keys chat.provider and chat.model (strings; empty or null = not chosen; no whitespace/control characters, at most 200 characters) written through the validated `config set`, shown by `config show --json` as config.chat {provider, model} and in plain text; help, cli-registry, cli-reference and the spec updated.",
+  "files_modified": [
+    "src/assistant/callbacks.ts",
+    "src/assistant/process.ts",
+    "src/assistant/escalation.ts",
+    "src/assistant/config.ts",
+    "src/assistant/config-write.ts",
+    "src/assistant/types.ts",
+    "src/assistant/display.ts",
+    "src/assistant/paths.ts",
+    "src/assistant/answer-provider.ts",
+    "src/commands/assistant.ts",
+    "src/cli-registry.ts",
+    "src/assistant/chat-relay.test.ts",
+    "src/assistant/telegram-live-fake.test.ts",
+    "src/assistant/display.test.ts",
+    "src/commands/assistant.test.ts",
+    "src/cli.test.ts",
+    "docs/docs/cli-reference.md",
+    "docs/requirements/keryx-operator-assistant/specification.md"
+  ],
+  "files_created": [".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/dispatch/T15.result.json"],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass (bunx eslint over all 16 changed .ts files: exit 0, no output)",
+  "type_check_result": "pass (bun run typecheck: tsc --noEmit, exit 0)",
+  "test_result": "bun test src/assistant src/commands/assistant.test.ts src/cli.test.ts: 448 passed, 0 failed across 24 files (src/assistant 292/292, src/commands/assistant.test.ts 45/45, src/cli.test.ts 111/111). Baseline before the change: 433 passed, 1 failed (the F-013/F-014 pin). Consumers: src/acp/assistant-leg.test.ts, assistant-profile.test.ts, assistant-tools.test.ts, telegram-approval.test.ts and src/tui/assistant-command.test.ts 73/73. bun run docs:check: links 0 broken, retired spellings 0 undeclared, 67/67 tests. The new daemon tests (chat-relay + telegram-live-fake) were repeated 5 times: 0 failures. RED evidence: the chat-relay tests were run against the pre-fix code from a scratch copy (constants inlined): 8 failed (every F-001/F-002/F-016 test); the F-015, F-017 and F-064 tests failed on the pre-fix code in the worktree (14 failed), and src/cli.test.ts failed 110/111 before.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all (AC5, AC6, AC7 by the listed exec checks; AC15's keryx half: status --json now reports the saved chat id; the live Desktop run of AC15 is judged and was not run here)",
+  "skill_drift": "none",
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "read" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "followed" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "followed" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "read" },
+    { "path": ".metaproject/rules/core/async-patterns.mdc", "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa", "how": "followed" },
+    { "path": ".metaproject/rules/core/concurrency-patterns.mdc", "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa", "how": "followed" },
+    { "path": ".metaproject/rules/core/cli-interface-design.mdc", "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043", "how": "followed" }
+  ],
+  "noticed_not_touched": [
+    { "what": "Desktop's own AssistantStatusView type has no chatId field, so the Settings → Assistant tab cannot show the chat id status --json now reports (AC15 live run needs it).", "where": "apps/desktop/src/platform/assistant.ts (AssistantStatusView), apps/desktop/src/assistant/settings/api.ts (owned by T17/T18)" },
+    { "what": "The ACP assistant profile must start its sessions on config.json chat.provider / chat.model and stop calling rememberAcpModel for profile assistant; this task only adds and validates the keys.", "where": "src/commands/acp.ts:561 rememberModel, src/acp/** (owned by T16)" },
+    { "what": "Desktop's config-set bridge (Rust command and dev/bridge.ts mirror) may allowlist config keys; chat.provider and chat.model must pass through it for Settings → Assistant to save them.", "where": "apps/desktop/src-tauri assistant settings command, apps/desktop/dev/bridge.ts (owned by T18)" },
+    { "what": "The deadline cap stamped on the escalation record is the daemon's live value when it posted, not the value the session read when it asked; a deadlineSeconds change in the gap between submit and post (sub-second for chat rows, up to the model's time for ordinary rows) still lets the two disagree for that one row. Exact agreement needs the session to stamp its deadline on the request row itself (e.g. deadlineAt on AssistantRequest, validated in the store).", "where": "src/assistant/answer-provider.ts askViaAssistant, src/assistant/types.ts AssistantRequest, src/acp/assistant-leg.ts" }
+  ],
+  "assumptions": [
+    "F-016: the dispatch allowed either fix; I did both — the daemon retries starting its Telegram loop on every poll while it is not running, and the probe reads the running daemon's own published loop state — because picking up a late configuration alone still left lock-held and conflict reading 'available'.",
+    "F-064: an empty value (or null in the file) means 'not chosen' and config show --json prints it as null; a whitespace-only or space-containing value is refused by name rather than trimmed.",
+    "F-017: chatId in status is the saved config value whether or not the token is set (the AC15 flow saves the chat in Settings before or after the token), and null when config.json cannot be used.",
+    "settledInChat in the sweep report lists rows whose message reads its final state now (edited or 'not modified'); a refused or given-up close is marked closed but not listed."
+  ],
+  "behavior_changes": [
+    {
+      "description": "`keryx assistant config set` (and `telegram set-topic`) now print 'This applies immediately: a running assistant uses the new value from its next request, press or poll; no restart is needed.' instead of 'restart it to be sure'; for chat.provider / chat.model they print 'The assistant chat reads it when it starts a chat session.'",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": ["keep the old 'restart to be sure' line for every key", "one generic line for all keys"]
+    },
+    {
+      "description": "Plain-text `keryx assistant status` (and the Shell /assistant view, which renders the same text) gains a line 'Telegram chat: <id>' or 'Telegram chat: (not set)' after the Telegram line; status --json gains `chatId` (number or null).",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": ["fold the chat id into the 'Telegram:' line", "JSON only, no plain-text line"]
+    },
+    {
+      "description": "A closing edit of a settled assistant-chat row that keeps failing transiently is tried at most 5 times in all (backoff 5 s, 10 s, 20 s, 40 s), then given up: the Telegram message may keep its buttons, and a later press only gets the 'Already answered in the chat.' notice and changes nothing.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": ["a larger cap or a time window instead of a count", "retry the edit once more when a press arrives on a given-up message"]
+    },
+    {
+      "description": "Lowering deadlineSeconds while the assistant runs closes posted rows older than the new value at the next poll ('Expired' in Telegram), even if the session that raised them read the old, longer value and is still waiting; that session then falls back to its usual prompts at once. Raising it applies to rows asked after the raise; a row posted before the raise keeps its posted deadline as an upper bound.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": ["judge each row only by its posted deadline (a lowered value would then not apply to rows already posted)", "judge only by the live value (a raise could then record an answer the session no longer waits for)"]
+    },
+    {
+      "description": "A running assistant whose Telegram loop could not start (no token/chat yet, invalid token file, poller lock held by another live process) tries again on every poll and starts as soon as it can, with no restart; the relay from the assistant chat counts as available only while that running process reports its loop 'active' (new owner-only file <assistant dir>/telegram-state.json).",
+      "user_visible": true,
+      "needs_operator": false,
+      "alternatives": ["probe-only fix: report unavailable with a reason and require a restart after set-token/set-chat"]
+    },
+    {
+      "description": "chat.provider / chat.model accept an empty value (not chosen) or a name of at most 200 characters with no whitespace or control characters; anything else is refused with 'chat.<key> must be empty or a name of at most 200 characters with no spaces'.",
+      "user_visible": true,
+      "needs_operator": true,
+      "alternatives": ["accept any non-empty string", "check the provider against the configured provider list"]
+    }
+  ],
+  "not_touched": [
+    { "path": "src/assistant/telegram-config.ts", "reason": "already correct: the F-016 probe no longer reads telegramStatus; the live loop state is published by process.ts, and telegramStatus keeps serving `status`" }
+  ],
+  "notes": "Finding → regression test: F-001/F-002 → src/assistant/chat-relay.test.ts describe 'F-001/F-002: closing a settled chat row's message is bounded' (press before sweep; 'message is not modified'; 'message to edit not found'; lasting network failure capped across a restart; transient failure that clears). F-015 → src/assistant/telegram-live-fake.test.ts describe 'F-015: the deadline is read live' (lowered; raised; row posted before a raise keeps its posted deadline). F-016 → src/assistant/chat-relay.test.ts 'process running but its Telegram loop not active: unavailable, whatever the files say (F-016)' (replaces the old test that pinned the defect: it expected true from files alone) and describe 'F-016: the relay probe and a running assistant agree' (daemon started before setup; poller lock held elsewhere). F-017 → src/commands/assistant.test.ts status tests '--json and plain text report the saved chat id, before and after the token is set', 'an unreadable config.json reports no chat id rather than failing', STATUS_KEYS now includes chatId. F-013/F-014 → src/cli.test.ts 'flow 303 AC5 (amended) … flat --help block' (NEW_LINES updated; 111/111). F-064 → src/commands/assistant.test.ts 'chat.provider and chat.model are written, shown by config show --json, and cleared by an empty value', 'chat.provider and chat.model refuse a value with spaces or over 200 characters, by name, and leave the file', the unknown-key test (chat, chat.temperature), the help test and the config show --json shape tests. Files outside files_to_read and why: escalation.ts (EscalationRecord gains deadlineMs, closeOutcome, closeAttempts, validated in readEscalation; escalatePending stamps deadlineMs), config.ts (chat block, currentDeadlineMs), paths.ts (telegram-state.json path), answer-provider.ts (session side uses the shared currentDeadlineMs, same semantics as before), display.test.ts (AssistantStatusView literal needs chatId), telegram-live-fake.test.ts (home of the daemon F-015 tests). suggested_fix diverged: F-015 — instead of only a live reader, the daemon uses min(deadline recorded at post, live deadline) so a raise cannot answer an in-flight row late; stamping deadlineAt on the request row (the reviewer's 'better still') was not done because it touches the request schema and src/acp, which T16 owns. suggested_fix diverged: F-016 — did both suggested options (retry connect + daemon-written state file keyed by pid), without a timestamp freshness check: the pid liveness check plus removal on clean exit covers a dead daemon; a hung live daemon would still read 'active'. The result file schema has no `changed_files` key (additionalProperties: false), so the changed paths are in files_modified. Not run: the AC15 live Desktop run (judged; out of this task), any real Telegram call (all against FakeBotApi). No commit, no git add, no stash; apps/desktop/** and src/acp/** untouched."
+}

@@ -1,0 +1,118 @@
+STATUS: DONE
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Parent ref: `main`
+- Merge-base: `2fb767a16c6c571836fd94727429693900f66730` (head 170188e4238fa16bfd3d4846eac451d056da0d2f)
+- Scope mode: `explicit-hash-range`. I reviewed the supplied slice-08.diff and opened files at head for context.
+- Spec compliance gate: ran against flow 541 R22/AC5/AC6 (the relay of the chat's own approvals), R25/AC8 (`rights set`) and R26/AC7 (`config set`) for this slice. The code covers them. Test evidence: research-evidence/verify-new-assistant-suites-1.txt shows 35 pass and 0 fail. verify-tests-to-run-1.txt is present but has no pass/fail summary line I could match.
+
+### Summary
+Slice 08 is the assistant-process side of the chat relay and the operator writers:
+- `asker: assistant-chat` puts a row in the `self-request` floor in `effectiveClass` and in the classifier.
+- `escalatePending` posts the row without calling the provider.
+- `closeSettledInChat` edits a message the chat closed, and `closedAt` stops the edit repeating after a restart.
+- `sessionClosure` sets the press notice and the final text.
+- `config-write.ts` and `rights-write.ts` are locked, validated read-modify-write writers. `saveAssistantTelegramConfig` now goes through the config lock.
+- `status --json` gains `tokenSet`.
+
+I traced:
+- the floor path: an `assistant-chat` row is `self-request` whatever its stored class, `askAllowTarget` refuses Allow on it, and `decidedBeforeModel` returns `floor-class`;
+- the close reasons written by src/acp/assistant-leg.ts:163;
+- the concurrency between the poller's `handle` and the tick loop's `sweep`;
+- the lock/null contract of `withFileLock`.
+
+They hold. Beyond the items already filed, I found two minor defects and one info note. There are no blockers and no majors.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 2  |  info: 1
+
+### Spec Gaps (blocker)
+None detected.
+
+### Logic Bugs
+- F-001 (minor): `SweepReport.settledInChat` is computed on every tick, but the process loop never reads it. Only tests see which messages were closed this way.
+
+### Async & Concurrency
+None detected beyond the filed items. Checked: `handle` (in the poller loop) and `sweep` (in the process tick loop) can interleave. The only extra outcome is a double edit into the same final state, which is the filed "message is not modified" retry. `writeEscalation({...record, closedAt})` cannot overwrite a concurrent write, because only `escalatePending` writes a record and only for an unposted row. A chat row closed between the post and the record write is still edited on the next sweep.
+
+### Error Handling
+None detected beyond the filed items. `editAssistantConfigFile` and `replaceRightsFile` map a `null` from `withFileLock` to a "busy" reason. A refused document leaves the file untouched.
+
+### Null / Undefined Safety
+None detected.
+
+### Type Contract Violations
+None detected.
+
+### Edge Cases
+- F-002 (minor): `rights set` refuses an input whose own `revision` is out of range, although the writer's contract says it replaces any input `revision`.
+- F-003 (info): the escalation header says no rights file is read for a chat row, but every row, the chat's included, still reads `rights.json` for the `rightsVersion` recorded with its escalation.
+
+```json
+REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "Slice 08 (the assistant process side of the chat relay, closeSettledInChat, sessionClosure, the config and rights writers, tokenSet, help text) is logically sound for the paths it targets. Two minor defects: the settledInChat sweep report is never read outside tests, and rights set refuses an out-of-range input revision that the contract says it replaces. One info note: the chat row's 'no rights file is read' claim does not match the rightsVersion read for every row. Items already filed (the uncapped closeSettledInChat retry, status --json without the chat id, deadlineSeconds not live, the relay probe, the lock wait vs the stale window, the cleared field, cli.test NEW_LINES, operator write verbs with no caller check) are not refiled.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/assistant/callbacks.ts",
+      "line": 408,
+      "quote": "report.settledInChat = await closeSettledInChat();",
+      "problem": "`SweepReport` gains `settledInChat`, and `sweep()` fills it on every tick. Its only production caller is src/assistant/process.ts:263 (`const swept = await telegram.started.handler.sweep();`). That caller copies `swept.expired` into `tick.telegram` (lines 267 and 272) and never reads `swept.settledInChat`. The field is read only by chat-relay.test.ts.",
+      "impact": "No wrong state results: the messages are still edited. But the tick an operator or a log sees (`onTick`, the process's telegram tick) never says that a relayed message was closed because the chat answered it. An edit that keeps failing therefore shows up only as `edit-failed` events, with no record of which rows the sweep handled. This is a dead field, so it is minor under the rubric.",
+      "suggested_fix": "Put it next to `expired` in the tick: `...(swept.settledInChat.length === 0 ? {} : { settledInChat: swept.settledInChat })` in both arms at process.ts:265-273, and add the optional field to the `AssistantTick` telegram type. Or drop the field from `SweepReport` and have the tests assert on the message state alone.",
+      "evidence": "src/assistant/callbacks.ts:191-196 (the SweepReport field), 400-418 (sweep); src/assistant/process.ts:263-273 (the only caller; it reads `swept.expired` only). `keryx ctx rg \"sweep\\(\" src/assistant --glob '!*.test.*'` finds that one call site.",
+      "class_scope": { "sites": ["src/assistant/process.ts:263"], "enumeration_method": "keryx ctx rg for `sweep(` across src/assistant excluding tests: one production caller, which reads only `expired`" },
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "assistant-sweep-settledinchat-unread",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "src/assistant/rights-write.ts",
+      "line": 96,
+      "quote": "const parsed = parseRights(raw);",
+      "problem": "The module's contract (line 13) says '`revision` is one above the file it replaces; any `revision` in the input is replaced'. But `replaceRightsFile` first validates the operator's raw document with `parseRights`. Since this change, `parseRights` refuses a `revision` that is not a whole number from 1 to MAX_SAFE_INTEGER (rights.ts `positiveInt(raw.revision, \"revision\", ...)`). An input whose `revision` is 0, negative, a string or a fraction is therefore refused before `withRevision` would replace it.",
+      "impact": "Trigger: `printf '{\"version\":1,\"revision\":0,\"classes\":{\"project-write\":\"never\"}}' | keryx assistant rights set` exits 1 with 'revision must be a whole number from 1 to 9007199254740991'. The same happens for `\"revision\":\"3\"`. The operator's rights are not written, over a field the writer would have overwritten anyway. The refusal message also lacks the 'rights.json:' prefix that the other reasons carry, so it does not say which document is wrong. The case is narrow, since `rights show --json` only ever emits a valid revision, so this is minor.",
+      "suggested_fix": "Validate the document without the operator's revision, since the writer owns that field: `const { revision: _ignored, ...withoutRevision } = raw; const parsed = parseRights(withoutRevision);`. The `isRecord(raw)` check must come first. `writeLocked` already validates the final document with the real revision. Or, if a bad input revision should be refused, change the header to say so.",
+      "evidence": "src/assistant/rights-write.ts:13 (the contract), 89-106 (replaceRightsFile validates raw before the lock), 57-61 (withRevision drops the input revision); src/assistant/rights.ts parseRights `if (raw.revision !== undefined) { const parsed = positiveInt(raw.revision, \"revision\", Number.MAX_SAFE_INTEGER); if (!parsed.ok) return parsed; ... }`. rights-write.test.ts covers only a valid input revision (2 -> 8).",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "assistant-rights-set-input-revision-refused",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "src/assistant/escalation.ts",
+      "line": 555,
+      "quote": "const base: DecisionBase = { request: row, ruleMatched: null, rightsVersion: rightsVersion(), model: null };",
+      "problem": "The new header paragraph (lines 47-50) says a chat row 'skips the provider: no rights file is read for it and no model is asked'. The model is indeed skipped (lines 572-574). But `base` is built before that branch, for every row, and `rightsVersion()` defaults to `currentRightsVersion(deps.dir)`, which calls `loadRights`. The chat row's escalation record (line 617) and its journal lines therefore carry the `rightsVersion` of a rights file that never governed the row.",
+      "impact": "Nothing is decided from that value, so there is no wrong answer. But an auditor reading the journal sees a chat row 'decided under' rights version N, contrary to the header. Every other floor-class row also records the version, so this is consistent with existing behaviour, and the header comment is the wrong part.",
+      "suggested_fix": "Either compute `rightsVersion: isAssistantChatRequest(row) ? null : rightsVersion()`, or reword the header to 'no rights decide it and no model is asked'.",
+      "evidence": "src/assistant/escalation.ts:47-50 (the header), 537 (rightsVersion defaults to currentRightsVersion -> loadRights), 555, 572-574, 617.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "dedupe_key": "assistant-chat-row-rightsversion-read",
+      "location_class": "in-diff"
+    }
+  ],
+  "slices": [
+    { "id": "slice-08", "status": "DONE", "coverage": "read in full (2444 lines). Context read at head: escalation.ts 1-210, 380-480 and 520-630 (kindVerbs, askAllowTarget, renderEscalation, escalatePending); telegram-config.ts 60-170; config.ts telegram schema; lib/file-lock.ts withFileLock contract; process.ts 225-285 (tick loop, the sweep caller); acp/assistant-leg.ts 140-175 (the close reasons); commands/assistant.ts verb dispatch (set-users, set-topic, config show/set, rights show/set exist); Desktop tokenSet consumers (TelegramSection.tsx, settings/api.ts)" }
+  ],
+  "follow_ups": [
+    "The tick loop (process.ts) and the poller run concurrently, so `handleCallback` and `closeSettledInChat` can both edit the same chat-row message. That is the mechanism behind the already-filed 'message is not modified' retry; when that is fixed, set `closedAt` on the press path too (callbacks.ts handleCallback non-pending branch) so the sweep does not re-edit."
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 1 }
+}
+```
+
+Routing audit: graph_used: no (not-relevant: the slice was supplied, and its callers were found with keryx ctx rg); wiki_used: no (not-relevant: the flow's acceptance criteria and the code comments were enough); ctx_used: yes (keryx ctx rg); raw_rg_used: no.

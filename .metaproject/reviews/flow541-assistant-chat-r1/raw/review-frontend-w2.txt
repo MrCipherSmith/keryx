@@ -1,0 +1,62 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "slices": [
+    "slice-04"
+  ],
+  "summary": "Wave 2 (slice-04). Reviewed these frontend files at the current worktree head: AssistantView, assistantChatModel, sendToProject, useAssistantChat, useAssistantDeliveries, useAssistantAttention, platform/assistant.ts; Settings > Assistant (AssistantSettings, ChatModelSection, ModelTimingSection, TelegramSection, RightsEditor, SettingsField, rightsDraft, api); canStartTurn, queuePrompt and queuePaused in useAcpSession; the AppShell rail, CommandPalette, SettingsView, Welcome and paletteNav. Found three new minor defects. (1) After a sibling section re-reads the config, the stale drafts in ModelTimingSection and the Telegram topic write another writer's change back. (2) After a conflict reload, the rights editor keeps a scope that is no longer in the file. (3) A restart reconnects and takes over the chat after the view has unmounted. Everything else this lens finds is already filed: r1 F-010/F-011/F-012/F-038/F-061/F-070/F-071/F-072/F-073/F-083/F-127-F-129/F-137/F-157/F-158/F-168/F-169; r2 F-001/F-002/F-018/F-019/F-027/F-040/F-043-F-049. Checked and clean: hook dependency lists, cleanup of the delivery and attention listeners, the stale-closure guards in useAssistantChat (generation and client identity), keys, controlled inputs, and narrowing of the CLI view unions. Styles (styles.css, assistant.css) were left to the layout reviewers. Desktop has no MobX, so the MobX checklist was skipped. No tests or builds were run (read-only review).",
+  "findings": [
+    {
+      "id": "W2-F1",
+      "reviewer": "review-frontend",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/settings/ModelTimingSection.tsx",
+      "line": 53,
+      "quote": "const saved = config ? valuesOf(config) : EMPTY;",
+      "problem": "Two Settings sections take their draft once, from the first config read, but compare it with the live `config` prop. AssistantSettings shares one `config`, and every section's save re-reads it (TelegramSection.tsx:144 and :172, ChatModelSection.tsx:108 and :125). After such a re-read, a value another writer changed shows up as an edit the operator never made. ModelTimingSection sets its draft only on first load (lines 46-51) and after its own save, so `changed()` (line 55) is true for the untouched field, and Save model and timing writes the stale draft value back. TelegramSection has the same shape for the topic: `saved` is live (TelegramSection.tsx:86), the conflict re-read runs only when chat or users changed (line 143), and line 163 `if (changed(\"topic\")) steps.push([\"topic\", saveTopic]);` writes the stale topic without a check.",
+      "impact": "Steps: open Settings > Assistant (Triage tier shows Light). In a terminal run `keryx assistant config set tiers.triage standard`. In Desktop change the Topic name and press Save Telegram. Model and timing now shows Triage tier Light with 'Saved: Standard', and its Save button is enabled although the operator changed nothing there. Change Deadline and press Save model and timing: tiers.triage is written back to light, which undoes the other writer's change. The same happens to a topic changed elsewhere the next time the operator saves only a token in the Telegram section.",
+      "suggested_fix": "Give both sections a baseline, as the round-2 fixes did for Telegram chat/users and for ChatModelSection: keep the values this section last read. When `config` changes, move every field whose draft still equals the old baseline to the new value, so only real edits stay. Before writing, re-read, and refuse a field whose stored value no longer matches the baseline, as TelegramSection already does for chat and users.",
+      "evidence": "apps/desktop/src/assistant/settings/ModelTimingSection.tsx:53 `const saved = config ? valuesOf(config) : EMPTY;`; the draft is set once at :46-51 and `changed` is at :55. apps/desktop/src/assistant/settings/TelegramSection.tsx:86 `const saved = config ? valuesOf(config) : EMPTY;` and :163 `if (changed(\"topic\")) steps.push([\"topic\", saveTopic]);`; the conflict check at :143 covers only chat and users.",
+      "confidence": "high",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src/assistant/settings/ModelTimingSection.tsx:53",
+          "apps/desktop/src/assistant/settings/TelegramSection.tsx:163"
+        ],
+        "enumeration_method": "Read every section AssistantSettings.tsx renders (Process, Telegram, ModelTiming, ChatModel, Rights) and checked how each derives `saved` and when it reseeds `draft`. ChatModelSection keeps its own `baseline` and RightsEditor reseeds from its own read, so neither has this shape."
+      }
+    },
+    {
+      "id": "W2-F2",
+      "reviewer": "review-frontend",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+      "line": 102,
+      "quote": "The rights changed since this tab loaded",
+      "problem": "The rights editor's conflict path reloads the draft (`await read()`, line 104) but does not touch `scope`. The successful-save path resets a scope the file no longer has (line 122); this path does not. When the scope names a project that only the draft held (added with Add project), or one the other writer removed, the scope select (line 157, `value={scope}`) has no option for it. The rows show that project's empty levels, the Default row is hidden, and 'Remove project overrides' is offered, so the next level the operator picks recreates an override for that path.",
+      "impact": "Steps: in Settings > Assistant > Rights, type /tmp/p, press Add project, and set a level for a class. Save rights from another window (or run `keryx assistant rights set`). Press Save rights here. The conflict message appears and the project is gone from the list, but the editor is still scoped to /tmp/p. The select shows no matching entry, and new edits go to a project the operator no longer sees in the list.",
+      "suggested_fix": "After the conflict reload, apply the same rule as after a save: `const loaded = await read(); if (scope !== ALL_PROJECTS && !(scope in loaded.projects)) setScope(ALL_PROJECTS);`. Or put the check inside `read()`, so every reload keeps the scope valid.",
+      "evidence": "apps/desktop/src/assistant/settings/RightsEditor.tsx:101-110, the conflict branch: `setError(`The rights changed since this tab loaded ...`)`, then `await read();` with no scope check. :122 `if (scope !== ALL_PROJECTS && !(scope in loaded.projects)) setScope(ALL_PROJECTS);` runs only on the save path. :157 `<select ... value={scope}`.",
+      "confidence": "high"
+    },
+    {
+      "id": "W2-F3",
+      "reviewer": "review-frontend",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+      "line": 362,
+      "quote": "await connect();",
+      "problem": "`restart` awaits `host.stop()` and then always calls `connect()`, without checking that the view is still mounted. The unmount cleanup (lines 323-337) bumps `l.gen`, unlistens and closes the client. But `connect` starts a new generation of its own. So if the view unmounts during the stop, `connect` subscribes again (`l.unlisten = off`, line 264, which nothing will ever call), calls `host.start()`, and holds the chat for a view that no longer exists.",
+      "impact": "Steps: on the welcome screen, open Assistant. When the chat shows 'stopped' (or failed to start), press Restart, then press Back before the stop returns (a stuck keryx takes a while to stop). The restarted chat is now owned by the unmounted view. An Assistant view open in another window is detached ('open in another window'), though no visible view holds the chat. The unmounted view's four `assistant://` listeners and its AcpClient leak in this webview, and they keep handling every agent line after the next Assistant view mounts here.",
+      "suggested_fix": "Keep a mounted flag, or the generation from before the stop, and return if it changed after `await host.stop()`: for example `const gen = l.gen; await host.stop(); if (l.gen !== gen) return; await connect();`. The cleanup's `l.gen++` then stops the reconnect. Any other path that reaches `connect` after an await needs the same guard.",
+      "evidence": "apps/desktop/src/assistant/useAssistantChat.ts:355-362 `await host.stop();` ... `await connect();`, with no generation or mounted check. At :195-197 `connect` runs `const gen = ++l.gen;`, which overrides the bump the unmount cleanup made at :327. apps/desktop/src/App.tsx:166: the welcome Assistant's Back button can unmount the view at any time.",
+      "confidence": "medium"
+    }
+  ],
+  "needs_context": []
+}
+```

@@ -1,0 +1,107 @@
+STATUS: DONE
+
+## Performance Review
+
+### Scope
+- Branch `feat/assistant-chat-agent`, base 2fb767a16c6c571836fd94727429693900f66730, head 170188e4238fa16bfd3d4846eac451d056da0d2f, mode explicit-hash-range (supplied slice).
+- Slice read in full: slice-04 (apps/desktop/src/assistant/AssistantView.tsx, assistantChatModel.ts, sendToProject.ts, settings/{AssistantSettings,ModelTimingSection,RightsEditor,SettingsField,TelegramSection}.tsx, settings/api.ts, settings/rightsDraft.ts, useAssistantChat.ts, useAssistantDeliveries.ts, main.tsx, platform/assistant.ts, session/useAcpSession.ts hunk, shell/{AppShell,CommandPalette,SettingsView,Welcome}.tsx, shell/paletteNav.ts, styles.css, styles/assistant.css).
+- Head files opened for context: apps/desktop/src/App.tsx (RetainedView, the AssistantView and useAssistantDeliveries mount sites), apps/desktop/src/assistant/AssistantChat.tsx (what the retained view renders), src/acp/server.ts refuseIfBusy (cost of the refused `session/load` the busy retry polls). Flow plan/acceptance criteria and docs/requirements/keryx-operator-assistant searched for a decision on the chat session's lifetime: none found.
+- Wave-1 performance result (raw/review-performance-w1.txt, slice-03) read so the host-side findings there are not repeated.
+- Test evidence: tests-to-run output not yet available (research-evidence/verify-tests-to-run-1.txt absent when looked).
+
+### Summary
+- blocker: 0 | major: 0 | minor: 1 | info: 2
+
+### Findings
+
+### [F-001] The assistant chat is one perpetual session: every attach replays its whole, ever-growing transcript
+- **Severity**: minor
+- **File**: apps/desktop/src/assistant/useAssistantChat.ts (connect), with apps/desktop/src/assistant/assistantChatModel.ts (CHAT_SESSION_KEY / localChatSessionStore)
+- **Hot path**: every `connect`: the first visit of the Assistant view in each window per app launch, every "Use here" that moves ownership between windows, every Restart, and the reload after a "session-busy" wait. Each one is a `session/load`, which replays the full transcript line by line through the host (wave-1 F-001: each line is JSON-parsed under the host chat mutex), the reducer and the non-virtualised `Transcript`.
+- **Problem**: the session id is written to localStorage and reloaded by every view and every later launch; the only way to a new session is keryx no longer knowing the stored one (`outcome === "gone"`). There is no user action that starts a new assistant conversation (no "New chat" in AssistantChat, none in the plan or the requirements package). The replay size is therefore every message and tool update since the install, growing without bound, and it is paid again on each ownership move.
+- **Why it matters**: the cost of opening or taking the chat grows linearly with the lifetime of the install, not with the conversation the operator cares about. Unmeasured; rated minor because the growth is by construction but no scale was supplied (red-flags table: "could grow" is minor).
+- **Fix**: give the chat a "New chat" action (send `session/new`, `host.sessions.write` the new id, so later attaches load only it), or have the assistant profile rotate the chat session after a bound; record the chosen bound in the plan.
+
+### [F-002] The retained, hidden Assistant view re-renders the whole chat each frame while a turn streams
+- **Severity**: info
+- **File**: apps/desktop/src/assistant/AssistantView.tsx
+- **Hot path**: once per animation frame (the `useAssistantChat` flush) while an assistant turn streams and the operator is on another view; App.tsx keeps the view mounted after its first visit (`RetainedView` with `hidden`).
+- **Problem**: the chat state must keep updating while hidden (by design: the turn survives a view switch), but the hidden subtree (`AssistantChat` → `Transcript`, `Composer`, `QueuePanel`) is also reconciled per flush. Transcript rows are memoised, so the per-frame cost is one pass over the row list; combined with F-001 that list only grows.
+- **Fix**: optional: render a lightweight placeholder (or skip the Transcript render) while `visible` is false and let the reducer keep accumulating; re-render once on return.
+
+### [F-003] listenAssistantChat leaks the listeners that did register when one of the four fails
+- **Severity**: info
+- **File**: apps/desktop/src/platform/assistant.ts
+- **Hot path**: once per `connect`; only matters when a Tauri `listen` rejects, which is rare.
+- **Problem**: `Promise.all` rejects on the first failed `listen`, dropping the unlisten functions of the ones that resolved; `connect`'s catch then sets the status to exited, and each further Restart/Use here registers a fresh set. The leaked handlers are gen-guarded in useAssistantChat, so they do nothing but stay registered.
+- **Fix**: use `Promise.allSettled`, unlisten every fulfilled entry when any rejected, then rethrow.
+
+### Clean Areas
+- CLI/TUI hot paths and keystroke work: `RightsEditor` recomputes `classOrder` and `JSON.stringify(draft) !== JSON.stringify(saved)` per render (including per keystroke in the project-path input), but the document is at most 11 classes × the configured projects; not a cost. `classesNamedIn` builds one RegExp per class only on a refused save. `fieldErrorText`, `normal`, `chatIdOf`, `userIdsOf` are per save or per render over a handful of short strings.
+- Settings CLI spawns: the Assistant tab mounts only while selected (`tab === "assistant"`) and reads status, config and rights once, in parallel; Telegram's read-back runs config and status in parallel; ModelTimingSection's sequential `config set` per changed field (at most 3) is the documented first-refusal-stops contract. No polling in Settings.
+- Polling: the busy-retry in `scheduleReload` re-sends `session/load` every 2 s while another view's turn runs; keryx refuses it with a map lookup (`refuseIfBusy`, src/acp/server.ts) before any replay, the timer is cleared in `drop` and on unmount, and the turn's end is not otherwise signalled to the new owner. AssistantStatus polling was covered in wave 1.
+- React re-renders: `session/update` notifications are batched per animation frame with a 250 ms timeout fallback (both cancelled in `flush` and on unmount); the queue arbiter effect does O(1) work per state change. The new object returned by `useAssistantChat` each render feeds non-memoised children (as SessionView does), so no memo is defeated. `useAssistantDeliveries` computes `deliveryReadiness` per render (constant work) and calls `assistant_take_delivery` only when the readiness key or the nudge changes, not per render or per turn.
+- Memory: `useAssistantChat` closes the client, clears timers and the flush queue, unlistens and drops dialogs on unmount; `useAssistantDeliveries` unlistens with an `alive` guard for the async `listen`; `queuePrompt` adds one queue entry per delivery, bounded by the host's per-view delivery cap (wave 1).
+- Bundle: `assistant.css` and `BrandMark` are small; no large-library imports in the slice. N+1, indexes, pagination: not applicable to this slice.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "slices": ["slice-04"],
+  "summary": "No blocker or major. One minor: the assistant chat is a single perpetual session reloaded by every view and launch with no way to start a new one, so each attach (first visit per window, Use here, Restart) replays an unbounded transcript. Two info: the retained hidden view re-renders the chat per frame while a turn streams, and listenAssistantChat leaks partial listeners when one listen fails. Settings reads/writes, the busy retry, update batching and cleanup are sound.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+      "line": null,
+      "quote": "      const stored = host.sessions.read();\n      if (stored) {\n        l.sessionId = stored;\n        const outcome = await loadSession(client, gen, stored);",
+      "problem": "The chat's session id is persisted in localStorage (CHAT_SESSION_KEY) and session/load-ed by every view and every later launch; a new session starts only when keryx no longer knows the stored one. No user action starts a new assistant conversation (none in AssistantChat, the plan or the requirements package), so the transcript replayed on every attach grows without bound for the life of the install.",
+      "impact": "Per connect (first Assistant visit per window per launch, each Use here ownership move, each Restart, the post-busy reload) the whole history is replayed through the host (per-line JSON parse under the chat mutex, wave-1 F-001), the reducer and the non-virtualised Transcript. Cost grows linearly with install lifetime. Unmeasured; growth is by construction but no scale was supplied, so minor.",
+      "suggested_fix": "Add a New chat action that sends session/new and host.sessions.write(newId) so later attaches load only the current conversation, or have the assistant profile rotate the chat session after a stated bound; record the bound in the plan.",
+      "evidence": "assistantChatModel.ts: `export const CHAT_SESSION_KEY = \"keryx.assistant.chatSessionId\";` with localChatSessionStore read/write; useAssistantChat.ts connect: stored id -> loadSession -> session/load; only `outcome === \"gone\"` falls through to session/new. keryx ctx rg for 'new chat|New chat|newChat' over apps/desktop/src/assistant and docs/requirements/keryx-operator-assistant finds only the 'gone' banner and its test; plan.md/acceptance-criteria.md name no chat lifetime. Transcript.tsx has no windowing (keryx ctx rg 'virtual|windowed|visibleRange').",
+      "confidence": "medium",
+      "reviewer": "review-performance",
+      "degradation_class": "performance"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "line": null,
+      "quote": "        <AssistantChat chat={chat} visible={visible} />",
+      "problem": "App.tsx keeps AssistantView mounted after its first visit (RetainedView, hidden attribute). While hidden, each per-frame flush of session/update re-renders AssistantChat, Transcript, QueuePanel and Composer, although nothing is on screen.",
+      "impact": "Once per animation frame while an assistant turn streams with the view hidden; one pass over the memoised Transcript rows, which grow per F-001. Small today.",
+      "suggested_fix": "Optional: skip rendering the Transcript (or render a placeholder) while visible is false, keeping the reducer updating, and render once on return.",
+      "evidence": "App.tsx: `<RetainedView active={view === \"assistant\"} visible={view === \"assistant\"}>` around `<AssistantView visible={view === \"assistant\"} />`; RetainedView renders `<div className=\"view\" hidden={!visible}>{children}</div>`; AssistantChat renders Transcript unconditionally and uses `visible` only to gate dialogs.",
+      "confidence": "high",
+      "reviewer": "review-performance",
+      "publication": "finding"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "apps/desktop/src/platform/assistant.ts",
+      "line": null,
+      "quote": "  const offs = await Promise.all([\n    listen<string>(\"assistant://message\", l.onMessage),",
+      "problem": "If one of the four listen calls rejects, Promise.all rejects and the unlisten functions of the listeners that did register are lost; each later connect (Restart, Use here) registers another set.",
+      "impact": "Only when a Tauri listen rejects (rare); leaked handlers are gen-guarded in useAssistantChat so they are inert, but they stay registered for the window's life.",
+      "suggested_fix": "Use Promise.allSettled, call every fulfilled unlisten when any entry rejected, then rethrow the first rejection.",
+      "evidence": "listenAssistantChat returns `() => offs.forEach((off) => off())` only on full success; useAssistantChat.connect catches the rejection and sets status exited without any unlisten to call.",
+      "confidence": "medium",
+      "reviewer": "review-performance",
+      "publication": "finding"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 1,
+    "info": 2
+  }
+}
+```
+
+Routing audit: graph_used: no (not-relevant: slice supplied, perf scope local to the slice and its two mount sites, found with keryx ctx rg); wiki_used: no (not-relevant: intent stated in the flow plan and file headers); ctx_used: yes (keryx ctx rg, keryx ctx read); raw_rg_used: no.

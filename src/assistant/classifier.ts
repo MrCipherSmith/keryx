@@ -21,7 +21,7 @@ import path from "node:path";
 import type { ApprovalMeta } from "../commands/agent";
 import { isDestructiveCommand, isPublishCommand } from "../lib/command-risk";
 import { permissionIsEscalated } from "../acp/permission";
-import type { RequestClass } from "./types";
+import { ASSISTANT_CHAT_ASKER, type AssistantAsker, type RequestClass } from "./types";
 
 export { FLOOR_CLASSES, isFloorClass } from "./types";
 
@@ -58,6 +58,8 @@ export interface ClassifyInput {
   reviewConfirmation?: boolean;
   /** The request was raised by the assistant itself. */
   fromAssistant?: boolean;
+  /** Who raised it; `assistant-chat` (the assistant's own chat session) is the assistant itself. */
+  asker?: AssistantAsker;
 }
 
 function isInside(project: string, candidate: string): boolean {
@@ -83,7 +85,7 @@ export function classifyRequest(input: ClassifyInput): RequestClass {
 }
 
 function classify(input: ClassifyInput): RequestClass {
-  if (input.fromAssistant === true) return "self-request";
+  if (input.fromAssistant === true || input.asker === ASSISTANT_CHAT_ASKER) return "self-request";
 
   const meta = input.meta;
   const command = input.command;

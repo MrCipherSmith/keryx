@@ -18,7 +18,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { RemoteClient } from "../remote/client";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
-import { createAssistantSeam, raceWithAssistant, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
+import { assistantSeamOptionsFor, createAssistantSeam, raceWithAssistant, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
@@ -166,11 +166,17 @@ import { askUserAnswerFromResult, askUserParams, clientAnswersAskUser } from "./
 import {
   acpModeState,
   DEFAULT_ACP_PROFILE,
+  isShellBehaviourProfile,
   KERYX_ACP_EXTENSION_METHODS,
   keryxAcpInfo,
   keryxAcpProfileMeta,
   type AcpProfile,
 } from "./profile";
+import { ensureAssistantWorkspace } from "./assistant-workspace";
+import { clientSendsToProject, type AcpAssistantToolsInput, type SendToProjectFn } from "./assistant-tools";
+import { assistantWorkspaceDir } from "../lib/keryx-home";
+import { lastKnownProjects, listProjectsBounded, type ProjectRefreshSeams } from "./assistant-project-refresh";
+import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
 import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, type AcpShellRosterInput } from "./shell-roster";
 import type { ShellConfirmAction, ShellView } from "./shell-views";
 import type { FlatPickerProvider } from "../harness/routing/table";
@@ -282,6 +288,14 @@ export interface AcpServerOptions {
    */
   readonly rememberModel?: (choice: AcpModelChoice) => void;
   /**
+   * The model a NEW session starts on, read again for every `session/new` (the assistant profile:
+   * `chat.provider`/`chat.model` of the assistant config, review r2 F-006), so a save made while the process
+   * runs applies to the next session without a restart. It wins over the model last picked on this connection
+   * when it changed since that pick; an in-chat pick it has not been changed since carries over as before.
+   * Undefined, or a reader that throws: the remembered pick, else the launch model. Absent: never consulted.
+   */
+  readonly newSessionModel?: () => AcpModelChoice | undefined;
+  /**
    * The longest a `session/new`/`session/load` waits for the model list
    * (flow 288, T14). `DEFAULT_MODEL_LIST_TIMEOUT_MS` otherwise.
    */
@@ -310,9 +324,24 @@ export interface AcpServerOptions {
    * `keryx acp --profile` (Keryx Desktop Client M1, specification §3). `editor`
    * (the default) is the narrowed editor agent, unchanged; `shell` adds the
    * `keryx shell` roster, permission modes, `ask_user`, and plan/usage/title
-   * updates.
+   * updates. `assistant` (flow 541) is the shell profile with every session
+   * bound to `assistantWorkspace` and the roster built with the assistant's tools (`assistant-tools.ts`).
    */
   readonly profile?: AcpProfile;
+  /**
+   * Assistant profile: the workspace every session is bound to, whatever `cwd` the client sends;
+   * created on the first `session/new`. `assistantWorkspaceDir()` (`~/.keryx/assistant`) otherwise.
+   * Ignored by the other profiles. Test seam.
+   */
+  readonly assistantWorkspace?: string;
+  /**
+   * Assistant profile test seam: the sources `sessions_list` reads (`listLiveSessions`), over the defaults
+   * (`shellConfigDir` and `dataDir`). The real sources otherwise. `projects_list` reads the registry in
+   * `shellConfigDir`.
+   */
+  readonly assistantSessionFeed?: SessionFeedDeps;
+  /** Assistant profile test seam: how and how long `projects_list` / `project_session_send` check the registered paths. */
+  readonly assistantProjectRefresh?: ProjectRefreshSeams;
   /** Shell profile: a project's stored default mode. `getProjectPermissionMode` otherwise. */
   readonly permissionModeDefault?: (projectRoot: string) => PermissionMode | undefined;
   /**
@@ -452,21 +481,30 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   let initialized = false;
   let clientCapabilities: AcpClientCapabilities | undefined;
   const profile: AcpProfile = options.profile ?? DEFAULT_ACP_PROFILE;
-  const shellProfile = profile === "shell";
+  // One shell-behaviour switch: the assistant profile is the shell profile with a pinned root.
+  const shellProfile = isShellBehaviourProfile(profile);
+  const assistantWorkspace = profile === "assistant" ? (options.assistantWorkspace ?? assistantWorkspaceDir()) : undefined;
   const slashCommands = shellProfile ? ACP_SHELL_SLASH_COMMANDS : ACP_SLASH_COMMANDS;
   const idSeq = options.idSeq ?? (() => randomUUID());
   const registry = new AcpSessionRegistry({
     providerId: options.providerId,
     modelId: options.modelId,
     ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+    ...(assistantWorkspace !== undefined ? { pinnedRoot: () => ensureAssistantWorkspace(assistantWorkspace) } : {}),
   });
+
+  /** The directory a request's `cwd` names for the session store: the assistant workspace when pinned. */
+  function storeCwd(requested: string): string {
+    return assistantWorkspace ?? requested;
+  }
 
   const writeMessage = (message: JsonRpcResponseMessage | JsonRpcNotificationMessage): void => {
     options.write(encodeAcpMessage(message));
   };
 
-  // Operator assistant (flow 540): undefined unless this connection opted in, read once here.
-  const assistant = createAssistantSeam(options.assistant);
+  // Operator assistant (flow 540): undefined unless this connection opted in, read once here. The assistant
+  // profile is the assistant's own chat (flow 541): its approvals always race a relay leg to the assistant's bot.
+  const assistant = createAssistantSeam(assistantSeamOptionsFor(profile, options.assistant));
 
   const telegramQuestions = new Map<string, { sessionId: string; project: () => boolean; revoke: () => void }>();
 
@@ -952,6 +990,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const raced = assistantAsk === undefined ? undefined : await raceWithAssistant({
       desktop: desktopAsk,
       assistant: assistantAsk,
+      desktopAnswered: (outcome) => outcome.kind === "result",
       // Like the sibling sites: the Desktop drops its dialog only on the `closed` decision update.
       cancelDesktop: () => {
         if (requestId !== undefined && clientRequests.cancel(requestId, "the question was answered through the assistant")) {
@@ -1009,6 +1048,44 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (requestId !== undefined) turn.permissionRequestIds.delete(requestId);
     }
   };
+
+  /**
+   * `_keryx/assistant/send_to_project` for one assistant session (flow 541). Called by `project_session_send`
+   * only after its approval was allowed. Settled by `session/cancel` like a pending ask; an aborted `signal`
+   * (the turn's stop, or the tool's wait running out) withdraws it, which tells the client too.
+   */
+  const sendToProjectFor = (sessionId: string): SendToProjectFn => async (request, signal) => {
+    const turn = activeTurns.get(sessionId);
+    let requestId: string | undefined;
+    const withdraw = (): void => {
+      if (requestId !== undefined) clientRequests.withdraw(requestId, "the send to the project was withdrawn");
+    };
+    const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, { sessionId, ...request }, (id) => {
+      requestId = id;
+      turn?.permissionRequestIds.add(id);
+    });
+    if (signal.aborted) withdraw();
+    else signal.addEventListener("abort", withdraw, { once: true });
+    try {
+      return await pending;
+    } finally {
+      signal.removeEventListener("abort", withdraw);
+      if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
+    }
+  };
+
+  /** The assistant tools' sources for one session; the send only for a client that advertised it. */
+  const assistantToolsFor = (sessionId: string, state: AcpSessionState): AcpAssistantToolsInput => ({
+    listProjects: (onWarn) => lastKnownProjects(options.shellConfigDir, onWarn),
+    refreshProjects: (onWarn) => listProjectsBounded(options.shellConfigDir, onWarn, options.assistantProjectRefresh),
+    listSessions: () =>
+      listLiveSessions({
+        ...(options.shellConfigDir !== undefined ? { dir: options.shellConfigDir } : {}),
+        ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+        ...options.assistantSessionFeed,
+      }),
+    ...(clientSendsToProject(state.clientCapabilities) ? { sendToProject: sendToProjectFor(sessionId) } : {}),
+  });
 
   async function recoveryMeta(state: AcpSessionState): Promise<Pick<AcpLoadSessionResponse, "_meta">> {
     if (!shellProfile || !clientAnswersAskUser(state.clientCapabilities)) return {};
@@ -1671,6 +1748,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * the launch model, which is itself the saved selection unless flags said otherwise.
    */
   let rememberedValue: string | undefined;
+  /** `options.newSessionModel`'s value right after the last explicit pick: a different value later is a newer save. */
+  let configuredAtRemember: string | undefined;
+  function readNewSessionModel(): AcpModelChoice | undefined {
+    if (options.newSessionModel === undefined) return undefined;
+    try {
+      return options.newSessionModel();
+    } catch (error) {
+      options.logError(`acp: the configured model for a new session cannot be read (${error instanceof Error ? error.message : String(error)})`);
+      return undefined;
+    }
+  }
 
   function launchModel(method: string): SessionModel {
     return {
@@ -1915,11 +2003,32 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     } catch (error) {
       options.logError(`acp: could not save ${choice.value} as the default model (${error instanceof Error ? error.message : String(error)})`);
     }
+    configuredAtRemember = readNewSessionModel()?.value;
     return sessionModels.get(sessionId) ?? next;
   }
 
-  /** A NEW session starts on the remembered model when it is still available; otherwise it keeps the launch model. */
+  /**
+   * A NEW session starts on the configured model (`options.newSessionModel`) when it changed since the last pick
+   * on this connection, else on the remembered model when it is still available; otherwise it keeps the launch model.
+   */
   async function startOnRememberedModel(sessionId: string, method: string): Promise<void> {
+    if (sessionModels.has(sessionId)) return;
+    const configured = readNewSessionModel();
+    if (configured !== undefined && (rememberedValue === undefined || configured.value !== configuredAtRemember)) {
+      // The launch model was built from the same selection at start, with its endpoint.
+      if (configured.value === launchChoice.value) return;
+      const ticket = beginSwitch(sessionId);
+      // A configured model need not be in the listed choices (the launch model need not be either), but a listed
+      // one brings the endpoint the picker found for it when the configured one names none.
+      const listed = findAcpModelChoice(await modelChoices(sessionId, method), configured.value, false);
+      const choice = configured.baseUrl === undefined && listed?.baseUrl !== undefined ? listed : configured;
+      const built = await bindChoice(choice, method);
+      if (typeof built !== "string") {
+        applySwitch(sessionId, ticket, { choice, binding: built });
+        return;
+      }
+      options.logError(`acp: the configured model ${configured.value} cannot run (${built}); the session starts on ${rememberedValue ?? launchChoice.value}`);
+    }
     const value = rememberedValue;
     if (value === undefined || value === launchChoice.value || sessionModels.has(sessionId)) return;
     const ticket = beginSwitch(sessionId);
@@ -2416,6 +2525,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Read through the registry, not captured: `persistHistory` replaces the handle.
       getSessionDir: () => registry.get(sessionId)?.handle.dir,
       sessionId,
+      ...(assistantWorkspace !== undefined ? { assistant: assistantToolsFor(sessionId, state) } : {}),
       referenceFolders,
       metaprojectPort: metaprojectFor(root),
       ...(clientAnswersAskUser(state.clientCapabilities) ? { askUser: askUserFor(sessionId) } : {}),
@@ -3647,7 +3757,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (rawCwd !== undefined && rawCwd !== null && typeof rawCwd !== "string") {
       refuse(invalidParams(`${ACP_AGENT_METHODS.sessionList}: cwd must be a string, null or omitted`, { received: rawCwd }));
     }
-    const cwd = typeof rawCwd === "string" && rawCwd.length > 0 ? rawCwd : process.cwd();
+    const cwd = storeCwd(typeof rawCwd === "string" && rawCwd.length > 0 ? rawCwd : process.cwd());
     const summaries = listSessions(cwd, options.dataDir);
     const sessions: AcpSessionInfo[] = summaries.map((summary) => ({
       sessionId: summary.id,
@@ -3680,7 +3790,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (rawCwd !== undefined && rawCwd !== null && typeof rawCwd !== "string") {
       refuse(invalidParams(`${method}: cwd must be a string, null or omitted`, { received: rawCwd }));
     }
-    return { obj, sessionId, cwd: typeof rawCwd === "string" && rawCwd.length > 0 ? rawCwd : process.cwd() };
+    return { obj, sessionId, cwd: storeCwd(typeof rawCwd === "string" && rawCwd.length > 0 ? rawCwd : process.cwd()) };
   }
 
   async function handleSessionReviews(params: unknown) {
@@ -4041,7 +4151,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const method = ACP_AGENT_METHODS.sessionLoad;
     const sessionId = state.sessionId;
     // Same answer as a not-held load of an id from another project.
-    if (resolveProjectRoot(cwd) !== state.resolvedRoot) {
+    if (resolveProjectRoot(storeCwd(cwd)) !== state.resolvedRoot) {
       refuse({
         code: JSON_RPC_ERROR_CODES.resourceNotFound,
         message: `Unknown ACP session: ${sessionId}`,

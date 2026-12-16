@@ -6750,6 +6750,13 @@ async function executeCallUnbounded(
         isError: true,
       };
     }
+    // As for `delegate`: a call the tool already knows it will refuse (the assistant's `project_session_send` to a
+    // project the registry does not hold) is refused here, so the operator is not asked to approve it.
+    const refusedWriteBeforeApproval = tool.refuseBeforeApproval?.(input);
+    if (refusedWriteBeforeApproval !== undefined) {
+      if (confirmationToken !== undefined) tool.confirmationDeclined?.(confirmationToken);
+      return refusedWriteBeforeApproval;
+    }
     const reviewScoped =
       review !== undefined &&
       call.name === "apply_patch" &&

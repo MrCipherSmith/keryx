@@ -1,0 +1,67 @@
+{
+  "judge": "review-premise",
+  "model": "claude-opus-5-5",
+  "premises": [
+    {
+      "finding_id": "F-001",
+      "verdict": "upheld",
+      "reasoning": "There is no sign that the per-key write from the snapshot taken at load is deliberate for the chat pair. The section's own comment ('Provider first: a model is never saved under a provider that was refused', ChatModelSection.tsx save) shows that keeping the pair consistent is a design goal. T18 added re-reads for the same class of stale snapshot (round-1 F-011) in RightsEditor and TelegramSection, so the fix makes the Settings tab more consistent. The operator's known-and-deferred residual covers only the narrow window between the re-read and `rights set` in the rights save. It does not cover a section that never re-reads. The trigger and the outcome (a provider/model pair neither surface chose, and a chat that fails on its first prompt) stand."
+    },
+    {
+      "finding_id": "F-006",
+      "verdict": "upheld",
+      "reasoning": "The operator's acceptance of the T15 wording 'The assistant chat reads it when it starts a chat session.' does not accept a read-once design. It accepts that sentence as the contract, and the Desktop text 'Saving takes effect on the chat's next session.' (ChatModelSection.tsx) says the same. The code reads chat.provider/chat.model once per process (acp.ts:561), and the Desktop chat process outlives New chat. So the code diverges from the contract the operator accepted. Either way the fix goes, code or text must change. The operator's F-064 decision ('own provider and model, chosen in Settings → Assistant') supports the per-session reading. Picking between the two fix options belongs to the fixer and the operator. The premise, that behaviour and the stated contract disagree, is not in doubt."
+    },
+    {
+      "finding_id": "F-015",
+      "verdict": "upheld",
+      "reasoning": "The host's own intent is against keeping deliveries across processes. `launched()` is documented as 'A new process runs: nothing of the last one is answered or handed over' (assistant_chat.rs ChatInner::launched), and the module doc drops an untaken text on the `$/cancel_request` of a stopped turn. Yet `deliveries` survives both `ended()` and `launched()`. No operator decision keeps an approved send alive after the chat is stopped. The T10 note 'a queued text survives a session release' concerns texts the project already took into its composer queue, not untaken deliveries. The fix (withdraw every in-flight key on end and on launch) reuses the existing withdraw path and aligns the bridge mirror."
+    },
+    {
+      "finding_id": "F-020",
+      "verdict": "upheld",
+      "reasoning": "The accepted T15 min rule is not what is disputed; the finding is about which deadline the row records. The operator accepted the T15 behaviour as 'Raising it applies to rows asked after the raise; a row posted before the raise keeps its posted deadline as an upper bound', and spec §'relay deadline' says 'a later raise never answers a row whose session already stopped waiting'. The code stamps the live value at post time (escalation.ts:579, :643, process.ts:285), so a row asked before a raise but posted after it gets the raised deadline. That breaks the invariant the operator accepted. The T15 result note says stamping on the request was skipped only because src/acp belonged to T16. That was a scope deferral by the implementer, never put to the operator and absent from the brief's known-and-deferred list, so it is no intent signal against the premise."
+    },
+    {
+      "finding_id": "F-021",
+      "verdict": "downgraded",
+      "severity": "minor",
+      "intent_signals": [
+        {
+          "ref": "src/acp/assistant-project-refresh.ts:6-7",
+          "says": "`serve` and the session feed keep the shared helper (operator decision: uphold, special-case the assistant tools only): the sibling readers still stall the whole event loop on the same hung mount, by decision"
+        },
+        {
+          "ref": "src/acp/assistant-project-refresh.ts:10",
+          "says": "The abandoned check is left to the OS: it holds one libuv thread until the mount answers — the leftover stat on a hung path is an acknowledged trade-off of the bounded design"
+        },
+        {
+          "ref": "../flow541-assistant-chat-r1 prior_findings F-027 (severity minor) and operator-decisions.json F-027",
+          "says": "round 1 rated the hung-mount stall itself minor; the operator chose 'Special-case it — bound or special-case the refresh in this tool anyway' without raising it"
+        }
+      ],
+      "practice_sources": [
+        {
+          "name": "Node.js docs — libuv threadpool (UV_THREADPOOL_SIZE), 'Don't Block the Event Loop' guide",
+          "says": "async fs calls run on a bounded worker pool; a call stuck in the kernel (hard NFS mount) holds a worker, which is the known cost of moving blocking fs work off the event loop"
+        }
+      ],
+      "reasoning": "The fact may hold: each call starts a new stat per hung path, and the in-flight map is a cheap, sound fix. But the effect is a softened residual of a defect that round 1 rated minor. Round 1's case stalled the event loop on the first call. Here the tool keeps answering 'stale' within 2 s, and the pool fills only after several calls while a registered mount hangs. Meanwhile `serve` and the session feed still stall outright on the same mount, by operator decision. A residual of a minor fix cannot rank above the defect it softens."
+    },
+    {
+      "finding_id": "F-027",
+      "verdict": "upheld",
+      "reasoning": "There is no intent signal for letting the composer send while `session/new` is in flight. T17's own behaviour note disables New chat while the assistant answers, which shows the design guards the turn/session switch; the guard just does not cover the reverse order. Disabling input across a pending session switch is the usual pattern. The outcome (a message lost from view, a hidden turn, and approvals answered `cancelled`) stands as reported."
+    },
+    {
+      "finding_id": "F-028",
+      "verdict": "upheld",
+      "reasoning": "Round-1 F-004 named the paused-queue case explicitly, and the fix changed only the `sent` flag. T16's note says the Desktop half was left out of scope ('Desktop-side refusal of a paused queue is out of scope'). That was the implementer's scope split, not an operator decision. The spec's 'the answer is final' accepts that a queued text the view drops later goes unreported. It does not accept the model telling the operator a text 'is sent when that turn ends' when the queue is paused, or when no turn runs (the T17 /compact queueing). No operator decision covers the project queue's pause in this flow; the T11 decisions are about the chat's own queue."
+    },
+    {
+      "finding_id": "F-037",
+      "verdict": "upheld",
+      "reasoning": "The operator's F-064 decision chose an own provider/model for the chat. It did not choose to drop the endpoint, and the spec names only two keys because it did not consider endpoints, not because it excluded them. This is a regression against base: the old save through `rememberAcpModel` kept `choice.baseUrl` (acp.ts:497-504). The suggested fix can follow an existing sibling rule (`baseUrls[provider]`, else `savedCfg.baseUrl` for the same provider: src/commands/review-desk-provider.ts:17) with no new config key, which makes the system more consistent. Sending an operator's gateway traffic to a provider's public default endpoint is an outcome no surface chose."
+    }
+  ]
+}

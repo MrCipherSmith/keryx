@@ -1,0 +1,42 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "slices": ["slice-05"],
+  "summary": "Wave 3 (slice-05) holds only frontend tests and test fixtures under apps/desktop/src (client.test, AssistantChat/AssistantStatus/AssistantSettings/CommandPalette/ProjectNavigation/SettingsView DOM tests, assistantChatModel/sendToProject/rightsDraft/paletteNav/platform tests, and the App/settings/welcome/ssh/window-title fixtures). No Rust, keryx CLI/ACP or docs hunks are in this slice. Judged as frontend code, the tests are type-safe enough for test code (non-null assertions on queried elements only). The hooks and components they exercise were re-read at the current worktree (HEAD e37684dd9; apps/desktop/src is byte-identical to 887118989): useAssistantChat, AssistantView, AssistantChat, AssistantStatus, AssistantSettings and its sections (ModelTimingSection, TelegramSection, RightsEditor), sendToProject, useAssistantDeliveries, useAssistantAttention, platform/assistant and AcpClient's id prefix. Every defect I found there that rounds 1 and 2 already filed (for example r1 F-007/F-009/F-012/F-060/F-072/F-073/F-074, r2 F-027/F-043/F-044/F-045/F-047/F-048/F-049) is left out. One new defect stands: Restart continues into connect() after the view unmounted, because it re-checks nothing after awaiting host.stop(). It leaves a live listener and a hidden owner of the chat. Clean areas: hook cleanup in useAssistantChat's mount effect, AssistantStatus and useAssistantAttention (generation and alive guards present); the scheduleReload path re-checks the generation before calling connect; the `keryx` palette icon is typed as `IconName | \"keryx\"`; AcpClient's prefixed ids are typed `number | string` throughout. The MobX checklist does not apply (Desktop has no MobX). Not run: no tests, builds or app sessions (read-only review); tests-to-run output was not consulted.",
+  "findings": [
+    {
+      "id": "W3-F1",
+      "reviewer": "review-frontend",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+      "line": 362,
+      "quote": "await connect();",
+      "problem": "`restart` (Restart, and Check again in the tooOld state) bumps the generation, awaits `host.stop()`, then calls `connect()` with no check that the view is still mounted. The unmount cleanup (lines 323-337) only bumps `live.current.gen`, unlistens and closes the client. `connect()` then bumps the generation again (`const gen = ++l.gen`), so every later `current()` check in it passes. It registers four new Tauri listeners (`host.listen`), stores their unlisten in `l.unlisten` (which no cleanup will ever call), runs `host.start()`, which makes this webview the chat's owner, and loads the session into a client and DialogQueue that no rendered component reads. Every other async continuation in the hook re-checks the generation or client after its await: `scheduleReload` checks before it calls `connectRef.current`, and `newChat` and `sendPrompt` check `l.client !== client`. `restart` is the one that does not.",
+      "impact": "Steps: on the welcome screen open Assistant. The chat ends up in `exited` while its keryx still runs (for example `initialize` takes longer than 30 s, or `session/new` fails), so Restart is shown. Press Restart, then press Back before `assistant_acp_stop` returns. The stop waits out the bridge's graceful-stop period when the process is alive. The same happens in a project window whose ProjectWindow remounts (it is keyed by cwd) while the stop runs. Outcome: the unmounted view's hook attaches to the chat and becomes its owner, so another window that showed the chat says it is open in another window. Its listeners stay registered for the life of the webview, and an approval request keryx sends meanwhile lands in a DialogQueue nobody renders, so it waits unanswered until a mounted view takes the chat over and the host replays it. The window is narrow, so this is minor.",
+      "suggested_fix": "Give the hook a mounted/generation guard for restart: capture `const gen = l.gen` after the bump in `restart`, and after `await host.stop()` return when `l.gen !== gen` (the unmount cleanup and any later connect bump it). Alternatively keep a `mounted` ref that the mount effect's cleanup clears, and have `connect` refuse to start when it is false.",
+      "evidence": "apps/desktop/src/assistant/useAssistantChat.ts:357 `await host.stop();` then :362 `await connect();`, with no generation or mounted check between them. :197 `const gen = ++l.gen;` resets the generation that the unmount cleanup (:327 `l.gen++;`) relied on. :264 `l.unlisten = off;` stores listeners after the only cleanup has already run. Compare :185-190 (scheduleReload checks `l.gen !== gen || l.client !== client` before `connectRef.current?.()`) and :393 (newChat `if (l.client !== client) return false;`). Mount sites that unmount the view: App.tsx:166 (welcome AssistantView, removed by Back) and App.tsx:152 (ProjectWindow keyed by cwd, holding the retained AssistantView at :1069).",
+      "confidence": "medium",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src/assistant/useAssistantChat.ts:362 (restart -> connect after await, unguarded)",
+          "apps/desktop/src/assistant/useAssistantChat.ts:190 (scheduleReload -> connectRef, guarded at :187)",
+          "apps/desktop/src/assistant/useAssistantChat.ts:372 (attach -> connect, synchronous from UI/effect, no await before it)"
+        ],
+        "enumeration_method": "Read every call of connect()/connectRef.current in useAssistantChat.ts (the only callers of connect in apps/desktop/src/assistant). Only restart reaches it after an await without a generation check."
+      },
+      "dedupe_key": "assistant-chat-restart-connects-after-unmount"
+    }
+  ],
+  "needs_context": []
+}
+```
+
+## Frontend Review: wave 3 (slice-05)
+
+- Scope: slice-05 (frontend tests and fixtures). Each finding was checked against the worktree at HEAD e37684dd9, where apps/desktop/src matches 887118989.
+- Blockers 0, Major 0, Minor 1, Info 0.
+- W3-F1 (minor): Restart reconnects after the view unmounted. This leaks listeners and moves the chat's ownership to a hidden, unrendered view.

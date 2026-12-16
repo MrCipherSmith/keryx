@@ -1,0 +1,110 @@
+STATUS: DONE_WITH_CONCERNS
+
+Reviewer: review-testing-practices, flow 541 round 1, wave 3 (slice-08). Read-only: no command that runs code was executed (allowed_tools read-only, exec_budget_s 0), so the mutation pass was NOT run. Every mutant below is a candidate for the orchestrator. Findings come from reading the tests and from `keryx ctx rg` searches for the absence of a fixture; none reports a mutation result.
+
+Test evidence: research-evidence/verify-tests-to-run-1.txt exists, but I did not rely on its result.
+
+Cap statement: 14 gates/branches listed as mutant_candidates; 0 mutated by me; 14 not reached (all handed to the orchestrator). M7-M11 are gates I expect the suite to pin (expected red, listed so the table is not survivors-only). Expected, not observed.
+
+Also read for the checks: src/assistant/telegram-callbacks.test.ts (126-138), src/commands/assistant.test.ts (tokenSet 121/252/263/269; config set 303-414, skimmed: 0x10 and empty-string cases exist), src/lib/config-dir.ts (temp file ends `.tmp`, so the rights-write "no temporary file" test is not vacuous), src/remote/fake-bot-api.ts (`failNext` exists).
+
+What is pinned well: chat-relay.test.ts drives the real race (raceProjectedApproval, raceWithAssistant) and the real inbox, with FakeBotApi as the only boundary; the floor claim is tested under a hand-built hostile Rights object and a forged stored class; the restart case asserts a second sweep does not edit; a later press asserts `api.edits.length` unchanged; rights-write.test.ts asserts the file byte for byte and mode after a refusal, and that only commands/assistant.ts imports the writer (with a self-test of the regex). `waitFor` waits on a state, not on a delay.
+
+REVIEW_RESULT
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-testing-practices",
+  "round": 1,
+  "wave": 3,
+  "slices": ["slice-08"],
+  "mutation_pass": {
+    "run": false,
+    "reason": "allowed_tools is read-only and exec_budget_s is 0; candidates are listed for the orchestrator",
+    "gates_listed": 14,
+    "gates_run": 0,
+    "gates_not_reached": 14
+  },
+  "findings": [
+    {
+      "path": "src/assistant/callbacks.ts",
+      "line": 203,
+      "quote": "if (!(await editClosed(record, closure.label, closure.closing))) continue;",
+      "severity": "minor",
+      "evidence": "Two behaviours the comment above closeSettledInChat states have no test. (1) 'a failed edit is retried on the next poll': no test makes editMessageText fail (FakeBotApi has failNext(method, error, count) at src/remote/fake-bot-api.ts:351, and a `keryx ctx rg failNext` over src/assistant finds no use for editMessageText), so nothing separates `continue` from falling through to settledChecked.add + writeEscalation(closedAt). (2) `if (status.status === \"pending\") continue;` (callbacks.ts:195): every sweep() call in chat-relay.test.ts (lines 297, 304, 324, 326, 370 of the diff numbering) runs after the row is already closed; no test sweeps while the chat row is still pending and sweeps again after it closes. Without the pending `continue`, the first sweep would reach the `status.status !== \"dropped\"` skip and add the row to settledChecked for good, and the production poller calls sweep on every poll while a row is pending (process.ts:263).",
+      "impact": "The next edit to these two lines is unprotected. The failure they guard is a Telegram message left with live Allow/Deny buttons after the chat answered, which AC6 ('the message then shows the answered state') promises against.",
+      "suggested_fix": "Add two cases to chat-relay.test.ts: (a) post the escalation, `api.failNext(\"editMessageText\", new BotApiError(\"network\", \"x\"))`, close the row in chat, sweep -> settledInChat [] and no closedAt, sweep again -> [row.id] and closedAt set; (b) sweep once while the chat row is pending (expect []), close it in chat, sweep -> [row.id].",
+      "confidence": 0.8
+    },
+    {
+      "path": "src/assistant/callbacks.ts",
+      "line": 198,
+      "quote": "if (record === undefined || record.closedAt !== undefined || status.status !== \"dropped\" || !closedBySession(status.resolution?.reason)) {",
+      "severity": "minor",
+      "evidence": "The guards that keep the sweep off rows it does not own have no fixture that separates them from the condition beside them. (a) `!isAssistantChatRequest(read.request)` (callbacks.ts:186): the only test of an ordinary row closed `settled-by-session` is telegram-callbacks.test.ts:126-138, which goes through a press, not through sweep(); the other two sweep tests there (228, 256) are expiry. No test sweeps an ordinary row closed settled-by-session and asserts no edit. (b) `status.status !== \"dropped\" || !closedBySession(...)`: no test sweeps a chat row that the operator answered in Telegram (status answered) or that expired (dropped, deadline-passed); the operator-press test in chat-relay.test.ts resolves by press and never sweeps afterwards. Those rows were already edited into their final state by commitAnswer / closeExpired, which is what the comment on callbacks.ts:197 says the guard is for.",
+      "impact": "Removing either guard would double-edit the message of an operator-answered or expired chat row, or edit ordinary session rows the design leaves to the press path; as far as reading shows, the suite would stay green. Mutants M1 and M3 are listed so the orchestrator can confirm.",
+      "suggested_fix": "In chat-relay.test.ts: after the operator's Telegram press call sweep() and expect settledInChat [] and `api.edits.length` unchanged; add an ordinary (no asker) row closed `settled-by-session` plus a sweep expecting [] and no edit; add an expired chat row case.",
+      "confidence": 0.7
+    },
+    {
+      "path": "src/assistant/rights.ts",
+      "line": 91,
+      "quote": "const parsed = positiveInt(raw.revision, \"revision\", Number.MAX_SAFE_INTEGER);",
+      "severity": "minor",
+      "evidence": "`revision` is new validated input of parseRights, and `keryx ctx rg revision src/assistant/rights-file.test.ts src/assistant/rights-policy.test.ts` finds nothing. The only tests that touch it (rights-write.test.ts) pass values the writer itself generates, so they prove a valid revision is accepted and stored. No test hands the loader revision 0, -1, 1.5, \"3\" or a value above MAX_SAFE_INTEGER, so the rule 'optional, a positive whole number' (header of rights.ts) is pinned by no fixture.",
+      "impact": "A hand-edited rights file with a bad revision could load and `rights show` print it while the header says the loader refuses it; the next edit to positiveInt or its call is unprotected.",
+      "suggested_fix": "In rights-file.test.ts add a table over [0, -1, 1.5, \"3\", null, 2**53] expecting parseRights to return ok:false naming `revision`, plus one accepted case.",
+      "confidence": 0.8
+    },
+    {
+      "path": "src/assistant/rights-write.ts",
+      "line": 55,
+      "quote": "return { ok: true, revision: typeof revision === \"number\" && Number.isSafeInteger(revision) && revision > 0 ? revision : 0 };",
+      "severity": "minor",
+      "evidence": "rights-write.test.ts covers the revision climbing from a valid previous revision (7 -> 8 -> 9) and from a writable previous file with revision 3. Not covered in the diff: a previous file that is not JSON (the revision-0 branch at line 50), a previous file whose revision is negative, zero, fractional or a string (the three-part filter on line 55), a previous file that exists but cannot be read (`unreadable`), a contended lock (`busy`), and the read-back mismatch (`write-failed`). `withRevision` (line 61) puts `revision` right after `version`, which the header promises, but no test reads the file text: the show test compares sorted keys of the view, not the file.",
+      "impact": "These branches keep the revision from going backwards or silently resetting; each is unprotected against the next edit.",
+      "suggested_fix": "Add cases: previous file `{ not json` -> next revision 1 and file replaced; previous `{\"version\":1,\"revision\":-5}` and `\"revision\":\"9\"` -> 1; a previous path that is a directory -> reason unreadable and nothing written; hold the lock from the test with withFileLock and expect `busy`; assert the file text starts with `{\\n  \"version\": 1,\\n  \"revision\": 1`.",
+      "confidence": 0.7
+    },
+    {
+      "path": "src/assistant/chat-relay.test.ts",
+      "line": 253,
+      "quote": "expect(Date.now() - started).toBeLessThan(DEADLINE_MS);",
+      "severity": "info",
+      "evidence": "The comment says the leg 'returns without waiting its deadline', but DEADLINE_MS is 120_000 while Bun's default per-test timeout is 5 s, so the test times out long before this assertion could fail. The assertions that actually separate 'unavailable at once' from 'wrote a row and waited' are `expect(answer).toBeUndefined()` and the empty-inbox checks after it.",
+      "impact": "Reads as a latency guarantee it does not give; harmless to determinism.",
+      "suggested_fix": "Drop the wall-clock line, or give the leg a short deadlineMs (for example 50 ms) and assert it resolves faster than that.",
+      "confidence": 0.6
+    },
+    {
+      "path": "src/assistant/process.ts",
+      "line": 330,
+      "quote": "return runningPid(dir, isAlive) !== null && telegramStatus(dir).state === \"configured\";",
+      "severity": "info",
+      "evidence": "chat-relay.test.ts (the 'process running but Telegram not configured' test) pins both halves of the conjunction: pid file present and Telegram configured, then pid removed. The `catch { return false }` after it (the unreadable pid or config file branch, R6) and listEscalatedIds's `.filter(isRequestId)` and `existsSync(inbox)` guards (escalation.ts:270, 274) have no test in this slice; the fixtures that would reach them (a garbage assistant.pid, a stray `x.y.escalation.json` in the inbox, a missing inbox) are not built. Judged by reading only.",
+      "impact": "Small: each is a fail-closed fallback.",
+      "suggested_fix": "One test with a garbage pid file and an unreadable config (expect false); one with a stray non-id escalation file and a missing inbox for listEscalatedIds.",
+      "confidence": 0.5
+    }
+  ],
+  "mutant_candidates": [
+    { "id": "M1", "file": "src/assistant/callbacks.ts", "anchor": "if (!read.ok || !isAssistantChatRequest(read.request)) {", "replacement": "if (!read.ok) {", "kind": "behavior" },
+    { "id": "M2", "file": "src/assistant/callbacks.ts", "anchor": "if (!(await editClosed(record, closure.label, closure.closing))) continue;", "replacement": "await editClosed(record, closure.label, closure.closing);", "kind": "behavior" },
+    { "id": "M3", "file": "src/assistant/callbacks.ts", "anchor": "if (record === undefined || record.closedAt !== undefined || status.status !== \"dropped\" || !closedBySession(status.resolution?.reason)) {", "replacement": "if (record === undefined || record.closedAt !== undefined) {", "kind": "behavior" },
+    { "id": "M4", "file": "src/assistant/callbacks.ts", "anchor": "if (status.status === \"pending\") continue;", "replacement": "if (status.status === \"pending\" && false) continue;", "kind": "behavior" },
+    { "id": "M5", "file": "src/assistant/rights.ts", "anchor": "const parsed = positiveInt(raw.revision, \"revision\", Number.MAX_SAFE_INTEGER);", "replacement": "const parsed = { ok: true as const, value: raw.revision as number };", "kind": "behavior" },
+    { "id": "M6", "file": "src/assistant/rights-write.ts", "anchor": "Number.isSafeInteger(revision) && revision > 0 ? revision : 0", "replacement": "Number.isSafeInteger(revision) ? revision : 0", "kind": "behavior" },
+    { "id": "M7", "file": "src/assistant/callbacks.ts", "anchor": "if (record !== undefined && record.closedAt === undefined && status.status !== \"answered\") {", "replacement": "if (record !== undefined && status.status !== \"answered\") {", "kind": "behavior" },
+    { "id": "M8", "file": "src/assistant/escalation.ts", "anchor": "const outcome: AnswerOutcome = isAssistantChatRequest(row)", "replacement": "const outcome: AnswerOutcome = false", "kind": "behavior" },
+    { "id": "M9", "file": "src/assistant/answer-provider.ts", "anchor": "if (isAssistantChatRequest(request)) return \"self-request\";", "replacement": "if (false) return \"self-request\";", "kind": "behavior" },
+    { "id": "M10", "file": "src/assistant/classifier.ts", "anchor": "if (input.fromAssistant === true || input.asker === ASSISTANT_CHAT_ASKER) return \"self-request\";", "replacement": "if (input.fromAssistant === true) return \"self-request\";", "kind": "behavior" },
+    { "id": "M11", "file": "src/assistant/store.ts", "anchor": "if (value.asker !== undefined && !isAssistantAsker(value.asker)) problems.push(\"asker is not a known asker\");", "replacement": "", "kind": "behavior" },
+    { "id": "M12", "file": "src/assistant/process.ts", "anchor": "return runningPid(dir, isAlive) !== null && telegramStatus(dir).state === \"configured\";", "replacement": "return telegramStatus(dir).state === \"configured\";", "kind": "behavior" },
+    { "id": "M13", "file": "src/assistant/escalation.ts", "anchor": "if (value.closedAt !== undefined && typeof value.closedAt !== \"string\") return undefined;", "replacement": "", "kind": "behavior" },
+    { "id": "M14", "file": "src/assistant/rights-write.ts", "anchor": "return { version: rest.version, revision, ...rest };", "replacement": "return { ...rest, revision };", "kind": "presentation" }
+  ],
+  "notes": [
+    "M7-M11 are expected casualties (gates I believe the suite pins); expected, not observed.",
+    "M1-M6 and M12-M14 are the candidates behind the findings above; no result is claimed.",
+    "src/commands/assistant.ts and its tests (config set, telegram set-users, tokenSet) sit in another slice and were only skimmed."
+  ]
+}

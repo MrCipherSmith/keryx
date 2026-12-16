@@ -1,0 +1,102 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-layout",
+  "summary": "Slice 03 read in full. The only rendered changes in it are AssistantChat.tsx and AssistantStatus.tsx (both new), the welcome-screen Assistant branch and the RetainedView mount in App.tsx. The bridge, Rust and acp/client.ts hunks render nothing and are outside this lens. No real-engine run was allowed (exec_budget_s 0), so the only geometry evidence is the live-run screenshots (t14-*.jpg; Desktop dev:browser, stated viewport 800x600) plus arithmetic from the CSS at head. One minor finding has both: every badge in the 320px status column wraps onto its own line. Three info observations are unmeasured and say what would settle them. Checked and not a finding: RetainedView's hidden wrapper (`[hidden] { display: none !important }` in styles.css beats `.view`); the standalone welcome branch (`.standalone .assistant-view { padding-top: var(--titlebar-h) }` keeps the head clear of the 40px drag region, confirmed by t14-1); the transcript sizing (Transcript draws its own `.transcript-wrap { flex: 1; min-height: 0; position: relative }` inside the `.assistant-chat` flex column). RTL: the new rules use `border-inline-start`, the margins are symmetric, and there is no physical gradient, shadow or transform. Locale (Rule 3): the new strings are English literals in the components, with no catalog to measure. Tests-to-run output was not yet available (research-evidence holds only ingest-screened.json) and is not needed for this lens.",
+  "slices": ["slice-03"],
+  "findings": [
+    {
+      "id": "LY-001",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/AssistantStatus.tsx",
+      "line": null,
+      "quote": "<Badge tone={status.running ? \"ok\" : \"neutral\"}>{status.running ? \"running\" : \"stopped\"}</Badge>",
+      "problem": "The status column reuses `.settings-row` (flex, flex-wrap: wrap, gap 16px) with `.settings-row-text { flex: 1 1 220px }`. The `.assistant-layout` column is 320px wide. Subtract the 1px inline-start border and the body's 12px padding on each side: each row's border box is 295px. Subtract the row's 16px padding on each side and its 1px border on each side: the content box is 261px. The text item's 220px basis plus the 16px gap leaves 25px. Every badge is wider than 25px, so the badge always wraps onto a line of its own under the text. This happens in the Process row, in every Sessions row and in every Pending row.",
+      "impact": "Every row in the status column is one badge line taller than it needs to be. The Process row reads 'Stopped' and then, on its own line, a 'stopped' badge. With several sessions the column needs about a third more scrolling. The defect is cosmetic: nothing is clipped.",
+      "suggested_fix": "Scope it to the side column in styles/assistant.css, for example `.assistant-side .settings-row { flex-wrap: nowrap; gap: var(--sp-2); } .assistant-side .settings-row-text { flex: 1 1 0; }`. The badge (a kit component, 18px high) then sits at the end of the text. The settings panel keeps its wrapping rule.",
+      "evidence": "The CSS at head: styles.css `.settings-row { display: flex; flex-wrap: wrap; ... gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border) }` and `.settings-row-text { flex: 1 1 220px; min-width: 0; }`; assistant.css `grid-template-columns: minmax(0, 1fr) 320px`, `.assistant-side { border-inline-start: 1px solid var(--border) }`, `.assistant-side-body { ... padding: var(--sp-3) }`; tokens.css `--sp-3` 12px, `--sp-4` 16px. Screenshots t14-1-chat-connected.jpg and t14-2-projects-list.jpg (Desktop dev:browser, stated 800x600, two-column layout) both show this: the 'stopped' badge sits on its own line under 'Process / Stopped', and each '0 pending' badge sits on its own line under the session's path line. The geometry comes from the screenshots plus the arithmetic above. No probe read computed widths.",
+      "confidence": "high",
+      "reviewer": "review-layout",
+      "dedupe_key": "assistant-status-badge-wraps-320-column",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src/assistant/AssistantStatus.tsx: Process row Badge (running/stopped)",
+          "apps/desktop/src/assistant/AssistantStatus.tsx: Sessions row Badge ({s.pendingCount} pending)",
+          "apps/desktop/src/assistant/AssistantStatus.tsx: Pending row Badge ({p.status})"
+        ],
+        "enumeration_method": "Every `.settings-row` that has a sibling after `.settings-row-text` inside `.assistant-side`. AssistantStatus.tsx is the only component rendered there (AssistantView.tsx mounts it alone in the second grid column). Reading it lists three row shapes with a Badge. The Telegram row has no badge and is unaffected."
+      }
+    },
+    {
+      "id": "LY-002",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/AssistantChat.tsx",
+      "line": null,
+      "quote": "<div className=\"composer-dock\">",
+      "problem": "Unverified. Below 900px, a width the native app reaches (tauri.conf.json minWidth 720, minHeight 480), assistant.css stacks the status panel under the chat at `max-height: 40vh`. The chat's transcript is the only flexible item (`.transcript-wrap { flex: 1; min-height: 0 }`). Arithmetic for the standalone view at 720x480: 480 − 40 titlebar − 52 head − 192 status panel ≈ 196px for the chat column. The composer dock alone is about 76px (from the screenshots). That leaves about 120px for banners and transcript. A status banner (tooOld or exited, with a button) plus an inline AskUserCard or a QueuePanel in the composer dock would push the transcript to 0px while those surfaces show.",
+      "impact": "In a small native window, the assistant's conversation may be invisible while the user answers an inline ask or reads a status banner. This is a claim with no measurement.",
+      "suggested_fix": "Measure first. If the collapse is real, give the stacked status panel a smaller cap (for example `max-height: min(40vh, 160px)`), or let it collapse to its head below a height threshold. That keeps a minimum transcript height. Another option is a `min-height` on the transcript wrap in the assistant chat.",
+      "evidence": "No layout engine was run (read-only dispatch, exec_budget_s 0). The figures are CSS arithmetic: assistant.css `@media (max-width: 899px) { ... .assistant-side { max-height: 40vh; ... } }`, styles.css `.settings-head { min-height: 52px }`, `--titlebar-h: 40px`, styles.css `.transcript-wrap { flex: 1; min-height: 0; position: relative; }`. The screenshots do not cover the stacked layout. They are labelled 800x600 but show the two-column layout, which the 899px query should not produce at an 800 CSS-px viewport. Most likely they were downscaled from about 1024 px wide, since the 320px column measures about 250px in the 800px image. To settle it: in dev:browser, at a CSS viewport of 720x480 and 800x600, show the tooOld banner and an inline ask, then read `getBoundingClientRect().height` of `.assistant-chat .transcript-wrap`.",
+      "confidence": "low",
+      "reviewer": "review-layout",
+      "dedupe_key": "assistant-chat-stacked-transcript-collapse"
+    },
+    {
+      "id": "LY-003",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/AssistantStatus.tsx",
+      "line": null,
+      "quote": "<div className=\"settings-row-help\">{s.project} · {s.source}</div>",
+      "problem": "Unverified. The status rows print project paths (Sessions rows, Pending rows), pending ids and, when a session has no name, its raw session id. They print them in `.settings-row-help`, which has no `overflow-wrap`. `.settings-row-text` has `min-width: 0`, so a token longer than the 261px row content box would not stretch the row. It would paint past the row's border. Because `.assistant-side-body` sets `overflow-y: auto`, overflow-x computes to auto, so the column would also scroll sideways. A sibling in the same stylesheet already guards paths: `.projects-settings-identity { ... overflow-wrap: anywhere; }`.",
+      "impact": "A deep project path, or a long id with no break opportunity, could overrun its card and make the 320px status column scroll horizontally. This depends on where the engine breaks inside '/' or '-' runs, and that was not measured.",
+      "suggested_fix": "`.assistant-side .settings-row-text { overflow-wrap: anywhere; }` in styles/assistant.css.",
+      "evidence": "styles.css: `.settings-row-help { color: var(--fg-muted); font-size: var(--fs-sm); }` (no wrap rule), `.settings-row-text { flex: 1 1 220px; min-width: 0; }`; assistant.css `.assistant-side-body { ... overflow-y: auto; }`. In the screenshots t14-1 and t14-2, the paths shown (/Users/Goodea/work/vantage-ai-assistant) fit, so no overflow was observed. To settle it: in dev:browser at a CSS width of 1024 or more (two columns), feed a status with a 60-character project path that has no spaces, then compare `.assistant-side-body` `scrollWidth` with `clientWidth`.",
+      "confidence": "low",
+      "reviewer": "review-layout",
+      "dedupe_key": "assistant-status-long-token-overflow"
+    },
+    {
+      "id": "LY-004",
+      "severity": "info",
+      "file": null,
+      "line": null,
+      "quote": null,
+      "problem": "Evidence gap rather than a defect: the screenshots supplied for this round are labelled 'viewport 800x600', yet they render the two-column assistant layout. assistant.css switches to one column below 900px, so either the capture was downscaled from a wider viewport, or the media query did not apply. Neither the stacked layout, which every native window from 720 to 899px wide gets, nor 320px has any visual evidence.",
+      "impact": "Layout claims in this round about the narrow layout rest on arithmetic only.",
+      "suggested_fix": "Record the CSS viewport (`innerWidth x innerHeight`) with each capture. Add one capture at 720x480 (the native minimum) and one at 320 wide in dev:browser.",
+      "evidence": "In t14-1-chat-connected.jpg the status column is about 250 of 800 image pixels. At a true 800 CSS px the 899px query would stack it. 320 × 800 / 250 ≈ 1024 CSS px suggests a downscaled capture.",
+      "confidence": "medium",
+      "reviewer": "review-layout",
+      "location_class": "pr-process",
+      "publication": "question"
+    }
+  ],
+  "needs_context": [],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 3 }
+}
+```
+
+## Summary
+
+### [LY-001] Every badge in the 320px status column wraps onto its own line
+- **Severity**: minor
+- **File**: apps/desktop/src/assistant/AssistantStatus.tsx (Process, Sessions and Pending rows)
+- **Problem**: The row content box is 261px. The text's 220px flex-basis plus the 16px gap leaves 25px, so every badge wraps.
+- **Measurement**: Arithmetic from the CSS at head, confirmed by screenshots t14-1 and t14-2 (dev:browser): the 'stopped' and '0 pending' badges each sit on their own line.
+- **Why it matters**: Each row is one line taller than needed, and 'Stopped' is followed by a 'stopped' badge on its own line. The defect is cosmetic.
+- **Fix**: `.assistant-side .settings-row { flex-wrap: nowrap; gap: var(--sp-2) } .assistant-side .settings-row-text { flex: 1 1 0 }`.
+
+### [LY-002] (info, unverified) The stacked layout may collapse the transcript at 720x480
+The status panel takes 40vh, the composer dock about 76px, and a status banner plus an inline ask card take the rest. To settle it, measure `.transcript-wrap` height in dev:browser at 720x480.
+
+### [LY-003] (info, unverified) Long paths or ids in the status rows have no overflow-wrap
+A long unbroken token could overrun its card and scroll the side column sideways. The fix is `overflow-wrap: anywhere` on `.assistant-side .settings-row-text`.
+
+### [LY-004] (info, question) The screenshot viewport label conflicts with the 899px breakpoint
+The captures look downscaled from about 1024px wide, so the narrow layout has no visual evidence.
+
+Routing audit: graph_used: no (not-relevant: the slice and its rendered files were named, and the CSS was found with one search). wiki_used: no (not-relevant to geometry). ctx_used: yes (keryx ctx rg and keryx ctx read). raw_rg_used: no.

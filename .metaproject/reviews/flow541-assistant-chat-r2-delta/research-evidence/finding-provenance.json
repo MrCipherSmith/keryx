@@ -1,0 +1,218 @@
+[
+ {
+  "id": "F-001",
+  "source": "review-architecture-w1.txt#W1-F1"
+ },
+ {
+  "id": "F-002",
+  "source": "review-architecture-w1.txt#W1-F2"
+ },
+ {
+  "id": "F-003",
+  "source": "review-architecture-w1.txt#W1-F3"
+ },
+ {
+  "id": "F-004",
+  "source": "review-architecture-w2.txt#W2-F1"
+ },
+ {
+  "id": "F-005",
+  "source": "review-architecture-w2.txt#W2-F2"
+ },
+ {
+  "id": "F-006",
+  "source": "review-architecture-w3.txt#W3-F1"
+ },
+ {
+  "id": "F-007",
+  "source": "review-architecture-w3.txt#W3-F2"
+ },
+ {
+  "id": "F-008",
+  "source": "review-degradation-w1.txt#W1-01"
+ },
+ {
+  "id": "F-009",
+  "source": "review-degradation-w1.txt#W1-02"
+ },
+ {
+  "id": "F-010",
+  "source": "review-degradation-w2.txt#W2-01"
+ },
+ {
+  "id": "F-011",
+  "source": "review-degradation-w2.txt#W2-02"
+ },
+ {
+  "id": "F-012",
+  "source": "review-degradation-w2.txt#W2-03"
+ },
+ {
+  "id": "F-013",
+  "source": "review-degradation-w2.txt#W2-04"
+ },
+ {
+  "id": "F-006",
+  "source": "review-degradation-w3.txt#W3-01",
+  "merged": true
+ },
+ {
+  "id": "F-014",
+  "source": "review-degradation-w3.txt#W3-02"
+ },
+ {
+  "id": "F-015",
+  "source": "review-highload-w1.txt#HL-W1-001"
+ },
+ {
+  "id": "F-016",
+  "source": "review-highload-w1.txt#HL-W1-002"
+ },
+ {
+  "id": "F-017",
+  "source": "review-highload-w1.txt#HL-W1-003"
+ },
+ {
+  "id": "F-018",
+  "source": "review-highload-w1.txt#HL-W1-004"
+ },
+ {
+  "id": "F-019",
+  "source": "review-highload-w1.txt#HL-W1-005"
+ },
+ {
+  "id": "F-020",
+  "source": "review-highload-w2.txt#HL-W2-001"
+ },
+ {
+  "id": "F-021",
+  "source": "review-highload-w2.txt#HL-W2-002"
+ },
+ {
+  "id": "F-022",
+  "source": "review-highload-w2.txt#HL-W2-003"
+ },
+ {
+  "id": "F-023",
+  "source": "review-highload-w2.txt#HL-W2-004"
+ },
+ {
+  "id": "F-024",
+  "source": "review-highload-w3.txt#HL-W3-001"
+ },
+ {
+  "id": "F-025",
+  "source": "review-layout-w1.txt#LY-001"
+ },
+ {
+  "id": "F-026",
+  "source": "review-layout-w1.txt#LY-002"
+ },
+ {
+  "id": "F-015",
+  "source": "review-logic-w1.txt#F-001",
+  "merged": true
+ },
+ {
+  "id": "F-027",
+  "source": "review-logic-w1.txt#F-002"
+ },
+ {
+  "id": "F-028",
+  "source": "review-logic-w2.txt#F-001"
+ },
+ {
+  "id": "F-029",
+  "source": "review-logic-w2.txt#F-002"
+ },
+ {
+  "id": "F-030",
+  "source": "review-logic-w2.txt#F-003"
+ },
+ {
+  "id": "F-031",
+  "source": "review-logic-w2.txt#F-004"
+ },
+ {
+  "id": "F-006",
+  "source": "review-logic-w3.txt#F-001",
+  "merged": true
+ },
+ {
+  "id": "F-032",
+  "source": "review-logic-w3.txt#F-002"
+ },
+ {
+  "id": "F-033",
+  "source": "review-performance-w1.txt#F-001"
+ },
+ {
+  "id": "F-034",
+  "source": "review-performance-w2.txt#F-001"
+ },
+ {
+  "id": "F-035",
+  "source": "review-performance-w2.txt#F-002"
+ },
+ {
+  "id": "F-036",
+  "source": "review-performance-w2.txt#F-003"
+ },
+ {
+  "id": "F-037",
+  "source": "review-regression-w3.txt#RR-W3-001"
+ },
+ {
+  "id": "F-020",
+  "source": "review-security-code-w2.txt#SEC-R2-W2-001",
+  "merged": true
+ },
+ {
+  "id": "F-038",
+  "source": "review-testing-practices-w1.txt#T-001"
+ },
+ {
+  "id": "F-039",
+  "source": "review-testing-practices-w1.txt#T-002"
+ },
+ {
+  "id": "F-040",
+  "source": "review-testing-practices-w1.txt#T-003"
+ },
+ {
+  "id": "F-041",
+  "source": "review-testing-practices-w1.txt#T-004"
+ },
+ {
+  "id": "F-042",
+  "source": "review-testing-practices-w1.txt#T-005"
+ },
+ {
+  "id": "F-043",
+  "source": "review-ui-ux-w1.txt#UX-001"
+ },
+ {
+  "id": "F-044",
+  "source": "review-ui-ux-w1.txt#UX-002"
+ },
+ {
+  "id": "F-045",
+  "source": "review-ui-ux-w1.txt#UX-003"
+ },
+ {
+  "id": "F-046",
+  "source": "review-ui-ux-w1.txt#UX-004"
+ },
+ {
+  "id": "F-047",
+  "source": "review-ui-ux-w1.txt#UX-005"
+ },
+ {
+  "id": "F-048",
+  "source": "review-frontend-w1.txt#W1-F1"
+ },
+ {
+  "id": "F-049",
+  "source": "review-frontend-w1.txt#W1-F2"
+ }
+]

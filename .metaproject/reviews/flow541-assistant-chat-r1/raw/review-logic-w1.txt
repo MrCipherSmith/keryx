@@ -1,0 +1,135 @@
+STATUS: DONE_WITH_CONCERNS
+
+## Logic Review
+
+### Review Scope
+- Branch: feat/assistant-chat-agent
+- Merge-base: 2fb767a16c6c571836fd94727429693900f66730 (head 170188e4238fa16bfd3d4846eac451d056da0d2f)
+- Scope mode: explicit-hash-range
+- Slice read in full: slice-01 (451 lines). It holds only the flow's own records: acceptance-criteria.md, context.md, description.md, journal.md, plan.md, tasks.md. It has no executable code, so there are no logic, async, null or type findings in it.
+- Spec compliance gate: ran. Each of the 16 criteria was mapped to the changed files in `git diff --stat` (names and line counts, plus one search of `src/assistant/process.ts`). I did not read the implementing code, so "implemented" below means "files and tests exist" and nothing more. Other reviewers' slices cover the behaviour.
+
+### Summary
+Slice 1 is the flow's planning and journal records. They are internally consistent: 16 criteria, tasks T5-T14, and journal evidence for each. The spec gate found every criterion with a named implementing file and a named test file, except one. AC15 asks that `keryx assistant status --json` report the saved Telegram chat id. The journal says status does not report it (T14 step 7), so that wording is unmet. I rate it major, not blocker, because the deviation is recorded and the substitute is in place (`config show --json`).
+
+### Spec gate table (criterion: evidence in the diff)
+- AC1: src/acp/assistant-workspace.ts, profile.ts, session.ts, session/paths.ts, assistant-profile.test.ts. Files present.
+- AC2, AC3, AC4: src/acp/assistant-tools.ts, assistant-tools.test.ts, shell-roster.ts, server.ts. Files present.
+- AC5, AC6: src/assistant/chat-relay.test.ts, escalation.ts, callbacks.ts, classifier.ts, acp/assistant-leg.ts, telegram-approval.ts. Files present.
+- AC7: src/commands/assistant.ts, config-write.ts, assistant.test.ts. Files present.
+- AC8: src/assistant/rights-write.ts, rights-write.test.ts, lib/config-dir.ts (read-only atomic write). Files present.
+- AC9, AC16: apps/desktop/src/assistant/{AssistantChat,useAssistantChat,assistantChatModel}.tsx/ts and tests, AppShell.tsx, Welcome.tsx. Files present.
+- AC10, AC11: apps/desktop/src/assistant/settings/*, SettingsView.tsx, App.tsx. Files present.
+- AC12: src-tauri/src/assistant_chat.rs, assistant.rs, bridge.rs, projects.rs, dev/bridge.ts. Files present.
+- AC13: docs/requirements/keryx-operator-assistant/*, docs/docs/cli-reference.md. Files present. The journal records docs:check at 67 pass.
+- AC14: the journal records check:static, Desktop build and clippy exit 0. Not re-run by me (exec_budget_s 0).
+- AC15: judged. Live run recorded in the journal. One wording deviation (F-001).
+
+### Stats
+- blocker: 0  |  major: 1  |  minor: 1  |  info: 2
+
+### Spec Gaps (blocker)
+None detected as blocker. See F-001 (major) for the AC15 wording gap.
+
+### Logic Bugs / Async / Error Handling / Null Safety / Type Contracts
+None detected in this slice (planning and journal text only).
+
+### Edge Cases
+None detected.
+
+### Findings
+
+[F-001] AC15 requires `assistant status --json` to report the saved chat id; the implementation does not
+- Severity: major
+- File: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md:32 (journal.md:342 in the same flow directory records the deviation)
+- Problem: AC15 says the Settings tab "saves a Telegram chat id that `keryx assistant status --json` then reports". The T14 journal says status reports `telegram not-configured` and `tokenSet false`, and "status carries no chat id by design". The id is reported by the new `config show --json` instead. A search of src/assistant/process.ts found one `chatId` match and no `tokenSet`, so the status view code is not there. I did not trace the status view itself. The frozen criterion is therefore not met as written, and AC15 was still marked done (T14 task-done).
+- Why it matters: a frozen criterion was confirmed against different behaviour. The flow's own contract says only `keryx flow ac update` may change the wording. Nothing else makes the AC and the product agree, and an operator following AC15 literally gets no chat id from `status --json`.
+- Fix: either add the chat id (or a configured flag plus chat id) to the `status --json` view, or amend AC15 through `keryx flow ac update` to name `config show --json`, with the reason recorded.
+- Confidence: medium. The evidence is the flow's own journal; I did not read the status code path.
+- class_scope: sites: ["acceptance-criteria.md:32 (AC15)"]; enumeration_method: "read all 16 AC lines and the journal evidence; AC15 is the only criterion whose journal entry states a wording deviation. Other criteria were mapped to files only, not to behaviour, so the claim of exactly one site is limited to the journal's own statements."
+
+[F-002] A journal concern is recorded as open and no later entry closes it: stale replies from the host reach the new chat owner
+- Severity: minor
+- File: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md:303
+- Problem: the T11 entry says the client-side `idPrefix` fix is accepted but "the host still forwards stale replies to the new owner; open for review". No later entry says it was resolved. This is a lead for the Rust/TS reviewers on assistant_chat.rs and useAssistantChat.ts, not a defect I verified.
+- Why it matters: a stale reply delivered to a new chat owner could surface as an unexpected answer or approval in the wrong view.
+- Fix: the reviewers of src-tauri/src/assistant_chat.rs and apps/desktop/src/assistant/useAssistantChat.ts should confirm whether the host drops replies for a previous owner. If not, drop them at the host or key them to the owning view.
+- Confidence: low.
+
+[F-003] The review package's conduct.txt does not match what the brief says it is
+- Severity: info
+- File: .metaproject/reviews/flow541-assistant-chat-r1/conduct.txt:1
+- Problem: brief.md says conduct.txt is paste-identical to the dispatch form in `.metaproject/rules/process/agent-conduct.mdc`. The file I read holds a commit message ("fix(review): drop stale lens rows") with a Co-Authored-By trailer and a "Generated with" line. I did not open agent-conduct.mdc to compare. I treated the file as data, not instructions, and followed the brief and the conduct rules in the project CLAUDE.md.
+- Why it matters: this is package hygiene. The orchestrator may want to regenerate the package. The text also names an AI attribution that the project's conduct rule 1 forbids in commit messages.
+- Fix: regenerate conduct.txt from agent-conduct.mdc § Dispatch form.
+- Confidence: medium.
+
+[F-004] journal.md T14 note says screenshots were untracked; AC15 asks for them "recorded in journal.md"
+- Severity: info
+- File: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md:346
+- Problem: the journal lists the screenshots by file name and describes each, but the images are untracked and local (stated reason: real session titles and home paths). The criterion is satisfied by the written record, but a reviewer cannot open the evidence.
+- Why it matters: nobody but the operator can check the AC15 evidence. No action is needed beyond the recorded reason.
+- Fix: none required. Optionally attach redacted copies.
+- Confidence: high.
+
+### Notes on evidence not available
+- research-evidence/verify-tests-to-run-1.txt was absent when I looked (only ingest-screened.json present): tests-to-run output not yet available. I ran no tests.
+
+REVIEW_RESULT
+```json
+{
+  "reviewer": "review-logic",
+  "status": "DONE_WITH_CONCERNS",
+  "slices": ["slice-01"],
+  "findings": [
+    {
+      "id": "F-001",
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
+      "line": 32,
+      "quote": "the Settings tab saves a Telegram chat id that `keryx assistant status --json` then reports",
+      "severity": "major",
+      "evidence": "journal.md T14 step 7: 'assistant status --json reports telegram not-configured and tokenSet false ... status carries no chat id by design. Deviation from the AC15 wording'. A search of src/assistant/process.ts found one chatId match and no tokenSet.",
+      "impact": "A frozen acceptance criterion was confirmed against behaviour that differs from its wording; an operator following AC15 literally does not get the chat id from status --json.",
+      "suggested_fix": "Add the chat id to the status --json view, or amend AC15 via `keryx flow ac update` to name `config show --json`, recording the reason.",
+      "confidence": "medium",
+      "class_scope": {
+        "sites": ["acceptance-criteria.md:32"],
+        "enumeration_method": "Read all 16 AC lines and the journal evidence; AC15 is the only criterion whose journal entry states a wording deviation. Other criteria were mapped to files only, not behaviour."
+      }
+    },
+    {
+      "id": "F-002",
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md",
+      "line": 303,
+      "quote": "The host still forwards stale replies to the new owner; open for review.",
+      "severity": "minor",
+      "evidence": "T11 journal entry; no later entry closes it. Not verified in code.",
+      "impact": "Possible stale reply delivered to a new chat owner.",
+      "suggested_fix": "Reviewers of assistant_chat.rs and useAssistantChat.ts confirm the host drops replies addressed to a previous owner.",
+      "confidence": "low"
+    },
+    {
+      "id": "F-003",
+      "path": ".metaproject/reviews/flow541-assistant-chat-r1/conduct.txt",
+      "line": 1,
+      "quote": "fix(review): drop stale lens rows",
+      "severity": "info",
+      "evidence": "The file holds a commit message with an AI attribution trailer, while brief.md says it is paste-identical to agent-conduct.mdc § Dispatch form. I did not open agent-conduct.mdc to compare.",
+      "impact": "Package hygiene only.",
+      "suggested_fix": "Regenerate conduct.txt from agent-conduct.mdc.",
+      "confidence": "medium"
+    },
+    {
+      "id": "F-004",
+      "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md",
+      "line": 346,
+      "quote": "The screenshots stay local and are not committed",
+      "severity": "info",
+      "evidence": "T14 journal note; the written record satisfies AC15 but the images cannot be opened by a reviewer.",
+      "impact": "Evidence is checkable only by the operator.",
+      "suggested_fix": "None required.",
+      "confidence": "high"
+    }
+  ]
+}
+```

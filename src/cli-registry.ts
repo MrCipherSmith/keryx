@@ -453,8 +453,11 @@ export const USAGE_BODY = `Usage:
                                                hands the requests of opted-in sessions to you in its own Telegram topic
   keryx assistant revoke <request-id> --reason "<why>"
                                                Mark a recorded operator answer as revoked in the assistant's journal
-  keryx assistant telegram set-token|set-chat <chatId> <userId,...>
-                                               Set the assistant's own bot token and its chat and allowed users
+  keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>
+                                               Set the assistant's own bot token, its chat, allowed users and topic
+  keryx assistant config set <key> <value>     Change one assistant setting (deadline, tiers, topic name, chat model), validated
+  keryx assistant config show [--json]         Print the assistant settings as it loads them (never the bot token)
+  keryx assistant rights show [--json]|set     Show the rights file, or replace it from JSON on stdin (floor checked)
   keryx decisions open|answer|reason|report [--json|--line]|import <file.jsonl> [--dry-run] [--json]
                                                Recommendation journal: record a question with options and its
                                                recommendation before showing it, the human's choice after;
@@ -567,7 +570,7 @@ Commands:
   trigger   Fire one declared project trigger (git hook, cron line, CI job) — one pass, one exit code
   schedule  Scheduled agent tasks in the background: create (with confirmation), list, pause, resume, remove
   governance Read-only report over already-recorded spend, confirmations, signatures and gate outcomes
-  assistant The operator assistant: start, stop, status, pending requests, revoke an answer, its Telegram setup
+  assistant The operator assistant: start, stop, status, pending requests, revoke an answer, its Telegram setup, config and rights
   decisions Recommendation journal: every agent question with options, what was recommended, what the human chose
   issues    Browse GitHub issues and projects, open linked sessions and prepare issue flows
   intake    GitHub work intake: tickets, reviews, failed CI and PR comments as Telegram cards, with a usefulness report

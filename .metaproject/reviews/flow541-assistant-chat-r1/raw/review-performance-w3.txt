@@ -1,0 +1,61 @@
+STATUS: DONE
+
+```json
+{
+  "REVIEW_RESULT": {
+    "status": "DONE",
+    "reviewer": "review-performance",
+    "summary": "slice-07 (src/acp: assistant-leg, assistant-tools, assistant-workspace, profile, server, session, shell-roster, telegram-approval and their tests) adds no blocker, major or minor performance cost. One info: the new sessions_list tool puts the existing synchronous live-session scan (src/assistant/session-feed.ts, flow 540, outside this diff) on the ACP connection's event loop at a model-chosen rate; at the scale measured on this machine it costs a few hundred small file reads per call.",
+    "slices": ["slice-07"],
+    "findings": [
+      {
+        "id": "PERF-W3-001",
+        "severity": "info",
+        "location_class": "in-diff",
+        "degradation_class": "performance",
+        "reviewer": "review-performance",
+        "file": "src/acp/assistant-tools.ts",
+        "line": null,
+        "quote": "      const feed = await deps.listSessions();",
+        "problem": "sessions_list calls listLiveSessions (wired in server.ts assistantToolsFor), which for each active registered project runs listSessions (src/session/store.ts:918: a synchronous readdirSync, then readFileSync and JSON.parse of every session's summary.json, then a sort, with no limit before the later .slice(0, 200)) and then sessionLeaseState for up to 200 sessions. It also runs listProjects, which does one statSync per registered project. All of this is synchronous and runs on the single event loop that serves this ACP connection's stdio frames. The scan code is from flow 540 and outside this diff. This diff adds the new path that reaches it: a tool the model may call on any turn.",
+        "impact": "While the scan runs, the connection streams no updates and handles no session/cancel. Measured scale on this machine (~/.local/share/keryx/sessions): the largest project holds 100 sessions and the next holds 53, so a call costs roughly P x (sessions + leases) small reads, a few hundred in practice. That is tens of milliseconds at most, once per tool call, so no hot path is named. It would only become a cost for an operator with thousands of stored sessions per project.",
+        "suggested_fix": "No change needed for this PR. If session stores grow, give listSessions a newest-first limit (read the directory's mtimes before parsing summaries), or make the feed's per-project reads async. Either belongs in session-feed.ts or store.ts and should be tracked separately.",
+        "evidence": "src/acp/assistant-tools.ts sessionsListTool.invoke -> server.ts assistantToolsFor listSessions -> src/assistant/session-feed.ts:177 listLiveSessions -> :118 defaultLeases -> src/session/store.ts:918 listSessions (sync readdir and summary reads per session). `git diff --stat <base> -- src/assistant/session-feed.ts` is empty, so the scan predates this branch. Session counts come from listing the local data dir.",
+        "confidence": "high",
+        "publication": "omit"
+      }
+    ],
+    "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 1 }
+  }
+}
+```
+
+## Performance Review
+
+### Scope
+- Branch feat/assistant-chat-agent, base 2fb767a16c6c571836fd94727429693900f66730, head 170188e4238fa16bfd3d4846eac451d056da0d2f, slice-07 read in full (2,507 lines). Helpers outside the slice were opened at head only for context (src/assistant/process.ts, answer-provider.ts, session-feed.ts, telegram-config.ts, src/lib/project-registry.ts, src/session/store.ts).
+- Test evidence: research-evidence/verify-tests-to-run-1.txt is present. It has no bearing on performance and I did not use it.
+
+### Summary
+- blocker: 0 | major: 0 | minor: 0 | info: 1
+
+### Findings
+
+### [PERF-W3-001] sessions_list puts the existing synchronous session scan on the ACP connection loop
+- **Severity**: info
+- **File**: src/acp/assistant-tools.ts (sessionsListTool.invoke)
+- **Hot path**: once per model tool call, not per keystroke or per frame. On this machine that is about 100 + 53 + ... stored sessions across the active projects.
+- **Problem / Why it matters / Fix**: see the JSON above. The cost sits in flow-540 code outside this diff (law 2), and it is small at the measured scale.
+
+### Clean Areas (checked)
+- **Relay check per approval** (`relayUnavailable` -> `assistantRelayAvailable`): reads a pid file plus the config, token and last-error files synchronously, once per approval or question in an assistant session. That path already waits on a human, so it is not hot. When the relay is unavailable the leg returns early and adds no listener, does no broker write and starts no poll.
+- **Relay poll**: `askViaAssistant` polls every 500 ms (DEFAULT_POLL_MS). The poll is bounded by the deadline (120 s by default) and stopped by the race's abort. This mechanism predates the branch. The assistant profile turns it on without the flag, but only while an approval is pending.
+- **Listener and timer cleanup**: `sendToProjectFor` removes its abort listener in `finally` and deletes the request id from `permissionRequestIds`. `closeWhenSettledElsewhere` uses `{ once: true }`. `raceWithAssistant` aborts its controller in `finally`. `AbortSignal.timeout(60_000)` gives each send one timer that lasts at most 60 s; it does not accumulate.
+- **Double registry lookup** (`refuseBeforeApproval` and then `invoke` both call `prepareSend`): this is on purpose, as the code comment says. It costs one small registry read plus one stat per project, once per gated send.
+- **Workspace pin** (`ensureAssistantWorkspace` via `pinnedRoot`): about 4 syscalls on each session/new or load, using EEXIST as a fast path. That is once per session open, not hot.
+- **Roster and profile**: `assistantToolsFor` and `assistantTools` build three closures per roster build, and `acpProfileExtensions` copies a short array. Both are trivial.
+- **projects_list**: sorts and maps the registry, which is small by construction.
+- Not applicable to this slice: N+1 database queries, indexes, React re-renders, MobX, bundle imports, pagination (session/list behaviour is unchanged apart from `storeCwd`).
+
+### Layers
+- No layers block was supplied. I did not run gdgraph or wiki. The facts above come from reading the code: graph_used no (not-relevant: the call chain was traced directly), wiki_used no (not-relevant), ctx_used yes (keryx ctx rg/read), raw_rg_used no.

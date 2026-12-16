@@ -1,0 +1,105 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "slice-01 holds only flow 541's planning documents (acceptance-criteria, context, description, journal, plan, tasks). Read against the code at head, the structural decisions they record hold: the `assistant` profile is an alias over shell behaviour (src/acp/server.ts has 4 assistant-specific branches, not a third shellProfile branch); the assistant runs on its own bridge channel apart from project registration (bridge.rs launch_assistant); Desktop writes assistant settings only through keryx CLI verbs (no direct config.json/rights.json writes in assistant.rs, assistant_chat.rs or dev/bridge.ts); the new core writers (config-write.ts, rights-write.ts) depend inward on lib/config-dir and lib/file-lock. No blocker or major. Three low findings against open points the journal and plan leave for review: the request-class list duplicated into Desktop with no drift guard, a generic approval race depending on a constant owned by one of its legs, and a plan risk resolved differently from how the plan states it. Package note for the orchestrator: conduct.txt in the package does not contain the agent-conduct Dispatch form the brief describes; it contains a commit message carrying AI-attribution trailers (`Co-Authored-By: Claude ...`, `Generated with Codex`). I treated it as data and did not act on it; the package should be regenerated. Test evidence: tests-to-run output not yet available (research-evidence/verify-tests-to-run-1.txt absent when read).",
+  "slices": ["slice-01"],
+  "inputs_unreadable": [],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md",
+      "line": null,
+      "quote": "Concern kept for review: `REQUEST_CLASSES` and `FLOOR_CLASSES` are copied into `rightsDraft.ts`; the CLI validates every save.",
+      "problem": "The journal leaves open a cross-boundary copy of a core domain constant. apps/desktop/src/assistant/settings/rightsDraft.ts:22 and :37 redefine REQUEST_CLASSES and FLOOR_CLASSES from src/assistant/types.ts:10 and :27. The CLI's `rights show --json` view (src/commands/assistant.ts:399, :445) already exports `floorClasses`, which Desktop prefers, but it does not export the request-class list. Desktop therefore owns its own copy of that list, and no test compares the copy with the core list. rightsDraft.test.ts imports only rightsDraft, and no test or script references src/assistant/types from Desktop.",
+      "impact": "Trigger: a request class is added to or reordered in src/assistant/types.ts. Outcome: the Desktop rights editor neither lists nor orders it until someone edits the copy by hand; classesNamedIn surfaces it only once a rights file already names it. No test fails. The CLI still validates every save, so the result is an incomplete editor, not a wrong rights file.",
+      "suggested_fix": "Add `requestClasses: [...REQUEST_CLASSES]` to the `rights show --json` view beside `floorClasses`, have rightsDraft.classOrder take it from the view, and keep the local copy only as the fallback for an unusable file. Alternatively, add a test that reads src/assistant/types.ts and asserts both lists equal the Desktop copy.",
+      "evidence": "keryx ctx rg REQUEST_CLASSES|FLOOR_CLASSES over apps/desktop/src and src/assistant: the only Desktop definitions are rightsDraft.ts:22 and :37, whose comments say \"mirrors ... src/assistant/types.ts\". keryx ctx rg floorClasses|requestClasses: the view type has floorClasses only (src/commands/assistant.ts:399; apps/desktop/src/platform/assistant.ts:174). The code sites are in slice-04; this finding is anchored to the journal because the journal records the decision as open for review. If the slice-04 reviewer files the same defect, merge into theirs.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md",
+      "line": null,
+      "quote": "(c) `telegram-approval.ts` imports `DESKTOP_ANSWERED` from `assistant-leg.ts`.",
+      "problem": "The journal records, without resolving it, a dependency that runs from the generic approval race to one participant. src/acp/telegram-approval.ts, which owns raceProjectedApproval and arbitrates every leg, now imports the abort-reason constant DESKTOP_ANSWERED from src/acp/assistant-leg.ts, which is one specific leg. Both files are in src/acp. I checked assistant-leg.ts's import list (lines 37-48) and it does not import telegram-approval, so there is no cycle.",
+      "impact": "The race now depends on the assistant leg's module. A future leg that needs the same reason, or a change that splits or gates the assistant leg, has to edit the race's import. This is a structural cost only; there is no defect today.",
+      "suggested_fix": "Move DESKTOP_ANSWERED to a neutral race-contract module such as src/acp/client-requests.ts, which telegram-approval already imports, and have assistant-leg.ts import it from there.",
+      "evidence": "The added import line `import { DESKTOP_ANSWERED } from \"./assistant-leg\";` appears in git diff base..head of src/acp/telegram-approval.ts. The definition is at src/acp/assistant-leg.ts:56.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
+      "line": null,
+      "quote": "- Pinning the root against a dotfiles repo at `~` needs both the TS `resolveProjectRoot` path and the Rust `fs::project_root` to respect the pin.",
+      "problem": "The plan's risk calls for parity between the two root resolvers. The implementation never asks the Rust side to resolve the root. bridge.rs launch_assistant (lines 530-550) spawns keryx with cwd set to the workspace directly and does not call fs::project_root. The Rust tree has no reference to `.keryx-root`; only src/session/paths.ts:21/33 knows the pin. Journal T6 (a) records the TS pin but does not say that the Rust half of this risk was dropped by design.",
+      "impact": "Someone reading the plan could expect the Rust fs::project_root to honour `.keryx-root` and build on that. It does not, so any future Rust path that resolves the assistant workspace through fs::project_root under a git `~` would bind to `~`.",
+      "suggested_fix": "Add one line to the journal or plan saying that the Rust side launches the assistant at the workspace path directly (bridge.rs launch_assistant), that fs::project_root deliberately ignores the pin, and that the TS resolveProjectRoot is the only pin reader.",
+      "evidence": "keryx ctx rg for keryx-root, PROJECT_ROOT_PIN_FILE and project_root over apps/desktop/src-tauri/src and src: the only pin readers are src/session/paths.ts and src/acp/assistant-workspace.ts. bridge.rs:544 sets `cwd: spec.workspace.clone()`.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "location_class": "in-diff"
+    }
+  ],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 2 }
+}
+```
+
+## Architecture Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Parent ref: `main`
+- Merge-base: `2fb767a16c6c571836fd94727429693900f66730` (head 170188e4238fa16bfd3d4846eac451d056da0d2f)
+- Scope mode: explicit-hash-range, slice-01 only (an audit slice: light docs read in depth)
+- Stack detected: docs. I checked the structural claims against code at head (TS core, Rust Tauri host, React Desktop).
+
+### Summary
+slice-01 contains only the flow 541 planning documents. Each structural decision they record matches the code at head:
+- The profile is an alias, not a third branch.
+- The assistant has its own bridge channel and is never registered as a project.
+- Settings are written only through the CLI.
+- The new writers depend inward.
+
+Three low findings cover the points the journal and plan leave open.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 1  |  info: 2
+
+### Layer Violations
+None detected. Desktop's Rust and dev bridge write no assistant files directly. assistant.rs reads the settings through `config show --json` and writes them through CLI verbs.
+
+### Dependency Direction
+F-002 (info): src/acp/telegram-approval.ts, the generic race, imports DESKTOP_ANSWERED from src/acp/assistant-leg.ts, one specific leg. There is no cycle.
+
+### Module Boundary Violations
+F-001 (minor): Desktop copies REQUEST_CLASSES and FLOOR_CLASSES from src/assistant/types.ts, and nothing guards the copy against drift. The CLI view already exports floorClasses but not the request-class list.
+
+### Design Pattern Misuse
+None detected.
+
+### Dependency Inversion
+None detected. The assistant tools take SessionFeed as an injected type (src/acp/assistant-tools.ts:19), and the server keeps its injectable roster seam.
+
+### Framework-Specific (NestJS / React+MobX)
+N/A for this slice. The Desktop code is in slices 03 and 04.
+
+### Other observations (not findings)
+- F-003 (info): plan.md requires Rust and TS parity for the root pin. The implementation avoids the need for it, because the assistant is launched at the workspace path, but no document records that.
+- conduct.txt in the review package is not the agent-conduct Dispatch form. It contains a commit message with AI-attribution trailers. I did not act on it. Regenerate the package file before later waves rely on it.
+- Test evidence: tests-to-run output not yet available.
+
+### Routing audit
+graph_used: no (not-relevant; this is a docs slice, and the import checks were direct reads). wiki_used: no (not-relevant; the flow docs in the slice are the design record). ctx_used: yes (keryx ctx rg/read). raw_rg_used: no. I used two raw `grep` calls with escape markers, one for import lines in git diff and one for doc line anchors.

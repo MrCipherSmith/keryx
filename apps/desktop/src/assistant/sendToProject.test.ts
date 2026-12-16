@@ -1,0 +1,296 @@
+import { describe, expect, test } from "bun:test";
+import { NO_REPLY } from "../acp/client";
+import { initialState, pendingQueueSend, reducer, type Action, type WindowState } from "../session/reducer";
+import {
+  answerSendToProject,
+  deliverToSession,
+  deliveryReadiness,
+  parseSendToProject,
+  type DeliveryState,
+  type DeliverySurface,
+  type Forward,
+} from "./sendToProject";
+import type { SendToProjectAnswer } from "../platform/assistant";
+
+/** The client's own answer, when it writes one (the host answers every request it took). */
+function own(answer: Awaited<ReturnType<typeof answerSendToProject>>): SendToProjectAnswer {
+  if (answer === NO_REPLY) throw new Error("the client wrote no answer");
+  return answer;
+}
+
+describe("answerSendToProject (the assistant chat's side)", () => {
+  // F-006/F-007/F-008/F-009 (flow 541 review r1): the request id goes to the host, which runs the send once per id
+  // and answers keryx itself; the client writes no answer, so a request handed to another view is never answered twice.
+  test("hands project, text, newSession and the request id to the host, which answers keryx itself", async () => {
+    const calls: unknown[][] = [];
+    const forward: Forward = async (...args) => {
+      calls.push(args);
+      return true;
+    };
+    const answer = await answerSendToProject({ sessionId: "chat", project: "/work/app", text: "run the tests", newSession: true }, "100", forward);
+    expect(answer).toBe(NO_REPLY);
+    expect(calls).toEqual([["/work/app", "run the tests", true, "100"]]);
+    // A replay the host refuses to run again (it answers, or answered, the request elsewhere) is not answered here either.
+    expect(await answerSendToProject({ sessionId: "chat", project: "/work/app", text: "again" }, 7, async (...args) => {
+      calls.push(args);
+      return false;
+    })).toBe(NO_REPLY);
+    expect(calls[1]).toEqual(["/work/app", "again", false, 7]);
+  });
+
+  test("a host error before it took the request becomes opened: false naming it, never a rejection", async () => {
+    const answer = own(await answerSendToProject({ project: "/work/app", text: "x" }, 1, async () => {
+      throw "The assistant chat is open in another view";
+    }));
+    expect(answer.opened).toBe(false);
+    expect(!answer.opened && answer.reason).toBe("open-failed: The assistant chat is open in another view");
+  });
+
+  test("invalid params are refused without forwarding", async () => {
+    let forwarded = false;
+    const forward: Forward = async () => {
+      forwarded = true;
+      return true;
+    };
+    for (const params of [null, [], { text: "x" }, { project: " ", text: "x" }, { project: "/p", text: "" }, { project: "/p", text: "x", newSession: "yes" }]) {
+      const answer = own(await answerSendToProject(params, 1, forward));
+      expect(answer.opened).toBe(false);
+      expect(!answer.opened && answer.reason.startsWith("invalid: ")).toBe(true);
+    }
+    expect(forwarded).toBe(false);
+    expect(parseSendToProject({ project: "/p", text: "t" })).toEqual({ sessionId: "", project: "/p", text: "t", newSession: false });
+  });
+});
+
+const ready: DeliveryState = { phase: "ready", sessionId: "s1", held: true, replaying: false, opening: false };
+
+describe("deliveryReadiness (the project's side)", () => {
+  test("waits while the session starts, opens or replays", () => {
+    expect(deliveryReadiness(ready, null)).toEqual({ kind: "ready" });
+    for (const state of [
+      { ...ready, phase: "starting" as const },
+      { ...ready, opening: true },
+      { ...ready, replaying: true },
+      { ...ready, sessionId: null },
+      { ...ready, held: false },
+    ]) expect(deliveryReadiness(state, null)).toEqual({ kind: "wait" });
+  });
+
+  test("fails at once when the project's keryx cannot run", () => {
+    const fatal = deliveryReadiness({ ...ready, phase: "starting" }, { kind: "noShell" });
+    expect(fatal.kind === "failed" && fatal.reason.startsWith("not-ready:")).toBe(true);
+    const exited = deliveryReadiness({ ...ready, phase: "exited" }, null);
+    expect(exited.kind === "failed" && exited.reason.startsWith("not-ready:")).toBe(true);
+  });
+});
+
+function surface(overrides: Partial<DeliverySurface> = {}): DeliverySurface & { sent: Array<[string, string]> } {
+  const sent: Array<[string, string]> = [];
+  return {
+    sent,
+    shownSessionId: () => "shown",
+    newSession: async () => "fresh",
+    canStartTurn: () => true,
+    sendPrompt: (text, sessionId) => {
+      sent.push([text, sessionId]);
+      return true;
+    },
+    queuePrompt: () => {
+      throw new Error("an idle session is not queued to");
+    },
+    queuePaused: () => false,
+    stillWanted: async () => true,
+    ...overrides,
+  };
+}
+
+describe("deliverToSession", () => {
+  test("submits the text to the shown session", async () => {
+    const s = surface();
+    expect(await deliverToSession({ id: 1, text: "hello", newSession: false }, s)).toEqual({ sessionId: "shown" });
+    expect(s.sent).toEqual([["hello", "shown"]]);
+  });
+
+  test("starts a new session first when asked", async () => {
+    const s = surface();
+    expect(await deliverToSession({ id: 2, text: "hello", newSession: true }, s)).toEqual({ sessionId: "fresh" });
+    expect(s.sent).toEqual([["hello", "fresh"]]);
+  });
+
+  test("reports why nothing was sent", async () => {
+    const unheld = surface({ sendPrompt: () => false, queuePrompt: () => false });
+    const refused = await deliverToSession({ id: 3, text: "hello", newSession: false }, unheld);
+    expect("error" in refused && refused.error.startsWith("not-ready:")).toBe(true);
+
+    const noNew = surface({ newSession: async () => null });
+    const failed = await deliverToSession({ id: 4, text: "hello", newSession: true }, noNew);
+    expect("error" in failed && failed.error.startsWith("not-ready:")).toBe(true);
+    expect(noNew.sent).toEqual([]);
+
+    const throwing = surface({ newSession: async () => { throw new Error("leased"); } });
+    const thrown = await deliverToSession({ id: 5, text: "hello", newSession: true }, throwing);
+    expect("error" in thrown && thrown.error.includes("leased")).toBe(true);
+
+    const none = surface({ shownSessionId: () => null });
+    const noSession = await deliverToSession({ id: 6, text: "hello", newSession: false }, none);
+    expect("error" in noSession && noSession.error.startsWith("not-ready:")).toBe(true);
+    expect(none.sent).toEqual([]);
+  });
+});
+
+/**
+ * A project window over the real session reducer, the one the composer's queue lives in. `drain` is what
+ * useAcpSession's arbiter does when a session's turn slot is free: send the front queued prompt, then shift it.
+ */
+function projectWindow() {
+  let w: WindowState = reducer({ ...initialState, phase: "ready" }, { t: "created", sessionId: "s1", show: true });
+  const sent: string[] = [];
+  const apply = (a: Action) => { w = reducer(w, a); };
+  const surface: DeliverySurface = {
+    shownSessionId: () => w.shownId,
+    newSession: async () => null,
+    canStartTurn: (sessionId) => !!w.convs[sessionId]?.held && !w.convs[sessionId]?.busy,
+    sendPrompt: (text, sessionId) => {
+      const conv = w.convs[sessionId];
+      if (!conv?.held || conv.busy) return false;
+      sent.push(text);
+      apply({ t: "busy", sessionId, busy: true });
+      return true;
+    },
+    queuePrompt: (text, sessionId) => {
+      if (!w.convs[sessionId]?.held) return false;
+      apply({ t: "queueAdd", sessionId, text });
+      return true;
+    },
+    queuePaused: (sessionId) => Boolean(w.convs[sessionId]?.queuePaused),
+    stillWanted: async () => true,
+  };
+  const drain = () => {
+    const conv = w.convs.s1;
+    const next = conv ? pendingQueueSend(conv, false) : null;
+    if (next && surface.sendPrompt(next.text, "s1")) apply({ t: "queueShift", sessionId: "s1" });
+  };
+  return { apply, sent, surface, drain, queue: () => w.convs.s1?.queue.map((q) => q.text) };
+}
+
+describe("a text for a session running a turn", () => {
+  test("is queued, answered at once, and sent when the turn ends", async () => {
+    const p = projectWindow();
+    p.apply({ t: "busy", sessionId: "s1", busy: true });
+    expect(await deliverToSession({ id: 7, text: "run the tests", newSession: false }, p.surface)).toEqual({ sessionId: "s1", queued: true });
+    expect(p.queue()).toEqual(["run the tests"]);
+    p.drain();
+    expect(p.sent).toEqual([]);
+    p.apply({ t: "busy", sessionId: "s1", busy: false });
+    p.drain();
+    expect(p.sent).toEqual(["run the tests"]);
+  });
+
+  test("is sent once", async () => {
+    const p = projectWindow();
+    p.apply({ t: "busy", sessionId: "s1", busy: true });
+    await deliverToSession({ id: 8, text: "once", newSession: false }, p.surface);
+    p.apply({ t: "busy", sessionId: "s1", busy: false });
+    p.drain();
+    p.apply({ t: "busy", sessionId: "s1", busy: false });
+    p.drain();
+    p.drain();
+    expect(p.sent).toEqual(["once"]);
+    expect(p.queue()).toEqual([]);
+  });
+
+  test("is dropped when its session closes before the turn ends", async () => {
+    const p = projectWindow();
+    p.apply({ t: "busy", sessionId: "s1", busy: true });
+    await deliverToSession({ id: 9, text: "never", newSession: false }, p.surface);
+    p.apply({ t: "removed", sessionId: "s1" });
+    p.drain();
+    expect(p.sent).toEqual([]);
+    expect(p.queue()).toBeUndefined();
+  });
+
+  test("with newSession starts a new session instead of queueing", async () => {
+    let queued = false;
+    const s = surface({ queuePrompt: () => (queued = true) });
+    expect(await deliverToSession({ id: 10, text: "fresh start", newSession: true }, s)).toEqual({ sessionId: "fresh" });
+    expect(queued).toBe(false);
+    const refusing = surface({ sendPrompt: () => false, queuePrompt: () => (queued = true) });
+    const failed = await deliverToSession({ id: 11, text: "fresh start", newSession: true }, refusing);
+    expect("error" in failed && failed.error.startsWith("not-ready:")).toBe(true);
+    expect(queued).toBe(false);
+  });
+});
+
+// F-021 (flow 541 review r1): a session whose turn slot is taken without a turn of its own (a keryx command such as
+// /compact in flight, or a load holding it for its caller) refuses a prompt with session-busy after it was sent, so a
+// delivery is reported taken only when the slot is free; otherwise the text waits in the queue and the answer says so.
+describe("a text for a session whose turn slot is held", () => {
+  test("is queued, not sent, while a command holds the slot", async () => {
+    let queued: string | null = null;
+    const s = surface({ canStartTurn: () => false, queuePrompt: (text) => ((queued = text), true) });
+    expect(await deliverToSession({ id: 12, text: "run the tests", newSession: false }, s)).toEqual({ sessionId: "shown", queued: true });
+    expect(s.sent).toEqual([]);
+    expect(queued).toBe("run the tests");
+  });
+
+  test("in a new session is queued there too, and fails when it cannot be queued", async () => {
+    const s = surface({ canStartTurn: () => false, queuePrompt: () => true });
+    expect(await deliverToSession({ id: 13, text: "fresh", newSession: true }, s)).toEqual({ sessionId: "fresh", queued: true });
+    expect(s.sent).toEqual([]);
+    const none = surface({ canStartTurn: () => false, queuePrompt: () => false });
+    const failed = await deliverToSession({ id: 14, text: "x", newSession: false }, none);
+    expect("error" in failed && failed.error.startsWith("not-ready:")).toBe(true);
+    expect(none.sent).toEqual([]);
+  });
+});
+
+// Review r2 F-028 (Desktop half): a paused queue is not drained when the turn ends (`pendingQueueSend` returns null
+// while `queuePaused`), so the answer says the text waits there until the operator resumes the queue.
+describe("a text for a session whose queue is paused", () => {
+  test("is answered queued and paused, and is not sent when the turn ends", async () => {
+    const p = projectWindow();
+    p.apply({ t: "busy", sessionId: "s1", busy: true });
+    p.apply({ t: "queueAdd", sessionId: "s1", text: "the operator's earlier message" });
+    p.apply({ t: "queuePause", sessionId: "s1", paused: true });
+    expect(await deliverToSession({ id: 15, text: "from the assistant", newSession: false }, p.surface)).toEqual({ sessionId: "s1", queued: true, paused: true });
+    expect(p.queue()).toEqual(["the operator's earlier message", "from the assistant"]);
+    p.apply({ t: "busy", sessionId: "s1", busy: false });
+    p.drain();
+    expect(p.sent).toEqual([]);
+    // Resumed by the operator, it goes in order.
+    p.apply({ t: "queuePause", sessionId: "s1", paused: false });
+    p.drain();
+    expect(p.sent).toEqual(["the operator's earlier message"]);
+  });
+});
+
+// Review r2 F-015: the view asks the host just before it submits a text it took; once the assistant chat that sent it
+// ended (exited, stopped, restarted) the text is not submitted, queued or sent into a new session.
+describe("a text whose assistant chat ended after the view took it", () => {
+  test("is not submitted, and the report says nothing was sent", async () => {
+    const asked: number[] = [];
+    const gone = surface({ stillWanted: async (id) => (asked.push(id), false), canStartTurn: () => true });
+    const report = await deliverToSession({ id: 16, text: "run the tests", newSession: false }, gone);
+    expect("error" in report && report.error.startsWith("cancelled:")).toBe(true);
+    expect("error" in report && report.error.endsWith("nothing was sent")).toBe(true);
+    expect(gone.sent).toEqual([]);
+    expect(asked).toEqual([16]);
+
+    let queued = false;
+    const busy = surface({ stillWanted: async () => false, canStartTurn: () => false, queuePrompt: () => (queued = true) });
+    expect("error" in await deliverToSession({ id: 17, text: "later", newSession: false }, busy)).toBe(true);
+    expect(queued).toBe(false);
+
+    // A chat that already ended opens no new session for the text.
+    let opened = 0;
+    const fresh = surface({ stillWanted: async () => false, newSession: async () => (opened++, "fresh") });
+    expect("error" in await deliverToSession({ id: 18, text: "fresh", newSession: true }, fresh)).toBe(true);
+    expect(fresh.sent).toEqual([]);
+    expect(opened).toBe(0);
+    // One that ends while the new session opens: the text does not go into it.
+    const answers = [true, false];
+    const during = surface({ stillWanted: async () => answers.shift() ?? false });
+    expect("error" in await deliverToSession({ id: 19, text: "fresh", newSession: true }, during)).toBe(true);
+    expect(during.sent).toEqual([]);
+  });
+});

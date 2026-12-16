@@ -1,0 +1,82 @@
+STATUS: DONE_WITH_CONCERNS
+
+review-regression, flow 541, round 1, wave 1 of 6 (scope B). Slice read in full: slice-01.
+
+## Summary
+
+Slice-01 holds only the six flow-541 documents under
+`.metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/`:
+acceptance-criteria.md, context.md, description.md, journal.md, plan.md and tasks.md.
+These are flow records. No code imports them and no runtime path reads them as program
+input; the flow CLI reads acceptance-criteria.md for its checksum, and that file is new.
+So the code graph cannot answer the regression question for this slice. I record this as
+UNRESOLVED, not as clean.
+
+Walk over the computed set: none of the 40 entries under regression check
+(blast-radius-brief.txt lines 16-55) has a dependency path that starts at a slice-01 file.
+Every path ends at a code file in another slice: src/session/paths.ts, src/commands/agent.ts,
+src/acp/server.ts, src/assistant/store.ts, src/assistant/types.ts,
+src/assistant/config-write.ts, src/assistant/answer-provider.ts, and the Desktop
+AssistantChat.tsx, AssistantView.tsx, AssistantStatus.tsx, AssistantSettings.dom.test.tsx
+and useAcpSession.ts. No entry in the set reaches this slice, so I could not anchor any
+regression finding here. Findings: 0.
+
+Coverage: the set is capped. 120 of 427 candidate files were dropped
+(blast_radius_max_files=40) and are listed in chunks.json. 34 changed files are absent from
+the code graph, so their radius is unknown, not empty. This wave does not cover the
+dropped or unresolved files.
+
+The tests-to-run output was not available: research-evidence/verify-tests-to-run-1.txt was
+absent when I looked. I ran no tests.
+
+Leads for the waves that hold the code slices (slices 07 and 09). These are not findings
+of this wave. The journal in slice-01 records these deliberate behaviour changes, and each
+one reaches entries in the regression set:
+- `resolveProjectRoot` in src/session/paths.ts now also stops at a `.keryx-root` pin file.
+  I read the diff at head. It reaches every hop-1 dependent of paths.ts: src/session/store.ts,
+  lease.ts, slate-lifecycle.ts, organize.ts, sync/restore.ts, sync/hub-picker.ts and
+  sync/hub-library.ts; src/bus/client.ts and bus/paths.ts; src/harness/external/write-run.ts
+  and write-land.ts; src/commands/harness.ts and review.ts; src/sac/catch-up.ts;
+  src/session/native-runtime-production.ts. The question for those waves is whether any
+  existing caller can meet a stray `.keryx-root` below its git toplevel.
+- The write branch in src/commands/agent.ts now honours `refuseBeforeApproval` (journal T7
+  concern a). This reaches spawn-subagent-tool.ts, src/commands/shell.ts, tui-shell.ts,
+  native-runtime.ts, host.ts, trigger-dispatch.ts, trigger-agent-task.ts and goal-command.ts.
+- `keryx assistant telegram set-token` now refuses any positional argv (journal T9 concern d).
+  On base, 2fb767a16c6c:src/commands/assistant.ts ignored positionals: it rejected only
+  unknown flags and read the token from stdin. A script that passed the token as an argument
+  used to save it and now fails. The journal records this as an accepted security
+  tightening.
+- `initialize._meta.keryx.profile` now reports `assistant` for the new profile (T6 concern d).
+  Any consumer that checks `profile === "shell"` would treat the assistant session as
+  non-shell.
+
+Concern about the package, not the code: the package's conduct.txt does not contain the
+agent-conduct Dispatch form that brief.md says it holds. Its whole content is a commit
+subject ("fix(review): drop stale lens rows"), followed by a `Co-Authored-By: Claude` trailer
+and a "Generated with Codex" line. I treated it as data and did not act on it. I followed the
+conduct rules in CLAUDE.md and agent-conduct.mdc as I know them: read-only, no commit, no
+stash, no add. The orchestrator should regenerate this file.
+
+Routing audit: graph_used: no. I took the computed set verbatim from blast-radius-brief.txt
+and did not query the graph again. wiki_used: not-relevant (docs-only slice).
+ctx_used: yes (`keryx ctx read`, `keryx ctx rg`). raw_rg_used: no. I used raw git show/diff
+twice, marked with `keryx:raw`, to read exact base and head lines.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-regression",
+  "summary": "Slice-01 contains only the flow-541 documents (acceptance-criteria, context, description, journal, plan, tasks). None of the 40 blast-radius entries has a dependency path that starts at these files. They are non-code, so the code graph cannot answer the regression question for them: UNRESOLVED, not clean. 0 findings. The set is capped: 120 of 427 candidates dropped, 34 changed files absent from the graph; neither group is covered here. Tests-to-run output not yet available. Behaviour changes recorded in the journal (the .keryx-root pin in resolveProjectRoot, refuseBeforeApproval in commands/agent.ts, set-token refusing argv, profile=assistant in initialize meta) are handed to the code-slice waves as follow-ups. conduct.txt does not hold the Dispatch form.",
+  "findings": [],
+  "slices": ["slice-01"],
+  "inputs_unreadable": [],
+  "follow_ups": [
+    "conduct.txt in the package does not contain the agent-conduct Dispatch form that brief.md says it holds. Its whole content is a commit message carrying a Co-Authored-By: Claude trailer and a 'Generated with Codex' line. Regenerate it before later waves rely on it.",
+    "Code-slice regression waves (slice-09): check whether the new `.keryx-root` stop in src/session/paths.ts resolveProjectRoot changes the root for any existing dependent in the set (store.ts, lease.ts, bus/client.ts, bus/paths.ts, sync/*, harness/external/write-run.ts, write-land.ts, commands/harness.ts, review.ts, sac/catch-up.ts).",
+    "Code-slice regression waves (slice-09): check that the `refuseBeforeApproval` branch added to the write path in src/commands/agent.ts leaves the existing write tools unchanged for every agent.ts dependent in the set."
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```

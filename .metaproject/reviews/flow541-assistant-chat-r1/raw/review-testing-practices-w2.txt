@@ -1,0 +1,88 @@
+STATUS: DONE_WITH_CONCERNS
+
+Reviewer: review-testing-practices, flow 541, round 1, wave 2. Slice read in full: slice-07.
+Mutation pass: NOT run. allowed_tools is read-only and exec_budget_s is 0, so no mutant was executed. Cap: 0 of 14 candidates run, 14 not reached; the main session writes them to research-evidence/mutants.json and runs the rest. No mutation result is claimed below; every finding rests on reading the diff and on `keryx ctx rg` over head.
+Test evidence: research-evidence/verify-tests-to-run-1.txt was not consulted; no tests were run.
+Scope note: the relay behaviour of assistant-leg.ts (asker, relayUnavailable, answered-in-chat) is exercised by src/assistant/chat-relay.test.ts, outside this slice. M-11..M-13 are listed for the orchestrator and not judged here.
+
+Mutation table (read-only lane)
+| mutation | result |
+|---|---|
+| M-01..M-14 below | not run |
+
+Findings
+
+F-001 (minor) The send's real wire path (withdraw on abort, permissionRequestIds bookkeeping) has no test
+- File: src/acp/server.ts, sendToProjectFor
+- Evidence: the timeout test in assistant-tools.test.ts injects its own `sendToProject` that resolves on abort, so `sendToProjectFor` is never driven with an aborted signal. Every wire test answers `_keryx/assistant/send_to_project` at once. Nothing pins `clientRequests.withdraw(...)`, the `turn?.permissionRequestIds.add(id)` registration that lets `session/cancel` settle a pending send, or the `finally` cleanup. `keryx ctx rg` for `sendToProjectFor|project_session_send` over *.test.ts lists only assistant-tools.test.ts.
+- Impact: deleting the withdraw call or the registration would leave the suite green; a request left pending at Desktop on cancel or timeout would go unnoticed.
+- Fix: one wire test where the client never answers SEND while the wait is short (or the turn is cancelled), asserting the client sees the withdrawal and the tool reports "no answer ... unknown".
+
+F-002 (minor) The turn's cancel signal into `project_session_send` is not pinned
+- File: src/acp/assistant-tools.ts:236
+- Evidence: every unit and wire test either passes no `ctx` or never aborts the turn; the only abort exercised is the timeout. Replacing `AbortSignal.any([ctx.signal, timeout])` with `timeout` would leave all tests green (candidate M-01, not run).
+- Impact: a cancelled turn could keep the request pending for the full 60 s unnoticed.
+- Fix: invoke with an aborted `ctx.signal`; assert the injected `sendToProject` sees an aborted signal and the result says "ended without an answer", not "no answer within".
+
+F-003 (minor) The re-lookup after approval has no test
+- File: src/acp/assistant-tools.ts:231
+- Evidence: all tests run `refuseBeforeApproval` and `invoke` against one fixed registry; none changes `listProjects` between them. Using the first lookup's result instead of repeating `prepareSend` is invisible (M-02, not run).
+- Impact: the guard answers a race (project removed while the operator decided); a regression would send to a removed project.
+- Fix: `listProjects` returns the project on the first call and nothing on the second; assert `invoke` fails and `sent` stays empty.
+
+F-004 (minor) Control-character stripping is pinned for projects_list only
+- File: src/acp/assistant-tools.ts:194
+- Evidence: the only sanitisation test is the projects_list one; the sessions_list wire test uses a clean name ("fix the parser"). Dropping `sanitizeForDisplay` on `row.name` and `row.project` leaves the suite green (M-03, not run). The file header promises control characters are stripped "from every name a directory or a session supplied".
+- Impact: a session name with an escape sequence would reach the model unstripped; session names are text another process supplies.
+- Fix: unit case with `\u001b[31m` in a session name and a newline in a project path.
+
+F-005 (minor) sessions_list `partial` source status has no fixture
+- File: src/acp/assistant-tools.test.ts (the `sourcesCovered` expectation in the AC2 wire test)
+- Evidence: the feed seams build `unavailable` (remote throws) and empty-but-ok (presence returns `[]`) only. The tool description documents `ok, partial or unavailable`; `partial` is never built, so how a partial source appears in `sources` and `sourcesCovered` is unpinned.
+- Impact: a change to partial-source reporting goes unnoticed.
+- Fix: add a fixture where one source answers partially; assert its report row and its place in `sourcesCovered` per the contract.
+
+F-006 (minor) The not-held `session/load` path of a pinned registry is not driven
+- File: src/acp/session.ts, `AcpSessionRegistry.load` (`const storeCwd = this.options.pinnedRoot !== undefined ? resolvedRoot : cwd;`)
+- Evidence: assistant-profile.test.ts reloads only a session the connection already holds, which goes through `loadHeldSession` (`resolveProjectRoot(storeCwd(cwd))`). The registry's own lookup and `openLeasedSession({ cwd: storeCwd })` run only for a session a new connection loads from the store, which no test in this slice does. Setting `storeCwd = cwd` (M-09, not run) would leave the slice's tests green.
+- Impact: reconnecting the assistant chat to its stored session after a restart (the normal case) could answer "unknown session" with the suite green.
+- Fix: end the first harness, start a second assistant harness on the same data dir, and `session/load` the earlier id with a different client cwd.
+
+F-007 (minor) Omitted-cwd `session/list` is pinned for the assistant profile only
+- File: src/acp/assistant-profile.test.ts, "the shell profile is unchanged" test
+- Evidence: the shell test lists with an explicit `project` cwd. `storeCwd` gating on `assistantWorkspace` is what keeps the shell profile unchanged; the shell case with no cwd (`process.cwd()` fallback) is not asserted. Note `assistantWorkspace` is passed to the shell harness deliberately, which is a good positive artifact for the cwd-given case.
+- Impact: low; a leak of the workspace into shell listings would need the omitted-cwd call to show it.
+- Fix: add `listedCwds(h)` to the shell test.
+
+F-008 (info) Profile list literal is repeated
+- File: src/acp/shell-profile.test.ts
+- Evidence: `profiles: ["editor", "shell", "assistant"]` is hard-coded in two tests beside function-derived assertions in assistant-profile.test.ts. Adding a profile now edits three tests; acceptable as an explicit wire pin.
+
+REVIEW_RESULT
+{"status":"DONE_WITH_CONCERNS","slices":["slice-07"],"findings":[
+{"id":"F-001","path":"src/acp/server.ts","line":1156,"quote":"if (signal.aborted) withdraw();","severity":"minor","evidence":"No test drives sendToProjectFor with an aborted signal or a cancel; the timeout unit test injects its own sendToProject and the wire tests answer at once. Deleting the withdraw call or the permissionRequestIds registration leaves the tests green by reading (mutation not run: read-only lane).","impact":"A request left pending at Desktop on cancel or timeout would not be caught.","suggested_fix":"Wire test where the client never answers SEND and the wait is short or the turn is cancelled; assert the withdrawal reaches the client.","confidence":"medium"},
+{"id":"F-002","path":"src/acp/assistant-tools.ts","line":236,"quote":"const signal = ctx?.signal !== undefined ? AbortSignal.any([ctx.signal, timeout]) : timeout;","severity":"minor","evidence":"No test passes a ctx.signal that aborts; only the timeout path is exercised.","impact":"Turn cancel could stop reaching the pending request unnoticed.","suggested_fix":"Unit test invoking with an aborted ctx.signal and asserting the injected sendToProject sees an aborted signal and the error names an ended request, not the timeout.","confidence":"medium"},
+{"id":"F-003","path":"src/acp/assistant-tools.ts","line":231,"quote":"// Looked up again: the registry may have changed while the operator was deciding.","severity":"minor","evidence":"No test changes listProjects between refuseBeforeApproval and invoke.","impact":"The post-approval re-lookup is unprotected.","suggested_fix":"listProjects returns the project once then nothing; assert invoke fails and nothing is sent.","confidence":"medium"},
+{"id":"F-004","path":"src/acp/assistant-tools.ts","line":194,"quote":"const sessions = feed.sessions.map((row) => ({ ...row, name: sanitizeForDisplay(row.name), project: sanitizeForDisplay(row.project) }));","severity":"minor","evidence":"Sanitisation is tested for projects_list only; sessions_list fixtures carry clean names.","impact":"Control characters in a session name could reach the model with the tests green.","suggested_fix":"Unit case with an escape sequence in a session name and a newline in a project path.","confidence":"medium"},
+{"id":"F-005","path":"src/acp/assistant-tools.test.ts","line":187,"quote":"expect(feed.sourcesCovered).toEqual([\"session-lease\", \"bus-presence\"]);","severity":"minor","evidence":"Feed seams build unavailable and empty sources only; the partial status the tool description documents has no fixture.","impact":"Changes to partial-source reporting go unnoticed.","suggested_fix":"Add a partial-source fixture and assert its report row and sourcesCovered membership.","confidence":"low"},
+{"id":"F-006","path":"src/acp/session.ts","line":178,"quote":"const storeCwd = this.options.pinnedRoot !== undefined ? resolvedRoot : cwd;","severity":"minor","evidence":"assistant-profile.test.ts reloads only a held session (loadHeldSession); the registry's not-held load with a pinned root is not driven in this slice.","impact":"Reloading a stored assistant session after a restart could fail with the tests green.","suggested_fix":"Second harness on the same data dir loading the earlier session id under a different cwd.","confidence":"medium"},
+{"id":"F-007","path":"src/acp/assistant-profile.test.ts","line":163,"quote":"expect(await listedCwds(h, project)).toEqual([home]);","severity":"minor","evidence":"The shell-unchanged test lists with an explicit cwd only; the omitted-cwd path through storeCwd is covered for assistant only.","impact":"Low.","suggested_fix":"Add the omitted-cwd listing to the shell test.","confidence":"low"},
+{"id":"F-008","path":"src/acp/shell-profile.test.ts","line":467,"quote":"profiles: [\"editor\", \"shell\", \"assistant\"],","severity":"info","evidence":"Profile list literal repeated in two tests beside function-derived assertions elsewhere.","impact":"Maintenance only.","suggested_fix":"Optional: derive from ACP_PROFILES.","confidence":"low"}
+],
+"mutant_candidates":[
+{"id":"M-01","file":"src/acp/assistant-tools.ts","anchor":"AbortSignal.any([ctx.signal, timeout])","replacement":"timeout"},
+{"id":"M-02","file":"src/acp/assistant-tools.ts","anchor":"const prepared = prepareSend(deps, input);\n      if (!prepared.ok) return failure(prepared.error);\n      const { entry, send: request } = prepared.value;","replacement":"const prepared = prepareSend(deps, input);\n      if (!prepared.ok) return failure(prepared.error);\n      const { entry, send: request } = prepared.value;","kind":"behavior","note":"re-lookup mutant needs a stale-first-lookup variant; orchestrator to craft (call listProjects once and reuse)"},
+{"id":"M-03","file":"src/acp/assistant-tools.ts","anchor":"name: sanitizeForDisplay(row.name), project: sanitizeForDisplay(row.project)","replacement":"name: row.name, project: row.project"},
+{"id":"M-04","file":"src/acp/assistant-tools.ts","anchor":"if (only.state === \"missing\") {","replacement":"if (false) {"},
+{"id":"M-05","file":"src/acp/assistant-tools.ts","anchor":"if (matches.length > 1) {","replacement":"if (false) {"},
+{"id":"M-06","file":"src/acp/assistant-tools.ts","anchor":"if (answer[\"opened\"] !== true) {","replacement":"if (false) {"},
+{"id":"M-07","file":"src/acp/server.ts","anchor":"if (signal.aborted) withdraw();\n    else signal.addEventListener(\"abort\", withdraw, { once: true });","replacement":""},
+{"id":"M-08","file":"src/acp/server.ts","anchor":"requestId = id;\n      turn?.permissionRequestIds.add(id);\n    });\n    if (signal.aborted) withdraw();","replacement":"requestId = id;\n    });\n    if (signal.aborted) withdraw();"},
+{"id":"M-09","file":"src/acp/session.ts","anchor":"const storeCwd = this.options.pinnedRoot !== undefined ? resolvedRoot : cwd;","replacement":"const storeCwd = cwd;"},
+{"id":"M-10","file":"src/acp/server.ts","anchor":"return assistantWorkspace ?? requested;","replacement":"return requested;"},
+{"id":"M-11","file":"src/acp/telegram-approval.ts","anchor":"assistantProjection.abort(desktopSelected ? DESKTOP_ANSWERED : undefined);","replacement":"assistantProjection.abort(undefined);"},
+{"id":"M-12","file":"src/acp/assistant-leg.ts","anchor":"} else if (options.desktopAnswered?.(first.value) === true) {","replacement":"} else if (false) {"},
+{"id":"M-13","file":"src/acp/assistant-leg.ts","anchor":"if (relayUnavailable()) return undefined;","replacement":""},
+{"id":"M-14","file":"src/acp/assistant-tools.ts","anchor":"if (deps.sendToProject === undefined) return failure(NO_CAPABILITY);\n      const prepared = prepareSend(deps, input);","replacement":"const prepared = prepareSend(deps, input);"}
+],
+"mutants_not_run":14}

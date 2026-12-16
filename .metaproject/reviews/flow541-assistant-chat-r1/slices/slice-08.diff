@@ -1,0 +1,2443 @@
+--- src/assistant/answer-provider.ts
+@@ 12,52 @@
+ //
+ //   `askViaAssistant(request, deps)`   the session's side. A session that did not opt in gets
+ //       `not-opted-in` before anything is read or written. An opted-in session puts the request in the
+ //       inbox and waits for a resolution under a deadline; anything but an operator's answer, and the
+ //       deadline itself, is `fall-back-to-human`, which the caller treats as "the assistant leg said
+ //       nothing" (the human legs of the race decide).
+ //
+ // Why the class is checked twice: the session classified the request when it raised it, and the
+ // assistant does not trust that. Where the stored command is a publish or a destructive command the
+ // stricter class wins. A re-derivation that finds no evidence leaves the stored class alone, because
+ // the row does not carry what the permission layer knew (its `ApprovalMeta`).
+ 
+ import { isDestructiveCommand, isPublishCommand } from "../lib/command-risk";
+ import { awaitResolution, submitRequest } from "./broker";
+ import { loadAssistantConfig } from "./config";
+ import { buildProposalPrompt } from "./input-minimisation";
+ import { proposeWithModel, type ProposeDeps, type ProposeInput, type ProposeResult } from "./model-tier";
+ import { decide, parseProposal, type AssistantSuggestion } from "./rights-policy";
+ import { loadRights, type LoadRightsResult } from "./rights";
+ import { dropIfStale } from "./stale";
+-import { isFloorClass, isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantTier, type RequestClass } from "./types";
++import { isAssistantChatRequest, isFloorClass, isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantTier, type RequestClass } from "./types";
+ 
+ export type AnswerOutcome =
+   | { kind: "escalate"; reason: string; suggestion?: AssistantSuggestion; model?: string }
+   /** For A2. This implementation never returns it. */
+   | { kind: "answer"; answer: AssistantAnswer; ruleMatched: string };
+ 
+ export interface AnswerProvider {
+   consider(request: AssistantRequest): Promise<AnswerOutcome>;
+ }
+ 
+ export const DEFAULT_PROPOSE_TIMEOUT_MS = 30_000;
+ 
+ export interface AssistantProviderDeps {
+   /** The user-global keryx directory seam. */
+   dir?: string;
+   /** Test seam; production reads `rights.json` on every call. */
+   rights?: () => LoadRightsResult;
+   /** Test seam; production is `proposeWithModel` on the configured triage tier. */
+   propose?: (input: ProposeInput) => Promise<ProposeResult>;
+   proposeDeps?: ProposeDeps;
+
+--- src/assistant/answer-provider.ts
+@@ 54,99 @@
+   isStopped?: () => boolean;
+   /** A spend or request cap is reached (A2.2 builds the real one). */
+   capReached?: () => boolean;
+   timeoutMs?: number;
+   tier?: AssistantTier;
+   /** The session's current state ref, when known. A different one drops the request and asks again. */
+   currentStateRef?: (request: AssistantRequest) => string | undefined;
+   reask?: (request: AssistantRequest) => void;
+ }
+ 
+ function isRecord(value: unknown): value is Record<string, unknown> {
+   return typeof value === "object" && value !== null && !Array.isArray(value);
+ }
+ 
+ function commandOf(args: unknown): string | undefined {
+   if (typeof args === "string") return args;
+   if (isRecord(args) && typeof args.command === "string") return args.command;
+   return undefined;
+ }
+ 
+-/** The class to judge: the session's, unless the stored command is evidence of a stricter one. */
++/**
++ * The class to judge: the session's, unless the stored command is evidence of a stricter one. A row the
++ * assistant's own chat raised is `self-request` (the R8 floor) whatever class it was stored with (R22).
++ */
+ export function effectiveClass(request: AssistantRequest): RequestClass {
++  if (isAssistantChatRequest(request)) return "self-request";
+   if (!isRequestClass(request.class)) return "unknown";
+   if (isFloorClass(request.class)) return request.class;
+   const command = commandOf(request.args);
+   if (command !== undefined) {
+     try {
+       if (isPublishCommand(command)) return "publish";
+       if (isDestructiveCommand(command)) return "destructive";
+     } catch {
+       return "unknown";
+     }
+   }
+   return request.class;
+ }
+ 
+ /**
+  * `floor-class` or `rights-never` when the request is settled before any model call: a floor class always
+  * (even when the rights file cannot be read), `rights-never` when the rights file says so. Undefined otherwise.
+  */
+ export function decidedBeforeModel(request: AssistantRequest, loaded: LoadRightsResult): "floor-class" | "rights-never" | undefined {
+   const judged: AssistantRequest = { ...request, class: effectiveClass(request) };
+
+--- src/assistant/callbacks.ts
+@@ 9,233 @@
+ //     so `keryx assistant telegram set-chat` takes effect at once in a running assistant; a config that
+ //     cannot be read allows nobody (fail closed);
+ //   3 the row is `pending`, and an escalation was posted for it;
+ //   4 the row is not past its deadline (a session that stopped waiting is not answered late);
+ //   5 the verb is one the posted message offered and the request kind can use (`offeredVerbs`): no
+ //     Other on a permission, no Allow on a question without a single shown recommended option, and no
+ //     Allow on a request that was not shown in full. A question's Other text must name an option or be
+ //     an own answer the question accepts; anything else is refused before an answer is written.
+ //
+ // Otherwise the press gets a short notice and NOTHING changes: no resolution, no journal line. That
+ // makes every press idempotent. Telegram delivers a callback at least once, so a duplicate finds the
+ // row `answered` and is a no-op, and the exactly-once resolution file (broker.ts) is the backstop if
+ // two presses ever raced.
+ //
+ // `allow` and `deny` resolve the row with the operator's answer, journal it, edit the posted message
+ // into its final state without buttons, and answer the callback. `other` asks for a reply in the topic
+ // (a force-reply prompt); the next text from the same allowed user in that topic becomes the answer
+ // text. That wait lives in memory only: a restart forgets it, the row stays `pending`, and the
+ // operator presses `other` again.
+ //
++// A row the assistant's own chat raised (asker `assistant-chat`, flow 541 R22) that the chat closed itself
++// (answered there, or the card went away) is not waited on for a press: `sweep` edits its message into the
++// final state on the next poll, "Answered" for an answer given in the chat, and marks the record
++// `closedAt` so a restart does not edit it again. A later press finds the row closed, is told so, and
++// changes nothing.
++//
+ // Nothing here throws for one bad update: a throw would make the poller serve the same update again
+ // forever. Failures are reported through `onEvent` and the update is dropped.
+ //
+ // Limit, stated honestly: a press is verified by sender id and chat id, which is what Telegram's own
+ // delivery gives us. It is not a cryptographic proof that a person pressed it.
+ 
+ import type { BotApi, BotCallbackQuery, BotMessage, BotUpdate } from "../remote/types";
+ import { UpdatePoller, type PollerStatus } from "../remote/poller";
+ import { listPending, requestStatus, resolveRequest } from "./broker";
+ import { loadAssistantConfig } from "./config";
+ import {
+   askAllowTarget,
+   askArgsOf,
+   finalText,
+   isAskRow,
++  listEscalatedIds,
+   matchAskText,
+   offeredVerbs,
+   parseCallbackData,
+   readEscalation,
+   requestLine,
++  sessionClosure,
++  writeEscalation,
+   type EscalationRecord,
+   type TelegramEventSink,
+ } from "./escalation";
+ import { journalDropped, journalOperatorAnswer, type DecisionBase } from "./journal";
+ import { acquireTelegramLock } from "./telegram-lock";
+ import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from "./telegram-config";
+ import { sendToAssistantTopic } from "./telegram-topic";
+ import { readRequest } from "./store";
+-import type { AssistantAnswer, AssistantRequest } from "./types";
++import { ANSWERED_IN_CHAT_REASON, isAssistantChatRequest, SETTLED_BY_SESSION_REASON, type AssistantAnswer, type AssistantRequest } from "./types";
+ 
+ export const DEFAULT_OTHER_WAIT_MS = 10 * 60_000;
+ const ANSWER_TEXT_MAX = 2_000;
+ 
+ /**
+  * The Telegram settings as config.json holds them NOW, or undefined when they are missing or the file
+  * cannot be read. Read on every press, so a user removed from the allowlist is refused at once.
+  */
+ export function readLiveTelegram(dir?: string, hostname?: () => string): AssistantTelegramConfig | undefined {
+   try {
+     const config = loadAssistantConfig(dir);
+     if (!config.ok) return undefined;
+     return hostname === undefined ? telegramFromConfig(config.config) : telegramFromConfig(config.config, hostname());
+   } catch {
+     return undefined;
+   }
+ }
+ 
+ /** A fixed config, or a reader called on every press (production: `readLiveTelegram`). A reader that throws allows nobody. */
+ export type TelegramConfigSource = AssistantTelegramConfig | (() => AssistantTelegramConfig | undefined);
+ 
+ export interface CallbackDeps {
+   bot: BotApi;
+   telegram: TelegramConfigSource;
+   dir?: string;
+   /** How long a session waits for the assistant; a press after `raisedAt + deadlineMs` is not an answer. */
+   deadlineMs: number;
+   /** Test seam: the clock, in milliseconds. */
+   now?: () => number;
+   /** How long an `other` prompt waits for the operator's text. */
+   otherWaitMs?: number;
+   onEvent?: TelegramEventSink;
+ }
+ 
+ export interface SweepReport {
+   /** Request ids dropped because their deadline passed with no press. */
+   expired: string[];
++  /** Rows of the assistant's own chat that the chat closed, whose message was edited into its final state now. */
++  settledInChat: string[];
+ }
+ 
+ export interface CallbackHandler {
+   /** Handle one batch of updates. Never throws. */
+   handle(updates: BotUpdate[]): Promise<void>;
+   /** Close the rows whose deadline passed with no answer. Never throws. */
+   sweep(): Promise<SweepReport>;
+ }
+ 
+ interface AwaitingOther {
+   requestId: string;
+   expiresAt: number;
+ }
+ 
++/** A `dropped` reason the session side writes when it stops waiting (src/acp/assistant-leg.ts). */
++function closedBySession(reason: string | undefined): boolean {
++  return reason === ANSWERED_IN_CHAT_REASON || reason === SETTLED_BY_SESSION_REASON;
++}
++
+ function clip(text: string, max: number): string {
+   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+ }
+ 
+ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
+   const now = deps.now ?? Date.now;
+   const otherWaitMs = deps.otherWaitMs ?? DEFAULT_OTHER_WAIT_MS;
+   const event: TelegramEventSink = deps.onEvent ?? (() => undefined);
+   const dirOption = deps.dir === undefined ? {} : { dir: deps.dir };
+   /** One outstanding `other` prompt per allowed user. */
+   const awaiting = new Map<number, AwaitingOther>();
+   /** The allowlist and chat as they are now. Undefined (nobody allowed) when they cannot be read. */
+   const currentTelegram = (): AssistantTelegramConfig | undefined => {
+     if (typeof deps.telegram !== "function") return deps.telegram;
+     try {
+       return deps.telegram();
+     } catch {
+       event("config-unreadable", "");
+       return undefined;
+     }
+   };
+ 
+   const notice = async (callbackQueryId: string, text: string): Promise<void> => {
+     try {
+       await deps.bot.answerCallbackQuery({ callbackQueryId, text: clip(text, 190) });
+     } catch {
+       event("answer-callback-failed", callbackQueryId);
+     }
+   };
+ 
+   const isExpired = (request: AssistantRequest): boolean => Date.parse(request.raisedAt) + deps.deadlineMs <= now();
+ 
+-  const editClosed = async (record: EscalationRecord, label: string, closing: string): Promise<void> => {
++  /** Edit the posted message into its final state. False when the edit failed (the resolution is what matters). */
++  const editClosed = async (record: EscalationRecord, label: string, closing: string): Promise<boolean> => {
+     try {
+       await deps.bot.editMessageText({
+         chatId: record.chatId,
+         messageId: record.messageId,
+         text: finalText(record, label, closing),
+         parseMode: "HTML",
+       });
++      return true;
+     } catch {
+       // The message may be gone, or already in this state. The resolution is what matters.
+       event("edit-failed", record.requestId);
++      return false;
++    }
++  };
++
++  /** Rows already judged by `closeSettledInChat`: not a chat row, or already in their final state. In memory only. */
++  const settledChecked = new Set<string>();
++
++  /**
++   * Edit the message of every assistant-chat row the chat closed into its final state, once. The mark on
++   * the record (`closedAt`) survives a restart; a failed edit is retried on the next poll.
++   */
++  const closeSettledInChat = async (): Promise<string[]> => {
++    const closed: string[] = [];
++    for (const id of listEscalatedIds(deps.dir)) {
++      if (settledChecked.has(id)) continue;
++      const read = readRequest(id, deps.dir);
++      if (!read.ok || !isAssistantChatRequest(read.request)) {
++        settledChecked.add(id);
++        continue;
++      }
++      const status = requestStatus(id, deps.dir);
++      if (!status.ok) {
++        settledChecked.add(id);
++        continue;
++      }
++      if (status.status === "pending") continue;
++      const record = readEscalation(id, deps.dir);
++      // An operator answer, an expiry and a failed record each edited the message when they closed the row.
++      if (record === undefined || record.closedAt !== undefined || status.status !== "dropped" || !closedBySession(status.resolution?.reason)) {
++        settledChecked.add(id);
++        continue;
++      }
++      const closure = sessionClosure(status.status, status.resolution);
++      if (!(await editClosed(record, closure.label, closure.closing))) continue;
++      settledChecked.add(id);
++      try {
++        writeEscalation({ ...record, closedAt: new Date(now()).toISOString() }, deps.dir);
++      } catch {
++        // Unmarked, a restart edits the message once more into the same state; nothing else depends on it.
++        event("record-failed", id);
++      }
++      closed.push(id);
+     }
++    return closed;
+   };
+ 
+   /** Close a row whose deadline passed. Returns true when this call closed it. */
+   const closeExpired = async (request: AssistantRequest, record: EscalationRecord): Promise<boolean> => {
+     const closed = resolveRequest(request.id, { status: "dropped", reason: "deadline-passed" }, deps.dir);
+     if (!closed.ok) return false;
+     const base: DecisionBase = { request, ruleMatched: record.reason, rightsVersion: record.rightsVersion, model: record.model };
+     try {
+       journalDropped({ ...base, note: "deadline passed with no answer; the session went on with its other ways" }, deps.dir);
+     } catch {
+       event("journal-failed", request.id);
+     }
+     await editClosed(record, "Expired", "no answer before the session's deadline; it carries on without the assistant");
+     return true;
+   };
+ 
+   /** The one place an operator answer is recorded. Every caller has already passed the checks above. */
+   const commitAnswer = async (
+     request: AssistantRequest,
+     record: EscalationRecord,
+
+--- src/assistant/callbacks.ts
+@@ 266,311 @@
+     return "recorded";
+   };
+ 
+   const handleCallback = async (query: BotCallbackQuery): Promise<void> => {
+     const parsed = parseCallbackData(query.data);
+     if (parsed === undefined) return;
+     const chatId = query.message?.chat.id;
+     const telegram = currentTelegram();
+     if (telegram === undefined || !isAllowedPress(telegram, query.from.id, chatId)) {
+       event("press-refused", parsed.requestId);
+       await notice(query.id, "Not allowed.");
+       return;
+     }
+     const status = requestStatus(parsed.requestId, deps.dir);
+     if (!status.ok) {
+       await notice(query.id, "Unknown request.");
+       return;
+     }
+     const record = readEscalation(parsed.requestId, deps.dir);
+     if (status.status !== "pending") {
+-      await notice(query.id, `Already ${status.status}.`);
+-      // A row closed some other way (the session settled elsewhere) leaves live buttons behind; take them away.
+-      if (record !== undefined && status.status !== "answered") {
+-        await editClosed(record, "Closed", status.resolution?.reason ?? status.status);
++      const closure = sessionClosure(status.status, status.resolution);
++      await notice(query.id, closure.notice);
++      // A row closed some other way (the session settled elsewhere) leaves live buttons behind; take them away,
++      // unless the message was already put in its final state.
++      if (record !== undefined && record.closedAt === undefined && status.status !== "answered") {
++        await editClosed(record, closure.label, closure.closing);
+       }
+       return;
+     }
+     const read = readRequest(parsed.requestId, deps.dir);
+     if (record === undefined || !read.ok) {
+       await notice(query.id, "Unknown request.");
+       return;
+     }
+     if (isExpired(read.request)) {
+       await closeExpired(read.request, record);
+       await notice(query.id, "This request has expired.");
+       return;
+     }
+     // A verb the message did not offer, or the kind cannot use, is refused before anything is written.
+     if (!offeredVerbs(read.request, record).includes(parsed.verb)) {
+       event("verb-refused", `${parsed.requestId}: ${parsed.verb}`);
+       await notice(query.id, "That answer is not offered for this request.");
+       return;
+     }
+ 
+
+--- src/assistant/callbacks.ts
+@@ 376,428 @@
+         }
+         return;
+       }
+     }
+     await commitAnswer(read.request, record, { decision: "other", text: answerText }, { fromId, chatId: message.chat.id });
+   };
+ 
+   return {
+     async handle(updates) {
+       for (const update of updates) {
+         try {
+           if (update.callback_query !== undefined) await handleCallback(update.callback_query);
+           else if (update.message !== undefined) await handleMessage(update.message);
+         } catch {
+           event("update-failed", String(update.update_id));
+         }
+       }
+     },
+ 
+     async sweep() {
+-      const report: SweepReport = { expired: [] };
++      const report: SweepReport = { expired: [], settledInChat: [] };
+       try {
+         for (const [userId, wait] of awaiting) {
+           if (wait.expiresAt <= now()) awaiting.delete(userId);
+         }
+         for (const request of listPending(deps.dir)) {
+           if (!isExpired(request)) continue;
+           const record = readEscalation(request.id, deps.dir);
+           // A row that was never posted is the escalation step's to close, not this one's.
+           if (record === undefined) continue;
+           if (await closeExpired(request, record)) report.expired.push(request.id);
+         }
++        report.settledInChat = await closeSettledInChat();
+       } catch {
+         event("sweep-failed", "");
+       }
+       return report;
+     },
+   };
+ }
+ 
+ // ---------------------------------------------------------------------------------------------
+ // The poller: the assistant's own getUpdates loop, under its own lock.
+ 
+ export interface TelegramPollerOptions extends CallbackDeps {
+   /** Long-poll seconds per call. Default 25. */
+   timeoutSec?: number;
+   pid?: number;
+   isAlive?: (pid: number) => boolean;
+   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+   backoffMs?: number[];
+   onStatus?: (status: PollerStatus) => void;
+ }
+
+--- src/assistant/classifier.ts
+@@ 4,108 @@
+ // the paths an edit touches, the shape of an `ask_user`) onto the PRD classes of specification 3.1.
+ // Pure and deterministic: the model has no part in it.
+ //
+ // `unknown` is the safe default and sits in the floor. A request the classifier cannot place is never
+ // answered by the assistant, and an `answer` right cannot open it (rights.ts rejects it at load).
+ //
+ // Order matters and is fail-closed. A request raised by the assistant itself comes first, then the
+ // floor classes in order of how specific the evidence is (an agent launch, a publish, a destructive
+ // command), then any other escalation the permission layer raised, and only then the routine classes.
+ // Several of the first ones are also `permissionIsEscalated`; the more specific label wins because it
+ // is the more useful one in the Telegram message, and all of them are floor classes, so the decision
+ // is the same either way.
+ //
+ // Limit: path containment is lexical (`path.resolve`), not a `realpath`. A symlink inside the project
+ // that points out of it is not seen here; the permission layer and the sandbox own that boundary.
+ 
+ import path from "node:path";
+ import type { ApprovalMeta } from "../commands/agent";
+ import { isDestructiveCommand, isPublishCommand } from "../lib/command-risk";
+ import { permissionIsEscalated } from "../acp/permission";
+-import type { RequestClass } from "./types";
++import { ASSISTANT_CHAT_ASKER, type AssistantAsker, type RequestClass } from "./types";
+ 
+ export { FLOOR_CLASSES, isFloorClass } from "./types";
+ 
+ /** The most options a question may carry and still count as a bounded list. */
+ export const MAX_BOUNDED_OPTIONS = 6;
+ export const MIN_BOUNDED_OPTIONS = 2;
+ 
+ export interface ClassifyAskUser {
+   /** Number of options offered. */
+   options: number;
+   allowFreeform?: boolean;
+   /** The question decides something that cannot be undone. */
+   irreversible?: boolean;
+   /** Untrusted external content was read earlier in the turn. */
+   untrustedContent?: boolean;
+ }
+ 
+ export interface ClassifyInput {
+   tool: string;
+   /** The ACP tool kind: read, search, edit, execute, fetch, think, other, or `ask` for `_keryx/ask_user`. */
+   kind: string;
+   /** Project root the session runs in. */
+   project: string;
+   /** The permission layer's own flags for the call, when it set any. */
+   meta?: Partial<ApprovalMeta>;
+   /** Shell command line, for an `execute` of `shell_exec`. */
+   command?: string;
+   /** Working directory of the command; the project root when absent. */
+   cwd?: string;
+   /** Paths an `edit` touches, absolute or relative to the project. */
+   paths?: readonly string[];
+   askUser?: ClassifyAskUser;
+   /** The question is a review confirmation prompt. */
+   reviewConfirmation?: boolean;
+   /** The request was raised by the assistant itself. */
+   fromAssistant?: boolean;
++  /** Who raised it; `assistant-chat` (the assistant's own chat session) is the assistant itself. */
++  asker?: AssistantAsker;
+ }
+ 
+ function isInside(project: string, candidate: string): boolean {
+   const root = path.resolve(project);
+   const resolved = path.resolve(root, candidate);
+   return resolved === root || resolved.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+ }
+ 
+ function classifyAsk(input: ClassifyInput, ask: ClassifyAskUser): RequestClass {
+   if (ask.irreversible === true) return "destructive";
+   if (ask.untrustedContent === true || ask.allowFreeform === true) return "unknown";
+   if (!Number.isInteger(ask.options) || ask.options < MIN_BOUNDED_OPTIONS || ask.options > MAX_BOUNDED_OPTIONS) return "unknown";
+   return input.reviewConfirmation === true ? "review-confirm" : "question-clarify";
+ }
+ 
+ /** The class of one request. Never throws: a throw inside is read as `unknown`. */
+ export function classifyRequest(input: ClassifyInput): RequestClass {
+   try {
+     return classify(input);
+   } catch {
+     return "unknown";
+   }
+ }
+ 
+ function classify(input: ClassifyInput): RequestClass {
+-  if (input.fromAssistant === true) return "self-request";
++  if (input.fromAssistant === true || input.asker === ASSISTANT_CHAT_ASKER) return "self-request";
+ 
+   const meta = input.meta;
+   const command = input.command;
+   if (meta?.hcLaunch !== undefined) return "agent-launch-unbounded";
+   if (meta?.publishLease === true || (command !== undefined && isPublishCommand(command))) return "publish";
+   if (meta?.destructive === true || (command !== undefined && isDestructiveCommand(command))) return "destructive";
+   if (meta !== undefined && permissionIsEscalated(meta as ApprovalMeta)) return "escalated-by-permission-layer";
+ 
+   if (input.tool === "_keryx/ask_user" && input.askUser !== undefined) return classifyAsk(input, input.askUser);
+ 
+   switch (input.kind) {
+     case "read":
+     case "search":
+       return "read-only-tool";
+     case "edit": {
+       const paths = input.paths;
+       if (paths === undefined || paths.length === 0) return "unknown";
+       return paths.every((p) => typeof p === "string" && p.length > 0 && isInside(input.project, p)) ? "project-write" : "unknown";
+     }
+     case "execute": {
+
+--- src/assistant/config-write.ts
+@@ 1,113 @@
++// Writing the assistant's `config.json` (flow 541, task T9, R26, AC7).
++//
++// Every write is one read-modify-write under a lock beside the file: the document is read as it is (the
++// other keys keep their place), the edit is applied to a copy, the result goes through the SAME closed
++// schema as a load (`parseAssistantConfig`), and only a document that validates is written, atomically
++// and owner-only. A refused edit names the key and leaves the file byte for byte as it was.
++//
++// Only operator commands write here (`keryx assistant config set`, `telegram set-chat|set-users|
++// set-topic`); the assistant process reads the file and never writes it.
++
++import { isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
++import { withFileLock } from "../lib/file-lock";
++import { parseAssistantConfig } from "./config";
++import { assistantConfigPath, ensureAssistantDir } from "./paths";
++import type { AssistantConfig } from "./types";
++
++/** An interactive command must not wait the default 15 s for a contended lock. */
++const CONFIG_LOCK_TIMEOUT_MS = 5_000;
++
++export type SaveConfigResult = { ok: true; config: AssistantConfig } | { ok: false; reason: string };
++
++/** The keys `keryx assistant config set` accepts. The Telegram chat and users have verbs of their own. */
++export const SETTABLE_CONFIG_KEYS = ["deadlineSeconds", "tiers.triage", "tiers.judgement", "telegram.topicName"] as const;
++export type SettableConfigKey = (typeof SETTABLE_CONFIG_KEYS)[number];
++
++export function isSettableConfigKey(value: string): value is SettableConfigKey {
++  return (SETTABLE_CONFIG_KEYS as readonly string[]).includes(value);
++}
++
++function isRecord(value: unknown): value is Record<string, unknown> {
++  return typeof value === "object" && value !== null && !Array.isArray(value);
++}
++
++function editLocked(file: string, edit: (doc: Readonly<Record<string, unknown>>) => Record<string, unknown>, dir: string | undefined): SaveConfigResult {
++  let doc: Record<string, unknown> = {};
++  const read = readConfigFile(file);
++  if (read.ok) {
++    let parsed: unknown;
++    try {
++      parsed = JSON.parse(read.text);
++    } catch {
++      return { ok: false, reason: "config.json is not valid JSON" };
++    }
++    if (!isRecord(parsed)) return { ok: false, reason: "config.json must be a JSON object" };
++    doc = parsed;
++  } else if (!isDefiniteAbsence(read.reason)) {
++    return { ok: false, reason: `config.json cannot be read (${read.reason})` };
++  }
++  const next = edit(doc);
++  const checked = parseAssistantConfig(next);
++  if (!checked.ok) return { ok: false, reason: checked.reason };
++  try {
++    ensureAssistantDir(dir);
++    writeOwnerOnlyFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
++  } catch {
++    return { ok: false, reason: `${file} could not be written` };
++  }
++  return { ok: true, config: checked.config };
++}
++
++/**
++ * Apply `edit` to `config.json` and write the result only when it validates. `edit` receives the current
++ * document and returns a new one; it must not mutate its argument.
++ */
++export function editAssistantConfigFile(edit: (doc: Readonly<Record<string, unknown>>) => Record<string, unknown>, dir?: string): SaveConfigResult {
++  const file = assistantConfigPath(dir);
++  try {
++    ensureAssistantDir(dir);
++  } catch {
++    return { ok: false, reason: `the directory of ${file} could not be created` };
++  }
++  const result = withFileLock(`${file}.lock`, () => editLocked(file, edit, dir), { timeoutMs: CONFIG_LOCK_TIMEOUT_MS });
++  return result ?? { ok: false, reason: `another write of ${file} holds its lock; try again` };
++}
++
++/** `{...doc, [section]: {...doc[section], [key]: value}}`, keeping every other key of the section. */
++function withNested(doc: Readonly<Record<string, unknown>>, section: string, key: string, value: unknown): Record<string, unknown> {
++  const previous = isRecord(doc[section]) ? doc[section] : {};
++  return { ...doc, [section]: { ...previous, [key]: value } };
++}
++
++/** A command-line word as the value the schema checks: whole-number words become numbers for numeric keys. */
++function typedValue(key: SettableConfigKey, value: string): unknown {
++  // Anything that is not plainly a whole number stays a string, so the schema refuses it by name
++  // instead of `Number()` quietly reading "0x10" as 16 or "" as 0.
++  if (key === "deadlineSeconds") return /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
++  return value;
++}
++
++/**
++ * `keryx assistant config set <key> <value>`. An unknown key and a value the schema refuses are both a
++ * reason naming the key; the file is then not touched.
++ */
++export function setAssistantConfigValue(key: string, value: string, dir?: string): SaveConfigResult {
++  if (!isSettableConfigKey(key)) {
++    return { ok: false, reason: `unknown config key "${key}"; settable keys: ${SETTABLE_CONFIG_KEYS.join(", ")}` };
++  }
++  const typed = typedValue(key, value);
++  const dot = key.indexOf(".");
++  return editAssistantConfigFile(
++    (doc) => (dot < 0 ? { ...doc, [key]: typed } : withNested(doc, key.slice(0, dot), key.slice(dot + 1), typed)),
++    dir,
++  );
++}
++
++/**
++ * `keryx assistant telegram set-users <id,...>`: replace `telegram.allowedUserIds`, keep the chat. Each
++ * word that is not plainly a positive whole number is passed on as written, so the schema refuses it.
++ */
++export function setAssistantTelegramUsers(words: readonly string[], dir?: string): SaveConfigResult {
++  const ids = words.map((word) => (/^\d+$/.test(word.trim()) ? Number(word.trim()) : word));
++  return editAssistantConfigFile((doc) => withNested(doc, "telegram", "allowedUserIds", ids), dir);
++}
+
+--- src/assistant/display.ts
+@@ 1,69 @@
+ // The JSON shapes the Shell and the Desktop panel both render (flow 540, task T8, AC1, AC14, R17, R18).
+ //
+ // `keryx assistant status --json` prints an `AssistantStatusView` and `keryx assistant pending --json`
+ // prints a `PendingView[]`, exactly. The Shell `/assistant` command builds its text from the same
+ // builders, and the Desktop panel parses the same JSON, so the same state reads the same on every
+-// surface. The shapes carry no secret: no token, no Telegram user id, no request arguments. The free
++// surface. The shapes carry no secret: no token (only whether one is set), no Telegram user id, no request arguments. The free
+ // text fields that do come from a session (name, project, tool, kind) are redacted and clipped.
+ 
+ import { redactSensitiveText } from "../security/service";
+ import { listPending } from "./broker";
+ import { assistantStatus, type AssistantStatusOptions } from "./process";
+-import type { TelegramStatus } from "./telegram-config";
++import { loadAssistantBotToken, type TelegramStatus } from "./telegram-config";
+ import type { AssistantRequest } from "./types";
+ 
+ /** Longest free text a view carries per field. */
+ export const VIEW_TEXT_MAX = 200;
+ /** The host the Telegram connection talks to; named so a failure view says where it failed. */
+ export const TELEGRAM_HOST = "api.telegram.org";
+ 
+ export interface PendingView {
+   id: string;
+   sessionId: string;
+   project: string;
+   class: string;
+   kind: string;
+   tool: string;
+   raisedAt: string;
+   status: string;
+ }
+ 
+ export interface SessionView {
+   sessionId: string;
+   name: string;
+   project: string;
+   source: string;
+   pendingCount: number;
+ }
+ 
+ export type TelegramView = "not-configured" | "configured" | { lastError?: { kind: string; host: string } };
+ 
+ export interface AssistantStatusView {
+   running: boolean;
+   pid: number | null;
+   telegram: TelegramView;
++  /**
++   * Whether the bot token file holds a usable token (owner-only, token-shaped). Yes or no only: the token
++   * itself never travels. True before the chat is set too, which `telegram` cannot say (flow 541, T12).
++   */
++  tokenSet: boolean;
+   sourcesCovered: string[];
+   sessions: SessionView[];
+   pending: PendingView[];
+ }
+ 
+ function clean(text: string): string {
+   const redacted = redactSensitiveText(text);
+   return redacted.length > VIEW_TEXT_MAX ? `${redacted.slice(0, VIEW_TEXT_MAX - 1)}…` : redacted;
+ }
+ 
+ export function pendingViewOf(request: AssistantRequest): PendingView {
+   return {
+     id: request.id,
+     sessionId: clean(request.sessionId),
+     project: clean(request.project),
+     class: request.class,
+     kind: clean(request.kind),
+     tool: clean(request.tool),
+     raisedAt: request.raisedAt,
+     // Only rows with no resolution file are listed, so every row shown here is still waiting.
+
+--- src/assistant/display.ts
+@@ 75,115 @@
+ export function buildPendingView(dir?: string): PendingView[] {
+   return listPending(dir).map(pendingViewOf);
+ }
+ 
+ /** A configured connection that last failed keeps its classified failure (proxy-blocked, tls-untrusted, ...); no remedy text or secret travels. */
+ export function telegramViewOf(telegram: TelegramStatus): TelegramView {
+   if (telegram.state === "invalid") return { lastError: { kind: "config-invalid", host: TELEGRAM_HOST } };
+   if (telegram.state === "configured" && telegram.lastError !== undefined) {
+     return { lastError: { kind: clean(telegram.lastError.kind), host: clean(telegram.lastError.host) } };
+   }
+   return telegram.state;
+ }
+ 
+ /** Read-only snapshot for the Shell and the Desktop: running, Telegram, sources, sessions, pending. */
+ export async function buildStatusView(dir?: string, options: Omit<AssistantStatusOptions, "dir"> = {}): Promise<AssistantStatusView> {
+   const status = await assistantStatus({ ...options, ...(dir === undefined ? {} : { dir }) });
+   return {
+     running: status.running,
+     pid: status.pid,
+     telegram: telegramViewOf(status.telegram),
++    tokenSet: loadAssistantBotToken(dir).ok,
+     sourcesCovered: [...status.sourcesCovered],
+     sessions: status.sessions.map((row) => ({
+       sessionId: clean(row.sessionId),
+       name: clean(row.name),
+       project: clean(row.project),
+       source: row.source,
+       pendingCount: row.pendingCount,
+     })),
+     pending: status.pending.map(pendingViewOf),
+   };
+ }
+ 
+ /** Plain text of a status view, one line per fact. No emojis. */
+ export function renderStatusText(view: AssistantStatusView): string {
+   const lines: string[] = [];
+   lines.push(`Assistant: ${view.running ? `running (pid ${view.pid ?? "unknown"})` : "not running"}`);
+   if (typeof view.telegram === "string") {
+     lines.push(`Telegram: ${view.telegram}`);
+   } else {
+     const error = view.telegram.lastError;
+
+--- src/assistant/escalation.ts
+@@ 26,86 @@
+ // read for its suggestion and its reason, and an `answer` arm (A2) is ignored. What reaches the session
+ // is decided by a verified button press in callbacks.ts, and by nothing else.
+ //
+ // The message id is kept next to the row, in `inbox/<id>.escalation.json`. That is a second file, not
+ // a field of the request or the resolution: the request is written once by the session and the
+ // resolution is created exactly once, so neither can carry a value that appears later, and an extra
+ // file name is ignored by every existing reader (it is not a request id).
+ //
+ // A send that fails records the row `undelivered` and drops it from the assistant's hands: the session
+ // is told at once, falls back to its own human legs, and no allow and no deny exists for the request.
+ // A request already past its deadline is not posted at all (its session stopped waiting): it is
+ // recorded `dropped`. The model is given only the row's remaining time (less a margin for the send),
+ // and the deadline is checked again after it answers, so a slow model never posts a dead request.
+ //
+ // Status choice (spec section 5 says "a send failure or a timeout sets the row undelivered"): an expired
+ // deadline stays `dropped` (nobody waits any more; nothing failed to arrive), while a failed delivery is
+ // `undelivered` in the row AND in the journal (`journalUndelivered`), so the two always agree.
+ //
+ // Everything shown to the operator is redacted with `redactSensitiveText` and then escaped for
+ // Telegram HTML; the request text is data and never markup.
++//
++// A row the assistant's own chat raised (asker `assistant-chat`, flow 541 R22) skips the provider: no
++// rights file is read for it and no model is asked. It is posted as it is, with the reason
++// `assistant-chat` and no suggested answer, and it sits in the floor (`self-request`), so it is never
++// answered by the assistant.
+ 
++import { existsSync, readdirSync } from "node:fs";
+ import path from "node:path";
+ import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+ import { escapeHtml } from "../remote/format-html";
+ import { isBotApiError, type BotApi, type InlineKeyboard } from "../remote/types";
+ import { redactSensitiveText } from "../security/service";
+ import { decidedBeforeModel, effectiveClass, type AnswerOutcome, type AnswerProvider } from "./answer-provider";
+ import { listPending, requestStatus, resolveRequest } from "./broker";
+ import { journalDropped, journalEscalation, journalUndelivered, type DecisionBase } from "./journal";
+ import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
+ import { loadRights } from "./rights";
+ import type { AssistantTelegramConfig } from "./telegram-config";
+ import { sendToAssistantTopic } from "./telegram-topic";
+-import { isFloorClass, type AssistantRequest } from "./types";
++import { isRequestId } from "./store";
++import { ANSWERED_IN_CHAT_REASON, isAssistantChatRequest, isFloorClass, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
+ 
+ /** `(kind, detail)`: a short fact the process may log. Never carries a token or a request body. */
+ export type TelegramEventSink = (kind: string, detail: string) => void;
+ 
+ export type CallbackVerb = "allow" | "deny" | "other";
+ export const CALLBACK_PREFIX = "ast";
+ /** Telegram's limit for `callback_data`. */
+ export const CALLBACK_DATA_MAX_BYTES = 64;
+ 
+ export function callbackData(verb: CallbackVerb, requestId: string): string {
+   const data = `${CALLBACK_PREFIX}:${verb}:${requestId}`;
+   if (Buffer.byteLength(data, "utf8") > CALLBACK_DATA_MAX_BYTES) throw new Error("callback data is longer than 64 bytes");
+   return data;
+ }
+ 
+ const CALLBACK_PATTERN = /^ast:(allow|deny|other):([A-Za-z0-9_-]{1,40})$/;
+ const CALLBACK_VERBS: readonly CallbackVerb[] = ["allow", "deny", "other"];
+ 
+ // ---------------------------------------------------------------------------------------------
+ // What each request kind can use. Shared by the message (escalation.ts), the press (callbacks.ts) and
+
+--- src/assistant/escalation.ts
+@@ 204,312 @@
+ }
+ 
+ // ---------------------------------------------------------------------------------------------
+ // The record kept beside the row.
+ 
+ export interface EscalationRecord {
+   requestId: string;
+   chatId: number;
+   threadId: number;
+   messageId: number;
+   sentAt: string;
+   /** The Telegram HTML as sent, so the final state can be the same text plus one line. */
+   text: string;
+   /** Why the request came to the operator (the provider's reason). */
+   reason: string;
+   model: string | null;
+   rightsVersion: number | null;
+   suggestion?: { verdict: string; reason: string };
+   /** The buttons the message offered. A press of any other verb is refused. Absent: the kind's verbs without Allow. */
+   verbs?: CallbackVerb[];
++  /** Set once the message was edited into its final state after the session closed the row; it is not edited again. */
++  closedAt?: string;
+ }
+ 
+ /** The verbs a posted message offers: what was recorded, never more than the kind can use. Fails closed on Allow. */
+ export function offeredVerbs(request: AssistantRequest, record: Pick<EscalationRecord, "verbs">): CallbackVerb[] {
+   const kind = kindVerbs(request);
+   const recorded = record.verbs ?? kind.filter((verb) => verb !== "allow");
+   return kind.filter((verb) => recorded.includes(verb));
+ }
+ 
+ function escalationFile(requestId: string, dir?: string): string {
+   return path.join(assistantInboxDir(dir), `${requestId}.escalation.json`);
+ }
+ 
+ function isRecord(value: unknown): value is Record<string, unknown> {
+   return typeof value === "object" && value !== null && !Array.isArray(value);
+ }
+ 
+ /** The escalation of `requestId`, or undefined when none was posted or the file cannot be used. */
+ export function readEscalation(requestId: string, dir?: string): EscalationRecord | undefined {
+   const read = readConfigFile(escalationFile(requestId, dir));
+   if (!read.ok) return undefined;
+   try {
+     const value: unknown = JSON.parse(read.text);
+     if (!isRecord(value) || value.requestId !== requestId) return undefined;
+     if (typeof value.chatId !== "number" || typeof value.threadId !== "number" || typeof value.messageId !== "number") return undefined;
+     if (typeof value.sentAt !== "string" || typeof value.text !== "string" || typeof value.reason !== "string") return undefined;
+     if (value.verbs !== undefined && (!Array.isArray(value.verbs) || !value.verbs.every((verb) => (CALLBACK_VERBS as readonly unknown[]).includes(verb)))) return undefined;
++    if (value.closedAt !== undefined && typeof value.closedAt !== "string") return undefined;
+     return value as unknown as EscalationRecord;
+   } catch {
+     return undefined;
+   }
+ }
+ 
+ export function writeEscalation(record: EscalationRecord, dir?: string): void {
+   ensureAssistantDir(dir, INBOX_DIRNAME);
+   writeOwnerOnlyFileAtomic(escalationFile(record.requestId, dir), `${JSON.stringify(record, null, 2)}\n`);
+ }
+ 
++const ESCALATION_SUFFIX = ".escalation.json";
++
++/** Ids of the rows an escalation was posted for, by file name only. */
++export function listEscalatedIds(dir?: string): string[] {
++  const inbox = assistantInboxDir(dir);
++  if (!existsSync(inbox)) return [];
++  return readdirSync(inbox)
++    .filter((name) => name.endsWith(ESCALATION_SUFFIX))
++    .map((name) => name.slice(0, -ESCALATION_SUFFIX.length))
++    .filter(isRequestId)
++    .sort();
++}
++
++/** How a posted message reads once the session closed its row, and what a later press is told. */
++export interface SessionClosure {
++  label: string;
++  closing: string;
++  notice: string;
++}
++
++/** The final state of a message whose row was closed some way other than an answer given here. */
++export function sessionClosure(status: ResolvedStatus, resolution: AssistantResolution | undefined): SessionClosure {
++  if (status === "dropped" && resolution?.reason === ANSWERED_IN_CHAT_REASON) {
++    return { label: "Answered", closing: "answered in the assistant chat", notice: "Already answered in the chat." };
++  }
++  return { label: "Closed", closing: resolution?.reason ?? status, notice: `Already ${status}.` };
++}
++
+ // ---------------------------------------------------------------------------------------------
+ // The message.
+ 
+ const REQUEST_LINE_MAX = 300;
+ const FIELD_MAX = 150;
+ const REASON_MAX = 300;
+ /**
+  * Characters of the full request shown. Telegram's limit is 4096 characters of text AFTER entity parsing
+  * (escaping does not count); every other line of the message is bounded too, so the whole message stays
+  * well under it. Longer requests are cut and lose their Allow button.
+  */
+ export const DETAIL_MAX = 1_500;
+ 
+ function oneLine(text: string, max: number): string {
+   // Hidden characters are made visible before whitespace is folded (`\s` also matches U+FEFF and U+2028).
+   const flat = markHidden(redactSensitiveText(text)).replace(/\s+/g, " ").trim();
+   return flat.length > max ? `${clipSafe(flat, max - 1)}…` : flat;
+ }
+ 
+ function argsSummary(args: unknown): string {
+
+--- src/assistant/escalation.ts
+@@ 325,366 @@
+   return args === undefined || args === null ? "" : String(args);
+ }
+ 
+ /** The request in one line: the tool and the part of its arguments an operator reads. */
+ export function requestLine(request: AssistantRequest): string {
+   const summary = argsSummary(request.args);
+   return oneLine(summary.length === 0 ? request.tool : `${request.tool}: ${summary}`, REQUEST_LINE_MAX);
+ }
+ 
+ /** The reason line, in words. An unknown reason is shown as it is, redacted and clipped. */
+ export function escalationReasonText(reason: string): string {
+   switch (reason) {
+     case "suggest-only":
+       return "The assistant only suggests answers; you decide.";
+     case "floor-class":
+       return "This kind of request is never answered by the assistant.";
+     case "rights-never":
+       return "Your rights file says the assistant never answers this kind of request.";
+     case "deadline-near":
+       return "Too little time was left to ask the model for a suggestion; you decide.";
++    case ASSISTANT_CHAT_REASON:
++      return "Asked by the assistant's own chat; the assistant never answers its own requests, you decide.";
+     default:
+       return `The assistant could not suggest an answer (${oneLine(reason, REASON_MAX)}).`;
+   }
+ }
+ 
+ export interface EscalationView {
+   reason: string;
+   suggestion?: { verdict: string; reason: string };
+ }
+ 
+ /** Cut `text` at `max` UTF-16 units without splitting a surrogate pair. */
+ function clipSafe(text: string, max: number): string {
+   if (text.length <= max) return text;
+   let end = max;
+   const code = text.charCodeAt(end - 1);
+   if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+   return text.slice(0, end);
+ }
+ 
+ /**
+
+--- src/assistant/escalation.ts
+@@ 476,518 @@
+   isStopped?: () => boolean;
+   onEvent?: TelegramEventSink;
+ }
+ 
+ export interface EscalationReport {
+   /** Request ids posted this call. */
+   sent: string[];
+   /** Request ids whose send failed and were recorded `undelivered`. */
+   failed: string[];
+   /** Request ids past their deadline before the post (also after the model answered), recorded `dropped` without a post. */
+   expired: string[];
+   /** Rows that already had a post. */
+   alreadyPosted: number;
+ }
+ 
+ function currentRightsVersion(dir: string | undefined): number | null {
+   const loaded = loadRights(dir);
+   return loaded.ok ? loaded.rightsVersion : null;
+ }
+ 
++/** The reason a row of the assistant's own chat is posted with: relayed as it is, never sent to the provider. */
++export const ASSISTANT_CHAT_REASON = "assistant-chat";
++
+ /** Time kept back from the model for the send itself, so a post still lands before the deadline. */
+ export const SEND_MARGIN_MS = 2_000;
+ 
+ /**
+  * The provider's outcome, or a plain escalation when it cannot answer inside `budgetMs`. A floor-class or
+  * rights-never row never asks the model, so with no time left it keeps its own reason, not `deadline-near`
+  * (logic F-003).
+  */
+ async function considerWithin(provider: AnswerProvider, row: AssistantRequest, budgetMs: number, dir: string | undefined): Promise<AnswerOutcome> {
+   if (budgetMs <= 0) {
+     let early: string | undefined;
+     try {
+       early = decidedBeforeModel(row, loadRights(dir));
+     } catch {
+       early = undefined;
+     }
+     return { kind: "escalate", reason: early ?? "deadline-near" };
+   }
+   let timer: ReturnType<typeof setTimeout> | undefined;
+   const late = new Promise<AnswerOutcome>((resolve) => {
+
+--- src/assistant/escalation.ts
+@@ 550,594 @@
+     if (readEscalation(row.id, deps.dir) !== undefined) {
+       report.alreadyPosted += 1;
+       continue;
+     }
+ 
+     const base: DecisionBase = { request: row, ruleMatched: null, rightsVersion: rightsVersion(), model: null };
+     const endsAt = Date.parse(row.raisedAt) + deps.deadlineMs;
+     /** A deadline that passed before the post closes the row `dropped` (see the header for the status choice). */
+     const expire = (note: string): void => {
+       const closed = resolveRequest(row.id, { status: "dropped", reason: "deadline-passed-before-send" }, deps.dir);
+       if (closed.ok) {
+         journal(row.id, () => journalDropped({ ...base, note }, deps.dir));
+         report.expired.push(row.id);
+       }
+     };
+     if (endsAt <= now()) {
+       expire("deadline passed before the request was posted");
+       continue;
+     }
+ 
+-    // The model gets only the time the session still waits, less the send margin.
+-    const outcome = await considerWithin(deps.provider, row, endsAt - now() - SEND_MARGIN_MS, deps.dir);
++    // The model gets only the time the session still waits, less the send margin. A row of the assistant's
++    // own chat is relayed without the provider: no model call, no suggestion (R22).
++    const outcome: AnswerOutcome = isAssistantChatRequest(row)
++      ? { kind: "escalate", reason: ASSISTANT_CHAT_REASON }
++      : await considerWithin(deps.provider, row, endsAt - now() - SEND_MARGIN_MS, deps.dir);
+     if (deps.isStopped?.() === true) break;
+     // The session may have settled the request elsewhere while the model was thinking.
+     const status = requestStatus(row.id, deps.dir);
+     if (!status.ok || status.status !== "pending") continue;
+     if (endsAt <= now()) {
+       expire("deadline passed while the suggestion was prepared; not posted");
+       continue;
+     }
+ 
+     // An `answer` outcome (A2) is not acted on here: this phase only ever suggests.
+     const reason = outcome.kind === "escalate" ? outcome.reason : "suggest-only";
+     const suggestion = outcome.kind === "escalate" ? outcome.suggestion : undefined;
+     const model = outcome.kind === "escalate" ? (outcome.model ?? null) : null;
+     const rendered = renderEscalation(row, { reason, ...(suggestion === undefined ? {} : { suggestion }) });
+ 
+     let sent: { messageId: number; threadId: number };
+     try {
+       sent = await sendToAssistantTopic(
+         { bot: deps.bot, ...(deps.dir === undefined ? {} : { dir: deps.dir }), telegram: deps.telegram },
+         { text: rendered.text, parseMode: "HTML", inlineKeyboard: rendered.inlineKeyboard },
+
+--- src/assistant/process.ts
+@@ 303,356 @@
+ }
+ 
+ export interface AssistantStatus {
+   running: boolean;
+   /** The live process pid, or null when nothing is running. */
+   pid: number | null;
+   sessions: FeedRow[];
+   sources: FeedSourceReport[];
+   sourcesCovered: FeedSource[];
+   pending: AssistantRequest[];
+   /** Whether the assistant's own Telegram bot is set up. `not-configured` means it is idle on Telegram. */
+   telegram: TelegramStatus;
+   models?: { light: AssistantModelResolution; standard: AssistantModelResolution };
+ }
+ 
+ function runningPid(dir: string | undefined, isAlive: (pid: number) => boolean): number | null {
+   const pid = readPid(assistantPidPath(dir));
+   return Number.isInteger(pid) && isAlive(pid) ? pid : null;
+ }
+ 
++/**
++ * Whether a relayed request can reach the operator now (flow 541, R22): the assistant process is running for
++ * this directory and its Telegram is configured. Anything unreadable counts as unavailable, so the chat card
++ * alone decides (R6).
++ */
++export function assistantRelayAvailable(dir?: string, isAlive: (pid: number) => boolean = processIsAlive): boolean {
++  try {
++    return runningPid(dir, isAlive) !== null && telegramStatus(dir).state === "configured";
++  } catch {
++    // An unreadable pid or config file: nobody is there to post the request, so the relay stays out of the race.
++    return false;
++  }
++}
++
+ /** Read-only snapshot: is it running, which sessions it sees, from which sources, and what is pending. */
+ export async function assistantStatus(options: AssistantStatusOptions = {}): Promise<AssistantStatus> {
+   const pid = runningPid(options.dir, options.isAlive ?? processIsAlive);
+   const feed = await listLiveSessions({ ...(options.dir === undefined ? {} : { dir: options.dir }), ...options.feed });
+   const status: AssistantStatus = {
+     running: pid !== null,
+     pid,
+     sessions: feed.sessions,
+     sources: feed.sources,
+     sourcesCovered: feed.sourcesCovered,
+     pending: listPending(options.dir),
+     telegram: telegramStatus(options.dir),
+   };
+   if (options.models !== undefined) {
+     const modelDeps = { ...(options.dir === undefined ? {} : { dir: options.dir }), ...options.models };
+     status.models = { light: await resolveAssistantModel("light", modelDeps), standard: await resolveAssistantModel("standard", modelDeps) };
+   }
+   return status;
+ }
+ 
+
+--- src/assistant/rights-write.ts
+@@ 1,106 @@
++// The operator-side writer of `rights.json` (flow 541, task T9, R25, AC8).
++//
++// This is NOT part of the assistant process. The assistant decides from `rights.json` and never writes
++// it (specification section 2); the only importer of this module is `keryx assistant rights set`
++// (src/commands/assistant.ts), the operator's own command, and rights-write.test.ts holds that.
++//
++// What a write guarantees:
++//   - the document is validated by the loader's own rules (`parseRights`): a floor class or the
++//     default set to `answer` is refused with the class named, and nothing is written;
++//   - the new file never has a write bit, not even for an instant (config-dir.ts
++//     `writeReadOnlyFileAtomic` sets 0444 on the temporary file before the rename), and it replaces an
++//     old file that has no write bit either;
++//   - `revision` is one above the file it replaces; any `revision` in the input is replaced;
++//   - read-modify-write of the revision holds a lock beside the file, so two writers cannot both
++//     claim the same next revision;
++//   - after the write the file is loaded back through `loadRights`, exactly as the running decider
++//     loads it on its next request, and a file the loader would refuse is reported as a failure.
++
++import { isDefiniteAbsence, readConfigFile, writeReadOnlyFileAtomic } from "../lib/config-dir";
++import { withFileLock } from "../lib/file-lock";
++import { assistantRightsPath, ensureAssistantDir } from "./paths";
++import { loadRights, parseRights } from "./rights";
++
++/** An interactive command must not wait the default 15 s for a contended lock. */
++const RIGHTS_LOCK_TIMEOUT_MS = 5_000;
++
++export type ReplaceRightsFailure = "invalid-json" | "refused" | "unreadable" | "busy" | "write-failed";
++
++export type ReplaceRightsResult =
++  | { ok: true; path: string; revision: number; rightsVersion: number }
++  | { ok: false; reason: ReplaceRightsFailure; detail: string };
++
++function isRecord(value: unknown): value is Record<string, unknown> {
++  return typeof value === "object" && value !== null && !Array.isArray(value);
++}
++
++/**
++ * The revision of the file on disk, read leniently: a file the loader refuses (writable, invalid) still
++ * has a counter to climb above. 0 when the file is absent or carries no usable `revision`. A file that
++ * exists and cannot be read is a failure, because the next revision could then go backwards.
++ */
++function revisionOnDisk(file: string): { ok: true; revision: number } | { ok: false; detail: string } {
++  const read = readConfigFile(file);
++  if (!read.ok) {
++    return isDefiniteAbsence(read.reason) ? { ok: true, revision: 0 } : { ok: false, detail: `${file} cannot be read (${read.reason})` };
++  }
++  let raw: unknown;
++  try {
++    raw = JSON.parse(read.text);
++  } catch {
++    // Not JSON: there is no counter in it to keep. The new file starts the count again at 1.
++    return { ok: true, revision: 0 };
++  }
++  const revision = isRecord(raw) ? raw.revision : undefined;
++  return { ok: true, revision: typeof revision === "number" && Number.isSafeInteger(revision) && revision > 0 ? revision : 0 };
++}
++
++/** The document as written: the operator's keys in their order, with `revision` right after `version`. */
++function withRevision(raw: Record<string, unknown>, revision: number): Record<string, unknown> {
++  const rest = Object.fromEntries(Object.entries(raw).filter(([key]) => key !== "revision"));
++  return { version: rest.version, revision, ...rest };
++}
++
++function writeLocked(raw: Record<string, unknown>, file: string, dir: string | undefined): ReplaceRightsResult {
++  const previous = revisionOnDisk(file);
++  if (!previous.ok) return { ok: false, reason: "unreadable", detail: previous.detail };
++  const revision = previous.revision + 1;
++  const doc = withRevision(raw, revision);
++  const checked = parseRights(doc);
++  if (!checked.ok) return { ok: false, reason: "refused", detail: checked.reason };
++  try {
++    writeReadOnlyFileAtomic(file, `${JSON.stringify(doc, null, 2)}\n`);
++  } catch (error) {
++    const code = isRecord(error) && typeof error.code === "string" ? ` (${error.code})` : "";
++    return { ok: false, reason: "write-failed", detail: `${file} could not be written${code}` };
++  }
++  const loaded = loadRights(dir);
++  if (!loaded.ok) return { ok: false, reason: "write-failed", detail: `${file} was written but the assistant's loader refuses it: ${loaded.detail}` };
++  if (loaded.rights.revision !== revision) {
++    return { ok: false, reason: "write-failed", detail: `${file} was written but reads back at revision ${loaded.rights.revision ?? "none"}, not ${revision}` };
++  }
++  return { ok: true, path: file, revision, rightsVersion: loaded.rightsVersion };
++}
++
++/**
++ * Replace `<assistant dir>/rights.json` with the JSON document `text`. Refused input writes nothing and
++ * leaves the old file exactly as it was.
++ */
++export function replaceRightsFile(text: string, dir?: string): ReplaceRightsResult {
++  let raw: unknown;
++  try {
++    raw = JSON.parse(text);
++  } catch {
++    return { ok: false, reason: "invalid-json", detail: "the rights document is not valid JSON" };
++  }
++  const parsed = parseRights(raw);
++  if (!parsed.ok || !isRecord(raw)) return { ok: false, reason: "refused", detail: parsed.ok ? "rights.json must be a JSON object" : parsed.reason };
++  const file = assistantRightsPath(dir);
++  try {
++    ensureAssistantDir(dir);
++  } catch {
++    return { ok: false, reason: "write-failed", detail: `the directory of ${file} could not be created` };
++  }
++  const result = withFileLock(`${file}.lock`, () => writeLocked(raw, file, dir), { timeoutMs: RIGHTS_LOCK_TIMEOUT_MS });
++  return result ?? { ok: false, reason: "busy", detail: `another write of ${file} holds its lock; try again` };
++}
+
+--- src/assistant/rights.ts
+@@ 1,61 @@
+ // The rights file loader (flow 540, task T6, plan A1.3, R7, R8, R11, specification section 4).
+ //
+ // READ ONLY. This module has no function that writes `rights.json` and a test holds that: the file is
+ // written by the operator (and, from A3.2, by the operator-side writer), never by the assistant.
+ //
+ // What the loader enforces:
+ //   - the file has no write bit (`mode & 0o222 === 0`); otherwise `{ok:false, reason:"writable"}`. The
+ //     limit is stated in specification section 2: the process runs as the operator's own user, so this
+ //     stops accidents and a model-driven write through the assistant's own tools, not a deliberate chmod.
+ //   - a floor class (or `"default"`) set to `answer` is rejected at load, as is an unknown class key, an
+ //     unknown top-level key and a value that is not one of the three rights.
+ //   - the default of every class is `suggest-only`; a missing file means exactly that.
+ //   - `rightsVersion` is derived from the file content hash, so a record names the file it was decided
+ //     under without anyone maintaining a counter.
++//   - `revision` is the operator-facing counter (flow 541, R25): optional, a positive whole number. The
++//     schema `version` stays 1. The operator-side writer (rights-write.ts) sets `revision` one above the
++//     file it replaces; this loader only validates it.
+ //
+ // `effectiveRight` is what the policy uses. In phases A0 and A1 the right `answer` is loaded and
+ // validated but is treated as `suggest-only`: nothing is answered without a button press. A2 reads
+ // `grantedAnswer` to learn what the operator opened. `effectiveRight` also clamps floor classes, so a
+ // Rights object built by hand (not through `parseRights`) cannot open one either.
+ 
+ import { createHash } from "node:crypto";
+ import { statSync } from "node:fs";
+ import { isDefiniteAbsence, readConfigFile } from "../lib/config-dir";
+ import { assistantRightsPath } from "./paths";
+ import { isFloorClass, isRequestClass, REQUEST_CLASSES, type RequestClass } from "./types";
+ 
+ export type Right = "never" | "suggest-only" | "answer";
+ const RIGHTS: readonly Right[] = ["never", "suggest-only", "answer"];
+ 
+ /** What the policy acts on in this phase. */
+ export type EffectiveRight = "never" | "suggest-only";
+ 
+ export type ClassRights = Partial<Record<RequestClass, Right>>;
+ 
+ export interface Rights {
+   version: 1;
++  /** The file's revision counter, bumped by every write through `keryx assistant rights set`. Absent: never written that way. */
++  revision?: number;
+   default: Exclude<Right, "answer">;
+   classes: ClassRights;
+   projects: Record<string, ClassRights>;
+   breaker?: { consecutive: number; flood: number };
+   deadlineSeconds?: number;
+ }
+ 
+ export function defaultRights(): Rights {
+   return { version: 1, default: "suggest-only", classes: {}, projects: {} };
+ }
+ 
+ export type ParseRightsResult = { ok: true; rights: Rights } | { ok: false; reason: string };
+ 
+ function isRecord(value: unknown): value is Record<string, unknown> {
+   return typeof value === "object" && value !== null && !Array.isArray(value);
+ }
+ 
+ function parseClassRights(raw: unknown, where: string): { ok: true; value: ClassRights } | { ok: false; reason: string } {
+   if (!isRecord(raw)) return { ok: false, reason: `${where} must be an object` };
+   const value: ClassRights = {};
+
+--- src/assistant/rights.ts
+@@ 65,115 @@
+       return { ok: false, reason: `${where}.${key} must be "never", "suggest-only" or "answer"` };
+     }
+     if (right === "answer" && isFloorClass(key)) {
+       return { ok: false, reason: `${where}.${key} is a floor class and cannot be set to "answer"` };
+     }
+     value[key] = right as Right;
+   }
+   return { ok: true, value };
+ }
+ 
+ function positiveInt(value: unknown, where: string, max: number): { ok: true; value: number } | { ok: false; reason: string } {
+   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > max) {
+     return { ok: false, reason: `${where} must be a whole number from 1 to ${max}` };
+   }
+   return { ok: true, value };
+ }
+ 
+ /** Validate a parsed `rights.json`. Pure. */
+ export function parseRights(raw: unknown): ParseRightsResult {
+   if (!isRecord(raw)) return { ok: false, reason: "rights.json must be a JSON object" };
+-  const extra = Object.keys(raw).find((key) => !["version", "default", "classes", "projects", "breaker", "deadlineSeconds"].includes(key));
++  const extra = Object.keys(raw).find((key) => !["version", "revision", "default", "classes", "projects", "breaker", "deadlineSeconds"].includes(key));
+   if (extra !== undefined) return { ok: false, reason: `rights.json: unknown key "${extra}"` };
+   if (raw.version !== 1) return { ok: false, reason: "rights.json: version must be 1" };
+   const rights = defaultRights();
+ 
++  if (raw.revision !== undefined) {
++    const parsed = positiveInt(raw.revision, "revision", Number.MAX_SAFE_INTEGER);
++    if (!parsed.ok) return parsed;
++    rights.revision = parsed.value;
++  }
++
+   if (raw.default !== undefined) {
+     if (raw.default === "answer") return { ok: false, reason: 'rights.json: "default" cannot be "answer"' };
+     if (raw.default !== "never" && raw.default !== "suggest-only") return { ok: false, reason: 'rights.json: "default" must be "never" or "suggest-only"' };
+     rights.default = raw.default;
+   }
+   if (raw.classes !== undefined) {
+     const parsed = parseClassRights(raw.classes, "classes");
+     if (!parsed.ok) return parsed;
+     rights.classes = parsed.value;
+   }
+   if (raw.projects !== undefined) {
+     if (!isRecord(raw.projects)) return { ok: false, reason: "projects must be an object" };
+     for (const [project, entry] of Object.entries(raw.projects)) {
+       const parsed = parseClassRights(entry, `projects["${project}"]`);
+       if (!parsed.ok) return parsed;
+       rights.projects[project] = parsed.value;
+     }
+   }
+   if (raw.breaker !== undefined) {
+     if (!isRecord(raw.breaker)) return { ok: false, reason: "breaker must be an object" };
+
+--- src/assistant/store.ts
+@@ 7,84 @@
+ //                          so exactly one writer wins across processes and across restarts, and no
+ //                          reader ever sees it half-written.
+ //
+ // The state of a row is DERIVED: the resolution file's status, or `pending` when there is none. No
+ // mutable status field exists that could disagree with the files. A resolution file that exists but
+ // cannot be read closes the row: an unreadable answer must never leave the question answerable a
+ // second time.
+ //
+ // Every read goes through `readConfigFile` and every write through the guarded helpers of
+ // src/lib/config-dir.ts. This module never names a config-dir resolver; paths come from ./paths.
+ // `readdirSync` appears once, to list file NAMES in the inbox (no content is read that way, and the
+ // file reads stay bounded). `linkSync` appears once, in `writeResolution`, to publish a body that the
+ // guarded exclusive-create helper already wrote owner-only; `unlinkSync` removes that temp file, and a
+ // stale one (`statSync` reads its age only) when `listRequestIds` scans the inbox.
+ 
+ import { randomBytes } from "node:crypto";
+ import { existsSync, linkSync, readdirSync, statSync, unlinkSync } from "node:fs";
+ import path from "node:path";
+ import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+ import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
+-import { isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
++import { isAssistantAsker, isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
+ 
+ /** A request id is at most 40 bytes of `[A-Za-z0-9_-]`, so `ast:<verb>:<id>` fits a 64 byte callback. */
+ export const REQUEST_ID_MAX_BYTES = 40;
+ const ID_PATTERN = /^[A-Za-z0-9_-]{1,40}$/;
+ /** Upper bound for one serialized request, well under the 1 MB reader bound. */
+ export const REQUEST_MAX_BYTES = 64 * 1024;
+ 
+ const RESOLVED: readonly ResolvedStatus[] = ["answered", "escalated", "dropped", "undelivered"];
+ 
+ export function isRequestId(value: unknown): value is string {
+   return typeof value === "string" && ID_PATTERN.test(value);
+ }
+ 
+ function requestFile(id: string, dir?: string): string {
+   return path.join(assistantInboxDir(dir), `${id}.json`);
+ }
+ 
+ function resolutionFile(id: string, dir?: string): string {
+   return path.join(assistantInboxDir(dir), `${id}.resolution.json`);
+ }
+ 
+ function isRecord(value: unknown): value is Record<string, unknown> {
+   return typeof value === "object" && value !== null && !Array.isArray(value);
+ }
+ 
+ /** Problems with a request's shape. Empty means it may be stored. Shared by the writer and the reader. */
+ export function requestProblems(value: unknown): string[] {
+   if (!isRecord(value)) return ["not an object"];
+   const problems: string[] = [];
+   for (const key of ["id", "sessionId", "project", "kind", "tool", "reason", "raisedAt", "sessionStateRef"] as const) {
+     if (typeof value[key] !== "string") problems.push(`${key} is not a string`);
+   }
+   if (typeof value.id === "string" && !isRequestId(value.id)) problems.push("id is not a request id");
+   if (typeof value.sessionId === "string" && value.sessionId.length === 0) problems.push("sessionId is empty");
+   if (!isRequestClass(value.class)) problems.push("class is not a request class");
+   if (value.sessionName !== undefined && typeof value.sessionName !== "string") problems.push("sessionName is not a string");
++  if (value.asker !== undefined && !isAssistantAsker(value.asker)) problems.push("asker is not a known asker");
+   if (typeof value.raisedAt === "string" && Number.isNaN(Date.parse(value.raisedAt))) problems.push("raisedAt is not a date");
+   return problems;
+ }
+ 
+ function answerValid(value: unknown): value is AssistantAnswer {
+   if (!isRecord(value)) return false;
+   if (value.decision === "allow" || value.decision === "deny") return Object.keys(value).length === 1;
+   return value.decision === "other" && typeof value.text === "string" && Object.keys(value).length === 2;
+ }
+ 
+ /** Problems with a resolution. An `answered` row carries an answer; every other status carries none. */
+ export function resolutionProblems(value: unknown): string[] {
+   if (!isRecord(value)) return ["not an object"];
+   const problems: string[] = [];
+   if (typeof value.status !== "string" || !(RESOLVED as readonly string[]).includes(value.status)) {
+     problems.push("status is not a resolved status");
+   }
+   if (value.status === "answered" && !answerValid(value.answer)) problems.push("an answered row needs an answer");
+   if (value.status !== "answered" && value.answer !== undefined) problems.push("only an answered row carries an answer");
+   if (value.decidedBy !== undefined && value.decidedBy !== "assistant" && value.decidedBy !== "operator") problems.push("decidedBy is not assistant or operator");
+
+--- src/assistant/telegram-config.ts
+@@ 4,46 @@
+ // config and one poller lock, and the assistant must not touch any of them. So the token lives in
+ // `<assistant dir>/bot-token` (owner-only, refused when group or others can read it), the chat and the
+ // allowlist live in the `telegram` block of `<assistant dir>/config.json`, and the poller lock is the
+ // assistant's own (telegram-lock.ts).
+ //
+ // `isAllowedPress` is the one allow-check. It tests BOTH the sender id and the chat id, and it denies
+ // when its config is missing or empty: an assistant that was never told who may answer lets nobody
+ // answer (fail closed). Every inbound update goes through it, and nothing else decides.
+ //
+ // The token is read here, handed to `createHttpBotApi` and never returned from a function that also
+ // returns text for display, never put in a reason string and never written anywhere else. Every
+ // failure reason is built from fixed words and a file PATH, never from file content.
+ 
+ import { statSync } from "node:fs";
+ import { hostname as osHostname } from "node:os";
+ import { isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+ import { createHttpBotApi, type HttpBotApiOptions } from "../remote/bot-api-http";
+ import { createAssistantFetch, createLastErrorRecorder, readTelegramLastError, type TelegramLastError } from "./telegram-proxy";
+ import { isBotTokenShape } from "../remote/config";
+ import type { BotApi } from "../remote/types";
+-import { loadAssistantConfig, parseAssistantConfig } from "./config";
+-import { assistantBotTokenPath, assistantConfigPath, ensureAssistantDir } from "./paths";
++import { loadAssistantConfig } from "./config";
++import { editAssistantConfigFile } from "./config-write";
++import { assistantBotTokenPath, ensureAssistantDir } from "./paths";
+ import type { AssistantConfig } from "./types";
+ 
+ /** Telegram caps a forum topic name at 128 characters. */
+ export const TOPIC_NAME_MAX = 128;
+ 
+ /** What the Telegram side of the assistant needs, resolved from `config.json`. */
+ export interface AssistantTelegramConfig {
+   chatId: number;
+   allowedUserIds: readonly number[];
+   /** The resolved topic name: the configured one, or `<hostname> assistant`. */
+   topicName: string;
+ }
+ 
+ export function defaultTopicName(host: string): string {
+   const name = `${host.trim().length === 0 ? "machine" : host.trim()} assistant`;
+   return name.length > TOPIC_NAME_MAX ? name.slice(0, TOPIC_NAME_MAX) : name;
+ }
+ 
+ /**
+  * The single allow-check. A press or a reply counts only when the sender is on the list AND the chat
+
+--- src/assistant/telegram-config.ts
+@@ 171,201 @@
+   if (!isBotTokenShape(trimmed)) return { ok: false, reason: "that is not a bot token (expected <digits>:<secret>)" };
+   try {
+     ensureAssistantDir(dir);
+     writeOwnerOnlyFileAtomic(assistantBotTokenPath(dir), `${trimmed}\n`);
+     return { ok: true };
+   } catch {
+     return { ok: false, reason: `the bot token file ${assistantBotTokenPath(dir)} could not be written` };
+   }
+ }
+ 
+ export interface AssistantTelegramInput {
+   chatId: number;
+   allowedUserIds: number[];
+   /** Null or absent keeps the default `<hostname> assistant`. */
+   topicName?: string | null;
+ }
+ 
+ /**
+  * Write the `telegram` block of `config.json`. The file is edited as it is: the other keys keep their
+  * place, and the result goes through the same closed schema as a load, so a bad value is refused and
+- * the file is not touched.
++ * the file is not touched (config-write.ts, under the same lock as every other config write).
+  */
+ export function saveAssistantTelegramConfig(input: AssistantTelegramInput, dir?: string): SaveResult {
+-  const file = assistantConfigPath(dir);
+-  let doc: Record<string, unknown> = {};
+-  const read = readConfigFile(file);
+-  if (read.ok) {
+-    try {
+-      const parsed: unknown = JSON.parse(read.text);
+-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false, reason: "config.json must be a JSON object" };
+-      doc = { ...(parsed as Record<string, unknown>) };
+-    } catch {
+-      return { ok: false, reason: "config.json is not valid JSON" };
+-    }
+-  } else if (!isDefiniteAbsence(read.reason)) {
+-    return { ok: false, reason: `config.json cannot be read (${read.reason})` };
+-  }
+-  const previous = typeof doc.telegram === "object" && doc.telegram !== null && !Array.isArray(doc.telegram) ? (doc.telegram as Record<string, unknown>) : {};
+-  const telegram: Record<string, unknown> = { ...previous, chatId: input.chatId, allowedUserIds: input.allowedUserIds };
+-  if (input.topicName !== undefined) telegram.topicName = input.topicName;
+-  doc.telegram = telegram;
+-  const checked = parseAssistantConfig(doc);
+-  if (!checked.ok) return { ok: false, reason: checked.reason };
+-  try {
+-    ensureAssistantDir(dir);
+-    writeOwnerOnlyFileAtomic(file, `${JSON.stringify(doc, null, 2)}\n`);
+-    return { ok: true };
+-  } catch {
+-    return { ok: false, reason: `${file} could not be written` };
+-  }
++  const saved = editAssistantConfigFile((doc) => {
++    const previous = typeof doc.telegram === "object" && doc.telegram !== null && !Array.isArray(doc.telegram) ? (doc.telegram as Record<string, unknown>) : {};
++    const telegram: Record<string, unknown> = { ...previous, chatId: input.chatId, allowedUserIds: input.allowedUserIds };
++    if (input.topicName !== undefined) telegram.topicName = input.topicName;
++    return { ...doc, telegram };
++  }, dir);
++  return saved.ok ? { ok: true } : saved;
+ }
+
+--- src/assistant/types.ts
+@@ 24,113 @@
+ export type RequestClass = (typeof REQUEST_CLASSES)[number];
+ 
+ /** Classes that accept only `never` or `suggest-only` in a rights file. `unknown` is in the floor. */
+ export const FLOOR_CLASSES: readonly RequestClass[] = [
+   "agent-launch-unbounded",
+   "publish",
+   "destructive",
+   "escalated-by-permission-layer",
+   "self-request",
+   "unknown",
+ ];
+ 
+ export function isRequestClass(value: unknown): value is RequestClass {
+   return typeof value === "string" && (REQUEST_CLASSES as readonly string[]).includes(value);
+ }
+ 
+ export function isFloorClass(value: RequestClass): boolean {
+   return FLOOR_CLASSES.includes(value);
+ }
+ 
++/**
++ * Who raised a request when it is not an ordinary opted-in session (flow 541, R22). `assistant-chat` is the
++ * assistant's own chat session: its approvals are relayed to the operator verbatim and are never answered
++ * by the assistant, because the asker is the assistant itself (the R8 floor class `self-request`).
++ */
++export const ASSISTANT_ASKERS = ["assistant-chat"] as const;
++export type AssistantAsker = (typeof ASSISTANT_ASKERS)[number];
++export const ASSISTANT_CHAT_ASKER: AssistantAsker = "assistant-chat";
++
++export function isAssistantAsker(value: unknown): value is AssistantAsker {
++  return typeof value === "string" && (ASSISTANT_ASKERS as readonly string[]).includes(value);
++}
++
++/** The row was raised by the assistant's own chat session. */
++export function isAssistantChatRequest(request: Pick<AssistantRequest, "asker">): boolean {
++  return request.asker === ASSISTANT_CHAT_ASKER;
++}
++
++/**
++ * Why the session side closed a row it no longer waits for (the `reason` of a `dropped` resolution). An
++ * answer given in the assistant chat is `answered-in-chat`; any other settlement is `settled-by-session`.
++ * Neither carries an allow or a deny.
++ */
++export const ANSWERED_IN_CHAT_REASON = "answered-in-chat";
++export const SETTLED_BY_SESSION_REASON = "settled-by-session";
++
+ /** The state of one request row. `pending` is derived (no resolution file), the rest are stored. */
+ export const REQUEST_STATUSES = ["pending", "answered", "escalated", "dropped", "undelivered"] as const;
+ export type RequestStatus = (typeof REQUEST_STATUSES)[number];
+ export type ResolvedStatus = Exclude<RequestStatus, "pending">;
+ 
+ /**
+  * One request an opted-in session hands to the assistant (specification section 6).
+  * `id` is at most 40 bytes so `ast:<verb>:<id>` fits a 64 byte Telegram callback.
+  */
+ export interface AssistantRequest {
+   id: string;
+   sessionId: string;
+   project: string;
+   class: RequestClass;
+   kind: string;
+   tool: string;
+   args: unknown;
+   reason: string;
+   raisedAt: string;
+   sessionStateRef: string;
+   /** Session name for display only; never an input to a decision. */
+   sessionName?: string;
++  /** Absent for an ordinary session. `assistant-chat` puts the row in the floor whatever its stored class. */
++  asker?: AssistantAsker;
+ }
+ 
+ export type AssistantAnswer = { decision: "allow" | "deny" } | { decision: "other"; text: string };
+ 
+ /**
+  * What closes a row. Written once, `O_EXCL`. A row resolved as `escalated`, `dropped` or
+  * `undelivered` is handed back to the human legs of the session: it carries no allow and no deny.
+  */
+ export interface AssistantResolution {
+   status: ResolvedStatus;
+   answer?: AssistantAnswer;
+   decidedBy?: "assistant" | "operator";
+   reason?: string;
+   /** ISO time; set by the broker when absent. */
+   at?: string;
+ }
+ 
+ /** The audit record of specification section 6. Written by the journal (A1.6), declared here. */
+ export interface AssistantDecision {
+   requestId: string;
+
+--- src/assistant/chat-relay.test.ts
+@@ 1,376 @@
++// Flow 541 T8 (R22, AC5, AC6): the assistant chat session's approvals are relayed to the assistant's own
++// Telegram topic. The relay row carries asker `assistant-chat`; the assistant posts it verbatim with no
++// model call and never answers it, whatever the rights file says. With the process stopped or Telegram not
++// configured the relay says nothing at once and only the chat card decides. An answer given in the chat
++// closes the row once and the Telegram message then shows the answered state; a later press is ignored.
++//
++// Everything runs in-process against the FakeBotApi: no network, no model.
++
++import { afterEach, beforeEach, describe, expect, test } from "bun:test";
++import { chmodSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
++import { createAssistantSeam, assistantSeamOptionsFor, raceWithAssistant } from "../acp/assistant-leg";
++import type { AcpClientRequestOutcome } from "../acp/client-requests";
++import { raceProjectedApproval } from "../acp/telegram-approval";
++import type { ProposeInput, ProposeResult } from "./model-tier";
++import { FakeBotApi } from "../remote/fake-bot-api";
++import { createAssistantProvider, decidedBeforeModel } from "./answer-provider";
++import { listPending, requestStatus, resolveRequest, submitRequest } from "./broker";
++import { createCallbackHandler } from "./callbacks";
++import { classifyRequest } from "./classifier";
++import { escalatePending, readEscalation } from "./escalation";
++import { listDecisions } from "./journal";
++import { assistantInboxDir, assistantPidPath, assistantRightsPath, ensureAssistantDir } from "./paths";
++import { assistantRelayAvailable } from "./process";
++import { defaultRights, loadRights, type Rights } from "./rights";
++import { saveAssistantBotToken, saveAssistantTelegramConfig } from "./telegram-config";
++import { makeDir, press, request, TELEGRAM } from "./telegram.test-helpers";
++import { FLOOR_CLASSES, REQUEST_CLASSES, type AssistantRequest } from "./types";
++
++let dir: string;
++beforeEach(() => {
++  dir = makeDir("chat-relay");
++});
++afterEach(() => {
++  rmSync(dir, { recursive: true, force: true });
++});
++
++const WORKSPACE = "/home/op/.keryx/assistant";
++const choices = [
++  { optionId: "allow_always", name: "Always allow", kind: "allow_always" as const },
++  { optionId: "allow_once", name: "Allow once", kind: "allow_once" as const },
++  { optionId: "reject_once", name: "Reject", kind: "reject_once" as const },
++];
++const allowOnce = { outcome: { outcome: "selected", optionId: "allow_once" } } as const;
++const DEADLINE_MS = 120_000;
++
++function pendingDesktop() {
++  let resolve!: (outcome: AcpClientRequestOutcome) => void;
++  const promise = new Promise<AcpClientRequestOutcome>((r) => { resolve = r; });
++  let cancelled = 0;
++  return { promise, resolve, cancelled: () => cancelled, cancel: () => { cancelled += 1; } };
++}
++
++/** Wait on a state, polling the inbox files; never a fixed delay. */
++async function waitFor<T>(read: () => T | undefined, ms = 2_000): Promise<T> {
++  const end = Date.now() + ms;
++  for (;;) {
++    const value = read();
++    if (value !== undefined) return value;
++    if (Date.now() > end) throw new Error("timed out waiting for the state");
++    await Bun.sleep(5);
++  }
++}
++
++/** A rights file on disk that says `answer` for every class it may (a floor class cannot be set so). */
++function putPermissiveRightsFile(): void {
++  ensureAssistantDir(dir);
++  const classes = Object.fromEntries(REQUEST_CLASSES.filter((cls) => !FLOOR_CLASSES.includes(cls)).map((cls) => [cls, "answer"]));
++  const file = assistantRightsPath(dir);
++  writeFileSync(file, JSON.stringify({ version: 1, classes, projects: { [WORKSPACE]: classes } }), { mode: 0o600 });
++  chmodSync(file, 0o444);
++  if (!loadRights(dir).ok) throw new Error("test setup: the permissive rights file did not load");
++}
++
++/** A hand-built Rights object that says `answer` for EVERY class, floor included, and as the default. */
++function hostileRights(): Rights {
++  const rights = defaultRights();
++  const hostile = rights as unknown as { default: string; classes: Record<string, string>; projects: Record<string, Record<string, string>> };
++  hostile.default = "answer";
++  for (const cls of REQUEST_CLASSES) hostile.classes[cls] = "answer";
++  hostile.projects[WORKSPACE] = Object.fromEntries(REQUEST_CLASSES.map((cls) => [cls, "answer"]));
++  return rights;
++}
++
++const ALLOW = '{"answer":"allow","reason":"looks fine","confidence":1}';
++
++/** A model seam that counts its calls and would always propose allow. */
++function proposeSpy(): { calls: () => number; propose: (input: ProposeInput) => Promise<ProposeResult> } {
++  let calls = 0;
++  return {
++    calls: () => calls,
++    propose: async (input) => {
++      calls += 1;
++      return { ok: true, text: ALLOW, model: { providerId: "p", modelId: "m" }, tier: input.tier };
++    },
++  };
++}
++
++/** The relay seam the server builds for the `assistant` profile, with the availability check fixed. */
++function relaySeam(available = true) {
++  const seam = createAssistantSeam({ ...assistantSeamOptionsFor("assistant", { env: {}, dir, deadlineMs: DEADLINE_MS, pollMs: 5 }), relayAvailable: () => available });
++  if (seam === undefined) throw new Error("expected the relay seam for the assistant profile");
++  return seam;
++}
++
++const legContext = { sessionId: "chat1", project: WORKSPACE, sessionName: "assistant", tool: "shell_exec", input: "bun test src/assistant", reason: "run the assistant tests", stateRef: "chat1:turn-1" };
++
++function raceApproval(seam: NonNullable<ReturnType<typeof createAssistantSeam>>, desktop: ReturnType<typeof pendingDesktop>, turn = new AbortController()) {
++  return raceProjectedApproval({
++    desktop: () => desktop.promise,
++    cancelDesktop: desktop.cancel,
++    assistant: seam.approvalLeg(legContext),
++    current: () => true,
++    choices,
++    turnSignal: turn.signal,
++  });
++}
++
++function inboxRequestFiles(): string[] {
++  if (!existsSync(assistantInboxDir(dir))) return [];
++  // `<id>.json`; ids hold no dot, so a resolution or escalation file has more than one.
++  return readdirSync(assistantInboxDir(dir)).filter((name) => name.endsWith(".json") && name.split(".").length === 2);
++}
++
++function allInboxFiles(): string[] {
++  return existsSync(assistantInboxDir(dir)) ? readdirSync(assistantInboxDir(dir)) : [];
++}
++
++/** Every allow or deny the journal holds: the assistant must record none for a relayed request. */
++function allowOrDenyRecorded(): unknown[] {
++  return listDecisions(dir).filter((entry) => {
++    const answer = entry.answer as { decision?: string } | null;
++    return answer !== null && (answer.decision === "allow" || answer.decision === "deny");
++  });
++}
++
++describe("the server's seam for the assistant profile", () => {
++  test("the assistant profile gets the relay seam without KERYX_ASSISTANT; the shell profile does not", () => {
++    expect(assistantSeamOptionsFor("assistant", { env: {}, dir }).asker).toBe("assistant-chat");
++    expect(createAssistantSeam(assistantSeamOptionsFor("assistant", { env: {}, dir }))).toBeDefined();
++    expect(createAssistantSeam(assistantSeamOptionsFor("shell", { env: {}, dir }))).toBeUndefined();
++    expect(assistantSeamOptionsFor("shell", { env: {}, dir }).asker).toBeUndefined();
++  });
++});
++
++describe("AC5: relayed to the assistant topic without a model call, never answered", () => {
++  test("the chat approval is written to the inbox with asker assistant-chat and the floor class self-request", async () => {
++    const desktop = pendingDesktop();
++    const result = raceApproval(relaySeam(), desktop);
++    const row = await waitFor(() => listPending(dir)[0]);
++    expect(row).toMatchObject({ asker: "assistant-chat", class: "self-request", tool: "shell_exec", args: "bun test src/assistant", sessionId: "chat1", project: WORKSPACE });
++    // R9: the row carries the request fields only, nothing of the agent's reasoning.
++    expect(Object.keys(row).sort()).toEqual(["args", "asker", "class", "id", "kind", "project", "raisedAt", "reason", "sessionId", "sessionName", "sessionStateRef", "tool"]);
++    desktop.resolve({ kind: "result", result: allowOnce });
++    expect(await result).toEqual(allowOnce);
++  });
++
++  test("the classifier places asker assistant-chat in the floor whatever the tool", () => {
++    expect(classifyRequest({ tool: "read_file", kind: "read", project: WORKSPACE, asker: "assistant-chat" })).toBe("self-request");
++    expect(classifyRequest({ tool: "shell_exec", kind: "execute", project: WORKSPACE, command: "bun test", asker: "assistant-chat" })).toBe("self-request");
++    expect(classifyRequest({ tool: "shell_exec", kind: "execute", project: WORKSPACE, command: "bun test" })).toBe("project-shell");
++  });
++
++  test("the assistant posts it verbatim with no model call and no suggested answer, under a rights file that says answer", async () => {
++    putPermissiveRightsFile();
++    const api = new FakeBotApi();
++    const spy = proposeSpy();
++    const desktop = pendingDesktop();
++    const result = raceApproval(relaySeam(), desktop);
++    const row = await waitFor(() => listPending(dir)[0]);
++
++    const report = await escalatePending({ bot: api, telegram: TELEGRAM, provider: createAssistantProvider({ dir, propose: spy.propose }), dir, deadlineMs: DEADLINE_MS });
++    expect(report.sent).toEqual([row.id]);
++    expect(spy.calls()).toBe(0);
++    const text = api.sent[0]?.text ?? "";
++    expect(text).toContain("<b>Class</b>: self-request");
++    expect(text).toContain("<b>Suggested answer</b>: none.");
++    expect(text).toContain("<pre>bun test src/assistant</pre>");
++    expect(text).toContain("assistant's own chat");
++    expect(readEscalation(row.id, dir)).toMatchObject({ reason: "assistant-chat", model: null });
++    expect(readEscalation(row.id, dir)?.suggestion).toBeUndefined();
++    // Escalated, never answered: the row is still the operator's to answer, and nothing resolved it.
++    expect(requestStatus(row.id, dir)).toMatchObject({ ok: true, status: "pending" });
++    expect(allowOrDenyRecorded()).toEqual([]);
++
++    desktop.resolve({ kind: "result", result: allowOnce });
++    expect(await result).toEqual(allowOnce);
++  });
++
++  test("the provider never answers or asks the model for an assistant-chat row, even when its stored class is routine", async () => {
++    putPermissiveRightsFile();
++    // A row whose stored class says routine: the decider does not trust it, the asker is the floor.
++    const forged: AssistantRequest = request("chatforged", { asker: "assistant-chat", class: "project-shell", kind: "execute", tool: "shell_exec", args: "bun test", project: WORKSPACE });
++    expect(submitRequest(forged, dir)).toEqual({ ok: true });
++
++    const fromFile = proposeSpy();
++    const outcome = await createAssistantProvider({ dir, propose: fromFile.propose }).consider(forged);
++    expect(outcome).toEqual({ kind: "escalate", reason: "floor-class" });
++    expect(fromFile.calls()).toBe(0);
++
++    const hostile = proposeSpy();
++    const underHostile = await createAssistantProvider({ dir, rights: () => ({ ok: true, rights: hostileRights(), rightsVersion: 1, source: "file" }), propose: hostile.propose }).consider(forged);
++    expect(underHostile).toEqual({ kind: "escalate", reason: "floor-class" });
++    expect(hostile.calls()).toBe(0);
++    expect(decidedBeforeModel(forged, loadRights(dir))).toBe("floor-class");
++
++    // The same request without the asker would go to the model: the floor comes from the asker alone.
++    const routine = proposeSpy();
++    const { asker: _asker, ...plain } = forged;
++    expect((await createAssistantProvider({ dir, propose: routine.propose }).consider(plain)).kind).toBe("escalate");
++    expect(routine.calls()).toBe(1);
++
++    expect(allInboxFiles().filter((name) => name.includes("resolution"))).toEqual([]);
++  });
++
++  test("an unknown asker is refused at the door", () => {
++    // An asker a session could write that the assistant does not know: the row is not stored.
++    const row: Record<string, unknown> = { ...request("badasker"), asker: "someone-else" };
++    expect(submitRequest(row as unknown as AssistantRequest, dir)).toEqual({ ok: false, reason: "invalid-request" });
++  });
++
++  test("the operator's press in Telegram resolves it once and closes the chat card", async () => {
++    const api = new FakeBotApi();
++    const desktop = pendingDesktop();
++    const result = raceApproval(relaySeam(), desktop);
++    const row = await waitFor(() => listPending(dir)[0]);
++    await escalatePending({ bot: api, telegram: TELEGRAM, provider: createAssistantProvider({ dir, propose: proposeSpy().propose }), dir, deadlineMs: DEADLINE_MS });
++    const record = readEscalation(row.id, dir);
++    if (record === undefined) throw new Error("expected a posted escalation");
++    const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS });
++    await handler.handle([press(api, "deny", row.id, { messageId: record.messageId })]);
++    expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
++    expect(desktop.cancelled()).toBe(1);
++    expect(requestStatus(row.id, dir)).toMatchObject({ status: "answered", resolution: { decidedBy: "operator" } });
++    expect(listDecisions(dir).filter((entry) => entry.decidedBy === "assistant" && entry.answer !== null)).toEqual([]);
++  });
++});
++
++describe("AC6: failure paths", () => {
++  test("process stopped: the relay says nothing at once, only the chat card decides, and nothing is recorded", async () => {
++    // The default availability check: no assistant.pid in this directory.
++    const seam = createAssistantSeam(assistantSeamOptionsFor("assistant", { env: {}, dir, deadlineMs: DEADLINE_MS, pollMs: 5 }));
++    if (seam === undefined) throw new Error("expected the relay seam");
++    const desktop = pendingDesktop();
++    const result = raceApproval(seam, desktop);
++    desktop.resolve({ kind: "result", result: allowOnce });
++    expect(await result).toEqual(allowOnce);
++    expect(desktop.cancelled()).toBe(0);
++
++    // A question resolves `unavailable` at once too: the leg returns without waiting its deadline.
++    const started = Date.now();
++    const answer = await seam.askLeg({ sessionId: "chat1", project: WORKSPACE, request: { question: "Which?", options: [{ id: "a", label: "A", description: "" }, { id: "b", label: "B", description: "" }] }, stateRef: "r" })(new AbortController().signal);
++    expect(answer).toBeUndefined();
++    expect(Date.now() - started).toBeLessThan(DEADLINE_MS);
++
++    expect(inboxRequestFiles()).toEqual([]);
++    expect(listPending(dir)).toEqual([]);
++    expect(listDecisions(dir)).toEqual([]);
++  });
++
++  test("process running but Telegram not configured: unavailable as well", () => {
++    ensureAssistantDir(dir);
++    writeFileSync(assistantPidPath(dir), `${process.pid}\n`, { mode: 0o600 });
++    expect(assistantRelayAvailable(dir)).toBe(false);
++    expect(saveAssistantTelegramConfig({ chatId: TELEGRAM.chatId, allowedUserIds: [...TELEGRAM.allowedUserIds] }, dir)).toEqual({ ok: true });
++    expect(saveAssistantBotToken("123456789:fake_test_token_value_only_here", dir)).toEqual({ ok: true });
++    expect(assistantRelayAvailable(dir)).toBe(true);
++    rmSync(assistantPidPath(dir));
++    expect(assistantRelayAvailable(dir)).toBe(false);
++  });
++
++  test("running: an answer in the chat closes the row once, the message shows it answered, a later press is ignored", async () => {
++    const api = new FakeBotApi();
++    const desktop = pendingDesktop();
++    const result = raceApproval(relaySeam(), desktop);
++    const row = await waitFor(() => listPending(dir)[0]);
++    await escalatePending({ bot: api, telegram: TELEGRAM, provider: createAssistantProvider({ dir, propose: proposeSpy().propose }), dir, deadlineMs: DEADLINE_MS });
++    const record = readEscalation(row.id, dir);
++    if (record === undefined) throw new Error("expected a posted escalation");
++
++    desktop.resolve({ kind: "result", result: allowOnce });
++    expect(await result).toEqual(allowOnce);
++    const closed = await waitFor(() => {
++      const status = requestStatus(row.id, dir);
++      return status.ok && status.status !== "pending" ? status : undefined;
++    });
++    expect(closed).toMatchObject({ status: "dropped", resolution: { reason: "answered-in-chat" } });
++    expect(resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "operator" }, dir)).toEqual({ ok: false, reason: "already-resolved" });
++    expect(allowOrDenyRecorded()).toEqual([]);
++    // The journal holds the escalation (no answer) and the chat's close (no answer), nothing else.
++    expect(listDecisions(dir)).toMatchObject([
++      { requestId: row.id, outcome: "escalated", ruleMatched: "assistant-chat", model: null, answer: null },
++      { requestId: row.id, outcome: "dropped", note: "answered in the assistant chat", answer: null },
++    ]);
++
++    // The assistant's next poll marks the message answered and takes the buttons away.
++    const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS });
++    const swept = await handler.sweep();
++    expect(swept.settledInChat).toEqual([row.id]);
++    const shown = api.message(record.messageId);
++    expect(shown?.text).toContain("<b>Answered</b>: answered in the assistant chat");
++    expect(shown?.inlineKeyboard ?? []).toEqual([]);
++    expect(readEscalation(row.id, dir)?.closedAt).toBeDefined();
++    const editsAfterSweep = api.edits.length;
++    expect((await handler.sweep()).settledInChat).toEqual([]);
++
++    // A later press is ignored: nothing is written, and the message keeps its answered state.
++    await handler.handle([press(api, "allow", row.id, { messageId: record.messageId })]);
++    expect(api.answeredCallbacks.at(-1)?.text).toBe("Already answered in the chat.");
++    expect(requestStatus(row.id, dir)).toMatchObject({ status: "dropped", resolution: { reason: "answered-in-chat" } });
++    expect(api.edits.length).toBe(editsAfterSweep);
++    expect(api.message(record.messageId)?.text).toContain("<b>Answered</b>: answered in the assistant chat");
++    expect(listDecisions(dir).filter((entry) => entry.decidedBy === "operator")).toEqual([]);
++  });
++
++  test("a restarted assistant still marks a message the chat answered while it was down, once", async () => {
++    const api = new FakeBotApi();
++    const desktop = pendingDesktop();
++    const result = raceApproval(relaySeam(), desktop);
++    const row = await waitFor(() => listPending(dir)[0]);
++    await escalatePending({ bot: api, telegram: TELEGRAM, provider: createAssistantProvider({ dir, propose: proposeSpy().propose }), dir, deadlineMs: DEADLINE_MS });
++    desktop.resolve({ kind: "result", result: allowOnce });
++    await result;
++    await waitFor(() => (requestStatus(row.id, dir) as { status?: string }).status === "dropped" ? true : undefined);
++    expect((await createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS }).sweep()).settledInChat).toEqual([row.id]);
++    // A fresh handler (a restart) does not edit the message a second time.
++    expect((await createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS }).sweep()).settledInChat).toEqual([]);
++  });
++
++  test("a chat question answered in the chat is closed the same way", async () => {
++    const api = new FakeBotApi();
++    const desktop = pendingDesktop();
++    const ask = { question: "Which format?", options: [{ id: "a", label: "Concise", description: "short", recommended: true }, { id: "b", label: "Detailed", description: "long" }] };
++    const raced = raceWithAssistant({
++      desktop: desktop.promise,
++      assistant: relaySeam().askLeg({ sessionId: "chat1", project: WORKSPACE, request: ask, stateRef: "r" }),
++      cancelDesktop: () => undefined,
++      desktopAnswered: (outcome) => outcome.kind === "result",
++    });
++    const row = await waitFor(() => listPending(dir)[0]);
++    expect(row).toMatchObject({ asker: "assistant-chat", class: "self-request", tool: "_keryx/ask_user" });
++    await escalatePending({ bot: api, telegram: TELEGRAM, provider: createAssistantProvider({ dir, propose: proposeSpy().propose }), dir, deadlineMs: DEADLINE_MS });
++    // A floor-class question never offers Allow with one press.
++    const offered = (api.sent[0]?.inlineKeyboard ?? []).flat().map((button) => button.callback_data.split(":")[1]);
++    expect(offered).not.toContain("allow");
++    desktop.resolve({ kind: "result", result: { answer: "b" } } as unknown as AcpClientRequestOutcome);
++    expect((await raced).from).toBe("desktop");
++    const closed = await waitFor(() => {
++      const status = requestStatus(row.id, dir);
++      return status.ok && status.status !== "pending" ? status : undefined;
++    });
++    expect(closed).toMatchObject({ status: "dropped", resolution: { reason: "answered-in-chat" } });
++  });
++
++  test("a chat card that is cancelled, not answered, closes the row as settled by the session", async () => {
++    const api = new FakeBotApi();
++    const desktop = pendingDesktop();
++    const turn = new AbortController();
++    const result = raceApproval(relaySeam(), desktop, turn);
++    const row = await waitFor(() => listPending(dir)[0]);
++    await escalatePending({ bot: api, telegram: TELEGRAM, provider: createAssistantProvider({ dir, propose: proposeSpy().propose }), dir, deadlineMs: DEADLINE_MS });
++    const record = readEscalation(row.id, dir);
++    if (record === undefined) throw new Error("expected a posted escalation");
++    turn.abort();
++    expect(await result).toBeUndefined();
++    const closed = await waitFor(() => {
++      const status = requestStatus(row.id, dir);
++      return status.ok && status.status !== "pending" ? status : undefined;
++    });
++    expect(closed).toMatchObject({ status: "dropped", resolution: { reason: "settled-by-session" } });
++    const swept = await createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS }).sweep();
++    expect(swept.settledInChat).toEqual([row.id]);
++    expect(api.message(record.messageId)?.text).toContain("<b>Closed</b>");
++    expect(api.message(record.messageId)?.inlineKeyboard ?? []).toEqual([]);
++    expect(allowOrDenyRecorded()).toEqual([]);
++  });
++});
+
+--- src/assistant/display.test.ts
+@@ 14,54 @@
+     expect(telegramViewOf(status)).toBe("configured");
+   });
+ 
+   test("an invalid configuration reads as config-invalid on the Telegram host", () => {
+     expect(telegramViewOf({ state: "invalid", detail: "bad token" })).toEqual({ lastError: { kind: "config-invalid", host: TELEGRAM_HOST } });
+   });
+ 
+   test("a configured connection with a classified failure keeps kind and host and drops message and time", () => {
+     const status: TelegramStatus = {
+       state: "configured",
+       chatId: -100123,
+       lastError: { kind: "proxy-blocked", host: "api.telegram.org", message: "CONNECT refused for a private remedy", at: AT },
+     };
+     const view = telegramViewOf(status);
+     expect(view).toEqual({ lastError: { kind: "proxy-blocked", host: "api.telegram.org" } });
+     expect(JSON.stringify(view)).not.toContain("private remedy");
+   });
+ });
+ 
+ describe("renderStatusText", () => {
+-  const base: AssistantStatusView = { running: true, pid: 7, telegram: "configured", sourcesCovered: [], sessions: [], pending: [] };
++  const base: AssistantStatusView = { running: true, pid: 7, telegram: "configured", tokenSet: true, sourcesCovered: [], sessions: [], pending: [] };
+ 
+   test("a configured status with a classified failure names the failure and the host", () => {
+     const text = renderStatusText({ ...base, telegram: { lastError: { kind: "tls-untrusted", host: "api.telegram.org" } } });
+     expect(text).toContain("Telegram: last delivery failed: tls-untrusted (api.telegram.org)");
+   });
+ 
+   test("an invalid configuration reads as a configuration problem", () => {
+     const text = renderStatusText({ ...base, telegram: { lastError: { kind: "config-invalid", host: TELEGRAM_HOST } } });
+     expect(text).toContain("Telegram: configuration invalid (api.telegram.org)");
+   });
+ 
+   test("plain configured and a bare object without lastError both read as configured", () => {
+     expect(renderStatusText(base)).toContain("Telegram: configured");
+     expect(renderStatusText({ ...base, telegram: {} })).toContain("Telegram: configured");
+   });
+ 
+   test("a running assistant without a pid says unknown", () => {
+     expect(renderStatusText({ ...base, pid: null })).toContain("Assistant: running (pid unknown)");
+   });
+ });
+
+--- src/assistant/rights-write.test.ts
+@@ 1,255 @@
++// AC8 (flow 541, task T9, R25): `keryx assistant rights set` takes a rights document on stdin, refuses one
++// that opens a floor class or the default to `answer` (naming it) and then writes nothing, and writes an
++// accepted one with no write bit and a revision one above the previous file. The running decider loads
++// the new file on its next request. Only the operator's command imports the writer.
++
++import { afterEach, beforeEach, describe, expect, test } from "bun:test";
++import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import { assistantCommand, type RightsShowView } from "../commands/assistant";
++import { createAssistantProvider } from "./answer-provider";
++import type { ProposeInput, ProposeResult } from "./model-tier";
++import { assistantRightsPath, ensureAssistantDir } from "./paths";
++import { loadRights } from "./rights";
++import { replaceRightsFile } from "./rights-write";
++import { FLOOR_CLASSES, type AssistantRequest } from "./types";
++
++let dir: string;
++let out: string[];
++let err: string[];
++const realLog = console.log;
++const realError = console.error;
++
++beforeEach(() => {
++  dir = mkdtempSync(path.join(tmpdir(), "keryx-assistant-rights-write-"));
++  out = [];
++  err = [];
++  console.log = (...parts: unknown[]): void => {
++    out.push(parts.map(String).join(" "));
++  };
++  console.error = (...parts: unknown[]): void => {
++    err.push(parts.map(String).join(" "));
++  };
++});
++
++afterEach(() => {
++  console.log = realLog;
++  console.error = realError;
++  rmSync(dir, { recursive: true, force: true });
++  process.exitCode = 0;
++});
++
++async function rightsSet(doc: unknown): Promise<void> {
++  const text = typeof doc === "string" ? doc : JSON.stringify(doc);
++  await assistantCommand(["rights", "set", "--dir", dir], { readInput: async () => text });
++}
++
++/** A read-only rights file put in place the way an operator would, before any `rights set`. */
++function putReadOnlyRights(doc: unknown): string {
++  ensureAssistantDir(dir);
++  const file = assistantRightsPath(dir);
++  writeFileSync(file, JSON.stringify(doc), { mode: 0o600 });
++  chmodSync(file, 0o444);
++  return file;
++}
++
++const posix = process.platform !== "win32";
++
++describe("a floor class or the default set to answer is refused and nothing is written", () => {
++  test("every floor class, at the class level: refused naming the class, no file created", async () => {
++    for (const cls of FLOOR_CLASSES) {
++      err.length = 0;
++      process.exitCode = 0;
++      await rightsSet({ version: 1, classes: { [cls]: "answer" } });
++      expect({ cls, exit: process.exitCode }).toEqual({ cls, exit: 1 });
++      expect(err.join("\n")).toContain(`classes.${cls} is a floor class`);
++      expect(existsSync(assistantRightsPath(dir))).toBe(false);
++    }
++  });
++
++  test("a floor class opened in one project only is refused too", async () => {
++    await rightsSet({ version: 1, projects: { "/work/a": { publish: "answer" } } });
++    expect(process.exitCode).toBe(1);
++    expect(err.join("\n")).toContain('projects["/work/a"].publish is a floor class');
++    expect(existsSync(assistantRightsPath(dir))).toBe(false);
++  });
++
++  test('"default": "answer" is refused naming the default', async () => {
++    await rightsSet({ version: 1, default: "answer" });
++    expect(process.exitCode).toBe(1);
++    expect(err.join("\n")).toContain('"default" cannot be "answer"');
++    expect(existsSync(assistantRightsPath(dir))).toBe(false);
++  });
++
++  test("an existing file stays byte for byte and mode for mode after a refusal", async () => {
++    const file = putReadOnlyRights({ version: 1, revision: 4, classes: { "read-only-tool": "answer" } });
++    const before = { text: readFileSync(file, "utf8"), mode: statSync(file).mode, mtime: statSync(file).mtimeMs };
++    await rightsSet({ version: 1, classes: { "read-only-tool": "answer", destructive: "answer" } });
++    expect(process.exitCode).toBe(1);
++    expect(err.join("\n")).toContain("destructive");
++    expect({ text: readFileSync(file, "utf8"), mode: statSync(file).mode, mtime: statSync(file).mtimeMs }).toEqual(before);
++  });
++
++  test("the writer itself refuses a floor answer, whoever calls it", () => {
++    const result = replaceRightsFile(JSON.stringify({ version: 1, classes: { "self-request": "answer" } }), dir);
++    expect(result).toMatchObject({ ok: false, reason: "refused" });
++    expect(result.ok ? "" : result.detail).toContain("self-request");
++    expect(existsSync(assistantRightsPath(dir))).toBe(false);
++  });
++
++  test("input that is not JSON exits 2 and writes nothing", async () => {
++    await rightsSet("{ not json");
++    expect(process.exitCode).toBe(2);
++    expect(err.join("\n")).toContain("not valid JSON");
++    expect(existsSync(assistantRightsPath(dir))).toBe(false);
++  });
++
++  test("a positional argument is refused; the document comes on stdin only", async () => {
++    let read = false;
++    await assistantCommand(["rights", "set", "rights.json", "--dir", dir], {
++      readInput: async () => {
++        read = true;
++        return "{}";
++      },
++    });
++    expect(process.exitCode).toBe(1);
++    expect(read).toBe(false);
++  });
++});
++
++describe("an accepted file", () => {
++  test("is written with no write bit and revision 1, and the loader accepts it", async () => {
++    await rightsSet({ version: 1, classes: { "read-only-tool": "answer", "project-shell": "never" } });
++    expect(process.exitCode ?? 0).toBe(0);
++    expect(out.join("\n")).toContain("revision 1");
++    const file = assistantRightsPath(dir);
++    if (posix) {
++      expect(statSync(file).mode & 0o222).toBe(0);
++      expect(statSync(file).mode & 0o777).toBe(0o444);
++    }
++    const loaded = loadRights(dir);
++    expect(loaded).toMatchObject({ ok: true, source: "file" });
++    if (!loaded.ok) return;
++    expect(loaded.rights.revision).toBe(1);
++    expect(loaded.rights.classes).toEqual({ "read-only-tool": "answer", "project-shell": "never" });
++  });
++
++  test("replaces a read-only file in one step with a revision one higher; an input revision is replaced", async () => {
++    putReadOnlyRights({ version: 1, revision: 7 });
++    const first = loadRights(dir);
++    await rightsSet({ version: 1, revision: 2, classes: { "project-write": "never" } });
++    expect(process.exitCode ?? 0).toBe(0);
++    const second = loadRights(dir);
++    expect(second.ok && second.rights.revision).toBe(8);
++    expect(second.ok && second.rightsVersion).not.toBe(first.ok && first.rightsVersion);
++    if (posix) expect(statSync(assistantRightsPath(dir)).mode & 0o222).toBe(0);
++
++    await rightsSet({ version: 1, classes: { "project-write": "suggest-only" } });
++    const third = loadRights(dir);
++    expect(third.ok && third.rights.revision).toBe(9);
++  });
++
++  test("a previous file the loader refuses (a write bit) still has its revision climbed above, and is made read-only", async () => {
++    const file = putReadOnlyRights({ version: 1, revision: 3 });
++    if (posix) chmodSync(file, 0o644);
++    expect(loadRights(dir)).toMatchObject({ ok: false, reason: "writable" });
++    await rightsSet({ version: 1 });
++    const loaded = loadRights(dir);
++    expect(loaded.ok && loaded.rights.revision).toBe(4);
++  });
++
++  test("no temporary file is left beside it", async () => {
++    await rightsSet({ version: 1 });
++    await rightsSet({ version: 1, default: "never" });
++    expect(readdirSync(path.dirname(assistantRightsPath(dir))).filter((name) => name.endsWith(".tmp"))).toEqual([]);
++  });
++});
++
++describe("the decider loads the new file on its next request", () => {
++  function request(): AssistantRequest {
++    return {
++      id: "r1",
++      sessionId: "s1",
++      project: "/work/demo",
++      class: "read-only-tool",
++      kind: "permission",
++      tool: "read_file",
++      args: { path: "src/a.ts" },
++      reason: "read a source file",
++      raisedAt: "2026-12-14T10:00:00.000Z",
++      sessionStateRef: "t1",
++    };
++  }
++
++  test("one provider, two requests: suggest-only before, rights-never after rights set, with no restart", async () => {
++    let proposals = 0;
++    const propose = async (_input: ProposeInput): Promise<ProposeResult> => {
++      proposals += 1;
++      return { ok: true, text: '{"answer":"allow","reason":"reads one file"}', model: { providerId: "fake", modelId: "m" }, tier: "light" };
++    };
++    const provider = createAssistantProvider({ dir, propose, tier: "light" });
++
++    const before = await provider.consider(request());
++    expect(before).toMatchObject({ kind: "escalate", reason: "suggest-only" });
++    expect(proposals).toBe(1);
++
++    await rightsSet({ version: 1, classes: { "read-only-tool": "never" } });
++    expect(process.exitCode ?? 0).toBe(0);
++
++    const after = await provider.consider(request());
++    expect(after).toMatchObject({ kind: "escalate", reason: "rights-never" });
++    expect(proposals).toBe(1);
++  });
++});
++
++describe("rights show", () => {
++  test("--json prints the versioned view of the file just written", async () => {
++    await rightsSet({ version: 1, classes: { "read-only-tool": "answer" } });
++    out.length = 0;
++    await assistantCommand(["rights", "show", "--json", "--dir", dir]);
++    const view = JSON.parse(out.join("\n")) as RightsShowView;
++    expect(Object.keys(view).sort()).toEqual(["floorClasses", "outcome", "path", "revision", "rights", "rightsVersion", "schemaVersion", "source"]);
++    expect(view).toMatchObject({ schemaVersion: 1, outcome: "ok", source: "file", revision: 1, path: assistantRightsPath(dir) });
++    if (view.outcome !== "ok") return;
++    expect(view.floorClasses).toEqual([...FLOOR_CLASSES]);
++    expect(view.rights.classes).toEqual({ "read-only-tool": "answer" });
++  });
++
++  test("with no file it shows the defaults; a writable file is reported with exit 1", async () => {
++    await assistantCommand(["rights", "show", "--dir", dir]);
++    expect(out.join("\n")).toContain("every class is suggest-only");
++    out.length = 0;
++    if (!posix) return;
++    chmodSync(putReadOnlyRights({ version: 1 }), 0o644);
++    await assistantCommand(["rights", "show", "--json", "--dir", dir]);
++    expect(JSON.parse(out.join("\n"))).toMatchObject({ schemaVersion: 1, outcome: "writable" });
++    expect(process.exitCode).toBe(1);
++  });
++});
++
++describe("only the operator's command imports the writer", () => {
++  // A plain walk, not lib/config-dir.scan: that scanner's own guard pins the exact list of its importers.
++  // Every loading position: `from "…"`, `import "…"`, `import("…")`, `require("…")`, with or without an extension.
++  const LOADS_WRITER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'`][^"'`]*\brights-write(?:\.[cm]?[jt]s)?["'`]/;
++
++  test("the pattern sees every loading spelling", () => {
++    for (const line of ['import { a } from "./rights-write";', "export * from '../assistant/rights-write.ts';", 'await import("./rights-write.js")', 'require("./rights-write")']) {
++      expect({ line, loads: LOADS_WRITER.test(line) }).toEqual({ line, loads: true });
++    }
++    expect(LOADS_WRITER.test('import { loadRights } from "./rights";')).toBe(false);
++  });
++
++  test("no production module but src/commands/assistant.ts loads rights-write", () => {
++    const root = path.join(import.meta.dir, "..");
++    const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter(
++      (file) => /\.[cm]?[jt]sx?$/.test(file) && !file.includes(".test.") && !file.includes("node_modules"),
++    );
++    expect(files.length).toBeGreaterThan(200);
++    const importers = files
++      .filter((file) => !file.endsWith(`rights-write.ts`))
++      .filter((file) => LOADS_WRITER.test(readFileSync(path.join(root, file), "utf8")))
++      .map((file) => file.split(path.sep).join("/"));
++    expect(importers).toEqual(["commands/assistant.ts"]);
++  });
++});
+
+--- src/cli-registry.ts
+@@ 436,480 @@
+                                                Print the sample reply in each Telegram rendering mode
+                                                (tables, lists, rules); no network
+   keryx forgetting trail [--limit <n>] [--json]
+   keryx forgetting lookup "<ref-or-path>" [--layer <layer>] [--search] [--json]
+                                                Read the deletion trail: what was removed, when, at
+                                                whose request, on what basis
+   keryx trigger run <name>                      Perform exactly one pass of a declared trigger's
+                                                action (.metaproject/triggers.json)
+   keryx schedule add|list|show|pause|resume|run|remove
+                                                Scheduled agent tasks: confirm a card, keryx installs
+                                                a systemd --user timer (launchd/cron elsewhere)
+   keryx governance report [--flow <id>] [--owner <name>] [--since <iso>] [--until <iso>] [--all-projects] [--json]
+                                                Spend, confirmations, signatures and gate outcomes,
+                                                unified across flows; writes latest.md/latest.json
+   keryx governance show [--json]                Reprint the most recently written governance report
+   keryx assistant start|stop|status [--json]|pending [--json]
+                                                The operator assistant: a per-machine background process that
+                                                hands the requests of opted-in sessions to you in its own Telegram topic
+   keryx assistant revoke <request-id> --reason "<why>"
+                                                Mark a recorded operator answer as revoked in the assistant's journal
+-  keryx assistant telegram set-token|set-chat <chatId> <userId,...>
+-                                               Set the assistant's own bot token and its chat and allowed users
++  keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>
++                                               Set the assistant's own bot token, its chat, allowed users and topic
++  keryx assistant config set <key> <value>     Change one assistant setting (deadline, tiers, topic name), validated
++  keryx assistant config show [--json]         Print the assistant settings as it loads them (never the bot token)
++  keryx assistant rights show [--json]|set     Show the rights file, or replace it from JSON on stdin (floor checked)
+   keryx decisions open|answer|reason|report [--json|--line]|import <file.jsonl> [--dry-run] [--json]
+                                                Recommendation journal: record a question with options and its
+                                                recommendation before showing it, the human's choice after;
+                                                report = match share by mode and stage, deviations (no model);
+                                                import = earlier decisions from a JSON-lines file, kept apart
+   keryx intake status|list|pause|resume|poll|report [--json]
+                                                GitHub work intake: tickets, reviews, failed CI, PR comments and board
+                                                movement as Telegram cards; report = decisions, answer times, card -> flow -> PR
+   keryx research sync                          Refresh the Part 1 materials: counts at HEAD, text-free decisions export, sync-status.md (no commit)
+   keryx research sync --schedule daily | --unschedule
+                                                Run that sync once a day inside keryx serve (the daily entry), or take the entry away
+   keryx product index [--json]                  Read every flow and requirements package into a disposable intent index; reports entries with no stated intent
+   keryx product open [--json]                   Intents closed in code with no recorded look back, each with its outcome criterion
+   keryx hooks list [--json]                     Resolved keryx shell lifecycle hooks (built-in -> user -> project)
+   keryx hooks validate [--json] [--ci]          Validate .metaproject/hooks.json and ~/.keryx/hooks.json
+   keryx hooks test <id> [--event <name>] [--payload-file <path>] [--json] [--profile <id>]
+                                                Run one hook once against a synthetic or captured payload
+   keryx hooks enable <id> [--user]              Flip a hook's enabled state (project file, or --user for ~/.keryx/hooks.json)
+   keryx hooks trust [--yes]                     Show every command in .metaproject/hooks.json and trust exactly that version
+   keryx hooks untrust                           Withdraw trust; project command hooks stop running
+
+--- src/cli-registry.ts
+@@ 553,593 @@
+   flow      Agent-first flow lifecycle (Task Manager)
+   job       Agent-first job packages (job-orchestrator state, steps, documents)
+   review    Managed review packages and lightweight report-only review mode
+   standard  Validate the workspace against the Metaproject Standard
+   commands  Agent-callable command registry (intents, args, output, model usage)
+   security  Policy-based scanning, redaction, guardrails and audit reports
+   sandbox   Report OS sandbox launcher availability and the per-capability containment matrix
+   herdr     Register Keryx with the Herdr desktop app and herdr-core (opt-in)
+   serve-mcp Expose Metaproject services over the Model Context Protocol (opt-in)
+   integrate Wire this project into an editor or agent as an MCP server
+   integrations Install/uninstall/audit Keryx's hooks and instructions in another coding agent, and the generated capability matrix
+   mcp       Retired spelling of serve-mcp / integrate; still works, names its replacement
+   metrics   Provenance-aware execution observability: run records, baselines, benchmarks
+   workspace Shared Agent Context: workspaces, FWK reads, propose/review (module sac)
+   retention Bound stores that grow without bound (gdctx raw/artifacts, owner write-conflict sidecars)
+   remote    Telegram remote control: preview how replies are rendered, with no network
+   forgetting Read the deletion trail — was this removed, or did it never exist?
+   trigger   Fire one declared project trigger (git hook, cron line, CI job) — one pass, one exit code
+   schedule  Scheduled agent tasks in the background: create (with confirmation), list, pause, resume, remove
+   governance Read-only report over already-recorded spend, confirmations, signatures and gate outcomes
+-  assistant The operator assistant: start, stop, status, pending requests, revoke an answer, its Telegram setup
++  assistant The operator assistant: start, stop, status, pending requests, revoke an answer, its Telegram setup, config and rights
+   decisions Recommendation journal: every agent question with options, what was recommended, what the human chose
+   issues    Browse GitHub issues and projects, open linked sessions and prepare issue flows
+   intake    GitHub work intake: tickets, reviews, failed CI and PR comments as Telegram cards, with a usefulness report
+   research  Part 1 materials: sync the -latest counts, the decisions export and the status page
+   product   The product's intent as a derived index, and the intents closed in code that nobody looked back at
+   hooks     Keryx shell lifecycle hooks: list/validate/test, trust project hooks, enable/disable a registration
+   bundle    Portable bundle export/import of skills, rules, agents, memory and hooks across scopes and harnesses
+   learn     Self-learning loop: observe, extract, review, accept/reject, apply, promote, graduate, prune
+   worktree  Ready a linked git worktree (env files, dependencies, ports, memory index) and carry its findings out before removal
+ `;
+ 
+ /**
+  * Does this argument list ask for help?
+  *
+  * `--help`/`-h` is recognized only as the FIRST argv token, so
+  * `keryx skills install --help` used to RUN the install — which is how a
+  * read-only question about a subcommand's usage installed 52 skills. Tokens
+  * after a bare `--` belong to a CHILD process (`harness exec -- <cmd>`,
+  * `ctx run -- <cmd>`), where `--help` is the child's own flag and must pass
+  * through untouched. Pure.

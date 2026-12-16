@@ -1,0 +1,162 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-logic",
+  "summary": "Slice-04 (the Desktop view side: AssistantView, useAssistantChat, assistantChatModel, sendToProject, useAssistantDeliveries, the Settings → Assistant tab with rightsDraft, platform/assistant.ts, useAcpSession.queuePrompt, shell wiring). The chat's connect / reload / detach / restart generations hold up: every continuation is gated by gen and client, the leftover queue is restored paused on each path (loadDone keeps a released conv's queue, the busy and new-session paths re-add it), and the busy-reload loop is cleared by drop and unmount. Settings saves stop at the first refusal and read back as specified. One major: a delivery is reported as taken when the project's sendPrompt only sent the request, so a target session that has a keryx command in flight (/compact, /rewind) or a load hold refuses the turn while the assistant is told it went out. Five minors on the same view side. Findings already filed from slice-03 and by ui-ux on slice-04 were not refiled.",
+  "slices": [{ "id": "slice-04", "status": "DONE" }],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "apps/desktop/src/assistant/sendToProject.ts",
+      "line": null,
+      "quote": "  if (surface.sendPrompt(delivery.text, sessionId)) return { sessionId };",
+      "problem": "deliverToSession reports a delivery as taken (`{ sessionId }`, which the host turns into `{opened: true, sessionId}`) as soon as the project's `sendPrompt` returns true. That `true` means only that the prompt request was sent. `useAcpSession.sendPrompt` lets a prompt through on `reg.held` and `reg.hasTurn` alone (useAcpSession.ts:528). It does not check `reg.commands` (a /compact or /rewind in flight, which holds keryx's turn slot) or `reg.heldForCaller` (a load whose caller holds the slot for its own turn). The one other turn-starting path that must not collide with those, `sendTerminalResults`, does check both (useAcpSession.ts:561-562). When keryx then refuses the turn with session-busy, `runTurn`'s onFailed marks the bubble failed and shows \"This session is already running a turn. Edit your message to retry once it finishes.\" in the project. By then the report has already gone out as a success.",
+      "impact": "Silent wrong result with a named trigger. The operator approves `project_session_send` while the target project's shown session is compacting, or was just loaded for an issue flow with a hold. The assistant chat tool says the text was sent, but nothing ran in the project. The text sits there as a failed bubble that someone has to notice and resend. Nothing corrects the assistant's answer later, because the delivery report is final (sendToProject.ts doc comment). The queued path (`queuePrompt`) is not hit, because `sendPrompt` returned true first.",
+      "suggested_fix": "Give the delivery surface the same gate that `sendTerminalResults` uses. Expose something like `canStartTurn(sessionId)` from useAcpSession: `held && !reg.hasTurn(sid) && !reg.commands.has(sid) && !reg.heldForCaller.has(sid)`. In deliverToSession, queue whenever it is false (`queuePrompt`, answer `queued: true`). The arbiter already passes over heldForCaller and drains the queue when the slot frees. A stricter alternative is to make the delivery's send await keryx's acceptance of the turn before reporting, but ACP gives no early acceptance, so the gate is the practical fix. Add a sendToProject/useAssistantDeliveries test with a surface whose session has a command in flight.",
+      "evidence": "sendToProject.ts:111 returns `{ sessionId }` on `surface.sendPrompt(...)` being true. useAssistantDeliveries.ts builds the surface as `sendPrompt: (text, sessionId) => latest.current.sendPrompt(text, sessionId)`, which is useAcpSession's `sendPrompt` (App.tsx:275 `useAssistantDeliveries(s)`). Its gate at useAcpSession.ts:528 is `!client || !l.initialized || !sessionId || !l.reg.held.has(sessionId) || l.reg.hasTurn(sessionId) || ...`. sessionRegistry.ts:194-196 shows hasTurn = turns ∪ remoteTurns ∪ wakeTurns, with no commands and no heldForCaller. The sibling gate at useAcpSession.ts:561-562 adds `l.reg.commands.has(sessionId) || l.reg.heldForCaller.has(sessionId)`, and its doc comment (useAcpSession.ts:551-553) says keryx holds the session's turn slot for /compact and /rewind. In runTurn (useAcpSession.ts:473-513), the session/prompt request is awaited inside an un-awaited async block, so sendPrompt returns true before keryx answers.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "class_scope": {
+        "sites": ["apps/desktop/src/assistant/sendToProject.ts:111"],
+        "enumeration_method": "Every success return in deliverToSession that rests on surface.sendPrompt: two calls, at :106 (newSession branch) and :111 (shown session). :106 is excluded. A session that newSession just opened cannot have a command in flight or a load hold, because commands and holds are registered only for sessions already shown or loaded (beginCommand from commandRunner, heldForCaller.add at useAcpSession.ts:709 in openLoad). :111 is the one member. The chat's own sendPrompt (useAssistantChat.ts) is a different surface with no commands or holds, so it is outside the class."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "apps/desktop/src/session/useAcpSession.ts",
+      "line": null,
+      "quote": "      if (!text.trim() || !live.current.reg.held.has(sessionId) || !winRef.current.convs[sessionId]) return false;",
+      "problem": "`queuePrompt` adds the delivery to the session's queue even when that queue is paused (`queuePaused`, set by Stop with messages queued). deliverToSession then answers `queued: true`, and its own doc says the text 'goes out once that turn ends'. A paused queue does not drain: `pendingQueueSend` returns null while `conv.queuePaused` (reducer.ts:712).",
+      "impact": "Named trigger: the operator pressed Stop on a project turn with messages queued, then started another turn by hand, and the assistant sends to that session during the turn. The assistant reports the text as queued to go out after the turn. It actually waits behind a paused queue until the operator presses Resume in that project. The text is visible in the queue, so it is not lost, only misreported.",
+      "suggested_fix": "Have queuePrompt return the queue's paused state, or refuse when `conv.queuePaused`. Map that to either an error (`not-ready: the session's queue is paused; nothing was sent`) or a distinct answer the assistant can relay ('queued behind a paused queue'). Do not silently unpause the operator's queue.",
+      "evidence": "useAcpSession.ts:1582-1583 checks only held and conv existence before `dispatch({ t: \"queueAdd\", sessionId, text })`. reducer.ts:993-998 queueAdd leaves `queuePaused` unchanged. reducer.ts:712 is `if (conv.queuePaused || conv.busy || ...) return null;`. sendToProject.ts:112 returns `{ sessionId, queued: true }`.",
+      "confidence": "high",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/sendToProject.ts",
+      "line": null,
+      "quote": "  if (fatal) return { kind: \"failed\", reason: \"not-ready: the project's keryx session could not start; nothing was sent\" };",
+      "problem": "deliveryReadiness treats every `fatal` as 'the project's keryx session could not start'. useAcpSession also sets `fatal = { kind: \"leased\" }` when the operator opens a session that another window or process holds (useAcpSession.ts:748), while the window's keryx and its shown session keep working. While that FatalDialog is up, useAssistantDeliveries takes every delivery for the window and answers it with this error. That includes `newSession: true` deliveries, which do not need the leased session at all.",
+      "impact": "A send that would have succeeded is refused with a false cause ('could not start'). The assistant tells the operator the project cannot take text even though the project is running. Narrow window (the lease dialog is open), and the result is a refusal rather than a false success.",
+      "suggested_fix": "Fail at once only on fatals that mean the window cannot serve a session (`incompatible`, `noShell`). For `leased`, judge readiness by the phase, held and sessionId checks as usual, so the delivery goes to the shown session or a new one.",
+      "evidence": "sendToProject.ts:86. useAcpSession.ts:84-88 (Fatal kinds), :748 `else setFatal({ kind: \"leased\", sessionId })` on a lease refusal from loadSession, and :1137/:1153, which clear it only when another session is loaded or created. useAssistantDeliveries.ts: `const report = readiness.kind === \"failed\" ? { error: readiness.reason } : await deliverToSession(...)`.",
+      "confidence": "medium",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+      "line": null,
+      "quote": "        dispatch({ t: \"banner\", level: \"warn\", text: `The assistant chat could not be stopped first: ${errMessage(e)}` });",
+      "problem": "The change does nothing. `restart` dispatches this warning when `host.stop()` fails ('said, not hidden'), then immediately `await connect()`. connect's first state change after drop is `dispatch({ t: \"clearBanners\" })` (useAssistantChat.ts:202), which removes the banner in the same tick, before it is ever drawn.",
+      "impact": "A failed stop is hidden after all, contrary to the comment. The operator sees a plain reconnect and cannot tell that the old process may still be running (Restart then attaches to it instead of starting a new one).",
+      "suggested_fix": "Dispatch the warning after `await connect()` returns (keep the error in a local), or make connect take a `keepBanners` flag for the restart path. Add a test: host.stop rejects, and the banner is present after restart.",
+      "evidence": "useAssistantChat.ts:351-360 restart: try { await host.stop() } catch { dispatch banner } then `await connect()`. useAssistantChat.ts:202 in connect: `dispatch({ t: \"clearBanners\" });`. reducer.ts:1152-1153 clearBanners empties `banners`. No test under src/assistant asserts this text.",
+      "confidence": "high",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-005",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+      "line": null,
+      "quote": "  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);",
+      "problem": "`dirty` compares serialized drafts, so key order counts. `withLevel` removes a class and re-adds it at the end (rightsDraft.ts:82-83). Changing a row and then setting it back to its saved level leaves the draft different from `saved` by key order only. 'Add project' also leaves `projects[path] = {}`, which `rightsDocument` drops on write. In both cases Save is enabled with no real change. No row shows a 'Saved:' hint, because every level equals the saved one.",
+      "impact": "Save stays enabled, and pressing it rewrites an identical rights.json with a higher revision. The 'Rights saved' notice claims a change that never happened. No data is lost.",
+      "suggested_fix": "Compare semantically: `rightsDocument(draft, base) !== rightsDocument(saved, base)` with sorted keys, or a helper that compares default, then each class map, then non-empty project maps, ignoring order.",
+      "evidence": "RightsEditor.tsx:77. rightsDraft.ts:81-84 `const { [cls]: _old, ...rest } = levels; return level === \"\" ? rest : { ...rest, [cls]: level };`. rightsDraft.ts:79 rightsDocument filters out empty projects. RightsEditor.tsx addProject adds `[path]: {}`.",
+      "confidence": "high",
+      "reviewer": "review-logic"
+    },
+    {
+      "id": "F-006",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+      "line": null,
+      "quote": "  if (view.outcome !== \"ok\") return `The rights file cannot be used (${view.outcome}): ${view.detail}. Saving here replaces it.`;",
+      "problem": "When rights.json is unusable, `read()` sets both `saved` and `draft` to `draftOf(null)` (suggest-only, no classes). The banner says 'Saving here replaces it', but Save is disabled until the draft differs. Changing Default and changing it back is not dirty again either (same key, same order). So the defaults document the banner offers cannot be saved: the operator has to set at least one class explicitly to write anything.",
+      "impact": "The documented recovery from a broken rights file does not work as worded from Desktop. A workaround exists (set a class explicitly, or use the CLI).",
+      "suggested_fix": "Treat `view.outcome !== \"ok\"` as dirty (or compare against a sentinel `saved = null`), so Save writes the shown draft and replaces the file.",
+      "evidence": "RightsEditor.tsx:13 (banner text). RightsEditor.tsx read(): `const loaded = draftOf(next.outcome === \"ok\" ? next.rights : null); ... setSaved(loaded); setDraft(loaded);`. RightsEditor.tsx:181 `disabled={!dirty || saving}`.",
+      "confidence": "high",
+      "reviewer": "review-logic"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 1, "minor": 5, "info": 0 }
+}
+```
+
+## Logic Review
+
+### Review Scope
+- Branch: `feat/assistant-chat-agent`
+- Parent ref: `main`
+- Merge-base: `2fb767a16c6c571836fd94727429693900f66730` (head `170188e4238fa16bfd3d4846eac451d056da0d2f`)
+- Scope mode: supplied slice text (slice-04.diff, read in full); files at head opened for context (useAcpSession.ts, reducer.ts, sessionRegistry.ts, App.tsx, src/assistant/config*.ts, src/commands/assistant.ts)
+- Spec compliance gate: ran against acceptance-criteria.md. The view-side criteria in this slice are AC9, AC10, AC11 and AC16. Each has an implementation in the diff; no unimplemented criterion was found. Test evidence: verify-new-assistant-suites-1.txt reports 35 pass, 0 fail. verify-tests-to-run-1.txt shows only the known ~/.git-templates author-email noise in its tail.
+
+### Summary
+The chat client's concurrency is sound: every continuation is gated by gen and client; the busy-reload loop and its timer end on drop and unmount; the queue survives detach, restart and reattach (paused) on all four connect outcomes. The settings sections stop at the first refusal and read back. One major on the delivery side: a turn sent while the project's session has a keryx command or a load hold is reported as delivered, and keryx then refuses it. Five minors.
+
+### Stats
+- blocker: 0  |  major: 1  |  minor: 5  |  info: 0
+
+### Spec Gaps (blocker)
+None detected.
+
+### Logic Bugs
+- [F-004] minor: Restart's "could not be stopped first" banner is cleared by connect's clearBanners in the same tick.
+- [F-005] minor: RightsEditor dirty-check is key-order sensitive; a change that is reverted, or an added empty project, enables Save, which rewrites identical rights.
+- [F-006] minor: An unusable rights file cannot be replaced with the defaults the banner offers; Save stays disabled.
+
+### Async & Concurrency
+- [F-001] major: deliverToSession counts `sendPrompt() === true` as taken. useAcpSession's gate skips `reg.commands` and `reg.heldForCaller`, so keryx refuses the turn (session-busy) after the assistant was told it went out.
+
+### Error Handling
+- [F-003] minor: Any `fatal`, including `leased` (the window still works), fails every delivery as "could not start".
+
+### Null / Undefined Safety
+None detected.
+
+### Type Contract Violations
+None detected.
+
+### Edge Cases
+- [F-002] minor: A delivery queued into a paused project queue is answered `queued` ("goes out once that turn ends") but waits for a manual Resume.
+
+### Checked and not filed
+- Not refiled, already filed: host-side timeout, own-view send, withdrawn send, takeover replay (slice-03); dropped `queued` flag, cleared settings field not saved, unchecked rights override paths (slice-04 ui-ux).
+- useAssistantChat connect "busy" path: `created` replaces the conv and drops its queue, but the leftover is re-added because queueKept stays false. loadDone later clears busy (replayed conv) and keeps the queue (`held?.queue`). Correct.
+- Reconnect "loaded" with stored === priorId: connectionReset → releaseConversation keeps the queue, and loadDone carries it. queueKept=true avoids a duplicate. Correct.
+- AssistantView auto-attach fires only on a hidden→visible edge while detached. The RetainedView mounts on first visit (visible), so a hidden mount never steals the chat.
+- useAssistantDeliveries: a nudge during a run sets `missed`; each report re-nudges; readiness transitions retake. No lost wake-up found.
+- TelegramSection `tokenSet` precedence (`??` vs `===`) evaluates as intended. Tier options match ASSISTANT_TIERS (light, standard).
+
+### Suggested Patches
+F-004 (sketch):
+```diff
+   const restart = useCallback(async () => {
+ ...
++    let stopError: string | null = null;
+     try {
+       try {
+         await host.stop();
+       } catch (e) {
+-        dispatch({ t: "banner", level: "warn", text: `The assistant chat could not be stopped first: ${errMessage(e)}` });
++        stopError = errMessage(e);
+       }
+       await connect();
++      if (stopError) dispatch({ t: "banner", level: "warn", text: `The assistant chat could not be stopped first: ${stopError}` });
+     } finally {
+```
+
+Routing audit: graph_used: no (not-relevant: the slice was supplied and consumers traced by reading the call sites); wiki_used: no (not-relevant: the flow's acceptance criteria and in-code contracts sufficed); ctx_used: yes (keryx ctx rg/read); raw_rg_used: no (grep/sed with keryx:raw markers for exact line anchors only).

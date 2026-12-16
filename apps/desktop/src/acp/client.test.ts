@@ -100,3 +100,25 @@ describe("AcpClient replies to keryx's requests", () => {
     c.close();
   });
 });
+
+describe("AcpClient request ids", () => {
+  test("numbers by default; with a prefix, strings that a reply to another client's numbered request cannot match", async () => {
+    const sent: Array<{ id: unknown }> = [];
+    const transport: Transport = { send: async (line) => { sent.push(JSON.parse(line) as { id: unknown }); } };
+    const plain = new AcpClient(transport);
+    void plain.request("initialize").catch(() => {});
+    await tick();
+    expect(sent.at(-1)?.id).toBe(1);
+    plain.close();
+
+    const prefixed = new AcpClient(transport, [0], "view-a:");
+    const answer = prefixed.request<{ ok: boolean }>("session/load");
+    await tick();
+    expect(sent.at(-1)?.id).toBe("view-a:1");
+    // A late reply to another client's request 1 is not this client's.
+    prefixed.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: false } }));
+    prefixed.handleLine(JSON.stringify({ jsonrpc: "2.0", id: "view-a:1", result: { ok: true } }));
+    expect(await answer).toEqual({ ok: true });
+    prefixed.close();
+  });
+});

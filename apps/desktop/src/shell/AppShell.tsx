@@ -11,6 +11,7 @@ import { slotRef } from "../panels/sideSlots";
 import { ConsentDialog } from "../panels/ConsentDialog";
 import { overlayOpen } from "../components/ui";
 import { Icon, type IconName } from "../components/Icon";
+import { BrandMark } from "../components/BrandMark";
 import { Menu, type MenuItem } from "../components/Menu";
 import { Kbd } from "../components/ui";
 import { projectHue, projectInitials, type ProjectActivity } from "./projectRail";
@@ -80,6 +81,8 @@ interface ShellProps {
   projects: string[];
   /** This window's project's live state. */
   activity: ProjectActivity;
+  /** The assistant chat's state (an approval waiting, a turn running), shown on the rail's Assistant item. */
+  assistantAttention?: ProjectActivity;
   /** Every project running in a window of the app, this one and those in the background. */
   live: LiveProject[];
   onRemoveProject: (cwd: string) => void;
@@ -319,11 +322,20 @@ function ProjectButton({
   );
 }
 
-type RailProps = Pick<ShellProps, "cwd" | "projects" | "activity" | "live" | "onSwitchProject" | "onOpenFolder" | "onNewWindow" | "onRemoveProject" | "onCloseBackgroundProject" | "projectNames">
+type RailProps = Pick<ShellProps, "cwd" | "projects" | "activity" | "live" | "onSwitchProject" | "onOpenFolder" | "onNewWindow" | "onRemoveProject" | "onCloseBackgroundProject" | "projectNames" | "assistantAttention">
   & Partial<Pick<ShellProps, "view" | "onView">>;
+
+const ASSISTANT_ATTENTION_LABEL: Record<ProjectActivity, string> = {
+  action: "an approval waits for you",
+  busy: "answering",
+  idle: "",
+};
 
 export function ProjectRail(p: RailProps) {
   const { view, onView, cwd, projects, activity, live, onSwitchProject, onOpenFolder, onNewWindow, onRemoveProject, onCloseBackgroundProject } = p;
+  // Said while the chat is not on screen here: a send to a project may have switched this window away from it.
+  const assistantState = view === "assistant" ? "idle" : (p.assistantAttention ?? "idle");
+  const assistantNote = ASSISTANT_ATTENTION_LABEL[assistantState];
   const [menu, setMenu] = useState<{ path: string; anchor: HTMLElement } | null>(null);
   const items: MenuItem[] = menu
     ? [
@@ -359,9 +371,11 @@ export function ProjectRail(p: RailProps) {
       {menu ? <Menu anchor={menu.anchor} items={items} onClose={() => setMenu(null)} label="Project" width={300} /> : null}
       <div className="grow" />
       {onView && <button className={`rail-btn${view === "assistant" ? " is-active" : ""}`} onClick={() => onView("assistant")}
-        aria-current={view === "assistant" ? "page" : undefined} title="Assistant">
-        <Icon name="bell" size={18} />
+        aria-current={view === "assistant" ? "page" : undefined} title={assistantNote ? `Assistant · ${assistantNote}` : "Assistant"}
+        aria-label={assistantNote ? `Assistant, ${assistantNote}` : undefined}>
+        <BrandMark className="rail-mark" />
         <span className="rail-label">Assistant</span>
+        {assistantState !== "idle" ? <span className={`rail-dot rail-dot-${assistantState}`} aria-hidden /> : null}
       </button>}
       {onView && <button className={`rail-btn${view === "settings" ? " is-active" : ""}`} onClick={() => onView("settings")}
         aria-current={view === "settings" ? "page" : undefined} title={`Settings (${MOD},)`}>

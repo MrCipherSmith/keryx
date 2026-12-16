@@ -102,6 +102,8 @@ mockIPC(async (cmd, args) => {
           card(15, "2026-11-16T00:00:00Z"), card(16, "2026-11-15T00:00:00Z")] };
     case "review_run": return { version: 1, runs: [] };
     case "review_watcher": return { version: 1, state: "disabled", events: [] };
+    // No text from the assistant chat waits for this project view (flow 541).
+    case "assistant_take_delivery": return null;
     default: return null;
   }
 }, { shouldMockEvents: true });

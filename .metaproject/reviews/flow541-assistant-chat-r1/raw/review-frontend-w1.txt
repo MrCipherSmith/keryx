@@ -1,0 +1,15 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-frontend",
+  "slices": [
+    "slice-03"
+  ],
+  "summary": "Wave 1 (slice-03). Frontend hunks reviewed against the current worktree (T15-T20 applied): apps/desktop/src/App.tsx (the welcome-screen Assistant, the retained AssistantView, and the useAssistantDeliveries and AssistantSettings wiring), apps/desktop/src/acp/client.ts (the idPrefix request ids), apps/desktop/src/assistant/AssistantChat.tsx, apps/desktop/src/assistant/AssistantStatus.tsx, and the assistant commands of apps/desktop/dev/bridge.ts that serve the UI (assistant_acp_*, send_to_project, deliveries, attention). No new frontend defect stands in the current code. Everything this lens finds here is already filed (r1 F-007/F-009/F-012/F-039/F-040/F-050/F-058/F-059/F-066/F-067/F-098/F-099/F-101/F-119/F-120/F-136/F-148/F-157; r2 F-033). Checked and clean: hook dependencies and cleanup in AssistantStatus (poll timer, visibilitychange listener, stale-read version guard), the hidden retained view not raising dialogs, list keys, the welcome window title effect, and the id-prefixed AcpClient. Outside this lens and not reviewed: the Rust hunks (src-tauri assistant.rs, assistant_chat.rs, bridge.rs, lib.rs, projects.rs). The welcome-screen Back button added in App.tsx can trigger a restart-after-unmount defect; it is reported in wave 2, where its code (useAssistantChat.ts) lives. Desktop has no MobX, so the MobX checklist was skipped.",
+  "findings": [],
+  "needs_context": []
+}
+```

@@ -633,14 +633,16 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
    * 3. the next prompt the user queued, where neither of those took the slot.
    * Sending takes the slot at once (`runTurn` registers the turn), so a later step finds it taken. A session
    * whose load's caller holds its slot for its own turn (`holdForCaller`) is passed over: the results prompt
-   * refuses it too (`sendTerminalResults`), and the hold's end runs this for it (`releaseHold`). `only` limits
-   * the pass to one session.
+   * refuses it too (`sendTerminalResults`), and the hold's end runs this for it (`releaseHold`). So is a session
+   * with a keryx command in flight (/compact, /rewind hold its slot): the command's end runs this for it
+   * (`trackCommand`). `only` limits the pass to one session.
    */
   const arbitrate = useCallback(
     (convs: WindowState["convs"], only?: string) => {
       const l = live.current;
       const turnRunning = (c: { sessionId: string }) => l.reg.hasTurn(c.sessionId);
-      const free = Object.values(convs).filter((c) => (only === undefined || c.sessionId === only) && !l.reg.heldForCaller.has(c.sessionId));
+      const free = Object.values(convs).filter((c) => (only === undefined || c.sessionId === only)
+        && !l.reg.heldForCaller.has(c.sessionId) && !l.reg.commands.has(c.sessionId));
       for (const c of free) {
         const front = pendingQueueSend(c, turnRunning(c));
         if (front?.resumeIssueQuestions && sendPrompt(front.text, c.sessionId, undefined, false, undefined, { resumeIssueQuestions: true })) dispatch({ t: "queueShift", sessionId: c.sessionId });
@@ -1417,15 +1419,16 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
             const end = l.reg.beginCommand(target);
             return () => {
               end();
-              // Run results that waited for the command go now (a command that ends with no card changes nothing else).
-              terminalRuns.flush(target);
+              // What waited for the command's slot goes now, in the arbiter's order: Run results, then the queue
+              // (a command that ends with no card changes nothing else that would run it).
+              arbitrate(winRef.current.convs, target);
             };
           },
         },
         opts,
       );
     },
-    [dispatch, sendPrompt, newSession, cancel, applyEffects, openTerminal, prepareReview, terminalRuns],
+    [dispatch, sendPrompt, newSession, cancel, applyEffects, openTerminal, prepareReview, arbitrate],
   );
 
   /** Archive/unarchive or pin/unpin a stored session. Errors show as a banner. */
@@ -1573,6 +1576,27 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     fatalHidden,
     hideFatal: () => setFatalHidden(true),
     sendPrompt,
+    /**
+     * `sessionId`'s turn slot is free: held here, no turn running, no keryx command in flight (/compact and /rewind
+     * hold the slot) and no load holding it for its caller's own turn. `sendPrompt` checks only the first two, so a
+     * caller that must not have its prompt refused by keryx (a delivery from the assistant) checks this first.
+     */
+    canStartTurn: (sessionId: string): boolean => {
+      const reg = live.current.reg;
+      return reg.held.has(sessionId) && !reg.hasTurn(sessionId) && !reg.commands.has(sessionId) && !reg.heldForCaller.has(sessionId);
+    },
+    /**
+     * Put `text` in `sessionId`'s queue, the one the composer fills while a turn runs: it is sent when the session's
+     * turn slot is free again, once, and shows in the queue where it can be edited or removed. False when the window
+     * does not hold the session.
+     */
+    queuePrompt: (text: string, sessionId: string): boolean => {
+      if (!text.trim() || !live.current.reg.held.has(sessionId) || !winRef.current.convs[sessionId]) return false;
+      dispatch({ t: "queueAdd", sessionId, text });
+      return true;
+    },
+    /** `sessionId`'s queue is paused: it is not sent when the turn slot frees, only once the operator resumes it. */
+    queuePaused: (sessionId: string): boolean => Boolean(winRef.current.convs[sessionId]?.queuePaused),
     // `options`: the launch settings, sent beside the review they belong to. keryx routes reviewers by this copy and by
     // no other, so the model pools the operator chose do not depend on what the agent does with the turn's text.
     sendManagedReviewPrompt: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number, options?: DeskReviewOptions) => {

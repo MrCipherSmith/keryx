@@ -113,6 +113,10 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
   plan_get: "think",
   plan_set: "think",
   plan_update: "think",
+  // `keryx acp --profile assistant` (flow 541): the assistant's own tools.
+  projects_list: "read",
+  sessions_list: "read",
+  project_session_send: "execute",
 };
 
 /**

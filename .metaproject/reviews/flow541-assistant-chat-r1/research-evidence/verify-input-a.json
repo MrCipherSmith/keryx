@@ -1,0 +1,218 @@
+[
+ {
+  "id": "F-001",
+  "severity": "major",
+  "file": "src/assistant/callbacks.ts",
+  "line": 203,
+  "quote": "if (!(await editClosed(record, closure.label, closure.closing))) continue;",
+  "problem": "closeSettledInChat retries a failed final-state edit on every sweep, with no cap and no way to tell a permanent failure from a transient one. A relay row stays unmarked (no closedAt, not in settledChecked) and is re-edited each tick for as long as the edit keeps failing. The edit fails permanently in at least three reachable cases. (1) Press first: the operator presses a button on the Telegram message after the chat answered, but before the next sweep. handleCallback (callbacks.ts:290-291) edits the message into the same 'Answered' state but never writes closedAt. The sweep then sends byte-identical text (finalText is deterministic, escalation.ts:457-458). Telegram answers 400 'message is not modified', createHttpBotApi throws BotApiError('rejected') (bot-api-http.ts:126), and editClosed (callbacks.ts:158) turns any throw into false. (2) The operator deleted the message in Telegram ('message to edit not found'). (3) The bot was removed from the chat or the topic was deleted. On base nothing re-edited a message on its own: the only edits were one per press or one per expiry.",
+  "impact": "Each stuck relay row costs one failing editMessageText HTTP request per assistant tick (DEFAULT_POLL_MS = 1 000 ms, process.ts:39; sweep at process.ts:263, sleep at :280), plus an 'edit-failed' event, for the life of the process and again after every restart (the row stays in listEscalatedIds and the inbox is never pruned). The edits are awaited in sequence inside the tick, so N stuck rows add N Telegram round trips before the next escalatePending. Posting of new requests is delayed by that much each tick. The press-first window is not small: sweep runs after escalatePending in the same tick, and escalatePending awaits model calls for ordinary rows (up to DEFAULT_PROPOSE_TIMEOUT_MS = 30 s), while presses are handled concurrently by the poller. Pressing in Telegram after answering in the chat is exactly the two-surface use the relay invites.",
+  "suggested_fix": "Treat the outcomes that mean 'already in the final state or gone' as done, as the sibling src/remote/hub.ts:946-959 (editServiceMessage, isNotModified) already does. In editClosed (or a closeSettledInChat-only variant), return true for a rejected 'message is not modified' or 'message to edit not found' (use isNotModified from src/remote/format-html.ts:543 and a matching not-found test), and keep retrying only on network/server/rate-limited kinds, with a cap. Also write closedAt in handleCallback after it edits a session-closed relay row (callbacks.ts:290-291), so the sweep never repeats that edit. Add a chat-relay.test.ts case in press-then-sweep order with the fake bot failing editMessageText with 'message is not modified', and assert that settledInChat contains the id once and that a second sweep makes no edit call.",
+  "evidence": "consumer-trace: process.ts:239-280 tick loop -> :263 handler.sweep() -> callbacks.ts:395-419 sweep -> closeSettledInChat (:178-214) -> :198 guard passes while record.closedAt is undefined and the reason is answered-in-chat/settled-by-session -> :203 editClosed false -> `continue` without settledChecked.add or writeEscalation -> repeated next tick. Press-first path: callbacks.ts:286-292 edits with the same closure.label/closing, and nothing in that branch writes closedAt. finalText escalation.ts:457-458 is pure, so the second edit is identical. bot-api-http.ts:126 throws BotApiError('rejected') for any non-429/5xx error status. editClosed callbacks.ts:158-170 catches all and returns false. Refute: looked for a guard that marks the row on a permanent failure or caps retries. None in callbacks.ts. process.ts has no backoff around sweep (only sleep(pollMs)). onTelegramEvent has no production sink (rg: only process.ts:179/226/261), so the only cost is the request itself. Base: git show 2fb767a16c:src/assistant/callbacks.ts has no sweep-time edit (sweep only closes expired rows), so this loop is new. The test chat-relay.test.ts AC6 'running' case sweeps before pressing, and FakeBotApi does not emulate 'not modified', so it cannot see this order. Unrun: no live Telegram call was made; the 400 text is Telegram's documented reply, and this codebase already special-cases it (types.ts:151, hub.ts:946, rendering.ts:270).",
+  "confidence": "high",
+  "reviewer": "review-degradation",
+  "location_class": "in-diff",
+  "degradation_class": "performance",
+  "evidence_kind": "consumer-trace",
+  "class_scope": {
+   "sites": [
+    "src/assistant/callbacks.ts:203",
+    "src/assistant/callbacks.ts:291",
+    "src/assistant/callbacks.ts:158"
+   ],
+   "enumeration_method": "Every call of editClosed in callbacks.ts (rg editClosed: :158 definition, :203 sweep, :226 closeExpired, :265 commitAnswer, :291 press on a closed row). :226 and :265 run once per state change (resolveRequest succeeded first) and are not retried. :203 is the only retrying caller. :291 is the only edit of a session-closed relay row that does not set closedAt."
+  },
+  "dedupe_key": "assistant-close-settled-edit-retry-uncapped",
+  "source_id": "review-degradation-w4/F-001",
+  "global_id": "flow541-assistant-chat-r1#F-001"
+ },
+ {
+  "id": "F-002",
+  "severity": "major",
+  "reviewer": "review-performance",
+  "file": "src/assistant/callbacks.ts",
+  "line": null,
+  "quote": "if (!(await editClosed(record, closure.label, closure.closing))) continue;",
+  "problem": "closeSettledInChat marks a row (settledChecked, closedAt) only when editClosed succeeds and otherwise retries on the next sweep with no cap, backoff or failure classification. Permanent edit failures never clear: 400 'message is not modified' (deterministic when the operator presses between the chat's close and the next sweep, because handleCallback at callbacks.ts:290-291 edits to the same sessionClosure text but writes no closedAt) and 400 'message to edit not found' (message or topic deleted). Both are modelled by the in-repo FakeBotApi (fake-bot-api.ts:713-714, :737) and mapped to BotApiError 'rejected' by bot-api-http.ts:126.",
+  "impact": "The sweep runs every DEFAULT_POLL_MS = 1_000 ms (process.ts:39, :263), so each stuck row costs one outbound editMessageText to api.telegram.org plus one edit-failed event per second for the life of the process and after every restart; stuck rows accumulate. Likely effect (external Telegram rate-limit behaviour, not pinned): sustained per-second edits to the escalation chat draw 429s that then make new escalation posts fail and be recorded undelivered.",
+  "suggested_fix": "Classify the edit failure: on BotApiError kind 'rejected' (not-modified, message-to-edit-not-found) treat the row as closed \u2014 add to settledChecked and write closedAt; retry only network/server/rate-limited, with an attempt cap or backoff. Also have handleCallback write closedAt after it closes a non-pending row's message, so the sweep never re-sends identical text. Add a chat-relay test for press-before-sweep asserting api.edits stops growing over repeated sweeps.",
+  "evidence": "callbacks.ts:183-211 at head 170188e4: `if (!(await editClosed(...))) continue;` precedes `settledChecked.add(id)` and the closedAt write. callbacks.ts:290-291: `if (record !== undefined && record.closedAt === undefined && status.status !== \"answered\") { await editClosed(record, closure.label, closure.closing); }` \u2014 no closedAt write after. fake-bot-api.ts:713-714 throws 'Bad Request: message is not modified' for identical text and keyboard; :737 'message to edit not found'. bot-api-http.ts:126 throws BotApiError('rejected') for any other 4xx. process.ts:39 DEFAULT_POLL_MS = 1_000; process.ts:263 calls sweep() each tick. chat-relay.test.ts covers only press-after-sweep.",
+  "confidence": "high",
+  "class_scope": {
+   "sites": [
+    "src/assistant/callbacks.ts:203",
+    "src/assistant/callbacks.ts:291"
+   ],
+   "enumeration_method": "keryx ctx rg -n \"editClosed\\(\" src/assistant/callbacks.ts -> 4 call sites (203, 226, 265, 291). 226 (closeExpired) and 265 (commitAnswer) run once behind a successful resolveRequest and never retry; 203 is the only retrying caller; 291 is the edit that leaves the message in the state that makes 203's retry fail permanently."
+  },
+  "degradation_class": "performance",
+  "location_class": "in-diff",
+  "dedupe_key": "assistant-close-settled-edit-retry-uncapped",
+  "source_id": "review-performance-w4/F-001",
+  "global_id": "flow541-assistant-chat-r1#F-002"
+ },
+ {
+  "id": "F-004",
+  "severity": "major",
+  "file": "src/acp/assistant-tools.ts",
+  "line": null,
+  "quote": "  return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...(sessionId !== undefined ? { sessionId } : {}) }), isError: false };",
+  "problem": "Desktop distinguishes a text the project session took now from one it put in its queue behind a running turn (`deliverToSession` returns `{ sessionId, queued: true }`; assistant_chat.rs forwards `queued: Some(true)` in the send_to_project answer). The keryx tool result that the model relays to the operator ignores `queued` and always reports `sent: true`. A queued text is not sent: it waits for the turn to end, stays put while the project's queue is paused (reducer `queueAdd` does not unpause, `pendingQueueSend` returns null while `queuePaused`), and is dropped without a further report if the view or session closes first (sendToProject.ts: 'The answer is final').",
+  "impact": "Trigger: the operator asks the assistant to send to a project whose shown session is running a turn (common: the reason to relay is often that the project is busy), or whose queue is paused after a Stop. Outcome: the chat says the message was sent; the project shows it only as a queued row, and in the paused or closed cases it never goes out while the operator believes it did. Nielsen #1 (visibility of system status) on an approval-gated action.",
+  "suggested_fix": "Carry the flag through: in sendResult return `{ sent: false, queued: true, ... }` or `{ delivered: \"queued\" }` with a sentence such as 'queued behind the running turn in <project>; it is sent when that turn ends, or is lost if the session closes first', and describe both outcomes in the tool description so the model words them differently. On the Desktop side, refuse the delivery (or unpause with a notice) when the target queue is paused, instead of queueing into a queue that will not drain.",
+  "evidence": "assistant-tools.ts:140-149 reads only `opened`/`reason`/`sessionId`; `keryx ctx rg queued` over src/acp and src/assistant finds no handling of the answer's `queued`. Desktop side: sendToProject.ts deliverToSession `if (surface.queuePrompt(delivery.text, sessionId)) return { sessionId, queued: true };`; platform/assistant.ts SendToProjectAnswer `{ opened: true; sessionId?: string; queued?: true }`; assistant_chat.rs:178-179 `fn opened(session_id, queued)` sets `queued: queued.then_some(true)`. reducer.ts:711-712 pendingQueueSend returns null when `conv.queuePaused`; reducer.ts queueAdd leaves `queuePaused` as is. Counterpart pair named in the brief (assistant-tools.ts <-> Desktop's answer to send_to_project). Not rendered: t14-6 shows the idle-session path only.",
+  "confidence": "high",
+  "reviewer": "review-ui-ux",
+  "dedupe_key": "assistant-send-queued-reported-as-sent",
+  "class_scope": {
+   "sites": [
+    "src/acp/assistant-tools.ts:149 (sendResult: `sent: true` whatever `queued` says)",
+    "apps/desktop/src/assistant/sendToProject.ts:111 (deliverToSession returns queued: true)",
+    "apps/desktop/src-tauri/src/assistant_chat.rs:178-179 (answer carries queued)",
+    "apps/desktop/src/session/reducer.ts queueAdd (does not unpause a paused queue)"
+   ],
+   "enumeration_method": "keryx ctx rg `queued` over src/acp, src/assistant and apps/desktop/src-tauri/src/assistant_chat.rs (77 matches, none in assistant-tools.ts); then every producer of the answer (sendToProject.ts deliverToSession, assistant_chat.rs SendOutcome::opened) and its one consumer (assistant-tools.ts sendResult)."
+  },
+  "source_id": "review-ui-ux-w2/UX-101",
+  "global_id": "flow541-assistant-chat-r1#F-004"
+ },
+ {
+  "id": "F-013",
+  "severity": "major",
+  "reviewer": "review-orchestrator",
+  "file": "src/cli.test.ts",
+  "line": 332,
+  "problem": "src/cli.test.ts 'flow 303 AC5 (amended)\u2026 flat --help block is the pre-flow fixture plus exactly those lines' fails at head and passes at base: T9/T12 rewrote the assistant telegram usage line and the assistant summary row and added config set/config show/rights lines (src/cli-registry.ts:456-460,573) that NEW_LINES at src/cli.test.ts:288-295 pins to the flow-540 text.",
+  "evidence": "research-evidence/verify-tests-to-run-1.txt (fails at head); base run in a scratch base worktree passed",
+  "suggested_fix": "Update NEW_LINES in src/cli.test.ts to the new usage text and add the three new lines.",
+  "confidence": "high",
+  "location_class": "in-diff",
+  "dedupe_key": "cli-help-pins-stale",
+  "source_id": "orchestrator-findings/ORCH-001",
+  "global_id": "flow541-assistant-chat-r1#F-013"
+ },
+ {
+  "id": "F-014",
+  "severity": "major",
+  "file": "src/cli-registry.ts",
+  "line": 456,
+  "quote": "keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>",
+  "problem": "The branch rewrote the `keryx assistant telegram` usage line and its description, added three usage lines (config set, config show, rights show|set) and changed the `assistant` Commands: summary row. src/cli.test.ts pins the flat --help block against the pre-flow-303 fixture plus an exact NEW_LINES list, and that list still names the base text (src/cli.test.ts:293-295). src/cli.test.ts is not in the diff.",
+  "impact": "`bun test src/cli.test.ts` fails on head ('the flat --help block is the pre-flow fixture plus exactly those lines, nothing else', expect(...).toContain at src/cli.test.ts:332). The test:core CI job goes red on this branch, and the help contract that test exists to hold is now unguarded until the pin is updated.",
+  "suggested_fix": "In src/cli.test.ts NEW_LINES (the assistant block, :287-295): replace the three base strings with the head text, i.e. `  keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>\\n`, its description `Set the assistant's own bot token, its chat, allowed users and topic`, and the summary row ending `its Telegram setup, config and rights`. Add the three new lines `  keryx assistant config set <key> <value>     ...`, `  keryx assistant config show [--json]         ...` and `  keryx assistant rights show [--json]|set     ...` exactly as cli-registry.ts prints them. These lines are additions relative to the flow-303 fixture, so they belong in NEW_LINES, not REPLACED_LINES.",
+  "evidence": "red-test: research-evidence/verify-tests-to-run-1.txt (keryx review verify-run on head 170188e4): '(fail) flow 303 AC5 (amended): flat usage and the four rich helps, pinned against their pre-flow output > the flat --help block is the pre-flow fixture plus exactly those lines, nothing else' at src/cli.test.ts:332, 'Expected to contain: \"  keryx assistant telegram set-token|set-chat <chatId> <userId,...>\\n\"'. The orchestrator's triage attributes this failure to the branch. base-diff: base cli-registry.ts printed `keryx assistant telegram set-token|set-chat <chatId> <userId,...>` (slice-08 hunk @@ 436,480 @@ '-' line), and head prints the line quoted above. `git diff --stat base..head -- src/cli.test.ts` is empty. Refute: rg for the old strings across src/, apps/, docs/ and dist/ found pins only in src/cli.test.ts:293,295. docs/docs/cli-reference.md is updated in the diff (+60 lines), so no other site carries this shape.",
+  "confidence": "high",
+  "reviewer": "review-degradation",
+  "location_class": "in-diff",
+  "degradation_class": "behaviour-delta",
+  "evidence_kind": "red-test",
+  "class_scope": {
+   "sites": [
+    "src/cli.test.ts:293",
+    "src/cli.test.ts:294",
+    "src/cli.test.ts:295"
+   ],
+   "enumeration_method": "keryx ctx rg over src/, apps/, docs/ and dist/ (hidden, no-ignore) for the base help strings 'assistant telegram set-token|set-chat' and 'assistant The operator'. The only test pin is src/cli.test.ts (3 lines). The other hits are cli-registry.ts itself, the updated docs/docs/cli-reference.md, requirement prose and the stale dist/cli.js build output."
+  },
+  "dedupe_key": "cli-help-pins-stale",
+  "source_id": "review-degradation-w4/F-002",
+  "global_id": "flow541-assistant-chat-r1#F-014"
+ },
+ {
+  "id": "F-015",
+  "severity": "major",
+  "reviewer": "review-highload",
+  "file": "src/assistant/config-write.ts",
+  "line": null,
+  "quote": "export const SETTABLE_CONFIG_KEYS = [\"deadlineSeconds\", \"tiers.triage\", \"tiers.judgement\", \"telegram.topicName\"] as const;",
+  "problem": "This change makes deadlineSeconds a live write verb: `keryx assistant config set deadlineSeconds`, and Desktop's ModelTimingSection calls it through assistant_settings configSet. The two sides of one row then judge its deadline from different values. The daemon reads `config.config.deadlineSeconds` once, in runAssistant (src/assistant/process.ts:192, passed at :221 to startTelegramPoller/createCallbackHandler and at :258 to escalatePending). Every session reads config.json again for each request (askViaAssistant, src/assistant/answer-provider.ts:203-206: `deps.deadlineMs ?? (() => { const config = loadAssistantConfig(deps.dir); ...deadlineSeconds...})()`, and the relay seam passes no deadlineMs in production). awaitResolution (broker.ts:162-177) never writes when it gives up, so the row stays pending and only the daemon's isExpired (callbacks.ts, `Date.parse(request.raisedAt) + deps.deadlineMs <= now()`) decides whether a press still counts.",
+  "evidence": "Lowering, for example 600 s to 60 s while the daemon runs: a session raises a row at T, its leg stops polling at T+60 s, and the human legs (the chat card) are still open. The operator presses Deny or Other in Telegram at T+300 s. The daemon's isExpired uses the start-time 600 s and returns false, offeredVerbs passes, and commitAnswer resolves the row `answered`, journals an operator answer and edits the message into its final answered state. Nobody is polling the inbox any more, so the answer is never applied. The callbacks.ts header promises check 4, \"the row is not past its deadline (a session that stopped waiting is not answered late)\", and assistant-leg.ts promises \"an answer recorded as given is an answer the session acts on\". Both are broken. Raising, for example 120 s to 600 s: the daemon's sweep runs closeExpired at T+120 s (dropped `deadline-passed`, message edited to \"Expired\"), and the session, still willing to wait, falls back at once. The new value silently has no effect on the Telegram leg. The CLI prints only \"A running assistant reads some settings only when it starts: restart it ... to be sure\" (commands/assistant.ts reportConfigSet). The Desktop settings path restarts nothing.",
+  "impact": "Lowering the deadline while the assistant runs (Desktop Settings or the CLI) gives a window in which an operator's Telegram answer is recorded in the journal and shown in Telegram as given, but the session never receives it. The operator believes the request was handled; the chat card keeps waiting. Raising it does nothing for Telegram until a restart.",
+  "suggested_fix": "Make the daemon read the deadline live, the way it already reads the Telegram chat and allowlist on every press and tick (readLiveTelegram). Pass a `deadlineMs: () => number` that calls loadAssistantConfig into createCallbackHandler and escalatePending, and evaluate it inside isExpired and at each escalation. Better still, so that both sides judge one row by one number, stamp the session's effective deadline on the row at submit (for example `deadlineAt` in AssistantRequest, validated in requestProblems) and have isExpired and escalatePending use `row.deadlineAt` instead of `raisedAt + deps.deadlineMs`. Until then, reportConfigSet should name deadlineSeconds explicitly as restart-required, and Desktop should restart or warn.",
+  "confidence": "high",
+  "location_class": "in-diff",
+  "class_scope": {
+   "sites": [
+    "src/assistant/process.ts:192 (start-time loadAssistantConfig)",
+    "src/assistant/process.ts:221 (deadlineMs to startTelegramPoller -> callbacks isExpired)",
+    "src/assistant/process.ts:258 (deadlineMs to escalatePending endsAt)",
+    "src/assistant/answer-provider.ts:203-206 (session reads deadlineSeconds per request)",
+    "src/assistant/config-write.ts SETTABLE_CONFIG_KEYS (new live writer of deadlineSeconds)",
+    "apps/desktop/src/assistant/settings/ModelTimingSection.tsx:12 (Desktop writer of deadlineSeconds)"
+   ],
+   "enumeration_method": "keryx ctx rg -n \"deadlineSeconds|deadlineMs\" over src/acp/assistant-leg.ts, src/commands/assistant.ts, src/assistant/process.ts, src/acp/server.ts, then over apps/desktop/src. The daemon reads it only in runAssistant; sessions read it only in askViaAssistant; the writers are config-write.ts (CLI) and ModelTimingSection (Desktop via the CLI). The other settable keys were checked: tiers.* is re-read for each call in createAssistantProvider (answer-provider.ts:144-147), and telegram.topicName is re-read on each tick through readLiveTelegram, so only deadlineSeconds is captured at start."
+  },
+  "source_id": "review-highload-w5/F-001",
+  "global_id": "flow541-assistant-chat-r1#F-015"
+ },
+ {
+  "id": "F-016",
+  "severity": "major",
+  "reviewer": "review-highload",
+  "file": "src/assistant/process.ts",
+  "line": null,
+  "quote": "    return runningPid(dir, isAlive) !== null && telegramStatus(dir).state === \"configured\";",
+  "problem": "The new relay probe decides \"can a relayed request reach the operator now\" from files: the pid file is alive, and config.json plus bot-token are configured. The daemon fixes its Telegram runtime once, at start (process.ts:209-236). loadAssistantBot runs once, and if the chat, allowlist or token is missing then, `telegram` stays undefined for the life of the process: no escalatePending, no sweep. Likewise, when startTelegramPoller returns lock-held, or the poller later ends on a 409 conflict, nothing posts. Nothing in the tick loop tries again. So the probe and the daemon can disagree, and the probe says available.",
+  "evidence": "Trigger: `keryx assistant start` (or a Desktop start) before `keryx assistant telegram set-token` / `set-chat`. The CLI allows this order, and set-chat even prints \"This applies immediately ... no restart is needed\" (commands/assistant.ts:234). After that, telegramStatus(dir).state is \"configured\" and the pid is alive, so createAssistantSeam's relayUnavailable() is false for every assistant-chat approval and question. Each one then submits a row and askViaAssistant polls the inbox every 500 ms until the deadline (default 120 s) or until the card answers. When the card answers, closeWhenSettledElsewhere writes a `dropped` resolution and a journal line. The daemon never posts the row, because the tick loop only escalates when `telegram !== undefined` (process.ts:248). The chat-relay test 'process running but Telegram not configured: unavailable as well' covers only the file states, never a daemon that started before the files changed.",
+  "impact": "With a daemon started before Telegram was set up (or whose poller is lock-held or in conflict), every assistant-chat approval is written to the inbox, polled for up to the whole deadline, and journalled. None of them reaches the operator's Telegram topic, while `status` shows Telegram configured and the relay counts as available. AC6 promises that the relay says nothing at once and writes nothing when it cannot reach the operator; this case breaks that. Rows from a chat session that dies mid-race stay pending, because this daemon never runs sweep.",
+  "suggested_fix": "Have the probe read what the daemon actually runs, not the inputs it started from. For example, the daemon writes its Telegram tick state (active | not-configured | lock-held | conflict) to an owner-only status file beside assistant.pid on every tick, and assistantRelayAvailable requires `active`, a fresh timestamp and a pid match. Additionally or alternatively, have the tick loop call loadAssistantBot/startTelegramPoller again when `telegram === undefined` and the files now say configured, so set-token and set-chat really need no restart.",
+  "confidence": "high",
+  "location_class": "in-diff",
+  "class_scope": {
+   "sites": [
+    "src/assistant/process.ts:328 assistantRelayAvailable (file-based probe, new)",
+    "src/acp/assistant-leg.ts:139 (the only production caller of the probe)",
+    "src/assistant/process.ts:209 loadAssistantBot (the only creation of the daemon's Bot API, once at start)",
+    "src/assistant/process.ts:218 startTelegramPoller (the only start of the poller, once)"
+   ],
+   "enumeration_method": "keryx ctx rg -n \"assistantRelayAvailable\\(|loadAssistantBot\\(|startTelegramPoller\\(\" src (excluding tests): one probe, one caller, one bot load, one poller start, none of them inside the tick loop."
+  },
+  "source_id": "review-highload-w5/F-002",
+  "global_id": "flow541-assistant-chat-r1#F-016"
+ },
+ {
+  "id": "F-017",
+  "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/acceptance-criteria.md",
+  "line": 32,
+  "quote": "the Settings tab saves a Telegram chat id that `keryx assistant status --json` then reports",
+  "severity": "major",
+  "evidence": "journal.md T14 step 7: 'assistant status --json reports telegram not-configured and tokenSet false ... status carries no chat id by design. Deviation from the AC15 wording'. A search of src/assistant/process.ts found one chatId match and no tokenSet.",
+  "impact": "A frozen acceptance criterion was confirmed against behaviour that differs from its wording; an operator following AC15 literally does not get the chat id from status --json.",
+  "suggested_fix": "Add the chat id to the status --json view, or amend AC15 via `keryx flow ac update` to name `config show --json`, recording the reason.",
+  "confidence": "medium",
+  "class_scope": {
+   "sites": [
+    "acceptance-criteria.md:32"
+   ],
+   "enumeration_method": "Read all 16 AC lines and the journal evidence; AC15 is the only criterion whose journal entry states a wording deviation. Other criteria were mapped to files only, not behaviour."
+  },
+  "reviewer": "review-logic",
+  "source_id": "review-logic-w1/F-001",
+  "global_id": "flow541-assistant-chat-r1#F-017"
+ },
+ {
+  "id": "F-022",
+  "severity": "major",
+  "file": "src/acp/shell-roster.ts",
+  "line": null,
+  "quote": "if (input.assistant !== undefined) tools.push(...assistantTools(input.assistant));",
+  "problem": "The assistant profile receives the full keryx shell roster plus its three tools. shell_exec (cwd only, no path confinement), shell_job_*, external spawn_subagent runs and MCP use_tool reach any directory, so the chat can edit any project's files directly. R21 says 'The agent never edits a project's files itself' and spec \u00a76.1 says it 'edits no project's files. It acts in a project only through project_session_send.' Nothing enforces that.",
+  "impact": "In trust (non-destructive commands) or auto mode the assistant chat writes, commits or deletes in a registered or unregistered project with no approval, bypassing the project's session, lease, hooks and journal; the PRD injection mitigation (prd.md:185) assumes otherwise.",
+  "suggested_fix": "Either enforce the boundary for the assistant profile (deny shell_exec/shell_job_* and external spawn_subagent runs via a profile-aware acpShellDeniedTools or a reduced roster when input.assistant is set, or force every non-read tool to ask regardless of mode), or amend R21/\u00a76.1 to state that the chat may act outside its workspace under approval and that trust/auto lift it.",
+  "evidence": "shell-roster.ts:128-160 (acpShellDeniedTools denies only ask_user; assistant tools are pushed onto the full buildInteractiveAgentTools roster); interactive-agent-tools.ts:249 shellExecTool(input.cwd, ...); permission-mode.ts:150-153 trust auto-approves non-destructive actions; root confinement only in file tools (interactive-tools.ts:297/409, apply-patch-tool.ts:155); prd.md:133 R21; specification.md:138.",
+  "confidence": "medium",
+  "reviewer": "review-security-code",
+  "class_scope": {
+   "sites": [
+    "src/commands/interactive-agent-tools.ts:249",
+    "src/acp/shell-roster.ts:128",
+    "src/acp/shell-roster.ts:160",
+    "src/acp/server.ts:2467",
+    "src/acp/server.ts:2478"
+   ],
+   "enumeration_method": "Followed buildAcpShellSessionTools -> buildInteractiveAgentTools for the tools an assistant session gets; then keryx ctx rg 'escapes the project root|outside (the )?(project|root)' src/harness/tool/builtin to find which are root-confined (read_file, write_file, apply_patch, search_code, spawn context_files/save_result_to). Unconfined members: shell_exec and its job tools, external runs (runExternal wiring) and the merged MCP binding (server.ts mcp)."
+  },
+  "source_id": "review-security-code-w4/SEC-W4-001",
+  "global_id": "flow541-assistant-chat-r1#F-022"
+ }
+]

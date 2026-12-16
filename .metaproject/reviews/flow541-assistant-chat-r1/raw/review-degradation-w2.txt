@@ -1,0 +1,69 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-degradation",
+  "slices": ["slice-04"],
+  "summary": "Slice 04 (AssistantView.tsx, assistantChatModel.ts, sendToProject.ts, settings/{AssistantSettings,ModelTimingSection,RightsEditor,SettingsField,TelegramSection,api,rightsDraft}.ts(x), useAssistantChat.ts, useAssistantDeliveries.ts, main.tsx, platform/assistant.ts, session/useAcpSession.ts hunk, shell/{AppShell,CommandPalette,SettingsView,Welcome,paletteNav}.ts(x), styles.css, styles/assistant.css) read in full against base 2fb767a16c. Nothing in this slice makes pre-existing behaviour, defaults or speed worse than base; what changed for existing surfaces (the Assistant view becomes the chat with the status beside it, the rail/palette mark, a seventh Settings tab) is what flow 541 R23/R24/AC9 ask for. Findings: 2 minor debt (verbatim copies of four useAcpSession rules; unguarded mirrors of keryx contracts, one of which already differs in meaning) and 1 info (a leased-session fatal refuses every delivery with a wrong reason; new behaviour, not a base delta, for review-logic). Acceptance criteria read: the flow's acceptance-criteria.md via the brief (AC9, AC10, AC11, AC16 bear on this slice). Test evidence: tests-to-run output not yet available (research-evidence/ holds only ingest-screened.json); no tests were run (read-only, exec_budget_s 0).\n\nConsumer coverage: the degradation brief's capped list (40 of 399) names two consumers of exports in this slice: apps/desktop/src/review/prWork.ts (imports a type from session/useAcpSession.ts) and apps/desktop/src/platform/commands.ts (imports the Transport type from acp/client.ts). Both traced. The cap dropped 359 consumers, none traced; this is not a complete sweep. Changed exports with no graph consumer (AssistantView, AssistantSettings, useAssistantDeliveries, paletteNav item, CommandPalette PaletteItem, SettingsView props, Welcome props, BrandMark use) were traced by search (search-derived): their only non-test users are App.tsx and the shell files in this slice.\n\nVerified clean (one line per trace):\n- useAcpSession.ts: the only change is the additive `queuePrompt`; sendPrompt/newSession/loadSession are unchanged from base; prWork.ts imports only the `ReviewSessionMode` type (unchanged).\n- AcpClient (acp/client.ts, consumer platform/commands.ts): commands.ts imports only `Transport`; the new third constructor arg defaults to undefined so existing clients keep numeric ids (base-diff of client.ts).\n- AssistantView in ProjectWindow (App.tsx:1063-1066): RetainedView mounts on first visit only (App.tsx:222-226), so a project window that never opens the Assistant starts no chat process; the hidden wrapper is display:none via `[hidden] { display: none !important; }` (styles.css:28), so the retained Composer's focus-on-enable (Composer.tsx:279-281) cannot take focus from the session composer; no static DOM ids in Composer/Transcript/QueuePanel (useId only), and no document-level querySelector in the app hits the second composer.\n- AssistantStatus polling (moved from base AssistantView): same in-flight skip, document-visibility gate and visibilitychange refresh as base, plus a `shown` gate for the retained hidden view; on base leaving the view unmounted it, now a hidden view does not poll and re-reads once on return, matching base's remount read. The renamed test 'a hidden (retained) view does not poll' would fail if the `!shown.current` gate were removed (pollMs 10 over 80 ms), so it is not blind.\n- Chat process lifetime: it runs on the bridge AppState channel, and RunEvent::Exit calls `bridge::AppState::stop_all()` (lib.rs:279-288, bridge.rs:290-294), which kills every live session including the assistant channel: no orphan after quit.\n- AppShell rail: BrandMark renders `<img alt=\"\" aria-hidden>` (BrandMark.tsx, unchanged from base), so the rail button's accessible name stays 'Assistant'; `View`/`isGlobalView` unchanged.\n- CommandPalette `icon: IconName | \"keryx\"`: the only reader of PaletteItem.icon is CommandPalette.tsx:110, which branches on 'keryx'; producers (App.tsx, paletteNav.ts) are unaffected by a widened union.\n- SettingsView: the new 'assistant' tab renders its content only when selected (`tab === \"assistant\" ? ...`), so no keryx CLI call happens until it is opened; the 'sparkle' icon exists (Icon.tsx:43); arrow/Home/End still wrap over the tab list.\n- Welcome footer: Settings stays first and the Browser-dev badge stays right (`.welcome-foot` space-between unchanged; the new span groups the buttons).\n- .assistant-view no longer carries .settings-view: its height/grid/background and the standalone titlebar padding are restated in styles/assistant.css:2-6; no other CSS keyed on `.settings-view.assistant-view` on base (git grep).\n- useAssistantDeliveries in every ProjectWindow (App.tsx:275): one `assistant_take_delivery` IPC per readiness transition or delivery event, terminating (a null take ends the loop); the dev bridge and the native host both implement the command (bridge.ts:987, lib.rs:158).\n- reducer queueAdd has no size cap, so queuePrompt's `true` means the text is in the queue.\n- ModelTimingSection offers light/standard only, which is exactly what keryx accepts (src/assistant/config.ts:52).\n- platform/assistant.ts: assistantStatus and AssistantStatusView are unchanged; every other export is new.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+      "line": 81,
+      "quote": "function isBusyRefusal(e: unknown): boolean {",
+      "problem": "Four session-client rules that had one copy on base (useAcpSession.ts) now have two, copied verbatim rather than shared: isBusyRefusal (useAssistantChat.ts:81 = useAcpSession.ts:103), the stopReason-to-notice mapping and its texts (useAssistantChat.ts:387-390 = useAcpSession.ts:494-497), the `--profile` usage-error test (assistantChatModel.ts:53 = useAcpSession.ts:950-951) and the clientInfo literal with its already stale version \"0.2.5\" (assistantChatModel.ts:32 = useAcpSession.ts:982; package.json is 0.3.7). The file header says what the two hooks share 'is reused as is', which holds for AcpClient, the reducer, DialogQueue and answerAgentRequest but not for these.",
+      "impact": "A later change to how keryx signals a busy session, a new stop reason, a new usage-error wording or the client version lands in one hook only, and the assistant chat and project sessions then classify the same keryx answer differently (for example one says 'Update keryx' and the other shows a generic exit). No user-visible effect today.",
+      "suggested_fix": "Export the four from one module both hooks import (for example session/acpRules.ts: isBusyRefusal, stopReasonNotice(stopReason), isProfileUsageError(exit), DESKTOP_CLIENT_INFO) and make useAcpSession use it; keep assistantChatModel.isProfileUsageError as a re-export if its tests pin it.",
+      "evidence": "base-diff: `git grep` at base 2fb767a16 finds each of the four only in apps/desktop/src/session/useAcpSession.ts (lines 103, 494, 951, 982); at head the same text is also in useAssistantChat.ts:81, :387-388 and assistantChatModel.ts:32, :53. Refute: read the useAssistantChat.ts header (lines 1-19), which gives a reason for a separate hook but not for copying these helpers; no shared module exports them.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "location_class": "in-diff",
+      "publication": "finding",
+      "degradation_class": "debt",
+      "evidence_kind": "base-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/assistantChatModel.ts",
+      "line": 40,
+      "quote": "const SHELL_BEHAVIOUR_PROFILES: ReadonlySet<string> = new Set([\"assistant\", \"shell\"]);",
+      "problem": "Desktop restates three keryx contracts by hand with nothing that fails when they drift: SHELL_BEHAVIOUR_PROFILES (assistantChatModel.ts:40) claims to be `acp/profile.ts isShellBehaviourProfile`, but that predicate is `profile !== \"editor\"` (src/acp/profile.ts:40-42), an open set, while Desktop's is a closed set; REQUEST_CLASSES and FLOOR_CLASSES (settings/rightsDraft.ts:22, :37) mirror src/assistant/types.ts:10, :27. rightsDraft.test.ts imports only ./rightsDraft and assistantChatModel.test.ts pins no profile list, so no test compares a mirror with its source.",
+      "impact": "The lists match today. A keryx that adds a shell-behaving profile is answered 'Update keryx to use the assistant chat' (servesAssistantChat false, status tooOld); a keryx that adds a non-floor request class shows no row for it in the rights editor unless rights.json already names it (classOrder lists only REQUEST_CLASSES plus classes named in the floor or the file), so the operator cannot set it from Desktop.",
+      "suggested_fix": "Either have servesAssistantChat accept any profile other than \"editor\" (the keryx rule), or add a drift test in apps/desktop that imports src/acp/profile.ts and src/assistant/types.ts (the dev bridge already imports from ../../../src) and asserts Desktop's lists equal keryx's.",
+      "evidence": "consumer-trace: servesAssistantChat (assistantChatModel.ts:43-46) -> useAssistantChat.ts connect -> `if (!servesAssistantChat(init)) setStatus({ kind: \"tooOld\" ... })` -> AssistantChat.tsx tooOld banner; classOrder (rightsDraft.ts:99-104) -> RightsEditor.tsx rows. Read src/acp/profile.ts:40-42 and src/assistant/types.ts:10-34. Refute: searched both test files' imports for the keryx sources: none.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "location_class": "in-diff",
+      "publication": "finding",
+      "degradation_class": "debt",
+      "evidence_kind": "consumer-trace"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/sendToProject.ts",
+      "line": 86,
+      "quote": "if (fatal) return { kind: \"failed\", reason: \"not-ready: the project's keryx session could not start; nothing was sent\" };",
+      "problem": "deliveryReadiness reads every `fatal` as terminal, but useAcpSession's `leased` fatal is not: it is set when the window loads a session another keryx holds (useAcpSession.ts:748) while the window's keryx keeps running, and it clears on the next load or new session (useAcpSession.ts:1137, :1153); the operator can also hide it (hideFatal). While it is set, useAssistantDeliveries (App.tsx:275) takes each delivery for that project and reports it failed with 'the project's keryx session could not start', including a newSession delivery that would succeed.",
+      "impact": "An approved send to a project whose window last hit a leased session is refused with a cause that is not true. New behaviour, not a delta from base (base had no send_to_project); filed here for review-logic, not as degradation.",
+      "suggested_fix": "Treat `fatal.kind === \"leased\"` as `wait` (or let a newSession delivery through) and keep `failed` for incompatible/noShell.",
+      "evidence": "consumer-trace: App.tsx:275 passes `s` (fatal from useAcpSession) -> useAssistantDeliveries.ts readiness -> sendToProject.ts:86; Fatal kinds at useAcpSession.ts:84-88; set/clear sites at :748, :811, :1137, :1153. Refute: no guard on fatal.kind anywhere in deliveryReadiness or the hook.",
+      "confidence": "medium",
+      "reviewer": "review-degradation",
+      "location_class": "in-diff",
+      "publication": "finding",
+      "degradation_class": "behaviour-delta",
+      "evidence_kind": "consumer-trace"
+    }
+  ],
+  "stats": {"blocker": 0, "major": 0, "minor": 2, "info": 1}
+}
+```
+
+Pre-existing (not caused by this change): the clientInfo version "0.2.5" in useAcpSession.ts:982 was already stale on base (apps/desktop/package.json is 0.3.7); F-001 is only about the second copy.
+
+Routing audit: graph_used: yes (the degradation brief's consumer list from `keryx review blast-radius`); wiki_used: not-relevant (behaviour was settled by reading code); ctx_used: yes (keryx ctx rg); raw_rg_used: no. Raw `git show`/`git diff`/`git grep`/`grep`/`sed` were used with the keryx:raw marker for base-diff reads and exact quote line numbers.
