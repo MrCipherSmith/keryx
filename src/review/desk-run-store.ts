@@ -510,14 +510,14 @@ export class DeskRunStore {
   /** Flow 521: a session review package registered as an Attempt (./session-attempt.ts). Re-registering refreshes only
    * a `session` row the operator has not decided on; any other row with that id is left alone.
    *
-   * `prRound` is the package's round (its round.json, detected from the pull request's history). The row takes it as its
-   * round instead of the store's own count of attempts, so the attempt, the package and `review state show` give one
-   * number; it is placed here, before `assignReviews`, which places only unplaced rows and so never renumbers it. The
-   * details keep it as `prRound`, which marks the round as the package's. Without one the store counts as before. */
+   * `prRound` is the package's round (its round.json, detected from the pull request's history). The details keep it as
+   * the number the operator is shown, so the attempt, the package and `review state show` give one number. The `round`
+   * column stays the store's own count (`assignReviews`): `newerRoundOf` and `earlierRoundAttempts` order rounds by it,
+   * and a package round, counted from other sources, can be lower than an attempt already placed on an older head —
+   * placing the row by it would let a stale round be published as the latest, and hide earlier findings. */
   recordSession(cwd: string, key: DeskRunKey, run: DeskRun, owner?: ProcessIdentity, taskToken?: string, prRound?: number) {
     if (run.source !== "session") throw new Error("configuration: Only a session review can be recorded as a session attempt.");
     const packageRound = prRound !== undefined && Number.isSafeInteger(prRound) && prRound >= 1 ? prRound : undefined;
-    const undecidedSession = "json_extract(details,'$.source')='session' AND json_extract(details,'$.decision') IS NULL";
     this.db.run(
       `INSERT INTO runs (id,repo,pr,viewer,state,cwd,request,details) VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET state=excluded.state, details=excluded.details
@@ -525,16 +525,6 @@ export class DeskRunStore {
       [run.id, key.repositoryId, key.number, key.viewer, run.state, cwd, JSON.stringify(key),
         storedDetails(run, { workerIdentity: owner, taskToken, ...(packageRound !== undefined && { prRound: packageRound }) })],
     );
-    if (packageRound !== undefined) {
-      const reviewId = this.reviewFor(key.repositoryId, key.number, key.viewer);
-      // The attempt it follows, as `roundFor` picks one, is fixed at the first placement: the newest other attempt of the
-      // Review in this round or an earlier one.
-      const previous = this.db.query<{ id: string }, [string, string, number]>(`SELECT id FROM runs WHERE review_id=? AND id!=?
-          AND round IS NOT NULL AND round<=? AND NOT ${neverStarted()}
-        ORDER BY round DESC, json_extract(details,'$.createdAt') DESC, rowid DESC LIMIT 1`).get(reviewId, run.id, packageRound)?.id ?? null;
-      this.db.run(`UPDATE runs SET review_id=?, round=?, previous_run_id=CASE WHEN review_id IS NULL THEN ? ELSE previous_run_id END
-        WHERE id=? AND ${undecidedSession}`, [reviewId, packageRound, previous, run.id]);
-    }
     this.assignReviews();
   }
 

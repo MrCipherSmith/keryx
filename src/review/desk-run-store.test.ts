@@ -9,6 +9,7 @@ import { PUBLICATION_DRAFT, PUBLICATION_RECEIPT, PUBLICATION_SKIPPED } from "./d
 import { DeskRunStore, scheduledRunOutcomes, SESSION_ATTEMPT_CANCEL, SESSION_ATTEMPT_CONTINUE } from "./desk-run-store";
 import type { DeskFinish, DeskRun } from "./desk-run-types";
 import { applyDeskLifecycle } from "./desk-run-lifecycle";
+import { newerRoundOf } from "./update-round";
 
 const key = {
   repo: "org/repo",
@@ -1191,7 +1192,7 @@ test("T16 B6: roundPlacements answers the placement rules from the same rows as 
   expect(placements.find((item) => item.id === second)).toMatchObject({ state: "failed", result: null, round: 2 });
 });
 
-test("a session attempt is placed in its package's PR round, which later placement never renumbers", () => {
+test("a session attempt shows its package's PR round, while the store's own round keeps ordering the rounds", () => {
   const sessionRun = (id: string, state: "running" | "partial"): DeskRun => ({
     id, source: "session", sessionId: "7e3d06ec-76b0-4a08-8110-188a51944032", scope: "review-autonomous/fixed-pr/v2", ...next, state,
     phase: "Session review", reason: "Review started in an agent session.",
@@ -1201,23 +1202,19 @@ test("a session attempt is placed in its package's PR round, which later placeme
   store.end(store.byId(manual)!, finish);
   expect(store.byId(manual)?.run.round).toBe(1);
   const id = "22222222-2222-4222-8222-222222222222";
-  // The store alone would count this attempt as round 2; the package says the pull request is in round 6.
+  // The store counts this attempt as round 2; the package says the pull request is in round 6. Round 2 orders it, 6 is shown.
   store.recordSession("/project", key, sessionRun(id, "running"), undefined, undefined, 6);
-  expect(store.byId(id)?.run).toMatchObject({ round: 6, previousRunId: manual });
+  expect(store.byId(id)?.run).toMatchObject({ round: 2, previousRunId: manual });
   const later = store.request("/project", key, { ...revision, headSha: "d".repeat(40) })!;
-  expect(store.byId(later)?.run.round).toBe(7);
-  // A later registration of the same package keeps the round and the attempt it follows.
+  expect(store.byId(later)?.run.round).toBe(3);
+  // A later registration of the same package keeps its round and the attempt it follows.
   store.recordSession("/project", key, sessionRun(id, "partial"), undefined, undefined, 6);
-  expect(store.byId(id)?.run).toMatchObject({ round: 6, previousRunId: manual, state: "partial" });
-  expect(store.history(key).runs.find((run) => run.id === id)?.round).toBe(6);
+  expect(store.byId(id)?.run).toMatchObject({ round: 2, previousRunId: manual, state: "partial" });
   const attempts = new Map(store.reviewRows(key.repositoryId, key.viewer)[0]!.attempts.map((attempt) => [attempt.id, attempt]));
-  expect(attempts.get(id)).toMatchObject({ round: 6, prRound: 6 });
+  expect(attempts.get(id)).toMatchObject({ round: 2, prRound: 6 });
   expect(attempts.get(manual)?.prRound).toBeUndefined();
-  expect(attempts.get(later)).toMatchObject({ round: 7 });
-  // Without a package round the store counts, as before.
-  const counted = "33333333-3333-4333-8333-333333333333";
-  store.recordSession("/project", key, { ...sessionRun(counted, "partial"), headSha: "e".repeat(40) });
-  expect(store.byId(counted)?.run.round).toBe(8);
+  // The later attempt on a newer head stays the newer round, whatever number the package showed.
+  expect(newerRoundOf(store.history(key).runs, store.byId(id)!.run)).toMatchObject({ round: 3 });
 });
 
 test("a decided session attempt's round is left as the decision found it", async () => {
