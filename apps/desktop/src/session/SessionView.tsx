@@ -24,12 +24,15 @@ import { useCheckoutStatus, type CheckoutStatus } from "./useCheckoutStatus";
 import { gitHeadName, GitStatus } from "./GitStatus";
 import { SessionInfoPanel } from "./SessionInfoPanel";
 import { SessionSidebar } from "./SessionSidebar";
+import { useNotViewed, useReportShownSession } from "./nextToCheck";
 import { SubagentArchive } from "./SubagentArchive";
 import { lastTurn, Transcript, type ReviewCardSlot, type TurnEnd } from "./Transcript";
 import { TurnFooter } from "./TurnFooter";
 import type { LocalAttachment } from "./chatImages";
 import { textWithLineComments, type LineComment } from "./lineComments";
 import { ChangesPanel } from "../panels/ChangesPanel";
+import { ReviewMode } from "../changes/ReviewMode";
+import { closeReview, openReview, useReviewOpen, useReviewShortcuts } from "../changes/reviewOpen";
 import { userPromptContext, type UserPromptContext } from "./userPrompt";
 import { COMMAND_METHOD, findCommand } from "../acp/commands";
 import { commitChatAttachments, discardChatAttachment, gitRepository, openPullRequest, projectFiles, saveChatFile, saveChatImage } from "../platform/commands";
@@ -92,6 +95,9 @@ const SUGGESTIONS = [
 export const SessionView = forwardRef<ComposerHandle, Props>(function SessionView({ s, cwd, host, projectName, onGoFlows, onGoSettings, onTelegramSettings, visible = true, sidePanelVisible = true, githubAccount, onProjectSettings, narrow, onProviders, onRouting, reviewCards, pinnedReviews, pinnedReviewKeys, reviewLinks, onDraftsChange }, composerRef) {
   const { state } = s;
   const { chooseFolder, identity } = useProjectLocation();
+  // The one place the shown session is reported to the host (R8): it clears that session's "Not viewed" mark.
+  useReportShownSession(visible, state.sessionId);
+  const notViewed = useNotViewed(identity ?? cwd);
   const reviewBySession = useMemo(() => new Map((reviewLinks ?? []).map(link => [link.sessionId, link])), [reviewLinks]);
   const prefs = usePrefs();
   const sidebarOpen = prefs.sessionSidebar && !narrow;
@@ -129,6 +135,17 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
       ((sessionGroupOpen && sessionSub === "overview") || (codeGroupOpen && (codeSub === "changes" || codeSub === "files"))));
   const checkout = useCheckoutStatus(identity || cwd, cwd, checkoutEnabled);
   const changesSlot = useSlot("code:changes");
+  // The review view (spec §5.1) replaces the transcript while open. The transcript stays mounted (hidden), so its scroll
+  // position and the composer's draft survive: the scroll is remembered here because a hidden box loses its offset.
+  const review = useReviewOpen(cwd);
+  useReviewShortcuts(cwd, visible);
+  const transcriptBox = useRef<HTMLDivElement>(null);
+  const savedScroll = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (review.open) return;
+    const el = transcriptBox.current?.querySelector<HTMLElement>(".transcript");
+    if (el && savedScroll.current !== null) el.scrollTop = savedScroll.current;
+  }, [review.open]);
   const sessionControls = useSlot("sessionControls");
   const [telegramDialog, setTelegramDialog] = useState<string | null>(null);
   // Layout effect so a portaled Telegram dialog cannot paint over Settings for a frame after leaving the session view.
@@ -443,6 +460,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
       ready={state.phase === "ready" && !incompatible}
       canOrganize={state.canOrganize}
       hub={s.hubSessions}
+      notViewed={notViewed}
       onNew={() => void s.newSession()}
       onLoad={(id) => {
         setNarrowSidebar(false);
@@ -592,6 +610,13 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
         ) : null}
 
         {/* Keyed by session: item ids restart in every session, so rows must not carry state across. */}
+        <div
+          ref={transcriptBox}
+          style={{ display: review.open ? "none" : "contents" }}
+          onScrollCapture={(e) => {
+            if (!review.open && e.target instanceof HTMLElement && e.target.classList.contains("transcript")) savedScroll.current = e.target.scrollTop;
+          }}
+        >
         <Transcript
           key={state.sessionId ?? ""}
           hideLocalAttachments={!!host}
@@ -610,6 +635,8 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           empty={state.phase === "ready" ? empty : null}
           renderTurnEnd={renderTurnEnd}
         />
+        </div>
+        {review.open ? <ReviewMode cwd={cwd} initialPath={review.path} onClose={closeReview} /> : null}
 
         <div className="composer-dock">
           {pinnedReviews}
@@ -701,7 +728,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
         : null}
       {codeGroupOpen && codeSub === "changes" && changesSlot
         ? createPortal(
-            <ChangesPanel cwd={cwd} visible={sidePanelVisible} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} />,
+            <ChangesPanel cwd={cwd} visible={sidePanelVisible} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} onReview={(path) => openReview(cwd, path)} />,
             changesSlot,
           )
         : null}

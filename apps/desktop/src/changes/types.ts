@@ -32,6 +32,9 @@ export interface CompareBases {
     number?: number;
     headRev?: string;
     baseRef?: string;
+    /** The merge-base of `origin/<baseRef>` and the head commit: the old side of the PR diff.
+     *  Absent while the head is missing locally (beyond spec §6; additive). */
+    mergeBase?: string;
     /** The PR head commit is not in the local repository: no diff, a fetch is offered. */
     headMissingLocally?: boolean;
     /** The commit is present but the local HEAD differs: the diff is shown with a divergence mark. */
