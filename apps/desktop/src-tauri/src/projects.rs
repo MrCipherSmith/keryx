@@ -153,6 +153,8 @@ struct Inner {
     removing: HashSet<String>,
     /// "Not viewed" marks beside the per-view `SessionStatus` rows, shared by every window.
     not_viewed: NotViewedMarks,
+    /// Detached review windows (change review R9), each owned by the project view that detached it.
+    reviews: crate::review_window::Registry,
 }
 
 #[derive(Default)]
@@ -372,6 +374,40 @@ impl Inner {
             .map(|(l, _)| l.clone())
     }
 
+    /// The project view `label` shows, or for a detached review window the project of the view that owns it.
+    fn cwd_of(&self, label: &str) -> Option<String> {
+        match self.by_label.get(label) {
+            Some(entry) => entry.cwd.clone(),
+            None => self.reviews.get(label).map(|d| d.project.clone()),
+        }
+    }
+
+    /// Register detached review window `label` for project view `owner`, whose session takes line
+    /// comments now when `can_comment`; returns the project it shows.
+    fn attach_review(&mut self, owner: &str, label: &str, can_comment: bool) -> Result<String, String> {
+        let entry = self.by_label.get(owner).ok_or("Detach the review from its project window.")?;
+        let project = entry.cwd.clone().ok_or("Open a project first.")?;
+        if entry.closing || self.removing.contains(&project) {
+            return Err("This project is closing.".into());
+        }
+        self.reviews.add(label, crate::review_window::Detached { owner: owner.to_owned(), project: project.clone(), can_comment });
+        Ok(project)
+    }
+
+    /// View `label` registered `cwd` after showing something else (`moved`) or the same project again: a view that now
+    /// shows another project (or none) no longer owns the review windows of the old one. Returns their labels, taken
+    /// out of the registry, to close.
+    fn take_reviews_if_moved(&mut self, label: &str, moved: bool) -> Vec<String> {
+        if moved { self.reviews.take_owned_by(label) } else { Vec::new() }
+    }
+
+    /// Window `window` is destroyed: forget it and every view it held (returned), and, when it is itself a detached
+    /// review window (closed on its own), its registration (the flag). The windows of the views it held are taken
+    /// when those views are released; other owners' review windows stay registered.
+    fn destroyed_window(&mut self, window: &str) -> (Vec<String>, bool) {
+        (self.remove_window(window), self.reviews.remove(window).is_some())
+    }
+
     /// What a `send_to_project` to `cwd` from the assistant chat's own view `label` does with that view.
     fn own_view(&self, label: &str, cwd: &str) -> OwnView {
         if !self.by_label.get(label).is_some_and(|e| e.cwd.as_deref() == Some(cwd)) {
@@ -414,7 +450,8 @@ impl Inner {
         let mut idle: Vec<(&String, u64)> = hidden
             .iter()
             .filter(|l| keep != Some(l.as_str()))
-            .filter_map(|l| self.by_label.get(l).filter(|e| e.activity == "idle" && e.work.is_empty() && !e.closing).map(|e| (l, e.shown)))
+            // A view with a detached review window is in use even while hidden: never evicted.
+            .filter_map(|l| self.by_label.get(l).filter(|e| e.activity == "idle" && e.work.is_empty() && !e.closing && !self.reviews.owns_any(l)).map(|e| (l, e.shown)))
             .collect();
         idle.sort_by_key(|(_, shown)| *shown);
         idle.into_iter().take(hidden.len() - max).map(|(l, _)| l.clone()).collect()
@@ -653,19 +690,60 @@ pub(crate) fn open_menu_session(app: &AppHandle, view_label: &str, session_id: &
 /// Bring `view`'s window forward with `view` in front of it, and tell the view to open session
 /// `session_id` (the session menu and "Next to check").
 fn open_session_in(app: &AppHandle, view: &Webview, session_id: &str) -> Result<(), String> {
-    let window = view.window();
-    window.unminimize().map_err(|e| e.to_string())?;
-    window.show().map_err(|e| e.to_string())?;
-    activate_project(app, &window, view)?;
-    window.set_focus().map_err(|e| e.to_string())?;
+    bring_view_forward(app, view)?;
     app.emit_to(EventTarget::webview(view.label()), "projects://open-session", session_id).map_err(|e| e.to_string())?;
     Ok(())
 }
 
+/// Bring `view`'s window forward with `view` in front of it.
+fn bring_view_forward(app: &AppHandle, view: &Webview) -> Result<(), String> {
+    let window = view.window();
+    window.unminimize().map_err(|e| e.to_string())?;
+    window.show().map_err(|e| e.to_string())?;
+    activate_project(app, &window, view)?;
+    window.set_focus().map_err(|e| e.to_string())
+}
+
+/// Bring project view `label` forward in its window, as one `project_transition` (a detached review's
+/// "Reattach", `review_window`).
+pub(crate) async fn show_view(app: AppHandle, label: String) -> Result<(), String> {
+    project_transition(app, move |app| {
+        let view = app.get_webview(&label).ok_or("The project of this review is closed.")?;
+        bring_view_forward(app, &view)
+    }).await
+}
+
 impl ProjectWindows {
-    /// The project registered to the calling webview, including an idle session.
+    /// The project registered to the calling webview, including an idle session. A detached review
+    /// window answers for the project of the view that owns it.
     pub fn cwd_for(&self, view: &str) -> Option<String> {
-        self.inner.lock().unwrap().by_label.get(view).and_then(|entry| entry.cwd.clone())
+        self.inner.lock().unwrap().cwd_of(view)
+    }
+
+    /// Register detached review window `label` for project view `owner`; returns the project it shows.
+    pub(crate) fn attach_review(&self, owner: &str, label: &str, can_comment: bool) -> Result<String, String> {
+        self.inner.lock().unwrap().attach_review(owner, label, can_comment)
+    }
+
+    /// Record whether project view `owner`'s session takes line comments now; returns the labels of
+    /// its detached review windows, to tell them.
+    pub(crate) fn set_review_comments(&self, owner: &str, can_comment: bool) -> Vec<String> {
+        self.inner.lock().unwrap().reviews.set_can_comment(owner, can_comment)
+    }
+
+    /// The labels of project view `owner`'s detached review windows.
+    pub(crate) fn reviews_owned_by(&self, owner: &str) -> Vec<String> {
+        self.inner.lock().unwrap().reviews.owned_by(owner)
+    }
+
+    /// The owner of detached review window `label`, while it is registered.
+    pub(crate) fn review_of(&self, label: &str) -> Option<crate::review_window::Detached> {
+        self.inner.lock().unwrap().reviews.get(label).cloned()
+    }
+
+    /// Forget detached review window `label` (it is being closed).
+    pub(crate) fn forget_review(&self, label: &str) {
+        self.inner.lock().unwrap().reviews.remove(label);
     }
 
     fn snapshot(&self) -> Vec<ProjectState> {
@@ -878,6 +956,15 @@ fn release(app: &AppHandle, label: &str, close_tabs: bool) {
         app.state::<browser::Browsers>().forget_window(label);
     }
     app.state::<panel_mcp::PanelMcp>().forget_window(label);
+    close_reviews_of(app, label);
+}
+
+/// Closing a project closes its detached review windows (change review AC17).
+fn close_reviews_of(app: &AppHandle, owner: &str) {
+    let doomed = app.state::<ProjectWindows>().inner.lock().unwrap().reviews.take_owned_by(owner);
+    for label in doomed {
+        crate::review_window::close_window(app, &label);
+    }
 }
 
 /// Close one project view and stop its keryx; its window stays.
@@ -1078,7 +1165,15 @@ pub fn has_exit_work(app: &AppHandle) -> bool {
 
 /// A host window is gone, and every project view in it.
 pub fn on_window_destroyed(app: &AppHandle, window: &str) {
-    let labels = app.state::<ProjectWindows>().inner.lock().unwrap().remove_window(window);
+    let state = app.state::<ProjectWindows>();
+    let (labels, review) = {
+        let mut inner = state.inner.lock().unwrap();
+        inner.destroyed_window(window)
+    };
+    // A detached review window closed on its own (its close button).
+    if review {
+        app.state::<panels::PanelRoots>().remove(window);
+    }
     for label in labels {
         release(app, &label, false);
     }
@@ -1090,15 +1185,21 @@ pub fn on_window_destroyed(app: &AppHandle, window: &str) {
 /// The project this view shows (`None` once it shows none, e.g. back on the welcome screen).
 #[tauri::command]
 pub fn project_register(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, cwd: Option<String>, registration: Option<String>) {
-    {
+    let orphaned = {
         let mut inner = state.inner.lock().unwrap();
         let cwd = cwd.filter(|c| !c.is_empty());
         let Some(e) = inner.by_label.get_mut(webview.label()) else { return };
         let opened = cwd.is_some();
+        let moved = e.cwd != cwd;
         e.register(cwd, registration);
         if opened {
             inner.touch(webview.label());
         }
+        // A view that now shows another project (or none) no longer owns the review windows of the old one.
+        inner.take_reviews_if_moved(webview.label(), moved)
+    };
+    for label in orphaned {
+        crate::review_window::close_window(&app, &label);
     }
     state.broadcast(&app);
 }
@@ -1982,6 +2083,73 @@ mod tests {
         assert_eq!(next(&i, "a"), Some((AttentionReason::Waiting, "q".into(), "a".into(), true)));
         i.by_label.get_mut("a").unwrap().closing = true;
         assert_eq!(next(&i, "a"), None, "a closing project is not offered, as in the tray");
+    }
+
+    #[test]
+    fn review_detach_owner_is_never_evicted_while_its_window_is_open() {
+        let mut i = inner(&[("a", "win", "/a", "idle", 1), ("b", "win", "/b", "idle", 2), ("c", "win", "/c", "idle", 3)], &[("win", "c")]);
+        assert_eq!(i.attach_review("a", "review-1", false), Ok("/a".to_string()));
+        assert_eq!(i.over_cap(&i.hidden(), 0, None), strings(&["b"]));
+        assert_eq!(i.reviews.take_owned_by("a"), strings(&["review-1"]));
+        assert_eq!(i.over_cap(&i.hidden(), 0, None), strings(&["a", "b"]));
+    }
+
+    #[test]
+    fn review_detach_window_reads_its_owners_project_and_needs_one() {
+        let mut i = inner(&[("project-1", "win", "ssh:host:/srv/app", "idle", 1), ("project-2", "win", "", "idle", 2)], &[]);
+        assert_eq!(i.attach_review("project-1", "review-1", false), Ok("ssh:host:/srv/app".to_string()));
+        assert_eq!(i.cwd_of("review-1").as_deref(), Some("ssh:host:/srv/app"));
+        assert_eq!(i.cwd_of("project-1").as_deref(), Some("ssh:host:/srv/app"));
+        assert_eq!(i.cwd_of("review-9"), None);
+        // The welcome screen, a review window and a closing project cannot detach.
+        assert!(i.attach_review("project-2", "review-2", false).is_err());
+        assert!(i.attach_review("review-1", "review-3", false).is_err());
+        i.by_label.get_mut("project-1").unwrap().closing = true;
+        assert!(i.attach_review("project-1", "review-4", false).is_err());
+        assert_eq!(i.reviews.take_owned_by("project-1"), strings(&["review-1"]));
+        assert_eq!(i.cwd_of("review-1"), None);
+    }
+
+    #[test]
+    fn review_detach_project_switch_closes_the_owners_windows_only() {
+        let mut i = inner(&[("a", "win", "/a", "idle", 1), ("b", "win", "/b", "idle", 2)], &[]);
+        assert_eq!(i.attach_review("a", "review-1", false), Ok("/a".to_string()));
+        assert_eq!(i.attach_review("a", "review-2", false), Ok("/a".to_string()));
+        assert_eq!(i.attach_review("b", "review-3", false), Ok("/b".to_string()));
+        assert!(i.take_reviews_if_moved("a", false).is_empty(), "the same project again keeps its windows");
+        assert!(i.reviews.owns_any("a"));
+        assert_eq!(i.take_reviews_if_moved("a", true), strings(&["review-1", "review-2"]));
+        assert!(!i.reviews.owns_any("a"));
+        assert!(i.reviews.owns_any("b"), "another view's window stays");
+        assert!(i.take_reviews_if_moved("a", true).is_empty());
+    }
+
+    #[test]
+    fn review_detach_destroyed_host_window_leaves_other_owners_windows_registered() {
+        let mut i = inner(&[("a", "win-1", "/a", "idle", 1), ("b", "win-2", "/b", "idle", 2)], &[]);
+        assert_eq!(i.attach_review("a", "review-1", false), Ok("/a".to_string()));
+        assert_eq!(i.attach_review("b", "review-2", false), Ok("/b".to_string()));
+        // The host window goes: its views are returned to be released (which takes their review windows).
+        assert_eq!(i.destroyed_window("win-1"), (strings(&["a"]), false));
+        assert!(i.reviews.owns_any("b"));
+        assert!(i.reviews.get("review-2").is_some());
+        // A review window closed on its own is forgotten; its owner's other windows stay.
+        assert_eq!(i.attach_review("b", "review-3", false), Ok("/b".to_string()));
+        assert_eq!(i.destroyed_window("review-2"), (Vec::new(), true));
+        assert_eq!(i.destroyed_window("review-2"), (Vec::new(), false));
+        assert_eq!(i.reviews.owned_by("b"), strings(&["review-3"]));
+    }
+
+    #[test]
+    fn review_detach_window_starts_with_its_owners_comment_state() {
+        let mut i = inner(&[("a", "win", "/a", "idle", 1), ("b", "win", "/b", "idle", 2)], &[]);
+        assert_eq!(i.attach_review("a", "review-1", true), Ok("/a".to_string()));
+        assert_eq!(i.attach_review("a", "review-2", false), Ok("/a".to_string()));
+        assert!(i.reviews.get("review-1").unwrap().can_comment);
+        assert!(!i.reviews.get("review-2").unwrap().can_comment);
+        assert_eq!(i.reviews.set_can_comment("a", false), strings(&["review-1", "review-2"]));
+        assert!(!i.reviews.get("review-1").unwrap().can_comment);
+        assert!(i.reviews.set_can_comment("b", true).is_empty(), "a view without a review window has none to tell");
     }
 
     #[test]

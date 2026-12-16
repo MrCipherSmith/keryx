@@ -34,10 +34,26 @@ import { ChangesPanel } from "../panels/ChangesPanel";
 import { AffectedColumn } from "../changes/AffectedColumn";
 import { ReviewMode } from "../changes/ReviewMode";
 import { openFileInSidePanel } from "../panels/openFileBus";
-import { closeReview, closeReviewFor, openReview, useReviewOpen, useReviewShortcuts } from "../changes/reviewOpen";
+import { closeReview, closeReviewFor, openReview, openReviewAt, useReviewOpen, useReviewShortcuts } from "../changes/reviewOpen";
+import { commentHandler, reattachHandler, type ReviewPlace } from "../changes/reviewDetach";
+import { watchWorktreeChanges } from "../panels/useWorktreeRefresh";
 import { userPromptContext, type UserPromptContext } from "./userPrompt";
 import { COMMAND_METHOD, findCommand } from "../acp/commands";
-import { commitChatAttachments, discardChatAttachment, gitRepository, openPullRequest, projectFiles, saveChatFile, saveChatImage } from "../platform/commands";
+import {
+  commitChatAttachments,
+  discardChatAttachment,
+  gitRepository,
+  onReviewComment,
+  onReviewReattach,
+  openPullRequest,
+  projectFiles,
+  reviewDetach,
+  reviewCommentResult,
+  reviewOwnerState,
+  reviewTurnEnded,
+  saveChatFile,
+  saveChatImage,
+} from "../platform/commands";
 import { isTauri } from "../platform/backend";
 import { browserOpen } from "../platform/panels";
 import type { PrLinks } from "../components/prLinks";
@@ -143,6 +159,11 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   // position and the composer's draft survive: the scroll is remembered here because a hidden box loses its offset.
   const review = useReviewOpen(cwd);
   useReviewShortcuts(cwd, visible);
+  // "Reattach" in a detached review window (R9) reopens the view here at the same base, file and change.
+  useEffect(() => {
+    const off = onReviewReattach(reattachHandler(cwd, openReviewAt));
+    return () => void off.then((unlisten) => unlisten()).catch(() => {});
+  }, [cwd]);
   const transcriptBox = useRef<HTMLDivElement>(null);
   const scrollKey = state.sessionId ?? "";
   const savedScroll = useRef(new Map<string, number>());
@@ -220,6 +241,8 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     if (state.sessionId) void s.refreshTasks(state.sessionId);
   }, [s, state.sessionId]);
   const ready = state.phase === "ready" && state.sessionId !== null && state.held;
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
   const incompatible = s.fatal?.kind === "incompatible" || s.fatal?.kind === "noShell";
 
   const disabledReason =
@@ -289,6 +312,42 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   };
   const run = (line: string, opts: { display?: string; replaceId?: number } = {}) => s.runCommand(line, ui, opts);
   const toast = useToast();
+  // "Detach" moves the review view to a window of its own (R9); it stays here when the window could not open.
+  const detaching = useRef(false);
+  const detachReview = (place: ReviewPlace) => {
+    if (detaching.current) return;
+    detaching.current = true;
+    reviewDetach(place, readyRef.current)
+      .then(
+        () => {
+          closeReview();
+          // The session may have started or stopped taking comments while the window opened: tell it again.
+          void reviewOwnerState(readyRef.current).catch(() => {});
+        },
+        (e) => toast({ level: "error", title: "Could not detach the review", body: errMessage(e) }),
+      )
+      .finally(() => { detaching.current = false; });
+  };
+  // The detached review window stays linked to this view: it learns whether the session takes line comments, its
+  // comments land in the composer as the view's own do, and a turn that ends here re-reads it.
+  useEffect(() => {
+    if (isTauri()) void reviewOwnerState(ready).catch(() => {});
+  }, [ready]);
+  const addForwardedComment = useRef((_: LineComment) => {});
+  addForwardedComment.current = (c: LineComment) => {
+    const added = handle()?.addLineComment(c) ?? false;
+    // The detached window keeps the comment's text until it hears this.
+    void reviewCommentResult(added, added ? null : "The session cannot take a comment now.").catch(() => {});
+    if (!added) toast({ level: "error", title: "Could not add the review comment", body: "The session cannot take a comment now." });
+  };
+  useEffect(() => {
+    const off = onReviewComment(commentHandler(cwd, (c) => addForwardedComment.current(c)));
+    return () => void off.then((unlisten) => unlisten()).catch(() => {});
+  }, [cwd]);
+  useEffect(() => {
+    if (!isTauri()) return;
+    return watchWorktreeChanges(cwd, () => void reviewTurnEnded().catch(() => {}));
+  }, [cwd]);
   const voice = useVoice({
     onText: (text) => handle()?.insertText(text),
     onNotice: (level, title, body) => toast({ level, title, ...(body ? { body } : {}) }),
@@ -650,9 +709,23 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           renderTurnEnd={renderTurnEnd}
         />
         </div>
-        {review.open ? <ReviewMode cwd={cwd} initialPath={review.path} openKey={review.req} visible={visible} onClose={closeReview} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false}
-          ask={{ turnRunning: s.canAskSide, busy: state.busy, askSide: s.askSide, sendPrompt: (text) => s.sendPrompt(text, undefined, undefined, true), sideEntries: s.sideQuestions }}
-          renderAffected={(ctx) => <AffectedColumn ctx={ctx} onOpenFile={openFileInSidePanel} {...(onRebuildGraph ? { onRebuildGraph } : {})} />} /> : null}
+        {review.open ? (
+          <ReviewMode
+            key={review.seq}
+            cwd={cwd}
+            initialPath={review.path}
+            initialBase={review.baseKind}
+            initialCursor={review.hunkPosition}
+            openKey={review.req}
+            visible={visible}
+            onDetach={isTauri() ? detachReview : undefined}
+            onClose={closeReview}
+            canComment={ready}
+            onComment={(c) => handle()?.addLineComment(c) ?? false}
+            ask={{ turnRunning: s.canAskSide, busy: state.busy, askSide: s.askSide, sendPrompt: (text) => s.sendPrompt(text, undefined, undefined, true), sideEntries: s.sideQuestions }}
+            renderAffected={(ctx) => <AffectedColumn ctx={ctx} onOpenFile={openFileInSidePanel} {...(onRebuildGraph ? { onRebuildGraph } : {})} />}
+          />
+        ) : null}
 
         <div className="composer-dock">
           {pinnedReviews}

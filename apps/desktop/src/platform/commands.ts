@@ -3,6 +3,15 @@
 import { version as buildVersion } from "../../src-tauri/tauri.conf.json";
 import type { Transport } from "../acp/client";
 import type { BaseRef, BlameLines, CompareBases, CompareChanges, FetchPrHead } from "../changes/types";
+import {
+  REVIEW_COMMENT_EVENT,
+  REVIEW_COMMENT_RESULT_EVENT,
+  REVIEW_OWNER_STATE_EVENT,
+  REVIEW_REATTACH_EVENT,
+  REVIEW_TURN_ENDED_EVENT,
+  type ReviewComment,
+  type ReviewPlace,
+} from "../changes/reviewDetach";
 import { backend, invoke, isTauri, listen, type Unlisten } from "./backend";
 
 export type KeryxSource = "auto" | "bundled" | "path" | "custom";
@@ -446,3 +455,51 @@ export interface NotViewedSession {
 
 /** Every "Not viewed" session across all windows, oldest first. Re-read on each `projects://state` broadcast. */
 export const notViewedList = () => invoke<NotViewedSession[]>("not_viewed_list");
+
+// ---- detached review window (keryx-desktop-change-review R9) ----
+
+/** Open this project view's review in a window of its own at `state` (the label of its window; a view that already has
+ *  one gets it brought forward instead); the window closes with the project.
+ *  `canComment`: the view's session takes line comments now (the window's comments come back to it). */
+export const reviewDetach = (state: ReviewPlace, canComment: boolean) => invoke<string>("review_detach", { state, canComment });
+
+/** From the detached review window: reopen the review in its project's window at `state`, then close this window. */
+export const reviewReattach = (state: ReviewPlace) => invoke<void>("review_reattach", { state });
+
+/** Close the detached review window without reattaching. */
+export const reviewClose = () => invoke<void>("review_close");
+
+/** The project view's side of "Reattach": the payload is the place to reopen the review at (`decodeReviewPlace`). */
+export const onReviewReattach = (handler: (payload: unknown) => void): Promise<Unlisten> =>
+  isTauri() ? listen<unknown>(REVIEW_REATTACH_EVENT, handler) : Promise.resolve(() => {});
+
+/** From the detached review window: whether its owner's session takes line comments now; rejects when the owner is gone. */
+export const reviewCanComment = () => invoke<boolean>("review_can_comment");
+
+/** From the detached review window: add a line comment to its owner's composer. */
+export const reviewComment = (comment: ReviewComment) => invoke<void>("review_comment", { comment });
+
+/** From a project view: whether it added the comment its detached window forwarded (told to that window). */
+export const reviewCommentResult = (accepted: boolean, reason: string | null) => invoke<void>("review_comment_result", { accepted, reason });
+
+/** In the detached window: the owner's answer to the comment it forwarded last (`decodeCommentResult`). */
+export const onReviewCommentResult = (handler: (payload: unknown) => void): Promise<Unlisten> =>
+  isTauri() ? listen<unknown>(REVIEW_COMMENT_RESULT_EVENT, handler) : Promise.resolve(() => {});
+
+/** From a project view: whether its session takes line comments now (told to its detached review windows). */
+export const reviewOwnerState = (canComment: boolean) => invoke<void>("review_owner_state", { canComment });
+
+/** From a project view: a turn ended in it; its detached review windows re-read their changes. */
+export const reviewTurnEnded = () => invoke<void>("review_turn_ended");
+
+/** The project view's side of a comment made in its detached window: the payload is a `ReviewComment` (`commentHandler`). */
+export const onReviewComment = (handler: (payload: unknown) => void): Promise<Unlisten> =>
+  isTauri() ? listen<unknown>(REVIEW_COMMENT_EVENT, handler) : Promise.resolve(() => {});
+
+/** In the detached window: the owner's session starts or stops taking line comments. */
+export const onReviewOwnerState = (handler: (canComment: boolean) => void): Promise<Unlisten> =>
+  isTauri() ? listen<unknown>(REVIEW_OWNER_STATE_EVENT, (payload) => handler(payload === true)) : Promise.resolve(() => {});
+
+/** In the detached window: a turn ended in the owner. */
+export const onReviewTurnEnded = (handler: () => void): Promise<Unlisten> =>
+  isTauri() ? listen<unknown>(REVIEW_TURN_ENDED_EVENT, () => handler()) : Promise.resolve(() => {});

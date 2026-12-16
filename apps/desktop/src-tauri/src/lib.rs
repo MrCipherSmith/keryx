@@ -21,6 +21,7 @@ pub mod process;
 pub mod projects;
 pub mod pullrequest;
 pub mod review;
+pub mod review_window;
 pub mod pty;
 pub mod settings;
 pub mod telegram_serve;
@@ -195,6 +196,14 @@ pub fn run() {
             projects::attention_next,
             projects::session_shown,
             projects::not_viewed_list,
+            review_window::review_detach,
+            review_window::review_reattach,
+            review_window::review_close,
+            review_window::review_can_comment,
+            review_window::review_comment,
+            review_window::review_comment_result,
+            review_window::review_owner_state,
+            review_window::review_turn_ended,
             flows::flows_create,
             flows::flows_list,
             flows::flows_get,

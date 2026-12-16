@@ -51,6 +51,16 @@ export function rangeExists(lines: readonly NumberedDiffLine[], r: { start: numb
   return true;
 }
 
+/** The text of the range's lines on its side: what a selection (or an asked question) was made over. */
+export function rangeText(lines: readonly NumberedDiffLine[], r: { start: number; end: number; side: "new" | "old" }): string {
+  const out: string[] = [];
+  for (const l of lines) {
+    const n = r.side === "new" ? l.newNo : l.oldNo;
+    if (n !== undefined && n >= r.start && n <= r.end) out.push(l.text);
+  }
+  return out.join("\n");
+}
+
 const BUSY_NO_SIDE = "The agent is working and does not take side questions. Ask again when it finishes.";
 
 export interface ReviewDiffProps {
@@ -64,7 +74,7 @@ export interface ReviewDiffProps {
   blame: { on: boolean; old: Record<number, BlameLine>; new: Record<number, BlameLine> };
   canComment: boolean;
   /** Add the comment to the next message; false when it could not be added. */
-  onComment?: (comment: LineComment) => boolean;
+  onComment?: (comment: LineComment) => boolean | Promise<boolean>;
   /** 1-based hunk to bring into view. */
   cursor: number;
   /** Ask about the selected lines. No Ask action when absent. */
@@ -83,18 +93,24 @@ export function ReviewDiff({ diff, lines, base, layout, wrap, blame, canComment,
   const [text, setText] = useState("");
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   /** The question sent from the open selection, kept (with its file and range) to show its answer under the lines. */
-  const [asked, setAsked] = useState<{ path: string; sent: string; question: string; start: number; end: number; side: Side } | null>(null);
+  const [asked, setAsked] = useState<{ path: string; sent: string; question: string; start: number; end: number; side: Side; snap: string } | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  /** The text of the selected lines when they were selected: a re-read keeps the selection only while it is the same. */
+  const snap = useRef<string | null>(null);
+  const sending = useRef(false);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const visible = useMemo(() => lines.slice(0, shown), [lines, shown]);
   const html = useMemo(() => highlightDiffLines(visible, languageForPath(diff.path)), [visible, diff.path]);
   // The diff was re-read under an open selection: it stays while its whole range is still on its side of the new lines
-  // (a typed comment or an answer is not thrown away by a turn ending), and goes when it is not.
+  // and those lines read the same (a typed comment or an answer is not thrown away by a turn ending), and goes when not.
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
   useEffect(() => {
-    setSel((cur) => (cur && rangeExists(lines, cur) ? cur : null));
-    setAsked((a) => (a && a.path === diff.path && rangeExists(lines, a) ? a : null));
+    setSel((cur) => (cur && rangeExists(lines, cur) && (snap.current === null || rangeText(lines, cur) === snap.current) ? cur : null));
+    setAsked((a) => (a && a.path === diff.path && rangeExists(lines, a) && rangeText(lines, a) === a.snap ? a : null));
   }, [lines, diff.path]);
+  useEffect(() => { snap.current = sel ? rangeText(linesRef.current, sel) : null; }, [sel]);
   // Another file or another base: the line numbers belong to something else.
   useEffect(() => { setSel(null); setAsked(null); }, [diff.path, base?.fromRev, base?.toRev]);
 
@@ -125,14 +141,27 @@ export function ReviewDiff({ diff, lines, base, layout, wrap, blame, canComment,
     setNotice(null);
     setSel((cur) => extendSelection(cur, side, line, shift));
   };
+  // An answer that has not come yet (a comment sent to another window) keeps the form and its text as they are.
+  const settle = (result: boolean | Promise<boolean>, done: (ok: boolean) => void) => {
+    if (typeof result === "boolean") return done(result);
+    sending.current = true;
+    const finish = (ok: boolean) => {
+      sending.current = false;
+      if (live.current) done(ok);
+    };
+    result.then(finish, () => finish(false));
+  };
   const submit = () => {
     if (!sel || !text.trim() || !onComment) return;
-    const ok = onComment(buildReviewComment(base, { path: diff.path, startLine: sel.start, endLine: sel.end, side: sel.side, text: text.trim() }));
-    if (ok) {
-      setSel(null);
-      setText("");
-      setNotice({ ok: true, text: "Comment added to your next message." });
-    } else setNotice({ ok: false, text: "The comment could not be added." });
+    if (sending.current) return;
+    const added = onComment(buildReviewComment(base, { path: diff.path, startLine: sel.start, endLine: sel.end, side: sel.side, text: text.trim() }));
+    settle(added, (ok) => {
+      if (ok) {
+        setSel(null);
+        setText("");
+        setNotice({ ok: true, text: "Comment added to your next message." });
+      } else setNotice({ ok: false, text: "The comment could not be added." });
+    });
   };
   const question = text.trim();
   const plan = ask && base && sel && question
@@ -154,7 +183,7 @@ export function ReviewDiff({ diff, lines, base, layout, wrap, blame, canComment,
       if (!live.current) return;
       if (!ok) return setNotice({ ok: false, text: "The question could not be sent." });
       setText("");
-      if (plan.kind === "side") setAsked({ path: diff.path, sent: plan.text.trim(), question, ...range });
+      if (plan.kind === "side") setAsked({ path: diff.path, sent: plan.text.trim(), question, ...range, snap: rangeText(lines, range) });
       else {
         setSel(null);
         setNotice({ ok: true, text: "Sent as a new turn." });
@@ -166,17 +195,19 @@ export function ReviewDiff({ diff, lines, base, layout, wrap, blame, canComment,
     ? ask?.sideEntries.filter((e) => e.question.trim() === asked.sent).pop() ?? null
     : null;
   const answerToComment = () => {
-    if (!asked || !answer || answer.status === "pending" || !onComment) return;
-    const ok = onComment(buildReviewComment(base, {
+    if (!asked || !answer || answer.status === "pending" || !onComment || sending.current) return;
+    const added = onComment(buildReviewComment(base, {
       path: diff.path, startLine: asked.start, endLine: asked.end, side: asked.side,
       text: `Q: ${asked.question}\nA: ${answer.text}`,
     }));
-    if (ok) {
-      setSel(null);
-      setText("");
-      setAsked(null);
-      setNotice({ ok: true, text: "Comment added to your next message." });
-    } else setNotice({ ok: false, text: "The comment could not be added." });
+    settle(added, (ok) => {
+      if (ok) {
+        setSel(null);
+        setText("");
+        setAsked(null);
+        setNotice({ ok: true, text: "Comment added to your next message." });
+      } else setNotice({ ok: false, text: "The comment could not be added." });
+    });
   };
   const authorOf = (l: NumberedDiffLine): BlameLine | undefined => {
     if (l.kind === "add") return l.newNo === undefined ? undefined : blame.new[l.newNo];

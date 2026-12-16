@@ -4,6 +4,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { overlayOpen } from "../components/ui";
 import { setReviewKeysActive } from "../panels/chromeInput";
+import type { ReviewPlace } from "./reviewDetach";
+import type { BaseKind } from "./types";
 
 export interface ReviewOpen {
   open: boolean;
@@ -11,11 +13,17 @@ export interface ReviewOpen {
   cwd: string | null;
   /** The file to select first (the one chosen in the Changes panel), if any. */
   path: string | null;
+  /** The base to compare first (a reattached view, R9); null for the suggested one. */
+  baseKind: BaseKind | null;
+  /** The change of `path` to show first (a reattached view); null for its first change. */
+  hunkPosition: number | null;
+  /** Bumped by every open at a place, so a view that is already open remounts there. */
+  seq: number;
   /** Counts each request to open: a second request for the same file is still a request (it selects the file again). */
   req: number;
 }
 
-const CLOSED: ReviewOpen = { open: false, cwd: null, path: null, req: 0 };
+const CLOSED: ReviewOpen = { open: false, cwd: null, path: null, baseKind: null, hunkPosition: null, seq: 0, req: 0 };
 let requests = 0;
 let current: ReviewOpen = CLOSED;
 const listeners = new Set<() => void>();
@@ -27,11 +35,16 @@ function set(next: ReviewOpen): void {
 }
 
 export function openReview(cwd: string, path?: string | null): void {
-  set({ open: true, cwd, path: path ?? null, req: ++requests });
+  set({ ...CLOSED, open: true, cwd, path: path ?? null, seq: current.seq, req: ++requests });
+}
+
+/** Open the view of `place.cwd` at the base, file and change of `place` ("Reattach", R9). */
+export function openReviewAt(place: ReviewPlace): void {
+  set({ open: true, cwd: place.cwd, path: place.path, baseKind: place.baseKind, hunkPosition: place.hunkPosition, seq: current.seq + 1, req: ++requests });
 }
 
 export function closeReview(): void {
-  if (current.open) set(CLOSED);
+  if (current.open) set({ ...CLOSED, seq: current.seq });
 }
 
 /** Close the view if it is open for `cwd` (a session switch in that project's view). */
@@ -67,15 +80,21 @@ export function inTerminal(target: EventTarget | null): boolean {
   return typeof Element !== "undefined" && target instanceof Element && target.closest(".xterm, .term-view") !== null;
 }
 
+const FIELD = "input, textarea, select, [contenteditable=''], [contenteditable='true']";
+
 /**
- * A field of the review view the user types in: Esc there belongs to the field (a comment form, a search box), not to
- * the view. A field outside the view (the composer) does not hold Esc: it closes the view.
+ * A field that keeps its own Esc. Inside the review view: any field or form (a comment form, a search box). Outside it:
+ * every text field (a side-panel search) except the composer, which gives Esc up to the view (it closes it and does
+ * not stop the turn) unless its slash/mention menu is open: the composer marks that with aria-expanded="true" on its
+ * textarea, and the menu's own Esc handler closes the menu while the view stays.
  */
 export function inTextField(target: EventTarget | null): boolean {
   if (typeof Element === "undefined" || !(target instanceof Element)) return false;
-  if (target.closest(".review-mode") === null) return false;
-  if (target.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']")) return true;
-  return target.closest("form") !== null;
+  if (target.closest(".review-mode") !== null) return target.closest(FIELD) !== null || target.closest("form") !== null;
+  const field = target.closest(FIELD);
+  if (field === null) return false;
+  if (field.tagName === "TEXTAREA" && field.closest(".composer") !== null) return field.getAttribute("aria-expanded") === "true";
+  return true;
 }
 
 /** A comment or Ask form is open in the view: Esc is for that form, wherever focus is. */

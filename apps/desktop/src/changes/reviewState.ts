@@ -38,10 +38,15 @@ export interface ReviewState {
   diff: DiffState;
   /** 1-based position of the current change in the open file (the cursor of R3). */
   cursor: number;
+  /** A change position to return to (a detached or reattached view, R9): applied when the list first keeps the opened
+   *  file; dropped by a base or file the user picks first. */
+  restoreCursor: number | null;
 }
 
 export type ReviewAction =
-  | { type: "open"; path?: string | null }
+  /** `kind` and `cursor` reopen the view at a place (R9): the base is applied when the bases arrive, the position once the
+   *  file is listed. */
+  | { type: "open"; path?: string | null; kind?: BaseKind | null; cursor?: number | null }
   | { type: "close" }
   | { type: "basesLoaded"; req: number; value: CompareBases }
   | { type: "basesFailed"; req: number; message: string }
@@ -74,6 +79,7 @@ export function initialReviewState(next = 0): ReviewState {
     selectedFile: null,
     diff: IDLE_DIFF,
     cursor: 1,
+    restoreCursor: null,
   };
 }
 
@@ -146,7 +152,9 @@ export function reviewReducer(s: ReviewState, a: ReviewAction): ReviewState {
   switch (a.type) {
     case "open": {
       if (s.open) return a.path ? { ...s, selectedFile: a.path } : s;
-      return readBases({ ...initialReviewState(s.next), open: true, selectedFile: a.path ?? null });
+      const path = a.path ?? null;
+      const restoreCursor = path && a.cursor ? Math.max(1, Math.floor(a.cursor)) : null;
+      return readBases({ ...initialReviewState(s.next), open: true, selectedFile: path, pendingKind: a.kind ?? null, restoreCursor });
     }
     case "close":
       // No read is current any more, so every answer still in flight is stale.
@@ -165,33 +173,41 @@ export function reviewReducer(s: ReviewState, a: ReviewAction): ReviewState {
     }
     case "basesFailed":
       if (!s.open || a.req === 0 || a.req !== s.basesReq) return s;
-      return { ...s, basesReq: 0, bases: { ...s.bases, status: "error", error: a.message } };
+    {
+      const failed: ReviewState = { ...s, basesReq: 0, bases: { ...s.bases, status: "error", error: a.message } };
+      // The base in use still stands: its list is read again (a re-read that fails must not leave the list stale).
+      return failed.base ? readList(failed, true) : failed;
+    }
     case "selectBase": {
       if (!s.open) return s;
       const bases = s.bases.value;
-      // Queued: applied when the bases arrive.
-      if (!bases || s.bases.status !== "ready") return { ...s, pendingKind: a.kind };
+      // Queued: applied when the bases arrive. A base the user picks replaces the place the view was opened at.
+      if (!bases || s.bases.status !== "ready") {
+        return { ...s, pendingKind: a.kind, restoreCursor: a.kind === s.pendingKind ? s.restoreCursor : null };
+      }
       if (!baseRefFor(bases, a.kind)) return s;
       if (a.kind === s.baseKind && s.list.error === undefined) return s;
-      return applyBase(s, bases, a.kind);
+      return applyBase({ ...s, restoreCursor: null }, bases, a.kind);
     }
     case "listLoaded": {
       if (!s.open || a.req === 0 || a.req !== s.listReq) return s;
       const files = a.value.files;
       const keptFile = s.selectedFile && files.some((f) => f.path === s.selectedFile) ? s.selectedFile : null;
       const file = keptFile ?? files[0]?.path ?? null;
-      const settled: ReviewState = { ...s, listReq: 0, list: { status: "ready", value: a.value }, selectedFile: file };
+      // A place the view was opened at holds only while its file is still listed.
+      const restore = keptFile ? s.restoreCursor : null;
+      const settled: ReviewState = { ...s, listReq: 0, list: { status: "ready", value: a.value }, selectedFile: file, restoreCursor: null };
       if (!file) return { ...settled, diff: IDLE_DIFF, diffReq: 0, cursor: 1 };
       // The old diff stays on screen while the new read is in flight; a different file starts empty at change 1.
       const sameFile = file === s.diff.path;
-      return { ...readDiff(settled, file, sameFile), cursor: sameFile ? s.cursor : 1 };
+      return { ...readDiff(settled, file, sameFile), cursor: restore ?? (sameFile ? s.cursor : 1) };
     }
     case "listFailed":
       if (!s.open || a.req === 0 || a.req !== s.listReq) return s;
       return { ...s, listReq: 0, list: { ...s.list, status: "error", error: a.message } };
     case "selectFile": {
       if (!s.open || !s.list.value?.files.some((f) => f.path === a.path)) return s;
-      return readDiff({ ...s, selectedFile: a.path, cursor: 1 }, a.path, false);
+      return readDiff({ ...s, selectedFile: a.path, cursor: 1, restoreCursor: null }, a.path, false);
     }
     case "diffLoaded":
       if (!s.open || a.req === 0 || a.req !== s.diffReq || a.path !== s.diff.path) return s;

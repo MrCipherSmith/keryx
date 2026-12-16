@@ -11,13 +11,14 @@ import {
   gitFetchPrHead,
   type FileDiff,
 } from "../platform/commands";
-import { useWorktreeRefresh } from "../panels/useWorktreeRefresh";
+import { watchWorktreeChanges } from "../panels/useWorktreeRefresh";
 import type { LineComment } from "../session/lineComments";
 import { BlameNotice, useBlame, type BlameApi } from "./BlameGutter";
 import { ChangedTree } from "./ChangedTree";
 import { countHunks, type HunkStep } from "./hunkNav";
 import { effectiveLayout } from "./layout";
 import { ReviewDiff, type ReviewAsk } from "./ReviewDiff";
+import type { ReviewPlace } from "./reviewDetach";
 import { hasUnknown, locateCursor, positionText, stepTarget, treeOrder, type KnownCounts } from "./reviewHunks";
 import {
   baseUnavailableReason,
@@ -78,11 +79,20 @@ export interface ReviewModeProps {
   /** Whether a line number can be picked to comment on (the session accepts comments). */
   canComment?: boolean;
   /** Add a line comment to the next message; false when it could not be added. */
-  onComment?: (comment: LineComment) => boolean;
+  onComment?: (comment: LineComment) => boolean | Promise<boolean>;
   /** Ask about a selected change: the session's side question / prompt senders. No Ask action when absent. */
   ask?: ReviewAsk;
   /** The width the layout choice is made against; measured from the diff area when absent (tests pass it). */
   diffWidth?: number;
+  /** The base to compare first (a detached or reattached view, R9); the suggested one when absent. */
+  initialBase?: BaseKind | null;
+  /** The change of `initialPath` to show first (a detached or reattached view, R9). */
+  initialCursor?: number | null;
+  /** Move the view to the other window at its current place (R9): "Detach" from the project window, "Reattach" from a
+   *  detached review window. No button when absent. */
+  onDetach?: (place: ReviewPlace) => void;
+  /** The view is drawn in a detached review window: the button reads "Reattach". */
+  detached?: boolean;
 }
 
 const BASES: { kind: BaseKind; label: string }[] = [
@@ -107,8 +117,14 @@ export function ReviewMode({
   onComment,
   ask,
   diffWidth,
+  initialBase = null,
+  initialCursor = null,
+  onDetach,
+  detached = false,
 }: ReviewModeProps) {
-  const [state, dispatch] = useReducer(reviewReducer, initialPath, (path): ReviewState => reviewReducer(initialReviewState(), { type: "open", path }));
+  const [state, dispatch] = useReducer(reviewReducer, initialPath, (path): ReviewState =>
+    reviewReducer(initialReviewState(), { type: "open", path, kind: initialBase, cursor: initialCursor }),
+  );
   const live = useRef(true);
   const latest = useRef(state);
   latest.current = state;
@@ -146,14 +162,17 @@ export function ReviewMode({
     );
   }, [state.diffReq, cwd, api]);
 
-  // A turn that ended (or a return to the window) re-reads the list; the diff on screen stays until the new one arrives.
-  const [revision] = useWorktreeRefresh(cwd, true);
-  const seen = useRef(revision);
+  // A turn that ended re-reads the bases (it can move HEAD or the upstream) and the list; a return to the window only
+  // re-reads the list (no bases, so no `gh` call on every focus). The diff on screen stays until the new one arrives.
   useEffect(() => {
-    if (revision === seen.current) return;
-    seen.current = revision;
-    dispatch({ type: "turnEnded" });
-  }, [revision]);
+    const stop = watchWorktreeChanges(cwd, () => dispatch({ type: "turnEnded" }));
+    const onFocus = () => dispatch({ type: "refresh" });
+    window.addEventListener("focus", onFocus);
+    return () => {
+      stop();
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [cwd]);
 
   // ---- hunk navigation (R3) ----
   // Counts are loaded lazily: the count of a file is taken from its diff when that diff is on screen. Files not read
@@ -341,6 +360,16 @@ export function ReviewMode({
         ) : null}
         <span className="grow" />
         {busy ? <Spinner size={13} /> : null}
+        {onDetach ? (
+          <Button
+            type="button"
+            size="sm"
+            title={detached ? "Reopen the review in the project window at this place" : "Open the review in a window of its own"}
+            onClick={() => onDetach({ cwd, baseKind: state.pendingKind ?? state.baseKind, path: state.selectedFile, hunkPosition: cur ? hunkCursor : (state.restoreCursor ?? state.cursor) })}
+          >
+            {detached ? "Reattach" : "Detach"}
+          </Button>
+        ) : null}
         <IconButton type="button" size="sm" label="Refresh review" title="Refresh" onClick={refresh}>
           <Icon name="refresh" size={13} />
         </IconButton>
