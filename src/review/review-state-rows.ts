@@ -24,6 +24,12 @@ const ROUND_ATTEMPT_STATE: Readonly<Record<RoundState, DeskRunState>> = {
 
 const ABANDONED_REASON = "Replaced by a fresh round of this review.";
 
+/** Why an abandoned round ended: the operator decision that ended it, else a fresh round that replaced it. */
+function abandonedReason(round: ReviewRound): string {
+  const reason = round.abandonedReason?.trim();
+  return reason ? `${reason.charAt(0).toUpperCase()}${reason.slice(1)}${/[.!?]$/.test(reason) ? "" : "."}` : ABANDONED_REASON;
+}
+
 /** Whether a review.json record belongs to this repository and viewer. */
 export function recordMatches(record: ReviewRecord, repo: string, repositoryId: string, viewer: string): boolean {
   const sameRepository = record.pr.repositoryId ? record.pr.repositoryId === repositoryId : record.pr.repo.toLowerCase() === repo.toLowerCase();
@@ -63,10 +69,11 @@ function roundAttempt(record: ReviewRecord, round: ReviewRound, current: boolean
   return {
     ...(budget && { sessionBudget: budget }),
     ...(elapsed && { sessionTimeExpired: true }),
-    ...(round.state === "abandoned" && { reason: ABANDONED_REASON }),
+    ...(round.state === "abandoned" && { reason: abandonedReason(round) }),
     ...(round.deadline && { sessionDeadline: round.deadline }),
     ...(round.sessionId ? { sessionId: round.sessionId } : {}),
     savedRound: round.number,
+    ...(round.prRound !== undefined && { prRound: round.prRound }),
     ...(settings && { settings }),
     ...(round.usage.costUsd !== null && { costUsd: round.usage.costUsd }),
     ...(assignments && { assignments }),
@@ -165,12 +172,16 @@ function joinSessionAttempts(stored: readonly ReviewAttemptSummary[], records: r
  */
 function joinSessionAttempt(stored: ReviewAttemptSummary, round: ReviewRound, attempt: ReviewAttemptSummary): ReviewAttemptSummary {
   // A replaced round is finished whatever its stored draft says: never running, interrupted or resumable.
+  // The package's PR round: the stored attempt's own (its row took it from round.json), else the one review.json recorded.
+  const prRound = stored.prRound ?? attempt.prRound;
+  const pr = prRound === undefined ? {} : { prRound };
   if (round.state === "abandoned" && !(stored.state === "completed" && stored.reviewed !== null)) {
-    return { ...stored, state: "cancelled", reason: ABANDONED_REASON, finishedAt: stored.finishedAt ?? attempt.finishedAt, awaitingAnswer: false };
+    return { ...stored, ...pr, state: "cancelled", reason: abandonedReason(round), finishedAt: stored.finishedAt ?? attempt.finishedAt, awaitingAnswer: false };
   }
   const resumed = attempt.state === "running" && stored.state !== "running" && stored.finishedAt !== null && round.updatedAt > stored.finishedAt;
   return {
     ...stored,
+    ...pr,
     ...(stored.sessionId === undefined && attempt.sessionId !== undefined && { sessionId: attempt.sessionId }),
     ...(resumed && { state: "running" as const, finishedAt: null }),
     findings: stored.findings ?? attempt.findings,

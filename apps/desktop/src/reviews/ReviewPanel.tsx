@@ -1,7 +1,7 @@
 import { Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import type { DeskRevision, DeskRun, DeskRunKey, DeskRunState } from "../../../../src/review/desk-run-types";
-import type { ReviewAttemptSummary, ReviewRound, ReviewSummary } from "../../../../src/review/review-entity";
+import { attemptRoundLabel, type ReviewAttemptSummary, type ReviewRound, type ReviewSummary } from "../../../../src/review/review-entity";
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toasts";
@@ -60,7 +60,7 @@ function Rounds({ rounds, interruptedId, currentRange, onOpenOriginSession }: At
     <h3>Rounds</h3>
     <ol>{rounds.map(round => <li key={round.number} className="review-round">
       <div className="review-round-head">
-        <strong>Round {round.number}</strong>
+        <strong>Round {round.prRound ?? round.number}</strong>
         <span className="mono" title={`${round.baseSha} → ${round.headSha}`}>{short(round.baseSha)} → {short(round.headSha)}</span>
         <span>{round.attempts.length === 1 ? "1 attempt" : `${round.attempts.length} attempts`}</span>
       </div>
@@ -189,7 +189,7 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
     </header>
     {review.state === "time_expired" && <p className="review-detail-muted">The round reached its time limit. Start a new round to continue reviewing this pull request.</p>}
     <dl className="desk-run-facts">
-      <dt>Session round</dt><dd>{current.savedRound ?? current.round} · {state}</dd>
+      <dt>Session round</dt><dd>{attemptRoundLabel(current)} · {state}</dd>
     </dl>
     {facts}
   </section> : null;

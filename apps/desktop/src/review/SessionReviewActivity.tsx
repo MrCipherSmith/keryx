@@ -15,7 +15,7 @@ import { ReviewQuestion } from "./ReviewQuestion";
 import { ReviewTranscript } from "./ReviewTranscript";
 import { ReviewPlanSummary, reviewPlanEvidence } from "./ReviewPlanSummary";
 import { localVerdict, ReviewOutcome, SavedReviewFacts } from "./ReviewOutcome";
-import type { ReviewAttemptSummary } from "../../../../src/review/review-entity";
+import { attemptRoundLabel, type ReviewAttemptSummary } from "../../../../src/review/review-entity";
 import { readRunStatus } from "./runPolling";
 import { recentSessionReviewLinks, reviewCardGroup } from "./reviewPlacement";
 import { runActive } from "./useReviewRuns";
@@ -224,7 +224,7 @@ function SavedSessionRound({ link, attempt, current, canContinue, onActiveChange
   return <article className="session-review-item">
     <details>
       <summary>
-        <strong role="status"><span className="session-review-number">Review #{link.key.number}</span> · Round {attempt.savedRound ?? attempt.round} · <span
+        <strong role="status"><span className="session-review-number">Review #{link.key.number}</span> · Round {attemptRoundLabel(attempt)} · <span
           className="session-review-state" data-tone={tone}>{state}</span></strong>
         {active && attempt.assignments && <span> · {attempt.assignments.done}/{attempt.assignments.total} assignments</span>}
         {!current && <span> · Earlier round</span>}
@@ -495,7 +495,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
         <div className="session-review-heading">
           <strong role="status"><span className="session-review-number">{prefix}</span> <span className="session-review-state"
             data-tone={stillReviewing ? "active" : statusTone(run, awaitAnswer)}>{status}</span></strong>
-      {run && <span className="session-review-summary">{compactSummary(run, joined?.savedRound ?? joined?.round)}{!current && " · Earlier round"}</span>}
+      {run && <span className="session-review-summary">{compactSummary(run, joined && attemptRoundLabel(joined))}{!current && " · Earlier round"}</span>}
         </div>
         {(needsPublication || canResume || awaitAnswer) && <Badge className="review-publication-pending">Action required</Badge>}
         {run && <div className="review-action-row">
