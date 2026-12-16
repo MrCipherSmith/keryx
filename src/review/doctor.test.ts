@@ -146,7 +146,8 @@ describe("review doctor", () => {
     expect(readFileSync(reviewStatePath(project, ID), "utf8")).toBe(reviewJson);
     expect(readFileSync(file(".metaproject/reviews/pkg-r6/manifest.json"), "utf8")).toBe(manifest);
     expect(readFileSync(file(".metaproject/reviews/pkg-r6/round.json"), "utf8")).toBe(round);
-    expect(readdirSync(file(".metaproject/reviews")).sort()).toEqual(["pkg-r6"]);
+    // `pr/` holds the review.json records (reviewStatePath), not a package: no package was added or removed.
+    expect(readdirSync(file(".metaproject/reviews")).filter((name) => name !== "pr").sort()).toEqual(["pkg-r6"]);
 
     const after = await diagnoseReview(input);
     expect(after.attempts.find((a) => a.id === ATTEMPT_CANCELLING)).toMatchObject({ state: "partial", phase: "Session review paused" });

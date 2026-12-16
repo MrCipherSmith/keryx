@@ -258,6 +258,79 @@ What the skill does not do: it does not run as a subagent of another orchestrato
 by default, it does not fix code, and it does not shrink the reviewer set to fit a
 budget.
 
+## Stopping, continuing and restarting a review
+
+A review you start in Desktop runs in a session. Its card in the session and its row in the Reviews panel carry the
+controls, and they follow the state of the round:
+
+| Control | When it shows | What it does |
+|---|---|---|
+| **Stop** | The round is running. | Stops the session's turn, the same as Stop in the composer. The round becomes `paused` in `review.json`. |
+| **Continue review** | The round is paused ("Action required"). | Sends a review turn that names the round. The attempt returns to `running` when the turn starts. A Stop on that turn pauses the round again. |
+| **Restart review** | The round is not running. | Asks to confirm, then abandons the current round and starts a fresh one on the same revision. The old round stays in the history and cannot be continued. |
+
+Restart is the same as `keryx review state open --fresh` on the CLI. When the round limit is reached, the dialog's
+**Round limit** field starts one higher and reads "Allow one more round". Confirming sets the saved limit for the
+restarted round. `0` means no limit.
+
+Closing, archiving or deleting a session attempt (`desk-run decide`) ends its round in `review.json` as well, so the
+next launch on the same head does not land in the round you dismissed.
+
+Two things the controls rely on:
+
+- **The launch lock is short.** Starting a review reserves the pull request only while the launch is in flight, and the
+  wait ends after 60 seconds with "Starting the review timed out after 60 seconds, and no review turn was sent." A
+  finished launch, or a session that is busy with something else, does not block the next one. "A review is already
+  starting for this pull request" now means a launch really is in flight.
+- **A released session can still write.** If `keryx review release` unbound a session, or a binding was lost, the session
+  listed in the review's current round still writes that round's package. Nobody has to start a new package. A closed
+  package stays read-only.
+
+From a terminal:
+
+```bash
+keryx review release <owner>-<repo>-<pr>-<viewer>   # let go of a Desktop review, even one with no package
+keryx review state open --pr <url> --base <sha> --head <sha> --fresh   # abandon the last round on this range, open the next
+```
+
+`release` at a terminal releases every session bound to the review. It does not close the package.
+
+### Round limit
+
+keryx stops a pull request at its round limit: `keryx review start` and `keryx review plan` print a line starting
+`Round limit reached:` and create nothing. The limit is the **Round limit** in the launch dialog (`maxRounds`, 5 by
+default, `0` for none), or `--max-rounds <n>` on the CLI. To go past it in Desktop, use Restart review and keep the
+raised value.
+
+The round number you see is one number, the pull request's round. Where `review.json` counts differently, `keryx review
+state show` prints both: `round 1 (PR round 6)`.
+
+## When a review is stuck: review doctor
+
+When a card says one thing, the session another and the CLI a third, run the doctor. It reads every place a review
+keeps state and lists what disagrees, with the command that fixes each item.
+
+```bash
+keryx review doctor --pr 9409          # one pull request (a number uses the project's GitHub remote)
+keryx review doctor                    # every pull request the project has reviewed
+keryx review doctor --pr 9409 --repair # apply the safe fixes, then show what is left
+```
+
+In Desktop use **Diagnose** on the review's card, **Run > Check > Review doctor**, or type `/review doctor 9409` in the
+composer. In the keryx shell the same `/review doctor` works.
+
+What it can report, each with its fix: the stores number the current round differently (`round-number-drift`); the
+round says `paused` while an attempt still runs, or says working while the attempt has finished (`state-disagree`); a
+session attempt stuck in `cancelling`; a round bound to a package that is missing or closed; a session binding that names
+such a package; a stray `.metaproject` directory inside `.metaproject/reviews`. A note of severity `info` explains a
+state and needs no action, for example a released session that still writes through `review.json`.
+
+`--repair` does only safe, reversible things and prints each one: it moves the stray directory aside, removes a dangling
+binding, and settles a `cancelling` session attempt to `partial`. It never deletes a package, never edits `review.json`
+and never calls GitHub. The command exits 1 while a warning or an error remains; `--exit-zero` always exits 0 (Desktop
+uses it, so a finding is not shown as a failed run). The full list of flags is in the
+[CLI reference](../cli-reference.md#review-desktop-state).
+
 ## How deep a round goes
 
 A pull-request round runs **every available reviewer** by default (`mode: all`):
