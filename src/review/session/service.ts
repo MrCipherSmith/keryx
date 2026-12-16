@@ -125,24 +125,34 @@ export function settleSessionReviews(cwd: string, sessionId: string, activeToken
 /**
  * An operator continued a managed review: its paused review.json round goes back to work and the session's settled
  * runs.sqlite draft for the range runs again, so Desktop stops showing the review as paused. Best effort and
- * independent: neither a failure nor a round another session owns is an error. Returns what it resumed, for callers
- * and tests.
+ * independent: neither a failure nor a round another session owns is an error. The PR progress comment the settle
+ * finalized as paused goes back to in progress (KER-18) in the background: the turn never waits on GitHub. Returns
+ * what it resumed, and the comment update, for callers and tests.
  */
 export async function resumeSessionReview(cwd: string, sessionId: string, target: ManagedReviewTarget, ownsSession: () => boolean,
-  logError: (message: string) => void = () => undefined): Promise<{ round: boolean; drafts: string[] }> {
+  logError: (message: string) => void = () => undefined,
+  mirror: SettledSessionFinalizer = finalizeSettledSessionAttempts): Promise<{ round: boolean; drafts: string[]; progress: Promise<void> }> {
   const failed = (what: string) => (error: unknown) => logError(`${what}: ${error instanceof Error ? error.message : String(error)}`);
   let round = false;
   try { round = await resumeManagedReviewRound(cwd, sessionId, target, ownsSession); }
   catch (error) { failed("could not resume the session review round")(error); }
   let drafts: string[] = [];
+  let resumed: Attempt[] = [];
+  let directory: (id: string) => string = () => "";
   try {
     if (ownsSession() && existsSync(path.join(deskRunRoot(), "runs.sqlite"))) {
       const store = new DeskRunStore();
-      try { drafts = store.resumeSessionDrafts(cwd, sessionId, { baseSha: target.baseSha, headSha: target.headSha }); }
-      finally { store.close(); }
+      try {
+        drafts = store.resumeSessionDrafts(cwd, sessionId, { baseSha: target.baseSha, headSha: target.headSha });
+        resumed = drafts.flatMap((id) => store.byId(id) ?? []);
+        const root = store.root;
+        directory = (id) => path.join(root, "attempts", id);
+      } finally { store.close(); }
     }
   } catch (error) { failed("could not resume the session review draft")(error); }
-  return { round, drafts };
+  // A running attempt mirrors as `in_progress`; the same entry point finalizes the settled ones.
+  const progress = resumed.length ? mirror(resumed, directory).then(() => undefined, () => undefined) : Promise.resolve();
+  return { round, drafts, progress };
 }
 
 export type SettledSessionFinalizer = (attempts: Attempt[], directory: (attemptId: string) => string) => Promise<unknown>;
