@@ -41,6 +41,10 @@
       "judge": "review-premise",
       "model": "claude-opus-5-5",
       "reasoning": "There is no sign that the per-key write from the snapshot taken at load is deliberate for the chat pair. The section's own comment ('Provider first: a model is never saved under a provider that was refused', ChatModelSection.tsx save) shows that keeping the pair consistent is a design goal. T18 added re-reads for the same class of stale snapshot (round-1 F-011) in RightsEditor and TelegramSection, so the fix makes the Settings tab more consistent. The operator's known-and-deferred residual covers only the narrow window between the re-read and `rights set` in the rights save. It does not cover a section that never re-reads. The trigger and the outcome (a provider/model pair neither surface chose, and a chat that fails on its first prompt) stand."
+    },
+    "disposition": {
+      "state": "acted-on",
+      "evidence": "Fixed on feat/assistant-chat-agent (review fix tasks T15-T23); verifier re-ran it and it no longer reproduces at d3a4b431028cef312d7a021feb9085fc18c05d98."
     }
   },
   {
@@ -69,7 +73,11 @@
       ],
       "enumeration_method": "keryx ctx rg `reg\\.commands\\.has|heldForCaller\\.has` in apps/desktop/src/session/useAcpSession.ts: three matches (562, 645, 1586)."
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-002"
+    "global_id": "flow541-assistant-chat-r2-delta#F-002",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-003",
@@ -114,7 +122,11 @@
       ],
       "enumeration_method": "keryx ctx rg -n '\\.metaproject\"\\)' in src/lib/project-registry.ts and the slice's src/acp files: one definition in each."
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-004"
+    "global_id": "flow541-assistant-chat-r2-delta#F-004",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-005",
@@ -150,6 +162,10 @@
       "method": "execution",
       "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: python3 research-evidence/check_docs.py <worktree> -> PASS for F-005 (exit 0); control: the same script over the texts at 77c422b46 (git show into a scratch tree) -> FAIL for F-005 (exit 1). The script asserts the contract words the finding said were missing or wrong in prd.md R21, specification.md 6.2, cli-reference.md and the assistant-tools.ts note. Reading confirms: Read docs/requirements/keryx-operator-assistant/prd.md line 133 (R21) and specification.md lines 157-160 (6.2). Both now say the host answers keryx once per request id, list `cancelled` among the refusal words, and describe the taken-but-unreported text answered after a further 120 s with a JSON-RPC error (code -32000) saying whether it was sent is unknown; spec no longer says 'The client answers'. The quoted seven-word list is gone (keryx ctx rg 'queue-full|cancelled|-32000|120 s' over both files).",
       "verifier": "flow541-final-recheck"
+    },
+    "disposition": {
+      "state": "acted-on",
+      "evidence": "Fixed on feat/assistant-chat-agent (review fix tasks T15-T23); verifier re-ran it and it no longer reproduces at 01b6efbfb19e335701e2d2397d80f0492d549e5f."
     }
   },
   {
@@ -194,7 +210,11 @@
     "merged_from": [
       "review-degradation",
       "review-logic"
-    ]
+    ],
+    "disposition": {
+      "state": "acted-on",
+      "evidence": "Fixed on feat/assistant-chat-agent (review fix tasks T15-T23); verifier re-ran it and it no longer reproduces at 01b6efbfb19e335701e2d2397d80f0492d549e5f."
+    }
   },
   {
     "id": "F-007",
@@ -213,7 +233,11 @@
       "method": "exact",
       "reported_line": null
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-007"
+    "global_id": "flow541-assistant-chat-r2-delta#F-007",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-008",
@@ -234,7 +258,11 @@
     },
     "degradation_class": "behaviour-delta",
     "evidence_kind": "consumer-trace",
-    "global_id": "flow541-assistant-chat-r2-delta#F-008"
+    "global_id": "flow541-assistant-chat-r2-delta#F-008",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-009",
@@ -297,6 +325,10 @@
       "method": "execution",
       "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: python3 research-evidence/check_docs.py <worktree> -> PASS for F-010 (exit 0); control: the same script over the texts at 77c422b46 (git show into a scratch tree) -> FAIL for F-010 (exit 1). The script asserts the contract words the finding said were missing or wrong in prd.md R21, specification.md 6.2, cli-reference.md and the assistant-tools.ts note. Reading confirms: keryx ctx rg -n 'queue-full|cancelled|-32000|120 s|45 s|queued behind|paused' over spec, prd, docs/docs/cli-reference.md and src/acp/assistant-tools.ts, then read the hits: spec 6.2 (157-160), PRD R21 and cli-reference 607-622 carry `cancelled`, the -32000 unknown-outcome error, the 45 s + 120 s wait, and queueing whenever the turn slot is held (a turn, /compact, or a load). assistant-tools.ts sendResult note is now 'waits in the queue ... until that session is free (its running turn or command ends)'; 'queued behind the running turn' no longer appears.",
       "verifier": "flow541-final-recheck"
+    },
+    "disposition": {
+      "state": "acted-on",
+      "evidence": "Fixed on feat/assistant-chat-agent (review fix tasks T15-T23); verifier re-ran it and it no longer reproduces at 01b6efbfb19e335701e2d2397d80f0492d549e5f."
     }
   },
   {
@@ -381,7 +413,11 @@
     },
     "degradation_class": "diff-vs-description",
     "evidence_kind": "consumer-trace",
-    "global_id": "flow541-assistant-chat-r2-delta#F-014"
+    "global_id": "flow541-assistant-chat-r2-delta#F-014",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-015",
@@ -429,7 +465,11 @@
     },
     "merged_from": [
       "review-logic"
-    ]
+    ],
+    "disposition": {
+      "state": "acted-on",
+      "evidence": "Fixed on feat/assistant-chat-agent (review fix tasks T15-T23); verifier re-ran it and it no longer reproduces at 01b6efbfb19e335701e2d2397d80f0492d549e5f."
+    }
   },
   {
     "id": "F-016",
@@ -449,7 +489,11 @@
       "reported_line": null
     },
     "dedupe_key": "assistant-taken-delivery-head-of-line",
-    "global_id": "flow541-assistant-chat-r2-delta#F-016"
+    "global_id": "flow541-assistant-chat-r2-delta#F-016",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-017",
@@ -469,7 +513,11 @@
       "reported_line": null
     },
     "dedupe_key": "assistant-answer-keryx-generation-gap",
-    "global_id": "flow541-assistant-chat-r2-delta#F-017"
+    "global_id": "flow541-assistant-chat-r2-delta#F-017",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-018",
@@ -498,6 +546,10 @@
       "method": "execution",
       "evidence": "At d3a4b431028cef312d7a021feb9085fc18c05d98: cd <root> && bun test src/assistant src/commands/assistant.test.ts src/commands/acp.test.ts src/acp/server-remember-model.test.ts -> 398 pass 0 fail, incl. 'R2 F-018: config set-chat-model writes the provider and model in one edit and keeps the other keys', '... an invalid pair is refused by name and neither key is written', '... refused (stale) inside the lock'; cd apps/desktop && bun test src/assistant src/test/assistantSettingsBridge.test.ts src/platform/assistant.test.ts src/session/terminalRunDelivery.dom.test.tsx -> 120 pass 0 fail, incl. 'R2 F-018: a new pair is stored in one write, so a New chat never reads a pair nobody chose' and 'R2 F-018: a refused pair writes neither key ...'. Own DOM scenario (cd apps/desktop && bun test --timeout 120000 /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/t23/t23-real.dom.test.ts (the real AssistantSettings against the REAL CLI bun src/cli.ts assistant ... --dir <tmp>, argv as src-tauri settings_call builds it) -> 11 pass 0 fail): Settings saving anthropic/opus -> ollama/qwen issued exactly one write `config set-chat-model ollama qwen --expected-provider=anthropic --expected-model=opus`; readAssistantChatChoice right after it saw only 'ollama/qwen'. Stress (bun /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/t22/stress-writer.ts <dir> pair 4000 & bun /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/t22/stress-reader.ts <dir> 4000): 7125 pair writes alternating anthropic/opus and ollama/qwen vs 81627 reads of readAssistantChatSelection + readAssistantChatChoice -> only anthropic/opus and ollama/qwen seen, zero mixed pairs; detector control with the old two per-key writes (perkey, 2707 writes) -> 13994 ollama/opus and 13900 anthropic/qwen reads. The pair write (setAssistantChatModel) and the chat's switch (rememberAssistantChatModel) are each one locked edit renamed atomically. Outside the finding's Settings/chat path: `keryx assistant config set chat.provider|chat.model` still writes one key when a person runs it by hand (T23 noticed_not_touched); Desktop never uses it.",
       "verifier": "flow541-final-recheck"
+    },
+    "disposition": {
+      "state": "acted-on",
+      "evidence": "Fixed on feat/assistant-chat-agent (review fix tasks T15-T23); verifier re-ran it and it no longer reproduces at d3a4b431028cef312d7a021feb9085fc18c05d98."
     }
   },
   {
@@ -569,7 +621,11 @@
     },
     "merged_from": [
       "review-security-code"
-    ]
+    ],
+    "disposition": {
+      "state": "acted-on",
+      "evidence": "Fixed on feat/assistant-chat-agent (review fix tasks T15-T23); verifier re-ran it and it no longer reproduces at 01b6efbfb19e335701e2d2397d80f0492d549e5f."
+    }
   },
   {
     "id": "F-021",
@@ -635,6 +691,10 @@
         }
       ],
       "reasoning": "The fact may hold: each call starts a new stat per hung path, and the in-flight map is a cheap, sound fix. But the effect is a softened residual of a defect that round 1 rated minor. Round 1's case stalled the event loop on the first call. Here the tool keeps answering 'stale' within 2 s, and the pool fills only after several calls while a registered mount hangs. Meanwhile `serve` and the session feed still stall outright on the same mount, by operator decision. A residual of a minor fix cannot rank above the defect it softens."
+    },
+    "disposition": {
+      "state": "acted-on",
+      "evidence": "Fixed on feat/assistant-chat-agent (review fix tasks T15-T23); verifier re-ran it and it no longer reproduces at 01b6efbfb19e335701e2d2397d80f0492d549e5f."
     }
   },
   {
@@ -655,7 +715,11 @@
       "reported_line": null
     },
     "dedupe_key": "assistant-relay-state-published-per-tick",
-    "global_id": "flow541-assistant-chat-r2-delta#F-022"
+    "global_id": "flow541-assistant-chat-r2-delta#F-022",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-023",
@@ -771,6 +835,10 @@
       "judge": "review-premise",
       "model": "claude-opus-5-5",
       "reasoning": "There is no intent signal for letting the composer send while `session/new` is in flight. T17's own behaviour note disables New chat while the assistant answers, which shows the design guards the turn/session switch; the guard just does not cover the reverse order. Disabling input across a pending session switch is the usual pattern. The outcome (a message lost from view, a hidden turn, and approvals answered `cancelled`) stands as reported."
+    },
+    "disposition": {
+      "state": "acted-on",
+      "evidence": "Fixed on feat/assistant-chat-agent (review fix tasks T15-T23); verifier re-ran it and it no longer reproduces at 01b6efbfb19e335701e2d2397d80f0492d549e5f."
     }
   },
   {
@@ -815,6 +883,10 @@
       "judge": "review-premise",
       "model": "claude-opus-5-5",
       "reasoning": "Round-1 F-004 named the paused-queue case explicitly, and the fix changed only the `sent` flag. T16's note says the Desktop half was left out of scope ('Desktop-side refusal of a paused queue is out of scope'). That was the implementer's scope split, not an operator decision. The spec's 'the answer is final' accepts that a queued text the view drops later goes unreported. It does not accept the model telling the operator a text 'is sent when that turn ends' when the queue is paused, or when no turn runs (the T17 /compact queueing). No operator decision covers the project queue's pause in this flow; the T11 decisions are about the chat's own queue."
+    },
+    "disposition": {
+      "state": "acted-on",
+      "evidence": "Fixed on feat/assistant-chat-agent (review fix tasks T15-T23); verifier re-ran it and it no longer reproduces at 01b6efbfb19e335701e2d2397d80f0492d549e5f."
     }
   },
   {
@@ -843,6 +915,10 @@
       "method": "execution",
       "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f020.test.ts -> the request written at ask time carries deadlineMs ('request on disk has a deadline field: [\"deadlineMs\"]') and escalatePending with a raised live deadline expires the row instead of posting it; bun test src/assistant/telegram-live-fake.test.ts src/assistant/chat-relay.test.ts -t F-020 -> 5 pass. The record comment (escalation.ts:225-228) now says the value is the deadline the session stamped when it asked, or the post-time config value when shorter or when the row has none; callbacks isExpired takes the shorter of this and the live value (callbacks.ts:178-179). The false invariant and the window are gone.",
       "verifier": "flow541-final-recheck"
+    },
+    "disposition": {
+      "state": "acted-on",
+      "evidence": "Fixed on feat/assistant-chat-agent (review fix tasks T15-T23); verifier re-ran it and it no longer reproduces at 01b6efbfb19e335701e2d2397d80f0492d549e5f."
     }
   },
   {
@@ -862,7 +938,11 @@
       "method": "exact",
       "reported_line": null
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-030"
+    "global_id": "flow541-assistant-chat-r2-delta#F-030",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-031",
@@ -890,6 +970,10 @@
       "method": "execution",
       "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: python3 research-evidence/check_docs.py <worktree> -> PASS for F-031 (exit 0); control: the same script over the texts at 77c422b46 (git show into a scratch tree) -> FAIL for F-031 (exit 1). The script asserts the contract words the finding said were missing or wrong in prd.md R21, specification.md 6.2, cli-reference.md and the assistant-tools.ts note. Reading confirms: Read docs/requirements/keryx-operator-assistant/prd.md line 133 (R21): the refusal words now are `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`, `cancelled` (keryx withdrew the send before a session took the text), `closed` and `timeout`, and it says a text taken but not reported on within a further 120 s is answered with a JSON-RPC error (code -32000) whose message says whether it was sent is unknown, never that nothing was sent.",
       "verifier": "flow541-final-recheck"
+    },
+    "disposition": {
+      "state": "acted-on",
+      "evidence": "Fixed on feat/assistant-chat-agent (review fix tasks T15-T23); verifier re-ran it and it no longer reproduces at 01b6efbfb19e335701e2d2397d80f0492d549e5f."
     }
   },
   {
@@ -909,7 +993,11 @@
       "method": "exact",
       "reported_line": null
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-032"
+    "global_id": "flow541-assistant-chat-r2-delta#F-032",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-033",
@@ -928,7 +1016,11 @@
       "method": "exact",
       "reported_line": 608
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-033"
+    "global_id": "flow541-assistant-chat-r2-delta#F-033",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-034",
@@ -947,7 +1039,11 @@
       "method": "exact",
       "reported_line": 462
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-034"
+    "global_id": "flow541-assistant-chat-r2-delta#F-034",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-035",
@@ -975,6 +1071,10 @@
       "method": "execution",
       "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f021.test.ts -> 5 calls x 2 hung paths start only 2 checks (2 in flight), down from 10, so parked workers are bounded to one per unreachable path; bun test src/acp/assistant-tools.test.ts -t 'no second check|fresh state|last recorded state' -> 3 pass 0 fail ('a path whose check is still in flight gets no second check, however many calls arrive'). Implemented as the suggested module-level in-flight map in src/acp/assistant-project-refresh.ts.",
       "verifier": "flow541-final-recheck"
+    },
+    "disposition": {
+      "state": "acted-on",
+      "evidence": "Fixed on feat/assistant-chat-agent (review fix tasks T15-T23); verifier re-ran it and it no longer reproduces at 01b6efbfb19e335701e2d2397d80f0492d549e5f."
     }
   },
   {
@@ -1033,6 +1133,10 @@
       "judge": "review-premise",
       "model": "claude-opus-5-5",
       "reasoning": "The operator's F-064 decision chose an own provider/model for the chat. It did not choose to drop the endpoint, and the spec names only two keys because it did not consider endpoints, not because it excluded them. This is a regression against base: the old save through `rememberAcpModel` kept `choice.baseUrl` (acp.ts:497-504). The suggested fix can follow an existing sibling rule (`baseUrls[provider]`, else `savedCfg.baseUrl` for the same provider: src/commands/review-desk-provider.ts:17) with no new config key, which makes the system more consistent. Sending an operator's gateway traffic to a provider's public default endpoint is an outcome no surface chose."
+    },
+    "disposition": {
+      "state": "acted-on",
+      "evidence": "Fixed on feat/assistant-chat-agent (review fix tasks T15-T23); verifier re-ran it and it no longer reproduces at 01b6efbfb19e335701e2d2397d80f0492d549e5f."
     }
   },
   {
@@ -1052,7 +1156,11 @@
       "method": "exact",
       "reported_line": 609
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-038"
+    "global_id": "flow541-assistant-chat-r2-delta#F-038",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-039",
@@ -1071,7 +1179,11 @@
       "method": "exact",
       "reported_line": 400
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-039"
+    "global_id": "flow541-assistant-chat-r2-delta#F-039",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-040",
@@ -1090,7 +1202,11 @@
       "method": "exact",
       "reported_line": 32
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-040"
+    "global_id": "flow541-assistant-chat-r2-delta#F-040",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-041",
@@ -1109,7 +1225,11 @@
       "method": "substring",
       "reported_line": 131
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-041"
+    "global_id": "flow541-assistant-chat-r2-delta#F-041",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-042",
@@ -1161,7 +1281,11 @@
       ],
       "enumeration_method": "Read every save() in apps/desktop/src/assistant/settings/ (TelegramSection, ModelTimingSection, ChatModelSection, RightsEditor). Only TelegramSection and RightsEditor have a stale-write refusal; ModelTimingSection and ChatModelSection write per key and have none."
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-043"
+    "global_id": "flow541-assistant-chat-r2-delta#F-043",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-044",
@@ -1187,7 +1311,11 @@
       ],
       "enumeration_method": "Searched apps/desktop/src/assistant for every caller of newChat and every write of the stored chat session id (`keryx ctx rg 'newChat|sessions.write'`): one UI trigger (AssistantView) and the connect-time write that only replaces a session keryx no longer knows."
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-044"
+    "global_id": "flow541-assistant-chat-r2-delta#F-044",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-045",
@@ -1210,7 +1338,11 @@
       "reason": "absent"
     },
     "dedupe_key": "telegram-section-conflict-on-chat-field",
-    "global_id": "flow541-assistant-chat-r2-delta#F-045"
+    "global_id": "flow541-assistant-chat-r2-delta#F-045",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-046",
@@ -1267,7 +1399,11 @@
       "method": "exact",
       "reported_line": 398
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-048"
+    "global_id": "flow541-assistant-chat-r2-delta#F-048",
+    "disposition": {
+      "state": "dismissed-deprioritised",
+      "evidence": "decided-by: MrCipherSmith — fix scope 'Major + важные minor' (round 2); this minor is deferred to a follow-up"
+    }
   },
   {
     "id": "F-049",
@@ -1295,6 +1431,10 @@
       "method": "execution",
       "evidence": "At d3a4b431028cef312d7a021feb9085fc18c05d98: cd apps/desktop && bun test src/assistant src/test/assistantSettingsBridge.test.ts src/platform/assistant.test.ts src/session/terminalRunDelivery.dom.test.tsx -> 120 pass 0 fail, incl. 'R2 F-049: a chat model switched elsewhere keeps the operator's pick, shows the pair saved elsewhere, and Save again writes the pick over it', 'R2 F-049: a chat model conflict, and a re-read after it that fails, are section alerts, never an error of the Chat provider field', and the Telegram topic / deadline / rights keep-the-edit F-049 tests. Own scenario (cd apps/desktop && bun test --timeout 120000 /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/t23/t23-real.dom.test.ts (the real AssistantSettings against the REAL CLI bun src/cli.ts assistant ... --dir <tmp>, argv as src-tauri settings_call builds it) -> 11 pass 0 fail, test 'R2 F-049'): picked [anthropic, sonnet]; the chat's switch to ollama/qwen lands while the Settings write is held -> refused (stale); fields still show [anthropic, sonnet], hints 'Saved elsewhere: ollama' / 'Saved elsewhere: qwen', aria-invalid null on both fields, section alert '... your choice, which is kept ... Nothing was overwritten.', stored ollama/qwen; Save again sent `set-chat-model anthropic sonnet --expected-provider=ollama --expected-model=qwen` -> stored anthropic/sonnet. The operator's pair survives the conflict and the conflict is a section alert.",
       "verifier": "flow541-final-recheck"
+    },
+    "disposition": {
+      "state": "acted-on",
+      "evidence": "Fixed on feat/assistant-chat-agent (review fix tasks T15-T23); verifier re-ran it and it no longer reproduces at d3a4b431028cef312d7a021feb9085fc18c05d98."
     }
   }
 ]

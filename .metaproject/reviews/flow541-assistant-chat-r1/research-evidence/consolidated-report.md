@@ -2,7 +2,7 @@
 
 Target: feat/assistant-chat-agent, base 2fb767a16c6c571836fd94727429693900f66730, head 170188e4238fa16bfd3d4846eac451d056da0d2f (119 files).
 
-Evidence level: executed — all 22 majors went to review-verifier; 21 confirmed by execution (tests/scripts), 1 unverifiable (F-005, site-check: needs a native two-webview run). Minors and infos are reviewer-read only. Premise judge (2 passes, deep tier) over all 97 findings ≥ minor.
+Evidence level: ran — review-verifier on all 22 majors of the first ingest (21 confirmed by execution, F-005 unverifiable: needs a native two-webview run); a final recheck by execution of every fixed finding at 01b6efbfb, 2cab5641 and d3a4b431 (26 refuted); premise judge (2 passes, deep tier) over the 97 findings ≥ minor of the first ingest; minors and infos are otherwise reviewer-read only
 
 Totals: blocker 0, major 22, minor 75, info 77 (174 findings; duplicates linked by dedupe_key, not merged by hand).
 

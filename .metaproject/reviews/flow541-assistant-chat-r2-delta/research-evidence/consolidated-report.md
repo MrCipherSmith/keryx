@@ -4,7 +4,7 @@ Target: feat/assistant-chat-agent, fix commits 170188e4238fa16bfd3d4846eac451d05
 
 Recheck at 887118989 (after fix commits b73b90679 and 887118989): all 8 majors re-run and refuted (no longer reproduce); evidence in research-evidence/recheck-887118989.json. F-015 and F-027 rechecks rest on the repo's new regression tests, not the original scratch harnesses; the dev-bridge half of F-015 was not re-run.
 
-Evidence level: executed — all 8 majors went to review-verifier; 8 confirmed by execution (throwaway tests and scripts in the session scratchpad, each with a control run). Minors and infos are reviewer-read only. Premise judge (1 pass, deep tier) over the 8 majors.
+Evidence level: ran — review-verifier on all 8 majors (8 confirmed by execution: throwaway tests and scripts in the session scratchpad, each with a control run); a final recheck by execution of every fixed finding at 01b6efbfb, 2cab5641 and d3a4b431 (15 refuted); premise judge (1 pass, deep tier) over the 8 majors; minors and infos are otherwise reviewer-read only
 
 Totals: blocker 0, major 8, minor 25, info 14 (47 findings after merging same-defect majors from several lenses; provenance in research-evidence/finding-provenance.json).
 

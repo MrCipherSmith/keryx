@@ -1,10 +1,16 @@
+Partial review: files-covered waived by the operator: Отказ: 18 служебных файлов .metaproject (dispatch, gdgraph, wiki) и фикстуры, срезанные лимитом blast radius, не ревьюим; цитаты из кода до исправлений T19-T23 больше не находятся в файлах
+Partial review: blast-radius waived by the operator: Отказ: 18 служебных файлов .metaproject (dispatch, gdgraph, wiki) и фикстуры, срезанные лимитом blast radius, не ревьюим; цитаты из кода до исправлений T19-T23 больше не находятся в файлах
+Partial review: quotes-located waived by the operator: Отказ: 18 служебных файлов .metaproject (dispatch, gdgraph, wiki) и фикстуры, срезанные лимитом blast radius, не ревьюим; цитаты из кода до исправлений T19-T23 больше не находятся в файлах
+
 # Review report — flow 541 assistant chat agent, round 2 (fix delta)
 
 Target: feat/assistant-chat-agent, fix commits 170188e4238fa16bfd3d4846eac451d056da0d2f..77c422b46 (56 files of src, apps, docs; flow bookkeeping files left out of the slices). Round-1 package flow541-assistant-chat-r1 is attached as prior findings (it was never completed, so keryx treated this as a fallback round over this range).
 
 Recheck at 887118989 (after fix commits b73b90679 and 887118989): all 8 majors re-run and refuted (no longer reproduce); evidence in research-evidence/recheck-887118989.json. F-015 and F-027 rechecks rest on the repo's new regression tests, not the original scratch harnesses; the dev-bridge half of F-015 was not re-run.
 
-Evidence level: executed — all 8 majors went to review-verifier; 8 confirmed by execution (throwaway tests and scripts in the session scratchpad, each with a control run). Minors and infos are reviewer-read only. Premise judge (1 pass, deep tier) over the 8 majors.
+Evidence level: ran — review-verifier on all 8 majors (8 confirmed by execution: throwaway tests and scripts in the session scratchpad, each with a control run); a final recheck by execution of every fixed finding at 01b6efbfb, 2cab5641 and d3a4b431 (15 refuted); premise judge (1 pass, deep tier) over the 8 majors; minors and infos are otherwise reviewer-read only
+Plan estimate vs actual: no recorded plan estimate; actual 86 min from first to last raw reply (27 replies); pauses over 10 min: 1 (78 min), 8 min without them
+опциональные роли не запускались: review-clean-code, review-style (включить: --style или --with-role <роль> у `keryx review start|required`, либо reviewRoles в routing.config.json)
 
 Totals: blocker 0, major 8, minor 25, info 14 (47 findings after merging same-defect majors from several lenses; provenance in research-evidence/finding-provenance.json).
 

@@ -320,3 +320,8 @@
   - r1: 26 acted-on, 72 deferred minors (F-003 and F-012 among them, still confirmed and outside the fix scope), 3 already terminal;
   - r2: 15 acted-on, 20 deferred minors.
   - `acted-on` evidence cites the commit each verifier re-ran.
+- 2026-12-16: both review rounds closed with `keryx review complete`.
+  - Context: the operator had no terminal, so each close went through the host-question path (`--answered-by claude-code:flow541-r{1,2}-complete-card-1`).
+  - The verbatim completion question was asked as a card, and the operator answered "да".
+  - r2-delta: 35 dispositions, readiness READY. r1: 98 dispositions, readiness READY.
+  - Before asking, both reports' `Evidence level:` lines were corrected to the required `ran — …` form; no other content changed.
