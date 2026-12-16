@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { NO_REPLY } from "../acp/client";
+import { readFileSync } from "node:fs";
 import { initialState, pendingQueueSend, reducer, type Action, type WindowState } from "../session/reducer";
 import {
   answerSendToProject,
   deliverToSession,
   deliveryReadiness,
   parseSendToProject,
+  ASSISTANT_CLIENT_META,
+  SEND_TO_PROJECT_METHOD,
   type DeliveryState,
   type DeliverySurface,
   type Forward,
@@ -292,5 +295,19 @@ describe("a text whose assistant chat ended after the view took it", () => {
     const during = surface({ stillWanted: async () => answers.shift() ?? false });
     expect("error" in await deliverToSession({ id: 19, text: "fresh", newSession: true }, during)).toBe(true);
     expect(during.sent).toEqual([]);
+  });
+});
+
+// Review r1 F-051: Desktop spells keryx's method and capability flag by hand; nothing else says when they drift apart.
+describe("the names Desktop copies from keryx for send_to_project", () => {
+  const keryx = (file: string) => readFileSync(new URL(`../../../../src/acp/${file}`, import.meta.url), "utf8");
+
+  test("the method is keryx's extension method", () => {
+    expect(keryx("profile.ts")).toContain(`assistantSendToProject: "${SEND_TO_PROJECT_METHOD}"`);
+  });
+
+  test("the initialize flag is the capability keryx looks for", () => {
+    const [flag] = Object.keys(ASSISTANT_CLIENT_META);
+    expect(keryx("assistant-tools.ts")).toContain(`ASSISTANT_SEND_TO_PROJECT_CAPABILITY = "${flag}"`);
   });
 });

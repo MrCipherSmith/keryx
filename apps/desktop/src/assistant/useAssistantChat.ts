@@ -20,6 +20,7 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { AcpClient, NO_REPLY, RpcError, type Transport } from "../acp/client";
+import { isBusyRefusal, stopReasonNotice } from "../session/clientRules";
 import { CANCEL_REQUEST, type AskUserResult, type ConfigOption, type InitializeResult, type LoadSessionResult, type NewSessionResult, type PermissionOutcome, type SessionUpdate } from "../acp/types";
 import { errMessage } from "../lib/format";
 import type { Unlisten } from "../platform/backend";
@@ -79,10 +80,6 @@ const INITIALIZE_TIMEOUT_MS = 30_000;
 const UNKNOWN_SESSION = -32002;
 /** The composer's hold while New chat waits for keryx's new session. */
 const NEW_CHAT_STARTING = "Starting a new chat… Send once it opens.";
-
-function isBusyRefusal(e: unknown): boolean {
-  return e instanceof RpcError && (e.data as { condition?: unknown } | undefined)?.condition === "session-busy";
-}
 
 interface Live {
   client: AcpClient | null;
@@ -445,10 +442,8 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
         const r = await client.request<{ stopReason?: string }>("session/prompt", { sessionId, prompt: buildUserPrompt(text, []) });
         if (l.client !== client) return;
         const notice = (level: "info" | "warn", t: string) => dispatch({ t: "notice", sessionId, level, text: t });
-        if (r?.stopReason === "max_tokens") notice("warn", "Stopped: the model hit its token limit.");
-        else if (r?.stopReason === "max_turn_requests") notice("warn", "Stopped: too many model requests in one turn.");
-        else if (r?.stopReason === "refusal") notice("warn", "The model refused to continue.");
-        else if (r?.stopReason === "cancelled") notice("info", "Stopped.");
+        const stop = stopReasonNotice(r?.stopReason);
+        if (stop) notice(stop.level, stop.text);
       } catch (e) {
         if (l.client !== client) return;
         const busyRefusal = isBusyRefusal(e);

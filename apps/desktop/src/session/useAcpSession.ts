@@ -6,6 +6,7 @@ import type { SideEntry } from "./SideQuestionsPanel";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { PREPARE_REVIEW_METHOD, type ReviewDraftHints } from "../../../../src/acp/review-draft";
 import { AcpClient, AcpRequestTimeout, RpcError } from "../acp/client";
+import { CLIENT_INFO, isBusyRefusal, isProfileUsageExit, stopReasonNotice } from "./clientRules";
 import { refusalReason, writeSessionFlags, type SessionFlagsChange } from "./sessionFlagsWrite";
 import { COMMAND_METHOD, hasCommandExtension } from "../acp/commands";
 import {
@@ -97,11 +98,6 @@ export { modelOption } from "../acp/types";
 
 function errMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
-}
-
-/** keryx refused a prompt because the session already runs a turn. */
-function isBusyRefusal(e: unknown): boolean {
-  return e instanceof RpcError && (e.data as { condition?: unknown } | undefined)?.condition === "session-busy";
 }
 
 /**
@@ -518,10 +514,10 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
           if (typeof pending === "boolean") dispatch({ t: "issuePreparationPending", sessionId, pending });
           const notice = (level: "info" | "warn", t: string) => dispatch({ t: "notice", sessionId, level, text: t });
           if (r?._meta?.keryx?.reviewDeadlineReached) notice("warn", "Review stopped at its time limit.");
-          else if (r?.stopReason === "max_tokens") notice("warn", "Stopped: the model hit its token limit.");
-          else if (r?.stopReason === "max_turn_requests") notice("warn", "Stopped: too many model requests in one turn.");
-          else if (r?.stopReason === "refusal") notice("warn", "The model refused to continue.");
-          else if (r?.stopReason === "cancelled") notice("info", "Stopped.");
+          else {
+            const stop = stopReasonNotice(r?.stopReason);
+            if (stop) notice(stop.level, stop.text);
+          }
         } catch (e) {
           if (l.client === client) {
             finishPendingTurn(identity, sessionId, attempt);
@@ -986,7 +982,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
             setReviewDrafts([]);
             dispatch({ t: "connectionReset" });
             const usageError =
-              info.code === 2 || /usage|unknown (value|option|profile)|unrecognized|invalid (value|profile)|--profile/i.test(info.stderrTail);
+              isProfileUsageExit(info);
             // A keryx that rejects --profile shell is too old for the app.
             if (!initialized && usageError && fallBackToBundled("unknown")) return;
             if (!initialized && usageError) setFatal({ kind: "noShell", found: "unknown", reason: "no-profile" });
@@ -1017,7 +1013,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
               ...(!remote && isTauri() && { terminal: true, telegramSession: true }),
             } },
           },
-          clientInfo: { name: "keryx-desktop", title: "Keryx", version: "0.2.5" },
+          clientInfo: CLIENT_INFO,
         }, opts.forReviewResume ? 15_000 : undefined);
         if (l.gen !== gen || l.client !== client) return;
         l.initialized = true;
