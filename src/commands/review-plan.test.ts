@@ -161,6 +161,8 @@ test("--max-rounds reaches `review start`, and start's round-limit refusal stops
   expect(calls[0]).toEqual(["start", "--target", "pr", "--target-ref", "https://github.com/o/r/pull/7", "--head", HEAD, "--max-rounds", "8"]);
   expect(PLAN_FLAGS).toContain("--max-rounds");
   calls = [];
+  // The accepted run above wrote its plan into the shared fixture package; the refused run must be judged on its own.
+  await rm(path.join(pkg, PLAN_FILE), { force: true });
   const line = "Round limit reached: https://github.com/o/r/pull/7 would get review round 6, over the limit of 5 (the default); no review package was created.";
   const refused = async (args: string[]): Promise<StepResult> => {
     calls.push(args);

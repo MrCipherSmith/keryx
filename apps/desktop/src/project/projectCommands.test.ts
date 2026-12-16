@@ -118,7 +118,7 @@ test("AC8: the Check group holds Status, Doctor, Standard doctor and Review doct
 
 test("Diagnose runs the review doctor for that pull request's URL", () => {
   expect(reviewDoctorArgs("Org/Repo", 9409)).toEqual(["review", "doctor", "--pr", "https://github.com/Org/Repo/pull/9409", "--exit-zero"]);
-  expect(commandLine(reviewDoctorArgs("Org/Repo", 9409))).toBe("keryx review doctor --pr https://github.com/Org/Repo/pull/9409");
+  expect(commandLine(reviewDoctorArgs("Org/Repo", 9409))).toBe("keryx review doctor --pr https://github.com/Org/Repo/pull/9409 --exit-zero");
 });
 
 test("AC8: Init, Update and the six Wiki entries are unchanged", () => {

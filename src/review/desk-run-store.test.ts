@@ -1226,5 +1226,6 @@ test("a decided session attempt's round is left as the decision found it", async
   await applyDeskLifecycle(store, "/project", key, { action: "decide", id, decision: "close", reason: "Not needed" }, undefined);
   const { decision: _decided, ...registered } = store.byId(id)!.run;
   store.recordSession("/project", key, registered, undefined, undefined, 9);
-  expect(store.byId(id)?.run).toMatchObject({ round: 3, closure: "closed", decision: { action: "close" } });
+  // The store's own count orders the round (1); the package's PR round (3) is kept as the label and not replaced by 9.
+  expect(store.byId(id)?.run).toMatchObject({ round: 1, prRound: 3, closure: "closed", decision: { action: "close" } });
 });
