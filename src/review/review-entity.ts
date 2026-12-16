@@ -25,6 +25,12 @@ export interface ReviewAttemptSummary {
   reason?: string;
   /** The on-disk round number, independent of a combined worker/session list's numbering. */
   savedRound?: number;
+  /**
+   * The pull request's round from the review package (its round.json, detected from the PR's history): the number
+   * `keryx review state show` prints as "PR round" and `desk-run status` gives the session attempt. Session attempts
+   * only, when known. Round labels show it before `savedRound` and `round`, which number only one store's rounds.
+   */
+  prRound?: number;
   settings?: DeskReviewOptions;
   /** The pending assignments' explicit model pins in the saved dispatch plan, when readable. */
   pendingModels?: DeskReviewModel[];
@@ -72,8 +78,15 @@ export interface ReviewRound {
   headSha: string;
   /** The attempt the round's first attempt follows; null for round 1. */
   previousRunId: string | null;
+  /** The PR round of the round's newest attempt that knows one ({@link ReviewAttemptSummary.prRound}); the label to show. */
+  prRound?: number;
   /** Newest first. */
   attempts: ReviewAttemptSummary[];
+}
+
+/** The round number to show for an attempt: the PR round when known, else its store's own number. */
+export function attemptRoundLabel(attempt: Pick<ReviewAttemptSummary, "prRound" | "savedRound" | "round">): number {
+  return attempt.prRound ?? attempt.savedRound ?? attempt.round;
 }
 
 export interface ReviewSummary {
@@ -205,7 +218,8 @@ function roundsOf(attempts: ReviewAttemptSummary[]): ReviewRound[] {
   }
   return [...byNumber].sort(([a], [b]) => b - a).map(([number, list]) => {
     const first = list[0]!; // Every map entry holds at least the attempt that created it.
-    return { number, baseSha: first.baseSha, headSha: first.headSha, previousRunId: first.previousRunId, attempts: [...list].reverse() };
+    const prRound = newest(list, attempt => attempt.prRound !== undefined)?.prRound;
+    return { number, baseSha: first.baseSha, headSha: first.headSha, previousRunId: first.previousRunId, ...(prRound !== undefined && { prRound }), attempts: [...list].reverse() };
   });
 }
 

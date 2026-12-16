@@ -24,6 +24,7 @@ import {
   jevProfileApply,
   jevProfileSet,
   reviewDecide,
+  reviewDoctor,
   routingSet,
   routingTrust,
   scheduleDelete,
@@ -43,6 +44,7 @@ export interface SharedSubcommandActions {
   readonly jevProfileSet: typeof jevProfileSet;
   readonly jevProfileApply: typeof jevProfileApply;
   readonly reviewDecide: typeof reviewDecide;
+  readonly reviewDoctor: typeof reviewDoctor;
   readonly triggerRunNow: typeof triggerRunNow;
   readonly schedulePause: typeof schedulePause;
   readonly scheduleResume: typeof scheduleResume;
@@ -64,6 +66,7 @@ export const DEFAULT_SHARED_SUBCOMMAND_ACTIONS: SharedSubcommandActions = {
   jevProfileSet,
   jevProfileApply,
   reviewDecide,
+  reviewDoctor,
   triggerRunNow,
   schedulePause,
   scheduleResume,
@@ -104,7 +107,7 @@ export interface SharedSubcommand {
 const VERBS: Readonly<Record<string, readonly string[]>> = {
   "/routing": ["set", "trust"],
   "/jevprofile": ["set", "apply"],
-  "/review": ["accept", "accept-ack", "decline"],
+  "/review": ["accept", "accept-ack", "decline", "doctor"],
   "/triggers": ["run"],
   "/schedules": ["pause", "resume", "delete", "run", "runs", "run-log"],
   "/governance": ["run", "check", "close"],
@@ -113,6 +116,8 @@ const VERBS: Readonly<Record<string, readonly string[]>> = {
   "/conform": ["run"],
 };
 
+const REVIEW_DOCTOR_REPAIR_CONFIRM =
+  "Apply the review doctor's safe repairs? It moves stray .metaproject directories aside, removes session bindings to missing or closed packages and settles stuck cancelling session attempts. review.json, packages and GitHub are not touched.";
 const CI_CONFIRM = "Triage sends a redacted, bounded excerpt of this job's failed log to the configured Jev/OpenRouter model. Continue?";
 const CONFORM_CONFIRM = "Conformance sends the reference clauses and the diff's hunks to the configured Jev/OpenRouter model. Continue?";
 
@@ -124,7 +129,7 @@ export const SHARED_SUBCOMMAND_HELP = [
   "Also typed as one line (asks [y/N] first when it deletes, spends or decides):",
   "  /schedules pause|resume|run|delete <name> · /schedules runs [<name>] · /schedules run-log <name> <id> · /triggers run <name> · /governance run | check <flow> | close <flow>",
   "  /routing set <category> <provider/model | baseline> · /routing trust · /jevprofile set <key> on|off · /jevprofile apply",
-  "  /review accept|accept-ack|decline <workspace id> <proposal id> · /ac recheck <flow> · /ci triage <run> [job]",
+  "  /review accept|accept-ack|decline <workspace id> <proposal id> · /review doctor [<pr url>|<number>] [--repair] · /ac recheck <flow> · /ci triage <run> [job]",
   "  /conform run <target> <document> · /task <mode> <description> [|| criterion; criterion]",
   "",
 ].join("\n");
@@ -201,6 +206,13 @@ export function matchSharedSubcommand(line: string, context: SharedSubcommandCon
       const proposal = args.split(/\s+/)[1] ?? "this proposal";
       return make(() => actions.reviewDecide(cwd, verb, args), ask(`Decline proposal ${proposal}?`));
     }
+    case "/review doctor":
+      // Read-only unless --repair: then it moves stray directories aside, removes dangling bindings and settles stuck
+      // attempts (each reversible), so it asks first like the other writing forms.
+      return make(
+        () => actions.reviewDoctor(cwd, args),
+        /(^|\s)--repair(\s|$)/.test(args) ? ask(REVIEW_DOCTOR_REPAIR_CONFIRM) : undefined,
+      );
     case "/triggers run":
       return make(() => actions.triggerRunNow(cwd, args), () => runNowQuestion(cwd, args, false));
     case "/schedules run":

@@ -151,6 +151,37 @@ test("limits, editable linked flow and provider/model pairs are scoped to the se
     modelPools: { strong: [{ provider: "second", model: "large" }], middle: [], light: [{ provider: "first", model: "large" }] } });
 });
 
+test("the round limit defaults to 5 and is sent only when changed; 0 lifts it, and a single reviewer has none", async () => {
+  const calls: unknown[][] = [];
+  await render({ ...defaults, onApply: async (...values) => { calls.push(values); } });
+  const rounds = limit("Round limit");
+  expect(rounds.value).toBe("5");
+  expect(document.getElementById(rounds.getAttribute("aria-describedby")!)?.textContent).toBe("0 = no limit · default 5");
+  await changeText(rounds, "-1");
+  expect(btn("Start review").disabled).toBe(true);
+  await changeText(rounds, "8");
+  await click(btn("Start review"));
+  expect(calls[0]?.[2]).toMatchObject({ maxRounds: 8 });
+
+  calls.length = 0;
+  await act(async () => root.render(null));
+  await render({ ...defaults, onApply: async (...values) => { calls.push(values); } });
+  await changeText(limit("Round limit"), "0");
+  await click(btn("Start review"));
+  expect(calls[0]?.[2]).toMatchObject({ maxRounds: 0 });
+
+  calls.length = 0;
+  await act(async () => root.render(null));
+  await render({ ...defaults, onApply: async (...values) => { calls.push(values); } });
+  await click(btn("Start review"));
+  expect(calls).toHaveLength(1);
+  expect("maxRounds" in (calls[0]![2] as object)).toBe(false);
+  await act(async () => root.render(null));
+  await render(defaults);
+  await click(limit("Review orchestrator"));
+  expect(document.body.textContent).not.toContain("Round limit");
+});
+
 test("the board launch defaults to orchestration and can apply a single-reviewer run", async () => {
   const calls: unknown[][] = [];
   await render({

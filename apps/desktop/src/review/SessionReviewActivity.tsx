@@ -7,7 +7,7 @@ import { RestartReviewDialog } from "./RestartReviewDialog";
 import { absoluteTime, errMessage } from "../lib/format";
 import { Icon } from "../components/Icon";
 import { publishSessionReview, reviewRun, type ReviewRunAction } from "../platform/reviewRuns";
-import { assertSessionReviewBudget, REVIEW_SESSION_BUSY } from "./reviewTurn";
+import { assertSessionReviewBudget, attemptPrRound, REVIEW_SESSION_BUSY } from "./reviewTurn";
 import { pendingManualQuestions, ReviewProgress, RUN_STATE_LABEL, runStatusLabel } from "./ReviewProgress";
 import { ReviewRunDialog } from "./ReviewRunDialog";
 import type { reviewPublish } from "./ReviewPublishDialog";
@@ -15,7 +15,7 @@ import { ReviewQuestion } from "./ReviewQuestion";
 import { ReviewTranscript } from "./ReviewTranscript";
 import { ReviewPlanSummary, reviewPlanEvidence } from "./ReviewPlanSummary";
 import { localVerdict, ReviewOutcome, SavedReviewFacts } from "./ReviewOutcome";
-import type { ReviewAttemptSummary } from "../../../../src/review/review-entity";
+import { attemptRoundLabel, type ReviewAttemptSummary } from "../../../../src/review/review-entity";
 import { readRunStatus } from "./runPolling";
 import { recentSessionReviewLinks, reviewCardGroup } from "./reviewPlacement";
 import { runActive } from "./useReviewRuns";
@@ -141,7 +141,7 @@ function currentReviewLink(all: readonly SessionReviewLink[], link: SessionRevie
  * The review cards of a session: one card per round (link), compact until expanded. `onActiveChange` tells the caller
  * where each card belongs: pinned above the composer while its round runs or waits, in the timeline once it finished.
  */
-export function SessionReviewActivity({ cwd, links, allLinks = links, visible, pinned = false, onContinueTurn, onActiveChange, memory, onOpenInReviews, onUpdateReview, onStopSession, onRestartReview, runCommand = reviewRun, publishCommand }: {
+export function SessionReviewActivity({ cwd, links, allLinks = links, visible, pinned = false, onContinueTurn, onActiveChange, memory, onOpenInReviews, onDiagnose, onUpdateReview, onStopSession, onRestartReview, runCommand = reviewRun, publishCommand }: {
   cwd: string; links: readonly SessionReviewLink[]; visible: boolean;
   /** Stop on a running session round's card and in its dialog. */
   onStopSession?: StopSessionReview | undefined;
@@ -157,6 +157,8 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
   memory?: ReviewCardMemory | undefined;
   /** Opens the pull request's Review on the Reviews tab. */
   onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
+  /** Runs `keryx review doctor --pr <this pull request>` in a terminal tab. */
+  onDiagnose?: ((key: SessionReviewLink["key"]) => void) | undefined;
   /** Offered in the current round's publish dialog once the pull request moved past the reviewed commit. */
   onUpdateReview?: UpdateReviewRound | undefined;
   /** The review_run command; injected by tests. */
@@ -167,11 +169,11 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
   return <section className={`session-review-activity${pinned ? " session-review-pinned" : ""}`}
     aria-label={pinned ? "Review in progress" : "Review activity"}>
     {links.map(link => link.savedRound ? <SavedSessionRound key={`${link.sessionId}:${link.id}`} link={link} attempt={link.savedRound}
-      current={currentReviewLink(allLinks, link)} canContinue={continuableLink(allLinks, link)} onActiveChange={onActiveChange} onOpenInReviews={onOpenInReviews}
+      current={currentReviewLink(allLinks, link)} canContinue={continuableLink(allLinks, link)} onActiveChange={onActiveChange} onOpenInReviews={onOpenInReviews} onDiagnose={onDiagnose}
       onContinueTurn={onContinueTurn} onStopSession={onStopSession} onRestartReview={onRestartReview} />
       : <FollowedReview cwd={cwd} link={link} visible={visible} key={`${link.sessionId}:${link.id}`}
       current={currentReviewLink(allLinks, link)} canContinue={continuableLink(allLinks, link)} onContinueTurn={onContinueTurn} onActiveChange={onActiveChange}
-      memory={memory} reviewRun={runCommand} onOpenInReviews={onOpenInReviews} onUpdateReview={onUpdateReview} publishCommand={publishCommand}
+      memory={memory} reviewRun={runCommand} onOpenInReviews={onOpenInReviews} onDiagnose={onDiagnose} onUpdateReview={onUpdateReview} publishCommand={publishCommand}
       onStopSession={onStopSession} onRestartReview={onRestartReview} />).reverse()}
   </section>;
 }
@@ -180,10 +182,11 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
  * A review.json round with no run-store attempt yet. Its own controls: Stop while it runs, Continue while it is paused
  * (the current round only), and Restart once it is not running.
  */
-function SavedSessionRound({ link, attempt, current, canContinue, onActiveChange, onOpenInReviews, onContinueTurn, onStopSession, onRestartReview }: {
+function SavedSessionRound({ link, attempt, current, canContinue, onActiveChange, onOpenInReviews, onDiagnose, onContinueTurn, onStopSession, onRestartReview }: {
   link: SessionReviewLink; attempt: ReviewAttemptSummary; current: boolean; canContinue: boolean;
   onActiveChange?: ReviewActiveChange | undefined;
   onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
+  onDiagnose?: ((key: SessionReviewLink["key"]) => void) | undefined;
   onContinueTurn?: ContinueReviewTurn | undefined;
   onStopSession?: StopSessionReview | undefined;
   onRestartReview?: RestartSessionReview | undefined;
@@ -224,7 +227,7 @@ function SavedSessionRound({ link, attempt, current, canContinue, onActiveChange
   return <article className="session-review-item">
     <details>
       <summary>
-        <strong role="status"><span className="session-review-number">Review #{link.key.number}</span> · Round {attempt.savedRound ?? attempt.round} · <span
+        <strong role="status"><span className="session-review-number">Review #{link.key.number}</span> · Round {attemptRoundLabel(attempt)} · <span
           className="session-review-state" data-tone={tone}>{state}</span></strong>
         {active && attempt.assignments && <span> · {attempt.assignments.done}/{attempt.assignments.total} assignments</span>}
         {!current && <span> · Earlier round</span>}
@@ -232,6 +235,7 @@ function SavedSessionRound({ link, attempt, current, canContinue, onActiveChange
       </summary>
       <SavedReviewFacts attempt={attempt} hideOrigin />
       {onOpenInReviews && <Button type="button" size="sm" onClick={() => onOpenInReviews(link.key)}>Open in Reviews</Button>}
+      {onDiagnose && <DiagnoseButton link={link} onDiagnose={onDiagnose} />}
     </details>
     {active && onStopSession && <div className="review-action-row">
       <Button size="sm" className="review-icon-action" type="button" aria-label={`Stop review #${link.key.number}`} title="Stop review"
@@ -245,17 +249,18 @@ function SavedSessionRound({ link, attempt, current, canContinue, onActiveChange
     </div>}
     {error && <div className="session-review-message" role="alert">{error}</div>}
     {restarting && onRestartReview && <RestartReviewDialog number={link.key.number} onClose={() => setRestarting(false)}
-      onConfirm={() => onRestartReview(link, attempt.settings)} />}
+      options={attempt.settings} prRound={attemptPrRound(attempt)} onConfirm={options => onRestartReview(link, options)} />}
   </article>;
 }
 
-function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTurn, onActiveChange, memory, reviewRun, onOpenInReviews, onUpdateReview, publishCommand, onStopSession, onRestartReview }: {
+function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTurn, onActiveChange, memory, reviewRun, onOpenInReviews, onDiagnose, onUpdateReview, publishCommand, onStopSession, onRestartReview }: {
   cwd: string; link: SessionReviewLink; visible: boolean; current: boolean; canContinue: boolean;
   onContinueTurn: ContinueReviewTurn; onActiveChange?: ReviewActiveChange | undefined;
   onStopSession?: StopSessionReview | undefined;
   onRestartReview?: RestartSessionReview | undefined;
   memory?: ReviewCardMemory | undefined;
   onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
+  onDiagnose?: ((key: SessionReviewLink["key"]) => void) | undefined;
   onUpdateReview?: UpdateReviewRound | undefined;
   publishCommand?: typeof reviewPublish | undefined;
   reviewRun: typeof import("../platform/reviewRuns").reviewRun;
@@ -495,7 +500,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
         <div className="session-review-heading">
           <strong role="status"><span className="session-review-number">{prefix}</span> <span className="session-review-state"
             data-tone={stillReviewing ? "active" : statusTone(run, awaitAnswer)}>{status}</span></strong>
-      {run && <span className="session-review-summary">{compactSummary(run, joined?.savedRound ?? joined?.round)}{!current && " · Earlier round"}</span>}
+      {run && <span className="session-review-summary">{compactSummary(run, joined && attemptRoundLabel(joined))}{!current && " · Earlier round"}</span>}
         </div>
         {(needsPublication || canResume || awaitAnswer) && <Badge className="review-publication-pending">Action required</Badge>}
         {run && <div className="review-action-row">
@@ -522,7 +527,7 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       </div>}
       {expanded && (link.prompt || run) && <div className="session-review-body">
         {link.prompt && <blockquote className="session-review-request">{link.prompt}</blockquote>}
-        {run && <ReviewFacts run={run} link={link} onOpenInReviews={onOpenInReviews} />}
+        {run && <ReviewFacts run={run} link={link} onOpenInReviews={onOpenInReviews} onDiagnose={onDiagnose} />}
         {run && <>
           <ReviewPlanSummary data={{
             title: run.pullRequestTitle ?? `${link.key.repo} #${link.key.number}`,
@@ -577,13 +582,14 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       onCancel={id => void mutate({ kind: "cancel", id })}
       {...(canStop && { onStopSession: () => void stopSession() })} />}
     {restarting && onRestartReview && <RestartReviewDialog number={link.key.number} onClose={() => setRestarting(false)}
-      onConfirm={() => onRestartReview(link, run?.options)} />}
+      options={run?.options} prRound={attemptPrRound(joined)} onConfirm={options => onRestartReview(link, options)} />}
   </>;
 }
 
 /** Which review this card follows: the pull request, the attempt, its round and stage, and a way to the Reviews tab. */
-function ReviewFacts({ run, link, onOpenInReviews }: {
+function ReviewFacts({ run, link, onOpenInReviews, onDiagnose }: {
   run: DeskRun; link: SessionReviewLink; onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
+  onDiagnose?: ((key: SessionReviewLink["key"]) => void) | undefined;
 }) {
   const started = run.startedAt ?? run.createdAt;
   return <div className="session-review-facts">
@@ -596,5 +602,12 @@ function ReviewFacts({ run, link, onOpenInReviews }: {
     </dl>
     {onOpenInReviews && <Button type="button" size="sm" onClick={() => onOpenInReviews(link.key)}
       aria-label={`Open review of pull request #${link.key.number} in Reviews`}>Open in Reviews</Button>}
+    {onDiagnose && <DiagnoseButton link={link} onDiagnose={onDiagnose} />}
   </div>;
+}
+
+/** Runs `keryx review doctor --pr <this pull request>` in a terminal tab: every store's view of the review and what disagrees. */
+function DiagnoseButton({ link, onDiagnose }: { link: SessionReviewLink; onDiagnose: (key: SessionReviewLink["key"]) => void }) {
+  return <Button type="button" size="sm" title="Run keryx review doctor for this pull request in a terminal tab"
+    aria-label={`Diagnose review of pull request #${link.key.number}`} onClick={() => onDiagnose(link.key)}>Diagnose</Button>;
 }
