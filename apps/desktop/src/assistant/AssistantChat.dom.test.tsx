@@ -464,6 +464,22 @@ test("send_to_project is answered through Desktop's forward", async () => {
   expect(fake.answers[0]).toMatchObject({ result: { opened: true, sessionId: "p-9" } });
 });
 
+test("a send_to_project that reaches a view which lost the chat is refused and says the chat is open in another view", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  // Another view took the chat, and this view has not heard `detached` yet when a request still reaches it.
+  fake.owner = "project-2";
+  const id = fake.request("_keryx/assistant/send_to_project", { sessionId: "chat-1", project: "/dev/alpha", text: "run the tests", newSession: false });
+  fake.views.get("project-1")!.onMessage(fake.pendingLine(id));
+  // The refusal is answered to keryx, which the host refuses too; the client retries for about 6 s before it says so.
+  await waitFor(() => text(a.el).includes("open in another view"), 10_000);
+  expect(text(a.el)).toContain("Could not send keryx the answer to _keryx/assistant/send_to_project");
+  // The host ran nothing for the view that no longer owns the chat.
+  expect(fake.forwarded).toEqual([]);
+  expect(fake.answers).toEqual([]);
+}, 15_000);
+
 test("F-006/F-007/F-008/F-009: a send the previous view is running is neither handed to the view that takes the chat nor delivered or answered twice", async () => {
   const fake = new FakeAssistant();
   fake.holdSends = true;
@@ -794,9 +810,12 @@ test("r1 F-067: a request seen live and again in the start answer raises one car
   const id = fake.request("session/request_permission", permissionParams("chat-1"));
   await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
   // Another window takes the chat; the request is both in the start answer and delivered live while it loads.
-  fake.afterLoad = () => { fake.views.get("project-2")?.onMessage(fake.pendingLine(id)); };
+  let liveCopies = 0;
+  fake.afterLoad = () => { liveCopies += 1; fake.views.get("project-2")?.onMessage(fake.pendingLine(id)); };
   const b = await mount(fake, "project-2");
   await waitFor(ready(b));
+  // The duplicate really was delivered live right after the load, so the single card below is the dedupe's doing.
+  expect(liveCopies).toBe(1);
   await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
   await React.act(async () => allowOnce().click());
   await settle();

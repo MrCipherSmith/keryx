@@ -1015,4 +1015,17 @@ describe("flow 542 T10 — F-024: a text the assistant sends is marked as from t
       await h.end();
     }
   }, TIMEOUT_MS);
+
+  test("the editor profile does not take the mark: the text is stored unmarked and names the session", async () => {
+    const h = shellHarness({ profile: "editor", rounds: [textRound("ok")] });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await promptFrom(h, sessionId, RELAYED, "assistant");
+      expect(await replayedUserMeta(h, sessionId)).toEqual([{ text: RELAYED, source: undefined }]);
+      expect(await listedTitle(h, sessionId)).toStartWith("Reply with the single word");
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
 });

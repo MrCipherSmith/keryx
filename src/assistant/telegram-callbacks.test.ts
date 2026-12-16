@@ -5,15 +5,16 @@
 // assistant's own poller lock.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { readdirSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { FAKE_CHAT_ID, OWNER_ID, STRANGER_ID } from "../remote/remote.test-helpers";
 import { BotApiError } from "../remote/types";
 import { awaitResolution, requestStatus, resolveRequest, submitRequest } from "./broker";
 import { createCallbackHandler, readLiveTelegram } from "./callbacks";
-import { escalatePending } from "./escalation";
+import { escalatePending, readEscalation, writeEscalation } from "./escalation";
 import { listDecisions } from "./journal";
-import { assistantConfigPath } from "./paths";
+import { assistantConfigPath, assistantInboxDir } from "./paths";
 import { acquireTelegramLock } from "./telegram-lock";
 import { saveAssistantTelegramConfig } from "./config-write";
 import { isAllowedPress } from "./telegram-config";
@@ -266,6 +267,26 @@ describe("a send failure or a timeout", () => {
     clock = T0 + DEADLINE_MS - 1_000;
     expect((await handler().sweep()).expired).toEqual([]);
     expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+  });
+});
+
+describe("a settled row's recorded deadline is forgotten", () => {
+  test("a row that comes back under the same id is judged by its own record's deadline, not the old one", async () => {
+    await post(api, dir, "dl1");
+    const h = handler();
+    // The first record carries the long deadline: nothing expires, and the sweep remembers it.
+    expect((await h.sweep()).expired).toEqual([]);
+    expect(resolveRequest("dl1", { status: "dropped", reason: "answered-in-chat" }, dir)).toMatchObject({ ok: true });
+    // The row is no longer pending: this sweep forgets its deadline.
+    expect((await h.sweep()).expired).toEqual([]);
+
+    // The same id is raised again with a record that carries a one-second deadline.
+    for (const name of readdirSync(assistantInboxDir(dir))) if (name.startsWith("dl1.")) rmSync(path.join(assistantInboxDir(dir), name));
+    await post(api, dir, "dl1");
+    const record = readEscalation("dl1", dir);
+    if (record === undefined) throw new Error("expected a posted escalation");
+    writeEscalation({ ...record, deadlineMs: 1_000 }, dir);
+    expect((await h.sweep()).expired).toEqual(["dl1"]);
   });
 });
 

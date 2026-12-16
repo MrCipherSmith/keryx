@@ -272,6 +272,17 @@ describe("F-031: a failure after the rename says the file was written", () => {
     expect(before).not.toHaveProperty("written");
   });
 
+  test("a read-back at another revision than the one written is marked written too", () => {
+    const wrongRevision = (loadDir?: string): ReturnType<typeof loadRights> => {
+      const loaded = loadRights(loadDir);
+      return loaded.ok ? { ...loaded, rights: { ...loaded.rights, revision: 99 } } : loaded;
+    };
+    const result = replaceRightsFile(JSON.stringify({ version: 1 }), dir, { loadBack: wrongRevision });
+    expect(result).toMatchObject({ ok: false, reason: "write-failed", written: true });
+    expect(result.ok ? "" : result.detail).toContain("reads back at revision 99, not 1");
+    expect(existsSync(assistantRightsPath(dir))).toBe(true);
+  });
+
   test("rights set tells the operator the file was written but does not verify, not 'Nothing was written'", async () => {
     await assistantCommand(["rights", "set", "--dir", dir], {
       readInput: async () => "{}",

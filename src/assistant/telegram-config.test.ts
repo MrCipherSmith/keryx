@@ -128,6 +128,13 @@ describe("loadAssistantBot", () => {
     expect(telegramStatus(dir)).toMatchObject({ state: "invalid", tokenSet: false });
   });
 
+  test("an unusable config.json still reports a usable token as set", () => {
+    saveAssistantBotToken(TOKEN, dir);
+    ensureAssistantDir(dir);
+    writeOwnerOnlyFileAtomic(assistantConfigPath(dir), "{ not json");
+    expect(telegramStatus(dir)).toMatchObject({ state: "invalid", tokenSet: true });
+  });
+
   test("an injected client replaces the token file", () => {
     saveAssistantTelegramConfig({ chatId: -100, allowedUserIds: [1] }, dir);
     const api = new FakeBotApi();
