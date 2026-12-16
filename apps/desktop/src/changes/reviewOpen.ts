@@ -3,6 +3,8 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { overlayOpen } from "../components/ui";
+import type { ReviewPlace } from "./reviewDetach";
+import type { BaseKind } from "./types";
 
 export interface ReviewOpen {
   open: boolean;
@@ -10,9 +12,15 @@ export interface ReviewOpen {
   cwd: string | null;
   /** The file to select first (the one chosen in the Changes panel), if any. */
   path: string | null;
+  /** The base to compare first (a reattached view, R9); null for the suggested one. */
+  baseKind: BaseKind | null;
+  /** The change of `path` to show first (a reattached view); null for its first change. */
+  hunkPosition: number | null;
+  /** Bumped by every open at a place, so a view that is already open remounts there. */
+  seq: number;
 }
 
-const CLOSED: ReviewOpen = { open: false, cwd: null, path: null };
+const CLOSED: ReviewOpen = { open: false, cwd: null, path: null, baseKind: null, hunkPosition: null, seq: 0 };
 let current: ReviewOpen = CLOSED;
 const listeners = new Set<() => void>();
 
@@ -22,11 +30,16 @@ function set(next: ReviewOpen): void {
 }
 
 export function openReview(cwd: string, path?: string | null): void {
-  set({ open: true, cwd, path: path ?? null });
+  set({ ...CLOSED, open: true, cwd, path: path ?? null, seq: current.seq });
+}
+
+/** Open the view of `place.cwd` at the base, file and change of `place` ("Reattach", R9). */
+export function openReviewAt(place: ReviewPlace): void {
+  set({ open: true, cwd: place.cwd, path: place.path, baseKind: place.baseKind, hunkPosition: place.hunkPosition, seq: current.seq + 1 });
 }
 
 export function closeReview(): void {
-  if (current.open) set(CLOSED);
+  if (current.open) set({ ...CLOSED, seq: current.seq });
 }
 
 export function toggleReview(cwd: string): void {

@@ -32,10 +32,11 @@ import type { LocalAttachment } from "./chatImages";
 import { textWithLineComments, type LineComment } from "./lineComments";
 import { ChangesPanel } from "../panels/ChangesPanel";
 import { ReviewMode } from "../changes/ReviewMode";
-import { closeReview, openReview, useReviewOpen, useReviewShortcuts } from "../changes/reviewOpen";
+import { closeReview, openReview, openReviewAt, useReviewOpen, useReviewShortcuts } from "../changes/reviewOpen";
+import { reattachHandler, type ReviewPlace } from "../changes/reviewDetach";
 import { userPromptContext, type UserPromptContext } from "./userPrompt";
 import { COMMAND_METHOD, findCommand } from "../acp/commands";
-import { commitChatAttachments, discardChatAttachment, gitRepository, openPullRequest, projectFiles, saveChatFile, saveChatImage } from "../platform/commands";
+import { commitChatAttachments, discardChatAttachment, gitRepository, onReviewReattach, openPullRequest, projectFiles, reviewDetach, saveChatFile, saveChatImage } from "../platform/commands";
 import { isTauri } from "../platform/backend";
 import { browserOpen } from "../platform/panels";
 import type { PrLinks } from "../components/prLinks";
@@ -139,6 +140,11 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   // position and the composer's draft survive: the scroll is remembered here because a hidden box loses its offset.
   const review = useReviewOpen(cwd);
   useReviewShortcuts(cwd, visible);
+  // "Reattach" in a detached review window (R9) reopens the view here at the same base, file and change.
+  useEffect(() => {
+    const off = onReviewReattach(reattachHandler(cwd, openReviewAt));
+    return () => void off.then((unlisten) => unlisten()).catch(() => {});
+  }, [cwd]);
   const transcriptBox = useRef<HTMLDivElement>(null);
   const savedScroll = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -275,6 +281,10 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   };
   const run = (line: string, opts: { display?: string; replaceId?: number } = {}) => s.runCommand(line, ui, opts);
   const toast = useToast();
+  // "Detach" moves the review view to a window of its own (R9); it stays here when the window could not open.
+  const detachReview = (place: ReviewPlace) => {
+    reviewDetach(place).then(closeReview, (e) => toast({ level: "error", title: "Could not detach the review", body: errMessage(e) }));
+  };
   const voice = useVoice({
     onText: (text) => handle()?.insertText(text),
     onNotice: (level, title, body) => toast({ level, title, ...(body ? { body } : {}) }),
@@ -636,7 +646,19 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           renderTurnEnd={renderTurnEnd}
         />
         </div>
-        {review.open ? <ReviewMode cwd={cwd} initialPath={review.path} onClose={closeReview} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} /> : null}
+        {review.open ? (
+          <ReviewMode
+            key={review.seq}
+            cwd={cwd}
+            initialPath={review.path}
+            initialBase={review.baseKind}
+            initialCursor={review.hunkPosition}
+            onDetach={isTauri() ? detachReview : undefined}
+            onClose={closeReview}
+            canComment={ready}
+            onComment={(c) => handle()?.addLineComment(c) ?? false}
+          />
+        ) : null}
 
         <div className="composer-dock">
           {pinnedReviews}

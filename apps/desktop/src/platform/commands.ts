@@ -3,6 +3,7 @@
 import { version as buildVersion } from "../../src-tauri/tauri.conf.json";
 import type { Transport } from "../acp/client";
 import type { BaseRef, BlameLines, CompareBases, CompareChanges, FetchPrHead } from "../changes/types";
+import { REVIEW_REATTACH_EVENT, type ReviewPlace } from "../changes/reviewDetach";
 import { backend, invoke, isTauri, listen, type Unlisten } from "./backend";
 
 export type KeryxSource = "auto" | "bundled" | "path" | "custom";
@@ -446,3 +447,18 @@ export interface NotViewedSession {
 
 /** Every "Not viewed" session across all windows, oldest first. Re-read on each `projects://state` broadcast. */
 export const notViewedList = () => invoke<NotViewedSession[]>("not_viewed_list");
+
+// ---- detached review window (keryx-desktop-change-review R9) ----
+
+/** Open this project view's review in a window of its own at `state`; the window closes with the project. */
+export const reviewDetach = (state: ReviewPlace) => invoke<void>("review_detach", { state });
+
+/** From the detached review window: reopen the review in its project's window at `state`, then close this window. */
+export const reviewReattach = (state: ReviewPlace) => invoke<void>("review_reattach", { state });
+
+/** Close the detached review window without reattaching. */
+export const reviewClose = () => invoke<void>("review_close");
+
+/** The project view's side of "Reattach": the payload is the place to reopen the review at (`decodeReviewPlace`). */
+export const onReviewReattach = (handler: (payload: unknown) => void): Promise<Unlisten> =>
+  isTauri() ? listen<unknown>(REVIEW_REATTACH_EVENT, handler) : Promise.resolve(() => {});
