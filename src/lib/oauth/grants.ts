@@ -68,6 +68,55 @@ export function saveOAuthGrant(provider: string, grant: OAuthGrant, dir?: string
   updateShellConfig((current) => ({ ...current, oauthGrants: { ...(current.oauthGrants ?? {}), [provider]: grant } }), dir);
 }
 
+/** What a guarded grant write must find in auth.json at write time before it writes. */
+export interface OAuthGrantWriteGuard {
+  /** `provider` is a further account: its `providerAccounts` record must still exist. */
+  account?: boolean;
+  /** The stored grant must still hold these tokens: the one a refresh started from. */
+  expected?: Pick<OAuthGrant, "access" | "refresh">;
+  /** An endpoint saved under `provider` in the same write (the Copilot plan endpoint). */
+  baseUrl?: string;
+}
+
+export type OAuthGrantWriteOutcome = "saved" | "account-removed" | "grant-changed" | "failed";
+
+/**
+ * Save `provider`'s grant, and `guard.baseUrl` with it, in ONE write that runs
+ * only when auth.json at write time still passes `guard`. A device login or a
+ * refresh awaits the vendor for seconds to minutes; the account may be removed
+ * or logged out meanwhile, and an unconditional write would put its credential
+ * back with no record — where the next account given the same id adopts it.
+ */
+export function saveOAuthGrantIf(
+  provider: string,
+  grant: OAuthGrant,
+  guard: OAuthGrantWriteGuard,
+  dir?: string,
+): OAuthGrantWriteOutcome {
+  let refused: "account-removed" | "grant-changed" | undefined;
+  const outcome = updateShellConfig((current) => {
+    refused = undefined;
+    if (guard.account === true && current.providerAccounts?.[provider] === undefined) {
+      refused = "account-removed";
+      return undefined;
+    }
+    if (guard.expected !== undefined) {
+      const stored = current.oauthGrants?.[provider];
+      if (stored?.access !== guard.expected.access || stored.refresh !== guard.expected.refresh) {
+        refused = "grant-changed";
+        return undefined;
+      }
+    }
+    return {
+      ...current,
+      oauthGrants: { ...(current.oauthGrants ?? {}), [provider]: grant },
+      ...(guard.baseUrl !== undefined ? { baseUrls: { ...(current.baseUrls ?? {}), [provider]: guard.baseUrl } } : {}),
+    };
+  }, dir);
+  if (refused !== undefined) return refused;
+  return outcome === "failed" ? "failed" : "saved";
+}
+
 export function deleteOAuthGrant(provider: string, dir?: string): void {
   updateShellConfig((current) => {
     const existing = { ...(current.oauthGrants ?? {}) };

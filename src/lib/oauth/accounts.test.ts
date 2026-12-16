@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { mergeLiveCodexModels } from "../../commands/live-codex-models";
 import { fetchOpenAiCodexCatalog } from "../../commands/subscription-models";
-import { addProviderAccount } from "../provider-accounts";
+import { addProviderAccount, removeProviderAccount } from "../provider-accounts";
 import { loadShellConfig } from "../shell-config";
 import { COPILOT_TOKEN_URL } from "./copilot";
 import type { OAuthFetch } from "./device-code";
@@ -39,6 +39,18 @@ interface Seen {
   url: string;
   authorization: string | null;
   body: string;
+}
+/** A promise the test opens by hand, to hold a fake endpoint's answer mid-flight. */
+function gate(): { wait: Promise<void>; open: () => void } {
+  let open: () => void = () => {};
+  const wait = new Promise<void>((resolve) => { open = resolve; });
+  return { wait, open };
+}
+/** `reached` resolves when the fake endpoint calls `seen`: the request is in flight. */
+function arrival(): { seen: () => void; reached: Promise<void> } {
+  let seen: () => void = () => {};
+  const reached = new Promise<void>((resolve) => { seen = resolve; });
+  return { seen, reached };
 }
 function recordingFetch(answer: (url: string, body: string) => Response | Promise<Response>): { fetch: OAuthFetch; seen: Seen[] } {
   const seen: Seen[] = [];
@@ -118,6 +130,43 @@ describe("ChatGPT subscription refresh per account", () => {
       `keryx auth login ${second}`,
     );
   });
+
+  test("a second account with no grant is told to sign in as itself", async () => {
+    const dir = configDir();
+    const second = addProviderAccount("openai-codex", {}, dir);
+    const { fetch, seen } = recordingFetch(() => Response.json({ error: "unexpected" }, { status: 500 }));
+    await expect(refreshOpenAiCodexGrant({ account: second, fetch, now: () => NOW, configDir: dir })).rejects.toThrow(
+      `not signed in. Run \`keryx auth login ${second}\``,
+    );
+    expect(seen).toEqual([]);
+  });
+
+  test("the first account refreshes under the historical lock name an older keryx also takes", async () => {
+    const dir = configDir();
+    saveOAuthGrant("openai-codex", expiredGrant("first-access", "first-refresh", { accountId: "account-first" }), dir);
+    const locks: boolean[] = [];
+    const { fetch } = recordingFetch(() => {
+      locks.push(existsSync(path.join(dir, ".openai-codex-refresh.lock")));
+      return Response.json({ access_token: jwt("account-first"), refresh_token: "first-rotated", expires_in: 3600 });
+    });
+
+    await refreshOpenAiCodexGrant({ fetch, now: () => NOW, configDir: dir });
+
+    expect(locks).toEqual([true]);
+    expect(existsSync(path.join(dir, ".openai-codex-refresh.openai-codex.lock"))).toBe(false);
+  });
+
+  test("an account id that is not a provider id is refused before any request or lock file", async () => {
+    const dir = configDir();
+    // A hand-edited auth.json can hold any key; the id must still never name a path.
+    saveOAuthGrant("../escape", expiredGrant("escape-access", "escape-refresh"), dir);
+    const { fetch, seen } = recordingFetch(() => Response.json({ access_token: "never", expires_in: 3600 }));
+
+    await expect(refreshOpenAiCodexGrant({ account: "../escape", fetch, now: () => NOW, configDir: dir })).rejects.toThrow(
+      "invalid account id",
+    );
+    expect(seen).toEqual([]);
+  });
 });
 
 describe("grants per account", () => {
@@ -148,6 +197,16 @@ describe("grants per account", () => {
     logoutProvider(second, dir);
     expect(loadOAuthGrant(second, dir)).toBeUndefined();
     expect(loadOAuthGrant("openai-codex", dir)?.access).toBe("first-access");
+  });
+
+  test("logging out a second ChatGPT account keeps the first account's grant under the legacy openai key", () => {
+    const dir = configDir();
+    saveOAuthGrant("openai", expiredGrant("legacy-access", "legacy-refresh"), dir);
+    const second = addProviderAccount("openai-codex", {}, dir);
+    saveOAuthGrant(second, expiredGrant("second-access", "second-refresh"), dir);
+    logoutProvider(second, dir);
+    expect(loadOAuthGrant(second, dir)).toBeUndefined();
+    expect(loadOAuthGrant("openai-codex", dir)?.access).toBe("legacy-access");
   });
 });
 
@@ -223,6 +282,188 @@ describe("refreshSavedGrants over accounts", () => {
 
     expect(seen.map((row) => row.authorization)).toEqual(["token ghu_second"]);
     expect(loadOAuthGrant("github-copilot", dir)?.access).toBe("copilot-first-access");
+  });
+
+  test("a second ChatGPT account's grant with no expiry is refreshed once, with its own refresh token", async () => {
+    const dir = configDir();
+    const codex = addProviderAccount("openai-codex", {}, dir);
+    // Not a JWT, so no expiry can be read from it: only a forced refresh learns one.
+    saveOAuthGrant(codex, { method: "device-code", access: "opaque-second-access", refresh: "codex-second-refresh", obtainedAt: new Date(NOW).toISOString() }, dir);
+    const { fetch, seen } = tokenEndpoints();
+
+    expect(await refreshSavedGrants({ fetch, now: () => NOW }, dir, [codex])).toEqual([]);
+
+    expect(seen.filter((row) => row.url === OPENAI_TOKEN_URL).map((row) => row.body.includes("codex-second-refresh"))).toEqual([true]);
+    expect(loadOAuthGrant(codex, dir)?.refresh).toBe("codex-rotated");
+  });
+});
+
+describe("an account removed while its token refresh is in flight", () => {
+  test("a Copilot refresh writes neither the grant nor the plan endpoint back", async () => {
+    const dir = configDir();
+    const second = addProviderAccount("github-copilot", {}, dir);
+    saveOAuthGrant(second, expiredGrant("copilot-old", "ghu_second"), dir);
+    const held = gate();
+    const inFlight = arrival();
+    const { fetch } = recordingFetch(async (url) => {
+      if (url !== COPILOT_TOKEN_URL) return Response.json({ error: "unexpected" }, { status: 500 });
+      inFlight.seen();
+      await held.wait;
+      return Response.json({ token: "copilot-rotated", refresh_in: 1500, endpoints: { api: "https://api.business.githubcopilot.com" } });
+    });
+
+    const pending = refreshProviderGrant(second, { fetch, now: () => NOW }, dir);
+    await inFlight.reached;
+    removeProviderAccount(second, dir);
+    held.open();
+
+    expect(await pending).toBeUndefined();
+    const config = loadShellConfig(dir);
+    expect(config.oauthGrants?.[second]).toBeUndefined();
+    expect(config.baseUrls?.[second]).toBeUndefined();
+  });
+
+  test("a grok refresh does not write the grant back", async () => {
+    const dir = configDir();
+    const second = addProviderAccount("grok", {}, dir);
+    saveOAuthGrant(second, expiredGrant("grok-old", "grok-second-refresh"), dir);
+    const held = gate();
+    const inFlight = arrival();
+    const { fetch } = recordingFetch(async () => {
+      inFlight.seen();
+      await held.wait;
+      return Response.json({ access_token: "grok-rotated", refresh_token: "grok-next", expires_in: 3600 });
+    });
+
+    const pending = refreshProviderGrant(second, { fetch, now: () => NOW }, dir);
+    await inFlight.reached;
+    removeProviderAccount(second, dir);
+    held.open();
+
+    expect(await pending).toBeUndefined();
+    expect(loadShellConfig(dir).oauthGrants?.[second]).toBeUndefined();
+  });
+
+  test("a refresh whose grant was replaced meanwhile keeps the newer login and reports the change", async () => {
+    const dir = configDir();
+    saveOAuthGrant("grok", expiredGrant("grok-old", "grok-old-refresh"), dir);
+    const newer = expiredGrant("grok-newer", "grok-newer-refresh", { expires: NOW + 3_600_000 });
+    const held = gate();
+    const inFlight = arrival();
+    const { fetch } = recordingFetch(async () => {
+      inFlight.seen();
+      await held.wait;
+      return Response.json({ access_token: "grok-rotated", refresh_token: "grok-next", expires_in: 3600 });
+    });
+
+    const pending = refreshProviderGrant("grok", { fetch, now: () => NOW }, dir);
+    await inFlight.reached;
+    saveOAuthGrant("grok", newer, dir);
+    held.open();
+
+    await expect(pending).rejects.toThrow("login changed during token refresh");
+    expect(loadShellConfig(dir).oauthGrants?.grok).toEqual(newer);
+  });
+
+  test("a first account logged out mid-refresh is not signed back in", async () => {
+    const dir = configDir();
+    saveOAuthGrant("github-copilot", expiredGrant("copilot-old", "ghu_first"), dir);
+    const held = gate();
+    const inFlight = arrival();
+    const { fetch } = recordingFetch(async () => {
+      inFlight.seen();
+      await held.wait;
+      return Response.json({ token: "copilot-rotated", refresh_in: 1500, endpoints: { api: "https://api.business.githubcopilot.com" } });
+    });
+
+    const pending = refreshProviderGrant("github-copilot", { fetch, now: () => NOW }, dir);
+    await inFlight.reached;
+    logoutProvider("github-copilot", dir);
+    held.open();
+
+    await expect(pending).rejects.toThrow("login changed during token refresh");
+    expect(loadShellConfig(dir).oauthGrants?.["github-copilot"]).toBeUndefined();
+    expect(loadShellConfig(dir).baseUrls?.["github-copilot"]).toBeUndefined();
+  });
+});
+
+describe("an account removed while its device login waits for the code", () => {
+  test("a Copilot login saves neither the grant nor the plan endpoint and reports the removal", async () => {
+    const dir = configDir();
+    const second = addProviderAccount("github-copilot", {}, dir);
+    const held = gate();
+    const inFlight = arrival();
+    const { fetch } = recordingFetch(async (url) => {
+      if (url.includes("/login/device/code")) {
+        return Response.json({ device_code: "dev", user_code: "WXYZ-9", verification_uri: "https://github.com/login/device", interval: 1, expires_in: 60 });
+      }
+      if (url.includes("/login/oauth/access_token")) {
+        inFlight.seen();
+        await held.wait;
+        return Response.json({ access_token: "ghu_second" });
+      }
+      if (url === COPILOT_TOKEN_URL) {
+        return Response.json({ token: "copilot-second", refresh_in: 1500, endpoints: { api: "https://api.individual.githubcopilot.com" } });
+      }
+      return Response.json({ error: "unexpected" }, { status: 500 });
+    });
+
+    const pending = loginDeviceCode({ provider: second, fetch, dir, sleep: async () => {}, onChallenge: () => {} });
+    await inFlight.reached;
+    removeProviderAccount(second, dir);
+    held.open();
+    const result = await pending;
+
+    expect(result).toEqual({ ok: false, error: `${second} was removed while signing in; nothing was saved.` });
+    const config = loadShellConfig(dir);
+    expect(config.oauthGrants?.[second]).toBeUndefined();
+    expect(config.baseUrls?.[second]).toBeUndefined();
+  });
+
+  test("a ChatGPT login saves no grant and reports the removal", async () => {
+    const dir = configDir();
+    const second = addProviderAccount("openai-codex", {}, dir);
+    const held = gate();
+    const inFlight = arrival();
+    const { fetch } = recordingFetch(async (url) => {
+      if (url.endsWith("/deviceauth/usercode")) return Response.json({ device_auth_id: "device", user_code: "CODE", interval: 1 });
+      if (url.endsWith("/deviceauth/token")) {
+        inFlight.seen();
+        await held.wait;
+        return Response.json({ authorization_code: "code", code_verifier: "verifier" });
+      }
+      if (url.endsWith("/oauth/token")) return Response.json({ access_token: jwt("account-second"), expires_in: 3600 });
+      return Response.json({ error: "unexpected" }, { status: 500 });
+    });
+
+    const pending = loginDeviceCode({ provider: second, fetch, dir, sleep: async () => {}, onChallenge: () => {} });
+    await inFlight.reached;
+    removeProviderAccount(second, dir);
+    held.open();
+    const result = await pending;
+
+    expect(result).toEqual({ ok: false, error: `${second} was removed while signing in; nothing was saved.` });
+    expect(loadShellConfig(dir).oauthGrants?.[second]).toBeUndefined();
+  });
+
+  test("a first-account login, which has no record to lose, still saves", async () => {
+    const dir = configDir();
+    const { fetch } = recordingFetch((url) => {
+      if (url.includes("/login/device/code")) {
+        return Response.json({ device_code: "dev", user_code: "WXYZ-9", verification_uri: "https://github.com/login/device", interval: 1, expires_in: 60 });
+      }
+      if (url.includes("/login/oauth/access_token")) return Response.json({ access_token: "ghu_first" });
+      if (url === COPILOT_TOKEN_URL) {
+        return Response.json({ token: "copilot-first", refresh_in: 1500, endpoints: { api: "https://api.individual.githubcopilot.com" } });
+      }
+      return Response.json({ error: "unexpected" }, { status: 500 });
+    });
+
+    const result = await loginDeviceCode({ provider: "github-copilot", fetch, dir, sleep: async () => {}, onChallenge: () => {} });
+
+    expect(result).toEqual({ ok: true, provider: "github-copilot" });
+    expect(loadOAuthGrant("github-copilot", dir)?.refresh).toBe("ghu_first");
+    expect(loadShellConfig(dir).baseUrls?.["github-copilot"]).toBe("https://api.individual.githubcopilot.com");
   });
 });
 
@@ -311,5 +552,17 @@ describe("device login per account", () => {
     expect(loadShellConfig(dir).baseUrls?.[second]).toBe("https://api.individual.githubcopilot.com");
     expect(loadShellConfig(dir).baseUrls?.["github-copilot"]).toBeUndefined();
     expect(loadOAuthGrant("github-copilot", dir)).toBeUndefined();
+  });
+
+  test("a failed ChatGPT login of openai-codex-2 tells the operator to retry as openai-codex-2", async () => {
+    const dir = configDir();
+    const second = addProviderAccount("openai-codex", {}, dir);
+    const fetch: OAuthFetch = async () => {
+      throw new Error("network unreachable");
+    };
+
+    const result = await loginDeviceCode({ provider: second, fetch, dir, sleep: async () => {}, onChallenge: () => {} });
+
+    expect(result).toEqual({ ok: false, error: `ChatGPT device authorization failed. Run \`keryx auth login ${second}\` to retry.` });
   });
 });

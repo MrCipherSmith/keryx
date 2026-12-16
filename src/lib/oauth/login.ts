@@ -1,5 +1,4 @@
 import { providerTypeOf } from "../provider-accounts";
-import { loadShellConfig, saveProviderBaseUrl } from "../shell-config";
 import { catalogRefusal, deviceCodeMethodLabel, GITHUB_COPILOT_DEVICE, XAI_GROK_DEVICE, authCatalogEntry } from "./catalog";
 import { exchangeGithubTokenForCopilot } from "./copilot";
 import {
@@ -15,8 +14,9 @@ import {
   deleteOAuthGrant,
   grantFromTokens,
   grantNeedsRefresh,
+  listOAuthGrantProviders,
   loadOAuthGrant,
-  saveOAuthGrant,
+  saveOAuthGrantIf,
   type OAuthGrant,
 } from "./grants";
 import { pollCodexDeviceToken, requestCodexDeviceCode, type CodexTokenSet } from "./openai-codex";
@@ -25,6 +25,11 @@ import { refreshOpenAiCodexGrant } from "./openai-subscription";
 // Flow 542: `provider` may be an account id (`openai-codex-2`, `github-copilot-2`).
 // Every catalogue check and endpoint choice decides by the account's TYPE; the
 // grant and the Copilot plan endpoint are saved under the account id itself.
+//
+// A login or refresh awaits the vendor before it writes, and the account may be
+// removed (or logged out) meanwhile; every write after that await goes through
+// `saveOAuthGrantIf`, which writes nothing once a further account's record is
+// gone or, for a refresh, once the grant it started from was replaced.
 
 const CODEX_TYPE = "openai-codex";
 
@@ -68,7 +73,13 @@ function present(challenge: Pick<DeviceCodeChallenge, "userCode" | "verification
   };
 }
 
-async function loginRfc8628(input: DeviceLoginInput, type: string): Promise<DeviceTokenSet> {
+/** An RFC 8628 login's tokens, and the Copilot plan endpoint to save with them. */
+interface Rfc8628Login {
+  tokens: DeviceTokenSet;
+  apiBaseUrl?: string;
+}
+
+async function loginRfc8628(input: DeviceLoginInput, type: string): Promise<Rfc8628Login> {
   const endpoints = deviceEndpointsFor(type);
   const http = httpOf(input);
   const challenge = await requestDeviceCode(
@@ -93,16 +104,16 @@ async function loginRfc8628(input: DeviceLoginInput, type: string): Promise<Devi
   );
   if (endpoints.afterToken === "github-copilot") {
     const copilot = await exchangeGithubTokenForCopilot(tokens.accessToken, http);
-    if (copilot.apiBaseUrl !== undefined) {
-      saveProviderBaseUrl(input.provider, copilot.apiBaseUrl, input.dir);
-    }
     return {
-      accessToken: copilot.accessToken,
-      refreshToken: tokens.accessToken,
-      ...(copilot.expiresInSeconds !== undefined ? { expiresInSeconds: copilot.expiresInSeconds } : {}),
+      tokens: {
+        accessToken: copilot.accessToken,
+        refreshToken: tokens.accessToken,
+        ...(copilot.expiresInSeconds !== undefined ? { expiresInSeconds: copilot.expiresInSeconds } : {}),
+      },
+      ...(copilot.apiBaseUrl !== undefined ? { apiBaseUrl: copilot.apiBaseUrl } : {}),
     };
   }
-  return tokens;
+  return { tokens };
 }
 
 export async function loginDeviceCode(input: DeviceLoginInput): Promise<DeviceLoginResult> {
@@ -118,12 +129,22 @@ export async function loginDeviceCode(input: DeviceLoginInput): Promise<DeviceLo
     }
     return { ok: false, error: `${input.provider} does not support device authorization` };
   }
+  // A further account has a record; the first account of a type has none to lose.
+  const further = type !== input.provider;
   try {
-    const tokens =
+    const { tokens, apiBaseUrl } =
       type === CODEX_TYPE
-        ? await loginCodex(input)
+        ? { tokens: await loginCodex(input), apiBaseUrl: undefined }
         : await loginRfc8628(input, type);
-    saveOAuthGrant(input.provider, grantFromTokens("device-code", tokens, input.now), input.dir);
+    const saved = saveOAuthGrantIf(
+      input.provider,
+      grantFromTokens("device-code", tokens, input.now),
+      { account: further, ...(apiBaseUrl !== undefined ? { baseUrl: apiBaseUrl } : {}) },
+      input.dir,
+    );
+    if (saved === "account-removed") {
+      return { ok: false, error: `${input.provider} was removed while signing in; nothing was saved.` };
+    }
     if (type === CODEX_TYPE && loadOAuthGrant(input.provider, input.dir)?.access !== tokens.accessToken) {
       throw new DeviceCodeError("failed", "Could not save ChatGPT login securely. Check the Keryx config directory permissions.");
     }
@@ -195,32 +216,46 @@ export async function refreshProviderGrant(
     return grant;
   }
   const endpoints = deviceEndpointsFor(type);
+  let next: OAuthGrant;
+  let apiBaseUrl: string | undefined;
   if (type === "github-copilot") {
     const copilot = await exchangeGithubTokenForCopilot(grant.refresh, http);
-    if (copilot.apiBaseUrl !== undefined) {
-      saveProviderBaseUrl(provider, copilot.apiBaseUrl, dir);
-    }
-    const next = grantFromTokens("device-code", {
+    apiBaseUrl = copilot.apiBaseUrl;
+    next = grantFromTokens("device-code", {
       accessToken: copilot.accessToken,
       refreshToken: grant.refresh,
       ...(copilot.expiresInSeconds !== undefined ? { expiresInSeconds: copilot.expiresInSeconds } : {}),
     }, http.now);
-    next.lastRefreshedAt = new Date((http.now ?? Date.now)()).toISOString();
-    saveOAuthGrant(provider, next, dir);
-    return next;
+  } else {
+    const tokens = await refreshAccessToken(
+      {
+        tokenEndpoint: endpoints.tokenEndpoint,
+        clientId: endpoints.clientId,
+        refreshToken: grant.refresh,
+        ...(endpoints.headers !== undefined ? { headers: endpoints.headers } : {}),
+      },
+      http,
+    );
+    next = grantFromTokens("device-code", tokens, http.now);
   }
-  const tokens = await refreshAccessToken(
-    {
-      tokenEndpoint: endpoints.tokenEndpoint,
-      clientId: endpoints.clientId,
-      refreshToken: grant.refresh,
-      ...(endpoints.headers !== undefined ? { headers: endpoints.headers } : {}),
-    },
-    http,
-  );
-  const next = grantFromTokens("device-code", tokens, http.now);
   next.lastRefreshedAt = new Date((http.now ?? Date.now)()).toISOString();
-  saveOAuthGrant(provider, next, dir);
+  // Written only if the account still exists and still holds the grant this
+  // refresh started from: a removal or logout meanwhile is never undone.
+  const saved = saveOAuthGrantIf(
+    provider,
+    next,
+    {
+      account: type !== provider,
+      expected: { access: grant.access, refresh: grant.refresh },
+      ...(apiBaseUrl !== undefined ? { baseUrl: apiBaseUrl } : {}),
+    },
+    dir,
+  );
+  // A removed account has no grant, as if it had never had one.
+  if (saved === "account-removed") return undefined;
+  if (saved === "grant-changed") {
+    throw new DeviceCodeError("failed", "login changed during token refresh");
+  }
   return next;
 }
 
@@ -232,7 +267,7 @@ const SESSION_REFRESHED_GRANTS: readonly string[] = ["grok", "github-copilot", "
  * then every further account (a stored grant whose type is one of them).
  */
 function defaultRefreshTargets(dir?: string): string[] {
-  const stored = Object.keys(loadShellConfig(dir).oauthGrants ?? {})
+  const stored = listOAuthGrantProviders(dir)
     .filter((id) => !SESSION_REFRESHED_GRANTS.includes(id) && SESSION_REFRESHED_GRANTS.includes(providerTypeOf(id, dir)))
     .sort();
   return [...SESSION_REFRESHED_GRANTS, ...stored];
