@@ -7,11 +7,13 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Added
 
+- `bench/rules-ab` suite `ux`: a small back-office app with 28 planted usability, accessibility, deceptive-pattern and AI-UX defects across a sign-up form, an orders table and an AI assistant panel, each tagged with the `ux-guidelines` IDs it breaks, plus a clean control. Measures recall, valid extras, noise and decoys for `review-ui-ux`; the answer key lives on the research branch.
 - `ux-guidelines` skill: 250 UX guidelines from Nielsen Norman Group research, most cross-checked against GOV.UK, Material, Apple HIG, Baymard, WCAG 2.2, Microsoft HAX and Google PAIR, each with an ID, build values, a review check, evidence links and a confidence level. Modes `build`, `review` and `lookup`, with checklists for forms, collections, dashboards, navigation, onboarding, AI features and marketing pages. Guide: `docs/docs/guides/build-and-review-ui.md`; requirements: `docs/requirements/keryx-ux-skill/`.
 
 ### Changed
 
 - `review-ui-ux` maps each usability finding to a `ux-guidelines` ID and states the limits of an agent-only review; `ui-craft` builds from the guideline set for the screen and reports IDs left unmet; `ui-direction` takes app-screen states and navigation from the same checklists. Severities are unchanged: they still come from `ui-anti-slop.mdc` and the review orchestrator's rubric.
+- `ux-guidelines` build mode reads `DESIGN.md` and `ui-anti-slop.mdc` before the corpus, and `review-ui-ux` names the full install path of the checklists it loads.
 
 ## [Desktop 0.3.8] - 2026-12-16
 

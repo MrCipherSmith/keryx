@@ -1,5 +1,5 @@
 # UX Guidelines Skill — Requirements Package
-Version: 0.2.0
+Version: 0.3.0
 
 ## Purpose
 
@@ -94,6 +94,18 @@ run `python3 -I docs/requirements/keryx-ux-skill/tools/build-index.py src/gdskil
 and mirror the skill directory into `.metaproject/skills/gdskills/quality/ux-guidelines/`.
 Reference files must not link to another `.md` file (the `references-one-level` authoring lint),
 including external URLs ending in `.md`.
+
+## Evaluation
+
+`bench/rules-ab` has a `ux` suite for this skill's review path: three seeded cases (sign-up form,
+orders table, AI assistant panel; 28 planted defects tagged with guideline IDs) and a clean
+control. Run it with `python3 -I bench/rules-ab/bench.py setup --suite ux …` as the bench README
+describes; the answer key is on the research branch under `bench-archive/2026-12-16/xbench/`.
+
+One emulated orchestrator dispatch of `review-ui-ux` on an earlier single-file version of the
+seeded screens (2026-12-16) found all planted defects, cited guideline IDs on usability
+findings, took severity from the project rubric and stated the limits of an agent-only review.
+That was one run, not a measured rate; use the suite with several reps for a number.
 
 ## Related modules
 
