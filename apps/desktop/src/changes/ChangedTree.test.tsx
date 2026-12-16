@@ -61,21 +61,21 @@ test("nested paths render as folders, with the files inside them indented one le
 test("Collapse all hides every file under a folder, Expand all shows them again, and a folder button toggles one folder", async () => {
   await mount();
   await click(button("Collapse all")!);
-  expect(fileRow("README.md")).toBeDefined();
+  expect(fileRow("README.md")).not.toBeUndefined();
   expect(fileRow("app.ts")).toBeUndefined();
   expect(fileRow("Button.tsx")).toBeUndefined();
   expect(folder("src")?.getAttribute("aria-expanded")).toBe("false");
 
   await click(button("Expand all")!);
-  expect(fileRow("app.ts")).toBeDefined();
-  expect(fileRow("Button.tsx")).toBeDefined();
+  expect(fileRow("app.ts")).not.toBeUndefined();
+  expect(fileRow("Button.tsx")).not.toBeUndefined();
 
   await click(folder("src/components")!);
   expect(folder("src/components")?.getAttribute("aria-expanded")).toBe("false");
   expect(fileRow("Button.tsx")).toBeUndefined();
-  expect(fileRow("app.ts")).toBeDefined();
+  expect(fileRow("app.ts")).not.toBeUndefined();
   await click(folder("src/components")!);
-  expect(fileRow("Button.tsx")).toBeDefined();
+  expect(fileRow("Button.tsx")).not.toBeUndefined();
 });
 
 test("each file shows its status letter, with untracked as U, and its added and removed counts", async () => {
