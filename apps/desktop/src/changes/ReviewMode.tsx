@@ -17,7 +17,7 @@ import { BlameNotice, useBlame, type BlameApi } from "./BlameGutter";
 import { ChangedTree } from "./ChangedTree";
 import { countHunks, type HunkStep } from "./hunkNav";
 import { effectiveLayout } from "./layout";
-import { ReviewDiff } from "./ReviewDiff";
+import { ReviewDiff, type ReviewAsk } from "./ReviewDiff";
 import { hasUnknown, locateCursor, positionText, stepTarget, treeOrder, type KnownCounts } from "./reviewHunks";
 import {
   baseUnavailableReason,
@@ -75,6 +75,8 @@ export interface ReviewModeProps {
   canComment?: boolean;
   /** Add a line comment to the next message; false when it could not be added. */
   onComment?: (comment: LineComment) => boolean;
+  /** Ask about a selected change: the session's side question / prompt senders. No Ask action when absent. */
+  ask?: ReviewAsk;
   /** The width the layout choice is made against; measured from the diff area when absent (tests pass it). */
   diffWidth?: number;
 }
@@ -97,6 +99,7 @@ export function ReviewMode({
   renderDiffHead,
   canComment = false,
   onComment,
+  ask,
   diffWidth,
 }: ReviewModeProps) {
   const [state, dispatch] = useReducer(reviewReducer, initialPath, (path): ReviewState => reviewReducer(initialReviewState(), { type: "open", path }));
@@ -351,6 +354,8 @@ export function ReviewMode({
                 canComment={canComment}
                 onComment={onComment}
                 cursor={hunkCursor}
+                ask={ask}
+                prNumber={bases?.pr.number}
               />
             )}
           />

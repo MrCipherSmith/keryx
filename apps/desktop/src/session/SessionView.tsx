@@ -31,7 +31,9 @@ import { TurnFooter } from "./TurnFooter";
 import type { LocalAttachment } from "./chatImages";
 import { textWithLineComments, type LineComment } from "./lineComments";
 import { ChangesPanel } from "../panels/ChangesPanel";
+import { AffectedColumn } from "../changes/AffectedColumn";
 import { ReviewMode } from "../changes/ReviewMode";
+import { openFileInSidePanel } from "../panels/openFileBus";
 import { closeReview, openReview, useReviewOpen, useReviewShortcuts } from "../changes/reviewOpen";
 import { userPromptContext, type UserPromptContext } from "./userPrompt";
 import { COMMAND_METHOD, findCommand } from "../acp/commands";
@@ -84,6 +86,8 @@ interface Props {
   /** Open the Providers dialog (`/connect`, `/search-provider`). */
   onRouting?: () => void;
   onProviders: (name: string, args: string) => void;
+  /** Builds the code graph (the project's `gdgraph build` run) and says whether it succeeded; the review view's "Rebuild graph". */
+  onRebuildGraph?: () => Promise<boolean>;
 }
 
 const SUGGESTIONS = [
@@ -92,7 +96,7 @@ const SUGGESTIONS = [
   { icon: "search" as const, text: "Find TODO and FIXME comments and group them by area." },
 ];
 
-export const SessionView = forwardRef<ComposerHandle, Props>(function SessionView({ s, cwd, host, projectName, onGoFlows, onGoSettings, onTelegramSettings, visible = true, sidePanelVisible = true, githubAccount, onProjectSettings, narrow, onProviders, onRouting, reviewCards, pinnedReviews, pinnedReviewKeys, reviewLinks, onDraftsChange }, composerRef) {
+export const SessionView = forwardRef<ComposerHandle, Props>(function SessionView({ s, cwd, host, projectName, onGoFlows, onGoSettings, onTelegramSettings, visible = true, sidePanelVisible = true, githubAccount, onProjectSettings, narrow, onProviders, onRouting, reviewCards, pinnedReviews, pinnedReviewKeys, reviewLinks, onDraftsChange, onRebuildGraph }, composerRef) {
   const { state } = s;
   const { chooseFolder, identity } = useProjectLocation();
   // The one place the shown session is reported to the host (R8): it clears that session's "Not viewed" mark.
@@ -636,7 +640,9 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           renderTurnEnd={renderTurnEnd}
         />
         </div>
-        {review.open ? <ReviewMode cwd={cwd} initialPath={review.path} onClose={closeReview} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} /> : null}
+        {review.open ? <ReviewMode cwd={cwd} initialPath={review.path} onClose={closeReview} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false}
+          ask={{ turnRunning: s.canAskSide, askSide: s.askSide, sendPrompt: (text) => s.sendPrompt(text, undefined, undefined, true), sideEntries: s.sideQuestions }}
+          renderAffected={(ctx) => <AffectedColumn ctx={ctx} onOpenFile={openFileInSidePanel} {...(onRebuildGraph ? { onRebuildGraph } : {})} />} /> : null}
 
         <div className="composer-dock">
           {pinnedReviews}
