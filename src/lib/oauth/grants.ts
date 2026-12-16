@@ -9,7 +9,7 @@
 // its helpers are called inside functions only, never at module top level.
 import { codexTokenMetadata } from "./openai-token";
 import { ownAccountRecord, providerTypeOf } from "../provider-account-records";
-import { loadShellConfig, noteSavedCredentialEnv, updateShellConfig, type ShellConfig } from "../shell-config";
+import { loadShellConfig, noteSavedCredentialEnv, updateShellConfig, withProviderBaseUrl, type ShellConfig } from "../shell-config";
 
 export type OAuthGrantMethod = "device-code" | "oauth-pkce-loopback";
 
@@ -114,11 +114,8 @@ export function saveOAuthGrantIf(
         return undefined;
       }
     }
-    return {
-      ...current,
-      oauthGrants: { ...(current.oauthGrants ?? {}), [provider]: grant },
-      ...(guard.baseUrl !== undefined ? { baseUrls: { ...(current.baseUrls ?? {}), [provider]: guard.baseUrl } } : {}),
-    };
+    const next = { ...current, oauthGrants: { ...(current.oauthGrants ?? {}), [provider]: grant } };
+    return guard.baseUrl !== undefined ? withProviderBaseUrl(next, provider, guard.baseUrl) : next;
   }, dir);
   if (refused !== undefined) return refused;
   return outcome === "failed" ? "failed" : "saved";

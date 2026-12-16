@@ -18,8 +18,11 @@
 // D-02: neither function accepts a `FlowService`/`ManagedFlowPort`/fs handle.
 // Structurally nothing here can reach a flow.json write — the PARENT owns status
 // and completion, advancing the flow from the evidence the child returned. Pure
-// aside from the injected `deps.idSeq`/`deps.clock`; optional fields are set via
-// conditional spread to respect `exactOptionalPropertyTypes`.
+// aside from the injected `deps.idSeq`/`deps.clock` and, when the caller passes
+// no `providerClass`, the default classifier, which reads the user config dir's
+// auth.json for further accounts; callers that route from another config dir
+// (orchestrate.ts) pass `providerClassIn(<that dir>)`. Optional fields are set
+// via conditional spread to respect `exactOptionalPropertyTypes`.
 import type {
   EvidenceArtifactRef,
   EvidenceCausalIds,

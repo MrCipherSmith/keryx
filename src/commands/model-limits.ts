@@ -7,12 +7,11 @@
 
 import { isLoopbackHost, isPrivateEgressHost } from "../harness/mutation/guard";
 import { envWithSavedApiKeys } from "../lib/shell-config";
-import { accountCredentialEnv, providerTypeOf } from "../lib/provider-accounts";
+import { accountCredentialEnv, codexAccountOption, providerTypeOf } from "../lib/provider-accounts";
 import { fetchOpenAiCodexCatalog } from "./subscription-models";
 import {
   DEFAULT_MODELS_PATH,
   balanceCapableProvider,
-  codexAccountOption,
   fetchProviderBalance,
   type OpenAiCompatProvider,
   providerApiKey,

@@ -81,11 +81,9 @@ import {
 // findings ARC-W1-F-005, ARC-W2-F-007, ARC-W2-F-008). New code imports them
 // from there. Re-exported here only for the importers that still reach them
 // through this module (review finding ARC-R2-W5-F-001): the registry for
-// harness/session modules (shell-spawn, child/model, provider/single-turn,
-// provider-catalog, native-provider-bindings, native-services-production), and
-// codexAccountOption for commands/model-limits.ts and the layering test.
+// harness/session modules (child/model, provider/single-turn, provider-catalog,
+// native-provider-bindings, native-services-production).
 export { OPENAI_COMPAT_PROVIDERS, type OpenAiCompatProvider };
-export { codexAccountOption };
 
 /** Normalize a provider registry entry's platform policy.
  * - If `platforms` is absent/empty, provider is treated as cross-platform.

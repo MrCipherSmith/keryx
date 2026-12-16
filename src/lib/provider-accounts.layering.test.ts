@@ -20,7 +20,7 @@ import {
 } from "./provider-accounts";
 import { oauthEnvKeyFor, saveOAuthGrant } from "./oauth/grants";
 import { OPENAI_COMPAT_PROVIDERS } from "./provider-registry";
-import { OPENAI_COMPAT_PROVIDERS as REEXPORTED_REGISTRY, codexAccountOption as reexportedCodexAccountOption } from "../commands/providers";
+import { OPENAI_COMPAT_PROVIDERS as REEXPORTED_REGISTRY } from "../commands/providers";
 
 function tempDir(): string {
   return mkdtempSync(path.join(tmpdir(), "keryx-accounts-layering-"));
@@ -107,7 +107,6 @@ describe("codexAccountOption", () => {
     expect(codexAccountOption("openai-codex-2", "openai-codex")).toEqual({ account: "openai-codex-2" });
     expect(codexAccountOption("openai-codex", "openai-codex")).toEqual({});
     expect(codexAccountOption("deepseek-2", "deepseek")).toEqual({});
-    expect(reexportedCodexAccountOption).toBe(codexAccountOption);
   });
 });
 
@@ -144,6 +143,11 @@ describe("import layering (no account-layer cycle through the commands layer)", 
 
   test("commands/providers re-exports the registry it no longer defines", () => {
     expect(REEXPORTED_REGISTRY).toBe(OPENAI_COMPAT_PROVIDERS);
+  });
+
+  test("commands/providers no longer re-exports the account layer's codexAccountOption", async () => {
+    const providers = await import("../commands/providers");
+    expect("codexAccountOption" in providers).toBe(false);
   });
 
   test("keryx auth imports nothing from keryx providers at runtime", () => {
