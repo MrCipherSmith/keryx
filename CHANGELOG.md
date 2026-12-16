@@ -5,13 +5,51 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-16
+
+**Keryx Desktop 0.4.0** bundles Keryx CLI 0.6.0. The headline is review control: a review started from a Desktop session can now be started, stopped, continued, restarted and repaired without dead ends. The analysis behind it is `docs/analysis/desktop-review-control/report.md`; the guide is `docs/docs/guides/review-with-a-record.md`.
+
 ### Added
 
+- `keryx review doctor [--pr <url|number>] [--repair] [--json] [--exit-zero]` reads `review.json`, the Desktop attempt store, review packages, session bindings, release stamps and stray `.metaproject` directories, and lists what disagrees with the command that fixes each finding. `--repair` applies only safe, reversible fixes. Also available as `/review doctor` in the shell and the Desktop composer. (#1553, #1556)
+- `keryx review state open --fresh` closes the latest round as `abandoned` and opens the next one on the same head. (#1548)
+- A round limit is a launch setting (`maxRounds`, `--max-rounds`, default 5, 0 for none); at the limit the operator can allow one more round. (#1555)
+- `keryx review release` accepts a Desktop review id, a round without a package and `--session <id>`, and releases every session bound to a finished review. (#1545)
+- Assistant chat agent above projects, with its own Settings tab, running `keryx acp --profile assistant`. (#1542)
 - `ux-guidelines` skill: 250 UX guidelines from Nielsen Norman Group research, most cross-checked against GOV.UK, Material, Apple HIG, Baymard, WCAG 2.2, Microsoft HAX and Google PAIR, each with an ID, build values, a review check, evidence links and a confidence level. Modes `build`, `review` and `lookup`, with checklists for forms, collections, dashboards, navigation, onboarding, AI features and marketing pages. Guide: `docs/docs/guides/build-and-review-ui.md`; requirements: `docs/requirements/keryx-ux-skill/`.
 
 ### Changed
 
 - `review-ui-ux` maps each usability finding to a `ux-guidelines` ID and states the limits of an agent-only review; `ui-craft` builds from the guideline set for the screen and reports IDs left unmet; `ui-direction` takes app-screen states and navigation from the same checklists. Severities are unchanged: they still come from `ui-anti-slop.mdc` and the review orchestrator's rubric.
+- One review state: `review.json` is the source of truth for session reviews; `desk-run decide close/archive/delete` finishes the round there too, and the PR round number (`prRound`) is shown next to the store's round. (#1554)
+- The ctx guard lets read-only `git diff` / `git log` / `git show` with summary flags and `git rev-parse` through; the review skill's preflight uses `keryx ctx diff`. (#1559)
+
+### Fixed
+
+- Model routing runs work on the provider and review tier the settings name, instead of running it on the session model or refusing it. (#1541)
+- A session that opened a Desktop review is no longer refused "not authorized to mutate" when a stray `.metaproject` directory sits under `.metaproject/reviews/`: the project root is taken from the package's location. `--review-id` accepts one path segment only, and review commands warn about stray `.metaproject` directories. (#1545)
+- An authorization refusal stops the review completion gate with one message and the release command, instead of asking the agent to retry with other flags. (#1545)
+- `desk-run continue` and `cancel` answer honestly for session-started reviews instead of reporting "stale" or leaving `cancelling`. (#1545)
+- The session named in a review's current round keeps write access to its package; a closed package is refused. (#1547, #1551)
+- The KER-18 PR progress comment is updated for session reviews and stalled desk runs, and after a resume. (#1544, #1551)
+- `slate_write_seed` without an open slate answers without an error; terminal and delegate result notes keep their arrival time. (#1558)
+- A signal during a mutation pass removes its scratch copy once. (#1563)
+
+## [Desktop 0.4.0] - 2026-12-16
+
+**Keryx Desktop 0.4.0** bundles Keryx CLI 0.6.0.
+
+### Added
+
+- Stop, Continue and Restart review for reviews started from a session; Restart offers an editable round limit, also without saved review settings. (#1550, #1561)
+- Review doctor in Run > Check and a Diagnose button on a pull request; `/review doctor --repair` in the composer asks for confirmation first. (#1556, #1561)
+- Assistant chat at the bottom of the sidebar, with a Settings tab. (#1542)
+
+### Fixed
+
+- "A review is already starting" appears only while a launch is really in progress: the launch reservation is cleared after the turn is accepted, with a 60-second timeout. (#1551)
+- Continue keeps the review's launch settings. (#1551)
+- `telegram_serve` tests no longer leak self-spawned processes. (#1549)
 
 ## [Desktop 0.3.8] - 2026-12-16
 
