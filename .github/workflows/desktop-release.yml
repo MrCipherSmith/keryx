@@ -270,6 +270,20 @@ jobs:
           codesign --verify --deep --strict "$CHECK/Keryx.app"
           echo "dir=$OUT" >> "$GITHUB_OUTPUT"
 
+      # A dry run on a branch is how an unreleased build reaches the owner for
+      # acceptance on a Mac without a Rust toolchain: keep its assets (app
+      # tarball, dmg, SHA256SUMS) as a workflow artifact. A release publishes
+      # them to the GitHub Release instead. Dry runs never see signing secrets.
+      - name: Keep the dry-run build as a workflow artifact
+        if: steps.release.outputs.release != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          # The commit, not the branch: a branch name may hold "/", which artifact names refuse.
+          name: keryx-desktop-${{ github.sha }}
+          path: ${{ steps.archive.outputs.dir }}
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Write the release notes
         if: steps.release.outputs.release == 'true'
         env:
