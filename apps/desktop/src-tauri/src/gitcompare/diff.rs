@@ -477,7 +477,7 @@ mod tests {
         assert_eq!(files[0].orig_path.as_deref(), Some("old.ts"));
         assert_eq!((files[0].path.as_str(), files[0].status.as_str()), ("new.ts", "R"));
         assert_eq!(files[1].status, "D");
-        let stats = parse_numstat("3\t1\t\0old.ts\0new.ts\0-\t-\timg.png\00\t4\tgone.ts\0");
+        let stats = parse_numstat("3\t1\t\0old.ts\0new.ts\0-\t-\timg.png\x000\t4\tgone.ts\0");
         assert_eq!(stats["new.ts"], (3, 1, false));
         assert_eq!(stats["img.png"], (0, 0, true));
         assert_eq!(stats["gone.ts"], (0, 4, false));
