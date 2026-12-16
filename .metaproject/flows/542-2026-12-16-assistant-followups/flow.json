@@ -9,9 +9,9 @@
   "id": "542",
   "slug": "assistant-followups",
   "title": "Assistant follow-ups: fix the deferred review findings of flow 541",
-  "status": "in-progress",
+  "status": "implemented",
   "createdAt": "2026-12-16T10:41:11.743Z",
-  "updatedAt": "2026-12-16T15:32:11.037Z",
+  "updatedAt": "2026-12-16T16:29:38.191Z",
   "source": {
     "type": "description",
     "ref": null
@@ -19,7 +19,7 @@
   "acChecksum": "sha256:6e49e4c5e954e649da9322d577c4b96111e1d2bc3ae197cce72fd16771956445",
   "acConfirmed": {},
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1586"
   },
   "baseBranch": "main",
   "owner": {
@@ -97,7 +97,7 @@
       "title": "Self-review and prepare draft PR",
       "kind": "review",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -111,7 +111,9 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "Draft PR #1586 is open and current: review package 2026-12-16-review-flow-pr ingested (113 findings; 5 majors verified, 4 fixed, 1 left open and named in the PR), fixes 533dc2dd1..d1d4cf02d, mutation pass with tests in 8a6cb6fe1; PR body updated with checks, held decisions and what is left open."
     },
     {
       "id": "T5",
@@ -858,6 +860,16 @@
       "at": "2026-12-16T15:32:11.037Z",
       "event": "ac-updated",
       "detail": "AC1: \"Every finding triaged still-valid in scratch triage of flow 541's deferred minors (33 Desktop, 38 core, 1 ledger follow-up) is fixed, and each fix carries a regression test that fails at 765bf4236 and passes at the branch head; findings that only asked for a test get that test. [verify: judged]\" -> \"Every finding triaged still-valid in scratch triage of flow 541's deferred minors (33 Desktop, 38 core, 1 ledger follow-up) is fixed, and each behavioural fix carries a regression test that fails at 765bf4236 and passes at the branch head; findings that only asked for a test get that test. The exceptions (r1 F-059 no test; r1 F-062, F-050, F-058 red only as a missing export or load error; r1 F-039, F-040 red reasoned, not run; r2 F-007 refactor, passes before and after) are listed in description.md; r2 F-008 case (b) stays open. [verify: judged]\" (Review of PR #1586: AC1 overstated failing-first tests for every fix)"
+    },
+    {
+      "at": "2026-12-16T16:29:31.018Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-16T16:29:38.191Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1586"
     }
   ],
   "acKinds": {

@@ -74,3 +74,8 @@
 - r1 F-083 moved from T19 to T18, which owns useAssistantDeliveries.
 - 2026-12-16T15:00:10.120Z - task-done: T18: Delivery readiness and the late send_to_project answer
 - 2026-12-16T15:32:11.037Z - ac-updated: AC1: "Every finding triaged still-valid in scratch triage of flow 541's deferred minors (33 Desktop, 38 core, 1 ledger follow-up) is fixed, and each fix carries a regression test that fails at 765bf4236 and passes at the branch head; findings that only asked for a test get that test. [verify: judged]" -> "Every finding triaged still-valid in scratch triage of flow 541's deferred minors (33 Desktop, 38 core, 1 ledger follow-up) is fixed, and each behavioural fix carries a regression test that fails at 765bf4236 and passes at the branch head; findings that only asked for a test get that test. The exceptions (r1 F-059 no test; r1 F-062, F-050, F-058 red only as a missing export or load error; r1 F-039, F-040 red reasoned, not run; r2 F-007 refactor, passes before and after) are listed in description.md; r2 F-008 case (b) stays open. [verify: judged]" (Review of PR #1586: AC1 overstated failing-first tests for every fix)
+- 2026-12-16T16:22:49.269Z - decision d-mxqc9zm3-cea6e5 [review decide-premise, ordinary]: chose uphold; no recommendation
+- 2026-12-16T16:28:34.007Z - decision d-mxqchdm3-2682b7 [review decide-premise, ordinary]: chose dismiss; no recommendation
+- 2026-12-16T16:28:34.503Z - decision d-mxqchdzw-7da9dd [review decide-premise, ordinary]: chose dismiss; no recommendation
+- 2026-12-16T16:29:31.018Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-16T16:29:38.191Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1586
