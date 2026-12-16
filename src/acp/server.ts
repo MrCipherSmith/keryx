@@ -90,7 +90,7 @@ import {
   type AcpTurnSettings,
 } from "./models";
 import { buildAcpSessionTools } from "./roster";
-import { AcpClientRequests, type AcpClientRequestOutcome, type LateAnswerListener } from "./client-requests";
+import { AcpClientRequests, type LateAnswerListener } from "./client-requests";
 import { AcpDispatcher, type AcpDispatchOutcome } from "./dispatch";
 import { AcpLineFramer, encodeAcpMessage } from "./framing";
 import {
@@ -155,7 +155,6 @@ import type { JsonRpcId } from "./jsonrpc";
 import type { McpToolBinding } from "../commands/interactive-agent-tools";
 import { DEFAULT_PERMISSION_MODE, isPermissionMode, type PermissionMode } from "../commands/permission-mode";
 import { createDefaultSearchProviderController, type SearchProviderController } from "../harness/search";
-import type { AskUserRequest } from "../lib/ask-user-contract";
 import { ASK_USER_CANCEL, type AskUserFn } from "../harness/tool/builtin/ask-user-tool";
 import { createJobRegistry, type JobRegistry } from "../harness/tool/builtin/background-job-registry";
 import type { NormalizedUsage } from "../harness/provider/types";
@@ -164,7 +163,7 @@ import { mergeCatalogs } from "../mcp-servers/catalog";
 import { createMcpRuntime, within, type McpRuntime } from "../mcp-servers/runtime";
 import { acpMcpBinds, mergeAcpMcp } from "./merged-mcp";
 import { getExecutionPlan, subscribeExecutionPlans, type ExecutionPlan } from "../session/execution-plan";
-import { askUserAnswerFromResult, askUserParams, clientAnswersAskUser } from "./ask-user";
+import { askUserAnswerFromResult, askUserParams, clientAnswersAskUser, desktopAskAnswered } from "./ask-user";
 import {
   acpModeState,
   DEFAULT_ACP_PROFILE,
@@ -482,15 +481,6 @@ function finishReasonToStopReason(finishReason: AgentFinishReason | undefined): 
 
 function refuse(error: JsonRpcErrorObject): never {
   throw new AcpError(error.code, error.message, error.data);
-}
-
-/**
- * Whether Desktop's outcome to `_keryx/ask_user` is an answer to the question, for the assistant leg's
- * `DESKTOP_ANSWERED` signal. Desktop's decline arrives as a JSON-RPC result (`{ outcome: "cancelled" }`) and
- * reads as the question's cancel: that is not an answer, so the leg is not told one was given.
- */
-export function desktopAskAnswered(outcome: AcpClientRequestOutcome, request: AskUserRequest): boolean {
-  return outcome.kind === "result" && askUserAnswerFromResult(outcome.result, request) !== ASK_USER_CANCEL;
 }
 
 /** Runs one ACP agent-server connection to completion (until `input` ends). */
@@ -1084,8 +1074,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const sendToProjectFor = (sessionId: string): SendToProjectFn => async (request, signal) => {
     const turn = activeTurns.get(sessionId);
     let requestId: string | undefined;
+    // Only what the note needs: the listener lives as long as the withdrawn entry, and must not hold the sent text.
+    const { project, newSession } = request;
     const reportLate: LateAnswerListener = (late) => {
-      const note = lateSendToProjectNote(request.project, late);
+      const note = lateSendToProjectNote(project, late, newSession);
       options.logError(`acp: session ${sessionId}: ${note}`);
       sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
     };

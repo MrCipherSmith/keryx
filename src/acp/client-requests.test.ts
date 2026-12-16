@@ -140,3 +140,40 @@ test("F-034: a late answer to a withdrawn request reaches the withdrawer that as
   expect(requests.resolve(successResponse(result!, { opened: true }))).toBe(false);
   expect(heard).toHaveLength(2);
 });
+
+// Review r2 highload F-001: a withdrawn entry holds the withdrawer's listener until a late answer; the host may never
+// answer, so a closed connection releases it and a still-open one forgets it after a bound.
+test("close forgets the withdrawn requests and their listeners; a later answer is unsolicited", () => {
+  const sent: JsonRpcRequestMessage[] = [];
+  let n = 0;
+  const requests = new AcpClientRequests({ send: (m) => void sent.push(m), notify: () => undefined, idSeq: () => `${n++}` });
+  const heard: unknown[] = [];
+  void requests.request("_keryx/assistant/send_to_project", { project: "/work/alpha" });
+  const id = String(sent[0]!.id);
+  requests.withdraw(id, "the turn was cancelled", (late) => heard.push(late));
+  expect(requests.withdrawnCount).toBe(1);
+
+  requests.close("the connection ended");
+  expect(requests.withdrawnCount).toBe(0);
+  expect(requests.resolve(successResponse(id, { opened: true, sessionId: "p-1" }))).toBe(false);
+  expect(heard).toEqual([]);
+});
+
+test("a withdrawn request nobody answers is forgotten after its time to live", async () => {
+  const sent: JsonRpcRequestMessage[] = [];
+  let n = 0;
+  const requests = new AcpClientRequests({ send: (m) => void sent.push(m), notify: () => undefined, idSeq: () => `${n++}`, withdrawnTtlMs: 20 });
+  const heard: unknown[] = [];
+  void requests.request("_keryx/assistant/send_to_project", {});
+  const id = String(sent[0]!.id);
+  requests.withdraw(id, "the wait ran out", (late) => heard.push(late));
+  expect(requests.withdrawnCount).toBe(1);
+
+  const end = Date.now() + 2_000;
+  while (requests.withdrawnCount > 0) {
+    if (Date.now() > end) throw new Error("the withdrawn entry was not forgotten within its time to live");
+    await Bun.sleep(5);
+  }
+  expect(requests.resolve(successResponse(id, { opened: true }))).toBe(false);
+  expect(heard).toEqual([]);
+});

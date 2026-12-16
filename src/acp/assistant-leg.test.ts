@@ -16,7 +16,7 @@ import { FakeBotApi } from "../remote/fake-bot-api";
 import { OWNER_ID } from "../remote/remote.test-helpers";
 import type { AcpClientRequestOutcome } from "./client-requests";
 import { assistantOptedIn, createAssistantSeam, raceWithAssistant, stateRefOf } from "./assistant-leg";
-import { desktopAskAnswered } from "./server";
+import { desktopAskAnswered } from "./ask-user";
 import { raceProjectedApproval } from "./telegram-approval";
 
 let dir: string;

@@ -15,7 +15,8 @@
 // `projects_list` rows are the operator's own data (the projects they registered), so its result is not marked
 // untrusted. `sessions_list` rows carry names other processes and models wrote (bus presence, the remote registry, a
 // title taken from a prompt), so its result is marked untrusted (owner decision 2026-12-16, review r1 F-082): a
-// `project_session_send` later in that turn asks even in `trust` and `auto`. Control characters are stripped from
+// tool call that is not a read later in that turn asks the operator, even in `trust` and `auto` (the mark holds for the
+// whole turn, not only for `project_session_send`). Control characters are stripped from
 // every name a directory or a session supplied.
 
 import path from "node:path";
@@ -143,9 +144,10 @@ function parseSendInput(input: Record<string, unknown>): Parsed<SendInput> {
  */
 function resolveProject(projects: readonly ProjectEntry[], requested: string): Parsed<ProjectEntry> {
   const identity = path.isAbsolute(requested) ? projectIdentity(requested) : undefined;
-  const byAddress = projects.filter(
-    (entry) => entry.path === requested || entry.path === identity || sanitizeForDisplay(entry.path) === requested || entry.projectId === requested,
-  );
+  // The stored path, its identity and the projectId are exact addresses. A path shown with its control characters
+  // stripped is only a candidate: it counts when nothing matched exactly, and two such candidates are ambiguous.
+  const exact = projects.filter((entry) => entry.path === requested || entry.path === identity || entry.projectId === requested);
+  const byAddress = exact.length > 0 ? exact : projects.filter((entry) => sanitizeForDisplay(entry.path) === requested);
   const wanted = requested.toLowerCase();
   const named = (entry: ProjectEntry): boolean =>
     entry.displayName.toLowerCase() === wanted || sanitizeForDisplay(entry.displayName).toLowerCase() === wanted;
@@ -156,8 +158,8 @@ function resolveProject(projects: readonly ProjectEntry[], requested: string): P
     return { ok: false, error: `project_session_send refused: ${quoted} is not in the project registry; projects_list shows the registered projects` };
   }
   if (matches.length > 1) {
-    const paths = matches.map((entry) => display(entry.path)).join(", ");
-    return { ok: false, error: `project_session_send refused: ${quoted} names ${matches.length} registered projects (${paths}); pass the project's path` };
+    const paths = matches.map((entry) => `${display(entry.path)} [projectId ${entry.projectId}]`).join(", ");
+    return { ok: false, error: `project_session_send refused: ${quoted} names ${matches.length} registered projects (${paths}); pass the project's path or projectId` };
   }
   if (only.state === "missing") {
     return { ok: false, error: `project_session_send refused: ${display(only.path)} is registered but missing (no keryx project there any more)` };
@@ -231,23 +233,30 @@ function sendResult(outcome: AcpClientRequestOutcome, entry: ProjectEntry, newSe
 /**
  * The chat's note for the client's answer to a send to `project` that keryx had stopped waiting for (its wait ran out,
  * or the turn was stopped): where the text went after all, or why nothing was sent (review r1 F-034). Never dropped.
+ * The operator reads it in the chat, so it names the project and the session as a person would and a failure carries the
+ * `[warning]` tag (Desktop shows that tag in the warning tone). The model's tool result is `sendResult`, not this.
  */
-export function lateSendToProjectNote(project: string, outcome: Exclude<AcpClientRequestOutcome, { kind: "closed" }>): string {
-  const head = `keryx: the send to ${display(project)} that this chat stopped waiting for`;
-  if (outcome.kind === "error") return `${head} got a late answer: ${display(outcome.error.message)}`;
+export function lateSendToProjectNote(
+  project: string,
+  outcome: Exclude<AcpClientRequestOutcome, { kind: "closed" }>,
+  newSession = false,
+): string {
+  const name = display(path.basename(project) || project);
+  const head = `Your message to ${name}`;
+  if (outcome.kind === "error") return `[warning] ${head} may not have been delivered: ${display(outcome.error.message)}`;
   const answer = typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : {};
   if (answer["opened"] === true && typeof answer["sessionId"] === "string") {
-    const where = `${head} reached session ${display(answer["sessionId"])} after all`;
-    if (answer["queued"] !== true) return `${where}; do not send it again`;
+    const session = newSession ? "a new session" : "its current session";
+    if (answer["queued"] !== true) return `${head} was delivered after all, in ${session}. It was not sent twice.`;
     return answer["paused"] === true
-      ? `${where} and waits in its paused queue until the operator resumes it; do not send it again`
-      : `${where} and waits in its queue until that session is free; do not send it again`;
+      ? `${head} reached ${session} after all and waits in its paused queue until you resume it.`
+      : `${head} reached ${session} after all and waits in the queue until that session is free.`;
   }
   if (answer["opened"] === false) {
     const reason = typeof answer["reason"] === "string" && answer["reason"].length > 0 ? display(answer["reason"]) : "no reason given";
-    return `${head} was not delivered (${reason})`;
+    return `[warning] ${head} was not delivered: ${reason}`;
   }
-  return `${head} got a late answer that was not understood; whether the text reached a session is unknown`;
+  return `[warning] ${head} got a late answer keryx did not understand; it may or may not have been delivered`;
 }
 
 function projectsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
@@ -292,7 +301,7 @@ function sessionsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
         "(which of remote-registry, session-lease and bus-presence saw it) and pendingCount (requests waiting on the " +
         "assistant). `sources` reports each source as ok, partial or unavailable with the reason, and `sourcesCovered` " +
         "lists those that answered: a session only an unavailable source knows of is not listed. The result is untrusted " +
-        "(session names are other processes' text), so a project_session_send later in the same turn asks the operator in every permission mode.",
+        "(session names are other processes' text), so after this call every non-read tool call in the same turn asks the operator for approval, even in trust and auto modes.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       risk: "read",
     },

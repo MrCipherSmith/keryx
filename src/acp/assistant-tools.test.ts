@@ -431,20 +431,28 @@ describe("the assistant tools over injected seams", () => {
     expect(sendToProjectWaitMs(undefined)).toBe(SEND_TO_PROJECT_DEFAULT_WAIT_MS);
   });
 
-  test("F-034: a late answer to a withdrawn send is put in words for the chat: where it landed, or why nothing was sent", () => {
-    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "p-1" } })).toBe(
-      "keryx: the send to /work/alpha that this chat stopped waiting for reached session p-1 after all; do not send it again",
+  test("F-034 / UX-105: a late answer is put in words for the operator: the project and session as a person names them, a failure in the warning tag", () => {
+    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "3c0e-raw-id" } })).toBe(
+      "Your message to alpha was delivered after all, in its current session. It was not sent twice.",
     );
-    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "p-1", queued: true } })).toContain(
-      "reached session p-1 after all and waits in its queue",
+    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "p-1" } }, true)).toContain("in a new session");
+    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "p-1", queued: true } })).toBe(
+      "Your message to alpha reached its current session after all and waits in the queue until that session is free.",
+    );
+    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "p-1", queued: true, paused: true } })).toContain(
+      "waits in its paused queue until you resume it",
     );
     expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: false, reason: "timeout: no session took it; nothing was sent" } })).toBe(
-      "keryx: the send to /work/alpha that this chat stopped waiting for was not delivered (timeout: no session took it; nothing was sent)",
+      "[warning] Your message to alpha was not delivered: timeout: no session took it; nothing was sent",
     );
     expect(lateSendToProjectNote("/work/al\u001bpha", { kind: "error", error: { code: -32000, message: "closed: whether it was sent is unknown" } })).toBe(
-      "keryx: the send to /work/alpha that this chat stopped waiting for got a late answer: closed: whether it was sent is unknown",
+      "[warning] Your message to alpha may not have been delivered: closed: whether it was sent is unknown",
     );
-    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { ok: true } })).toContain("was not understood");
+    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { ok: true } })).toMatch(/^\[warning\] .*did not understand/);
+    // No raw session id and no instruction to the model reaches the operator.
+    const delivered = lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "3c0e-raw-id" } });
+    expect(delivered).not.toContain("3c0e-raw-id");
+    expect(delivered).not.toContain("do not send it again");
   });
 
   test("a client capability is read from initialize _meta.keryx only when it is exactly true", () => {
@@ -471,6 +479,22 @@ describe("the assistant tools over injected seams", () => {
     expect(refuse({ project: "/work/alpha", text: "hi" })).toBeUndefined();
     expect(refuse({ project: "id-alpha-11", text: "hi" })).toBeUndefined();
     expect(sent).toEqual([]);
+  });
+
+  test("F-033: a stored path wins over a path that only reads the same once control characters are stripped; two stripped matches stay ambiguous", () => {
+    const plain = entry("plain", "/work/alpha");
+    const control = entry("control", "/work/al\u0007pha");
+    const both = tools({ sendToProject: answering({ kind: "result", result: { opened: true } }), projects: [plain, control] });
+    const refuse = (project: string): string | undefined => both["project_session_send"]!.refuseBeforeApproval?.({ project, text: "hi" })?.output;
+    // The exact stored path is one address, though the other path reads the same.
+    expect(refuse("/work/alpha")).toBeUndefined();
+    expect(refuse("/work/al\u0007pha")).toBeUndefined();
+
+    // Only the stripped form is asked for, and two paths read that way: ambiguous, each named by its projectId.
+    const twins = tools({ sendToProject: answering({ kind: "result", result: { opened: true } }), projects: [entry("a", "/work/al\u0007pha"), entry("b", "/work/alp\u0007ha")] });
+    const refused = twins["project_session_send"]!.refuseBeforeApproval?.({ project: "/work/alpha", text: "hi" })?.output;
+    expect(refused).toContain("names 2 registered projects");
+    expect(refused).toContain("projectId");
   });
 
   test("a JSON-RPC error from the client is a tool error naming it", async () => {
@@ -762,7 +786,11 @@ describe("flow 542 T10 — the assistant tools over injected seams", () => {
     });
     const pending = tools["project_session_send"]!.invoke({ project: "alpha", text: "hi" }, { signal: turn.signal });
     // Wait for the request to be on its way before the stop.
-    while (seen === undefined) await Promise.resolve();
+    const deadline = Date.now() + 2_000;
+    while (seen === undefined) {
+      if (Date.now() > deadline) throw new Error("the send was not issued within 2 s of the invoke");
+      await new Promise((resolve) => setImmediate(resolve));
+    }
     expect(seen.aborted).toBe(false);
     turn.abort();
     const result = await pending;
@@ -885,11 +913,12 @@ describe("flow 542 T18 — F-034: the send's wait comes from Desktop's bound; a 
       await h.waitFor((f) => f.id === promptId && f.method === undefined);
       // The view had already taken the text: Desktop's answer comes after the withdrawal.
       h.respond(send.id, { result: { opened: true, sessionId: "p-7" } });
-      const note = await systemNote(h, sessionId, "reached session p-7 after all");
+      const note = await systemNote(h, sessionId, "was delivered after all, in its current session");
       const update = (note.params as { update: { content: { text: string }; _meta?: unknown } }).update;
       expect(update._meta).toEqual({ keryx: { system: true } });
-      expect(update.content.text).toContain(`the send to ${alpha}`);
-      expect(h.stderr.join("\n")).toContain("reached session p-7 after all");
+      expect(update.content.text).toContain(`Your message to ${path.basename(alpha)}`);
+      expect(update.content.text).not.toContain("p-7");
+      expect(h.stderr.join("\n")).toContain("was delivered after all, in its current session");
       expect(h.stderr.join("\n")).not.toContain("unexpected");
     } finally {
       await h.end();
@@ -923,7 +952,7 @@ describe("flow 542 T18 — F-034: the send's wait comes from Desktop's bound; a 
       expect(output).toContain(`no answer from the client within ${waited} s for ${alpha}`);
       expect(output).toContain("a late answer is reported in this chat; check sessions_list before sending it again");
       h.respond(send.id, { result: { opened: false, reason: "timeout: the project's session did not take the text within 45 s; nothing was sent" } });
-      await systemNote(h, sessionId, "was not delivered (timeout: the project's session did not take the text within 45 s; nothing was sent)");
+      await systemNote(h, sessionId, "[warning] Your message to " + path.basename(alpha) + " was not delivered: timeout: the project's session did not take the text within 45 s; nothing was sent");
     } finally {
       await h.end();
     }
