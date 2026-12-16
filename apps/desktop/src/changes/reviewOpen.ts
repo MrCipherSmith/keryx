@@ -80,15 +80,21 @@ export function inTerminal(target: EventTarget | null): boolean {
   return typeof Element !== "undefined" && target instanceof Element && target.closest(".xterm, .term-view") !== null;
 }
 
+const FIELD = "input, textarea, select, [contenteditable=''], [contenteditable='true']";
+
 /**
- * A field of the review view the user types in: Esc there belongs to the field (a comment form, a search box), not to
- * the view. A field outside the view (the composer) does not hold Esc: it closes the view.
+ * A field that keeps its own Esc. Inside the review view: any field or form (a comment form, a search box). Outside it:
+ * every text field (a side-panel search) except the composer, which gives Esc up to the view (it closes it and does
+ * not stop the turn) unless its slash/mention menu is open: the composer marks that with aria-expanded="true" on its
+ * textarea, and the menu's own Esc handler closes the menu while the view stays.
  */
 export function inTextField(target: EventTarget | null): boolean {
   if (typeof Element === "undefined" || !(target instanceof Element)) return false;
-  if (target.closest(".review-mode") === null) return false;
-  if (target.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']")) return true;
-  return target.closest("form") !== null;
+  if (target.closest(".review-mode") !== null) return target.closest(FIELD) !== null || target.closest("form") !== null;
+  const field = target.closest(FIELD);
+  if (field === null) return false;
+  if (field.tagName === "TEXTAREA" && field.closest(".composer") !== null) return field.getAttribute("aria-expanded") === "true";
+  return true;
 }
 
 /** A comment or Ask form is open in the view: Esc is for that form, wherever focus is. */

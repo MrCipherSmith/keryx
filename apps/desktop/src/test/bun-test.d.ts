@@ -20,7 +20,8 @@ declare module "bun:test" {
     toThrow(expected?: unknown): void;
   }
   export function describe(name: string, fn: () => void): void;
-  export function test(name: string, fn: TestFn): void;
+  /** `timeoutMs` overrides bun's 5 s per-test limit. */
+  export function test(name: string, fn: TestFn, timeoutMs?: number): void;
   export function beforeAll(fn: TestFn): void;
   export function afterAll(fn: TestFn): void;
   export function beforeEach(fn: TestFn): void;

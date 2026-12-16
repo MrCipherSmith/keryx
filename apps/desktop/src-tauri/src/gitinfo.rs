@@ -288,7 +288,7 @@ fn listed() -> std::sync::MutexGuard<'static, std::collections::HashMap<std::pat
     LISTED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn git_command(args: &[&str], dir: &Path, path_env: Option<&str>) -> Command {
+pub(crate) fn git_command(args: &[&str], dir: &Path, path_env: Option<&str>) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(args).current_dir(dir).env("GIT_OPTIONAL_LOCKS", "0");
     if let Some(p) = path_env {

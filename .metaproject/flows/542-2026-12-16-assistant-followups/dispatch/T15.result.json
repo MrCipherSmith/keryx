@@ -1,0 +1,69 @@
+{
+  "task_id": "task-15",
+  "task_name": "Dev bridge (Desktop)",
+  "task_type": "fix",
+  "status": "success",
+  "description": "Four deferred flow-541 findings in the dev bridge. r1:F-050 (and its duplicate r1:F-058): sendClaimed had no 256 KiB text cap, and the settings word and token checks counted UTF-16 length and only [\\u0000-\\u001f\\u007f], looser than the host (byte length, char::is_control). Now sendTextProblem() refuses an empty text and a text over MAX_SEND_TEXT_BYTES (256 KiB, counted in UTF-8 bytes) with the host's wording; settingsWord() and settingsToken() count bytes (4096 / 512) and refuse any Unicode Cc character via /\\p{Cc}/u. They live in dev/assistantSettingsLimits.ts (bridge.ts starts a server on import, so only that file is testable) and bridge.ts imports them. r1:F-059: assistantWorkspace() now returns assistantWorkspaceDir() from src/lib/keryx-home.ts instead of re-deriving KERYX_HOME/.keryx/assistant. r2:F-033: the chat's pending requests are a PendingLines class that stores each line's method on insert and keeps a send_to_project counter, so assistantAttentionNow() reads pending.approvals and no longer JSON.parses every pending line after every agent line and client send. Owner decision r2 F-014/F-032 (a lone chat.provider or chat.model write is refused): the bridge's configSet now throws loneChatPairKeyProblem(key) for chat.provider and chat.model, naming `config set-chat-model`; the empty-value special case for chat.* keys in configSet is therefore dead for those two keys and left as is.",
+  "files_modified": [
+    "apps/desktop/dev/bridge.ts",
+    "apps/desktop/dev/assistantSettingsLimits.ts",
+    "apps/desktop/src/test/assistantSettingsBridge.test.ts"
+  ],
+  "files_created": [
+    ".metaproject/flows/542-2026-12-16-assistant-followups/dispatch/T15.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "not run separately (check:static is a root command and no src/ file was changed); dev/bridge.ts and assistantSettingsLimits.ts type-check clean under ad hoc tsc --strict (--types bun): no error in either file",
+  "type_check_result": "pass: apps/desktop `bun run build` (tsc --noEmit && vite build) exit 0 on the second run; the first run failed on AssistantChat.dom.test.tsx(766) and AssistantSettings.dom.test.tsx(991) TS2551 toBeDefined, files other lanes were editing; I did not touch them and the error was gone on re-run",
+  "test_result": "apps/desktop: bun test src/test/assistantSettingsBridge.test.ts 7 pass, 0 fail (3 old + 4 new). RED at 765bf4236 sources: with dev/assistantSettingsLimits.ts restored to HEAD the file fails to load (SyntaxError: Export named 'MAX_SEND_TEXT_BYTES' not found), 0 pass, 1 error; GREEN after the fix. The red is a missing-export red, because every behaviour lives in dev/bridge.ts, which cannot be imported without starting a server, so the fixed logic was moved into the limits file. New tests: 'r1 F-050/F-058: a text over 256 KiB is refused by bytes, not by UTF-16 length'; 'r1 F-050: a settings word counts bytes and refuses every control character the host refuses' (includes the C1 character U+0085 and U+009F, which the old regex let through, and 'é' x 2049 which the old length check let through); 'r2 F-014/F-032: a lone chat.provider or chat.model write is refused, any other key is not'; 'r2 F-033: the approvals waiting are counted from the stored method, with no JSON.parse' (counts JSON.parse calls: 0; a replaced line counts once). Full `bun test src` in apps/desktop was started but did not finish inside the 120 s tool timeout and I did not read its result. F-059 has no test of its own: it is a one-line reuse of assistantWorkspaceDir (same path), covered by build and type-check only.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "partial: AC1 and AC2 for the T15 items (F-050, F-058, F-059, r2 F-033, and the bridge half of F-014/F-032); the other AC2 decisions and AC3, AC5 belong to other tasks. F-059 has no failing-first test.",
+  "skill_drift": "none",
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "read" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "read" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "read" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "read" },
+    { "path": ".metaproject/rules/core/security-baseline.mdc", "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee", "how": "n/a" },
+    { "path": ".metaproject/rules/core/async-patterns.mdc", "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa", "how": "read" },
+    { "path": ".metaproject/rules/core/concurrency-patterns.mdc", "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa", "how": "read" },
+    { "path": ".metaproject/rules/core/cli-interface-design.mdc", "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043", "how": "n/a" }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "The Rust host's settings_call (configSet) still accepts a lone chat.provider or chat.model; the bridge now refuses it, so browser dev mode and the native app differ until the Rust side mirrors T5's refusal.",
+      "where": "apps/desktop/src-tauri/src/assistant.rs (settings_call, configSet; existing test at ~line 428 pins the lone chat.model write)"
+    },
+    {
+      "what": "dev/bridge.ts has no test of its own; the refused-key branch in assistantSettingsCall is covered through loneChatPairKeyProblem only.",
+      "where": "apps/desktop/dev/bridge.ts"
+    }
+  ],
+  "assumptions": [
+    "The bridge mirrors the refusal of T5's `config set` for a lone chat.provider/chat.model; T5's exact wording had not landed when I wrote the bridge text, so the bridge message is its own and names `config set-chat-model <provider> <model>`.",
+    "The 256 KiB text cap is counted in UTF-8 bytes as the Rust host does (assistant_chat.rs check_send, MAX_SEND_TEXT_BYTES); the bridge's refusal text is the host's: 'invalid: the text is larger than 256 KiB'."
+  ],
+  "behavior_changes": [
+    {
+      "description": "Browser dev mode only: send_to_project text over 256 KiB (UTF-8 bytes) is refused as invalid; settings words over 4096 bytes, tokens over 512 bytes and any Unicode control character (including C1) are refused as the native host does; a lone chat.provider or chat.model configSet is refused.",
+      "user_visible": false,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [
+    {
+      "path": "apps/desktop/src-tauri/src/assistant.rs",
+      "reason": "not owned by T15; needs the lone-pair refusal to match the bridge"
+    },
+    {
+      "path": "src/lib/keryx-home.ts",
+      "reason": "read only: assistantWorkspaceDir already exists"
+    }
+  ],
+  "notes": "Dispatch constraints kept: no commit, stash or git add; no flow.json, acceptance criteria or docs edits. To compare against 765bf4236 I briefly overwrote apps/desktop/dev/assistantSettingsLimits.ts (my own file) with its HEAD content and restored it from a scratchpad copy; the final file is the new one. docs_needed: (1) docs/docs/cli-reference.md and the operator-assistant requirements: no change from T15 alone, T5 owns the lone-pair refusal text. The native Tauri app and the browser dev bridge were not run; `bun test src` for Desktop did not complete in the time available and root checks (check:static, docs:check) and cargo were not run, as no src/ or Rust file was changed by T15."
+}

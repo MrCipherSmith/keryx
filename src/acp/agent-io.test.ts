@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createAcpAgentIo, type AcpPermissionRequest } from "./agent-io";
+import { ACP_TOOL_KIND_OTHER_EXCEPTIONS, createAcpAgentIo, toolKindFor, type AcpPermissionRequest } from "./agent-io";
 import { ACP_PERMISSION_OPTION_IDS } from "./permission";
 import type { AcpSessionUpdate } from "./protocol";
 
@@ -476,5 +476,24 @@ describe("createAcpAgentIo — why keryx asks (security-code-w7 SEC-W7R3-001)", 
     const { asks, io } = gated(false);
     await io.requestApproval?.("shell_exec", "{}", { fingerprint: "fp", destructive: true, credentials: true });
     expect(asks[0]?.toolCall._meta).toBeUndefined();
+  });
+});
+
+// Flow 542 T10 (ledger follow-up review-ui-ux-w1:fu1): the assistant's `project_session_send` sends text to another
+// project's session; it runs no command, so it must not reach the client as `execute` (a terminal, "run a command").
+describe("createAcpAgentIo — project_session_send is not a command", () => {
+  test("its kind is `other`, listed as a deliberate exception, and the approval asked for it says so", async () => {
+    expect(toolKindFor("project_session_send")).toBe("other");
+    expect(ACP_TOOL_KIND_OTHER_EXCEPTIONS.has("project_session_send")).toBe(true);
+    // The only exception: every other roster tool keeps a kind of its own.
+    expect([...ACP_TOOL_KIND_OTHER_EXCEPTIONS]).toEqual(["project_session_send"]);
+    const asked: AcpPermissionRequest[] = [];
+    const io = createAcpAgentIo("s1", () => undefined, async (request) => {
+      asked.push(request);
+      return { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.allowOnce } };
+    });
+    await io.requestApproval?.("project_session_send", '{"project":"/work/alpha","text":"run the tests"}');
+    expect(asked[0]?.toolCall.kind).toBe("other");
+    expect(asked[0]?.toolCall.title).toBe("project_session_send");
   });
 });

@@ -11,7 +11,7 @@
   "title": "Desktop change review: full-width diff with bases, navigation, blame, Ask, Affected, Next to check, detach (R1-R9)",
   "status": "in-progress",
   "createdAt": "2026-12-16T12:17:01.550Z",
-  "updatedAt": "2026-12-16T13:24:51.020Z",
+  "updatedAt": "2026-12-16T17:38:14.492Z",
   "source": {
     "type": "description",
     "ref": null
@@ -277,12 +277,17 @@
       "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 1,
+        "count": 2,
         "log": [
           {
             "at": "2026-12-16T13:16:41.949Z",
             "outcome": "started",
             "detail": "543-T13 on T9+T10+T11+T12"
+          },
+          {
+            "at": "2026-12-16T16:05:17.657Z",
+            "outcome": "started",
+            "detail": "fix round 1 for #1584 from wave review: F1 dead code, F2 SSH untracked last path, F3 fetch timeout, F4 SSH host failures, F5-F8 minors"
           }
         ]
       },
@@ -505,29 +510,43 @@
       "id": "T24",
       "title": "I1 Wire review view to real commands (Middle)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T15:44:24.290Z",
+            "outcome": "started",
+            "detail": "543-T24 on all lanes combined"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T25",
       "title": "I2 Wave review R1-R5 (Strong)",
       "kind": "review",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T16:01:01.098Z",
+            "outcome": "started",
+            "detail": "wave review pre-merge: two Opus reviewers on #1584 and #1587+#1588+#1589 heads"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T26",
@@ -547,43 +566,79 @@
       "id": "T27",
       "title": "I4 Wire Ask and Affected into the view (Middle)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 2,
+        "log": [
+          {
+            "at": "2026-12-16T15:54:45.665Z",
+            "outcome": "started",
+            "detail": "543-T27 stacked on cr/T24"
+          },
+          {
+            "at": "2026-12-16T16:07:32.832Z",
+            "outcome": "started",
+            "detail": "UI wave-review fix round (F1-F14) on top of the stack in cr-t27 (#1589)"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T28",
       "title": "E1 Detached review window (Strong)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 3,
+        "log": [
+          {
+            "at": "2026-12-16T15:54:55.878Z",
+            "outcome": "started",
+            "detail": "543-T28 stacked on cr/T24"
+          },
+          {
+            "at": "2026-12-16T17:15:39.522Z",
+            "outcome": "started",
+            "detail": "fix round: merge cr/T27 (UI review fixes) + owner decisions (comments forwarded to owner composer; refresh on owner turn end)"
+          },
+          {
+            "at": "2026-12-16T17:33:23.406Z",
+            "outcome": "started",
+            "detail": "fix round 2 from wave review I5 (F1 Esc policy, F2-F7) on cr-t28"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T29",
       "title": "I5 Wave review R6-R9 (Strong)",
       "kind": "review",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T17:25:58.408Z",
+            "outcome": "started",
+            "detail": "wave review R6-R9 on cr/T28 head 041ac2cdd"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T30",
@@ -603,15 +658,22 @@
       "id": "T31",
       "title": "Z1 User docs in docs/docs/desktop-app.md (Light)",
       "kind": "docs",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T17:25:58.654Z",
+            "outcome": "started",
+            "detail": "user docs drafted on cr/T28"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T32",
@@ -1015,6 +1077,91 @@
       "at": "2026-12-16T13:24:51.020Z",
       "event": "task-done",
       "detail": "T13: A6 SSH match arms for the five commands (Middle)"
+    },
+    {
+      "at": "2026-12-16T15:44:24.290Z",
+      "event": "task-attempt",
+      "detail": "T24: started (attempt 1) — 543-T24 on all lanes combined"
+    },
+    {
+      "at": "2026-12-16T15:54:27.261Z",
+      "event": "task-done",
+      "detail": "T24: I1 Wire review view to real commands (Middle)"
+    },
+    {
+      "at": "2026-12-16T15:54:45.665Z",
+      "event": "task-attempt",
+      "detail": "T27: started (attempt 1) — 543-T27 stacked on cr/T24"
+    },
+    {
+      "at": "2026-12-16T15:54:55.879Z",
+      "event": "task-attempt",
+      "detail": "T28: started (attempt 1) — 543-T28 stacked on cr/T24"
+    },
+    {
+      "at": "2026-12-16T16:00:21.519Z",
+      "event": "task-done",
+      "detail": "T27: I4 Wire Ask and Affected into the view (Middle)"
+    },
+    {
+      "at": "2026-12-16T16:01:01.099Z",
+      "event": "task-attempt",
+      "detail": "T25: started (attempt 1) — wave review pre-merge: two Opus reviewers on #1584 and #1587+#1588+#1589 heads"
+    },
+    {
+      "at": "2026-12-16T16:05:17.657Z",
+      "event": "task-attempt",
+      "detail": "T13: started (attempt 2) — fix round 1 for #1584 from wave review: F1 dead code, F2 SSH untracked last path, F3 fetch timeout, F4 SSH host failures, F5-F8 minors"
+    },
+    {
+      "at": "2026-12-16T16:07:32.832Z",
+      "event": "task-attempt",
+      "detail": "T27: started (attempt 2) — UI wave-review fix round (F1-F14) on top of the stack in cr-t27 (#1589)"
+    },
+    {
+      "at": "2026-12-16T16:11:14.910Z",
+      "event": "task-done",
+      "detail": "T28: E1 Detached review window (Strong)"
+    },
+    {
+      "at": "2026-12-16T17:15:39.522Z",
+      "event": "task-attempt",
+      "detail": "T28: started (attempt 2) — fix round: merge cr/T27 (UI review fixes) + owner decisions (comments forwarded to owner composer; refresh on owner turn end)"
+    },
+    {
+      "at": "2026-12-16T17:25:27.642Z",
+      "event": "task-done",
+      "detail": "T28: E1 Detached review window (Strong)"
+    },
+    {
+      "at": "2026-12-16T17:25:58.408Z",
+      "event": "task-attempt",
+      "detail": "T29: started (attempt 1) — wave review R6-R9 on cr/T28 head 041ac2cdd"
+    },
+    {
+      "at": "2026-12-16T17:25:58.654Z",
+      "event": "task-attempt",
+      "detail": "T31: started (attempt 1) — user docs drafted on cr/T28"
+    },
+    {
+      "at": "2026-12-16T17:28:18.886Z",
+      "event": "task-done",
+      "detail": "T31: Z1 User docs in docs/docs/desktop-app.md (Light)"
+    },
+    {
+      "at": "2026-12-16T17:33:23.406Z",
+      "event": "task-attempt",
+      "detail": "T28: started (attempt 3) — fix round 2 from wave review I5 (F1 Esc policy, F2-F7) on cr-t28"
+    },
+    {
+      "at": "2026-12-16T17:38:14.244Z",
+      "event": "task-done",
+      "detail": "T25: I2 Wave review R1-R5 (Strong)"
+    },
+    {
+      "at": "2026-12-16T17:38:14.492Z",
+      "event": "task-done",
+      "detail": "T29: I5 Wave review R6-R9 (Strong)"
     }
   ],
   "acKinds": {

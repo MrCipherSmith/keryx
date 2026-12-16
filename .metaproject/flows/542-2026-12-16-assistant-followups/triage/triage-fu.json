@@ -1,0 +1,102 @@
+{
+ "items": [
+  {
+   "id": "review-degradation-w5:fu1",
+   "status": "answered",
+   "answer_or_evidence": "No: the chat model is its own. src/commands/acp.ts:166 and :632 route an explicit switch in --profile assistant to rememberAssistantChatModel (chat.provider/chat.model in the assistant dir), never the shell's saved selection that project sessions use; acp.ts:634 re-reads it per New chat. Recorded: r1 operator upheld F-064 (own assistant provider/model in Settings, journal 2026-12-16 round 1) and r2 operator decision 'Читать при New chat' (journal Review round 2). T16 commit c7a0da41b, T19 887118989."
+  },
+  {
+   "id": "review-degradation-w5:fu2",
+   "status": "answered",
+   "answer_or_evidence": "Stale: conduct.txt at HEAD (.metaproject/reviews/flow541-assistant-chat-r1/conduct.txt, 1 line) is the agent-conduct form with the five rules, identical to .metaproject/index.md lines 27-33, with no Co-Authored-By or 'Generated with' text. It was regenerated after the early waves; round 1 closed with review complete."
+  },
+  {
+   "id": "review-highload-w3:fu1",
+   "status": "answered",
+   "answer_or_evidence": "Filed as finding assistant-delivery-timeout-after-take and fixed in T17 (70a6f33b4, F-018). Host now marks a taken delivery (apps/desktop/src-tauri/src/assistant_chat.rs:35, 484-490 take marks it taken; :567-603 an untaken delivery times out after `untaken`, a taken one is waited `taken` longer and answered 'took the text but did not say'). useAssistantDeliveries.ts:81-85 comments 'Taking it claims it'. The ignored boolean of assistantDeliveryResult is harmless: false means the host already answered keryx, and the view cannot undo a submitted text."
+  },
+  {
+   "id": "review-highload-w3:fu2",
+   "status": "no-action",
+   "answer_or_evidence": "Restates filed finding assistant-owner-vs-start-epoch (info, slice-03 wave, review-highload-w2) and says the view half adds nothing. Nothing to answer; it sits in the r1 deferred-minor set (journal: 72 deferred minors)."
+  },
+  {
+   "id": "review-highload-w4:fu1",
+   "status": "answered",
+   "answer_or_evidence": "Evidence now exists: research-evidence/verify-tests-to-run-1.txt records 'exit: 0' for the tests-to-run command (file header lines 1-5). The reviewer looked before it was written."
+  },
+  {
+   "id": "review-highload-w6:fu1",
+   "status": "no-action",
+   "answer_or_evidence": "Confirms that the test evidence exists with exit 0 (verified: verify-tests-to-run-1.txt 'exit: 0'). It is an observation, not a question; the embedded '(fail)' lines in that log are the known local git-template-hook failures (memory: git-template-hook-breaks-rewind-tests)."
+  },
+  {
+   "id": "review-logic-w7:fu1",
+   "status": "answered",
+   "answer_or_evidence": "Intended. src/commands/acp.ts:639 enables telegramSessionEnabled only for profile 'shell' with KERYX_DESKTOP_TELEGRAM_PREVIEW=1, and src/acp/server.ts:551-553 additionally needs shellProfile and the Desktop client opt-in. That is the per-project-session Telegram binding preview. The assistant profile reaches Telegram through its own daemon and broker (src/assistant/callbacks.ts, flow 540), not through session bindings."
+  },
+  {
+   "id": "review-logic-w8:fu1",
+   "status": "answered",
+   "answer_or_evidence": "Done. src/assistant/callbacks.ts:342-352: the press path on a non-pending row now edits via editClosed and calls markClosed(record, outcome) when the outcome is not 'failed', so the sweep (closeSettledInChat, :241 skips records with closedAt) does not re-edit. The 'not modified' case is settled as 'unchanged' (:198). Fixed in T15 34632fcd0 (r1 F-001/F-002), confirmed closed in round 2."
+  },
+  {
+   "id": "review-regression-w1:fu1",
+   "status": "answered",
+   "answer_or_evidence": "Stale: conduct.txt at HEAD holds the proper agent-conduct Dispatch form (five rules, no Co-Authored-By trailer, no 'Generated with Codex' line). See review-degradation-w5:fu2."
+  },
+  {
+   "id": "review-regression-w1:fu2",
+   "status": "answered",
+   "answer_or_evidence": "No change for existing dependents. src/session/paths.ts:21-41 resolveProjectRoot adds one stop, a directory that holds .keryx-root, to the existing .git walk. The pin is written only by src/acp/assistant-workspace.ts:37 (flag 'wx') into the assistant workspace (~/.keryx/assistant). Any cwd outside that directory resolves exactly as before; the only effect is that the assistant workspace no longer resolves to a git repository above it."
+  },
+  {
+   "id": "review-regression-w1:fu3",
+   "status": "answered",
+   "answer_or_evidence": "Existing write tools are unchanged. refuseBeforeApproval is optional on InteractiveTool (src/harness/tool/builtin/interactive-tools.ts:138) and src/commands/agent.ts:6677 and :6755 call it with `?.`, so a tool without it takes the old path; only project_session_send (src/acp/assistant-tools.ts:268) and spawn_subagent (spawn-subagent-tool.ts:1466, pre-existing D-11 use) define it. confirmationDeclined is likewise optional-chained (:6757)."
+  },
+  {
+   "id": "review-regression-w2:fu1",
+   "status": "no-action",
+   "answer_or_evidence": "A limitation of the blast-radius graph (wrong links, and the Rust host and dev/bridge.ts outside it). The wave covered those files by a manual caller walk, as it says, and the graph is not a shipped artifact. Nothing to answer for the product."
+  },
+  {
+   "id": "review-security-code-w4:fu1",
+   "status": "answered",
+   "answer_or_evidence": "Same as review-highload-w4:fu1: verify-tests-to-run-1.txt now exists with 'exit: 0'. Also r1 findings were re-verified by execution (Wave C/D, recheck-final.json) per journal."
+  },
+  {
+   "id": "review-testing-practices-w1:fu1",
+   "status": "answered",
+   "answer_or_evidence": "Ruled out by the operator. Journal (2026-12-16, review-frontend section): the remaining ledger gaps, including the mutation pass and its follow-ups, were left to `review complete --waive ledger`, and the completion record says the follow-ups were waived with the operator's 'да'. Also journal line 161 'Not run: mutation pass'. Residual risk: gates m01, m06-m08, m14-m16, m18, m20, m23, m28-m37 stay unmeasured; later fix tasks (T15-T23) were proven red by reverting sources instead."
+  },
+  {
+   "id": "review-testing-practices-w1:fu2",
+   "status": "no-action",
+   "answer_or_evidence": "A statement that the reviewer did not run mutation (exec_budget_s 0). Same waiver as fu1; no answer is needed to ship."
+  },
+  {
+   "id": "review-ui-ux-w1:fu1",
+   "status": "defect",
+   "answer_or_evidence": "Real and still present at HEAD, never filed (not among the 179 findings). src/acp/agent-io.ts:119 maps project_session_send to ACP kind 'execute', and apps/desktop/src/session/Approvals.tsx:25 and :282 turn that into the title 'Allow keryx to run a command?' with a terminal icon, although the tool sends text to another project's session. The operator approves a message relay under a shell-command label; trust in the prompt drops, and a real exec approval looks identical.",
+   "fix_sketch": "Map project_session_send to kind 'other' in TOOL_KIND_BY_NAME (agent-io.ts:119), or keep 'execute' and add a title override; add an 'other'-like entry or a per-tool title in Approvals.tsx KIND_COPY / title so it reads 'Allow keryx to send a message to a project?' with a send icon, and show project and text as the primary input (primaryInput already picks the first input field; check it picks `text` or `project`). Update agent-io.test.ts and the Approvals dom test. Check no logic keys off kind 'execute' for this tool (grep toolKindFor consumers) before changing the kind.",
+   "size": "S",
+   "files": [
+    "src/acp/agent-io.ts",
+    "src/acp/agent-io.test.ts",
+    "apps/desktop/src/session/Approvals.tsx",
+    "apps/desktop/src/session/Approvals.dom.test.tsx"
+   ]
+  },
+  {
+   "id": "review-ui-ux-w2:fu1",
+   "status": "answered",
+   "answer_or_evidence": "Done. UX-101 (queued text reported as sent) was fixed in T16 c7a0da41b (r1 F-004): src/acp/assistant-tools.ts description lines 250-253 now define sent:true / sent:false+queued:true / paused:true, and sendResult returns them. r2 F-028 added the paused-queue wording (T19 887118989, T20 b73b90679). Recorded in journal T16 and Review round 2."
+  },
+  {
+   "id": "review-ui-ux-w2:fu2",
+   "status": "no-action",
+   "answer_or_evidence": "Reviewer called it polish and did not file it. Still true at HEAD: apps/desktop/src/assistant/settings/RightsEditor.tsx:150 sets the 'Rights saved' notice and only :130 (start of the next save) clears it; editing the draft does not. Optional one-line fix if wanted: clear the notice in the draft-change handler. Does not block shipping."
+  }
+ ]
+}

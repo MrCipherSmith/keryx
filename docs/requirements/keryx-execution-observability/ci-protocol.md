@@ -24,9 +24,11 @@ from the PR result.
 ## Required CI Jobs
 
 1. `typecheck-and-tests` — typecheck and full tests.
-2. `standard-baseline` — validate current main and publish provenance.
-3. `standard-pr` — validate the PR and classify against baseline.
-4. `metrics-contract` — schema, provenance, latest-pointer, hook, and lightweight-mode tests.
+2. `standard-pr` — validate current main from its own checkout, then the PR
+   from a clean checkout, and classify the PR against that baseline. (Until
+   2026-12-16 the main half was a separate `standard-baseline` job; it was
+   merged to save a queued runner, and both measurements are unchanged.)
+3. `metrics-contract` — schema, provenance, latest-pointer, hook, and lightweight-mode tests.
 
 The normalized comparison step may use:
 

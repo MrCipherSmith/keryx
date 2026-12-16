@@ -17,6 +17,7 @@
 
 import { closeSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
 import path from "node:path";
 
 /** How long a lock may be held before it is treated as abandoned. */
@@ -48,8 +49,19 @@ export interface FileLockOptions {
   waitingMessage?: string;
   /** Override {@link LOCK_TIMEOUT_MS} — a caller on an interactive path must not wait 15s. */
   timeoutMs?: number;
-  /** Override {@link LOCK_STALE_MS} — a short critical section can call its lock abandoned sooner. */
+  /**
+   * Override {@link LOCK_STALE_MS}. Age is the only evidence for this rule: the holder never refreshes its lock, so a
+   * holder still at work past `staleMs` loses the lock. Do not lower it to break a crashed holder sooner; use
+   * {@link breakDeadHolder}, which never overtakes a live one.
+   */
   staleMs?: number;
+  /**
+   * Break a lock at once, before `staleMs`, when its holder is provably gone: the lock names the holder's pid and host,
+   * the host is this one, and no process with that pid exists (flow 542 review, highload F-001; r1 F-065). A holder that is
+   * alive, on another host, or a lock that names no pid (one an older keryx took) keeps the age rule above. Default
+   * `false`: the lock is broken by age alone, as before.
+   */
+  breakDeadHolder?: boolean;
   /**
    * `false`: the lock's directory must already exist and is never created. A
    * missing directory throws its ENOENT at once instead of being waited out —
@@ -65,6 +77,26 @@ export interface FileLockOptions {
 }
 
 /**
+ * What a waiter judged about a contended lock: abandoned by age, or held by a process that no longer exists (the lock
+ * body that named it).
+ */
+type StaleJudgement =
+  | { readonly kind: "age"; readonly dev: number; readonly ino: number; readonly mtimeMs: number; readonly staleMs: number }
+  | { readonly kind: "dead-holder"; readonly dev: number; readonly ino: number; readonly mtimeMs: number; readonly body: string };
+
+/** Whether the lock moved aside is still the one judged, and still breakable. */
+function stillJudged(aside: string, judged: StaleJudgement): boolean {
+  const moved = statSync(aside);
+  // dev+ino alone is not an identity: Linux hands a just-freed inode number straight to the next file created, so a
+  // rival's fresh lock routinely carries the stale lock's inode. The judged lock is also the one with the judged
+  // mtime, and it is still stale; a fresh lock fails both. (ctime is no witness: the rename itself updates it.)
+  if (moved.dev !== judged.dev || moved.ino !== judged.ino || moved.mtimeMs !== judged.mtimeMs) return false;
+  if (judged.kind === "age") return Date.now() - moved.mtimeMs > judged.staleMs;
+  // The body carries the dead holder's nonce, which no other lock ever has.
+  return readFileSync(aside, "utf8") === judged.body;
+}
+
+/**
  * Break the lock judged stale, and only that one (flow 520 T16 B4, the file form of `moveLeaseAside` in `src/lib/fs.ts`).
  * Between the judgement and the removal another waiter may already have broken the same stale lock and taken a fresh
  * one; a blind delete would remove that live lock and let a second holder in. So the lock is renamed aside, and only
@@ -75,7 +107,7 @@ export interface FileLockOptions {
  * and the link-back. The link-back then fails and the moved lock is dropped; its holder's release sees another nonce
  * and leaves the path alone. It needs three waiters on one stale lock inside a few file operations.
  */
-function breakStaleLock(lockPath: string, judged: { dev: number; ino: number; mtimeMs: number }, staleMs: number): void {
+function breakStaleLock(lockPath: string, judged: StaleJudgement): void {
   const aside = `${lockPath}.aside.${process.pid}.${randomUUID()}`;
   try {
     renameSync(lockPath, aside);
@@ -83,17 +115,51 @@ function breakStaleLock(lockPath: string, judged: { dev: number; ino: number; mt
     return; // Someone else already broke or released it.
   }
   try {
-    const moved = statSync(aside);
-    // dev+ino alone is not an identity: Linux hands a just-freed inode number straight to the next file created, so a
-    // rival's fresh lock routinely carries the stale lock's inode. The judged lock is also the one with the judged
-    // mtime, and it is still stale; a fresh lock fails both. (ctime is no witness: the rename itself updates it.)
-    const same = moved.dev === judged.dev && moved.ino === judged.ino && moved.mtimeMs === judged.mtimeMs &&
-      Date.now() - moved.mtimeMs > staleMs;
-    if (!same) linkSync(aside, lockPath);
+    if (!stillJudged(aside, judged)) linkSync(aside, lockPath);
   } catch {
     // The link-back lost to a lock created meanwhile (see the remaining window above).
   }
   rmSync(aside, { force: true });
+}
+
+/** This process's host, as a lock body names it. */
+const HOST = hostname();
+
+/**
+ * The body a holder writes into its lock: its nonce, its pid and its host, one per line. The nonce alone decides
+ * ownership on release; the pid and host let a waiter see that the holder is gone ({@link deadHolderBody}).
+ */
+function lockBody(nonce: string): string {
+  return `${nonce}\n${process.pid}\n${HOST}`;
+}
+
+/** Whether no process with `pid` exists here. Anything but ESRCH (EPERM: it exists under another user) counts as alive. */
+function processGone(pid: number): boolean {
+  if (pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
+/**
+ * The lock's body when it names a holder on this host whose process no longer exists; `undefined` otherwise: a body
+ * with no pid (an older keryx, or a holder between its create and its write), another host, or a live pid. A reused
+ * pid reads as alive, so the mistake this can make is to wait, never to break a live holder's lock.
+ */
+function deadHolderBody(lockPath: string): string | undefined {
+  let body: string;
+  try {
+    body = readFileSync(lockPath, "utf8");
+  } catch {
+    return undefined;
+  }
+  const [nonce, pidText, host] = body.split("\n");
+  if (nonce === undefined || nonce.length === 0 || pidText === undefined || host !== HOST || !/^[1-9]\d*$/.test(pidText)) return undefined;
+  const pid = Number(pidText);
+  return Number.isSafeInteger(pid) && processGone(pid) ? body : undefined;
 }
 
 /**
@@ -108,6 +174,8 @@ class LockAttempt {
   // in while the second is still inside, which is the lost update the lock
   // exists to prevent.
   private readonly nonce = randomUUID();
+  /** What this holder writes into the lock, and what its release looks for. */
+  private readonly body = lockBody(this.nonce);
   private readonly started = Date.now();
   private readonly deadline: number;
   private readonly staleMs: number;
@@ -143,7 +211,7 @@ class LockAttempt {
     let handle: number | null = null;
     try {
       handle = openSync(this.lockPath, "wx", 0o600);
-      writeFileSync(handle, this.nonce, { encoding: "utf8" });
+      writeFileSync(handle, this.body, { encoding: "utf8" });
       return handle;
     } catch (error) {
       if (handle !== null) {
@@ -157,10 +225,11 @@ class LockAttempt {
       if (this.options.createDir === false && (error as NodeJS.ErrnoException).code === "ENOENT") throw error;
     }
     const seen = statSync(this.lockPath, { throwIfNoEntry: false });
-    if (seen !== undefined && Date.now() - seen.mtimeMs > this.staleMs) {
+    const judged = seen === undefined ? undefined : this.judge(seen);
+    if (judged !== undefined) {
       this.options.raceHook?.("stale-judged");
       try {
-        breakStaleLock(this.lockPath, seen, this.staleMs);
+        breakStaleLock(this.lockPath, judged);
       } catch {
         // Someone else broke it first, or we cannot remove it at all; either
         // way pause and retry until the deadline rather than spinning.
@@ -176,6 +245,15 @@ class LockAttempt {
     return null;
   }
 
+  /** The contended lock as breakable, or `undefined` while it must be waited on. */
+  private judge(seen: { dev: number; ino: number; mtimeMs: number }): StaleJudgement | undefined {
+    const identity = { dev: seen.dev, ino: seen.ino, mtimeMs: seen.mtimeMs };
+    if (Date.now() - seen.mtimeMs > this.staleMs) return { kind: "age", ...identity, staleMs: this.staleMs };
+    if (this.options.breakDeadHolder !== true) return undefined;
+    const body = deadHolderBody(this.lockPath);
+    return body === undefined ? undefined : { kind: "dead-holder", ...identity, body };
+  }
+
   release(handle: number): void {
     try {
       closeSync(handle);
@@ -185,7 +263,7 @@ class LockAttempt {
     // Only remove the lock if it is still OURS. If it was broken as stale and
     // retaken, the file now holds someone else's nonce and must be left alone.
     try {
-      if (readFileSync(this.lockPath, "utf8") === this.nonce) {
+      if (readFileSync(this.lockPath, "utf8") === this.body) {
         rmSync(this.lockPath, { force: true });
       }
     } catch {
@@ -201,7 +279,8 @@ export const LOCK_RETRY_MS = 15;
  * Run `fn` while holding an exclusive lock at `lockPath`.
  *
  * A lock older than {@link LOCK_STALE_MS} is treated as abandoned — a process
- * killed mid-write must not wedge every future write.
+ * killed mid-write must not wedge every future write. With `breakDeadHolder`, a
+ * lock whose holder's process is gone is broken at once instead.
  *
  * Returns `null` when the lock could not be taken in time (or, by default, its
  * directory could not be created), which callers surface as a write failure

@@ -31,6 +31,11 @@ describe("Not viewed mark", () => {
     expect(m.notViewedIds([], "/work/a").size).toBe(0);
   });
 
+  test("an answer that is not a list marks nothing", () => {
+    expect(m.notViewedIds(null, "/work/a").size).toBe(0);
+    expect(m.notViewedIds(undefined, "/work/a").size).toBe(0);
+  });
+
   test("a marked session shows the mark; an unmarked one does not", () => {
     const ids = new Set(["s1"]);
     expect(m.showsNotViewed("s1", ids, false, null)).toBe(true);

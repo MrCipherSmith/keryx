@@ -6,8 +6,9 @@
 // and owner-only. A refused edit names the key and leaves the file byte for byte as it was.
 //
 // Only operator commands write here (`keryx assistant config set|set-chat-model`, `telegram set-chat|
-// set-users|set-topic`) and the assistant chat's own model switch; the assistant process reads the file and never
-// writes it.
+// set-users|set-topic`) and the assistant chat's own model switch (src/commands/acp.ts, the one caller that is not an
+// operator verb); the assistant process, and everything in its daemon graph (telegram-config.ts included), reads the
+// file and never imports this module. config-write.test.ts pins the importers (review r1 F-055).
 
 import { isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { withFileLock } from "../lib/file-lock";
@@ -17,6 +18,13 @@ import type { AssistantConfig } from "./types";
 
 /** An interactive command must not wait the default 15 s for a contended lock. */
 const CONFIG_LOCK_TIMEOUT_MS = 5_000;
+/**
+ * A crashed writer's lock is broken at once, by its pid, so a write does not wait 5 s and fail while the lock ages past
+ * the default stale window (review r1 F-065; flow 542 review, highload F-002). A live writer's lock is never broken
+ * early, and a lock that names no pid keeps the default age rule. This also bounds the assistant chat's model switch, which takes this lock
+ * with a blocking wait on the ACP server's thread (src/commands/acp.ts `rememberAssistantChatModel`).
+ */
+const CONFIG_LOCK_OPTIONS = { timeoutMs: CONFIG_LOCK_TIMEOUT_MS, breakDeadHolder: true } as const;
 
 /** `stale`: the edit's precondition found the file changed since the caller read it, so nothing was written. */
 export type SaveConfigResult = { ok: true; config: AssistantConfig } | { ok: false; reason: string; stale?: true };
@@ -28,12 +36,15 @@ export type SaveConfigResult = { ok: true; config: AssistantConfig } | { ok: fal
 export type ConfigPrecondition = (doc: Readonly<Record<string, unknown>>) => string | undefined;
 
 /**
- * The keys `keryx assistant config set` accepts. The Telegram chat and users have verbs of their own.
- * `chat.provider` and `chat.model` are the assistant chat's own model, chosen in Settings → Assistant
- * (review r1 F-064); an empty value means "not chosen". Desktop and the ACP assistant profile use these names.
+ * The keys `keryx assistant config set` accepts. The Telegram chat and users have verbs of their own, and so does the
+ * assistant chat's own model: `chat.provider` and `chat.model` (review r1 F-064) are one pair, written only together by
+ * `config set-chat-model`, because a lone one leaves the chat on a pair nobody chose (review r2 F-014, F-032).
  */
-export const SETTABLE_CONFIG_KEYS = ["deadlineSeconds", "tiers.triage", "tiers.judgement", "telegram.topicName", "chat.provider", "chat.model"] as const;
+export const SETTABLE_CONFIG_KEYS = ["deadlineSeconds", "tiers.triage", "tiers.judgement", "telegram.topicName"] as const;
 export type SettableConfigKey = (typeof SETTABLE_CONFIG_KEYS)[number];
+
+/** The two keys of the chat model pair, which `config set` refuses to write one at a time. */
+const CHAT_PAIR_KEYS: readonly string[] = ["chat.provider", "chat.model"];
 
 export function isSettableConfigKey(value: string): value is SettableConfigKey {
   return (SETTABLE_CONFIG_KEYS as readonly string[]).includes(value);
@@ -93,7 +104,7 @@ export function editAssistantConfigFile(
   } catch {
     return { ok: false, reason: `the directory of ${file} could not be created` };
   }
-  const result = withFileLock(`${file}.lock`, () => editLocked(file, edit, dir, precondition), { timeoutMs: CONFIG_LOCK_TIMEOUT_MS });
+  const result = withFileLock(`${file}.lock`, () => editLocked(file, edit, dir, precondition), CONFIG_LOCK_OPTIONS);
   return result ?? { ok: false, reason: `another write of ${file} holds its lock; try again` };
 }
 
@@ -115,7 +126,7 @@ function typedValue(key: SettableConfigKey, value: string): unknown {
  * A setting a conditional write can expect (review r1 F-011): the `config set` keys and the Telegram chat and users.
  * Each is compared in the words `config show` prints it in, as {@link settingText} gives them.
  */
-export type ExpectableSetting = SettableConfigKey | "telegram.chatId" | "telegram.allowedUserIds";
+export type ExpectableSetting = SettableConfigKey | "telegram.chatId" | "telegram.allowedUserIds" | "chat.provider" | "chat.model";
 
 /** The values a caller read, by setting, in the words {@link settingText} gives ("" for not set). */
 export type ExpectedSettings = Readonly<Partial<Record<ExpectableSetting, string>>>;
@@ -174,6 +185,9 @@ export function expectSettings(expected: ExpectedSettings): ConfigPrecondition {
  * value that differs is refused as `stale` inside the lock.
  */
 export function setAssistantConfigValue(key: string, value: string, dir?: string, expected?: string): SaveConfigResult {
+  if (CHAT_PAIR_KEYS.includes(key)) {
+    return { ok: false, reason: `${key} is not written on its own: the chat's provider and model are one choice; use \`keryx assistant config set-chat-model <provider> <model>\`` };
+  }
   if (!isSettableConfigKey(key)) {
     return { ok: false, reason: `unknown config key "${key}"; settable keys: ${SETTABLE_CONFIG_KEYS.join(", ")}` };
   }
@@ -241,4 +255,32 @@ export function setAssistantTelegramUsers(words: readonly string[], dir?: string
     dir,
     expectedUsers === undefined ? undefined : expectSettings({ "telegram.allowedUserIds": expectedUsers }),
   );
+}
+
+/** The Telegram chat, its allowlist and its topic name, as `telegram set-chat` and Settings give them. */
+export interface AssistantTelegramInput {
+  chatId: number;
+  allowedUserIds: number[];
+  /** Null or absent keeps the default `<hostname> assistant`. */
+  topicName?: string | null;
+}
+
+/**
+ * Write the `telegram` block of `config.json`. The file is edited as it is: the other keys keep their
+ * place, and the result goes through the same closed schema as a load, so a bad value is refused and
+ * the file is not touched (under the same lock as every other config write). `precondition`, when
+ * given, is checked under that lock first: a reason refuses the write as `stale` (review r1 F-011).
+ */
+export function saveAssistantTelegramConfig(
+  input: AssistantTelegramInput,
+  dir?: string,
+  precondition?: ConfigPrecondition,
+): { ok: true } | { ok: false; reason: string; stale?: true } {
+  const saved = editAssistantConfigFile((doc) => {
+    const previous = isRecord(doc["telegram"]) ? doc["telegram"] : {};
+    const telegram: Record<string, unknown> = { ...previous, chatId: input.chatId, allowedUserIds: input.allowedUserIds };
+    if (input.topicName !== undefined) telegram["topicName"] = input.topicName;
+    return { ...doc, telegram };
+  }, dir, precondition);
+  return saved.ok ? { ok: true } : saved;
 }

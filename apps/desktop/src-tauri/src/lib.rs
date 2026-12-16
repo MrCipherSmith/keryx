@@ -201,6 +201,7 @@ pub fn run() {
             review_window::review_close,
             review_window::review_can_comment,
             review_window::review_comment,
+            review_window::review_comment_result,
             review_window::review_owner_state,
             review_window::review_turn_ended,
             flows::flows_create,

@@ -24,6 +24,8 @@ export const DETACHED_REVIEW_GLOBAL = "__KERYX_DETACHED_REVIEW__";
 export const REVIEW_REATTACH_EVENT = "projects://review-reattach";
 /** Sent to the owning project view with a line comment made in its detached window (`COMMENT_EVENT`). */
 export const REVIEW_COMMENT_EVENT = "projects://review-comment";
+/** Sent to a detached window with the owner's answer to the last comment it forwarded (`COMMENT_RESULT_EVENT`). */
+export const REVIEW_COMMENT_RESULT_EVENT = "projects://review-comment-result";
 /** Sent to a detached window with whether its owner's session takes line comments now (`OWNER_STATE_EVENT`). */
 export const REVIEW_OWNER_STATE_EVENT = "projects://review-owner-state";
 /** Sent to a detached window when a turn ended in its owner (`TURN_ENDED_EVENT`). */
@@ -33,6 +35,19 @@ export const REVIEW_TURN_ENDED_EVENT = "projects://review-turn-ended";
 export interface ReviewComment {
   cwd: string;
   comment: LineComment;
+}
+
+/** The owner's answer to a forwarded comment (`CommentResult` in review_window.rs). */
+export interface CommentResult {
+  accepted: boolean;
+  reason: string | null;
+}
+
+/** An answer read from the host; a payload that is not one counts as a refusal. */
+export function decodeCommentResult(value: unknown): CommentResult {
+  if (typeof value !== "object" || value === null) return { accepted: false, reason: null };
+  const reason: unknown = Reflect.get(value, "reason");
+  return { accepted: Reflect.get(value, "accepted") === true, reason: typeof reason === "string" && reason !== "" ? reason : null };
 }
 
 const KINDS: readonly BaseKind[] = ["local", "branch", "pr"];

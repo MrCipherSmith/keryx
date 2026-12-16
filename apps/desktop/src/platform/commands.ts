@@ -5,6 +5,7 @@ import type { Transport } from "../acp/client";
 import type { BaseRef, BlameLines, CompareBases, CompareChanges, FetchPrHead } from "../changes/types";
 import {
   REVIEW_COMMENT_EVENT,
+  REVIEW_COMMENT_RESULT_EVENT,
   REVIEW_OWNER_STATE_EVENT,
   REVIEW_REATTACH_EVENT,
   REVIEW_TURN_ENDED_EVENT,
@@ -457,9 +458,10 @@ export const notViewedList = () => invoke<NotViewedSession[]>("not_viewed_list")
 
 // ---- detached review window (keryx-desktop-change-review R9) ----
 
-/** Open this project view's review in a window of its own at `state`; the window closes with the project.
+/** Open this project view's review in a window of its own at `state` (the label of its window; a view that already has
+ *  one gets it brought forward instead); the window closes with the project.
  *  `canComment`: the view's session takes line comments now (the window's comments come back to it). */
-export const reviewDetach = (state: ReviewPlace, canComment: boolean) => invoke<void>("review_detach", { state, canComment });
+export const reviewDetach = (state: ReviewPlace, canComment: boolean) => invoke<string>("review_detach", { state, canComment });
 
 /** From the detached review window: reopen the review in its project's window at `state`, then close this window. */
 export const reviewReattach = (state: ReviewPlace) => invoke<void>("review_reattach", { state });
@@ -476,6 +478,13 @@ export const reviewCanComment = () => invoke<boolean>("review_can_comment");
 
 /** From the detached review window: add a line comment to its owner's composer. */
 export const reviewComment = (comment: ReviewComment) => invoke<void>("review_comment", { comment });
+
+/** From a project view: whether it added the comment its detached window forwarded (told to that window). */
+export const reviewCommentResult = (accepted: boolean, reason: string | null) => invoke<void>("review_comment_result", { accepted, reason });
+
+/** In the detached window: the owner's answer to the comment it forwarded last (`decodeCommentResult`). */
+export const onReviewCommentResult = (handler: (payload: unknown) => void): Promise<Unlisten> =>
+  isTauri() ? listen<unknown>(REVIEW_COMMENT_RESULT_EVENT, handler) : Promise.resolve(() => {});
 
 /** From a project view: whether its session takes line comments now (told to its detached review windows). */
 export const reviewOwnerState = (canComment: boolean) => invoke<void>("review_owner_state", { canComment });

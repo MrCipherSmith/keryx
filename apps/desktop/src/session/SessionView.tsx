@@ -48,6 +48,7 @@ import {
   openPullRequest,
   projectFiles,
   reviewDetach,
+  reviewCommentResult,
   reviewOwnerState,
   reviewTurnEnded,
   saveChatFile,
@@ -240,6 +241,8 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     if (state.sessionId) void s.refreshTasks(state.sessionId);
   }, [s, state.sessionId]);
   const ready = state.phase === "ready" && state.sessionId !== null && state.held;
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
   const incompatible = s.fatal?.kind === "incompatible" || s.fatal?.kind === "noShell";
 
   const disabledReason =
@@ -310,8 +313,20 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   const run = (line: string, opts: { display?: string; replaceId?: number } = {}) => s.runCommand(line, ui, opts);
   const toast = useToast();
   // "Detach" moves the review view to a window of its own (R9); it stays here when the window could not open.
+  const detaching = useRef(false);
   const detachReview = (place: ReviewPlace) => {
-    reviewDetach(place, ready).then(closeReview, (e) => toast({ level: "error", title: "Could not detach the review", body: errMessage(e) }));
+    if (detaching.current) return;
+    detaching.current = true;
+    reviewDetach(place, readyRef.current)
+      .then(
+        () => {
+          closeReview();
+          // The session may have started or stopped taking comments while the window opened: tell it again.
+          void reviewOwnerState(readyRef.current).catch(() => {});
+        },
+        (e) => toast({ level: "error", title: "Could not detach the review", body: errMessage(e) }),
+      )
+      .finally(() => { detaching.current = false; });
   };
   // The detached review window stays linked to this view: it learns whether the session takes line comments, its
   // comments land in the composer as the view's own do, and a turn that ends here re-reads it.
@@ -320,7 +335,10 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   }, [ready]);
   const addForwardedComment = useRef((_: LineComment) => {});
   addForwardedComment.current = (c: LineComment) => {
-    if (!(handle()?.addLineComment(c) ?? false)) toast({ level: "error", title: "Could not add the review comment", body: "The session cannot take a comment now." });
+    const added = handle()?.addLineComment(c) ?? false;
+    // The detached window keeps the comment's text until it hears this.
+    void reviewCommentResult(added, added ? null : "The session cannot take a comment now.").catch(() => {});
+    if (!added) toast({ level: "error", title: "Could not add the review comment", body: "The session cannot take a comment now." });
   };
   useEffect(() => {
     const off = onReviewComment(commentHandler(cwd, (c) => addForwardedComment.current(c)));

@@ -78,6 +78,30 @@ pub(crate) fn diff_args<'a>(flag: &'a str, base: &'a BaseRef) -> Vec<&'a str> {
     args
 }
 
+/// The base git can diff: on an unborn branch `HEAD` names no commit, so the old side becomes the
+/// empty tree (every tracked file is then an addition). Any other base is returned as it is.
+pub(crate) fn resolve_unborn(
+    base: &BaseRef,
+    head_exists: impl FnOnce() -> Result<bool, String>,
+    empty_tree: impl FnOnce() -> Result<String, String>,
+) -> Result<BaseRef, String> {
+    if base.from_rev != "HEAD" || head_exists()? {
+        return Ok(base.clone());
+    }
+    Ok(BaseRef { from_rev: empty_tree()?, ..base.clone() })
+}
+
+fn resolve_base(top: &Path, base: &BaseRef, path_env: Option<&str>) -> Result<BaseRef, String> {
+    resolve_unborn(
+        base,
+        || Ok(run_git(&["rev-parse", "--verify", "-q", "HEAD"], top, path_env, 1024)?.status.success()),
+        || {
+            let out = run_git(&["hash-object", "-t", "tree", "/dev/null"], top, path_env, 1024)?;
+            if out.status.success() { Ok(out.stdout.trim().to_owned()) } else { Err("git hash-object failed".into()) }
+        },
+    )
+}
+
 fn status_letter(code: &str) -> &'static str {
     match code.chars().next() {
         Some('A' | 'C') => "A",
@@ -172,11 +196,12 @@ fn toplevel(root: &Path, path_env: Option<&str>) -> Result<PathBuf, String> {
 fn list(root: &Path, base: &BaseRef, path_env: Option<&str>) -> Result<(PathBuf, CompareChanges), String> {
     check_base(base)?;
     let top = toplevel(root, path_env)?;
-    let names = run_git(&diff_args("--name-status", base), &top, path_env, LIST_CAP)?;
+    let effective = resolve_base(&top, base, path_env)?;
+    let names = run_git(&diff_args("--name-status", &effective), &top, path_env, LIST_CAP)?;
     if !names.status.success() {
         return Err("git diff failed".into());
     }
-    let numbers = run_git(&diff_args("--numstat", base), &top, path_env, LIST_CAP)?;
+    let numbers = run_git(&diff_args("--numstat", &effective), &top, path_env, LIST_CAP)?;
     if !numbers.status.success() {
         return Err("git diff failed".into());
     }
@@ -218,7 +243,7 @@ fn file_diff(top: &Path, base: &BaseRef, file: &CompareFile, path_env: Option<&s
         }
         o
     } else {
-        let args = tracked_diff_args(base, file);
+        let args = tracked_diff_args(&resolve_base(top, base, path_env)?, file);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let o = run_git(&args, top, path_env, DIFF_CAP + 1)?;
         if !o.status.success() {
@@ -452,7 +477,7 @@ mod tests {
         assert_eq!(files[0].orig_path.as_deref(), Some("old.ts"));
         assert_eq!((files[0].path.as_str(), files[0].status.as_str()), ("new.ts", "R"));
         assert_eq!(files[1].status, "D");
-        let stats = parse_numstat("3\t1\t\0old.ts\0new.ts\0-\t-\timg.png\00\t4\tgone.ts\0");
+        let stats = parse_numstat("3\t1\t\0old.ts\0new.ts\0-\t-\timg.png\x000\t4\tgone.ts\0");
         assert_eq!(stats["new.ts"], (3, 1, false));
         assert_eq!(stats["img.png"], (0, 0, true));
         assert_eq!(stats["gone.ts"], (0, 4, false));
@@ -474,6 +499,31 @@ mod tests {
             assert!(d.too_large && d.text.is_none() && !d.binary, "{path}");
         }
         assert!(diff_listed(root, &b, "ahead1.txt", None).unwrap().text.is_some());
+    }
+
+    #[test]
+    fn git_compare_diff_local_base_on_an_unborn_head_diffs_against_the_empty_tree() {
+        let fx = GitFixture::builder().unborn().build();
+        assert!(!fx.has_ref("HEAD"));
+        let root = fx.work_dir();
+        let got = list_and_remember(root, &local(), None).unwrap();
+        assert_eq!(got.base, local());
+        assert_eq!(got.files.len(), 2, "{:?}", got.files);
+        assert_eq!(counts(find(&got, "added.txt")), ("A", 1, 0, false));
+        assert_eq!(counts(find(&got, "untracked.txt")), ("?", 1, 0, false));
+        assert!(diff_listed(root, &local(), "added.txt", None).unwrap().text.unwrap().contains("+new and staged"));
+        assert!(diff_listed(root, &local(), "untracked.txt", None).unwrap().text.unwrap().contains("+not added"));
+    }
+
+    #[test]
+    fn git_compare_diff_resolve_unborn_leaves_born_and_pinned_bases_alone() {
+        let never = || -> Result<String, String> { panic!("no empty tree needed") };
+        assert_eq!(resolve_unborn(&local(), || Ok(true), never).unwrap(), local());
+        let pinned = base(BaseKind::Branch, "abc1234", WORKTREE);
+        assert_eq!(resolve_unborn(&pinned, || panic!("HEAD not asked"), never).unwrap(), pinned);
+        let unborn = resolve_unborn(&local(), || Ok(false), || Ok("4b825dc642cb6eb9a060e54bf8d69288fbee4904".into())).unwrap();
+        assert_eq!(unborn.from_rev, "4b825dc642cb6eb9a060e54bf8d69288fbee4904");
+        assert_eq!((unborn.kind, unborn.to_rev.as_str()), (BaseKind::Local, WORKTREE));
     }
 
     #[test]

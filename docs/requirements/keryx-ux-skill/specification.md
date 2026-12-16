@@ -1,5 +1,5 @@
 # UX Guidelines Skill — Specification
-Version: 0.2.0
+Version: 0.2.1
 
 Status: `implemented (not yet run in CI)` — the skill exists at
 `src/gdskills/bundled/skills/quality/ux-guidelines/` and is mirrored to
@@ -141,7 +141,7 @@ standalone `review` mode is for an explicit `/ux-guidelines review` only.
 
 ### 4.3 Mode `build`
 
-1. Resolve surface types → load matching `checklists/surface-*.md`.
+1. Read `DESIGN.md` (if any) and `ui-anti-slop.mdc`; their decisions override the corpus. Resolve surface types → load matching `checklists/surface-*.md`.
 2. Emit an **applicable guideline set**: IDs with one-line rule each, grouped by checklist
    section, with `contested` ones marked and their alternative stated.
 3. Hand the set to the implementing skill (`ui-craft` Step 5) or to the user. It does not write

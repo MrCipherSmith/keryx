@@ -22,7 +22,7 @@ pub mod blame;
 pub mod diff;
 pub mod fetch;
 #[cfg(test)]
-mod fixture;
+pub(crate) mod fixture;
 
 use serde::{Deserialize, Serialize};
 
@@ -57,11 +57,6 @@ pub struct BaseRef {
     pub to_rev: String,
 }
 
-/// The answer of every command until its lane implements it.
-pub(crate) fn not_implemented<T>(command: &str) -> Result<T, String> {
-    Err(format!("not implemented: {command}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,10 +69,5 @@ mod tests {
         assert_eq!(serde_json::from_value::<BaseRef>(json).unwrap(), base);
         assert_eq!(serde_json::to_value(BaseKind::Pr).unwrap(), "pr");
         assert_eq!(serde_json::to_value(BaseKind::Local).unwrap(), "local");
-    }
-
-    #[test]
-    fn git_compare_stubs_say_not_implemented() {
-        assert_eq!(not_implemented::<()>("git_blame"), Err("not implemented: git_blame".to_string()));
     }
 }

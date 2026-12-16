@@ -132,7 +132,7 @@ impl AppState {
     /// attached to (`Ok(None)`, nothing is launched), otherwise `launch` runs
     /// as in `start_session` (`Ok(Some(info))`). The check and the launch hold
     /// the key's start lock, so two callers racing get one process between
-    /// them. For the app-wide assistant chat (`assistant_chat::CHANNEL`).
+    /// them. For a process no project view owns (the app-wide assistant chat's).
     pub(crate) fn start_or_attach<T>(
         &self,
         key: &str,
@@ -491,95 +491,41 @@ fn launch_ssh(app: &AppHandle, label: &str, host: &str, cwd: &str) -> Result<(Ar
     Ok((proc, info))
 }
 
-/// The argv of the assistant chat's process: always the assistant profile (flow 541, R20).
-pub(crate) const ASSISTANT_ACP_ARGS: [&str; 3] = ["acp", "--profile", "assistant"];
-
-/// How the assistant chat's keryx is started: the app's bundled executable,
-/// never the project's or PATH's, with its directory first on PATH (like a
-/// bundled project launch), working in the assistant workspace.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AssistantLaunch {
-    pub program: PathBuf,
-    pub args: Vec<String>,
-    /// `~/.keryx/assistant` (keryx's `assistantWorkspaceDir`): `KERYX_HOME`, else `HOME`.
-    pub workspace: PathBuf,
-    pub env: HashMap<String, String>,
+impl StartInfo {
+    /// The start of the executable bundled with the app at `program`, logging to `log_path`: nothing to fall back to.
+    pub(crate) fn bundled(program: &Path, log_path: &Path) -> Self {
+        Self {
+            keryx_path: program.display().to_string(),
+            source: KeryxSource::Bundled,
+            note: None,
+            log_path: log_path.display().to_string(),
+            min_keryx_version: version::MIN_KERYX_VERSION,
+            can_fall_back: false,
+        }
+    }
 }
 
-/// The launch for the assistant chat, from the app's own directory and the
-/// login environment. Refuses when the app has no bundled keryx: the profile
-/// needs the CLI the app ships with (a PATH keryx may predate it).
-pub(crate) fn assistant_launch(exe_dir: Option<&Path>, login_env: &HashMap<String, String>) -> Result<AssistantLaunch, String> {
-    let program = locator::bundled(exe_dir)
-        .ok_or("The assistant chat runs on the keryx bundled with Keryx Desktop, and this app has none. Reinstall Keryx Desktop.")?;
-    let home = ["KERYX_HOME", "HOME"]
-        .iter()
-        .find_map(|key| login_env.get(*key).filter(|v| !v.is_empty()))
-        .ok_or("The assistant workspace cannot be placed: neither KERYX_HOME nor HOME is set.")?;
-    let workspace = Path::new(home).join(".keryx").join("assistant");
-    let mut env = login_env.clone();
-    if let Some(dir) = program.parent() {
-        let inherited = env.get("PATH").map(String::as_str).unwrap_or_default();
-        let paths = std::iter::once(dir.to_owned()).chain(std::env::split_paths(inherited));
-        let joined = std::env::join_paths(paths).map_err(|e| e.to_string())?;
-        env.insert("PATH".into(), joined.to_string_lossy().into_owned());
-    }
-    Ok(AssistantLaunch { program, args: ASSISTANT_ACP_ARGS.iter().map(|a| a.to_string()).collect(), workspace, env })
+/// Where the events of a process no project view owns go (the app-wide assistant chat's, for one): functions of the
+/// feature that owns it, so this host never names that feature and the dependency runs one way (review r1 F-049).
+#[derive(Clone, Copy)]
+pub(crate) struct EventSink {
+    /// An agent line that is not an `fs/*` request the host answers.
+    pub line: fn(&AppHandle, String),
+    pub error: fn(&AppHandle, &str),
+    pub exited: fn(&AppHandle, &Arc<AcpProcess>, ExitPayload),
 }
 
-/// Spawn the assistant chat's keryx; the caller installs it under
-/// `assistant_chat::CHANNEL`. Not a project view: nothing is registered in
-/// `projects`, and its events go to whichever view drives the chat.
-pub(crate) fn launch_assistant(app: &AppHandle) -> Result<(Arc<AcpProcess>, StartInfo), String> {
-    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
-    let spec = assistant_launch(exe_dir.as_deref(), app.state::<AppState>().environment())?;
-    // keryx creates the workspace (owner-only, with its root pin) on the first
-    // `session/new`; the process needs it as its directory before that.
-    create_private_dir(&spec.workspace)
-        .map_err(|e| format!("The assistant workspace {} cannot be created: {e}", spec.workspace.display()))?;
-    let log_path = app.path().app_log_dir().map(|d| d.join("keryx-acp-assistant.log")).map_err(|e| e.to_string())?;
-    let proc = spawn_bridge(
-        app,
-        Route::Assistant,
-        SpawnConfig {
-            program: spec.program.clone(),
-            args: spec.args,
-            cwd: spec.workspace.clone(),
-            env: spec.env,
-            log_path: Some(log_path.clone()),
-            ssh_supervised: false,
-        },
-        Some(FsPool::new(spec.workspace)),
-    )?;
-    let info = StartInfo {
-        keryx_path: spec.program.display().to_string(),
-        source: KeryxSource::Bundled,
-        note: None,
-        log_path: log_path.display().to_string(),
-        min_keryx_version: version::MIN_KERYX_VERSION,
-        can_fall_back: false,
-    };
-    Ok((proc, info))
-}
-
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    if dir.is_dir() {
-        return Ok(());
-    }
-    std::fs::create_dir_all(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(())
+/// Spawn `config` for a process no project view owns: its events go to `sink`, and its `fs/read_text_file` requests
+/// are answered inside `fs_root`. The caller installs it (`AppState::start_or_attach`).
+pub(crate) fn spawn_with_sink(app: &AppHandle, sink: EventSink, config: SpawnConfig, fs_root: PathBuf) -> Result<Arc<AcpProcess>, String> {
+    spawn_bridge(app, Route::Sink(sink), config, Some(FsPool::new(fs_root)))
 }
 
 /// Where a process's events go: the project view that started it, or the
-/// view that drives the app-wide assistant chat at the time of each event.
+/// sink of the feature that owns a process no view owns.
 enum Route {
     View(String),
-    Assistant,
+    Sink(EventSink),
 }
 
 fn spawn_bridge(
@@ -604,7 +550,7 @@ fn spawn_bridge(
                     } else {
                         match &route {
                             Route::View(label) => { let _ = emit_app.emit_to(label.as_str(), "acp://message", line); }
-                            Route::Assistant => crate::assistant_chat::agent_line(&emit_app, line),
+                            Route::Sink(sink) => (sink.line)(&emit_app, line),
                         }
                     }
                 }
@@ -612,14 +558,14 @@ fn spawn_bridge(
                     let message = "keryx sent a message larger than 16 MiB; it was dropped";
                     match &route {
                         Route::View(label) => { let _ = emit_app.emit_to(label.as_str(), "acp://error", message); }
-                        Route::Assistant => crate::assistant_chat::agent_error(&emit_app, message),
+                        Route::Sink(sink) => (sink.error)(&emit_app, message),
                     }
                 }
                 ProcessEvent::Exit { code, stderr_tail } => {
                     let payload = ExitPayload { code, stderr_tail };
                     match &route {
                         Route::View(label) => { let _ = emit_app.emit_to(label.as_str(), "acp://exit", payload); }
-                        Route::Assistant => crate::assistant_chat::agent_exited(&emit_app, proc, payload),
+                        Route::Sink(sink) => (sink.exited)(&emit_app, proc, payload),
                     }
                 }
             }
@@ -903,41 +849,16 @@ mod tests {
         assert!(second.is_stopped(), "app quit stops the assistant chat too");
     }
 
+    /// Review r1 F-049: the process host hands a process's events to the sink its caller passes in, and its code names
+    /// no feature module, so the dependency runs one way (`assistant_chat` -> `bridge`), never back.
     #[test]
-    fn assistant_launch_runs_the_bundled_keryx_with_the_assistant_profile_in_its_workspace() {
-        let app_dir = tempfile::tempdir().unwrap();
-        let bundled = app_dir.path().join(locator::SIDECAR_NAME);
-        std::fs::write(&bundled, "#!/bin/sh\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&bundled, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        // A keryx on PATH (a project's) is never chosen.
-        let path_dir = tempfile::tempdir().unwrap();
-        let env: HashMap<String, String> = [
-            ("HOME".to_string(), "/home/op".to_string()),
-            ("PATH".to_string(), path_dir.path().display().to_string()),
-        ]
-        .into();
-        let launch = assistant_launch(Some(app_dir.path()), &env).unwrap();
-        assert_eq!(launch.program, bundled);
-        assert_eq!(launch.args, vec!["acp", "--profile", "assistant"]);
-        assert_eq!(launch.workspace, Path::new("/home/op/.keryx/assistant"));
-        let path: Vec<PathBuf> = std::env::split_paths(&launch.env["PATH"]).collect();
-        assert_eq!(path[0], app_dir.path(), "the bundled directory comes first on PATH");
-        assert_eq!(path[1], path_dir.path());
-
-        let with_home: HashMap<String, String> = [("HOME".into(), "/home/op".into()), ("KERYX_HOME".into(), "/data/k".into())].into();
-        assert_eq!(assistant_launch(Some(app_dir.path()), &with_home).unwrap().workspace, Path::new("/data/k/.keryx/assistant"));
-    }
-
-    #[test]
-    fn assistant_launch_refuses_without_a_bundled_keryx_or_a_home() {
-        let empty = tempfile::tempdir().unwrap();
-        let env: HashMap<String, String> = [("HOME".to_string(), "/home/op".to_string())].into();
-        assert!(assistant_launch(Some(empty.path()), &env).unwrap_err().contains("bundled"));
-        assert!(assistant_launch(None, &env).unwrap_err().contains("bundled"));
+    fn the_process_host_names_no_feature_module() {
+        let feature = ["assistant", "_chat"].concat();
+        let offending: Vec<&str> = include_str!("bridge.rs")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//") && line.contains(feature.as_str()))
+            .collect();
+        assert!(offending.is_empty(), "bridge.rs code names {feature}: {offending:#?}");
     }
 
     #[test]
