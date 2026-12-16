@@ -271,6 +271,7 @@ function isGitShowReadonlyAllowed(args: readonly string[]): boolean {
     if (arg === "--oneline" || GIT_COSMETIC_FLAGS.has(arg) || GIT_DIFF_FILTER.test(arg)) continue;
     if (arg.startsWith("-")) return false;
     if (arg.includes(":")) return false; // <rev>:<path> blob/tree
+    if (arg.includes("..")) return false; // a range shows every commit in it: no bound
   }
   return hasSummaryFlag;
 }

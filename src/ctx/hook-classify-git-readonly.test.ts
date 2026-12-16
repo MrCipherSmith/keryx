@@ -91,6 +91,8 @@ describe("must-stay-routed git forms are still blocked", () => {
     "git show abc123:package.json",
     "git show abc123:package.json | jq '.scripts'",
     "git show abc123:src/a.ts | rg 'pattern'",
+    "git show --stat main..HEAD", // every commit of the range: no bound on how many
+    "git show --name-only HEAD~50...HEAD",
     "git diff --name-status -p", // a patch rides along
     "git diff --name-only -U5",
     "git diff --name-status --word-diff",
