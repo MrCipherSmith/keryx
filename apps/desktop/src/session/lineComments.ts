@@ -7,6 +7,9 @@ export interface LineComment {
   endLine: number;
   side: "new" | "old";
   text: string;
+  /** Short id of the side's revision (e.g. `1a2b3c4`) when that side is neither the working copy nor HEAD
+   *  (change review bases "Branch" and "PR"). */
+  rev?: string;
 }
 
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
