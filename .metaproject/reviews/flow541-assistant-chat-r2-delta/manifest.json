@@ -6,7 +6,7 @@
   "target": {
     "kind": "report",
     "ref": "170188e4238fa16bfd3d4846eac451d056da0d2f",
-    "head": "887118989"
+    "head": "01b6efbfb19e335701e2d2397d80f0492d549e5f"
   },
   "artifacts": {
     "scope": ".metaproject/reviews/flow541-assistant-chat-r2-delta/scope.md",
@@ -53,8 +53,8 @@
   "report_fields": [
     "evidence-level"
   ],
-  "createdAt": "2026-12-16T07:24:05.278Z",
-  "updatedAt": "2026-12-16T07:24:05.278Z",
+  "createdAt": "2026-12-16T07:59:33.068Z",
+  "updatedAt": "2026-12-16T07:59:33.068Z",
   "flow": {
     "id": "541",
     "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr"

@@ -268,3 +268,38 @@
 - Operator: "Пуш + черновик PR (Recommended)". Pushed; draft PR https://github.com/MrCipherSmith/keryx/pull/1542; flow implemented, owner MrCipherSmith; health PASS; AC1-AC16 confirmed with evidence at ed60d4850 (AC13 notes version 0.3.2; AC15 judged on the T14 live run plus the T15 chat-id fix).
 - check-complete open: PR CI pending; review gate fails because neither ingest-mode package has a research census, reconciled raw observations or dispatch evidence, and `review complete` is operator-only.
 - Metrics: metrics/run-2026-12-16T07-10Z.md.
+- 2026-12-16T07:38:01.195Z - task-added: T21: Fix review-frontend findings: stale config writes, chat-model conflict, restart after unmount, rights scope, rights read cap
+- 2026-12-16T07:38:01.791Z - task-attempt: T21: started (attempt 1) — 541-T21
+- 2026-12-16T07:50:26.860Z - task-done: T21: Fix review-frontend findings: stale config writes, chat-model conflict, restart after unmount, rights scope, rights read cap
+
+## 2026-12-16 — review-frontend, T21 and final recheck
+
+- **Gate blocker found.** `keryx review required` had left out review-frontend: the stack is detected from the root package.json, so the Desktop React code never had that lens. The flow review gate needs both packages readable.
+- **Operator: "Запустить его (Recommended)" (round 2).**
+  - review-frontend ran over the 3 slices of r2-delta: 2 minors, F-048 and F-049.
+  - Re-ingested at 887118989 (49 findings).
+  - research.json built: scope and raw reconciled. One blocker is left: 32 bookkeeping files under .metaproject were never sliced. Only the operator can waive them, at `review complete`.
+- **Operator: "Frontend на весь код, остальное отказом (Recommended)" (round 1).**
+  - review-frontend ran over r1 slices 03/04/05/07/08/09, checked against the current code.
+  - Results: 1 major (F-175, ModelTimingSection writes back config it never re-read, with the same defect at the Telegram topic) and F-176..F-179.
+  - Re-ingested with --max-findings 200, so the 7 findings the cap had dropped are back (179 in all).
+  - The re-ingest wiped the 3 dispositions and 8 premise operator answers. They were restored unchanged from a pre-ingest copy of the package.
+  - Remaining ledger gaps are left to the operator's `review complete --waive ledger` per this decision: 17 follow-ups, mutation pass, testing-practices slice-07 attribution, and frontend slices 07-09, which hold no frontend code.
+- **Operator: "Исправить major + эти minor (Recommended)".** T21 (01b6efbfb):
+  - F-175 and its Telegram-topic site;
+  - r2 F-049, with section-level conflict messages in all four sections;
+  - F-176 restart generation check;
+  - F-177 rights scope reset;
+  - F-178 rights read cap = 4x write cap in Tauri and the dev bridge.
+  - Checks: desktop 2220 pass, build green, cargo test assistant 34 pass, clippy clean.
+  - Worker flagged for the operator:
+    - a conflict reloads the section, replacing the operator's draft; keeping the draft (r2 F-043) is not done;
+    - the Telegram guard now compares only the fields being written.
+- **Final recheck.** Every fixed finding (r1: 26, r2: 15) is being re-verified at 01b6efbfb, so `acted-on` dispositions cite a verified commit.
+- Final recheck at 01b6efbfb19e335701e2d2397d80f0492d549e5f (all verdicts cite it; research-evidence/recheck-01b6efbfb.json in each package):
+  - round 1: 25 refuted, 1 confirmed: F-011, partly fixed. The re-read then write in two calls leaves a race window, and replaceRightsFile has no expected-revision check.
+  - round 2: 13 refuted, 2 confirmed:
+    - F-018: the chat pair is written by two `config set` calls, so a New chat in between reads a mixed pair;
+    - F-049: a conflict still replaces the operator's draft.
+  - The three r2 docs findings (F-005/F-010/F-031) are settled by an executable text check: research-evidence/check_docs.py passes at HEAD and fails at the 77c422b46 control.
+  - Both rounds were re-ingested; round 1's operator premise answers and 3 dispositions were restored from the pre-ingest copy again.

@@ -11,7 +11,7 @@
   "title": "Assistant chat agent: full agent above projects in Desktop, assistant settings tab",
   "status": "implemented",
   "createdAt": "2026-12-15T19:37:54.172Z",
-  "updatedAt": "2026-12-16T07:15:47.046Z",
+  "updatedAt": "2026-12-16T07:50:26.860Z",
   "source": {
     "type": "description",
     "ref": null
@@ -537,6 +537,34 @@
       ],
       "budget": {},
       "disposition": "completed"
+    },
+    {
+      "id": "T21",
+      "title": "Fix review-frontend findings: stale config writes, chat-model conflict, restart after unmount, rights scope, rights read cap",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T07:38:01.791Z",
+            "outcome": "started",
+            "detail": "541-T21"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC10",
+        "AC11",
+        "AC12",
+        "AC16"
+      ],
+      "evidenceRefs": [
+        "01b6efbfb"
+      ],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -892,6 +920,21 @@
       "at": "2026-12-16T07:15:47.046Z",
       "event": "ac-confirmed",
       "detail": "AC16: cd apps/desktop && bun test src/assistant src/shell src/shell/SettingsView.dom.test.tsx: 148 pass 0 fail; full bun test src 2209 pass at ed60d4850 (code = 887118989) (assistant view: update-keryx message, single restart) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-16T07:38:01.195Z",
+      "event": "task-added",
+      "detail": "T21: Fix review-frontend findings: stale config writes, chat-model conflict, restart after unmount, rights scope, rights read cap"
+    },
+    {
+      "at": "2026-12-16T07:38:01.791Z",
+      "event": "task-attempt",
+      "detail": "T21: started (attempt 1) — 541-T21"
+    },
+    {
+      "at": "2026-12-16T07:50:26.860Z",
+      "event": "task-done",
+      "detail": "T21: Fix review-frontend findings: stale config writes, chat-model conflict, restart after unmount, rights scope, rights read cap"
     }
   ],
   "acKinds": {

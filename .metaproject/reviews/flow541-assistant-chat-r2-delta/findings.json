@@ -33,8 +33,8 @@
     "verification": {
       "verdict": "refuted",
       "method": "execution",
-      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f001b.dom.test.ts (verifier-b's f001 harness, real AssistantSettings + real keryx config writers, assertion flipped) -> 2 pass. Control (no chat switch): writes provider+model together, stored anthropic/sonnet. Repro (chat switch to ollama/qwen after the tab loaded, then Chat model=sonnet, Save): writes=[] stored={ollama,qwen} shownAfter=[ollama,qwen]. At 77c422b46 the same scenario wrote only chat.model and stored {ollama,sonnet}. ChatModelSection.save now re-reads, refuses a pair changed since load (reloads the tab, 'Nothing was overwritten') and writes both keys.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd apps/desktop && bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f001b.dom.test.ts (real AssistantSettings + real keryx config writers on a temp dir) -> 2 pass, 0 fail. Repro (chat's rememberAssistantChatModel switches to ollama/qwen after the tab loaded, then Settings changes only Chat model=sonnet and saves): writes=[] stored={provider:ollama,model:qwen}, no mixed pair (at 77c422b46 it wrote only chat.model -> ollama/sonnet). Control: writes chat.provider and chat.model together. Repo tests: cd apps/desktop && bun test src/assistant/settings/AssistantSettings.dom.test.tsx -t 'R2 F-0(01|18|49)' -> 4 pass 0 fail. ChatModelSection.save re-reads config, refuses when either key differs from its baseline, and writes both keys.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -144,7 +144,13 @@
       ],
       "enumeration_method": "keryx ctx rg -n 'queue-full' docs/requirements/keryx-operator-assistant: prd.md R21 and specification.md 155/157; 157 (16 per view) is still correct."
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-005"
+    "global_id": "flow541-assistant-chat-r2-delta#F-005",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: python3 research-evidence/check_docs.py <worktree> -> PASS for F-005 (exit 0); control: the same script over the texts at 77c422b46 (git show into a scratch tree) -> FAIL for F-005 (exit 1). The script asserts the contract words the finding said were missing or wrong in prd.md R21, specification.md 6.2, cli-reference.md and the assistant-tools.ts note. Reading confirms: Read docs/requirements/keryx-operator-assistant/prd.md line 133 (R21) and specification.md lines 157-160 (6.2). Both now say the host answers keryx once per request id, list `cancelled` among the refusal words, and describe the taken-but-unreported text answered after a further 120 s with a JSON-RPC error (code -32000) saying whether it was sent is unknown; spec no longer says 'The client answers'. The quoted seven-word list is gone (keryx ctx rg 'queue-full|cancelled|-32000|120 s' over both files).",
+      "verifier": "flow541-final-recheck"
+    }
   },
   {
     "id": "F-006",
@@ -176,8 +182,8 @@
     "verification": {
       "verdict": "refuted",
       "method": "execution",
-      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f006b.test.ts (f006 adapted: harness passes newSessionModel: () => readAssistantChatChoice(), the wiring acp.ts now adds for profile assistant) -> 1 pass. session 1 test/x; after setAssistantConfigValue chat.model=y 'session 2 (New chat after save) model: test/y' (was test/x at 77c422b46); in-chat pick z carries to session 3 (test/z); a later Settings save of y wins in session 4 (test/y; was test/z). Unadapted f006.test.ts still prints test/x because it does not pass the new option; the production path acp.ts now sets it (site-confirmed in diff 887118989).",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f006b.test.ts (ACP harness with newSessionModel: () => readAssistantChatChoice(), the option src/commands/acp.ts:634 now passes for --profile assistant) -> 1 pass: session 1 test/x; after setAssistantConfigValue chat.model=y, 'session 2 (New chat after save) model: test/y'; in-chat pick z carries to session 3; a later save of y wins in session 4 (test/y). Repo tests: bun test src/acp/server-remember-model.test.ts -t 'newSessionModel|a save made while the process runs|an in-chat pick carries over' -> 5 pass 0 fail. The selection is now read per session/new, so 'Saving takes effect on the chat's next session' holds.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -285,7 +291,13 @@
     },
     "degradation_class": "diff-vs-description",
     "evidence_kind": "base-diff",
-    "global_id": "flow541-assistant-chat-r2-delta#F-010"
+    "global_id": "flow541-assistant-chat-r2-delta#F-010",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: python3 research-evidence/check_docs.py <worktree> -> PASS for F-010 (exit 0); control: the same script over the texts at 77c422b46 (git show into a scratch tree) -> FAIL for F-010 (exit 1). The script asserts the contract words the finding said were missing or wrong in prd.md R21, specification.md 6.2, cli-reference.md and the assistant-tools.ts note. Reading confirms: keryx ctx rg -n 'queue-full|cancelled|-32000|120 s|45 s|queued behind|paused' over spec, prd, docs/docs/cli-reference.md and src/acp/assistant-tools.ts, then read the hits: spec 6.2 (157-160), PRD R21 and cli-reference 607-622 carry `cancelled`, the -32000 unknown-outcome error, the 45 s + 120 s wait, and queueing whenever the turn slot is held (a turn, /compact, or a load). assistant-tools.ts sendResult note is now 'waits in the queue ... until that session is free (its running turn or command ends)'; 'queued behind the running turn' no longer appears.",
+      "verifier": "flow541-final-recheck"
+    }
   },
   {
     "id": "F-011",
@@ -406,8 +418,8 @@
     "verification": {
       "verdict": "refuted",
       "method": "execution",
-      "evidence": "cd apps/desktop/src-tauri && cargo test --offline assistant -> 32 passed 0 failed, incl. assistant_ended_process_withdraws_its_untaken_sends (after ended(): take_delivery None, waiter answered 'cancelled:', finish_send None even after relaunch), assistant_relaunch_withdraws_the_last_process_untaken_sends (take_delivery None, waiter cancelled), assistant_taken_delivery_is_dropped_with_the_process_that_asked (delivery_wanted false after ended, finish_delivery refused). Relied on those new tests (the verifier-b crate copy was deleted); they assert the exact outcomes that were wrong at 77c422b46 (take_delivery = Some, no cancelled answer). Dev bridge mirror not re-executed.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd apps/desktop/src-tauri && cargo test --offline assistant -> 34 passed, 0 failed, incl. assistant_ended_process_withdraws_its_untaken_sends, assistant_relaunch_withdraws_the_last_process_untaken_sends, assistant_send_still_opening_when_the_process_ends_queues_nothing, assistant_taken_delivery_is_dropped_with_the_process_that_asked (each asserts the outcome that was wrong before: after ended()/relaunch take_delivery is None and the waiter is answered 'cancelled:'; a taken delivery is no longer wanted). Desktop: bun test src/assistant -> 93 pass 0 fail (sendToProject.test.ts F-015 delivery_wanted case). Dev bridge mirror checked by inspection: dev/bridge.ts endAssistantSends() withdraws every inFlight send and finishes every delivery, called in assistantChatStop (776), the proc exit handler (737) and before inFlight.clear() at launch (698); not executed.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -469,7 +481,7 @@
     "evidence": "The picker clears the model draft when the provider changes (`edit(\"chat.model\", \"\")`), so a provider switch is saved as provider=X, then model=\"\". Between the two, config.json holds X with the old model. The ACP side already writes both keys in one locked edit (`rememberAssistantChatModel`).",
     "confidence": "medium",
     "file": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
-    "line": 123,
+    "line": 128,
     "quote": "    const order: ChatConfigKey[] = provider === \"\" ? [\"chat.model\", \"chat.provider\"] : [\"chat.provider\", \"chat.model\"];",
     "locator": {
       "state": "derived",
@@ -477,7 +489,13 @@
       "reported_line": null
     },
     "dedupe_key": "assistant-chat-model-pair-non-atomic",
-    "global_id": "flow541-assistant-chat-r2-delta#F-018"
+    "global_id": "flow541-assistant-chat-r2-delta#F-018",
+    "verification": {
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd apps/desktop && bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f018.dom.test.ts (real AssistantSettings + real keryx config writers; after each configSet it calls readAssistantChatChoice, the reader acp.ts now runs on every session/new) -> 2 pass. Saving anthropic/opus -> ollama/qwen: midSave after the chat.provider write = 'ollama/opus', a pair nobody chose, so a New chat or attach in that window starts on it. Settings still writes the pair as two separate `config set` calls (ChatModelSection.writePair) and there is no pair-write verb (keryx ctx rg 'set-chat|chat-model' found none). Fixed part: when the second write is refused the first key is put back (stored stays anthropic/opus in the second scenario; repo test 'R2 F-018: a model refused after a new provider was saved puts the saved provider back' passes). Remaining: the window between the two writes, now read on every session/new, and a failed put-back.",
+      "verifier": "flow541-final-recheck"
+    }
   },
   {
     "id": "F-019",
@@ -489,7 +507,7 @@
     "evidence": "TelegramSection.tsx:144 re-read, then the `saveChatAndUsers` step writes chat id and users together through `telegram set-chat`.",
     "confidence": "high",
     "file": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
-    "line": 144,
+    "line": 160,
     "quote": "      const current = await readConfig();",
     "locator": {
       "state": "derived",
@@ -534,8 +552,8 @@
     "verification": {
       "verdict": "refuted",
       "method": "execution",
-      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f020.test.ts (unchanged) -> control passes, repro test fails on its defect assertion: 'request on disk has a deadline field: [deadlineMs]'; escalatePending({deadlineMs:600000}) -> 'posted: [] expired: [r1] record.deadlineMs: undefined', so a raised live deadline no longer posts a request whose session already fell back at its own asked deadline. At 77c422b46: posted [r1], press accepted, answered by operator.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f020.test.ts (original repro, unchanged assertions) -> control passes, repro fails on its defect assertion: request on disk now carries ['deadlineMs']; escalatePending({deadlineMs:600000}) -> 'posted: [] expired: [\"r1\"]', so a row whose session fell back at its asked 300 ms is not posted after a raise (at 77c422b46 it was posted and a press was accepted). Repo tests: bun test src/assistant/telegram-live-fake.test.ts src/assistant/chat-relay.test.ts -t F-020 -> 5 pass 0 fail; full bun test src/assistant src/commands/acp.test.ts src/acp/assistant-tools.test.ts src/acp/server-remember-model.test.ts -> 363 tests, 0 fail. escalation.ts:582 uses rowDeadlineMs(row, live) = min(request.deadlineMs, live).",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -581,8 +599,8 @@
     "verification": {
       "verdict": "refuted",
       "method": "execution",
-      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f021.test.ts (unchanged) -> part A fails on its defect assertion: 5 calls x 2 hung paths: 'checks started for the 2 hung paths over 5 calls: 2 still in flight: 2' (was 10/10 at 77c422b46); rows still [a,b active; c stale] so the tool still answers. checkOnce memoises the in-flight check per checker+path in assistant-project-refresh.ts, so a non-answering path holds at most one pool worker. Pool-starvation premise (part B) not re-run: it only amplified the 10 abandoned checks, which no longer occur.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f021.test.ts (original part-A repro, unchanged) -> fails on its defect assertion: 'checks started for the 2 hung paths over 5 calls: 2 still in flight: 2' (expected 10 for the defect, received 2); rows still [a,b active; c stale] so the tool keeps answering. Repo tests: bun test src/acp/assistant-tools.test.ts -t 'no second check|fresh state|last recorded state' -> 3 pass 0 fail. assistant-project-refresh.ts remembers the in-flight check per path and its header now says a non-answering path holds at most one worker. Per-call concurrency cap/cooldown (optional parts of the suggestion) not added; the accumulation the finding describes is gone.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "downgraded",
@@ -702,7 +720,7 @@
     "evidence": "components.css `.select-compact { height: 28px; padding: 0 24px 0 8px; ... font-size: var(--fs-md); max-width: 180px; }`, and `.field select { width: 100% }` does not lift max-width. ChatModelSection.tsx uses both selects with className=\"select-compact\". App.tsx `reviewModels`: `[{ provider, model, label: option.name }]`. Not measured, for the probe limitation named in LY-001. Settle it by rendering Settings -> Assistant in a project window at the 720px window floor with the longest model name keryx lists, and reading the select's clientWidth and scrollWidth.",
     "confidence": "medium",
     "file": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
-    "line": 162,
+    "line": 167,
     "quote": "className=\"select-compact\" value={draft[\"chat.model\"]}",
     "locator": {
       "state": "derived",
@@ -721,7 +739,7 @@
     "evidence": "useAssistantChat.ts newChat (head lines ~380-406): guard before `await client.request(\"session/new\", ...)`, no re-check after; sendPrompt (409-443) guards only `l.turn` and `convs[sessionId]?.busy`; AssistantView passes `canStartNewChat` only to the New chat button; AssistantChat.tsx wires `onSend={(text) => chat.submit(text)}` with no busy gate.",
     "confidence": "medium",
     "file": "apps/desktop/src/assistant/useAssistantChat.ts",
-    "line": 388,
+    "line": 393,
     "quote": "if (startingChat.current || !client || !l.initialized || l.turn || (previous && winRef.current.convs[previous]?.busy)) return false;",
     "locator": {
       "state": "derived",
@@ -739,8 +757,8 @@
     "verification": {
       "verdict": "refuted",
       "method": "execution",
-      "evidence": "cd apps/desktop && bun test src/assistant/AssistantChat.dom.test.tsx -> 18 pass 0 fail, incl. 'R2 F-027: while New chat waits for session/new the composer is held and says so; the next message goes to the new chat' (composer disabled, placeholder 'Starting a new chat', prompts stay ['old topic'], promptSessions ['chat-1','chat-2']) and 'a queue resumed while New chat waits ... sends nothing into the old session'. These are the repo's own tests of the same scenario as the r2 repro (hold on session/new, type + Enter), which at 77c422b46 sent 'sent during new chat' into chat-1 and lost it from the view. My scratch f027 harness was not recreated (copied desktop src removed).",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd apps/desktop && bun test src/assistant/AssistantChat.dom.test.tsx -t F-027 -> 2 pass 0 fail ('R2 F-027: while New chat waits for session/new the composer is held and says so; the next message goes to the new chat' and 'R2 F-027: a queue resumed while New chat waits for session/new sends nothing into the old session'); bun test src/assistant -> 93 pass 0 fail. These hold session/new and send, the finding's reported steps; nothing reaches the old session.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -783,8 +801,8 @@
     "verification": {
       "verdict": "refuted",
       "method": "execution",
-      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f028b.test.ts (f028 adapted to the new DeliverySurface: stillWanted, queuePaused; assertions now expect the truthful answer) -> 1 pass. Desktop answers {sessionId:s1,queued:true,paused:true}; keryx tool result to the model: paused:true, note 'waits in the paused queue ... not sent until the operator resumes that project's queue'. The paused queue still does not drain at turn end (pendingQueueSend null; control unpaused returns the item), but the model is no longer told 'sent when that turn ends'. Also cargo test assistant_text_queued_into_a_paused_queue_is_answered_paused passes. Note: the defect is closed by reporting it, not by draining the paused queue.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f028b.test.ts -> 1 pass: Desktop answers {sessionId:s1,queued:true,paused:true}; keryx tool result to the model is sent:false, queued:true, paused:true with note 'waits in the paused queue ... not sent until the operator resumes that project's queue'; the unpaused note now says it waits 'until that session is free (its running turn or command ends)', not 'behind the running turn'. Repo tests: bun test src/acp/assistant-tools.test.ts -t 'paused queue|paused queue means|stays sent: true' -> 3 pass; cargo test assistant_text_queued_into_a_paused_queue_is_answered_paused passes. The paused queue still does not drain at turn end (control in f028b), but the model is no longer told it is sent when the turn ends, which was the defect; the suggested fix allowed reporting it.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -813,7 +831,13 @@
     "quote_unlocated": {
       "reason": "absent"
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-029"
+    "global_id": "flow541-assistant-chat-r2-delta#F-029",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f020.test.ts -> the request written at ask time carries deadlineMs ('request on disk has a deadline field: [\"deadlineMs\"]') and escalatePending with a raised live deadline expires the row instead of posting it; bun test src/assistant/telegram-live-fake.test.ts src/assistant/chat-relay.test.ts -t F-020 -> 5 pass. The record comment (escalation.ts:225-228) now says the value is the deadline the session stamped when it asked, or the post-time config value when shorter or when the row has none; callbacks isExpired takes the shorter of this and the live value (callbacks.ts:178-179). The false invariant and the window are gone.",
+      "verifier": "flow541-final-recheck"
+    }
   },
   {
     "id": "F-030",
@@ -854,7 +878,13 @@
     "quote_unlocated": {
       "reason": "absent"
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-031"
+    "global_id": "flow541-assistant-chat-r2-delta#F-031",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: python3 research-evidence/check_docs.py <worktree> -> PASS for F-031 (exit 0); control: the same script over the texts at 77c422b46 (git show into a scratch tree) -> FAIL for F-031 (exit 1). The script asserts the contract words the finding said were missing or wrong in prd.md R21, specification.md 6.2, cli-reference.md and the assistant-tools.ts note. Reading confirms: Read docs/requirements/keryx-operator-assistant/prd.md line 133 (R21): the refusal words now are `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`, `cancelled` (keryx withdrew the send before a session took the text), `closed` and `timeout`, and it says a text taken but not reported on within a further 120 s is answered with a JSON-RPC error (code -32000) whose message says whether it was sent is unknown, never that nothing was sent.",
+      "verifier": "flow541-final-recheck"
+    }
   },
   {
     "id": "F-032",
@@ -885,7 +915,7 @@
     "evidence": "apps/desktop/dev/bridge.ts: announceAttention() is called in the stdout pump after trackAgentLine for each line; assistantAttentionNow() iterates assistantChat.pending.values() and parses each. Compare src-tauri assistant_chat.rs PendingRequest.method / operator_requests().",
     "confidence": "medium",
     "file": "apps/desktop/dev/bridge.ts",
-    "line": 609,
+    "line": 610,
     "quote": "if ((JSON.parse(line) as Json).method !== SEND_TO_PROJECT) pending++;",
     "locator": {
       "state": "derived",
@@ -933,7 +963,13 @@
     "quote_unlocated": {
       "reason": "absent"
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-035"
+    "global_id": "flow541-assistant-chat-r2-delta#F-035",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f021.test.ts -> 5 calls x 2 hung paths start only 2 checks (2 in flight), down from 10, so parked workers are bounded to one per unreachable path; bun test src/acp/assistant-tools.test.ts -t 'no second check|fresh state|last recorded state' -> 3 pass 0 fail ('a path whose check is still in flight gets no second check, however many calls arrive'). Implemented as the suggested module-level in-flight map in src/acp/assistant-project-refresh.ts.",
+      "verifier": "flow541-final-recheck"
+    }
   },
   {
     "id": "F-036",
@@ -983,8 +1019,8 @@
     "verification": {
       "verdict": "refuted",
       "method": "execution",
-      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f037.test.ts (unchanged) -> the two defect assertions fail, control passes. rememberModelFor('assistant') then restart: 'make calls: [{name:deepseek,model:deepseek-chat,baseUrl:https://deepseek.internal.example}]' (baseUrl undefined at 77c422b46); same-provider case with saved baseUrl and chat.provider deepseek: baseUrl now passed. savedEndpointFor in commands/acp.ts resolves baseUrls[provider] ?? saved baseUrl, --base-url still wins.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f037.test.ts (original repro, unchanged) -> both defect assertions fail: after rememberModelFor('assistant') + restart, make calls [{name:deepseek,model:deepseek-chat,baseUrl:https://deepseek.internal.example}] (undefined at 77c422b46); same-provider case also passes the saved baseUrl. Repo tests: bun test src/commands/acp.test.ts -t 'restarts on that endpoint|runs on the shell's saved endpoint|another provider's saved endpoint|readAssistantChatChoice gives' -> 4 pass 0 fail. savedEndpointFor (acp.ts:135) resolves baseUrls[provider] ?? saved baseUrl for the same provider; --base-url still wins; readAssistantChatChoice carries it per session.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -1060,7 +1096,7 @@
     "evidence": "The F-006..F-009 test asserts one forward and one answer, but the rules that make that true (a request in flight is not handed to the taking view, a request id runs once, the host settles and deletes the pending entry) are implemented inside the test's own FakeAssistant (`inFlight`, `settled`, the filter above, `this.pending.delete(key)`). The real counterpart is the Rust `claim_send`, covered by cargo tests outside this slice. The DOM test therefore pins only the client's half (passes the request id, writes no answer, forwards what it is handed). Its closing negative check waits a fixed 20 ms (line 398), where tdd-workflow asks for a wait on a state.",
     "confidence": "low",
     "file": "apps/desktop/src/assistant/AssistantChat.dom.test.tsx",
-    "line": 136,
+    "line": 140,
     "quote": "pendingRequests: [...this.pending].filter(([id]) => !this.inFlight.has(id)).map(([, line]) => line)",
     "locator": {
       "state": "derived",
@@ -1079,7 +1115,7 @@
     "evidence": "The count pins how many times the editor re-reads the config (load, two re-reads before chat id writes, one read back). It is the F-011 mechanism, but a harmless extra or dropped re-read breaks it, while the F-011 behaviour is already pinned by the two dedicated tests. Also: round-1 F-018, F-019 and F-020 have no regression test in slice-02; they depend on the Rust host tests, which this slice does not contain.",
     "confidence": "medium",
     "file": "apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx",
-    "line": 379,
+    "line": 386,
     "quote": "expect(cli.count(\"configShow\")).toBe(4);",
     "locator": {
       "state": "derived",
@@ -1098,7 +1134,7 @@
     "evidence": "TelegramSection.tsx save(): on `normal(field, now[field]) !== normal(field, baseline[field])` it runs `setDraft(now); setBaseline(now);` then the 'They are reloaded: check them and save again' error. RightsEditor.tsx save(): on `revisionOf(current) !== revisionOf(view)` it calls `await read()`, and `read` does `setView(next); setSaved(loaded); setDraft(loaded);`. The reason in the comments (avoid overwriting another editor's change, review r1 F-011) is served by the refusal itself; discarding the draft is not needed for it (shared law 4 read).",
     "confidence": "high",
     "file": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
-    "line": 152,
+    "line": 168,
     "quote": "        setDraft(now);\n        setBaseline(now);",
     "locator": {
       "state": "derived",
@@ -1151,12 +1187,15 @@
     "evidence": "TelegramSection.tsx save(): `setErrors({ chat: \"The saved Telegram settings could not be re-read, so nothing was changed. Retry.\" })` and `setErrors({ chat: \"The Telegram settings changed elsewhere ...\" })`; the conflict test covers chat, users and topic. SettingsField.tsx passes `aria-invalid: true` to the control whenever `error` is set and renders the error with role=\"alert\". components.css: `.field [aria-invalid=\"true\"] { border-color: var(--danger); }`.",
     "confidence": "high",
     "file": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
-    "line": 154,
+    "line": null,
     "quote": "        setErrors({ chat: \"The Telegram settings changed elsewhere (another window or the CLI) since this tab loaded. They are reloaded: check them and save again. Nothing was overwritten.\" });",
     "locator": {
-      "state": "derived",
-      "method": "exact",
+      "state": "unlocatable",
+      "reason": "the quote does not appear in the file",
       "reported_line": null
+    },
+    "quote_unlocated": {
+      "reason": "absent"
     },
     "dedupe_key": "telegram-section-conflict-on-chat-field",
     "global_id": "flow541-assistant-chat-r2-delta#F-045"
@@ -1171,7 +1210,7 @@
     "evidence": "ChatModelSection.tsx help paragraph; useAssistantChat.ts connect loads `host.sessions.read()` and newChat is the only path to session/new besides a forgotten session (F-079 evidence). The keryx side that reads chat.provider/chat.model at session start is in slice-03 and was not read here.",
     "confidence": "medium",
     "file": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
-    "line": 141,
+    "line": 146,
     "quote": "Saving takes effect on the chat's next session.",
     "locator": {
       "state": "derived",
@@ -1190,7 +1229,7 @@
     "evidence": "useAssistantChat.ts: `setNewChatBusy(true)` around `client.request(\"session/new\", ...)`; AssistantView.tsx renders the same 'New chat' content in every state. Timing of session/new not measured (no render, no live run).",
     "confidence": "medium",
     "file": "apps/desktop/src/assistant/useAssistantChat.ts",
-    "line": 566,
+    "line": 571,
     "quote": "    canStartNewChat: status.kind === \"ready\" && !state.busy && !newChatBusy,",
     "locator": {
       "state": "derived",
@@ -1209,7 +1248,7 @@
     "evidence": "useAssistantChat.ts:388 `if (startingChat.current || !client || !l.initialized || l.turn || (previous && winRef.current.convs[previous]?.busy)) return false;` does not check the queue. useAssistantChat.ts:396-399 calls `dialogs.dropSession(previous); dispatch({ t: \"removed\", sessionId: previous });`. reducer.ts:1174 `const { [a.sessionId]: _gone, ...convs } = state.convs;` drops the conversation and its queue. useAssistantChat.ts:566 `canStartNewChat: status.kind === \"ready\" && !state.busy && !newChatBusy`. AssistantChat.dom.test.tsx:636-653 queues 'after stop', stops, runs New chat, resumes the queue and expects only ['chat-1']; nothing in it checks what happened to the queued text. Checked at 887118989. Round-2 F-044 is about the lost transcript; the unsent queued input is a separate loss that F-044 does not cover.",
     "confidence": "high",
     "file": "apps/desktop/src/assistant/useAssistantChat.ts",
-    "line": 398,
+    "line": 403,
     "quote": "dispatch({ t: \"removed\", sessionId: previous });",
     "locator": {
       "state": "derived",
@@ -1228,13 +1267,19 @@
     "evidence": "ChatModelSection.tsx:110 `setErrors({ \"chat.provider\": \"The saved chat model could not be re-read, so nothing was changed. Retry.\" });`. ChatModelSection.tsx:114-117: `setDraft(now); setBaseline(now); setErrors({ \"chat.provider\": \"The chat model changed elsewhere ...`. TelegramSection.tsx save() has the same shape (`setDraft(now); setBaseline(now); setErrors({ chat: ... })`). That one is already reported as r2 F-043/F-045, which name only TelegramSection and RightsEditor. Present at 887118989.",
     "confidence": "high",
     "file": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
-    "line": 114,
+    "line": 119,
     "quote": "if (FIELDS.some(({ key }) => now[key] !== baseline[key])) {",
     "locator": {
       "state": "derived",
       "method": "exact",
       "reported_line": 114
     },
-    "global_id": "flow541-assistant-chat-r2-delta#F-049"
+    "global_id": "flow541-assistant-chat-r2-delta#F-049",
+    "verification": {
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd apps/desktop && bun test /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r2/f001b.dom.test.ts -> in the conflict scenario the operator picked Chat model=sonnet (shownBefore [anthropic,opus]), the save was refused, and the fields show [ollama,qwen] afterwards: the pick is replaced. ChatModelSection.tsx:119-121 still does setDraft(now) on a conflict. Part (2) is fixed: bun test src/assistant/settings/AssistantSettings.dom.test.tsx -t 'R2 F-0(01|18|49)' -> 4 pass, incl. 'R2 F-049: a chat model conflict and a failed re-read are section alerts, never an error of the Chat provider field' (SectionError under Save). Remaining: part (1), keep the operator's draft on a conflict. T21.result.json noticed_not_touched and journal.md:296 record it as not done.",
+      "verifier": "flow541-final-recheck"
+    }
   }
 ]

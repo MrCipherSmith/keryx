@@ -1,43 +1,43 @@
 {
   "version": 1,
-  "refreshedAt": "2026-12-16T07:24:16.315Z",
-  "prHead": "88711898932517524cf60624129a8c9942f36560",
+  "refreshedAt": "2026-12-16T07:59:46.781Z",
+  "prHead": "01b6efbfb19e335701e2d2397d80f0492d549e5f",
   "headSource": "input",
   "base": "170188e4238fa16bfd3d4846eac451d056da0d2f",
   "baseSource": "target-ref",
-  "graphCommit": "88711898932517524cf60624129a8c9942f36560",
+  "graphCommit": "01b6efbfb19e335701e2d2397d80f0492d549e5f",
   "graph": {
     "status": "ok",
-    "commit": "88711898932517524cf60624129a8c9942f36560",
-    "builtAt": "2026-12-16T06:49:49.915Z",
-    "nodes": 5277,
-    "edges": 21278
+    "commit": "01b6efbfb19e335701e2d2397d80f0492d549e5f",
+    "builtAt": "2026-12-16T07:58:25.298Z",
+    "nodes": 5279,
+    "edges": 21280
   },
   "wiki": {
     "status": "ok",
-    "commit": "0d117799604667c1fa2ca3a71617cdfb5f464ae1",
-    "builtAt": "2026-12-16T07:24:16.266Z",
+    "commit": "01b6efbfb19e335701e2d2397d80f0492d549e5f",
+    "builtAt": "2026-12-16T07:59:46.753Z",
     "pagesRefreshed": 20,
     "pagesStaleProse": 31,
     "written": false,
     "divergence": {
-      "state": "differs",
-      "workingCopyCommit": "0d117799604667c1fa2ca3a71617cdfb5f464ae1",
-      "prHead": "88711898932517524cf60624129a8c9942f36560",
-      "commitsBetween": 2,
+      "state": "none",
+      "workingCopyCommit": "01b6efbfb19e335701e2d2397d80f0492d549e5f",
+      "prHead": "01b6efbfb19e335701e2d2397d80f0492d549e5f",
+      "commitsBetween": 0,
       "changedPaths": []
     }
   },
   "memory": {
     "status": "ok",
-    "commit": "0d117799604667c1fa2ca3a71617cdfb5f464ae1",
-    "builtAt": "2026-12-16T07:24:16.315Z",
+    "commit": "01b6efbfb19e335701e2d2397d80f0492d549e5f",
+    "builtAt": "2026-12-16T07:59:46.781Z",
     "entries": 61,
     "divergence": {
-      "state": "differs",
-      "workingCopyCommit": "0d117799604667c1fa2ca3a71617cdfb5f464ae1",
-      "prHead": "88711898932517524cf60624129a8c9942f36560",
-      "commitsBetween": 2,
+      "state": "none",
+      "workingCopyCommit": "01b6efbfb19e335701e2d2397d80f0492d549e5f",
+      "prHead": "01b6efbfb19e335701e2d2397d80f0492d549e5f",
+      "commitsBetween": 0,
       "changedPaths": []
     }
   }

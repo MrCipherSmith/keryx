@@ -4,7 +4,7 @@ target: report
 ref: 2fb767a16c6c571836fd94727429693900f66730
 mode: ingest
 flow: 541 (explicit-flow-id)
-created_at: 2026-12-16T07:34:00.751Z
+created_at: 2026-12-16T07:57:48.340Z
 context_mode: light
 
 ## Stage counts
@@ -29,20 +29,22 @@ _the pre-filter ran and dropped nothing_
 ### Refuted by the verifier
 
 verification_mode: annotate
-claims_received: 22
-claims_applied: 22
+claims_received: 29
+claims_applied: 29
 claims_rejected: 0
 verdicts_capped_to_unverifiable: 0
-confirmed: 21
-refuted: 0
-unverifiable: 1
-unverified: 157
+confirmed: 4
+refuted: 25
+unverifiable: 0
+unverified: 150
 
 ### Retained
 
 findings_in: 179
 findings_removed_by_verifier: 0
 findings_retained: 179
+
+`annotate` records verdicts and removes nothing: 25 finding(s) are marked refuted and still reported.
 
 ### Verification claims discarded
 

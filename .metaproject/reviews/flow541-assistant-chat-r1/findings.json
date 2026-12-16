@@ -29,10 +29,10 @@
     "evidence_kind": "consumer-trace",
     "global_id": "flow541-assistant-chat-r1#F-001",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/press-then-sweep.test.ts -t 'press-then-sweep' (cwd worktree) -> 1 pass. Scenario: relay row escalated to FakeBotApi, chat answers (row dropped answered-in-chat), operator presses Allow BEFORE any sweep (handleCallback edits the message, closedAt stays undefined), then 5 sweeps on the same handler. Printed: 'sweep settledInChat reports: [[],[],[],[],[]]', 'editMessageText calls over 5 sweeps: 5 | successful edits added: 0', 'events: [\"edit-failed\" x5]', 'closedAt after sweeps: undefined', and a fresh handler (restart) issued a 6th failing edit. FakeBotApi throws 400 'message is not modified' for the identical text (fake-bot-api.ts:713-714). Control: the shipped suite bun test src/assistant/chat-relay.test.ts -> 13 pass, 0 fail (sweep-first order marks once, which is why it does not see this). No live Telegram call was made.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test src/assistant/chat-relay.test.ts -t 'F-001' (cwd worktree) -> 5 pass 0 fail (describe 'F-001/F-002: closing a settled chat row's message is bounded': press before sweep, 'message is not modified', 'message to edit not found', lasting network failure capped at MAX_CLOSE_ATTEMPTS across a restart, transient failure that clears); whole files chat-relay + telegram-live-fake + assistant-tools + cli.test -> 169 pass 0 fail. Throwaway: the original verifier scenario copied to /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r1a/press-then-sweep.test.ts, bun test -> press first then 5 sweeps prints 'after press: ... closedAt 2026-12-16T07:52:53.798Z', 'editMessageText calls over 5 sweeps: 0', 'events: []', restarted handler sweep -> 0 edit calls (its old defect assertion expect(5) now fails with 0). callbacks.ts:188-200 classifies the closing edit (isNotModified -> 'unchanged', other BotApiError 'rejected' -> 'refused', else 'failed' with doubling backoff from CLOSE_RETRY_BASE_MS and a persisted closeAttempts cap -> 'gave-up'), and every outcome writes closedAt/closeOutcome. The uncapped per-tick re-edit no longer reproduces.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -69,10 +69,10 @@
     "degradation_class": "performance",
     "global_id": "flow541-assistant-chat-r1#F-002",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "Same execution as F-001 (one defect): bun test /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/press-then-sweep.test.ts -t 'press-then-sweep' -> 1 pass; press-before-sweep leaves closedAt undefined after handleCallback's edit (callbacks.ts:290-291), and each of 5 sweeps issues one editMessageText that fails 'message is not modified' (5 calls, 0 successful edits, 5 'edit-failed' events, settledInChat empty every time); a restarted handler retries again. The retry is per sweep with no cap or classification. The finding's 429 follow-on effect on new posts was not exercised (external Telegram rate-limit behaviour).",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: Same execution as F-001 (one defect): bun test src/assistant/chat-relay.test.ts -t 'F-001' -> 5 pass 0 fail, including press-before-sweep (no further edit, closeOutcome 'edited'), 'message is not modified' counted done once (closeOutcome 'unchanged'), 'message to edit not found' closed with no retry (closeOutcome 'refused'), and a lasting network failure tried exactly MAX_CLOSE_ATTEMPTS times in all, also after a restart (closeOutcome 'gave-up'); throwaway /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r1a/press-then-sweep.test.ts -> 0 editMessageText calls over 5 sweeps after a press, closedAt written by the press. Permanent failures are classified and retries are capped with backoff; the defect no longer reproduces. The 429 follow-on was not exercised (no live Telegram).",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -110,7 +110,7 @@
       "verdict": "confirmed",
       "method": "execution",
       "evidence": "bun run /private/tmp/claude-502/s/906515792823/scratchpad/verifier-b/ts/f003.ts (real rightsDraft.withLevel/rightsDocument as RightsEditor.addProject builds the key, then real src/assistant/rights.ts parseRights + effectiveRight for request project /Users/me/work/api, class project-shell set to never) -> typed '/Users/me/work/api/': storedKeys ['/Users/me/work/api/'], effective 'suggest-only'; typed '~/work/api': storedKeys ['~/work/api'], effective 'suggest-only'; control typed '/Users/me/work/api': effective 'never'. The key is stored verbatim and matched exactly; nothing in RightsEditor.tsx:105-111 checks or normalizes it (site read at head), and keryx ctx rg 'projects|normalize|realpath|resolve(' src/assistant/rights-write.ts -> 0 matches.",
-      "verifier": "review-verifier"
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "downgraded",
@@ -160,10 +160,10 @@
     },
     "global_id": "flow541-assistant-chat-r1#F-004",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "bun /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/queued-send.ts invokes project_session_send (assistantTools from src/acp/assistant-tools.ts) with a stub sendToProject answering {opened:true,sessionId:'s1',queued:true} and then {opened:true,sessionId:'s1'}. Both print the identical tool result {\"sent\":true,\"project\":\"/tmp/proj-a\",\"newSession\":false,\"sessionId\":\"s1\"}, isError false: the queued flag is dropped and a queued delivery is reported as sent. Producer site-check (keryx ctx rg queued): apps/desktop/src/assistant/sendToProject.ts:112 returns { sessionId, queued: true }; apps/desktop/src/platform/assistant.ts:84 SendToProjectAnswer carries queued?: true; assistant_chat.rs:32/144 documents and forwards queued. The paused-queue/never-drains consequence on the Desktop side was not executed.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r1a/queued-send.ts and bun /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r1a/queued-paused-send.ts (project_session_send from src/acp/assistant-tools.ts with a stub sendToProject) -> answer {queued:true} gives {sent:false,queued:true,...,note:'waits in the queue of the session ... until that session is free ...; it is sent then, and is lost if the session closes first'}; answer {queued:true,paused:true} gives {sent:false,queued:true,paused:true,note:'waits in the paused queue ...; it is not sent until the operator resumes that project's queue, and is lost if the session closes first'}; an unqueued answer still gives sent:true. bun test src/acp/assistant-tools.test.ts -t 'F-004|F-028|queued' -> 4 pass 0 fail; apps/desktop bun test src/assistant/sendToProject.test.ts -> 16 pass; cargo test --offline assistant (src-tauri) -> 34 passed incl. assistant_text_queued_into_a_paused_queue_is_answered_paused, and assistant_chat.rs:233-234 forwards queued/paused. A queued text is no longer reported as sent.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -202,10 +202,10 @@
     },
     "global_id": "flow541-assistant-chat-r1#F-005",
     "verification": {
-      "verdict": "unverifiable",
-      "method": "site-check",
-      "evidence": "All named sites exist at head: projects.rs:1021-1031 show_project_for_assistant -> switch_project_view(app, &owner, ...); projects.rs:1067-1087 None => add_view / Some((view,false,_)) => move_view then activate_project -> bring_to_front; projects.rs:613-616 hides `previous`; AssistantChat.tsx:70 `const permission = visible && status.kind === \"ready\" ? chat.permissions[0] : undefined;`; App.tsx:1064-1065 `visible={view === \"assistant\"}`; AppShell.tsx:362-366 rail Assistant button has no activity/attention output (ACTIVITY_LABEL used at :300 for project items only). Whether the owner webview is actually hidden with the card stranded needs a native Tauri run with two webviews; execution unavailable here, so the consequence is not established.",
-      "verifier": "review-verifier"
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd apps/desktop && bun test src/shell/ProjectNavigation.dom.test.tsx -t 'F-005' -> 1 pass ('the rail's Assistant item says an approval waits or a turn runs while the chat is not on screen'); cargo test --offline assistant (src-tauri) -> 34 passed incl. assistant_attention_counts_waiting_approvals_and_running_turns and assistant_send_to_the_chat_views_own_project_reuses_that_view. Inspection: assistant_chat.rs:624-626 emit_attention broadcasts 'assistant://attention' to every view (app.emit), App.tsx:278/983 feeds useAssistantAttention into AppShell, AppShell.tsx:337 shows it on the rail Assistant item whenever the Assistant view is not current, so the hidden chat's pending card or running turn is no longer silent on the target project's rail. Not changed, by operator decision: operator-decisions.json records F-005 'uphold (narrowed) \u2014 keep the same-window switch; add an attention state to the rail Assistant item', so show_project_for_assistant (projects.rs:1027-1045) still switches the owner's window to a project not in front and the chat view is hidden; that part was accepted as design, not fixed. No native two-webview Tauri run was made.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "owner-decision",
@@ -278,10 +278,10 @@
     },
     "global_id": "flow541-assistant-chat-r1#F-006",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "Scratch copy of AssistantChat.dom.test.tsx's FakeAssistant (pending kept until a client response, non-owner send refused, as assistant_chat.rs) driving the real AssistantView/useAssistantChat: cd scratchpad/verifier-b/ts && bun test ./verify.dom.test.tsx -> 5 pass 0 fail. (1) In-flight replay: forwards = [{project-1,/dev/beta,'run the tests'},{project-2,/dev/beta,'run the tests'}], keryx answers = 1 (id 100). (2) Attach window (line arrives after attach, before snapshot, as assistant_chat.rs:364-378): forwards = [{project-2,'once'},{project-2,'once'}] - handled live and again from the snapshot. Host half: scratch cargo test on an APFS clone of src-tauri (cargo test --offline --lib verify_b -> 5 passed) verify_b_replayed_send_queues_a_second_delivery: snapshot handed to new owner holds the send line, delivery ids 1 and 2, second take = {id:2,text:'run the tests'}; verify_b_line_between_attach_and_snapshot_is_in_snapshot: owner at emit Some(project-2) and snapshot contains the line. dev/bridge.ts:613 hands over pending the same way (site).",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cargo test --offline assistant (apps/desktop/src-tauri) -> 34 passed 0 failed, incl. assistant_send_to_project_is_claimed_so_a_takeover_never_delivers_twice (handover() after attach('project-2') returns only the permission line, a replayed claim_send of id \"100\" returns None, deliveries for project-3 stay at 1, the host writes the single JSON-RPC answer with id \"100\", a second finish_send is None) and assistant_send_claimed_under_an_older_process_is_not_answered_to_a_new_one; cd apps/desktop && bun test src/assistant/AssistantChat.dom.test.tsx -t 'F-006' -> 1 pass ('a send the previous view is running is neither handed to the view that takes the chat nor delivered or answered twice'); AssistantChat + ProjectNavigation + AssistantSettings + useAssistantDeliveries + assistantSettingsBridge -> 66 pass 0 fail. Inspection: assistant_send_to_project (assistant_chat.rs:763-784) claims the request id under the chat lock (claim_send :409-415 refuses an id in flight or in the settled ring) and returns false without running anything, handover() (:403-405) leaves in-flight ids out of the snapshot, and the host answers keryx itself; dev/bridge.ts:692/811-816 mirrors this. Both duplicate paths (in-flight replay and the attach-window line seen live and in the snapshot) now hit the claim and queue no second delivery.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -318,10 +318,10 @@
     },
     "global_id": "flow541-assistant-chat-r1#F-007",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "bun test ./verify.dom.test.tsx (scratch, real useAssistantChat over the copied FakeAssistant), test 'an in-flight send_to_project is forwarded again by the view that takes the chat': A forwards send_to_project (held), B mounts -> start returns the unanswered line, useAssistantChat.ts:308 replays it, :228 routes it to answerSendToProject -> host.sendToProject called a second time by project-2 with the same text; keryx received exactly 1 answer. Rust scratch test verify_b_replayed_send_queues_a_second_delivery: queue_delivery has no request-id key, a second call for the same text yields delivery id 2 and the target takes it after the first is finished. 5 passed / 5 pass respectively.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: Same executions as F-006: cargo test --offline assistant (src-tauri) -> 34 passed (assistant_send_to_project_is_claimed_so_a_takeover_never_delivers_twice: replay claim returns None, one delivery for one request, answered once) and bun test src/assistant/AssistantChat.dom.test.tsx -t 'F-006' -> 1 pass (view B taking the chat while A's send is held: not handed over, not forwarded twice, keryx answered once). The client hands the request id to the host (sendToProject.ts:37/55 Forward(project,text,newSession,requestId), returns NO_REPLY), so the replay in useAssistantChat no longer queues a second delivery.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -361,10 +361,10 @@
     },
     "global_id": "flow541-assistant-chat-r1#F-008",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "Same executions as F-006/F-007: TS replay test -> two host.sendToProject calls ('run the tests' from project-1, then from project-2), one keryx answer; scratch cargo test verify_b_replayed_send_queues_a_second_delivery -> 'VERIFY-REPLAY delivery ids = 1, 2', 'second take = DeliveryRequest { id: 2, text: \"run the tests\", new_session: false }' (queue_delivery at assistant_chat.rs:236-248 mints next_delivery+1 with no dedupe). dev/bridge.ts:613 and :727 (`const id = ++nextDelivery;`) exist as named (site).",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: Same executions as F-006: cargo test --offline assistant (src-tauri) -> 34 passed; the takeover test shows handover() excludes the in-flight send and a second claim_send for the same request id returns None with deliveries.get('project-3').len() == 1, so queue_delivery is never reached twice for one JSON-RPC id (queue_send :419-428 requires the claimed in-flight entry). dev/bridge.ts:813 refuses an id in inFlight or settled before minting a delivery id, and :692 filters in-flight ids out of the hand-over. One approval now yields one delivery.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -404,10 +404,10 @@
     },
     "global_id": "flow541-assistant-chat-r1#F-009",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "TS scratch test 'VERIFY F-006/F-007/F-008/F-009' (bun test ./verify.dom.test.tsx, 5 pass 0 fail): replay of start.pendingRequests by the attaching view calls host.sendToProject again with no dialog step -> forwards from project-1 and project-2, same text; keryx got 1 answer. Rust scratch test confirms queue_delivery queues delivery 2 with the same text (no request-id key). Other replayed requests (permission) raise a card only, per the existing AC9 handoff test.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: Same executions as F-006: bun test src/assistant/AssistantChat.dom.test.tsx -t 'F-006' -> 1 pass and cargo test --offline assistant -> 34 passed. useAssistantChat.ts:218 reads the request id and the send goes through answerSendToProject(params, id, forward) -> assistant_send_to_project(..., requestId), whose claim (assistant_chat.rs:409-415) makes a replay from start.pendingRequests run nothing; in-flight sends are also left out of the snapshot (handover :403-405). The replayed send no longer queues a second unapproved delivery.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -443,10 +443,10 @@
     },
     "global_id": "flow541-assistant-chat-r1#F-010",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "Scratch copy of AssistantSettings.dom.test.tsx's fakeCli + real AssistantSettings: bun test ./verify-settings.dom.test.tsx -> 4 pass 0 fail. Topic 'Ops' cleared: Save disabled with only that change (saveDisabledTopicOnly=true); with a chat id change saved: calls = [['setChat',-100222,[11,12]]], no setTopic, stored topicName 'Ops', field value '', placeholder 'Default', described-by help 'The forum topic the assistant writes in. Blank: the default, <hostname> assistant.' Deadline saved 600 then cleared: help 'How long a session waits for the assistant. Default: 120, at most 3600.', no 'Saved: 600'.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r1a/ts && bun test ./recheck-settings.dom.test.tsx (own scenario on the real AssistantSettings with the verifier's fakeCli) -> 5 pass. Cleared saved topic 'Ops': hint 'Saved: Ops. A blank field keeps it: it cannot be cleared here.', placeholder 'Ops'; cleared chat id: 'Saved: -100111. A blank field keeps it ...', placeholder '-100111'; after saving with a chat id change the topic field is refreshed to 'Ops' and its help reads 'Not set: the default, <hostname> assistant. A saved name cannot be cleared here.'; cleared deadline (600 saved): 'Saved: 600. A blank field keeps it.', placeholder '600'. The original verifier test rerun (/private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r1a/ts/verify-settings.dom.test.tsx) now fails its defect assertions (topic value 'Ops' not '', help 'Saved: 600 ...' not 'Default: 120'). Repo: bun test src/assistant/settings/AssistantSettings.dom.test.tsx -t 'F-010|F-011' -> 4 pass. The screen now says a blank keeps the saved value and keeps saved values on screen.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -485,8 +485,8 @@
     "verification": {
       "verdict": "confirmed",
       "method": "execution",
-      "evidence": "bun test ./verify-settings.dom.test.tsx: tab loaded at revision 4, another editor then wrote revision 5 (publish=never, breaker 9/99); this tab saved project-shell=never -> rightsSet document had no 'revision' key and carried the loaded breaker {3,20}; after save publish was gone and breaker back to {3,20}. Telegram: users [11,12] loaded, user 12 removed elsewhere, chat id changed -> setChat(-100222,[11,12]), stored users [11,12]. Real writer: bun run scratchpad/verifier-b/ts/f011-writer.ts (src/assistant/rights-write.ts replaceRightsFile in a temp dir) -> writes ok at revisions 1,2,3; final file has project-shell=never and no publish=never: the stale write was accepted.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r1a/ts && bun test ./recheck-settings.dom.test.tsx -> 5 pass. Reported steps are fixed: a rights tab loaded at revision 4 that saves after another editor wrote revision 5 makes no rightsSet call and shows 'The rights changed since this tab loaded (it had revision 4, keryx now has revision 5) ... Nothing was overwritten.'; a chat id save after the users changed elsewhere makes no setChat call and shows 'The Telegram settings changed elsewhere ...'. What remains: the check is a client-side re-read before the write, not a conditional write. Race scenario in the same file (rightsSet held after the save's re-read, then another editor writes revision 5 with publish=never and breaker 9/99, then release) -> R1A-F011-race printed sentKeys [version,breaker,default,classes,projects] with no revision, and the file afterwards has classes {project-write,project-shell} only, breaker {3,20}, revision 6: the other editor's change is silently lost. Real writer: bun /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r1a/ts/f011-writer.ts (src/assistant/rights-write.ts replaceRightsFile) -> stale write C accepted at revision 3, publish=never gone; rights-write.ts has no expectRevision (keryx ctx rg expectRevision|baseRevision over src and apps/desktop: no match), so the reviewer's 'check inside the existing lock' was not done. RightsEditor.tsx:98-105 re-reads then writes in two separate CLI calls.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -527,7 +527,7 @@
       "verdict": "confirmed",
       "method": "execution",
       "evidence": "bun test ./verify.dom.test.tsx (scratch). Request emitted to the new owner after start() and before the initialize reply: answers = [{id:'100',result:{outcome:{outcome:'cancelled'}}}], pending left 0, permission overlay false - refused without a card. Control (same request after ready): overlay shown, 0 answers. Variant with the line arriving between attach and snapshot: also answered 'cancelled' (keryx gets the refusal), though there the snapshot copy later raises a card (overlay true) - recorded in the summary, not a different verdict.",
-      "verifier": "review-verifier"
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "downgraded",
@@ -569,10 +569,10 @@
     },
     "global_id": "flow541-assistant-chat-r1#F-013",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "Independent run at head: bun test src/cli.test.ts -> 110 pass, 1 fail, 552 expect() calls, 111 tests. The failure is '(fail) flow 303 AC5 (amended): flat usage and the four rich helps, pinned against their pre-flow output > the flat --help block is the pre-flow fixture plus exactly those lines, nothing else' at src/cli.test.ts:332, 'Expected to contain: \"  keryx assistant telegram set-token|set-chat <chatId> <userId,...>\\n\"'; head --help prints '... |set-users <userId,...>|set-topic <name>' plus the new config set / config show / rights lines. git diff --stat 2fb767a16c..HEAD -- src/cli.test.ts is empty; base src/cli-registry.ts:456 prints exactly the pinned string (src/cli.test.ts:293). Base suite itself was not re-run by this verifier.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test src/cli.test.ts -t 'flat --help block' -> 1 pass 0 fail ('flow 303 AC5 (amended) ... the flat --help block is the pre-flow fixture plus exactly those lines, nothing else'); the full file ran green inside bun test src/assistant/chat-relay.test.ts src/assistant/telegram-live-fake.test.ts src/acp/assistant-tools.test.ts src/cli.test.ts -> 169 pass 0 fail. The NEW_LINES pin now matches the current registry text; the red test no longer reproduces.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -611,10 +611,10 @@
     "evidence_kind": "red-test",
     "global_id": "flow541-assistant-chat-r1#F-014",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "bun test src/cli.test.ts at head 170188e4 -> 110 pass, 1 fail; the one failure is the flat --help pin at src/cli.test.ts:332 expecting the base line '  keryx assistant telegram set-token|set-chat <chatId> <userId,...>\\n' (NEW_LINES src/cli.test.ts:293-295 still hold the base usage, description and summary row). Head output carries the rewritten usage line, 'Set the assistant's own bot token, its chat, allowed users and topic', the three new config set / config show / rights lines and the summary row ending 'its Telegram setup, config and rights'. src/cli.test.ts is unchanged between base 2fb767a16 and head (git diff --stat empty).",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: Same execution as F-013: bun test src/cli.test.ts -t 'flat --help block' -> 1 pass, and the four-file run including src/cli.test.ts -> 169 pass 0 fail. The flat --help pin at src/cli.test.ts was updated to the rewritten assistant telegram usage, its description, the summary row and the config set/config show/rights lines, so the help contract is guarded again and test:core is no longer red on it.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -653,10 +653,10 @@
     },
     "global_id": "flow541-assistant-chat-r1#F-015",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/daemon-start-state.test.ts -> pass. Live runAssistant against FakeBotApi with deadlineSeconds 600 at start; a row raised 300 s ago is escalated; setAssistantConfigValue('deadlineSeconds','60') while running (loadAssistantConfig now returns 60, the value askViaAssistant would use per request); after several ticks the operator presses Deny. Printed: 'press notice: Denied. | row: {\"status\":\"answered\",\"resolution\":{\"answer\":{\"decision\":\"deny\"},\"decidedBy\":\"operator\",\"reason\":\"telegram\"}}' \u2014 the daemon judged the row by the start-time 600 s. Control (-t control): same 300 s-old row with 60 s already in config at daemon start -> 'dropped', reason 'deadline-passed-before-send', nothing sent. The raise direction was not exercised.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: bun test src/assistant/telegram-live-fake.test.ts -> passes inside the 169-pass four-file run, incl. describe 'F-015: the deadline is read live' (lowered: a press past the new deadline is not an answer; raised: a request older than the old deadline is still posted and answerable; a row posted before a raise keeps its posted deadline) and the T19 row-deadline cases. Throwaway: the original verifier scenario copied to /private/tmp/claude-502/s/906515792823/scratchpad/recheck-final/r1a/daemon-start-state.test.ts (live runAssistant with FakeBotApi, deadlineSeconds 600 at start, row raised 300 s ago and escalated, config set to 60 while running, operator presses Deny) -> prints 'press notice: Already dropped. | row: {\"status\":\"dropped\",\"resolution\":{\"reason\":\"deadline-passed\"}}'; its defect assertion (status 'answered') now fails. The daemon judges a row by min(recorded deadline, live config deadline) and the session stamps its own deadline on the row, so a late press is no longer recorded as an answer the session never receives, and a raise takes effect without a restart.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -693,10 +693,10 @@
     },
     "global_id": "flow541-assistant-chat-r1#F-016",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/daemon-start-state.test.ts -t 'F-016' -> pass. runAssistant (FakeBotApi, pid 4242, isAlive true) started with no Telegram config: first tick telegram state 'not-configured', assistantRelayAvailable false. Then saveAssistantTelegramConfig + saveAssistantBotToken: assistantRelayAvailable(dir) -> true. An assistant-chat row submitted afterwards: over 30 further ticks api.sent.length stayed 0, the last tick still reported {\"state\":\"not-configured\",...}, and the row stayed pending ('relay1'). The probe reports available while the running daemon never posts.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd <root> && bun test src/assistant/chat-relay.test.ts src/assistant/telegram-live-fake.test.ts src/commands/assistant.test.ts src/acp/assistant-tools.test.ts src/commands/acp.test.ts src/acp/server-remember-model.test.ts (junit reporter) -> 144 pass, 0 fail; incl. 'F-016: ... a daemon started before Telegram was set up is unavailable, then picks it up and posts the relayed row' and '... poller lock is held elsewhere is unavailable'. Own scenario: bun test r1b/f016.test.ts (live runAssistant + FakeBotApi) -> 2 pass: daemon started with no Telegram config, probe false; after saveAssistantTelegramConfig+saveAssistantBotToken the loop went 'active' with no restart, probe true, and the assistant-chat row was posted (api.sent=1); a getUpdates 409 conflict injected while active -> tick state 'conflict', assistantRelayAvailable false. process.ts:258-266 retries connectTelegram each poll; assistantRelayAvailable (process.ts:395-405) requires the live pid's telegram-state.json to say 'active'. The probe and the daemon now agree.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -730,10 +730,10 @@
     },
     "global_id": "flow541-assistant-chat-r1#F-017",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "With XDG_DATA_HOME=/private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/xdg: 'bun src/cli.ts assistant telegram set-chat -1001234567890 111222333' -> saved; 'bun src/cli.ts assistant status --json' -> telegram \"not-configured\", keys [running,pid,telegram,tokenSet,sourcesCovered,sessions,pending], no chat id. After 'assistant telegram set-token' (fake test token): status --json -> telegram \"configured\", tokenSet true, and the output does not contain the chat id anywhere. 'assistant config show --json' does report telegram.chatId -1001234567890. AC15 (acceptance-criteria.md:30 in the current file; the finding cites :32) says status --json reports the saved chat id; journal.md:147-148 records the deviation.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: XDG_DATA_HOME=r1b/xdg bun src/cli.ts assistant telegram set-chat -1001234567890 111222333; bun src/cli.ts assistant status --json -> {running:false, telegram:'not-configured', tokenSet:false, chatId:-1001234567890}; after 'assistant telegram set-token' (fake test token on stdin) -> telegram 'configured', tokenSet true, chatId -1001234567890; plain 'assistant status' prints 'Telegram chat: -1001234567890'. Also cd <root> && bun test src/assistant/chat-relay.test.ts src/assistant/telegram-live-fake.test.ts src/commands/assistant.test.ts src/acp/assistant-tools.test.ts src/commands/acp.test.ts src/acp/server-remember-model.test.ts (junit reporter) -> 144 pass, 0 fail incl. 'status > --json and plain text report the saved chat id, before and after the token is set'. AC15 (acceptance-criteria.md:30) wording that status --json reports the saved chat id now holds.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "owner-decision",
@@ -804,10 +804,10 @@
     },
     "global_id": "flow541-assistant-chat-r1#F-018",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "Scratch cargo test verify_b_f018_taken_delivery_reported_as_nothing_sent (cargo test --offline --lib verify_b -> 5 passed): after take_delivery returned the delivery to the view, the waiter timeout path (drop_delivery as assistant_chat.rs:441-443) answers keryx {\"opened\":false,\"reason\":\"timeout: the project's session did not take the text within 45 s; nothing was sent\"}; the view's late finish_delivery -> false; view_closed after take -> 'closed: ... nothing was sent'. View side (site): useAssistantDeliveries.ts:57-66 takes, awaits deliverToSession (newSession awaits surface.newSession, sendToProject.ts:98-107), then reports. dev/bridge.ts:729-731 timer leaveLine + same reason (site).",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd <root>/apps/desktop/src-tauri && cargo test --offline --lib assistant -> 34 passed, 0 failed, incl. assistant_taken_delivery_is_answered_from_the_real_report_after_the_first_wait and assistant_taken_delivery_without_a_report_is_never_answered_as_nothing_sent. Inspection: take_delivery marks the front taken (assistant_chat.rs:485-492); await_report drops only an untaken text after 45 s, waits 120 s more for a taken one and then answers Unknown 'took the text but did not say ... whether it was sent' (assistant_chat.rs:569-606); view_closed answers a taken text Unknown (CLOSED_TAKEN). dev/bridge.ts mirrors it (taken flag :794/:1132-1133, TAKEN_REPORT_TIMEOUT_MS :790, -32000 unknown :824, closed-after-take :1383). A taken delivery is no longer reported as 'nothing was sent'.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -842,10 +842,10 @@
     },
     "global_id": "flow541-assistant-chat-r1#F-019",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "Scratch cargo test projects::verify_b::verify_b_f019_owner_showing_target_is_not_found -> 'label_of(/dev/alpha, except owner project-1) = None' when the owner view project-1 is the only view of /dev/alpha, ok. switch_project_view (projects.rs:1058-1085) passes webview.label() as `except` and maps None => add_view(app, &window, Some(cwd)); add_view (projects.rs:525-555) has no duplicate-cwd check (site read at head).",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd <root>/apps/desktop/src-tauri && cargo test --offline --lib assistant -> 34 passed, 0 failed, incl. projects::tests::assistant_send_to_the_chat_views_own_project_reuses_that_view (label_of still excludes the caller, but inner.shows('project-1','/dev/alpha') is true) and assistant_send_reuses_the_view_open_under_another_spelling_of_the_folder. Inspection: show_project_for_assistant (projects.rs:1027-1045) returns the owner's own label and touches it when the owner already shows the resolved identity, before any switch_project_view/add_view, so no second view or keryx is opened.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -881,10 +881,10 @@
     },
     "global_id": "flow541-assistant-chat-r1#F-020",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "Scratch cargo test verify_b_f020_cancel_request_leaves_delivery_queued: after $/cancel_request for the send_to_project id, pending snapshot = [] but take_delivery still returns Some(DeliveryRequest { text: \"stopped prompt\" }). Site: lib.rs:154-159 registers only assistant_acp_start/send/stop, assistant_send_to_project, assistant_take_delivery, assistant_delivery_result (no withdraw); useAssistantChat.ts:215-218 $/cancel_request -> dialogs.dropRequestId only; src/acp/server.ts:1047-1058 withdraws on signal abort; dev/bridge.ts has no withdraw entry (keryx ctx rg 'withdraw' dev/bridge.ts -> 0).",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd <root>/apps/desktop/src-tauri && cargo test --offline --lib assistant -> 34 passed, 0 failed, incl. assistant_withdrawn_send_drops_its_untaken_delivery_and_reports_a_taken_one_truthfully: after $/cancel_request for a queued, untaken send, take_delivery returns None (the project never gets it) and the waiter is answered 'cancelled:'; a cancel before the text is queued makes queue_send refuse; a replayed cancelled id is never claimed. The host now handles keryx's $/cancel_request itself (note_agent_line -> withdraw, assistant_chat.rs:385-387, 432-445); dev/bridge.ts mirrors it (:650, :659-667). Remaining by design, not the reported defect: a text a ready view already took is not withdrawn (withdraw skips taken; delivery_wanted stays true), so a cancel landing between take and submit (e.g. while a newSession delivery awaits session/new) still lets it run; that outcome is reported truthfully.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -918,10 +918,10 @@
     },
     "global_id": "flow541-assistant-chat-r1#F-021",
     "verification": {
-      "verdict": "confirmed",
+      "verdict": "refuted",
       "method": "execution",
-      "evidence": "Scratch fixture built from test/terminal-run-delivery.fixture.tsx (real useAcpSession over Tauri IPC mocks): bun ./f021.fixture.tsx refusals -> exit 0; with /compact's _keryx/command unanswered, deliverToSession on the shown session returned {\"sessionId\":\"s1\"} and 1 session/prompt went to keryx while /compact was still in flight; after the fake keryx answered session-busy the project showed 'This session is already running a turn. Edit your message to retry once it finishes.' The keryx-side busy refusal during /compact is the fixture's scripted answer (as the existing FE-W1-003 scenario assumes), not a live keryx.",
-      "verifier": "review-verifier"
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd <root>/apps/desktop && bun test src/assistant src/test/assistantSettingsBridge.test.ts src/session/terminalRunDelivery.dom.test.tsx (junit reporter) -> 105 pass, 0 fail, incl. useAssistantDeliveries.dom.test.tsx 'F-021: a text the assistant sends while /compact holds the session's turn slot is queued (and said to be), never sent into keryx's busy refusal, and goes once the command ends' (real useAcpSession). Inspection: useAcpSession.canStartTurn (useAcpSession.ts:1584-1587) = held && !hasTurn && !commands.has && !heldForCaller.has; deliverToSession (sendToProject.ts:134-136) sends only when canStartTurn is true, else queues (queued:true) or refuses. A busy session is no longer reported as sent.",
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "upheld",
@@ -962,7 +962,7 @@
       "verdict": "confirmed",
       "method": "execution",
       "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/verifier-a/assistant-roster.test.ts -> 1 pass. buildAcpShellSessionTools with an `assistant` input (as the assistant profile builds it) returns the full shell roster plus projects_list/sessions_list/project_session_send, including shell_exec, shell_job_*, shell_task_*, apply_patch, spawn_subagent and use_tool. shell_exec (risk 'shell') invoked with `printf 'edited by assistant' > <other-project>/src.ts` exits 0 and the file outside the session root is written. isDestructiveCommand(that command) -> false; resolveApprovalDecision -> 'auto' for both mode trust and mode auto. No path confinement and no assistant-profile denial was hit.",
-      "verifier": "review-verifier"
+      "verifier": "flow541-final-recheck"
     },
     "premise": {
       "verdict": "owner-decision",
@@ -1140,6 +1140,12 @@
     },
     "dedupe_key": "assistant-prepare-send-stats-whole-registry",
     "global_id": "flow541-assistant-chat-r1#F-027",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd <root> && bun test src/assistant/chat-relay.test.ts src/assistant/telegram-live-fake.test.ts src/commands/assistant.test.ts src/acp/assistant-tools.test.ts src/commands/acp.test.ts src/acp/server-remember-model.test.ts (junit reporter) -> 144 pass, 0 fail, incl. 'F-027 ... listProjectsBounded gives a hanging path its last recorded state, marked stale, within the deadline', '... a path whose check is still in flight gets no second check', and 'wire: projects_list answers with the hanging project stale; project_session_send still reaches its app'. Inspection: server.ts:1079-1080 wires listProjects to lastKnownProjects (registry file read only, no stat) and refreshProjects to listProjectsBounded (async fs.promises.stat under a 2 s deadline, assistant-project-refresh.ts); refuseBeforeApproval and invoke (assistant-tools.ts:268-278) use those, so no synchronous statSync of registered paths runs on the ACP event loop.",
+      "verifier": "flow541-final-recheck"
+    },
     "premise": {
       "verdict": "challenged",
       "judge": "review-premise",
@@ -2265,6 +2271,12 @@
     "degradation_class": "default-change",
     "evidence_kind": "consumer-trace",
     "global_id": "flow541-assistant-chat-r1#F-064",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd <root> && bun test src/assistant/chat-relay.test.ts src/assistant/telegram-live-fake.test.ts src/commands/assistant.test.ts src/acp/assistant-tools.test.ts src/commands/acp.test.ts src/acp/server-remember-model.test.ts (junit reporter) -> 144 pass, 0 fail, incl. acp.test.ts 'F-064 ... a model picked in the assistant chat is saved to chat.provider/chat.model, and the shell's selection is untouched', '... the shell and editor profiles still save to keryx shell's selection', and server-remember-model.test.ts newSessionModel tests. Inspection: acp.ts:165-166 rememberModelFor('assistant') saves via rememberAssistantChatModel to the assistant config, never rememberAcpModel/updateShellConfig; acp.ts:632-634 wires it plus newSessionModel for --profile assistant. The chat's model picker no longer moves keryx shell's saved default.",
+      "verifier": "flow541-final-recheck"
+    },
     "premise": {
       "verdict": "owner-decision",
       "judge": "review-premise",
@@ -2723,6 +2735,12 @@
     },
     "degradation_class": "performance",
     "global_id": "flow541-assistant-chat-r1#F-079",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd <root>/apps/desktop && bun test src/assistant src/test/assistantSettingsBridge.test.ts src/session/terminalRunDelivery.dom.test.tsx (junit reporter) -> 105 pass, 0 fail, incl. AssistantChat.dom.test.tsx 'F-079: New chat starts a fresh session; the history is not replayed, and the next view loads only the new chat' and 'F-079: New chat waits while the assistant answers'. A user action now starts a new assistant conversation and stores its id, so later attaches replay only the current chat (the suggested fix).",
+      "verifier": "flow541-final-recheck"
+    },
     "premise": {
       "verdict": "owner-decision",
       "judge": "review-premise",
@@ -4758,6 +4776,12 @@
       "enumeration_method": "Every write in Settings \u2192 Assistant goes through AssistantSettingsApi (settings/api.ts:37-51). keryx ctx rg for `readConfig\\(|changed elsewhere|baseline` over apps/desktop/src/assistant/settings found re-read guards in Chat model, Telegram and Rights, and none in ModelTimingSection, the only other writer (configSet for tiers.* and deadlineSeconds). setToken and setTopic write a single value that is not derived from a read, so they are not in the class."
     },
     "global_id": "flow541-assistant-chat-r1#F-175",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd <root>/apps/desktop && bun test src/assistant src/test/assistantSettingsBridge.test.ts src/session/terminalRunDelivery.dom.test.tsx (junit reporter) -> 105 pass, 0 fail, incl. AssistantSettings.dom.test.tsx 'F-175: a deadline changed elsewhere is not written back when a tier is saved, even after another section re-read the settings', 'F-175: a deadline changed elsewhere since the tab loaded is not overwritten; the conflict is said at section level and the section reloads', 'F-175: Model and timing writes nothing when the settings cannot be re-read', and the two 'F-175 (W2-F1)' topic tests. These run the finding's steps (CLI change, another section's save refreshes config, then save model and timing) and pass: no write-back of the untouched deadline/topic.",
+      "verifier": "flow541-final-recheck"
+    },
     "merged_from": [
       "review-frontend-w2:W2-F1"
     ]
@@ -4780,6 +4804,12 @@
       "reported_line": 362
     },
     "global_id": "flow541-assistant-chat-r1#F-176",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd <root>/apps/desktop && bun test src/assistant src/test/assistantSettingsBridge.test.ts src/session/terminalRunDelivery.dom.test.tsx (junit reporter) -> 105 pass, 0 fail, incl. AssistantChat.dom.test.tsx 'F-176: a view left while Restart waits for the stop starts no new process and keeps no listener'. Inspection: restart() takes gen = ++l.gen before await host.stop() and returns when l.gen !== gen after it (useAssistantChat.ts:350-364); the unmount cleanup bumps l.gen (:327); the other post-await connect path (scheduleReload, :185-190) is gen-guarded too.",
+      "verifier": "flow541-final-recheck"
+    },
     "merged_from": [
       "review-frontend-w3:W3-F1"
     ]
@@ -4804,7 +4834,13 @@
     "quote_unlocated": {
       "reason": "absent"
     },
-    "global_id": "flow541-assistant-chat-r1#F-177"
+    "global_id": "flow541-assistant-chat-r1#F-177",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd <root>/apps/desktop && bun test src/assistant src/test/assistantSettingsBridge.test.ts src/session/terminalRunDelivery.dom.test.tsx (junit reporter) -> 105 pass, 0 fail, incl. AssistantSettings.dom.test.tsx 'F-177: after the rights changed elsewhere reload, a scope the file no longer has goes back to All projects'. Inspection: RightsEditor.read() now resets a scope missing from the reloaded file (RightsEditor.tsx:51), and the conflict branch calls read() (:107), so the conflict reload keeps the scope valid.",
+      "verifier": "flow541-final-recheck"
+    }
   },
   {
     "id": "F-178",
@@ -4823,7 +4859,13 @@
       "method": "exact",
       "reported_line": 229
     },
-    "global_id": "flow541-assistant-chat-r1#F-178"
+    "global_id": "flow541-assistant-chat-r1#F-178",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "At 01b6efbfb19e335701e2d2397d80f0492d549e5f: cd <root>/apps/desktop/src-tauri && cargo test --offline --lib assistant -> 34 passed, 0 failed, incl. assistant_settings_read_back_an_answer_larger_than_the_largest_rights_write and assistant_settings_an_answer_past_the_read_limit_is_refused_as_cut (MAX_SETTINGS_OUTPUT = 4*MAX_RIGHTS, compile-time assert); cd <root>/apps/desktop && bun test src/assistant src/test/assistantSettingsBridge.test.ts src/session/terminalRunDelivery.dom.test.tsx (junit reporter) -> 105 pass, 0 fail incl. src/test/assistantSettingsBridge.test.ts 3 F-178 tests. Own scenario: XDG_DATA_HOME=r1b/xdg bun src/cli.ts assistant rights set < a 262132-byte compact rights doc (9868 project overrides, the most expansion-prone shape) -> saved; assistant rights show --json -> 509287 bytes (1.94x), under the 1048576-byte read cap; bun r1b/f178.ts passed it through dev/assistantSettingsLimits.settingsOutput -> kept whole and JSON-parsed (9868 projects); an over-cap stdout is refused as cut. The largest rights document set can be read back.",
+      "verifier": "flow541-final-recheck"
+    }
   },
   {
     "id": "F-179",
