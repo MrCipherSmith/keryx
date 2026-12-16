@@ -8,7 +8,7 @@ import {
   shortRev,
   type ReviewAction,
   type ReviewState,
-} from "./reviewMode";
+} from "./reviewState";
 import { reviewKeyAction } from "./reviewOpen";
 import { WORKTREE, type CompareBases, type CompareChanges, type CompareFile } from "./types";
 

@@ -14,7 +14,7 @@ import {
   reviewReducer,
   shortRev,
   type ReviewState,
-} from "./reviewMode";
+} from "./reviewState";
 import type { BaseKind, BaseRef, CompareFile } from "./types";
 
 /** The host reads the view makes; a test passes its own. */
