@@ -19,15 +19,19 @@ export function assertSessionReviewBudget(options?: Pick<DeskReviewOptions, "max
   }
 }
 
-/** Recheck after the form opened: its GitHub account, range and local badge may all have changed. */
-export function assertReviewLaunch(snapshot: DeskRunSnapshot, revision: DeskRevision, explicitSession: boolean): void {
+/**
+ * Recheck after the form opened: its GitHub account, range and local badge may all have changed. A `fresh` launch (a
+ * Restart, whose `state open --fresh` abandons the current round) is not refused for an interrupted round or an
+ * existing result; it is still refused while a review really runs.
+ */
+export function assertReviewLaunch(snapshot: DeskRunSnapshot, revision: DeskRevision, explicitSession: boolean, fresh = false): void {
   const review = snapshot.review;
   if (!review) return; // Older CLI versions only return worker history.
   if (!review.open || !sameRange(review, revision)) throw new Error("stale: The pull request changed. Refresh the board and open the review again.");
   if (review.unavailable) throw new Error("The local review status could not be read. Refresh the board before trying again.");
-  if (review.localReview?.runState === "interrupted") throw new Error("Resume the interrupted round from Reviews.");
+  if (!fresh && review.localReview?.runState === "interrupted") throw new Error("Resume the interrupted round from Reviews.");
   if (review.localReview?.active) throw new Error("A review is already running. Open it from Reviews.");
-  if (!explicitSession && review.localReview?.source === "session" && review.localReview.ready) {
+  if (!fresh && !explicitSession && review.localReview?.source === "session" && review.localReview.ready) {
     throw new Error("This revision already has a result. Open it from Reviews.");
   }
 }
@@ -122,6 +126,8 @@ export interface ReviewStartTurnInput {
   reopen?: boolean | undefined;
   /** An update round: the head the Review's latest round read. The turn then asks for a delta from it, not a new review. */
   updateFrom?: string | undefined;
+  /** A Restart: `state open --fresh` abandons the last round on the same range and opens the next one. */
+  fresh?: boolean | undefined;
   deadline?: number | undefined;
 }
 
@@ -131,7 +137,7 @@ export function reviewStateOpenCommand(input: ReviewStartTurnInput): string {
   const settings = input.settingsKey ?? deskOptionsKey(input.options);
   const args = ["--pr", reviewPullRequestUrl(key), "--base", revision.baseSha, "--head", revision.headSha,
     ...(key.viewer ? ["--viewer", key.viewer] : []), "--session", sessionId, ...(settings ? ["--settings", settings] : []),
-    "--source", "desktop", ...(input.deadline !== undefined ? ["--deadline", new Date(input.deadline).toISOString()] : []), ...(input.reopen ? ["--reopen"] : [])];
+    "--source", "desktop", ...(input.deadline !== undefined ? ["--deadline", new Date(input.deadline).toISOString()] : []), ...(input.reopen ? ["--reopen"] : []), ...(input.fresh ? ["--fresh"] : [])];
   return ["keryx review state open", ...args.map(shellWord)].join(" ");
 }
 

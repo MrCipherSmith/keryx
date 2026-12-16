@@ -1,7 +1,9 @@
 import { Badge } from "../components/Status";
 import { Button } from "../components/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { canContinueDeskRun, type CoordinatorEvent, type DeskRevision, type DeskRun } from "../../../../src/review/desk-run-types";
+import { canContinueDeskRun, type CoordinatorEvent, type DeskRevision, type DeskReviewOptions, type DeskRun } from "../../../../src/review/desk-run-types";
+import { canContinueSessionAttempt, canContinueSessionRun, canRestartSavedRound, canRestartSessionRun, canStopSessionRun, isAbandonedAttempt, savedRoundDeadline } from "./sessionReviewControl";
+import { RestartReviewDialog } from "./RestartReviewDialog";
 import { absoluteTime, errMessage } from "../lib/format";
 import { Icon } from "../components/Icon";
 import { publishSessionReview, reviewRun, type ReviewRunAction } from "../platform/reviewRuns";
@@ -65,9 +67,15 @@ export function reviewCardPinned(run: DeskRun, current: boolean, continuable: bo
   if (runActive(run) || pendingManualQuestions(run).length > 0) return true;
   if (!current) return false;
   const decided = !!run.decision && run.decision.action !== "restore";
-  const sessionDraft = run.source === "session" && run.state === "partial" && !run.result && !decided;
-  return run.publication === "pending" || sessionDraft || (continuable && canContinueDeskRun(run));
+  const sessionDraft = run.source === "session" && run.state === "partial" && !run.result && !decided && !isAbandonedAttempt(run);
+  return run.publication === "pending" || sessionDraft || (continuable && (canContinueDeskRun(run) || canContinueSessionRun(run)));
 }
+
+/** Stops a session review's turn: the composer's Stop for `sessionId`, never `desk-run cancel`. */
+export type StopSessionReview = (sessionId: string) => Promise<void>;
+
+/** Restarts the card's review as a fresh round on its revision (`state open --fresh`), with the round's settings. */
+export type RestartSessionReview = (link: SessionReviewLink, options?: DeskReviewOptions) => Promise<unknown>;
 
 /** The colour of a round's state pill: live, needs the user, finished well, finished short, failed, or quiet. */
 export function statusTone(run: DeskRun | null, awaitingAnswer: boolean): "active" | "warn" | "ok" | "danger" | "neutral" {
@@ -133,8 +141,12 @@ function currentReviewLink(all: readonly SessionReviewLink[], link: SessionRevie
  * The review cards of a session: one card per round (link), compact until expanded. `onActiveChange` tells the caller
  * where each card belongs: pinned above the composer while its round runs or waits, in the timeline once it finished.
  */
-export function SessionReviewActivity({ cwd, links, allLinks = links, visible, pinned = false, onContinueTurn, onActiveChange, memory, onOpenInReviews, onUpdateReview, runCommand = reviewRun, publishCommand }: {
+export function SessionReviewActivity({ cwd, links, allLinks = links, visible, pinned = false, onContinueTurn, onActiveChange, memory, onOpenInReviews, onUpdateReview, onStopSession, onRestartReview, runCommand = reviewRun, publishCommand }: {
   cwd: string; links: readonly SessionReviewLink[]; visible: boolean;
+  /** Stop on a running session round's card and in its dialog. */
+  onStopSession?: StopSessionReview | undefined;
+  /** Restart on a round's card that is not running: abandons the round and starts a fresh one on the same revision. */
+  onRestartReview?: RestartSessionReview | undefined;
   /** Every link of the session, newest first: decides which card may Continue. Defaults to `links`. */
   allLinks?: readonly SessionReviewLink[] | undefined;
   /** Rendered in the pinned slot above the composer rather than in the transcript. */
@@ -155,25 +167,60 @@ export function SessionReviewActivity({ cwd, links, allLinks = links, visible, p
   return <section className={`session-review-activity${pinned ? " session-review-pinned" : ""}`}
     aria-label={pinned ? "Review in progress" : "Review activity"}>
     {links.map(link => link.savedRound ? <SavedSessionRound key={`${link.sessionId}:${link.id}`} link={link} attempt={link.savedRound}
-      current={currentReviewLink(allLinks, link)} onActiveChange={onActiveChange} onOpenInReviews={onOpenInReviews} />
+      current={currentReviewLink(allLinks, link)} canContinue={continuableLink(allLinks, link)} onActiveChange={onActiveChange} onOpenInReviews={onOpenInReviews}
+      onContinueTurn={onContinueTurn} onStopSession={onStopSession} onRestartReview={onRestartReview} />
       : <FollowedReview cwd={cwd} link={link} visible={visible} key={`${link.sessionId}:${link.id}`}
       current={currentReviewLink(allLinks, link)} canContinue={continuableLink(allLinks, link)} onContinueTurn={onContinueTurn} onActiveChange={onActiveChange}
-      memory={memory} reviewRun={runCommand} onOpenInReviews={onOpenInReviews} onUpdateReview={onUpdateReview} publishCommand={publishCommand} />).reverse()}
+      memory={memory} reviewRun={runCommand} onOpenInReviews={onOpenInReviews} onUpdateReview={onUpdateReview} publishCommand={publishCommand}
+      onStopSession={onStopSession} onRestartReview={onRestartReview} />).reverse()}
   </section>;
 }
 
-function SavedSessionRound({ link, attempt, current, onActiveChange, onOpenInReviews }: {
-  link: SessionReviewLink; attempt: ReviewAttemptSummary; current: boolean;
+/**
+ * A review.json round with no run-store attempt yet. Its own controls: Stop while it runs, Continue while it is paused
+ * (the current round only), and Restart once it is not running.
+ */
+function SavedSessionRound({ link, attempt, current, canContinue, onActiveChange, onOpenInReviews, onContinueTurn, onStopSession, onRestartReview }: {
+  link: SessionReviewLink; attempt: ReviewAttemptSummary; current: boolean; canContinue: boolean;
   onActiveChange?: ReviewActiveChange | undefined;
   onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
+  onContinueTurn?: ContinueReviewTurn | undefined;
+  onStopSession?: StopSessionReview | undefined;
+  onRestartReview?: RestartSessionReview | undefined;
 }) {
   const active = current && !link.interrupted && attempt.state === "running";
-  useEffect(() => { onActiveChange?.(link.id, active); }, [link.id, active, onActiveChange]);
-  const state = link.interrupted ? "Interrupted" : attempt.sessionTimeExpired ? "Time limit reached"
+  const resumable = current && canContinue && !link.interrupted && !!onContinueTurn && canContinueSessionAttempt(attempt);
+  // A paused current round waits on the user, so it stays pinned above the composer like a running one.
+  const pinnedHere = active || resumable;
+  useEffect(() => { onActiveChange?.(link.id, pinnedHere); }, [link.id, pinnedHere, onActiveChange]);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState("");
+  const [restarting, setRestarting] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const restartable = current && !active && !!onRestartReview && canRestartSavedRound(attempt, !!link.interrupted);
+  const state = link.interrupted ? "Interrupted" : isAbandonedAttempt(attempt) ? "Abandoned" : attempt.sessionTimeExpired ? "Time limit reached"
     : attempt.coverage === "partial" ? "Partial" : attempt.state === "completed" ? "Ready"
-    : attempt.state === "running" ? "Running" : "Stopped";
+    : attempt.state === "running" ? "Running" : resumable ? "Paused" : "Stopped";
   const verdict = localVerdict(attempt);
-  const tone = state === "Running" ? "active" : state === "Ready" ? "ok" : state === "Stopped" ? "neutral" : "warn";
+  const tone = state === "Running" ? "active" : state === "Ready" ? "ok" : state === "Stopped" || state === "Abandoned" ? "neutral" : "warn";
+  async function act(action: () => Promise<unknown>) {
+    if (working) return;
+    setWorking(true);
+    setError("");
+    try { await action(); }
+    catch (failure) { if (mounted.current) setError(errMessage(failure)); }
+    finally { if (mounted.current) setWorking(false); }
+  }
+  const stop = () => act(async () => { await onStopSession!(link.sessionId); });
+  const continueRound = () => act(async () => {
+    const deadline = savedRoundDeadline(attempt);
+    const accepted = deadline === undefined ? await onContinueTurn!(link, "") : await onContinueTurn!(link, "", deadline);
+    if (!accepted) throw new Error(REVIEW_SESSION_BUSY);
+  });
   return <article className="session-review-item">
     <details>
       <summary>
@@ -186,12 +233,27 @@ function SavedSessionRound({ link, attempt, current, onActiveChange, onOpenInRev
       <SavedReviewFacts attempt={attempt} hideOrigin />
       {onOpenInReviews && <Button type="button" size="sm" onClick={() => onOpenInReviews(link.key)}>Open in Reviews</Button>}
     </details>
+    {active && onStopSession && <div className="review-action-row">
+      <Button size="sm" className="review-icon-action" type="button" aria-label={`Stop review #${link.key.number}`} title="Stop review"
+        disabled={working} onClick={() => void stop()}><Icon name="stop" size={14} /></Button>
+    </div>}
+    {(resumable || restartable) && <div className="review-publish-actions">
+      {resumable && <Badge className="review-publication-pending">Action required</Badge>}
+      <span>{resumable ? "This round is paused." : "This round is not running."}</span>
+      {resumable && <Button size="sm" type="button" disabled={working} onClick={() => void continueRound()}>Continue review</Button>}
+      {restartable && <Button size="sm" type="button" disabled={working} onClick={() => setRestarting(true)}>Restart review</Button>}
+    </div>}
+    {error && <div className="session-review-message" role="alert">{error}</div>}
+    {restarting && onRestartReview && <RestartReviewDialog number={link.key.number} onClose={() => setRestarting(false)}
+      onConfirm={() => onRestartReview(link, attempt.settings)} />}
   </article>;
 }
 
-function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTurn, onActiveChange, memory, reviewRun, onOpenInReviews, onUpdateReview, publishCommand }: {
+function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTurn, onActiveChange, memory, reviewRun, onOpenInReviews, onUpdateReview, publishCommand, onStopSession, onRestartReview }: {
   cwd: string; link: SessionReviewLink; visible: boolean; current: boolean; canContinue: boolean;
   onContinueTurn: ContinueReviewTurn; onActiveChange?: ReviewActiveChange | undefined;
+  onStopSession?: StopSessionReview | undefined;
+  onRestartReview?: RestartSessionReview | undefined;
   memory?: ReviewCardMemory | undefined;
   onOpenInReviews?: ((key: SessionReviewLink["key"]) => void) | undefined;
   onUpdateReview?: UpdateReviewRound | undefined;
@@ -332,6 +394,26 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
     }
   }, [link, onContinueTurn, refresh, run, setGuidance]);
 
+  // Stop on a session round is the composer's Stop for its session; the round is then paused, which the next reads show.
+  const stopSession = useCallback(async () => {
+    if (!onStopSession || writing.current) return;
+    writing.current = true;
+    const current = generation.current;
+    setWorking(true);
+    setError("");
+    try {
+      await onStopSession(link.sessionId);
+      setFollowUntil(Date.now() + 120_000);
+    } catch (failure) {
+      if (current === generation.current) setError(errMessage(failure));
+    } finally {
+      writing.current = false;
+      setWorking(false);
+    }
+    void refresh();
+  }, [link.sessionId, onStopSession, refresh]);
+  const [restarting, setRestarting] = useState(false);
+
   const lifecycle = useCallback<ReviewLifecycleCommand>(async action => {
     const snapshot = await reviewRun(cwd, link.key, action);
     if (action.kind === "decide") {
@@ -357,7 +439,13 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
   const awaitAnswer = questions.length > 0;
   const terminal = !!run && !runActive(run);
   const needsPublication = !stillReviewing && run?.publication === "pending";
-  const canResume = !!run && !stillReviewing && canContinue && canContinueDeskRun(run);
+  // A worker attempt continues with `canContinueDeskRun`; a session round that is paused or stopped, with its own rule.
+  // The run store keeps a replaced round's draft as it was: its review.json round says it was abandoned.
+  const abandoned = !!joined && isAbandonedAttempt(joined);
+  const canResume = !!run && !stillReviewing && canContinue && (canContinueDeskRun(run) || (!abandoned && canContinueSessionRun(run)));
+  const sessionPaused = canResume && run.source === "session";
+  const canStop = !!onStopSession && !!run && run.source === "session" && !!link.sessionId && (stillReviewing || canStopSessionRun(run));
+  const canRestart = !!onRestartReview && current && !abandoned && !!run && !stillReviewing && canRestartSessionRun(run, !!link.joinedInterrupted);
   const sessionLabel = needsPublication ? "Review publication" : terminal ? "View review result" : "Review details";
   const events = history?.events ?? run?.coordinatorActivity ?? [];
   const before = history ? history.before : run?.coordinatorActivityBefore;
@@ -411,6 +499,8 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
         </div>
         {(needsPublication || canResume || awaitAnswer) && <Badge className="review-publication-pending">Action required</Badge>}
         {run && <div className="review-action-row">
+          {canStop && <Button size="sm" className="review-icon-action" type="button" aria-label={`Stop review #${link.key.number}`} title="Stop review"
+            disabled={working} onClick={() => void stopSession()}><Icon name="stop" size={14} /></Button>}
           <Button size="sm" className="review-icon-action" type="button" aria-label={sessionLabel} title={sessionLabel}
             aria-haspopup="dialog" onClick={() => setOpen(true)}><Icon name={terminal ? "file" : "chat"} size={14} /></Button>
           <Button size="sm" className="review-icon-action session-review-toggle" type="button" aria-expanded={expanded}
@@ -424,6 +514,11 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       {run && needsPublication && <div className="review-publish-actions">
         <span>Choose whether to publish on GitHub.</span>
         <Button size="sm" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Review publication</Button>
+      </div>}
+      {run && !needsPublication && (sessionPaused || canRestart) && <div className="review-publish-actions">
+        <span>{sessionPaused ? "This round is paused." : "This round is not running."}</span>
+        {sessionPaused && <Button size="sm" type="button" disabled={working} onClick={() => void continueReview(guidance)}>Continue review</Button>}
+        {canRestart && <Button size="sm" type="button" disabled={working} onClick={() => setRestarting(true)}>Restart review</Button>}
       </div>}
       {expanded && (link.prompt || run) && <div className="session-review-body">
         {link.prompt && <blockquote className="session-review-request">{link.prompt}</blockquote>}
@@ -479,7 +574,10 @@ function FollowedReview({ cwd, link, visible, current, canContinue, onContinueTu
       onAccessLost={message => { setRun(null); setHistory(undefined); setOpen(false); setError(message); }}
       onLifecycle={lifecycle}
       onAnswer={(id, questionId, answer) => void mutate({ kind: "answer", id, questionId, answer })}
-      onCancel={id => void mutate({ kind: "cancel", id })} />}
+      onCancel={id => void mutate({ kind: "cancel", id })}
+      {...(canStop && { onStopSession: () => void stopSession() })} />}
+    {restarting && onRestartReview && <RestartReviewDialog number={link.key.number} onClose={() => setRestarting(false)}
+      onConfirm={() => onRestartReview(link, run?.options)} />}
   </>;
 }
 

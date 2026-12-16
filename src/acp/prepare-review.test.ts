@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { openReviewRound, readReviewState, updateReviewRound } from "../review/review-state";
+import { openReviewRound, readReviewState, stopManagedReviewRound, updateReviewRound } from "../review/review-state";
 import { expect, test } from "bun:test";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { callsOf, shellHarness, textRound, toolRound } from "./shell-profile.test-helpers";
@@ -137,6 +137,29 @@ test.each(["managed stop", "unrelated stop", "disconnect"] as const)("only an ex
       expect((await h.waitFor(frame => frame.id === prompt)).result).toMatchObject({ stopReason: "cancelled" });
     }
     expect((await readReviewState(h.projectDir, review.id))?.rounds[0]?.state).toBe(reason === "managed stop" ? "paused" : "planning");
+  } finally { await h.end(); }
+}, 15_000);
+
+test("a prompt that continues a paused managed round puts it back to work; a Stop pauses it again", async () => {
+  const h = shellHarness({ storedMode: "ask", rounds: [
+    toolRound("wait", "shell_exec", { command: "touch resume-test" }), textRound("done"),
+  ] });
+  try {
+    await h.initialize();
+    const { sessionId } = await h.newSession();
+    const revision = { baseSha: "a".repeat(40), headSha: "b".repeat(40) };
+    const { review } = await openReviewRound(h.projectDir, { pr: { repo: "org/repo", number: 7, url: "https://github.com/org/repo/pull/7" },
+      viewer: "lee", sessionId, ...revision });
+    await updateReviewRound(h.projectDir, review.id, { state: "reconciling" });
+    await stopManagedReviewRound(h.projectDir, sessionId, { reviewId: review.id, round: 1, ...revision }, () => true);
+    expect((await readReviewState(h.projectDir, review.id))?.rounds[0]?.state).toBe("paused");
+    const prompt = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "Continue the review." }],
+      _meta: { keryx: { managedReview: { reviewId: review.id, round: 1, ...revision } } } });
+    await h.waitFor(frame => frame.method === "session/request_permission");
+    expect((await readReviewState(h.projectDir, review.id))?.rounds[0]?.state).toBe("reconciling");
+    h.notify("session/cancel", { sessionId });
+    expect((await h.waitFor(frame => frame.id === prompt)).result).toMatchObject({ stopReason: "cancelled" });
+    expect((await readReviewState(h.projectDir, review.id))?.rounds[0]?.state).toBe("paused");
   } finally { await h.end(); }
 }, 15_000);
 

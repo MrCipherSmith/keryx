@@ -20,6 +20,7 @@ import { ReviewPublishDialog, type reviewPublish } from "./ReviewPublishDialog";
 import { ReviewLifecycle, reviewIsArchived, type ReviewLifecycleCommand } from "./ReviewLifecycle";
 import { ReviewOutcome } from "./ReviewOutcome";
 import { ReviewReportMarkdown } from "./ReviewReportMarkdown";
+import { canStopSessionRun } from "./sessionReviewControl";
 
 function Range({ value }: { value: DeskRevision }) {
   if (!value.baseSha && !value.headSha) return <>Unrecorded</>;
@@ -93,8 +94,13 @@ interface PublicationTarget {
   onUpdateReview?: ((reviewed: DeskRun, revision: DeskRevision) => void) | undefined;
 }
 
-export function RunAttempt({ run, card, onCancel, working, loadAttempt, onAccessLost, activity, publication, onPublicationDecision, onOpenSession, children, onAnswer, onLifecycle, answerError = "", showOutcome = true }: ReportProps & {
+export function RunAttempt({ run, card, onCancel, onStopSession, working, loadAttempt, onAccessLost, activity, publication, onPublicationDecision, onOpenSession, children, onAnswer, onLifecycle, answerError = "", showOutcome = true }: ReportProps & {
   publication?: PublicationTarget;
+  /**
+   * Stops a session attempt's turn (the composer's Stop for `sessionId`). A session attempt has no worker, so
+   * `onCancel` (`desk-run cancel`) never applies to it.
+   */
+  onStopSession?: ((sessionId: string) => void) | undefined;
   onPublicationDecision?: () => void;
   children?: ReactNode; onAnswer: AnswerReviewQuestion; answerError?: string;
   onLifecycle?: ReviewLifecycleCommand;
@@ -129,6 +135,8 @@ export function RunAttempt({ run, card, onCancel, working, loadAttempt, onAccess
         </Button>}
         {active && hasDeskWorker(run) && <Button className="review-icon-action" type="button" aria-label={stopLabel} title={stopLabel}
           disabled={working || run.state === "cancelling"} onClick={() => onCancel(run.id)}><Icon name="stop" /></Button>}
+        {onStopSession && run.sessionId && canStopSessionRun(run) && <Button className="review-icon-action" type="button" aria-label="Stop review"
+          title="Stop review" disabled={working} onClick={() => onStopSession(run.sessionId!)}><Icon name="stop" /></Button>}
         {onLifecycle && <ReviewLifecycle run={run} working={working} command={onLifecycle} load={loadAttempt} />}
       </div>
     </header>
@@ -202,6 +210,8 @@ interface Props extends ReportProps {
   activity: ActivitySubscription;
   card: ReviewCard; runs: DeskRun[]; error: string; working: boolean; loaded: boolean;
   onCancel: (id: string) => void; onRefresh: () => void; onOpenSession: (id: string) => void;
+  /** Stops a session attempt's turn; see RunAttempt. */
+  onStopSession?: ((sessionId: string) => void) | undefined;
   /** The Latest review heading, a focus target once the attempt that held focus is replaced. */
   headingRef?: Ref<HTMLHeadingElement> | undefined;
   savedResult?: ReactNode;
@@ -218,7 +228,7 @@ export function latestAttempt(runs: readonly DeskRun[], card: DeskRevision) {
     runs.find(runActive) ?? runs.find(run => !reviewIsArchived(run) && !copied(run)) ?? runs.find(run => !reviewIsArchived(run));
 }
 
-export function ReviewRuns({ activity, card, runs, error, loaded, working, onCancel, onRefresh, loadAttempt, onAccessLost, onOpenSession, onAnswer, onLifecycle, publication, headingRef, savedResult, attempt }: Props) {
+export function ReviewRuns({ activity, card, runs, error, loaded, working, onCancel, onStopSession, onRefresh, loadAttempt, onAccessLost, onOpenSession, onAnswer, onLifecycle, publication, headingRef, savedResult, attempt }: Props) {
   const latest = attempt ?? latestAttempt(runs, card);
   return <section className="desk-runs" aria-label="Latest Keryx review">
     <header className="desk-run-head"><h3 ref={headingRef} tabIndex={-1}>Latest review</h3><Button className="review-icon-action" type="button"
@@ -227,6 +237,6 @@ export function ReviewRuns({ activity, card, runs, error, loaded, working, onCan
     {error && <Banner tone="warn" as="p" role="alert">{error}</Banner>}
     {!loaded && !error && <Spinner label="Loading review history" />}
     {loaded && !latest && (savedResult || <p className="review-detail-muted">{runs.length ? "Archived reviews are available in History." : "No Keryx reviews for this pull request yet."}</p>)}
-    {latest && <RunAttempt key={latest.id} publication={publication} onPublicationDecision={onRefresh} onAnswer={onAnswer} answerError={error} onOpenSession={onOpenSession} activity={activity} run={latest} card={card} working={working} onCancel={onCancel} loadAttempt={loadAttempt} onAccessLost={onAccessLost} onLifecycle={onLifecycle} />}
+    {latest && <RunAttempt key={latest.id} publication={publication} onPublicationDecision={onRefresh} onAnswer={onAnswer} answerError={error} onOpenSession={onOpenSession} activity={activity} run={latest} card={card} working={working} onCancel={onCancel} onStopSession={onStopSession} loadAttempt={loadAttempt} onAccessLost={onAccessLost} onLifecycle={onLifecycle} />}
   </section>;
 }

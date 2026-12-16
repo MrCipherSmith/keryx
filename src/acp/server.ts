@@ -189,8 +189,8 @@ import { createVoiceRecapHandlers } from "./shell-voice-recap";
 import { clientPreparesReview, type RequestReviewDraft } from "./prepare-review";
 import { PREPARE_REVIEW_METHOD } from "./review-draft";
 import { managedReviewTarget, SESSION_REVIEW_REQUEST_METHOD, SESSION_REVIEWS_METHOD } from "./session-reviews-contract";
-import { readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
-import { hasReadySoloReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
+import { hostedReviewForTurn, readHostedSessionReview, reviewLaunchOptions, writeHostedSessionReview, type HostedSessionReview } from "./session-review-store";
+import { hasReadySoloReview, resumeSessionReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
 import { ChildChannel, clientManagesChildren, managedStartModeRefusal, type ChildChannelDeps } from "./child-channel";
@@ -3198,7 +3198,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // A review's turn replaces what the session held for the review before it; one sent without settings holds none,
     // so an earlier review's model pools never route a later review's reviewers.
     if (managedReview) {
-      const hosted: HostedSessionReview = reviewOptions ? { options: reviewOptions } : {};
+      // A Continue or Resume carries no settings: it keeps the ones this session holds for the same review.
+      const hosted: HostedSessionReview = hostedReviewForTurn(managedReview.reviewId, reviewOptions, sessionReviewOf(sessionId));
       sessionReviews.set(sessionId, hosted);
       if (registry.canPersist(sessionId)) writeHostedSessionReview(state.handle.dir, hosted);
     }
@@ -3379,6 +3380,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const turnMark = sessionTurnMarker();
     turnMark.open(registry.canPersist(sessionId) ? state.handle.dir : undefined);
     try {
+      // The operator continues a review that a Stop or a turn end left paused: it is in progress again, in review.json
+      // and in the Reviews list. Best effort; a round this session does not own is left as it is.
+      if (managedReview && registry.canPersist(sessionId)) {
+        await resumeSessionReview(state.resolvedRoot, sessionId, managedReview, () => registry.canPersist(sessionId), (message) => options.logError(`acp: ${message}`));
+      }
       // The dials `session/new`/`session/load` started — bounded by each
       // server's handshake budget — must have settled before the turn, or the
       // first turn would search an empty catalog. Awaited only AFTER the slot

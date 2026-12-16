@@ -1027,7 +1027,8 @@ export async function sessionBinding(roots: readonly string[], sessionIds: reado
     for (const review of listing?.reviews ?? []) {
       if (review.state === "closed") continue;
       const round = review.rounds[review.rounds.length - 1];
-      if (round === undefined) continue;
+      // A round replaced by `state open --fresh` is finished: it binds nothing.
+      if (round === undefined || round.state === "abandoned") continue;
       if (!((round.sessionId !== null && ids.has(round.sessionId)) || round.sessions.some((session) => ids.has(session.id)))) continue;
       const parsed = Date.parse(round.updatedAt);
       const at = Number.isNaN(parsed) ? 0 : parsed;

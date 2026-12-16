@@ -14,13 +14,18 @@ export const REVIEW_SCHEMA_VERSION = 1;
 
 export type Verdict = "approve" | "comment" | "request-changes";
 export type ReviewLifecycle = "draft" | "reviewing" | "ready" | "published" | "stale" | "closed";
-export type RoundState = "planning" | "dispatching" | "reconciling" | "ready" | "paused";
+/**
+ * `abandoned`: a round the operator replaced by a fresh one on the same head (`state open --fresh`). It is finished and
+ * never reused, resumed or live; only `open --fresh` writes it, and nothing leaves it.
+ */
+export type RoundState = "planning" | "dispatching" | "reconciling" | "ready" | "paused" | "abandoned";
+export type WorkingRoundState = "planning" | "dispatching" | "reconciling";
 export type OnHeadMove = "ask" | "follow" | "ignore";
 export type ReviewSource = "desktop" | "session" | "scheduled";
 export type ReviewerState = "running" | "done" | "failed";
 
 export const VERDICTS: readonly Verdict[] = ["approve", "comment", "request-changes"];
-export const ROUND_STATES: readonly RoundState[] = ["planning", "dispatching", "reconciling", "ready", "paused"];
+export const ROUND_STATES: readonly RoundState[] = ["planning", "dispatching", "reconciling", "ready", "paused", "abandoned"];
 export const ON_HEAD_MOVE: readonly OnHeadMove[] = ["ask", "follow", "ignore"];
 export const REVIEW_SOURCES: readonly ReviewSource[] = ["desktop", "session", "scheduled"];
 export const REVIEWER_STATES: readonly ReviewerState[] = ["running", "done", "failed"];
@@ -39,6 +44,8 @@ export interface ReviewRound {
   /** Absolute end of the review time budget, kept across a restart. */
   deadline?: string;
   state: RoundState;
+  /** The working state a round was paused from (an operator Stop), so a continuation can restore it. */
+  pausedFrom?: WorkingRoundState;
   previousRound: number | null;
   package: string | null;
   sessionId: string | null;
@@ -230,6 +237,8 @@ export interface OpenRoundInput {
   source?: ReviewSource;
   onHeadMove?: OnHeadMove;
   reopen?: boolean;
+  /** Replace the last round on the same base and head (not published) by a new one; it is marked `abandoned`. */
+  fresh?: boolean;
 }
 
 export type OpenAction = "created" | "reused" | "advanced";
@@ -242,7 +251,8 @@ export interface OpenRoundResult { review: ReviewRecord; round: ReviewRound; act
  * - last round has the same base and head and a matching settings key (null matches anything): `reused`, the round's
  *   state is untouched, and a session other than the current one is appended (`restart`) and becomes current;
  * - otherwise round N+1 with previousRound N, `advanced`, and the review goes back to `reviewing` (also out of stale).
- * A closed review is refused unless `reopen`. A reused round keeps the review's state, except that a reopened closed
+ * `fresh` on a last round with the same base and head (not published) marks that round `abandoned` and opens N+1
+ * (`advanced`), whatever the settings; on another range it changes nothing. A closed review is refused unless `reopen`. A reused round keeps the review's state, except that a reopened closed
  * review takes the state its rounds imply.
  */
 export async function openReviewRound(projectRoot: string, input: OpenRoundInput, options?: ReviewStateOptions): Promise<OpenRoundResult> {
@@ -296,7 +306,14 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
     // Replaying the original deadline remains idempotent.
     const restartExpired = last && last.state !== "ready" && last.state !== "paused" && previousDeadline !== undefined
       && previousDeadline <= Date.parse(at) && (!input.deadline || input.deadline !== last.deadline);
-    if (last && !restartExpired && last.baseSha === baseSha && last.headSha === headSha && settingsMatch(last.settingsKey, settingsKey) && !isPublished(review, last)) {
+    const sameRange = last !== undefined && last.baseSha === baseSha && last.headSha === headSha && !isPublished(review, last);
+    const abandoned = input.fresh === true && sameRange ? last : undefined;
+    if (abandoned) {
+      abandoned.state = "abandoned";
+      delete abandoned.pausedFrom;
+      abandoned.updatedAt = at;
+    }
+    if (last && !abandoned && last.state !== "abandoned" && !restartExpired && sameRange && settingsMatch(last.settingsKey, settingsKey)) {
       if (input.deadline && (!last.deadline || input.deadline < last.deadline)) last.deadline = input.deadline;
       if (last.settingsKey === null && settingsKey !== null) last.settingsKey = settingsKey;
       const restarted = sessionId !== null && sessionId !== last.sessionId;
@@ -335,7 +352,7 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
     const action: OpenAction = last ? "advanced" : "created";
     return {
       next: review,
-      summary: `round ${round.number} ${action} ${baseSha.slice(0, 12)}..${headSha.slice(0, 12)}${sessionId ? `, session ${sessionId}` : ""}${reopened ? ", reopened" : ""}`,
+      summary: `${abandoned ? `round ${abandoned.number} abandoned (fresh), ` : ""}round ${round.number} ${action} ${baseSha.slice(0, 12)}..${headSha.slice(0, 12)}${sessionId ? `, session ${sessionId}` : ""}${reopened ? ", reopened" : ""}`,
       result: { review, round, action },
     };
   });
@@ -363,15 +380,51 @@ export async function stopManagedReviewRound(root: string, sessionId: string, ta
   if (!await readReviewState(root, target.reviewId)) return;
   await writeReview(root, target.reviewId, "stop", undefined, (review, at) => {
     const round = review && currentRound(review);
-    if (!review || review.state === "closed" || !round || round.state === "ready" || round.state === "paused"
+    if (!review || review.state === "closed" || !round || round.state === "ready" || round.state === "paused" || round.state === "abandoned"
       || round.sessionId !== sessionId || round.baseSha !== target.baseSha || round.headSha !== target.headSha
       || (target.round !== undefined && round.number !== target.round) || !ownsSession()) {
       throw new ReviewStateError("refused", "This session no longer owns the active review round.");
     }
+    round.pausedFrom = round.state as WorkingRoundState;
     round.state = "paused";
     round.updatedAt = at;
     return { next: review, result: undefined, summary: `round ${round.number} stopped by operator` };
   });
+}
+
+/**
+ * The mirror of `stopManagedReviewRound`: a prompt that continues a managed review puts its paused round back to work.
+ * Only the current round of an open review that is paused, has this base, head (and round number when given), lists
+ * this session and is still owned by it. It takes the state it was paused from, or `dispatching` when a plan was
+ * recorded (`planning` otherwise) for a round paused before that was kept. Returns whether a round was resumed;
+ * nothing else is written, and a round that is not resumable is not an error.
+ */
+export async function resumeManagedReviewRound(root: string, sessionId: string, target: ManagedReviewTarget, ownsSession: () => boolean): Promise<boolean> {
+  const resumable = (review: ReviewRecord | null): review is ReviewRecord => {
+    const round = review && currentRound(review);
+    return !!review && !!round && review.state !== "closed" && round.state === "paused"
+      && (round.sessionId === sessionId || round.sessions.some((session) => session.id === sessionId))
+      && round.baseSha === target.baseSha && round.headSha === target.headSha
+      && (target.round === undefined || round.number === target.round) && ownsSession();
+  };
+  try {
+    if (!resumable(await readReviewState(root, target.reviewId))) return false;
+    await writeReview(root, target.reviewId, "resume", undefined, (review, at) => {
+      if (!resumable(review)) throw new ReviewStateError("refused", "The review round is no longer paused for this session.");
+      const round = currentRound(review)!;
+      const to: WorkingRoundState = round.pausedFrom ?? (round.plan ? "dispatching" : "planning");
+      round.state = to;
+      delete round.pausedFrom;
+      round.sessionId = sessionId;
+      round.updatedAt = at;
+      if (review.state === "draft" || review.state === "ready") review.state = "reviewing";
+      return { next: review, result: undefined, summary: `round ${round.number} resumed by operator (${to})` };
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof ReviewStateError && error.code === "refused") return false;
+    throw error;
+  }
 }
 
 export interface RoundPatch {
@@ -396,7 +449,7 @@ const FORWARD: readonly RoundState[] = ["planning", "dispatching", "reconciling"
  */
 export function roundTransitionAllowed(from: RoundState, to: RoundState): boolean {
   if (from === to) return true;
-  if (from === "ready") return false;
+  if (from === "ready" || from === "abandoned" || to === "abandoned") return false;
   if (to === "paused") return true;
   if (from === "paused") return FORWARD.includes(to);
   return FORWARD.indexOf(to) > FORWARD.indexOf(from);
@@ -450,11 +503,15 @@ export async function updateReviewRound(projectRoot: string, id: string, patch: 
         throw new ReviewStateError("refused", `round ${round.number} of ${id} is ready; it takes only --verdict, --findings and --usage (refused: ${refused.join(", ")})`);
       }
     }
+    if (round.state === "abandoned") {
+      throw new ReviewStateError("refused", `round ${round.number} of ${id} was abandoned by a fresh round; it takes no further updates`);
+    }
     if (normalized.state && !roundTransitionAllowed(round.state, normalized.state)) {
       throw new ReviewStateError("refused", `round ${round.number} of ${id} cannot go from ${round.state} to ${normalized.state}`);
     }
 
     if (normalized.state) round.state = normalized.state;
+    if (round.state !== "paused") delete round.pausedFrom;
     if (normalized.package !== undefined) round.package = normalized.package;
     if (normalized.sessionId && normalized.sessionId !== round.sessionId) addSession(round, normalized.sessionId, at);
     if (normalized.plan) round.plan = normalized.plan;

@@ -68,6 +68,28 @@ describe("review.json rounds join the Reviews list", () => {
     expect(summarizeReview(mergeReviewStateRows([], [record([round({ state: "paused" })])], "gid", "me")[0]!, null).state).toBe("stopped");
   });
 
+  test("an abandoned round is a finished cancelled attempt that says it was replaced, never running or resumable", () => {
+    const abandoned = round({ state: "abandoned", updatedAt: "2026-11-26T09:30:00.000Z" });
+    const fresh = round({ number: 2, previousRound: 1, state: "dispatching", openedAt: "2026-11-26T09:30:00.000Z", updatedAt: "2026-11-26T09:30:00.000Z" });
+    const [attempt] = roundAttempts(record([abandoned, fresh]));
+    expect(attempt).toMatchObject({ round: 1, state: "cancelled", finishedAt: "2026-11-26T09:30:00.000Z", reviewed: null, publication: null });
+    expect(attempt!.reason).toMatch(/fresh round/);
+    const summary = summarizeReview(mergeReviewStateRows([], [record([abandoned, fresh])], "gid", "me")[0]!, null);
+    expect(summary.state).toBe("running");
+    expect(summary.rounds.flatMap(r => r.attempts).filter(a => a.state === "running")).toHaveLength(1);
+  });
+
+  test("a stored session draft joined to an abandoned round reads cancelled, not interrupted or running", () => {
+    const stored = v2Attempt({ id: "draft-1", source: "session", state: "partial", reviewed: null, coverage: null, findings: null, finishedAt: "2026-11-26T09:10:00.000Z",
+      createdAt: "2026-11-26T09:00:00.000Z" });
+    const abandoned = round({ state: "abandoned", updatedAt: "2026-11-26T09:30:00.000Z" });
+    const fresh = round({ number: 2, previousRound: 1, state: "planning", openedAt: "2026-11-26T09:30:00.000Z", updatedAt: "2026-11-26T09:30:00.000Z" });
+    const [row] = mergeReviewStateRows([v2Row([stored])], [record([abandoned, fresh])], "gid", "me");
+    const draft = row!.attempts.find(attempt => attempt.id === "draft-1");
+    expect(draft).toMatchObject({ state: "cancelled", finishedAt: "2026-11-26T09:10:00.000Z", awaitingAnswer: false });
+    expect(draft!.reason).toMatch(/fresh round/);
+  });
+
   test("a saved single-reviewer verdict has partial coverage even without a reviewer assignment plan", () => {
     const settingsKey = deskOptionsKey({ mode: "manual", adaptive: false, orchestrator: false, modelPools: { strong: [], middle: [], light: [] } });
     const solo = round({ state: "ready", settingsKey, verdict: "approve", usage: { tokens: 0, costUsd: 0 },
