@@ -216,7 +216,7 @@ fn pr_base(git: &mut impl FnMut(&[&str]) -> GitRead, head: Option<&str>, lookup:
     base.differs_from_local_head = Some(!head.is_some_and(|h| h.eq_ignore_ascii_case(&head_oid)));
     let base_commit = format!("refs/remotes/origin/{base_ref}^{{commit}}");
     if git(&["rev-parse", "--verify", "-q", base_commit.as_str()])?.is_none() {
-        base.reason = Some(format!("origin/{base_ref} is not in the local repository; fetch it to compare"));
+        base.reason = Some(format!("origin/{base_ref} is not in the local repository; run `git fetch origin {base_ref}` to compare"));
         return Ok(base);
     }
     let Some(merge_base) = git(&["merge-base", base_commit.as_str(), head_oid.as_str()])? else {
