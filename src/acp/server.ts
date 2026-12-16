@@ -174,7 +174,7 @@ import {
 import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, type AcpShellRosterInput } from "./shell-roster";
 import type { ShellConfirmAction, ShellView } from "./shell-views";
 import type { FlatPickerProvider } from "../harness/routing/table";
-import { ROUTING_AVAILABILITY_TTL_MS } from "../harness/routing/snapshot-adapter";
+import { createSessionRoutingCatalogue } from "../harness/routing/session-catalogue";
 import { withSessionProvider } from "../commands/spawn-deps";
 import { createProvidersHandlers, type AcpProvidersSeams } from "./providers";
 import { createRoutingHandlers } from "./shell-routing";
@@ -1812,10 +1812,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   function refreshModelChoicesAfterProviderChange(): void {
     const source = options.models;
     if (source === undefined || stopping) return;
-    if (options.routingProviders) {
-      routingRefreshNeeded = true;
-      routingProviders = [];
-    }
+    routingCatalogue?.invalidate();
     listingGeneration += 1;
     listedChoices = undefined;
     listing = undefined;
@@ -2273,42 +2270,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
   }
 
-  let routingProviders: readonly FlatPickerProvider[] | undefined;
-  let routingRefresh: Promise<void> | undefined;
-  let routingRefreshNeeded = false;
-  let routingForceRetry = false;
-  let routingRefreshFailedAt: number | undefined;
-  function freshRoutingProvider(provider: FlatPickerProvider, now: number): boolean {
-    const age = now - Date.parse(provider.observedAt ?? "");
-    return age >= 0 && age < ROUTING_AVAILABILITY_TTL_MS;
-  }
-  function refreshRoutingProviders(): Promise<void> {
-    const load = options.routingProviders;
-    if (!load) return Promise.resolve();
-    if (routingRefresh) return routingRefresh;
-    const now = Date.now();
-    const retryAge = routingRefreshFailedAt === undefined ? Infinity : now - routingRefreshFailedAt;
-    // Only a recent failure skips the load. Rows held here that are still within the availability window do not: the
-    // catalogue is a cache shared with other keryx processes, and one of them (a forced refresh, a command this
-    // session ran) may have written a newer one since. The loader serves a fresh cache from disk without a network
-    // call, so a route is decided on the catalogue as it is now, the same one `keryx review tier` reads when it plans.
-    if (!routingRefreshNeeded && retryAge >= 0 && retryAge < 10_000) return Promise.resolve();
-    const force = routingRefreshNeeded || routingForceRetry;
-    routingRefreshNeeded = false;
-    return routingRefresh = Promise.resolve().then(() => load(force)).then(providers => {
-      routingRefreshFailedAt = providers.length === 0 ? Date.now() : undefined;
-      routingForceRetry = false;
-      if (!routingRefreshNeeded) routingProviders = providers;
-    }, () => {
-      routingRefreshFailedAt = Date.now();
-      routingForceRetry = force;
-      options.logError("acp: could not refresh the provider catalogue for model routing");
-    }).finally(() => {
-      routingRefresh = undefined;
-      // Existing waiters must also wait for changes that arrived mid-refresh.
-      if (routingRefreshNeeded) return refreshRoutingProviders();
-    });
-  }
+  // The catalogue this server's sessions route their subagents from, kept current (`session-catalogue.ts`): the same
+  // one `keryx review tier` reads when it plans a dispatch from inside a session.
+  const routingCatalogue = options.routingProviders === undefined ? undefined
+    : createSessionRoutingCatalogue(options.routingProviders, {
+        onError: () => options.logError("acp: could not refresh the provider catalogue for model routing"),
+      });
 
   /** Each session's MCP trust grants (`trustedMcpTools`), never persisted; dropped with the session. */
   const mcpGrants = new Map<string, SessionMcpGrants>();
@@ -2350,20 +2317,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         if (providerId === binding.providerId && modelId === binding.modelId) return binding.provider;
         throw new Error(`keryx acp has no provider factory for ${providerId}/${modelId}; a subagent runs on its parent's model here`);
       },
-      ...(options.routingProviders ? { refreshRoutingProviders } : {}),
+      ...(routingCatalogue ? { refreshRoutingProviders: routingCatalogue.refresh } : {}),
       getDetectedProviders: (lookup) => {
-        const now = Date.now();
         // Expiry triggers refresh for new routes. Active routes still respect
         // newer probe results and explicit credential invalidation.
-        const verified = (lookup?.forActiveRoute
-          ? routingProviders
-          : routingProviders?.filter(provider => freshRoutingProvider(provider, now))) ?? [];
-        if (verified.length > 0) {
-          const providerId = parent().providerId;
-          return verified.some(entry => entry.name === providerId)
-            ? verified
-            : [{ name: providerId, models: [] }, ...verified];
-        }
+        const verified = routingCatalogue?.rows(parent().providerId, lookup);
+        if (verified !== undefined) return verified;
         const byProvider = new Map<string, string[]>();
         for (const choice of listedChoices ?? []) byProvider.set(choice.providerId, [...(byProvider.get(choice.providerId) ?? []), choice.modelId]);
         const fallback = withSessionProvider(

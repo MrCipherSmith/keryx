@@ -57,6 +57,8 @@ import { createBusInbox, type BusInbox } from "../bus/inbox";
 import { busInboxFullNotice, createBusDropNotifier } from "../tui/bus-wake";
 import { loadOAuthGrant } from "../lib/oauth/grants";
 import { mergeLiveCodexModels, startLiveCodexModels } from "./live-codex-models";
+import { loadRoutingProviders, routingMaySwitchModel } from "./routing-providers";
+import { createSessionRoutingCatalogue } from "../harness/routing/session-catalogue";
 import { loadRankHints } from "../harness/routing/model-profile";
 import { providerByName, resolveProviderModelParamsByName } from "./providers";
 import { makeProvider } from "../harness/provider/make-provider";
@@ -90,7 +92,7 @@ import {
 import { connectedMessage, createDefaultSearchProviderController, describeConnectionFailure } from "../harness/search";
 import type { SearchProviderDescriptor, SearchProviderId } from "../harness/search";
 import { createSpawnSubagentTool } from "../harness/tool/builtin/spawn-subagent-tool";
-import { buildSessionSpawnDeps, withSessionProvider } from "./spawn-deps";
+import { buildSessionSpawnDeps, childProviderBaseUrl, routingCatalogueSpawnDeps, withSessionProvider } from "./spawn-deps";
 import { createLazyRunExternal } from "../harness/run-external-factory";
 import { createJobRegistry } from "../harness/tool/builtin/background-job-registry";
 import type { JobRegistry } from "../harness/tool/builtin/background-job-registry";
@@ -4383,7 +4385,16 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     // there (`keryx review tier`) reads the same list. Set by `makeAgentDeps`, which rebuilds on a model switch.
     const dispatchCatalogue: { read?: () => readonly CatalogueRow[] } = {};
     process.once("exit", () => removeCallerCatalogue());
-    const sessionCatalogueEnv = (): Record<string, string> => callerCatalogueEnv(() => dispatchCatalogue.read?.());
+    // Routing moves a child to another model only on rows observed within the availability window. The rows startup
+    // detected age out of it, and a launch on a saved selection detects nothing, so the dispatcher reads the shared
+    // provider catalogue and reloads it before a dispatch, as `keryx acp` does (`session-catalogue.ts`).
+    const routingCatalogue = createSessionRoutingCatalogue((force) => loadRoutingProviders(force, { baseUrl }));
+    const sessionCatalogueEnv = (): Record<string, string> => {
+      // A command plans from the rows handed to it and cannot wait for a load, so one is started for the commands
+      // after it. Only where routing can name another model: a session that routes nowhere makes no provider calls.
+      if (routingMaySwitchModel(cwd)) void routingCatalogue.refresh();
+      return callerCatalogueEnv(() => dispatchCatalogue.read?.());
+    };
     const jobRegistry = createJobRegistry({ cwd, onEvent: emitBackgroundJob, childEnv: sessionCatalogueEnv });
     // Flow 347 T17: ONE control-nudge nonce per session, outside
     // `makeAgentDeps` for the same reason as the registry above — a `/model`
@@ -4481,8 +4492,16 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         // The wiring itself (parent model, provider factory, routing hints, hooks, slate) is
         // `buildSessionSpawnDeps`, shared with `keryx acp --profile shell`; what follows is what is
         // the TUI's own: the module-global fleet bridge, the detected providers, the external runtime.
-        dispatchCatalogue.read = () =>
-          mergeLiveCodexModels(withSessionProvider(sel.provider, tuiDetected), startLiveCodexModels().models(), startLiveCodexModels().observedAt?.());
+        // The allowlist AND the candidate set for routing: the shared catalogue, reloaded before a dispatch that may
+        // switch models; until its first load, `tuiDetected` with its models carried through (see
+        // `withSessionProvider`). The live Codex list is merged into either.
+        const dispatchRouting = routingCatalogueSpawnDeps(
+          routingCatalogue,
+          () => sel.provider,
+          () => withSessionProvider(sel.provider, tuiDetected),
+          (rows) => mergeLiveCodexModels(rows, startLiveCodexModels().models(), startLiveCodexModels().observedAt?.()),
+        );
+        dispatchCatalogue.read = () => dispatchRouting.getDetectedProviders();
         const spawnTool = createSpawnSubagentTool(
           buildSessionSpawnDeps({
             cwd,
@@ -4503,9 +4522,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
               ...(sel.baseUrl !== undefined ? { baseUrl: sel.baseUrl } : {}),
             }),
             providerFactory: tuiProviderFactory,
-            // The allowlist AND the candidate set for tier resolution: `tuiDetected` with its models
-            // carried through (see `withSessionProvider`), the live Codex list merged in.
-            getDetectedProviders: () => dispatchCatalogue.read!(),
+            ...dispatchRouting,
             // Finding 1 fix: the LIVE getter, read at fold time, so a dispatched subagent's Seeds and
             // Anchors fold into this TUI session's slate once it opens.
             getSlateSession,
@@ -5138,9 +5155,9 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           ...(baseUrl !== undefined ? { baseUrl } : {}),
         }),
         makeProvider: (providerId, modelId, childBaseUrl) =>
-          baseFactory(providerId, modelId, childBaseUrl ?? (providerId === provider ? baseUrl : undefined)),
+          baseFactory(providerId, modelId, childProviderBaseUrl({ providerId: provider, baseUrl }, providerId, childBaseUrl, runtime.cacheDir)),
         describeProvider: (providerId, modelId, childBaseUrl) =>
-          baseFactory(providerId, modelId, childBaseUrl ?? (providerId === provider ? baseUrl : undefined)).describe(),
+          baseFactory(providerId, modelId, childProviderBaseUrl({ providerId: provider, baseUrl }, providerId, childBaseUrl, runtime.cacheDir)).describe(),
         getDetectedProviders: () => readlineCatalogue.read!(),
         getRankHints: (providerId) => loadRankHints(providerId),
         // Finding 1 fix (fix round, code review of PR #306): read
