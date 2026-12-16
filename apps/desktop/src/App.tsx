@@ -62,7 +62,7 @@ import { AskUserDialog, FatalDialog, PermissionDialog } from "./session/Approval
 import type { ComposerHandle } from "./session/Composer";
 import { ProvidersDialog, useProvidersDialog, type ProvidersApi } from "./session/ProvidersDialog";
 import { SessionView } from "./session/SessionView";
-import { modelOption, reviewSessionMode, useAcpSession } from "./session/useAcpSession";
+import { assistantDeliveryHost, modelOption, reviewSessionMode, useAcpSession } from "./session/useAcpSession";
 import { DesktopImagePreviews } from "./components/Markdown";
 import { ProjectLocationProvider } from "./project/ProjectLocation";
 import { showTerminalTab } from "./panels/panelBus";
@@ -273,7 +273,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const host = config?.host;
   const s = useAcpSession(cwd, host, config?.references, identity);
   // Texts the assistant chat sends to this project (`_keryx/assistant/send_to_project`) go to its session.
-  useAssistantDeliveries(s);
+  // What the assistant chat sends is marked as from the assistant and never names the session (review r1 F-024).
+  useAssistantDeliveries(assistantDeliveryHost(s));
   // The chat's approvals and running turn, shown on the rail while the chat is not on screen here.
   const assistantAttention = useAssistantAttention();
   const [confirmClose, setConfirmClose] = useState(false);

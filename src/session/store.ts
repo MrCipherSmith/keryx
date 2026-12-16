@@ -605,9 +605,12 @@ export function isInjectedUserMessage(m: NormalizedMessage): boolean {
 /** The banner line of a `/delegate` result note (`delegateResultNote`). */
 const DELEGATE_NOTE_PREFIX = "[delegate ";
 
-/** The first message an operator wrote: the one a session's title is derived from. */
+/**
+ * The first message an operator wrote: the one a session's title is derived from. A text the assistant chat sent
+ * (`source: "assistant"`) is not one: the assistant never names a project's session (flow 542, review r1 F-024).
+ */
 function firstOperatorMessage(messages: readonly NormalizedMessage[]): NormalizedMessage | undefined {
-  return messages.find((m) => m.role === "user" && !isInjectedUserMessage(m) && !m.content.startsWith("[Compacted"));
+  return messages.find((m) => m.role === "user" && m.source !== "assistant" && !isInjectedUserMessage(m) && !m.content.startsWith("[Compacted"));
 }
 
 /** True when a stored title was derived from an injected note (the pre-fix behaviour). */
@@ -683,7 +686,7 @@ function serializeJsonl(history: readonly NormalizedMessage[], checkpointTs: str
       content: m.content,
       ts: m.ts ?? checkpointTs,
       kind: "message",
-      ...(m.role === "user" && m.source === "telegram" ? { source: m.source } : {}),
+      ...(m.role === "user" && (m.source === "telegram" || m.source === "assistant") ? { source: m.source } : {}),
       ...(m.provenance !== undefined ? { provenance: m.provenance } : {}),
       ...(m.injected === true ? { injected: true as const } : {}),
       ...(m.toolCalls !== undefined && m.toolCalls.length > 0 ? { toolCalls: m.toolCalls } : {}),
@@ -817,7 +820,7 @@ function readJsonl(file: string): NormalizedMessage[] {
       out.push({
         role: o.role,
         content: o.content,
-        ...(o.role === "user" && o.source === "telegram" ? { source: o.source } : {}),
+        ...(o.role === "user" && (o.source === "telegram" || o.source === "assistant") ? { source: o.source } : {}),
         ...(o.provenance === "trusted" ||
         o.provenance === "project" ||
         o.provenance === "model" ||

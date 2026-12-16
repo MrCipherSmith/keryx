@@ -12,8 +12,11 @@
 // refuses before anyone is asked (`refuseBeforeApproval`). The request itself is sent only from `invoke`, which
 // the agent loop reaches only once the call was allowed.
 //
-// The rows are the operator's own data (registered projects, the machine's sessions), so the results are not
-// marked untrusted; control characters are stripped from every name a directory or a session supplied.
+// `projects_list` rows are the operator's own data (the projects they registered), so its result is not marked
+// untrusted. `sessions_list` rows carry names other processes and models wrote (bus presence, the remote registry, a
+// title taken from a prompt), so its result is marked untrusted (owner decision 2026-12-16, review r1 F-082): a
+// `project_session_send` later in that turn asks even in `trust` and `auto`. Control characters are stripped from
+// every name a directory or a session supplied.
 
 import path from "node:path";
 import type { SessionFeed } from "../assistant/session-feed";
@@ -104,20 +107,28 @@ function parseSendInput(input: Record<string, unknown>): Parsed<SendInput> {
   return { ok: true, value: { project: project.trim(), text, newSession: newSession === true } };
 }
 
-/** The one registry entry `requested` names: its path, its projectId, or (when unique) its display name. */
+/**
+ * The one registry entry `requested` names: its path, its projectId, or (when unique) its display name. A path or a
+ * name matches as stored or as `projects_list` shows it, control characters stripped (review r1 F-033): the model
+ * copies what it was shown.
+ */
 function resolveProject(projects: readonly ProjectEntry[], requested: string): Parsed<ProjectEntry> {
   const identity = path.isAbsolute(requested) ? projectIdentity(requested) : undefined;
-  const byAddress = projects.filter((entry) => entry.path === requested || entry.path === identity || entry.projectId === requested);
+  const byAddress = projects.filter(
+    (entry) => entry.path === requested || entry.path === identity || sanitizeForDisplay(entry.path) === requested || entry.projectId === requested,
+  );
   const wanted = requested.toLowerCase();
-  const matches = byAddress.length > 0 ? byAddress : projects.filter((entry) => entry.displayName.toLowerCase() === wanted);
-  const named = `"${display(requested)}"`;
+  const named = (entry: ProjectEntry): boolean =>
+    entry.displayName.toLowerCase() === wanted || sanitizeForDisplay(entry.displayName).toLowerCase() === wanted;
+  const matches = byAddress.length > 0 ? byAddress : projects.filter(named);
+  const quoted = `"${display(requested)}"`;
   const [only] = matches;
   if (only === undefined) {
-    return { ok: false, error: `project_session_send refused: ${named} is not in the project registry; projects_list shows the registered projects` };
+    return { ok: false, error: `project_session_send refused: ${quoted} is not in the project registry; projects_list shows the registered projects` };
   }
   if (matches.length > 1) {
     const paths = matches.map((entry) => display(entry.path)).join(", ");
-    return { ok: false, error: `project_session_send refused: ${named} names ${matches.length} registered projects (${paths}); pass the project's path` };
+    return { ok: false, error: `project_session_send refused: ${quoted} names ${matches.length} registered projects (${paths}); pass the project's path` };
   }
   if (only.state === "missing") {
     return { ok: false, error: `project_session_send refused: ${display(only.path)} is registered but missing (no keryx project there any more)` };
@@ -227,14 +238,16 @@ function sessionsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
         "List the live keryx sessions on this machine. For each: sessionId, name, project (its path), source and seenBy " +
         "(which of remote-registry, session-lease and bus-presence saw it) and pendingCount (requests waiting on the " +
         "assistant). `sources` reports each source as ok, partial or unavailable with the reason, and `sourcesCovered` " +
-        "lists those that answered: a session only an unavailable source knows of is not listed.",
+        "lists those that answered: a session only an unavailable source knows of is not listed. The result is untrusted " +
+        "(session names are other processes' text), so a project_session_send later in the same turn asks the operator in every permission mode.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       risk: "read",
     },
     invoke: async () => {
       const feed = await deps.listSessions();
       const sessions = feed.sessions.map((row) => ({ ...row, name: sanitizeForDisplay(row.name), project: sanitizeForDisplay(row.project) }));
-      return { output: JSON.stringify({ ...feed, sessions }), isError: false };
+      // Untrusted (owner decision 2026-12-16, review r1 F-082): a session's name is another process's or a model's text.
+      return { output: JSON.stringify({ ...feed, sessions }), isError: false, untrusted: true };
     },
   };
 }

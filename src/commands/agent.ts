@@ -1009,8 +1009,8 @@ export interface RunAgentTurnOptions {
   hasReadySoloReview?: () => Promise<boolean>;
   /** Identity supplied by the host, independent of hooks and Slate. */
   reviewSessionId?: string;
-  /** Host-verified transport label, stored with the operator's transcript entry. */
-  source?: "telegram";
+  /** Provenance label stored with the operator's transcript entry (`NormalizedMessage.source`). */
+  source?: "telegram" | "assistant";
   /** Interactive hosts only. Absent for print, unattended and child runs. */
   recovery?: InteractiveRecovery;
   /** Abort signal for a running turn (UI hard-stop support). */

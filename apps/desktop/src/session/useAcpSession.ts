@@ -174,6 +174,33 @@ export function reviewSessionMode(reviewMode: "auto" | "manual" | undefined): Re
   return reviewMode === "manual" ? "trust" : "auto";
 }
 
+/** What `sendPrompt` sends beside the text as `_meta.keryx`. `source: "assistant"`: the assistant chat sent it (flow 542). */
+type PromptMeta = { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number }
+  | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions } | { source: "assistant" };
+
+/** The two ways the assistant's deliveries submit a text, each marking it as from the assistant. */
+interface AssistantSubmit {
+  sendAssistantPrompt(text: string, sessionId: string): boolean;
+  queueAssistantPrompt(text: string, sessionId: string): boolean;
+}
+
+/**
+ * A session as the assistant's deliveries (`useAssistantDeliveries`) use it: what they send or queue is marked as from
+ * the assistant in the transcript and in keryx's history, and never names the session (owner decision 2026-12-16,
+ * review r1 F-024).
+ */
+export function assistantDeliveryHost<T extends AssistantSubmit>(session: T): Omit<T, "sendPrompt" | "queuePrompt"> & {
+  sendPrompt(text: string, target?: string): boolean;
+  queuePrompt(text: string, sessionId: string): boolean;
+} {
+  return {
+    ...session,
+    // A delivery always names its session (`deliverToSession`); an unnamed one sends nothing.
+    sendPrompt: (text: string, target?: string) => target !== undefined && session.sendAssistantPrompt(text, target),
+    queuePrompt: (text: string, sessionId: string) => session.queueAssistantPrompt(text, sessionId),
+  };
+}
+
 export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: readonly string[], identity = cwd) {
   const remote = sshHost !== undefined;
   const [win, rawDispatch] = useReducer(reducer, initialState);
@@ -520,7 +547,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
 
   /** Starts a turn in the shown session; returns true only when the prompt was accepted (the caller may then clear its draft). */
   const sendPrompt = useCallback(
-    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number } | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions }): boolean => {
+    (text: string, target?: string, context?: UserPromptContext, literal = false, replaces?: number, issue?: PromptMeta): boolean => {
       const extra = context?.blocks ?? [];
       const l = live.current;
       const client = l.client;
@@ -530,7 +557,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       const restoringQuestions = !!issue && "resumeIssueQuestions" in issue;
       const resumingPreparation = !!issue && "resumeIssuePreparation" in issue;
       const sendId = ++sendSequence.current;
-      if (!restoringQuestions) dispatch({ t: "userSent", sessionId, sendId, text, context, ...(replaces !== undefined ? { replaces } : {}) });
+      const source = issue && "source" in issue ? { source: issue.source } : {};
+      if (!restoringQuestions) dispatch({ t: "userSent", sessionId, sendId, text, context, ...(replaces !== undefined ? { replaces } : {}), ...source });
       if (resumingPreparation) dispatch({ t: "issuePreparationPending", sessionId, pending: false });
       const prompt = buildUserPrompt(text, extra, literal);
       void runTurn(client, sessionId, { prompt, ...(issue ? { _meta: { keryx: issue } } : {}) }, (e) => {
@@ -612,6 +640,13 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     };
   }, [terminalRuns]);
 
+  /** Puts `text` in `sessionId`'s queue; false when the window does not hold the session. */
+  const queueText = useCallback((text: string, sessionId: string, source?: "assistant"): boolean => {
+    if (!text.trim() || !live.current.reg.held.has(sessionId) || !winRef.current.convs[sessionId]) return false;
+    dispatch({ t: "queueAdd", sessionId, text, ...(source ? { source } : {}) });
+    return true;
+  }, [dispatch]);
+
   /**
    * Resume keryx's saved issue questions in `sessionId` now, or queue the resume behind the turn that holds
    * its slot (the queue sends it when that turn ends). False when neither: the session cannot take it.
@@ -652,7 +687,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         if (tookSlot.has(c.sessionId)) continue;
         const next = pendingQueueSend(c, turnRunning(c));
         // A resume at the front was step 1's: sent there, or refused on the same checks it would meet here.
-        if (next && !next.resumeIssueQuestions && sendPrompt(next.text, c.sessionId, undefined, false, undefined, next.issueLaunchId ? { issueLaunchId: next.issueLaunchId } : undefined)) dispatch({ t: "queueShift", sessionId: c.sessionId });
+        const meta = next?.issueLaunchId ? { issueLaunchId: next.issueLaunchId } : next?.source ? { source: next.source } : undefined;
+        if (next && !next.resumeIssueQuestions && sendPrompt(next.text, c.sessionId, undefined, false, undefined, meta)) dispatch({ t: "queueShift", sessionId: c.sessionId });
       }
     },
     [sendPrompt, dispatch, terminalRuns],
@@ -1590,11 +1626,11 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
      * turn slot is free again, once, and shows in the queue where it can be edited or removed. False when the window
      * does not hold the session.
      */
-    queuePrompt: (text: string, sessionId: string): boolean => {
-      if (!text.trim() || !live.current.reg.held.has(sessionId) || !winRef.current.convs[sessionId]) return false;
-      dispatch({ t: "queueAdd", sessionId, text });
-      return true;
-    },
+    queuePrompt: (text: string, sessionId: string): boolean => queueText(text, sessionId),
+    /** `sendPrompt` of a text the assistant chat sent: marked as the assistant's (flow 542, review r1 F-024). */
+    sendAssistantPrompt: (text: string, sessionId: string): boolean => sendPrompt(text, sessionId, undefined, false, undefined, { source: "assistant" }),
+    /** `queuePrompt` of a text the assistant chat sent: it keeps the assistant's mark in the queue and when sent. */
+    queueAssistantPrompt: (text: string, sessionId: string): boolean => queueText(text, sessionId, "assistant"),
     /** `sessionId`'s queue is paused: it is not sent when the turn slot frees, only once the operator resumes it. */
     queuePaused: (sessionId: string): boolean => Boolean(winRef.current.convs[sessionId]?.queuePaused),
     // `options`: the launch settings, sent beside the review they belong to. keryx routes reviewers by this copy and by
