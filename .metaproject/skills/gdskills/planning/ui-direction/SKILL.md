@@ -107,8 +107,8 @@ Pick one; give the reason in terms of the subject and audience. Then write the i
 | Imagery | Order: project's own → generated → open-licensed real → drawn in code → type & color only | No stock blobs, floating people, fake dashboards |
 | Copy voice | 3 rules for the voice + outcome-labeled primary CTA | No filler verbs, no invented proof |
 
-For `app` surfaces: color is for data and status, panels stay quiet, density matches the
-task, and every screen lists its empty / loading / error / sparse / dense states.
+For `app` surfaces: color is for data and status, panels stay quiet, density matches the task, and
+every screen lists its empty / loading / error / sparse / dense states and its navigation (from the `ux-guidelines` surface checklists).
 
 ## Step 7 — Generic-default self-check
 

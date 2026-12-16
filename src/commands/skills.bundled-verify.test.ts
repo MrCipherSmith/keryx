@@ -42,11 +42,11 @@ describe("keryx skills verify --bundled", () => {
     // (72 - 3 + 1). 72: flow 488 then removed the three code-* review profiles whose checks
     // review-frontend, review-style and the other reviewers already carry
     // (.metaproject/flows/488-*/code-profile-coverage.md). 75: flow 488 removed nine
-    // shipped skills (seven planning-pipeline skills, job-documenter, feature-dev). 84: ui-direction, ui-craft and review-ui-ux added; 81 before them. 80: flow 459 added review-premise; before it 79: flow 446 added review-pr-contract; before it 78: flow 330 added review-jev-rules, flow 332 added
+    // shipped skills (seven planning-pipeline skills, job-documenter, feature-dev). 72: ux-guidelines added; 71 before it. 84: ui-direction, ui-craft and review-ui-ux added; 81 before them. 80: flow 459 added review-premise; before it 79: flow 446 added review-pr-contract; before it 78: flow 330 added review-jev-rules, flow 332 added
     // review-jev-risk/review-jev-scenarios, flow 333 added
     // review-jev-docs/review-jev-comments, and flow 335 added
     // review-jev-contract.
-    expect(result.out).toContain("skills_evaluated: 71");
+    expect(result.out).toContain("skills_evaluated: 72");
     expect(result.out).toContain("findings: 0");
     expect(result.code).toBe(0);
   });
@@ -60,7 +60,7 @@ describe("keryx skills verify --bundled", () => {
       findings: unknown[];
       skillNames: string[];
     };
-    expect(parsed.skills).toBe(71);
+    expect(parsed.skills).toBe(72);
     expect(parsed.skillNames).toContain("openspec-read");
     // The harness builds are read too, and the count says so. `skills` alone
     // read as full coverage while 100-odd builds went unopened.
