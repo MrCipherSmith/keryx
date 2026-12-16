@@ -15,6 +15,7 @@ import { callerSessionEnv } from "../lib/caller-session";
 // launches of the CLI) never see each other's state.
 
 import { randomBytes, randomUUID } from "node:crypto";
+import { resolve as resolvePath } from "node:path";
 import { RemoteClient } from "../remote/client";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
@@ -89,7 +90,7 @@ import {
   type AcpTurnSettings,
 } from "./models";
 import { buildAcpSessionTools } from "./roster";
-import { AcpClientRequests } from "./client-requests";
+import { AcpClientRequests, type AcpClientRequestOutcome } from "./client-requests";
 import { AcpDispatcher, type AcpDispatchOutcome } from "./dispatch";
 import { AcpLineFramer, encodeAcpMessage } from "./framing";
 import {
@@ -154,6 +155,7 @@ import type { JsonRpcId } from "./jsonrpc";
 import type { McpToolBinding } from "../commands/interactive-agent-tools";
 import { DEFAULT_PERMISSION_MODE, isPermissionMode, type PermissionMode } from "../commands/permission-mode";
 import { createDefaultSearchProviderController, type SearchProviderController } from "../harness/search";
+import type { AskUserRequest } from "../lib/ask-user-contract";
 import { ASK_USER_CANCEL, type AskUserFn } from "../harness/tool/builtin/ask-user-tool";
 import { createJobRegistry, type JobRegistry } from "../harness/tool/builtin/background-job-registry";
 import type { NormalizedUsage } from "../harness/provider/types";
@@ -476,6 +478,15 @@ function refuse(error: JsonRpcErrorObject): never {
   throw new AcpError(error.code, error.message, error.data);
 }
 
+/**
+ * Whether Desktop's outcome to `_keryx/ask_user` is an answer to the question, for the assistant leg's
+ * `DESKTOP_ANSWERED` signal. Desktop's decline arrives as a JSON-RPC result (`{ outcome: "cancelled" }`) and
+ * reads as the question's cancel: that is not an answer, so the leg is not told one was given.
+ */
+export function desktopAskAnswered(outcome: AcpClientRequestOutcome, request: AskUserRequest): boolean {
+  return outcome.kind === "result" && askUserAnswerFromResult(outcome.result, request) !== ASK_USER_CANCEL;
+}
+
 /** Runs one ACP agent-server connection to completion (until `input` ends). */
 export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   let initialized = false;
@@ -483,7 +494,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const profile: AcpProfile = options.profile ?? DEFAULT_ACP_PROFILE;
   // One shell-behaviour switch: the assistant profile is the shell profile with a pinned root.
   const shellProfile = isShellBehaviourProfile(profile);
-  const assistantWorkspace = profile === "assistant" ? (options.assistantWorkspace ?? assistantWorkspaceDir()) : undefined;
+  // Absolute, so the registry's root and the held-session check (`resolveProjectRoot`) compare one path.
+  const assistantWorkspace = profile === "assistant" ? resolvePath(options.assistantWorkspace ?? assistantWorkspaceDir()) : undefined;
   const slashCommands = shellProfile ? ACP_SHELL_SLASH_COMMANDS : ACP_SLASH_COMMANDS;
   const idSeq = options.idSeq ?? (() => randomUUID());
   const registry = new AcpSessionRegistry({
@@ -493,10 +505,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     ...(assistantWorkspace !== undefined ? { pinnedRoot: () => ensureAssistantWorkspace(assistantWorkspace) } : {}),
   });
 
-  /** The directory a request's `cwd` names for the session store: the assistant workspace when pinned. */
+  /**
+   * The directory a request's `cwd` names for the session store: the assistant workspace when pinned. The workspace
+   * is created (and its root pin written) first, so a request that arrives before the first `session/new` is not
+   * resolved by walking up from `~/.keryx/assistant` to a git home. Idempotent.
+   */
   function storeCwd(requested: string): string {
-    return assistantWorkspace ?? requested;
+    return assistantWorkspace === undefined ? requested : ensureAssistantWorkspace(assistantWorkspace);
   }
+
+  /** `_keryx/hub_sessions`, `_keryx/hub_session_pull` and `_keryx/routing/get|set` in the assistant profile: always the workspace, never the client's cwd. */
+  const pinnedProjectCwd = assistantWorkspace === undefined ? undefined : (): string => ensureAssistantWorkspace(assistantWorkspace);
 
   const writeMessage = (message: JsonRpcResponseMessage | JsonRpcNotificationMessage): void => {
     options.write(encodeAcpMessage(message));
@@ -990,7 +1009,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const raced = assistantAsk === undefined ? undefined : await raceWithAssistant({
       desktop: desktopAsk,
       assistant: assistantAsk,
-      desktopAnswered: (outcome) => outcome.kind === "result",
+      desktopAnswered: (outcome) => desktopAskAnswered(outcome, request),
       // Like the sibling sites: the Desktop drops its dialog only on the `closed` decision update.
       cancelDesktop: () => {
         if (requestId !== undefined && clientRequests.cancel(requestId, "the question was answered through the assistant")) {
@@ -3149,6 +3168,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // malformed one is refused with nothing stored and no turn; the editor profile does not serve it.
     const terminalResults = shellProfile ? terminalResultsOf(obj) : undefined;
     const managedReview = shellProfile ? managedReviewTarget((obj["_meta"] as { keryx?: { managedReview?: unknown } } | undefined)?.keryx?.managedReview) : undefined;
+    // Flow 542 (review r1 F-024): Keryx Desktop marks a text the operator's assistant chat sent to this session. The mark
+    // is stored with the message and replayed, and the text never names the session. Only this value is read from a
+    // client's prompt: `telegram` is keryx's own host-verified label.
+    const fromAssistant = shellProfile && origin === undefined && wake === undefined && terminalResults === undefined &&
+      (obj["_meta"] as { keryx?: { source?: unknown } } | undefined)?.keryx?.source === "assistant";
     const deadline = (obj["_meta"] as { keryx?: { reviewDeadline?: unknown } } | undefined)?.keryx?.reviewDeadline;
     if (deadline !== undefined && (!shellProfile || typeof deadline !== "number" || !Number.isSafeInteger(deadline)
       || deadline <= Date.now() || deadline - Date.now() > 2_147_483_647)) {
@@ -3277,7 +3301,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         resource: { uri: bound.launch.issue.url, text: `GitHub issue (updated ${bound.updatedAt})\n${bound.body}` } }] : input);
     const userLine = rendered.text;
     // The operator's own words only: a wake, a Run-results continuation and a recovery turn are keryx's text.
-    if (wake === undefined && terminalResults === undefined && !resumePreparation) nameSessionFromPrompt(sessionId, state, renderAcpPrompt(promptField).text);
+    if (wake === undefined && terminalResults === undefined && !resumePreparation && !fromAssistant) nameSessionFromPrompt(sessionId, state, renderAcpPrompt(promptField).text);
     // The roster, and why it is exactly what it is: `roster.ts`.
     const tools = sessionTools(sessionId, state);
     const toolNames = tools.map((tool) => tool.definition.name);
@@ -3563,6 +3587,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ...(wake !== undefined ? { origin: wake.origin } : {}),
         ...(rendered.untrusted ? { untrustedPrompt: true, operatorText: rendered.trustedText } : {}),
         ...(telegram === undefined ? {} : { source: "telegram", automaticReview: false }),
+        ...(fromAssistant ? { source: "assistant" as const } : {}),
         ...(slate !== undefined ? { slateSession: slate.ref, ...(goalTurn ? { skipCloseTrigger: true } : {}) } : {}),
         // The shell profile's plan tools write `plan.json` into the session dir on every turn, slate or not: the turn
         // reads it from there too, so the model sees the plan and the stale-plan note. The editor profile offers no
@@ -4241,7 +4266,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
   };
   const hubSessions = shellProfile
-    ? createHubSessionsHandlers({ isModelConfigured: isPulledModelConfigured, ...options.hubSessions, requireInitialized, dataDir: options.dataDir })
+    ? createHubSessionsHandlers({ isModelConfigured: isPulledModelConfigured, ...options.hubSessions, requireInitialized, dataDir: options.dataDir, ...(pinnedProjectCwd === undefined ? {} : { pinnedCwd: pinnedProjectCwd }) })
     : undefined;
 
   /**
@@ -4277,6 +4302,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               ...createRoutingHandlers({
                 requireInitialized,
                 ...(options.shellConfigDir === undefined ? {} : { configDir: options.shellConfigDir }),
+                ...(pinnedProjectCwd === undefined ? {} : { pinnedCwd: pinnedProjectCwd }),
               }).requests,
               ...createTasksHandlers({
                 requireInitialized,

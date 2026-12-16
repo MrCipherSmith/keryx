@@ -8,7 +8,7 @@
 
 import { chmodSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { PROJECT_ROOT_PIN_FILE } from "../session/paths";
+import { PROJECT_ROOT_PIN_FILE } from "../lib/project-root-pin";
 
 const PIN_TEXT = "keryx: this directory is the operator assistant's workspace and its own project root.\n";
 
@@ -17,11 +17,26 @@ function errorCode(cause: unknown): string | undefined {
 }
 
 /**
+ * The workspace's parent (the user store, `~/.keryx`) holds the assistant's own files, so it is owner-only
+ * too: created 0700 and tightened when an earlier release or a loose umask left it wider. A parent that
+ * cannot be chmodded is still used (best effort, like the shared helper in `lib/config-dir.ts`).
+ */
+function ensureOwnerOnlyParent(parent: string): void {
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  if (process.platform === "win32") return;
+  try {
+    chmodSync(parent, 0o700);
+  } catch {
+    // A directory someone else owns stays as it is; the workspace itself is chmodded below.
+  }
+}
+
+/**
  * Creates the workspace when missing (mode 0700) and its root pin, and returns `dir`.
  * An existing directory is kept as it is. Throws when `dir` is something other than a directory.
  */
 export function ensureAssistantWorkspace(dir: string): string {
-  mkdirSync(path.dirname(dir), { recursive: true });
+  ensureOwnerOnlyParent(path.dirname(dir));
   try {
     mkdirSync(dir, { mode: 0o700 });
     // `mkdir`'s mode is masked by the umask; the workspace is owner-only whatever the umask is.

@@ -18,6 +18,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { PROJECT_ROOT_PIN_FILE } from "./project-root-pin";
 
 export type ContainedPathResult =
   | { ok: true; path: string }
@@ -25,7 +26,7 @@ export type ContainedPathResult =
 
 /**
  * Walk up from `startDir` to the project root — the nearest ancestor holding a
- * `.metaproject/` or a `.git/`.
+ * `.metaproject/`, a `.git/` or the {@link PROJECT_ROOT_PIN_FILE} root pin (the assistant workspace).
  *
  * The boundary has to be the project, not the working directory. Rooted at
  * `cwd`, `keryx security scan ../lib/x.ts` run from a subdirectory refuses a
@@ -39,7 +40,11 @@ export type ContainedPathResult =
 export function resolveProjectRoot(startDir: string): string {
   let current = path.resolve(startDir);
   for (;;) {
-    if (existsSync(path.join(current, ".metaproject")) || existsSync(path.join(current, ".git"))) {
+    if (
+      existsSync(path.join(current, ".metaproject")) ||
+      existsSync(path.join(current, ".git")) ||
+      existsSync(path.join(current, PROJECT_ROOT_PIN_FILE))
+    ) {
       return current;
     }
     const parent = path.dirname(current);
