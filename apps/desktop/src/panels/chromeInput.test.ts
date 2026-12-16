@@ -48,6 +48,11 @@ test("the app keeps its own shortcuts; editing chords go to the page", () => {
   expect(isAppShortcut({ ...none, code: "KeyC", metaKey: true, shiftKey: true })).toBe(true);
   expect(isAppShortcut({ ...none, code: "Backquote", ctrlKey: true })).toBe(true);
   expect(isAppShortcut({ ...none, code: "KeyW", metaKey: true })).toBe(true);
+  expect(isAppShortcut({ ...none, code: "F7" })).toBe(true);
+  expect(isAppShortcut({ ...none, code: "F7", shiftKey: true })).toBe(true);
+  expect(isAppShortcut({ ...none, code: "ArrowDown", altKey: true, metaKey: true })).toBe(true);
+  expect(isAppShortcut({ ...none, code: "ArrowUp", altKey: true, metaKey: true })).toBe(true);
+  expect(isAppShortcut({ ...none, code: "ArrowDown", metaKey: true })).toBe(false);
   expect(isAppShortcut({ ...none, code: "KeyA", metaKey: true })).toBe(false);
   expect(isAppShortcut({ ...none, code: "KeyZ", metaKey: true })).toBe(false);
   expect(isAppShortcut({ ...none, code: "KeyA" })).toBe(false);

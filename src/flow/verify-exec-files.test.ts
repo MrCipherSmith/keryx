@@ -21,11 +21,6 @@ const KNOWN_MISSING: Record<string, readonly string[]> = {
   ],
   // Flow 543 froze its criteria before its lanes wrote these tests; each lane PR that adds one removes it here.
   "543-2026-12-16-desktop-change-review-full-width-diff-wi": [
-    "apps/desktop/src/changes/reviewMode.test.ts",
-    "apps/desktop/src/changes/hunkNav.test.ts",
-    "apps/desktop/src/changes/splitRows.test.ts",
-    "apps/desktop/src/changes/affectedPanel.test.ts",
-    "apps/desktop/src/session/nextToCheck.test.ts",
   ],
 };
 

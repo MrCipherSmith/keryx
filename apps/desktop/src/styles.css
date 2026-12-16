@@ -272,6 +272,8 @@ button { font: inherit; }
 .session-item-time { flex: none; font-size: var(--fs-xs); color: var(--fg-subtle); }
 .session-item-mark { flex: none; display: inline-flex; align-items: center; align-self: center; color: var(--fg-subtle); }
 .session-item-mark.is-waiting { color: var(--warn); }
+.session-item-mark.is-not-viewed { color: var(--accent, var(--fg-subtle)); }
+.session-item-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .session-item.is-released .session-item-title { color: var(--fg-muted); }
 .sidebar-empty { padding: var(--sp-3) var(--sp-2); color: var(--fg-muted); font-size: var(--fs-sm); line-height: 1.45; }
 /* The fold button and Refresh share one row, so neither lies on the other and the folded count keeps its place. */
