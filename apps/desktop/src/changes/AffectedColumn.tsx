@@ -43,24 +43,28 @@ export interface AffectedColumnProps {
 
 export function AffectedColumn({ ctx, client: given, onOpenFile, onRebuildGraph }: AffectedColumnProps) {
   const client = useMemo(() => given ?? createAffectedClient(ctx.cwd), [given, ctx.cwd]);
-  const [result, setResult] = useState<AffectedResult | null>(null);
+  /** The answer with the file it belongs to: another file's answer is never shown. */
+  const [answer, setAnswer] = useState<{ path: string; value: AffectedResult } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showCommand, setShowCommand] = useState(false);
   const [catalogEpoch, setCatalogEpoch] = useState(0);
   const catalog = useRef<{ client: AffectedClient; epoch: number; value: Promise<AffectedCatalog> } | null>(null);
   const seq = useRef(0);
-
   const path = ctx.selectedFile;
+  const pathRef = useRef(path);
+  pathRef.current = path;
+  const result = answer && answer.path === path ? answer.value : null;
+
   const diff = ctx.diff && ctx.diff.path === path ? ctx.diff : null;
   const diffText = diff?.text;
   const ranges = useMemo(() => (diffText ? changedRangesOf(numberedDiffLines(diffText)) : []), [diffText]);
   const hasDiff = diff !== null;
 
   useEffect(() => {
-    if (!path) { setResult(null); return; }
+    if (!path) { seq.current += 1; setAnswer(null); setError(null); setLoading(false); return; }
     // Only a file whose diff is on screen is loaded, so the changed ranges are those of this file.
-    if (!hasDiff) return;
+    if (!hasDiff) { seq.current += 1; setError(null); setLoading(false); return; }
     const mine = ++seq.current;
     if (!catalog.current || catalog.current.client !== client || catalog.current.epoch !== catalogEpoch) {
       catalog.current = { client, epoch: catalogEpoch, value: loadAffectedCatalog(client) };
@@ -70,7 +74,7 @@ export function AffectedColumn({ ctx, client: given, onOpenFile, onRebuildGraph 
     catalog.current.value
       .then((c) => loadAffected(client, c, { path, changedRanges: ranges }))
       .then(
-        (r) => { if (seq.current === mine) { setResult(r); setLoading(false); } },
+        (r) => { if (seq.current === mine) { setAnswer({ path, value: r }); setLoading(false); } },
         (e) => { if (seq.current === mine) { setError(errMessage(e)); setLoading(false); } },
       );
   }, [client, path, hasDiff, ranges, catalogEpoch]);
@@ -85,23 +89,26 @@ export function AffectedColumn({ ctx, client: given, onOpenFile, onRebuildGraph 
   }, [onRebuildGraph]);
 
   const loadSymbolCallers = (id: string) => {
+    const forPath = path;
+    const patch = (f: (v: AffectedResult) => AffectedResult) => setAnswer((a) => (a && a.path === forPath ? { path: a.path, value: f(a.value) } : a));
     void loadCallers(client, id).then(
-      ({ callers }) => setResult((r) => (r ? { ...r, symbols: r.symbols.map((s) => (s.id === id ? { ...s, callers } : s)) } : r)),
-      () => setResult((r) => (r ? { ...r, symbols: r.symbols.map((s) => (s.id === id ? { ...s, callersFailed: true } : s)) } : r)),
+      ({ callers }) => patch((r) => ({ ...r, symbols: r.symbols.map((s) => (s.id === id ? { ...s, callers } : s)) })),
+      () => patch((r) => ({ ...r, symbols: r.symbols.map((s) => (s.id === id ? { ...s, callersFailed: true } : s)) })),
     );
   };
   const loadMoreImporters = () => {
     if (!path) return;
+    const forPath = path;
     void loadImporters(client, path, 2).then(
-      ({ importers }) => setResult((r) => (r ? { ...r, importers, importersDepth: 2 } : r)),
-      () => setError("Importers of importers could not be loaded."),
+      ({ importers }) => setAnswer((a) => (a && a.path === forPath ? { path: a.path, value: { ...a.value, importers, importersDepth: 2 } } : a)),
+      () => { if (pathRef.current === forPath) setError("Importers of importers could not be loaded."); },
     );
   };
 
   return (
     <>
       <AffectedPanel
-        result={path ? result : null}
+        result={result}
         loading={loading}
         error={error}
         onOpenFile={onOpenFile}

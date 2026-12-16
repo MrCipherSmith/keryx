@@ -34,7 +34,7 @@ import { ChangesPanel } from "../panels/ChangesPanel";
 import { AffectedColumn } from "../changes/AffectedColumn";
 import { ReviewMode } from "../changes/ReviewMode";
 import { openFileInSidePanel } from "../panels/openFileBus";
-import { closeReview, openReview, useReviewOpen, useReviewShortcuts } from "../changes/reviewOpen";
+import { closeReview, closeReviewFor, openReview, useReviewOpen, useReviewShortcuts } from "../changes/reviewOpen";
 import { userPromptContext, type UserPromptContext } from "./userPrompt";
 import { COMMAND_METHOD, findCommand } from "../acp/commands";
 import { commitChatAttachments, discardChatAttachment, gitRepository, openPullRequest, projectFiles, saveChatFile, saveChatImage } from "../platform/commands";
@@ -144,12 +144,22 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   const review = useReviewOpen(cwd);
   useReviewShortcuts(cwd, visible);
   const transcriptBox = useRef<HTMLDivElement>(null);
-  const savedScroll = useRef<number | null>(null);
+  const scrollKey = state.sessionId ?? "";
+  const savedScroll = useRef(new Map<string, number>());
   useLayoutEffect(() => {
     if (review.open) return;
     const el = transcriptBox.current?.querySelector<HTMLElement>(".transcript");
-    if (el && savedScroll.current !== null) el.scrollTop = savedScroll.current;
-  }, [review.open]);
+    const at = savedScroll.current.get(scrollKey);
+    if (el && at !== undefined) el.scrollTop = at;
+  }, [review.open, scrollKey]);
+  // Another session is shown (a click in the sidebar, ⌘J): the review of the old one does not cover its transcript.
+  const shownSession = useRef(state.sessionId);
+  useEffect(() => {
+    const before = shownSession.current;
+    shownSession.current = state.sessionId;
+    // A new session getting its id (null to an id) is the same conversation.
+    if (before !== null && before !== state.sessionId) closeReviewFor(cwd);
+  }, [state.sessionId, cwd]);
   const sessionControls = useSlot("sessionControls");
   const [telegramDialog, setTelegramDialog] = useState<string | null>(null);
   // Layout effect so a portaled Telegram dialog cannot paint over Settings for a frame after leaving the session view.
@@ -618,7 +628,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           ref={transcriptBox}
           style={{ display: review.open ? "none" : "contents" }}
           onScrollCapture={(e) => {
-            if (!review.open && e.target instanceof HTMLElement && e.target.classList.contains("transcript")) savedScroll.current = e.target.scrollTop;
+            if (!review.open && e.target instanceof HTMLElement && e.target.classList.contains("transcript")) savedScroll.current.set(scrollKey, e.target.scrollTop);
           }}
         >
         <Transcript
@@ -640,8 +650,8 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           renderTurnEnd={renderTurnEnd}
         />
         </div>
-        {review.open ? <ReviewMode cwd={cwd} initialPath={review.path} onClose={closeReview} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false}
-          ask={{ turnRunning: s.canAskSide, askSide: s.askSide, sendPrompt: (text) => s.sendPrompt(text, undefined, undefined, true), sideEntries: s.sideQuestions }}
+        {review.open ? <ReviewMode cwd={cwd} initialPath={review.path} openKey={review.req} visible={visible} onClose={closeReview} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false}
+          ask={{ turnRunning: s.canAskSide, busy: state.busy, askSide: s.askSide, sendPrompt: (text) => s.sendPrompt(text, undefined, undefined, true), sideEntries: s.sideQuestions }}
           renderAffected={(ctx) => <AffectedColumn ctx={ctx} onOpenFile={openFileInSidePanel} {...(onRebuildGraph ? { onRebuildGraph } : {})} />} /> : null}
 
         <div className="composer-dock">

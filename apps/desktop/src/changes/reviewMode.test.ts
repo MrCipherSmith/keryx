@@ -28,6 +28,11 @@ const changes = (paths: string[], kind: "local" | "branch" = "local"): CompareCh
 const diff = (path: string): FileDiff => ({ path, status: "M", binary: false, tooLarge: false, text: "@@ -1 +1 @@\n-a\n+b" });
 
 const run = (s: ReviewState, ...actions: ReviewAction[]): ReviewState => actions.reduce(reviewReducer, s);
+/** A turn ended: the bases are read again (F6), and their answer re-reads the list of a base that held. */
+const endTurn = (s: ReviewState): ReviewState => {
+  const t = reviewReducer(s, { type: "turnEnded" });
+  return reviewReducer(t, { type: "basesLoaded", req: t.basesReq, value: BASES });
+};
 
 /** Open, load the bases, the list and the diff of the first file. */
 function loaded(paths = ["a.ts", "b.ts"], path?: string): ReviewState {
@@ -145,7 +150,7 @@ test("no available base: nothing to read and no list", () => {
 
 test("AC14: a turn end re-reads the list and keeps the old diff on screen until the new one arrives", () => {
   let s = loaded(["a.ts", "b.ts"]);
-  s = run(s, { type: "turnEnded" });
+  s = endTurn(s);
   expect(s.list.status).toBe("loading");
   expect(s.list.value?.files).toHaveLength(2);
   expect(s.diff.value?.path).toBe("a.ts");
@@ -161,6 +166,16 @@ test("AC14: a turn end re-reads the list and keeps the old diff on screen until 
   expect(s.cursor).toBe(cursor);
 });
 
+test("F6: a turn end re-reads the bases first, and the answer re-reads the list keeping the cursor", () => {
+  let s = loaded();
+  s = run(s, { type: "setCursor", cursor: 3 });
+  s = run(s, { type: "turnEnded" });
+  expect(s.bases.status).toBe("loading");
+  expect(s.basesReq).not.toBe(0);
+  s = run(s, { type: "basesLoaded", req: s.basesReq, value: BASES });
+  expect(s.list.status).toBe("loading");
+  expect(s.cursor).toBe(3);
+});
 test("a turn end while the bases are loading reads them again and ignores the first answer", () => {
   let s = reviewReducer(initialReviewState(), { type: "open" });
   const first = s.basesReq;
@@ -172,7 +187,7 @@ test("a turn end while the bases are loading reads them again and ignores the fi
 
 test("a turn end that removes the open file moves to the first remaining file", () => {
   let s = loaded(["a.ts", "b.ts"]);
-  s = run(s, { type: "turnEnded" });
+  s = endTurn(s);
   s = run(s, { type: "listLoaded", req: s.listReq, value: changes(["b.ts"]) });
   expect(s.selectedFile).toBe("b.ts");
   expect(s.diff.value).toBeUndefined();
@@ -184,7 +199,7 @@ test("an empty list shows no file and no diff, and later changes appear on a re-
   expect(s.list.value?.files).toHaveLength(0);
   expect(s.selectedFile).toBeNull();
   expect(s.diffReq).toBe(0);
-  s = run(s, { type: "turnEnded" });
+  s = endTurn(s);
   s = run(s, { type: "listLoaded", req: s.listReq, value: changes(["a.ts"]) });
   expect(s.selectedFile).toBe("a.ts");
 });
@@ -213,7 +228,7 @@ test("a diff answer for a file left or a request replaced writes nothing", () =>
 
 test("AC15: a failed list shows its error inline, keeps the old list, and Refresh retries; the error clears only on success", () => {
   let s = loaded();
-  s = run(s, { type: "turnEnded" });
+  s = endTurn(s);
   s = run(s, { type: "listFailed", req: s.listReq, message: "git failed" });
   expect(s.list.status).toBe("error");
   expect(s.list.error).toBe("git failed");
@@ -259,7 +274,7 @@ test("AC15: failed bases show an error; Refresh reads them again", () => {
 
 test("a base switch clears the old base's list error and loads the new base", () => {
   let s = loaded();
-  s = run(s, { type: "turnEnded" });
+  s = endTurn(s);
   s = run(s, { type: "listFailed", req: s.listReq, message: "boom" });
   s = run(s, { type: "selectBase", kind: "branch" });
   expect(s.list.error).toBeUndefined();

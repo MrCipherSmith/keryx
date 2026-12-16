@@ -69,6 +69,10 @@ struct NotViewedMark {
     view: String,
 }
 
+/// The most marks kept. A session trashed or a project closed after its turn ended is never shown again, so its mark
+/// would otherwise stay until the restart; the oldest marks go first.
+const MAX_NOT_VIEWED: usize = 200;
+
 /// The "Not viewed" marks of every window, oldest first. In memory only: lost on restart.
 #[derive(Debug, Default)]
 struct NotViewedMarks(Vec<NotViewedMark>);
@@ -85,6 +89,10 @@ impl NotViewedMarks {
             }
             None => {
                 self.0.push(mark);
+                if self.0.len() > MAX_NOT_VIEWED {
+                    let excess = self.0.len() - MAX_NOT_VIEWED;
+                    self.0.drain(..excess);
+                }
                 true
             }
         }
@@ -1882,6 +1890,20 @@ mod tests {
         assert_eq!(next(&i, "a"), Some((AttentionReason::Waiting, "q".into(), "a".into(), true)));
         i.by_label.get_mut("a").unwrap().closing = true;
         assert_eq!(next(&i, "a"), None, "a closing project is not offered, as in the tray");
+    }
+
+    #[test]
+    fn not_viewed_marks_are_bounded_and_the_oldest_go_first() {
+        let mut marks = NotViewedMarks::default();
+        for n in 0..MAX_NOT_VIEWED + 5 {
+            let mark = NotViewedMark { project: "/a".into(), session_id: format!("s{n}"), title: String::new(), view: "a".into() };
+            assert!(marks.mark(mark));
+        }
+        assert_eq!(marks.0.len(), MAX_NOT_VIEWED);
+        assert_eq!(marks.0.first().map(|m| m.session_id.as_str()), Some("s5"), "the five oldest were dropped");
+        let again = NotViewedMark { project: "/a".into(), session_id: "s5".into(), title: "t".into(), view: "a".into() };
+        assert!(!marks.mark(again), "a session already marked keeps its place");
+        assert_eq!(marks.0.len(), MAX_NOT_VIEWED);
     }
 
     #[test]

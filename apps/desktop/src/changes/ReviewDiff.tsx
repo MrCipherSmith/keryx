@@ -19,6 +19,8 @@ const LINE_CAP = 3000;
 export interface ReviewAsk {
   /** A turn is running and the agent takes side questions: the question goes out as one. Otherwise it starts a new turn. */
   turnRunning: boolean;
+  /** A turn is running (whether or not the agent takes side questions). With `turnRunning` false, Ask is then unavailable. */
+  busy?: boolean;
   /** Send `_keryx/side_question`; false when it was not accepted. */
   askSide: (text: string) => boolean;
   /** Send a plain prompt (a new turn); false when it was not accepted. */
@@ -37,6 +39,19 @@ export function hunkExcerpt(lines: readonly NumberedDiffLine[], side: "new" | "o
   while (tail < lines.length && lines[tail]!.kind !== "hunk") tail += 1;
   return lines.slice(head, tail).map((l) => l.text).join("\n");
 }
+
+/** Whether every line of the range is on `side` of `lines`: the selection still means the same lines. */
+export function rangeExists(lines: readonly NumberedDiffLine[], r: { start: number; end: number; side: "new" | "old" }): boolean {
+  const have = new Set<number>();
+  for (const l of lines) {
+    const n = r.side === "new" ? l.newNo : l.oldNo;
+    if (n !== undefined) have.add(n);
+  }
+  for (let n = r.start; n <= r.end; n++) if (!have.has(n)) return false;
+  return true;
+}
+
+const BUSY_NO_SIDE = "The agent is working and does not take side questions. Ask again when it finishes.";
 
 export interface ReviewDiffProps {
   diff: FileDiff;
@@ -67,15 +82,21 @@ export function ReviewDiff({ diff, lines, base, layout, wrap, blame, canComment,
   const [sel, setSel] = useState<Selection | null>(null);
   const [text, setText] = useState("");
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  /** The question sent from the open selection, kept to show its answer under the lines. */
-  const [asked, setAsked] = useState<{ sent: string; question: string; start: number; end: number; side: Side } | null>(null);
+  /** The question sent from the open selection, kept (with its file and range) to show its answer under the lines. */
+  const [asked, setAsked] = useState<{ path: string; sent: string; question: string; start: number; end: number; side: Side } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const visible = useMemo(() => lines.slice(0, shown), [lines, shown]);
   const html = useMemo(() => highlightDiffLines(visible, languageForPath(diff.path)), [visible, diff.path]);
-  // The diff changed under an open selection (a re-read): the line numbers may no longer mean the same lines.
-  useEffect(() => { setSel(null); setAsked(null); }, [diff.text, base?.fromRev, base?.toRev]);
+  // The diff was re-read under an open selection: it stays while its whole range is still on its side of the new lines
+  // (a typed comment or an answer is not thrown away by a turn ending), and goes when it is not.
+  useEffect(() => {
+    setSel((cur) => (cur && rangeExists(lines, cur) ? cur : null));
+    setAsked((a) => (a && a.path === diff.path && rangeExists(lines, a) ? a : null));
+  }, [lines, diff.path]);
+  // Another file or another base: the line numbers belong to something else.
+  useEffect(() => { setSel(null); setAsked(null); }, [diff.path, base?.fromRev, base?.toRev]);
 
   // The current hunk is marked and scrolled into view; a hunk beyond the shown lines is not drawn yet.
   useEffect(() => {
@@ -125,14 +146,15 @@ export function ReviewDiff({ diff, lines, base, layout, wrap, blame, canComment,
       turnRunning: ask.turnRunning,
     })
     : null;
+  const askReason = ask && ask.busy && !ask.turnRunning ? BUSY_NO_SIDE : plan?.kind === "disabled" ? plan.reason : null;
   const submitAsk = () => {
-    if (!ask || !sel || !plan || plan.kind === "disabled") return;
+    if (!ask || !sel || !plan || plan.kind === "disabled" || (ask.busy && !ask.turnRunning)) return;
     const range = { start: sel.start, end: sel.end, side: sel.side };
     void routeAsk(plan, { sendSideQuestion: ask.askSide, sendPrompt: ask.sendPrompt }).then((ok) => {
       if (!live.current) return;
       if (!ok) return setNotice({ ok: false, text: "The question could not be sent." });
       setText("");
-      if (plan.kind === "side") setAsked({ sent: plan.text.trim(), question, ...range });
+      if (plan.kind === "side") setAsked({ path: diff.path, sent: plan.text.trim(), question, ...range });
       else {
         setSel(null);
         setNotice({ ok: true, text: "Sent as a new turn." });
@@ -140,7 +162,7 @@ export function ReviewDiff({ diff, lines, base, layout, wrap, blame, canComment,
     });
   };
   // The answer to the question asked from this selection: shown under its lines, with a way to keep it as a comment.
-  const answer = asked && sel && asked.start === sel.start && asked.end === sel.end && asked.side === sel.side
+  const answer = asked && asked.path === diff.path && sel && asked.start === sel.start && asked.end === sel.end && asked.side === sel.side
     ? ask?.sideEntries.filter((e) => e.question.trim() === asked.sent).pop() ?? null
     : null;
   const answerToComment = () => {
@@ -190,17 +212,17 @@ export function ReviewDiff({ diff, lines, base, layout, wrap, blame, canComment,
                 }}
               />
             </label>
-            {plan?.kind === "disabled" ? <div className="changes-note changes-error" role="note" data-testid="ask-disabled">{plan.reason}</div> : null}
+            {ask && askReason ? <div className="changes-note changes-error" role="note" data-testid="ask-disabled">{askReason}</div> : null}
             <div className="changes-comment-actions">
               <Button type="button" size="sm" onClick={() => setSel(null)}>Cancel</Button>
               {ask ? (
-                <Button type="button" size="sm" disabled={!plan || plan.kind === "disabled"} onClick={submitAsk}>
+                <Button type="button" size="sm" disabled={!plan || plan.kind === "disabled" || !!(ask.busy && !ask.turnRunning)} onClick={submitAsk}>
                   {plan?.kind === "prompt" ? plan.label : ask.turnRunning ? "Ask" : "Ask (new turn)"}
                 </Button>
               ) : null}
               <Button type="submit" size="sm" variant="primary" disabled={!text.trim()}>Add comment</Button>
             </div>
-            {asked && sel && asked.start === sel.start && asked.end === sel.end && asked.side === sel.side ? (
+            {asked && asked.path === diff.path && sel && asked.start === sel.start && asked.end === sel.end && asked.side === sel.side ? (
               <div className="changes-ask-answer" data-testid="ask-answer">
                 <strong dir="auto">{asked.question}</strong>
                 <div role="status" dir="auto">{!answer || answer.status === "pending" ? "Answering…" : answer.status === "failed" ? `Side failed: ${answer.text}` : answer.text}</div>

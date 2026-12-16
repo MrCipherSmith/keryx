@@ -205,6 +205,8 @@ export function reviewReducer(s: ReviewState, a: ReviewAction): ReviewState {
     case "rereadBases":
       return s.open ? readBases(s) : s;
     case "turnEnded":
+      // A turn can move HEAD or the upstream: the bases are read again, which re-reads the list when the base held.
+      return s.open ? readBases(s) : s;
     case "refresh": {
       if (!s.open) return s;
       if (!s.base || s.bases.status !== "ready") return readBases(s);
