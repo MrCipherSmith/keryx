@@ -272,6 +272,21 @@ test("AC15: failed bases show an error; Refresh reads them again", () => {
   expect(s.baseKind).toBe("local");
 });
 
+test("F5: a window focus (refresh) re-reads only the list; failed bases under a held base still re-read the list", () => {
+  let s = loaded();
+  const focus = run(s, { type: "refresh" });
+  expect(focus.bases.status).toBe("ready");
+  expect(focus.basesReq).toBe(0);
+  expect(focus.list.status).toBe("loading");
+  s = run(s, { type: "turnEnded" });
+  const listReq = s.listReq;
+  s = run(s, { type: "basesFailed", req: s.basesReq, message: "gh is not signed in" });
+  expect(s.bases.error).toBe("gh is not signed in");
+  expect(s.list.status).toBe("loading");
+  expect(s.listReq).not.toBe(listReq);
+  expect(s.baseKind).toBe("local");
+});
+
 test("a base switch clears the old base's list error and loads the new base", () => {
   let s = loaded();
   s = endTurn(s);

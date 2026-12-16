@@ -364,6 +364,20 @@ impl Inner {
         Ok(project)
     }
 
+    /// View `label` registered `cwd` after showing something else (`moved`) or the same project again: a view that now
+    /// shows another project (or none) no longer owns the review windows of the old one. Returns their labels, taken
+    /// out of the registry, to close.
+    fn take_reviews_if_moved(&mut self, label: &str, moved: bool) -> Vec<String> {
+        if moved { self.reviews.take_owned_by(label) } else { Vec::new() }
+    }
+
+    /// Window `window` is destroyed: forget it and every view it held (returned), and, when it is itself a detached
+    /// review window (closed on its own), its registration (the flag). The windows of the views it held are taken
+    /// when those views are released; other owners' review windows stay registered.
+    fn destroyed_window(&mut self, window: &str) -> (Vec<String>, bool) {
+        (self.remove_window(window), self.reviews.remove(window).is_some())
+    }
+
     /// View `label` already shows project `cwd` (the assistant chat's own view, for `send_to_project`).
     fn shows(&self, label: &str, cwd: &str) -> bool {
         self.by_label.get(label).is_some_and(|e| e.cwd.as_deref() == Some(cwd))
@@ -1111,10 +1125,10 @@ pub fn on_window_destroyed(app: &AppHandle, window: &str) {
     let state = app.state::<ProjectWindows>();
     let (labels, review) = {
         let mut inner = state.inner.lock().unwrap();
-        (inner.remove_window(window), inner.reviews.remove(window))
+        inner.destroyed_window(window)
     };
     // A detached review window closed on its own (its close button).
-    if review.is_some() {
+    if review {
         app.state::<panels::PanelRoots>().remove(window);
     }
     for label in labels {
@@ -1139,7 +1153,7 @@ pub fn project_register(app: AppHandle, webview: Webview, state: State<'_, Proje
             inner.touch(webview.label());
         }
         // A view that now shows another project (or none) no longer owns the review windows of the old one.
-        if moved { inner.reviews.take_owned_by(webview.label()) } else { Vec::new() }
+        inner.take_reviews_if_moved(webview.label(), moved)
     };
     for label in orphaned {
         crate::review_window::close_window(&app, &label);
@@ -2002,6 +2016,36 @@ mod tests {
         assert!(i.attach_review("project-1", "review-4", false).is_err());
         assert_eq!(i.reviews.take_owned_by("project-1"), strings(&["review-1"]));
         assert_eq!(i.cwd_of("review-1"), None);
+    }
+
+    #[test]
+    fn review_detach_project_switch_closes_the_owners_windows_only() {
+        let mut i = inner(&[("a", "win", "/a", "idle", 1), ("b", "win", "/b", "idle", 2)], &[]);
+        assert_eq!(i.attach_review("a", "review-1", false), Ok("/a".to_string()));
+        assert_eq!(i.attach_review("a", "review-2", false), Ok("/a".to_string()));
+        assert_eq!(i.attach_review("b", "review-3", false), Ok("/b".to_string()));
+        assert!(i.take_reviews_if_moved("a", false).is_empty(), "the same project again keeps its windows");
+        assert!(i.reviews.owns_any("a"));
+        assert_eq!(i.take_reviews_if_moved("a", true), strings(&["review-1", "review-2"]));
+        assert!(!i.reviews.owns_any("a"));
+        assert!(i.reviews.owns_any("b"), "another view's window stays");
+        assert!(i.take_reviews_if_moved("a", true).is_empty());
+    }
+
+    #[test]
+    fn review_detach_destroyed_host_window_leaves_other_owners_windows_registered() {
+        let mut i = inner(&[("a", "win-1", "/a", "idle", 1), ("b", "win-2", "/b", "idle", 2)], &[]);
+        assert_eq!(i.attach_review("a", "review-1", false), Ok("/a".to_string()));
+        assert_eq!(i.attach_review("b", "review-2", false), Ok("/b".to_string()));
+        // The host window goes: its views are returned to be released (which takes their review windows).
+        assert_eq!(i.destroyed_window("win-1"), (strings(&["a"]), false));
+        assert!(i.reviews.owns_any("b"));
+        assert!(i.reviews.get("review-2").is_some());
+        // A review window closed on its own is forgotten; its owner's other windows stay.
+        assert_eq!(i.attach_review("b", "review-3", false), Ok("/b".to_string()));
+        assert_eq!(i.destroyed_window("review-2"), (Vec::new(), true));
+        assert_eq!(i.destroyed_window("review-2"), (Vec::new(), false));
+        assert_eq!(i.reviews.owned_by("b"), strings(&["review-3"]));
     }
 
     #[test]

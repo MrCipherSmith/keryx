@@ -70,10 +70,11 @@ const labelled = (label: string) => host.querySelector<HTMLButtonElement>(`butto
 const noTheme = () => () => {};
 
 /** The owner link with its events in the test's hands: `can` is what the owner answers, "gone" when it is closed. */
-function stubLink(can: boolean | "gone") {
+function stubLink(can: boolean | "gone", withResult = false) {
   const sent: ReviewComment[] = [];
   let onState: ((can: boolean) => void) | null = null;
   let onTurnEnded: (() => void) | null = null;
+  let onResult: ((payload: unknown) => void) | null = null;
   let unlistened = 0;
   let refuse: string | null = null;
   const link: OwnerLink = {
@@ -85,6 +86,7 @@ function stubLink(can: boolean | "gone") {
       if (refuse !== null) throw new Error(refuse);
       sent.push(c);
     },
+    ...(withResult ? { onCommentResult: async (h: (payload: unknown) => void) => { onResult = h; return () => void unlistened++; } } : {}),
     onState: async (h) => {
       onState = h;
       return () => void unlistened++;
@@ -99,6 +101,7 @@ function stubLink(can: boolean | "gone") {
     sent,
     setState: (value: boolean) => onState?.(value),
     endTurn: () => onTurnEnded?.(),
+    result: (payload: unknown) => onResult?.(payload),
     refuseWith: (message: string) => void (refuse = message),
     answer: (value: boolean | "gone") => void (can = value),
     unlistened: () => unlistened,
@@ -237,4 +240,27 @@ test("review_detach: a turn that ends in the owner re-reads the detached view, a
   await act(async () => root.render(null));
   await flush();
   expect(owner.unlistened()).toBe(2);
+});
+
+test("review_detach: a comment the owner refuses keeps its text in the form and shows the refusal", async () => {
+  const owner = stubLink(true, true);
+  await act(async () => {
+    root.render(React.createElement(DetachedReview, { place: LOCAL_PLACE, api: api([]), watchTheme: noTheme, link: owner.link, close: async () => {} }));
+  });
+  await flush();
+  await commentOnOldLine("keep this text");
+  // Delivered to the owner, not yet answered: the form and its text stay.
+  expect(owner.sent).toHaveLength(1);
+  expect(host.querySelector<HTMLTextAreaElement>(".changes-comment textarea")?.value).toBe("keep this text");
+  await act(async () => owner.result({ accepted: false, reason: "The session cannot take a comment now." }));
+  await flush();
+  expect(host.querySelector("[role='alert']")?.textContent).toContain("cannot take a comment now");
+  expect(host.querySelector<HTMLTextAreaElement>(".changes-comment textarea")?.value).toBe("keep this text");
+  // Asked again once it takes one: the answer closes the form.
+  const form = host.querySelector<HTMLFormElement>(".changes-comment")!;
+  await act(async () => void form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  await flush();
+  await act(async () => owner.result({ accepted: true, reason: null }));
+  await flush();
+  expect(host.querySelector(".changes-comment")).toBeNull();
 });

@@ -30,6 +30,8 @@ pub(crate) const PLACE_GLOBAL: &str = "__KERYX_DETACHED_REVIEW__";
 pub(crate) const REATTACH_EVENT: &str = "projects://review-reattach";
 /// Sent to the owning project view with a [`ReviewComment`] made in its detached review window.
 pub(crate) const COMMENT_EVENT: &str = "projects://review-comment";
+/// Sent to a detached review window with the owner's answer to the comment it forwarded ([`CommentResult`]).
+pub(crate) const COMMENT_RESULT_EVENT: &str = "projects://review-comment-result";
 /// Sent to a detached review window with whether its owner's session takes line comments now (a bool).
 pub(crate) const OWNER_STATE_EVENT: &str = "projects://review-owner-state";
 /// Sent to a detached review window when a turn ended in its owner: the view re-reads its changes.
@@ -40,6 +42,8 @@ const MAX_PATH: usize = 4096;
 const MAX_COMMENT: usize = 64 * 1024;
 /// The longest revision id a line comment may name.
 const MAX_REV: usize = 64;
+/// The longest reason an owner gives for refusing a comment.
+const MAX_REASON: usize = 500;
 const CLOSED: &str = "The project of this review is closed.";
 const NO_COMMENTS: &str = "The project window's session cannot take a comment now.";
 
@@ -141,6 +145,15 @@ impl ReviewComment {
         }
         Ok(Self { cwd, comment: LineComment { path, start_line, end_line, side, text, rev } })
     }
+}
+
+/// The owner's answer to a forwarded line comment: added to its composer, or refused (with why).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CommentResult {
+    pub accepted: bool,
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 /// One detached review window: the project view that owns it, that view's project identity, and
@@ -269,11 +282,19 @@ fn share_root(app: &AppHandle, owner: &str, label: &str, project: &str, cwd: &st
 /// that view: it closes with the project. The `state` invoke argument carries the [`ReviewPlace`];
 /// `can_comment` says whether the view's session takes line comments now (false when absent).
 #[tauri::command]
-pub async fn review_detach(app: AppHandle, webview: Webview, state: ReviewPlace, can_comment: Option<bool>) -> Result<(), String> {
+pub async fn review_detach(app: AppHandle, webview: Webview, state: ReviewPlace, can_comment: Option<bool>) -> Result<String, String> {
     let place = state.checked()?;
     let owner = webview.label().to_owned();
-    let label = window_label(NEXT_WINDOW.fetch_add(1, Ordering::SeqCst) + 1);
     let windows = app.state::<ProjectWindows>();
+    // One review window per project view: a second Detach brings the first forward and answers with its label.
+    if let Some(existing) = windows.reviews_owned_by(&owner).into_iter().next() {
+        if let Some(window) = app.get_webview_window(&existing) {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+        return Ok(existing);
+    }
+    let label = window_label(NEXT_WINDOW.fetch_add(1, Ordering::SeqCst) + 1);
     // Registered before the window exists, so a project close that races the build still closes it.
     let project = windows.attach_review(&owner, &label, can_comment.unwrap_or(false))?;
     let opened = share_root(&app, &owner, &label, &project, &place.cwd)
@@ -288,7 +309,7 @@ pub async fn review_detach(app: AppHandle, webview: Webview, state: ReviewPlace,
         close_window(&app, &label);
         return Err(CLOSED.into());
     }
-    Ok(())
+    Ok(label)
 }
 
 /// From a detached review window: bring its project view forward, tell it to reopen the review at
@@ -347,6 +368,17 @@ pub fn review_comment(app: AppHandle, webview: Webview, comment: ReviewComment) 
     }
     app.emit_to(EventTarget::webview(&detached.owner), COMMENT_EVENT, &comment)
         .map_err(|e| format!("Could not send the comment to the project window: {e}"))
+}
+
+/// From a project view: whether it added the comment its detached window forwarded. Told to that window
+/// ([`COMMENT_RESULT_EVENT`]), which keeps the comment's text when it was refused.
+#[tauri::command]
+pub fn review_comment_result(app: AppHandle, webview: Webview, accepted: bool, reason: Option<String>) -> Result<(), String> {
+    let result = CommentResult { accepted, reason: reason.filter(|r| !r.is_empty()).map(|r| r.chars().take(MAX_REASON).collect()) };
+    for label in app.state::<ProjectWindows>().reviews_owned_by(webview.label()) {
+        let _ = app.emit_to(EventTarget::webview(&label), COMMENT_RESULT_EVENT, &result);
+    }
+    Ok(())
 }
 
 /// From a project view: whether its session takes line comments now. Recorded for its detached
@@ -475,6 +507,15 @@ mod tests {
         assert_eq!(r.set_can_comment("project-1", false), vec!["review-1".to_string(), "review-2".to_string()]);
         assert!(!r.get("review-1").unwrap().can_comment);
         assert!(r.set_can_comment("project-9", true).is_empty());
+    }
+
+    #[test]
+    fn review_detach_comment_result_uses_the_ts_field_names() {
+        let refused = CommentResult { accepted: false, reason: Some("busy".into()) };
+        assert_eq!(serde_json::to_value(&refused).unwrap(), serde_json::json!({"accepted": false, "reason": "busy"}));
+        let bare: CommentResult = serde_json::from_value(serde_json::json!({"accepted": true})).unwrap();
+        assert_eq!(bare, CommentResult { accepted: true, reason: None });
+        assert!(serde_json::from_value::<CommentResult>(serde_json::json!({"accepted": true, "more": 1})).is_err());
     }
 
     fn comment() -> ReviewComment {

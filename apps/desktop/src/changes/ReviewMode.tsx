@@ -11,7 +11,7 @@ import {
   gitFetchPrHead,
   type FileDiff,
 } from "../platform/commands";
-import { useWorktreeRefresh } from "../panels/useWorktreeRefresh";
+import { watchWorktreeChanges } from "../panels/useWorktreeRefresh";
 import type { LineComment } from "../session/lineComments";
 import { BlameNotice, useBlame, type BlameApi } from "./BlameGutter";
 import { ChangedTree } from "./ChangedTree";
@@ -79,7 +79,7 @@ export interface ReviewModeProps {
   /** Whether a line number can be picked to comment on (the session accepts comments). */
   canComment?: boolean;
   /** Add a line comment to the next message; false when it could not be added. */
-  onComment?: (comment: LineComment) => boolean;
+  onComment?: (comment: LineComment) => boolean | Promise<boolean>;
   /** Ask about a selected change: the session's side question / prompt senders. No Ask action when absent. */
   ask?: ReviewAsk;
   /** The width the layout choice is made against; measured from the diff area when absent (tests pass it). */
@@ -162,14 +162,17 @@ export function ReviewMode({
     );
   }, [state.diffReq, cwd, api]);
 
-  // A turn that ended (or a return to the window) re-reads the list; the diff on screen stays until the new one arrives.
-  const [revision] = useWorktreeRefresh(cwd, true);
-  const seen = useRef(revision);
+  // A turn that ended re-reads the bases (it can move HEAD or the upstream) and the list; a return to the window only
+  // re-reads the list (no bases, so no `gh` call on every focus). The diff on screen stays until the new one arrives.
   useEffect(() => {
-    if (revision === seen.current) return;
-    seen.current = revision;
-    dispatch({ type: "turnEnded" });
-  }, [revision]);
+    const stop = watchWorktreeChanges(cwd, () => dispatch({ type: "turnEnded" }));
+    const onFocus = () => dispatch({ type: "refresh" });
+    window.addEventListener("focus", onFocus);
+    return () => {
+      stop();
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [cwd]);
 
   // ---- hunk navigation (R3) ----
   // Counts are loaded lazily: the count of a file is taken from its diff when that diff is on screen. Files not read

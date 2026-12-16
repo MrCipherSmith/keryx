@@ -5,14 +5,14 @@
 // one), and a turn that ends there re-reads this view, as it does the view in the project window. Esc does not close
 // this window, and Ask is not offered here.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errMessage } from "../lib/format";
 import { watchAppearance } from "../lib/prefs";
 import { notifyWorktreeChanged } from "../panels/useWorktreeRefresh";
 import type { Unlisten } from "../platform/backend";
-import { onReviewOwnerState, onReviewTurnEnded, reviewCanComment, reviewClose, reviewComment, reviewReattach } from "../platform/commands";
+import { onReviewCommentResult, onReviewOwnerState, onReviewTurnEnded, reviewCanComment, reviewClose, reviewComment, reviewReattach } from "../platform/commands";
 import type { LineComment } from "../session/lineComments";
-import { readDetachedPlace, type ReviewComment, type ReviewPlace } from "./reviewDetach";
+import { decodeCommentResult, readDetachedPlace, type CommentResult, type ReviewComment, type ReviewPlace } from "./reviewDetach";
 import { ReviewMode, type ReviewApi } from "./ReviewMode";
 
 /** The detached window's link to the project view that owns it. */
@@ -21,13 +21,15 @@ export interface OwnerLink {
   canComment: () => Promise<boolean>;
   /** Add a line comment to the owner's composer; rejects when it could not be sent. */
   comment: (comment: ReviewComment) => Promise<void>;
+  /** The owner's answer to the comment forwarded last (added, or refused with a reason). Without it the host's delivery is the answer. */
+  onCommentResult?: (handler: (payload: unknown) => void) => Promise<Unlisten>;
   /** The owner's session starts or stops taking line comments. */
   onState: (handler: (canComment: boolean) => void) => Promise<Unlisten>;
   /** A turn ended in the owner. */
   onTurnEnded: (handler: () => void) => Promise<Unlisten>;
 }
 
-const HOST_LINK: OwnerLink = { canComment: reviewCanComment, comment: reviewComment, onState: onReviewOwnerState, onTurnEnded: onReviewTurnEnded };
+const HOST_LINK: OwnerLink = { canComment: reviewCanComment, comment: reviewComment, onCommentResult: onReviewCommentResult, onState: onReviewOwnerState, onTurnEnded: onReviewTurnEnded };
 
 export interface DetachedReviewProps {
   /** The place the host handed this window; read from the window's arguments when absent (tests pass it). */
@@ -43,6 +45,8 @@ export interface DetachedReviewProps {
   api?: ReviewApi;
 }
 
+/** How long the owner has to answer a forwarded comment. */
+const ANSWER_MS = 10_000;
 const FULL_WINDOW = { height: "100vh", display: "flex", flexDirection: "column" } as const;
 
 export function DetachedReview({ place, reattach = reviewReattach, close = reviewClose, watchTheme = watchAppearance, link = HOST_LINK, api }: DetachedReviewProps) {
@@ -51,6 +55,8 @@ export function DetachedReview({ place, reattach = reviewReattach, close = revie
   const [error, setError] = useState<string | null>(null);
   const [canComment, setCanComment] = useState(false);
   const [ownerGone, setOwnerGone] = useState(false);
+  // The comment waiting for the owner's answer: its text stays in the form until that answer says it was added.
+  const pending = useRef<{ resolve: (r: CommentResult) => void; timer: ReturnType<typeof setTimeout> } | null>(null);
   useEffect(() => watchTheme(), [watchTheme]);
 
   // The owner's comment state and its turn ends. Listening comes first, then the question: a change between is not lost.
@@ -66,6 +72,17 @@ export function DetachedReview({ place, reattach = reviewReattach, close = revie
       link.onTurnEnded(() => {
         if (live) notifyWorktreeChanged(cwd);
       }),
+      ...(link.onCommentResult
+        ? [
+            link.onCommentResult((payload) => {
+              const waiting = pending.current;
+              if (!live || !waiting) return;
+              pending.current = null;
+              clearTimeout(waiting.timer);
+              waiting.resolve(decodeCommentResult(payload));
+            }),
+          ]
+        : []),
     ];
     Promise.all(offs)
       .catch(() => undefined)
@@ -104,20 +121,41 @@ export function DetachedReview({ place, reattach = reviewReattach, close = revie
     // On success the host closes this window, so the answer may never arrive.
     reattach(at).then(() => setBusy(false), fail);
   };
-  // A comment goes to the owner's composer; when it does not get there, say so and ask the owner's state again.
-  const comment = (c: LineComment): boolean => {
-    if (!canComment) return false;
-    link.comment({ cwd: initial.cwd, comment: c }).then(
-      () => setError(null),
-      (e) => {
-        setError(`The comment was not added to the project window's message: ${errMessage(e)}`);
-        link.canComment().then(setCanComment, () => {
-          setCanComment(false);
-          setOwnerGone(true);
-        });
+  // A comment goes to the owner's composer. It counts as added only when the owner says so: until then the form keeps
+  // its text, and a refusal (or no answer) is shown here and ends with the owner's state asked again.
+  const comment = (c: LineComment): boolean | Promise<boolean> => {
+    if (!canComment || pending.current) return false;
+    const answered = link.onCommentResult
+      ? new Promise<CommentResult>((resolve) => {
+          const timer = setTimeout(() => {
+            pending.current = null;
+            resolve({ accepted: false, reason: "The project window did not answer." });
+          }, ANSWER_MS);
+          pending.current = { resolve, timer };
+        })
+      : null;
+    const drop = () => {
+      if (pending.current) clearTimeout(pending.current.timer);
+      pending.current = null;
+    };
+    return link.comment({ cwd: initial.cwd, comment: c }).then(
+      (): CommentResult | Promise<CommentResult> => answered ?? { accepted: true, reason: null },
+      (e): CommentResult => {
+        drop();
+        return { accepted: false, reason: errMessage(e) };
       },
-    );
-    return true;
+    ).then((r) => {
+      if (r.accepted) {
+        setError(null);
+        return true;
+      }
+      setError(`The comment was not added to the project window's message${r.reason ? `: ${r.reason}` : "."}`);
+      link.canComment().then(setCanComment, () => {
+        setCanComment(false);
+        setOwnerGone(true);
+      });
+      return false;
+    });
   };
   const hint = canComment
     ? null

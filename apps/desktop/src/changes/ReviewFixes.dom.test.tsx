@@ -71,6 +71,7 @@ const typeInto = (area: HTMLTextAreaElement, value: string) => act(async () => {
 const commentOnOldLine2 = () => click(host.querySelector<HTMLButtonElement>("[aria-label=\"Comment on old line 2\"]")!);
 
 let composerEscapes = 0;
+let menuOpen = false;
 function Harness({ api }: { api: ReviewApi }) {
   store.useReviewShortcuts("/p", true);
   const r = store.useReviewOpen("/p");
@@ -80,12 +81,18 @@ function Harness({ api }: { api: ReviewApi }) {
     r.open
       ? React.createElement(ReviewMode, { cwd: "/p", initialPath: r.path, openKey: r.req, onClose: store.closeReview, api, canComment: true, onComment: () => true, diffWidth: 1200 })
       : null,
-    React.createElement("textarea", { className: "composer-input", onKeyDown: (e: { key: string }) => { if (e.key === "Escape") composerEscapes++; } }),
+    React.createElement(
+      "div",
+      { className: "composer" },
+      React.createElement("textarea", { className: "composer-input", "aria-expanded": menuOpen ? "true" : undefined, onKeyDown: (e: { key: string }) => { if (e.key === "Escape") composerEscapes++; } }),
+    ),
+    React.createElement("input", { className: "side-search" }),
   );
 }
 
 async function mountHarness(api: ReviewApi) {
   composerEscapes = 0;
+  menuOpen = false;
   store.openReview("/p");
   await act(async () => root.render(React.createElement(Harness, { api })));
   await flush();
@@ -97,6 +104,20 @@ test("F1: Esc from the composer closes the review and does not reach the compose
   await escapeOn(host.querySelector(".composer-input")!);
   expect(host.querySelector("[data-testid=review-mode]")).toBeNull();
   expect(composerEscapes).toBe(0);
+});
+
+test("F1: Esc from the composer with its menu open is left to the composer; Esc from another field outside the view is left to it", async () => {
+  menuOpen = true;
+  composerEscapes = 0;
+  store.openReview("/p");
+  await act(async () => root.render(React.createElement(Harness, { api: apiOf() })));
+  await flush();
+  await escapeOn(host.querySelector(".composer-input")!);
+  expect(host.querySelector("[data-testid=review-mode]") !== null).toBeTrue();
+  expect(composerEscapes).toBe(1);
+  await escapeOn(host.querySelector(".side-search")!);
+  expect(host.querySelector("[data-testid=review-mode]") !== null).toBeTrue();
+  menuOpen = false;
 });
 
 test("F12: Esc from outside the view leaves it open while a comment form is open; Esc in the form only closes the form", async () => {

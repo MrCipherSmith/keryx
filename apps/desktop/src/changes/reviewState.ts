@@ -173,7 +173,11 @@ export function reviewReducer(s: ReviewState, a: ReviewAction): ReviewState {
     }
     case "basesFailed":
       if (!s.open || a.req === 0 || a.req !== s.basesReq) return s;
-      return { ...s, basesReq: 0, bases: { ...s.bases, status: "error", error: a.message } };
+    {
+      const failed: ReviewState = { ...s, basesReq: 0, bases: { ...s.bases, status: "error", error: a.message } };
+      // The base in use still stands: its list is read again (a re-read that fails must not leave the list stale).
+      return failed.base ? readList(failed, true) : failed;
+    }
     case "selectBase": {
       if (!s.open) return s;
       const bases = s.bases.value;
