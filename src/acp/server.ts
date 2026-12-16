@@ -175,7 +175,7 @@ import {
 import { ensureAssistantWorkspace } from "./assistant-workspace";
 import { clientSendsToProject, type AcpAssistantToolsInput, type SendToProjectFn } from "./assistant-tools";
 import { assistantWorkspaceDir } from "../lib/keryx-home";
-import { listProjects } from "../lib/project-registry";
+import { lastKnownProjects, listProjectsBounded, type ProjectRefreshSeams } from "./assistant-project-refresh";
 import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
 import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, type AcpShellRosterInput } from "./shell-roster";
 import type { ShellConfirmAction, ShellView } from "./shell-views";
@@ -332,6 +332,8 @@ export interface AcpServerOptions {
    * `shellConfigDir`.
    */
   readonly assistantSessionFeed?: SessionFeedDeps;
+  /** Assistant profile test seam: how and how long `projects_list` / `project_session_send` check the registered paths. */
+  readonly assistantProjectRefresh?: ProjectRefreshSeams;
   /** Shell profile: a project's stored default mode. `getProjectPermissionMode` otherwise. */
   readonly permissionModeDefault?: (projectRoot: string) => PermissionMode | undefined;
   /**
@@ -1066,7 +1068,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   /** The assistant tools' sources for one session; the send only for a client that advertised it. */
   const assistantToolsFor = (sessionId: string, state: AcpSessionState): AcpAssistantToolsInput => ({
-    listProjects: (onWarn) => listProjects(options.shellConfigDir, onWarn),
+    listProjects: (onWarn) => lastKnownProjects(options.shellConfigDir, onWarn),
+    refreshProjects: (onWarn) => listProjectsBounded(options.shellConfigDir, onWarn, options.assistantProjectRefresh),
     listSessions: () =>
       listLiveSessions({
         ...(options.shellConfigDir !== undefined ? { dir: options.shellConfigDir } : {}),

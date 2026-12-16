@@ -20,7 +20,9 @@ import type { SessionSyncSenderOptions, startSessionSyncSender } from "../sessio
 import { resetSessionSyncStatusFeed, subscribeSessionSyncStatus } from "../session/sync/status";
 import {
   parseAcpArgs,
+  readAssistantChatSelection,
   rememberAcpModel,
+  rememberModelFor,
   resolveAcpProvider,
   serveWithSessionSync,
   shellGrantRefresh,
@@ -412,6 +414,56 @@ describe("a model chosen over ACP is keryx shell's saved selection", () => {
     expect(saved["apiKeys"]).toEqual({ K: "v" });
     rememberAcpModel(acpModelChoice("custom", "m", "http://gw"), dir);
     expect(JSON.parse(readFileSync(path.join(dir, "auth.json"), "utf8"))["baseUrl"]).toBe("http://gw");
+  });
+});
+
+describe("F-064 — the assistant chat has its own model, apart from keryx shell's saved selection", () => {
+  const assistantConfig = (dir: string): Record<string, unknown> =>
+    JSON.parse(readFileSync(path.join(dir, "assistant", "config.json"), "utf8")) as Record<string, unknown>;
+
+  test("a model picked in the assistant chat is saved to chat.provider/chat.model, and the shell's selection is untouched", () => {
+    const dir = configDir({ provider: "ollama", model: "shell-model" });
+    rememberModelFor("assistant", { shellConfigDir: dir, assistantDir: dir })(acpModelChoice("deepseek", "deepseek-chat"));
+    expect(assistantConfig(dir)["chat"]).toEqual({ provider: "deepseek", model: "deepseek-chat" });
+    const shell = JSON.parse(readFileSync(path.join(dir, "auth.json"), "utf8")) as Record<string, unknown>;
+    expect([shell["provider"], shell["model"]]).toEqual(["ollama", "shell-model"]);
+    expect(readAssistantChatSelection(dir)).toEqual({ provider: "deepseek", model: "deepseek-chat" });
+  });
+
+  test("the shell and editor profiles still save to keryx shell's selection", () => {
+    for (const profile of ["shell", "editor"] as const) {
+      const dir = configDir({ provider: "ollama", model: "shell-model" });
+      rememberModelFor(profile, { shellConfigDir: dir, assistantDir: dir })(acpModelChoice("deepseek", "deepseek-chat"));
+      const shell = JSON.parse(readFileSync(path.join(dir, "auth.json"), "utf8")) as Record<string, unknown>;
+      expect([shell["provider"], shell["model"]]).toEqual(["deepseek", "deepseek-chat"]);
+      expect(() => assistantConfig(dir)).toThrow();
+    }
+  });
+
+  test("with the keys unset the chat has no selection of its own and nothing is written", () => {
+    const dir = configDir({ provider: "ollama", model: "shell-model" });
+    expect(readAssistantChatSelection(dir)).toBeUndefined();
+    expect(() => assistantConfig(dir)).toThrow();
+  });
+
+  test("a session starts on chat.provider/chat.model when set; flags win; unset falls back to the shell's saved selection", async () => {
+    const dir = configDir({ provider: "ollama", model: "shell-model" });
+    const chat = { provider: "deepseek", model: "deepseek-chat" };
+    const viaChat = recordingFactory();
+    const started = await resolveAcpProvider({}, { configDir: dir, assistantChat: chat, makeProvider: viaChat.make, loadFixture: neverFixture });
+    expect(started).toMatchObject({ kind: "ready", providerId: "deepseek", modelId: "deepseek-chat", source: "assistant-config" });
+    expect(viaChat.calls.map((call) => call.name)).toEqual(["deepseek"]);
+
+    const viaFlags = recordingFactory();
+    const flagged = await resolveAcpProvider(
+      { provider: "ollama", model: "llama" },
+      { configDir: dir, assistantChat: chat, makeProvider: viaFlags.make, loadFixture: neverFixture },
+    );
+    expect(flagged).toMatchObject({ providerId: "ollama", modelId: "llama", source: "flags" });
+
+    const viaShell = recordingFactory();
+    const fallback = await resolveAcpProvider({}, { configDir: dir, makeProvider: viaShell.make, loadFixture: neverFixture });
+    expect(fallback).toMatchObject({ providerId: "ollama", modelId: "shell-model", source: "shell-config" });
   });
 });
 

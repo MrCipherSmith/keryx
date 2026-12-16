@@ -1,5 +1,5 @@
 # Keryx Operator Assistant: Implementation Plan
-Version: 0.3.0
+Version: 0.3.1
 
 Status: A0-A1 implemented (flow 540, PR 1529); A3 reshaped on 2026-12-15 and implemented in flow 541; A2 and A4 future. Each phase ends with a state the operator can use and stop at. A3 does not depend on A2: it adds the chat agent and the settings, not automatic answers.
 
@@ -111,7 +111,7 @@ Code facts found on main that change the plan; each is a decision of the impleme
 Taken by the operator after reviewing the read-only Desktop view of flow 540. They reshape A3.
 
 1. The chat is a full agent.
-2. It runs above projects: its own workspace (`~/.keryx/assistant`), it sees all projects and sessions, and it acts inside a project by starting or messaging that project's session through Desktop, not by editing the project's files itself.
+2. It runs above projects: its own workspace (`~/.keryx/assistant`), it sees all projects and sessions, and it acts inside a project by starting or messaging that project's session through Desktop. Amended in review round 1 (operator decision): it is not barred from editing a project's files itself; it keeps the full shell roster, including the unconfined `shell_exec`, under the permission mode, where `trust` and `auto` lift approval.
 3. Two roles, one brand: the chat agent is an ordinary agent session with its own approvals; the decider (R7-R9) stays narrow and never receives the chat.
 4. Chat-agent approvals go to the chat card and to Telegram through the assistant's own bot. The assistant process relays them verbatim, without a model proposal; when the process is stopped they stay in the chat card only.
 5. Acting in a project goes through Desktop, visible in the UI with an approval per send; it works while Desktop is open.

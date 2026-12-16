@@ -19,6 +19,7 @@ import path from "node:path";
 import type { SessionFeed } from "../assistant/session-feed";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
 import { projectIdentity, sanitizeForDisplay, type ProjectEntry } from "../lib/project-registry";
+import type { AssistantProjectRow } from "./assistant-project-refresh";
 import type { AcpClientRequestOutcome } from "./client-requests";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
 import type { AcpClientCapabilities } from "./protocol";
@@ -50,8 +51,17 @@ export type SendToProjectFn = (request: SendToProjectRequest, signal: AbortSigna
 
 /** The roster seam (`AcpShellRosterInput.assistant`): present only in an assistant-profile session. */
 export interface AcpAssistantToolsInput {
-  /** The registry's entries with their state refreshed; `onWarn` receives a degraded read. */
+  /**
+   * The registry's entries as last recorded, read synchronously and without touching any project path: the
+   * pre-approval refusal needs a synchronous answer and a path that does not answer must not stall it.
+   * `onWarn` receives a degraded read.
+   */
   readonly listProjects: (onWarn: (message: string) => void) => readonly ProjectEntry[];
+  /**
+   * The same rows with each state checked against the filesystem under a deadline; a row whose path did not
+   * answer is `stale` and keeps its last recorded state (review r1 F-027). `listProjects` when absent.
+   */
+  readonly refreshProjects?: (onWarn: (message: string) => void) => Promise<readonly AssistantProjectRow[]>;
   readonly listSessions: () => Promise<SessionFeed>;
   /** Present only when the client advertised the capability; absent → `project_session_send` refuses. */
   readonly sendToProject?: SendToProjectFn;
@@ -116,15 +126,18 @@ function resolveProject(projects: readonly ProjectEntry[], requested: string): P
 }
 
 /** The input checks and the registry lookup, shared by the pre-approval refusal and `invoke`. */
-function prepareSend(deps: AcpAssistantToolsInput, input: Record<string, unknown>): Parsed<{ entry: ProjectEntry; send: SendInput }> {
+function prepareSend(
+  projects: readonly ProjectEntry[],
+  input: Record<string, unknown>,
+): Parsed<{ entry: ProjectEntry; send: SendInput }> {
   const parsed = parseSendInput(input);
   if (!parsed.ok) return parsed;
   // A registry warning is not a refusal here: the lookup below fails by name when the project is absent.
-  const resolved = resolveProject(deps.listProjects(() => undefined), parsed.value.project);
+  const resolved = resolveProject(projects, parsed.value.project);
   return resolved.ok ? { ok: true, value: { entry: resolved.value, send: parsed.value } } : resolved;
 }
 
-/** The tool result for the client's answer. Only `opened: true` is a success. */
+/** The tool result for the client's answer. Only `opened: true` is a success; `queued: true` marks a text that waits. */
 function sendResult(outcome: AcpClientRequestOutcome, entry: ProjectEntry, newSession: boolean, timedOut: boolean, waitMs: number): InteractiveToolResult {
   const where = display(entry.path);
   if (outcome.kind === "error") {
@@ -146,7 +159,23 @@ function sendResult(outcome: AcpClientRequestOutcome, entry: ProjectEntry, newSe
     return failure(`project_session_send failed: the client's answer for ${where} was not understood; whether the text reached a session is unknown`);
   }
   const sessionId = typeof answer["sessionId"] === "string" ? display(answer["sessionId"]) : undefined;
-  return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...(sessionId !== undefined ? { sessionId } : {}) }), isError: false };
+  const sessionPart = sessionId !== undefined ? { sessionId } : {};
+  // A text the project session queued behind a running turn is not sent yet (review r1 F-004): it waits for
+  // that turn to end, and is lost if the view or session closes first.
+  if (answer["queued"] === true) {
+    return {
+      output: JSON.stringify({
+        sent: false,
+        queued: true,
+        project: entry.path,
+        newSession,
+        ...sessionPart,
+        note: `queued behind the running turn in ${where}; it is sent when that turn ends, and is lost if the session closes first`,
+      }),
+      isError: false,
+    };
+  }
+  return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...sessionPart }), isError: false };
 }
 
 function projectsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
@@ -156,13 +185,17 @@ function projectsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
       description:
         "List the keryx projects registered on this machine (the project registry). For each: name, path, projectId, " +
         "state (active, or missing when its path no longer holds a keryx project), registeredAt and lastSeenAt. " +
+        "A project whose path did not answer in time carries `stale: true`: its state is the last one recorded, not checked now. " +
         "`warnings` says when the registry could not be read whole. Name a project by its path in project_session_send.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       risk: "read",
     },
     invoke: async () => {
       const warnings: string[] = [];
-      const projects = [...deps.listProjects((message) => warnings.push(message))]
+      const rows: readonly AssistantProjectRow[] = await (deps.refreshProjects ?? (async (onWarn) => deps.listProjects(onWarn)))((message) =>
+        warnings.push(message),
+      );
+      const projects = [...rows]
         .sort((a, b) => a.path.localeCompare(b.path))
         .map((entry) => ({
           name: sanitizeForDisplay(entry.displayName),
@@ -171,6 +204,7 @@ function projectsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
           state: entry.state,
           registeredAt: entry.registeredAt,
           ...(entry.lastSeenAt !== undefined ? { lastSeenAt: entry.lastSeenAt } : {}),
+          ...(entry.stale === true ? { stale: true } : {}),
         }));
       return { output: JSON.stringify({ projects, warnings }), isError: false };
     },
@@ -205,8 +239,10 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
       description:
         "Send text to a project's keryx session through Keryx Desktop: { project, text, newSession? }. `project` is a path, " +
         "name or projectId from projects_list. Desktop opens or focuses that project's window (opening it when closed) and " +
-        "submits the text to its session, or to a new session with newSession: true. The operator approves the send under " +
-        "this session's permission mode. A project not in the registry is refused; so is every send from a client other " +
+        "submits the text to its session, or to a new session with newSession: true. The result says `sent: true` when the " +
+        "session took the text now, and `sent: false, queued: true` when the session was busy and the text waits in its queue " +
+        "until the running turn ends (it is lost if that session closes first): tell the operator which. " +
+        "The operator approves the send under this session's permission mode. A project not in the registry is refused; so is every send from a client other " +
         "than Keryx Desktop.",
       inputSchema: {
         type: "object",
@@ -222,14 +258,15 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
     },
     refuseBeforeApproval: (input) => {
       if (deps.sendToProject === undefined) return failure(NO_CAPABILITY);
-      const prepared = prepareSend(deps, input);
+      const prepared = prepareSend(deps.listProjects(() => undefined), input);
       return prepared.ok ? undefined : failure(prepared.error);
     },
     invoke: async (input, ctx) => {
       const send = deps.sendToProject;
       if (send === undefined) return failure(NO_CAPABILITY);
       // Looked up again: the registry may have changed while the operator was deciding.
-      const prepared = prepareSend(deps, input);
+      const projects = deps.refreshProjects !== undefined ? await deps.refreshProjects(() => undefined) : deps.listProjects(() => undefined);
+      const prepared = prepareSend(projects, input);
       if (!prepared.ok) return failure(prepared.error);
       const { entry, send: request } = prepared.value;
       const timeout = AbortSignal.timeout(waitMs);

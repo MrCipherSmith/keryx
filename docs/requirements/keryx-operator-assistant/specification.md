@@ -1,5 +1,5 @@
 # Keryx Operator Assistant: Specification
-Version: 0.3.0
+Version: 0.3.1
 
 Status: A0-A1 implemented (flow 540, PR 1529); A3 implemented in flow 541 (chat agent, Settings tab, CLI write verbs, section 6); A2 and A4 future. Parts that belong to A2 and A4 (automatic answers, circuit breaker, spend cap, several machines) are future. Where an existing seam is named, it was found in the code on main at bde606294.
 
@@ -135,7 +135,8 @@ Implemented in flow 541. Decided by the operator on 2026-12-15; the decisions ar
 
 - `keryx acp --profile assistant` resolves to the `shell` profile's behaviour plus the assistant roster and a pinned root. It is not a third profile branch through the ACP server.
 - The root is `~/.keryx/assistant`, created when missing, and stays the root when a parent directory is a git repository. Both the TypeScript root resolution and the Desktop Rust side respect the pin.
-- The session sees every project and live session but edits no project's files. It acts in a project only through `project_session_send`.
+- The session sees every project and live session and keeps the full shell roster, including the unconfined `shell_exec`, under the session's permission mode (operator decision in review round 1, R21). It may act outside its workspace and on project files: `ask` asks for each such action, `trust` lifts approval for non-destructive ones, `auto` for all. `project_session_send` is how it acts through a project's own session; it is not the only way it can change a project.
+- The chat has its own model: `chat.provider` and `chat.model` of the assistant config when both are set, the shell's current selection otherwise. A model picked in the chat is saved to those keys and never to the shell's saved provider and model.
 
 ### 6.2 Tools
 

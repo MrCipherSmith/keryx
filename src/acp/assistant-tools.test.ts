@@ -24,6 +24,7 @@ import {
   type AcpAssistantToolsInput,
   type SendToProjectRequest,
 } from "./assistant-tools";
+import { listProjectsBounded, type ProjectRefreshSeams } from "./assistant-project-refresh";
 import type { AcpClientRequestOutcome } from "./client-requests";
 import { ACP_PERMISSION_OPTION_IDS } from "./permission";
 import { KERYX_ACP_EXTENSION_METHODS, keryxAcpProfileMeta } from "./profile";
@@ -75,7 +76,13 @@ function feedSeams(): SessionFeedDeps {
   };
 }
 
-function assistantHarness(options: { configDir: string; rounds: readonly Round[]; capable?: boolean; profile?: "assistant" | "shell" }): ShellHarness {
+function assistantHarness(options: {
+  configDir: string;
+  rounds: readonly Round[];
+  capable?: boolean;
+  profile?: "assistant" | "shell";
+  projectRefresh?: ProjectRefreshSeams;
+}): ShellHarness {
   return shellHarness({
     rounds: options.rounds,
     clientCapabilities: options.capable === false ? {} : CAPABLE,
@@ -84,6 +91,7 @@ function assistantHarness(options: { configDir: string; rounds: readonly Round[]
       assistantWorkspace: path.join(tempDir("keryx-assistant-ws-"), "assistant"),
       shellConfigDir: options.configDir,
       assistantSessionFeed: feedSeams(),
+      ...(options.projectRefresh !== undefined ? { assistantProjectRefresh: options.projectRefresh } : {}),
     },
   });
 }
@@ -460,4 +468,95 @@ describe("the assistant tools over injected seams", () => {
     expect(keryxAcpProfileMeta("assistant").extensions).toContain(SEND);
     expect(keryxAcpProfileMeta("shell").extensions).not.toContain(SEND);
   });
+});
+
+// ---------------------------------------------------------------------------
+// Review r1 regressions (flow 541, T16)
+// ---------------------------------------------------------------------------
+
+describe("F-004 — a text the project session queued is reported as queued, never as sent", () => {
+  test("wire: the client answers queued: true, and the tool result says sent: false, queued: true", async () => {
+    const { configDir, alpha } = machine();
+    const h = assistantHarness({
+      configDir,
+      rounds: [toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("queued")],
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await drive(h, sessionId, "tell alpha", () => ACP_PERMISSION_OPTION_IDS.allowOnce, () => ({
+        result: { opened: true, sessionId: "alpha-session-1", queued: true },
+      }));
+      const result = resultOf(h, "project_session_send");
+      expect(result.status).toBe("completed");
+      const body = JSON.parse(result.output) as Record<string, unknown>;
+      expect(body).toMatchObject({ sent: false, queued: true, project: alpha, sessionId: "alpha-session-1" });
+      expect(String(body["note"])).toContain("queued behind the running turn");
+      expect(String(body["note"])).toContain("lost if the session closes first");
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("a text the session took now stays sent: true with no queued flag", async () => {
+    const entry: ProjectEntry = { projectId: "id-a", path: "/work/alpha", displayName: "alpha", state: "active", registeredAt: "2026-12-15T00:00:00.000Z" };
+    const [, , send] = assistantTools({
+      listProjects: () => [entry],
+      listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
+      sendToProject: async () => ({ kind: "result", result: { opened: true, sessionId: "s1" } }),
+    });
+    const body = JSON.parse((await send!.invoke({ project: "alpha", text: "hi" })).output) as Record<string, unknown>;
+    expect(body["sent"]).toBe(true);
+    expect(body["queued"]).toBeUndefined();
+  });
+});
+
+describe("F-027 — the assistant's registry reads are bounded; a path that does not answer is marked stale", () => {
+  const hang = (): Promise<boolean> => new Promise<boolean>(() => {});
+
+  test("listProjectsBounded gives a hanging path its last recorded state, marked stale, within the deadline", async () => {
+    const { configDir, alpha, beta } = machine(true);
+    const started = Date.now();
+    const warnings: string[] = [];
+    const rows = await listProjectsBounded(configDir, (m) => warnings.push(m), {
+      timeoutMs: 50,
+      initialized: (projectPath) => (projectPath === alpha ? hang() : Promise.resolve(true)),
+    });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(rows.find((row) => row.path === alpha)).toMatchObject({ stale: true, state: "active" });
+    expect(rows.find((row) => row.path === beta)?.stale).toBeUndefined();
+    expect(warnings.join(" ")).toContain("did not answer");
+  });
+
+  test("a path that answers 'not a project' is missing, not stale", async () => {
+    const { configDir, alpha } = machine();
+    const rows = await listProjectsBounded(configDir, () => undefined, { timeoutMs: 50, initialized: async () => false });
+    expect(rows.find((row) => row.path === alpha)).toMatchObject({ state: "missing" });
+    expect(rows.find((row) => row.path === alpha)?.stale).toBeUndefined();
+  });
+
+  test("wire: projects_list answers with the hanging project stale; project_session_send still reaches its approval", async () => {
+    const { configDir, alpha } = machine();
+    const h = assistantHarness({
+      configDir,
+      projectRefresh: { timeoutMs: 50, initialized: hang },
+      rounds: [
+        toolRound("c1", "projects_list", {}),
+        toolRound("c2", "project_session_send", { project: "alpha", text: "hello" }),
+        textRound("done"),
+      ],
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const { asks, sends } = await drive(h, sessionId, "go", () => ACP_PERMISSION_OPTION_IDS.allowOnce, () => ({ result: { opened: true } }));
+      const listed = JSON.parse(resultOf(h, "projects_list").output) as { projects: { path: string; state: string; stale?: boolean }[]; warnings: string[] };
+      expect(listed.projects).toEqual([expect.objectContaining({ path: alpha, state: "active", stale: true })]);
+      expect(listed.warnings.join(" ")).toContain("did not answer");
+      expect(asks).toHaveLength(1);
+      expect(sends).toHaveLength(1);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
 });

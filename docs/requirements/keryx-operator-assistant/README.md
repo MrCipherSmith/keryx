@@ -1,5 +1,5 @@
 # Keryx Operator Assistant
-Version: 0.3.0
+Version: 0.3.1
 
 **Status: A0-A1 implemented (flow 540, PR 1529); A3 implemented (flow 541); A2 and A4 future.** Suggest-only operation through Telegram, the read-only Shell surface, the assistant's own journal, the Desktop assistant chat (a full agent above projects) and the Assistant tab in the global Settings with its CLI write verbs are in the code (R17, R18, R20-R26). A3 was reshaped by the operator on 2026-12-15. Automatic answers (A2) and several machines (A4) are `future`. Limits of what shipped are listed in the specification, section "Known gaps after A0-A1".
 
@@ -30,7 +30,7 @@ The assistant has two roles under one brand. The decider answers and escalates r
 ## Non-goals
 
 - The decider running tasks or writing code. It answers requests; it does not start work.
-- The chat agent editing a project's files itself. It acts in a project only by sending a message to that project's session through Desktop, with an approval per send.
+- Confining the chat agent to its workspace. It keeps the full shell roster under the session's permission mode and may act on project files; sending a message to a project's session through Desktop is its way to act through that session, with an approval per send (R21, operator decision in review round 1).
 - Headless project sessions started without Desktop. Acting in a project works while Desktop is open.
 - A chat with the assistant agent inside `keryx shell` (R18 states why).
 - Replacing the permission modes of a session. `ask`, `trust` and `auto` keep their meaning.
